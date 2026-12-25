@@ -37,9 +37,9 @@ const open = (hash: string) => {
   return render(<Demo buildUrl="https://build.example" />);
 };
 /** The first picture comes, in JPEG. */
-const picture = async () => {
-  say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
-  say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone" });
+const picture = async (more: object = {}) => {
+  say({ t: "demo", ...demo, ...more, state: "running", left_seconds: 600 });
+  say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone", ...more });
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
   return screen.getByRole("application", { name: "Screen of Shop" });
@@ -102,6 +102,7 @@ describe("a link to a demo", () => {
     open(`#${REFERENCE}`);
     expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
     expect(screen.getByText(/see how many people and other jobs are ahead of you/)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 }), "nobody knows yet for which phone it is").toHaveTextContent("Try an app in your browser");
     expect(window.location.href).not.toContain(REFERENCE);
     expect(fetched).not.toHaveBeenCalled();
     expect(Socket.all).toHaveLength(0);
@@ -366,6 +367,33 @@ describe("a demo", () => {
     expect(document.title).toBe("Your demo is starting — iogrid");
     expect(works()).not.toBeNull();
     expect(screen.queryByText(/If no Mac becomes free/)).toBeNull();
+  });
+
+  it("an Android phone has its button to go back, and says what it lacks", async () => {
+    say({ t: "demo", ...demo, platform: "android", state: "starting" });
+    say({ t: "state", state: "booting" });
+    expect(screen.getByRole("status")).toHaveTextContent("The simulated Android phone is starting up.");
+    expect(screen.getByText(/has no Google services/)).toBeVisible();
+    await picture({ platform: "android" });
+    expect(screen.getByRole("group", { name: "Android phone" })).toBeVisible();
+    expect(screen.getByText(/has no Google services/)).toBeVisible();
+    await press("Back");
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "button", name: "back" });
+    expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+    expect(document.body).not.toHaveTextContent("iPhone");
+  });
+
+  it.each([{}, { platform: "ios" }])("an iPhone has no such button: %j", async (more) => {
+    await picture(more);
+    expect(screen.getByRole("group", { name: "iPhone" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByText(/Google/)).toBeNull();
+  });
+
+  it("only the device says which phone it is", async () => {
+    await picture();
+    say({ t: "demo", ...demo, platform: "android", state: "running", left_seconds: 500 });
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
   it("says what becomes of the keyboard on the phone", async () => {

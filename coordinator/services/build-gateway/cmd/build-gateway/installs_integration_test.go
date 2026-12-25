@@ -285,7 +285,7 @@ func TestInstall_TheWholeWay(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(one.log.String(), "the file for the iPhone is ready") {
+	if !strings.Contains(one.log.String(), "the file for an iPhone is ready") {
 		t.Errorf("the log says nothing: %s", one.log)
 	}
 }

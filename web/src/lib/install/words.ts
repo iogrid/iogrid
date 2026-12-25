@@ -1,4 +1,4 @@
-import type { Platform } from "./lookup";
+import type { Platform } from "@/lib/platform";
 
 /**
  * What the page behind an install link says. The sentences about a link that does not work are

@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -58,6 +59,9 @@ type Options struct {
 	// LargerBodies names the routes whose body may be larger than JSONSize, each with
 	// the most that it may have in bytes, or OwnSize: see BodySize.
 	LargerBodies map[string]int64
+	// SecretPaths are the beginnings of paths whose rest is a secret: whoever knows it has the
+	// right. A trace holds the path of a request, so such a request has none.
+	SecretPaths []string
 	// StayFor is for how long Run still takes calls after it was told to stop.
 	// UntilStop does not wait for it: streams end at the signal. The edge learns
 	// up to 2 s late that a pod goes, and what it sends to one that is gone fails
@@ -127,6 +131,9 @@ func Run(ctx context.Context, opts Options) error {
 
 	handler := otelhttp.NewHandler(r, opts.ServiceName,
 		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
+		otelhttp.WithFilter(func(r *http.Request) bool {
+			return !slices.ContainsFunc(opts.SecretPaths, func(path string) bool { return strings.HasPrefix(r.URL.Path, path) })
+		}),
 	)
 
 	// The plain-TCP listener accepts HTTP/2 cleartext prefaces forwarded by

@@ -3,6 +3,7 @@
  * (docs/contracts/demo-v1). demo-gateway has checked what comes from the device; still,
  * nothing from outside is used here before its type is known.
  */
+import { platformOf } from "@/lib/platform";
 
 export const PROTOCOL = "iogrid-demo.v1";
 
@@ -13,6 +14,8 @@ export const CLOSE = { over: 1000, unknown: 4401, replaced: 4409 } as const;
 export interface DemoState {
   state: "waiting" | "starting" | "running" | "ended";
   app: string;
+  /** For which phone the app is. Read it with `platformOf`. */
+  platform?: string;
   reason?: string;
   /** His place among the visitors. */
   place?: number;
@@ -34,6 +37,8 @@ export interface Hello {
   height: number;
   codec: string;
   device: string;
+  /** Read it with `platformOf`. */
+  platform?: string;
 }
 
 export type FromServer =
@@ -79,7 +84,7 @@ export type Does = (
   | { t: "touch"; phase: Phase; x: number; y: number; id: 0 | 1 }
   | { t: "text"; text: string }
   | { t: "key"; key: string }
-  | { t: "button"; name: "home" }
+  | { t: "button"; name: "home" | "back" }
   | { t: "rotate"; to: "portrait" | "landscape" }
   | { t: "restart" }
 ) & { n?: number };
@@ -104,7 +109,7 @@ const number = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const known: Record<string, (m: Fields) => boolean> = {
   demo: isDemoState,
   warning: (m) => text(m.reason) && number(m.seconds),
-  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device),
+  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined,
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
   ways: (m) => m.direct === false || (m.direct === true && Array.isArray(m.stun) && m.stun.every(text)),

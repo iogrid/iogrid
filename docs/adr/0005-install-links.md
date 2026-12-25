@@ -19,6 +19,12 @@ This ADR is the contract for both, on `build-gateway`, and for the page that a b
 link (section 6). Updates of an installed app, and the kind of link that is for other
 people come later (#866).
 
+**Since 25 December an install link can also bring an app for Android.** The routes, the life of a link and the page are those of
+this ADR. An Android phone needs no helper: its browser fetches the file, and the maker has signed it. So the file, its refusals and the
+way to it are different: [ADR 0007](./0007-android-builds-and-demos.md), section 6, and
+[the contract](../contracts/builds-v1/README.md#7-the-install-link). What stands below about the file, about the helper and
+about installations holds for the iPhone.
+
 ## Decision
 
 ### 1. The file
@@ -355,7 +361,11 @@ website leads to `/beta`, and for a messenger that fetches a preview.
 
 - **It only looks.** It asks `POST /v1/install-links/lookup` and never `POST /v1/installs`. So neither a
   reload nor a curious person uses the link up.
-- **There is no button "Open".** The address of the link is itself what opens the app that installs it: iOS
+- **For Android it has a button, "Get the app".** It asks for an address of the file and sends the browser there: the only thing on this page that
+  uses something up, one of five addresses. Below it stands what the phone asks, step by step, what can be in the way, and who has signed
+  the app. Which phone the app is for says the answer of `lookup`, so the page says nothing about it before. A kind of phone that it does
+  not know is none of the two: "This page does not know this kind of app yet."
+- **For the iPhone there is no button "Open".** The address of the link is itself what opens the app that installs it: iOS
   looks into `/.well-known/apple-app-site-association`. That app gets its entry there from the setting
   `IOGRID_INSTALL_APP_ID`, with exactly the two addresses. Our own app must name nothing below `/install/`,
   a test holds that. The page can copy the whole link, for whoever wants to paste it there.
@@ -378,7 +388,7 @@ website leads to `/beta`, and for a messenger that fetches a preview.
   `/install/mac` and its like to a shell.
 
 The sentences about links that do not work are agreed with the app that installs. They stand in
-`web/src/lib/install/words.ts`.
+`web/src/lib/install/words.ts`, and those for Android in `android-words.ts` beside it.
 
 ## Consequences
 

@@ -7,7 +7,7 @@ import { Demo } from "./demo";
 
 export const metadata: Metadata = {
   title: "Try an app",
-  description: "Try an iPhone app in the browser, with a link from its maker.",
+  description: "Try an app for iPhone or Android in the browser, with a link from its maker.",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

@@ -58,6 +58,7 @@ PARTS = {
     "{id}": ("[^/]+", "11111111-1111-4111-8111-111111111111"),
     "{name}": ("[^/]+", "App.ipa"),
     "{link}": ("[0-9a-f]{32}", "0123456789abcdef0123456789abcdef"),
+    "{secret}": ("[^/]+", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY"),
     "{...}": (r"[\x00-\xff]*", "x"), # all that is below
 }
 
@@ -102,6 +103,8 @@ PUBLISHED = {
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/installs/current", "/v1/installs/events",
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
+        "/v1/builds/{id}/signed/{name}", "/v1/install-links/download",
+        "/v1/install-files/{secret}/{name}", # for Android: whoever has the address has the file, for ten minutes
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
         "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}/state",

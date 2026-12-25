@@ -68,10 +68,11 @@ type Deps struct {
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
 
-	// Installs brings apps to iPhones. Without it those routes answer 503.
+	// Installs brings apps to phones. Without it those routes answer 503.
 	Installs *install.Service
-	// InstallBase is https://<host> of the page behind a link.
-	InstallBase string
+	// InstallBase is https://<host> of the page behind a link, and PublicBase that of this
+	// service, as a phone reaches it.
+	InstallBase, PublicBase string
 	// ServiceToken is what other services of ours send (svcauth).
 	ServiceToken string
 }
@@ -116,6 +117,7 @@ var LargerBodies = map[string]int64{
 	"POST /internal/v1/builds/{id}/status":          maxInternalJSON,
 	"POST /internal/v1/builds/{id}/logs":            maxInternalJSON,
 	"PUT /v1/builds/{id}/source":                    sharedserver.OwnSize, // builds.Limits
+	"PUT /v1/builds/{id}/signed/{result}":           sharedserver.OwnSize, // install.TakeSigned
 	"PUT /internal/v1/builds/{id}/artifacts/{name}": sharedserver.OwnSize, // builds.Limits
 }
 
@@ -137,6 +139,7 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(limit).Delete("/{id}", h.cancelBuild)
 			r.With(limit).Delete("/{id}/lease", h.endLease)
 			r.With(idle).Put("/{id}/source", h.putSource)
+			r.With(h.needInstalls, idle).Put("/{id}/signed/{result}", h.putSigned)
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {

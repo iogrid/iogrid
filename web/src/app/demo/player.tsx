@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
+import { ArrowLeft, Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
   A_WAIT_ENDS,
+  NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
   REASONS,
   REFUSALS,
@@ -23,11 +24,13 @@ import {
   WHAT_A_BUILD_IS,
   clock,
   isKept,
+  phoneOf,
   startTakes,
   stayHere,
   waitingFor,
   type Words,
 } from "@/lib/demo/words";
+import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -240,6 +243,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       {picture ? (
         <Tools
           tell={tell}
+          phone={phoneOf(hello)}
+          android={hello !== undefined && platformOf(hello) === "android"}
           wide={wide}
           keyboard={keyboard}
           two={two}
@@ -354,6 +359,7 @@ function Waiting({ state, happens, held }: { state?: DemoState & { at: number };
         </>
       )}
       {state && <p className="mt-4 text-sm">{stayHere(state, isPhone(), held)}</p>}
+      {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}
     </div>
   );
 }
@@ -376,7 +382,7 @@ interface PhoneProps {
 /** So often the relay hears that the point of the keys moves: that is no touch, but he is there. */
 const STAY_EVERY = 10_000;
 
-/** The screen of the iPhone. */
+/** The screen of the phone. */
 const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ video, app, tell, opens, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
@@ -479,6 +485,10 @@ function Finger({ at }: { at: Point }) {
 /** The buttons and the text field. */
 function Tools(props: {
   tell(m: ToServer): void;
+  /** What the phone is called. */
+  phone: string;
+  /** Its own button to go back is not in the picture: that is the app, and nothing else of the phone. */
+  android: boolean;
   wide: boolean;
   keyboard: boolean;
   two: boolean;
@@ -489,12 +499,17 @@ function Tools(props: {
   onRestart(): void;
   onEnd(): void;
 }) {
-  const { tell, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
+  const { tell, phone, android, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
   return (
     <div className="space-y-5 lg:col-start-2">
       <div>
-        <div role="group" aria-label="iPhone" className="grid grid-cols-2 gap-2">
-          <Button variant="secondary" size="lg" className="col-span-2" onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
+        <div role="group" aria-label={phone} className="grid grid-cols-2 gap-2">
+          {android && (
+            <Button variant="secondary" size="lg" onClick={() => tell({ t: "button", name: "back" })}>
+              <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back
+            </Button>
+          )}
+          <Button variant="secondary" size="lg" className={android ? undefined : "col-span-2"} onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
             <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
           </Button>
           <Switch on={two} onChange={onTwo}>
@@ -521,6 +536,7 @@ function Tools(props: {
         <li>After you click the screen, your keyboard types into the app. Press Tab to leave the screen.</li>
         <li>No mouse? “Tap with keys” gives you a point that you move with the arrow keys.</li>
       </ul>
+      {android && <p className="text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}
     </div>
   );
 }

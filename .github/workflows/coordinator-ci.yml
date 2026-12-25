@@ -30,6 +30,7 @@ on:
     # Same pattern as web-ci.yml (PR #334 / #332).
   pull_request:
     paths:
+      - 'docs/contracts/**' # the tests of build-gateway and demo-gateway read them
       - 'coordinator/**'
       - 'demo-device/**'
       - '.github/workflows/coordinator-ci.yml'
