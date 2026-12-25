@@ -21,10 +21,17 @@ use crate::platform::Platform;
 use crate::scripts::sh_quote;
 use crate::tart::lock;
 
-/// The version of the recipe, and so the number in the name of the image. It goes up with
-/// each change that the images which are there need too; then `build-gateway` has to ask for
-/// the new name once the Macs have it.
-pub(crate) const RECIPE: u32 = 1;
+/// What an order calls the image, and what a Mac says that it has. It is the name of this
+/// machine in the contract and no version: services and Macs are never new at the same moment,
+/// and a Mac gets orders only for a name that both know. So it stays, number and all.
+pub(crate) const NAME: &str = "iogrid-android:1";
+/// Stands in the record of each image as its `recipe`. Programs up to 0.1.5 go by it, so a Mac
+/// that goes back to one of them builds on with the image that is there.
+pub(crate) const NUMBER: u32 = 1;
+/// The version of the recipe. It goes up with each change that the images which are there need
+/// too, also with another [`BASE`]. Each Mac then makes its image anew when no build runs, and
+/// uses the older one until the new one is ready. Nobody else knows this number.
+pub(crate) const RECIPE: u32 = 2;
 /// The base: Debian 13 for arm64 with the program that `tart exec` talks to.
 pub(crate) const BASE: &str = "ghcr.io/cirruslabs/debian@sha256:\
                                7d7855c19080efc45dbc16fc306b330cffa33325afb1db1cbafe074ce2b25ea2";
@@ -58,11 +65,6 @@ const _: () = assert!(
 
 /// How long Google's kit may take, about 140 MB. The customer does not pay for it.
 const KIT_LIMIT: Duration = Duration::from_secs(20 * 60);
-
-/// What the service calls the image of this recipe.
-pub(crate) fn image_name(recipe: u32) -> String {
-    format!("iogrid-android:{recipe}")
-}
 
 /// A file from the internet that is known by its checksum, and where it goes.
 #[derive(Debug, Clone)]
@@ -195,8 +197,8 @@ impl Linux {
     }
 
     /// What every machine needs once it answers: name servers, for the one it gets by
-    /// itself is this Mac, which it may not reach; Rosetta; and our two programs, those of
-    /// this version and not those of the day on which the image was made.
+    /// itself is this Mac, which it may not reach; Rosetta; and our programs with the file for
+    /// Gradle, those of this version and not those of the day on which the image was made.
     pub(crate) fn set_up(&self) -> String {
         let program = |name: &str, text: &str| {
             format!(
@@ -212,6 +214,8 @@ impl Linux {
             &program("iogrid-kit", &self.kit_program()),
             &program("iogrid-phone", &self.phone),
             &phone_link(),
+            &program("iogrid-hermesc", HERMES),
+            &GRADLE.replace("{text}", &sh_quote(FOR_GRADLE)),
         ]
         .concat()
     }
@@ -290,6 +294,17 @@ fn phone_link() -> String {
     )
 }
 
+/// Finds Hermes' compiler for the plugin of React Native, which knows none for Linux on arm64.
+const HERMES: &str = include_str!("../android/iogrid-hermesc");
+/// Names that program to the plugin, for a project that names none.
+const FOR_GRADLE: &str = include_str!("../android/iogrid.gradle");
+
+/// The folder that Gradle reads before each build of this user, whatever the project.
+const GRADLE: &str = r#"
+mkdir -p ~/.gradle/init.d
+printf '%s' {text} > ~/.gradle/init.d/iogrid.gradle
+"#;
+
 /// Before a step that loads something, or the owner would read what a program makes of an
 /// empty answer.
 const INTERNET: &str = r#"
@@ -300,8 +315,10 @@ for host in deb.debian.org github.com; do
 done
 "#;
 
-/// Google's programs for Intel want the plain libraries for it (`:amd64`). The machine lives
-/// for one order, so it looks for no updates of itself.
+/// Google's programs for Intel want the plain libraries for it (`:amd64`). npm packages with a
+/// part in C or C++ are compiled in the machine if their maker has nothing ready for arm64:
+/// `node-gyp` wants `make`, `g++` and Python, as an iPhone machine has them from Xcode. The
+/// machine lives for one order, so it looks for no updates of itself.
 const PACKAGES: &str = r#"
 sudo -n systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service > /dev/null 2>&1 || true
 packages() {
@@ -310,8 +327,8 @@ packages() {
 sudo -n dpkg --add-architecture amd64
 packages update
 packages install -y --no-install-recommends \
-  adb apksigner ca-certificates cloud-guest-utils curl docker-cli docker.io e2fsprogs file git \
-  iptables jq openssh-client perl procps python3 unzip xz-utils zip \
+  adb apksigner ca-certificates cloud-guest-utils curl docker-cli docker.io e2fsprogs file g++ git \
+  iptables jq make openssh-client perl procps python3 unzip xz-utils zip \
   libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64 zlib1g:amd64
 "#;
 
@@ -421,6 +438,9 @@ node --version | grep '^v22\.'
 git --version
 adb version | sed -n 1p
 apksigner --version
+make --version | sed -n 1p
+g++ --version | sed -n 1p
+python3 --version
 docker image inspect --format 'phone {{.Id}}' {name}
 "$root/lib/x86_64-linux-gnu/libc.so.6" | sed -n 1p
 [ -w "$ANDROID_HOME" ] && [ -z "$(ls -A "$ANDROID_HOME")" ]
@@ -486,7 +506,8 @@ pub(crate) async fn make(images: &Images, report: &Report) -> Result<Image, Brok
         let base = images.pull(platform, BASE, what, report).await?;
         let record = Record {
             platform,
-            recipe: RECIPE,
+            recipe: NUMBER,
+            android_recipe: RECIPE,
             from: BASE.into(),
             ..Record::default()
         };
@@ -658,6 +679,5 @@ mod tests {
                 assert!(!step.script.contains(gap), "{gap} in {}", step.id);
             }
         }
-        assert_eq!(image_name(RECIPE), "iogrid-android:1");
     }
 }

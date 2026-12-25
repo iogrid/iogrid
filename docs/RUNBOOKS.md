@@ -997,7 +997,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `IOGRID_INSTALL_APP_URL` | web | Where one gets the app that opens an install link, an `https` address without a login. While it is empty the page behind a link says that this app is not out yet. Default empty. |
 | `IOGRID_INSTALL_APP_ID` | web | The same app as Apple names it, `<prefix of ten characters>.<bundle identifier>`. With it `/.well-known/apple-app-site-association` says that iOS opens `/install/b` and `/install/i` in that app. It takes a while: Apple keeps a copy of this file for up to a day, and an iPhone asks for that copy when it installs or updates the app and about once a week. Default empty: no such entry. **Set it first, and `IOGRID_INSTALL_APP_URL` a day later:** without it the link opens the page again, and not the app that somebody has just got. |
 | `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
-| `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
+| `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time, for the iPhone and Android together: 1 (default) or 2. With 2 a Mac gets a second one only if its owner allows two (`ios_max_builds = 2`) and its memory carries both: with 16 GB a demo of an Android app beside a build for the iPhone, two for the iPhone only with 24 GB. |
 | `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
 
 An address without a bucket, or a bucket without an address, counts as no store: the log says `no object store set`, and which of the two there is. Address and bucket without keys stop the start.
@@ -1123,8 +1123,8 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 
 | Setting | Service | Default | What it is |
 |---|---|---|---|
-| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. A phone has no time limit: one that runs has its place until its owner ends it, and with 1 everybody else hears after `_WAIT_MINUTES` that there was no Mac. With more than 1 raise `_PER_WORKSPACE` too |
-| `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never`; `first` = a demo gets the next free Mac |
+| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. A phone has no time limit: one that runs has its place until its owner ends it, and with 1 everybody else hears after `_WAIT_MINUTES` that there was no Mac. With more than 1 raise `_PER_WORKSPACE` too: 2 fits one machine, where a third visitor of the same maker would wait for about half an hour |
+| `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never`; `first` = a demo gets the next free Mac, until a build has waited for 30 minutes |
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE` | build-gateway | 2 | of one workspace at a time, and of one person in all his workspaces: `429 too_many_for_workspace` |
 | `BUILD_GATEWAY_DEMO_LINKS_PER_BUILD` | build-gateway | 5 | links of one build that live. The results of a build are kept as long as one of them does |

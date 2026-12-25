@@ -275,7 +275,8 @@ const rejectTimeout = 10 * time.Second
 var ErrPlatformOff = errors.New("builds for Android are not switched on here")
 
 // The machine of an Android build, see docs/contracts/builds-v1. It has one set of tools, and
-// a project names its versions itself.
+// a project names its versions itself. The name of the image is that of this machine and no
+// version: with another one no provider would get an order until its program knows it.
 const (
 	androidImage         = "iogrid-android:1"
 	androidCPU           = 4

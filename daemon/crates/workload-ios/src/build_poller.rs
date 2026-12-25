@@ -117,11 +117,7 @@ type InRoom = [OwnedSemaphorePermit; 2];
 
 impl Room {
     fn new(runner: &Runner) -> Self {
-        let most = match runner.kind {
-            RunnerKind::Tart => u32::try_from(runner.host.memory_beside(0)).unwrap_or(u32::MAX),
-            // No machine, and nothing that says what a build needs.
-            RunnerKind::Native => 0,
-        };
+        let most = u32::try_from(runner.memory).unwrap_or(u32::MAX);
         Self {
             places: Arc::new(Semaphore::new(runner.max_builds)),
             memory: Arc::new(Semaphore::new(most as usize)),
@@ -309,7 +305,12 @@ impl Poller {
                 self.trial = Some(stop.clone());
                 let (runner, room) = (Arc::clone(&self.runner), Arc::clone(&self.room));
                 self.spawn(Work::Trial, async move {
-                    let _place = room.enter(image.record.platform.memory_of_a_trial()).await;
+                    // While it waits for a place it has none, and holds none back.
+                    let _place = tokio::select! {
+                        biased;
+                        _ = stop.wait() => return None,
+                        place = room.enter(image.record.platform.memory_of_a_trial()) => place,
+                    };
                     runner.trial(&image, &stop).await;
                     None
                 });
@@ -345,7 +346,8 @@ impl Poller {
     /// The most memory that one more machine can have now, in MiB. A job that gives way to
     /// builds takes nothing from them.
     fn free_memory(&self) -> u64 {
-        self.runner.host.memory_beside(self.memory.values().sum())
+        let taken = self.memory.values().sum();
+        self.runner.memory.saturating_sub(taken)
     }
 
     /// What this Mac takes now, in the words of the service (ADR 0003 section 3, and
@@ -366,6 +368,7 @@ impl Poller {
             let platforms: Vec<&str> = platforms.map(|p| p.word()).collect();
             query.push(("platforms", platforms.join(",")));
             query.push(("memory_mib", self.free_memory().to_string()));
+            query.push(("machines_mib", self.runner.memory.to_string()));
             query.push(("images", self.offer.images.join(",")));
         }
         if let Some(problem) = &self.problem {
@@ -482,7 +485,7 @@ impl Poller {
         let refusal = a.refusal(self.runner.platforms());
         // One that fits only when another build is over waits for that, as for a place: the
         // service knows of that end a moment before this program does.
-        let (needed, most) = (a.memory(), self.runner.host.memory_beside(0));
+        let (needed, most) = (a.memory(), self.runner.memory);
         let much = a.platform == Platform::Android && needed > most;
         let much = much.then(|| {
             format!("the build needs {needed} MiB of memory, and this Mac has {most} for it")
@@ -526,7 +529,12 @@ impl Poller {
 
     fn state(&self) -> String {
         if !self.running.is_empty() {
-            return format!("building ({} at the moment)", self.running.len());
+            let mut building = format!("building ({} at the moment)", self.running.len());
+            // It may wait for these orders, and a phone can run for days.
+            if let Some(job) = self.runner.tart.images.job() {
+                building += &format!("; {job}");
+            }
+            return building;
         }
         match (&self.problem, self.runner.kind) {
             (Some(problem), _) => format!("cannot build: {}", problem.why()),
