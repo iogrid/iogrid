@@ -104,6 +104,7 @@ type device struct {
 	shown uint32
 	begun time.Time
 	did   int
+	types bool // the keyboard is there
 
 	opened  <-chan time.Time // the app starts again, and is there then
 	visitor row              // what he does, one after the other
@@ -136,9 +137,13 @@ func (r *row) wake() {
 	}
 }
 
-// do takes the next step, after a word from more.
+// do takes the next step, after a word from more. The word can come late, for a step that is done already.
 func (r *row) do(ctx context.Context) error {
 	r.mu.Lock()
+	if len(r.all) == 0 {
+		r.mu.Unlock()
+		return nil
+	}
 	s := r.all[0]
 	r.all = r.all[1:]
 	left := len(r.all)
@@ -357,6 +362,15 @@ func (d *device) to(ctx context.Context, name string) error {
 	return nil
 }
 
+// keyboard says it only when it is new. The relay gives up a visitor for whom 64 short messages wait.
+func (d *device) keyboard(ctx context.Context, shown bool) error {
+	if d.types == shown {
+		return nil
+	}
+	d.types = shown
+	return d.say(ctx, wire.Keyboard(shown))
+}
+
 func (d *device) answer(ctx context.Context, m wire.Message) error {
 	if !slices.Contains([]string{"codec", "keyframe", "quality"}, m.T) { // his page says those by itself
 		d.did++
@@ -367,7 +381,7 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 			return nil
 		}
 		// A tap into the lower part of the app is one into its text field.
-		return errors.Join(d.to(ctx, "tapped"), d.say(ctx, wire.Keyboard(m.Y > 0.7)))
+		return errors.Join(d.to(ctx, "tapped"), d.keyboard(ctx, m.Y > 0.7))
 	case "text", "key":
 		return d.to(ctx, "typed")
 	case "button":
@@ -378,10 +392,10 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		if d.android {
 			to = "start"
 		}
-		return errors.Join(d.to(ctx, to), d.say(ctx, wire.Keyboard(false)))
+		return errors.Join(d.to(ctx, to), d.keyboard(ctx, false))
 	case "restart":
 		d.opened = time.After(opensFor)
-		return errors.Join(d.say(ctx, wire.State("launching")), d.say(ctx, wire.Keyboard(false)))
+		return errors.Join(d.say(ctx, wire.State("launching")), d.keyboard(ctx, false))
 	case "rotate":
 		if m.To == "landscape" {
 			return d.to(ctx, "wide")

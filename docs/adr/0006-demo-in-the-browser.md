@@ -335,8 +335,8 @@ in a log or a metric.
 | I | **the machine learns the address of the visitor,** and with it perhaps the maker of the app, whose program runs beside ours | the page says it before he starts. Our program keeps it in memory only. **What is left:** the app runs on the same machine and can look at its connections |
 | I | the STUN servers learn who tries when | two addresses and a time, no name and no demo |
 | I | a proxy of the visitor's browser is passed by, because UDP does not go through it | a browser takes only the way that the system uses for everything (INFERRED). **What is left:** whoever hides behind a web proxy without a VPN shows his own address |
-| I | the visitor makes the machine knock at devices in the home; or the device makes his browser do that in his | only addresses of the open internet with a port from 1024 on count, at the relay and again in the machine. The fence of the VM (ADR 0001) stands behind that |
-| D | the machine is made to send packets at somebody else | 8 addresses a try, 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
+| I | the visitor makes the machine knock at devices in the home; or the device makes his browser do that in his | only addresses of the open internet with a port from 1024 on count, at the relay and again in the machine. The machine also refuses those of the networks that it is in itself: with IPv6 the devices of a home have addresses of the open internet. The fence of the VM (ADR 0001) stands behind that |
+| D | the machine is made to send packets at somebody else | 8 addresses a try that the visitor names, 32 with those from which a packet with the password came (its sender can be made up), 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
 | D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
 | D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
 | D | the visitor goes on without the relay when his time is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
@@ -374,8 +374,12 @@ direct way (`web/tests/demo/both-ways.journey.ts`), on one build host. MEASURED:
 |---|---|---|
 | from the visitor's wish to the picture that he sees | 0.1 to 0.2 s | 0.3 to 0.4 s |
 | from a cut to the moving picture of the relay | 1.4 to 1.5 s | 1.4 to 1.5 s |
-| 830 taps and more while the way changes six times | each was done once | each was done once |
+| 580 taps and more while the way changes six times, 100 messages a second at most | each was done once | each was done once |
 | the visitor's connection to the relay is cut, and his page keeps the direct one open and goes on answering | nothing comes over it any more after 1.5 s, when we looked | the same |
+
+This holds below the limit of 120 messages a second, which two fingers that move all the time do not reach. Above it the relay lets the
+messages wait, and what waits when the demo ends, or when his connection breaks, is not done. The answers to the pings and the words about
+the ways wait behind them too: with 138 a second and more for half a minute a new direct way did not always come about.
 
 A network that lets no such packet through, the operator's switch in the middle, the owner's switch and a machine that hangs are tried there as well.
 

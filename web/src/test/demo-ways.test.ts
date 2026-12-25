@@ -370,6 +370,30 @@ describe("both ways", () => {
     expect(play).toHaveBeenCalledTimes(2);
   });
 
+  it("starts the video again that the phone has paused, when he is back and only while the line lasts", async () => {
+    begins();
+    await offers();
+    peer().ontrack!({ track: {}, receiver: {} });
+    await settle();
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    visible(false);
+    video.dispatchEvent(new Event("pause"));
+    expect(play).toHaveBeenCalledOnce();
+    visible(true);
+    expect(play).toHaveBeenCalledTimes(2);
+    video.dispatchEvent(new Event("pause")); // a call came
+    expect(play).toHaveBeenCalledTimes(3);
+    paused = false;
+    visible(true);
+    expect(play).toHaveBeenCalledTimes(3);
+    paused = true;
+    ways.close();
+    visible(true);
+    video.dispatchEvent(new Event("pause"));
+    expect(play).toHaveBeenCalledTimes(3);
+  });
+
   it("an older browser says with its first data that the picture is there", async () => {
     Object.assign(video, { requestVideoFrameCallback: undefined });
     begins();

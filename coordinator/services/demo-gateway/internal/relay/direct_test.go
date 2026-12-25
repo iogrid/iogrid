@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
 )
 
@@ -397,5 +398,56 @@ func TestDirect_OneAfterTheOther(t *testing.T) {
 		if strings.Contains(after, fmt.Sprintf("old%d\"", round)) {
 			t.Errorf("something of the old page came after the new one, round %d", round)
 		}
+	}
+}
+
+// The time of a demo runs from the first picture that the visitor has got from here. A page of his own can have the direct way
+// while the app still starts: if nothing came from here after that, neither the ten minutes nor the two without a touch would
+// ever begin.
+func TestDirect_BeforeTheFirstPicture(t *testing.T) {
+	for name, c := range map[string]struct {
+		run, idle int
+		reason    string
+	}{
+		"without a touch":      {10_000, 40, control.Idle},
+		"however much he does": {40, 10_000, control.TimeOver},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.gate.answer.Direct, e.gate.answer.Stun = true, []string{stunServer}
+			e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = c.run, c.idle
+			p := e.pod()
+			v := e.visitor(p)
+			d := e.device(p)
+			d.send(helloDirect)
+			e.eventually("he may try", v.has(may))
+			v.send(`{"t":"direct","try":1}`)
+			e.eventually("the try", d.has(tryOf(1)))
+			d.send(offerOf(1, "offer"))
+			e.eventually("the offer", v.has(offerOf(1, "offer")))
+			v.send(offerOf(1, "answer"))
+			v.send(wayOf(1, "direct"))
+			e.flushed(v, d, `{"t":"key","key":"tab"}`)
+
+			// The app is there. The device sends its pictures to both, as long as it does not hear that he sees them.
+			if d.has(wayOf(1, "direct"))() {
+				t.Error("the device sends none to the relay any more, and he has had none from it")
+			}
+			if err := d.show(1, true, 100); err != nil {
+				t.Fatal(err)
+			}
+			e.flushed(d, v, `{"t":"state","state":"running"}`)
+			if !v.saw(1)() {
+				t.Error("the first picture did not go through here")
+			}
+			v.send(wayOf(1, "direct"))
+			e.flushed(v, d, `{"t":"key","key":"escape"}`)
+			if !d.has(wayOf(1, "direct"))() {
+				t.Error("now he may go over")
+			}
+			v.closes("the visitor", websocket.StatusNormalClosure)
+			d.closes("the device", websocket.StatusNormalClosure)
+			e.endsWith(c.reason)
+		})
 	}
 }

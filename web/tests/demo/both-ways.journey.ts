@@ -177,11 +177,17 @@ test("the picture and the fingers go over to the direct way, and back when the l
 test("taps while the ways change", async ({ browser }) => {
   const { page, lose, tap, end } = await visit(browser);
   let taps = 0;
-  /** He taps on, until the page goes another way. */
+  let next = 0;
+  /**
+   * He taps on, until the page goes another way: 50 times a second at most, which is 100 messages. The relay lets 120
+   * through. What is more waits there, with the words about the ways behind it, and is lost when he ends the demo.
+   */
   const until = async (way: "direct" | "through iogrid") => {
     const now = page.locator("p", { has: page.getByRole("timer") }).first();
     for (const from = Date.now(); !(await now.textContent())?.includes(`Connection: ${way}`); taps++) {
       expect(Date.now() - from, `${way} at last`).toBeLessThan(20_000);
+      await sleep(Math.max(0, next - Date.now()));
+      next = Date.now() + 20;
       await tap(0.3 + (taps % 5) / 10, 0.45);
     }
   };

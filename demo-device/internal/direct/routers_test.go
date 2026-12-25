@@ -87,7 +87,7 @@ func TestDirect_Routers(t *testing.T) {
 	wire.InnerToo = false
 	var (
 		strict = vnet.NATType{MappingBehavior: vnet.EndpointIndependent, FilteringBehavior: vnet.EndpointAddrPortDependent}
-		wide  = vnet.NATType{MappingBehavior: vnet.EndpointIndependent, FilteringBehavior: vnet.EndpointAddrDependent}
+		wide   = vnet.NATType{MappingBehavior: vnet.EndpointIndependent, FilteringBehavior: vnet.EndpointAddrDependent}
 		open   = vnet.NATType{MappingBehavior: vnet.EndpointIndependent, FilteringBehavior: vnet.EndpointIndependent}
 		other  = vnet.NATType{MappingBehavior: vnet.EndpointAddrPortDependent, FilteringBehavior: vnet.EndpointAddrPortDependent}
 	)
@@ -166,7 +166,7 @@ func TestDirect_SomebodyElse(t *testing.T) {
 				}
 				at := bytes.Index(m, []byte(what)) + len(what)
 				m = slices.Clone(m)
-				if m[at] == 'A' {
+				if m[at] == 'A' || m[at] == 'a' { // a fingerprint is the same in capitals
 					m[at] = 'B'
 				} else {
 					m[at] = 'A'

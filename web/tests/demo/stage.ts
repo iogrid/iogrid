@@ -213,7 +213,10 @@ async function begin(settings: Record<string, string>, inner: boolean) {
       child.stdout.on("data", (d) => (said += d));
       child.stderr.on("data", (d) => (said += d));
       const ended = new Promise<number>((done) => child.once("exit", (code) => done(code ?? -1)));
-      void ended.then((code) => status(id, code === 0 ? "succeeded" : "failed", code).catch(() => {}));
+      void ended.then((code) => {
+        if (code !== 0) console.log(`the device ended with ${code}:\n${said}`); // the page only says that it is gone
+        status(id, code === 0 ? "succeeded" : "failed", code).catch(() => {});
+      });
       return { ended, signal: (s: NodeJS.Signals) => child.kill(s), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
     },
   };

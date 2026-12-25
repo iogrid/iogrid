@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
+	"sync/atomic"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
@@ -30,6 +32,10 @@ const (
 // checks is how many packets a pair of addresses gets before it is given up: 5 s of them. pion gives up after seven and
 // never comes back to the pair, and a phone on a slow line can take longer until it answers.
 const checks = 25
+
+// senders is how many places this machine knocks at in one try: those that the visitor has named, and those from which a
+// packet with the password came. He can write any sender on such a packet, so without a limit he could make it knock everywhere.
+const senders = 4 * wire.Candidates
 
 // network is that of this machine. A test puts a made-up one here.
 var network transport.Net
@@ -125,9 +131,15 @@ func api(end wire.End) (*webrtc.API, error) {
 	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	s.DisableActiveTCP(true)
 	s.SetIncludeLoopbackCandidate(wire.InnerToo)
-	s.SetRemoteIPFilter(func(ip net.IP) bool {
+	ours, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	near := neighbours(ours)
+	var places atomic.Int32
+	s.SetRemoteIPFilter(func(ip net.IP) bool { // is asked once about each
 		at, ok := netip.AddrFromSlice(ip)
-		return ok && wire.Outside(at)
+		return ok && wire.Outside(at) && (wire.InnerToo || !within(near, at)) && places.Add(1) <= senders
 	})
 	// The first way that works is the right one: a better one than the direct way does not exist, and pion would wait up to
 	// a second for it.
@@ -137,6 +149,21 @@ func api(end wire.End) (*webrtc.API, error) {
 	s.SetDTLSInsecureSkipHelloVerify(true) // that is a round trip to learn what ICE knows already: he is where he says
 	s.SetSCTPMaxMessageSize(wire.MaxMessage)
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(all), webrtc.WithSettingEngine(s)), nil
+}
+
+// neighbours are the networks in which this machine has an address. With IPv6 the devices of a home have addresses of the open
+// internet, so wire.Outside lets them through. Whoever visits from the same network goes through the relay.
+func neighbours(ours []net.Addr) (near []netip.Prefix) {
+	for _, a := range ours {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			near = append(near, netip.PrefixFrom(p.Addr(), min(p.Bits(), 64)).Masked()) // with DHCPv6 it is a /128 in the /64 of the home
+		}
+	}
+	return near
+}
+
+func within(near []netip.Prefix, at netip.Addr) bool {
+	return slices.ContainsFunc(near, func(p netip.Prefix) bool { return p.Contains(at.Unmap()) })
 }
 
 // begin looks for the addresses of this machine.
