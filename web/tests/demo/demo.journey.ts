@@ -48,6 +48,9 @@ const hasColour = (page: Page, part: keyof typeof COLOURS) =>
     }, `the picture of "${part}"`)
     .toBe(true);
 
+/** The notice over the old picture. A screen reader has the same words in a place of its own. */
+const opens = (page: Page) => page.locator("p:not([role])", { hasText: /^The app opens\.$/ });
+
 const isLive = async (page: Page) => {
   const { sum } = await shows(page);
   await expect.poll(async () => (await shows(page)).sum !== sum, "the picture moves").toBe(true);
@@ -197,8 +200,31 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await expect(marks).toHaveCount(0);
     }
 
+    // The app starts again. Until it is there the old picture stays where it is, and a finger on it does nothing.
+    const place = () =>
+      screen(page).evaluate((c) => {
+        const { x, y, width, height } = c.getBoundingClientRect();
+        return [x + window.scrollX, y + window.scrollY, width, height, document.documentElement.scrollHeight];
+      });
+    const stood = await place();
     await page.getByRole("button", { name: "Start the app again" }).click();
+    await expect(opens(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("status").first()).toHaveText("The app opens.");
+    await (options.hasTouch ? screen(page).tap() : screen(page).click());
+    await hasColour(page, options.hasTouch ? "typed" : "tapped"); // the two fingers were the last
+    expect(await place()).toEqual(stood);
+    await keep(page, `${name}-16-opens`);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(300); // the colours change slowly
+    await keep(page, `${name}-17-opens-in-the-dark`);
+    await page.emulateMedia({ colorScheme: "light" });
+    await sleep(300);
+    await accessible(page, "while the app opens");
+    await expect(opens(page)).toHaveCount(0);
+    await expect(page.getByRole("status").first()).toHaveText("Shop is running.");
     await hasColour(page, "start");
+    await isLive(page);
+    await hasColour(page, "start"); // the tap did not come after all
     await expect(page.getByText("The app waits for a text.")).toBeHidden();
     await page.getByRole("button", { name: "Turn" }).click();
     await hasColour(page, "wide");
@@ -408,6 +434,8 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await page.keyboard.type("x");
   await hasColour(page, "typed");
   await press("Start the app again", "Space"); // Tab leaves the screen
+  await expect(opens(page)).toBeInViewport({ ratio: 1 });
+  await accessible(page, "while the app opens, in the dark");
   await hasColour(page, "start");
 
   // A tap and a swipe, without a mouse: the picture changes only when a finger went up.

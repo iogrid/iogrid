@@ -62,6 +62,12 @@ const STEPS: Record<string, string> = {
   running: "The first picture is on its way.",
 };
 
+/** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
+export const NOT_THERE: Record<string, string> = {
+  launching: STEPS.launching!,
+  app_stopped: "The app has stopped. Press “Start the app again”.",
+};
+
 /** What happens now, before the first picture. */
 export function waitingFor(s: DemoState, device?: string): string {
   if (s.state !== "waiting") return (device && STEPS[device]) || "A Mac prepares a fresh machine for you.";

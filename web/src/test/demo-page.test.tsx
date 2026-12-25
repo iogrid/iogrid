@@ -53,6 +53,12 @@ const press = async (name: string) => {
   });
 };
 
+/** The line is gone, and the page tries again at once. */
+const lose = () => {
+  act(() => Socket.all.at(-1)!.onclose!({ code: 1006 }));
+  act(() => void window.dispatchEvent(new Event("online")));
+};
+
 /** The browser shows the page, or something else. */
 const visible = (now: boolean) => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
@@ -375,10 +381,6 @@ describe("a demo", () => {
 
   it("what is lost is kept for as long as the server says", () => {
     say({ t: "demo", ...demo, away_seconds: 300 });
-    const lose = () => {
-      act(() => Socket.all.at(-1)!.onclose!({ code: 1006 }));
-      act(() => void window.dispatchEvent(new Event("online")));
-    };
     lose();
     lose();
     expect(screen.getByText("The connection was lost. We try again. Your place is kept for 5 minutes.")).toBeVisible();
@@ -529,5 +531,90 @@ describe("a demo", () => {
     }
     vi.useRealTimers();
     expect(screen.getByText(/does not let this page keep a connection open/)).toBeVisible();
+  });
+});
+
+describe("an app that starts again", () => {
+  const OPENS = "The app opens.";
+  const STOPPED = "The app has stopped. Press “Start the app again”.";
+  const LOST = "The connection was lost. We try again.";
+  const is = (state: string) => say({ t: "state", state });
+  /** What lies on top of the page, and what a screen reader says. */
+  const says = () => [
+    [...document.querySelectorAll(".fixed > p")].map((p) => p.textContent),
+    screen.getAllByRole("status")[0]!.textContent,
+  ];
+  const nothing = [[], "Shop is running."];
+  const both = (words: string) => [[words], words];
+  let canvas: HTMLElement;
+  beforeEach(async () => {
+    open(`#${REFERENCE}`);
+    await press("Start");
+    canvas = await picture();
+    is("running");
+    expect(says()).toEqual(nothing);
+  });
+
+  it.each([
+    ["it is there", ["launching", "running"]],
+    ["it does not start", ["launching", "app_stopped"]],
+    ["it shows up late, by itself", ["launching", "app_stopped", "running"]],
+    ["he presses twice", ["launching", "launching", "running"]],
+    ["it stops at once, and he tries again", ["launching", "running", "app_stopped", "launching", "running"]],
+  ])("each state has its words, until the next one: %s", (_, states) => {
+    for (const state of states) {
+      is(state);
+      expect(says(), state).toEqual(state === "launching" ? both(OPENS) : state === "app_stopped" ? both(STOPPED) : nothing);
+    }
+  });
+
+  it("without a line it says only that, and then what the server says", () => {
+    is("launching");
+    lose();
+    expect(says(), "a short break").toEqual(both(OPENS));
+    lose();
+    expect(says()).toEqual([[LOST], LOST]);
+    const back = (state: string) => {
+      say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+      is(state);
+    };
+    back("launching");
+    expect(says(), "it still opens").toEqual(both(OPENS));
+    lose();
+    lose();
+    back("running");
+    expect(says(), "it was there before the line was").toEqual(nothing);
+  });
+
+  it("no finger of the old picture lands in the new one", async () => {
+    const finger = (what: string) => fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    const tap = ["down 0.25 0.25", "up 0.25 0.25"];
+    finger("down");
+    is("launching");
+    expect(touches(), "the one that was down goes up").toEqual(tap);
+    finger("up");
+    finger("down");
+    finger("up");
+    finger("down");
+    is("running");
+    finger("up");
+    expect(touches(), "nothing goes down, also not for the app that is there now").toEqual(tap);
+    finger("down");
+    finger("up");
+    expect(touches(), "the next one is one again").toEqual([...tap, ...tap]);
+  });
+
+  it("the finger of the keys rests too, and what he types waits for the app", async () => {
+    await press("Tap with keys");
+    vi.useFakeTimers({ now: Date.now() });
+    fireEvent.keyDown(canvas, { key: "ArrowUp", shiftKey: true });
+    is("launching");
+    expect(touches()).toEqual(["down 0.5 0.6", "up 0.5 0.6"]);
+    vi.advanceTimersByTime(1000);
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    fireEvent.keyUp(canvas, { key: "Enter" });
+    expect(touches()).toHaveLength(2);
+    fireEvent.keyDown(canvas, { key: "a" });
+    expect(Socket.all.at(-1)!.sent.at(-1)).toEqual({ t: "text", text: "a" });
   });
 });

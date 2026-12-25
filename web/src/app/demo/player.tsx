@@ -13,6 +13,7 @@ import { keyMessage, textMessages, typed, type DemoState, type FromServer, type 
 import { Screen } from "@/lib/demo/screen";
 import {
   A_WAIT_ENDS,
+  NOT_THERE,
   REASONS,
   REFUSALS,
   UNHEARD,
@@ -169,6 +170,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
   }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We look for your demo.";
+  const notThere = picture ? NOT_THERE[device ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
 
   return (
@@ -179,7 +181,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
       )}
     >
       <p role="status" className="sr-only">
-        {lost > 1 ? "The connection was lost. We try again." : picture ? `${app} is running.` : happens}
+        {lost > 1 ? "The connection was lost. We try again." : picture ? (notThere ?? `${app} is running.`) : happens}
       </p>
 
       <div className="lg:col-start-2">
@@ -202,14 +204,15 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
             </Notice>
           )}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
-          {device === "app_stopped" && picture && <Notice>The app has stopped. Press “Start the app again”.</Notice>}
+          {/* Without a line nobody knows. The next one says it again. */}
+          {lost < 2 && notThere && <Notice>{notThere}</Notice>}
         </Notices>
       </div>
 
       {!picture && <Waiting state={state} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        <Phone ref={canvas} app={app} tell={tell} two={two} keys={keys} keysHelp={keysHelp} />
+        <Phone ref={canvas} app={app} tell={tell} opens={picture && device === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
       </div>
 
       {picture ? (
@@ -332,6 +335,8 @@ function Waiting({ state, happens, held }: { state?: DemoState & { at: number };
 interface PhoneProps {
   app: string;
   tell(m: ToServer): void;
+  /** The app is not there yet, and the picture is the old one. */
+  opens: boolean;
   /** One pointer is two fingers. */
   two: boolean;
   /** The arrow keys and Enter are a finger. */
@@ -344,7 +349,7 @@ interface PhoneProps {
 const STAY_EVERY = 10_000;
 
 /** The screen of the iPhone. */
-const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, two, keys, keysHelp }, ref) {
+const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, opens, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
   const help = React.useId();
@@ -363,6 +368,7 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
     return { fingers, keyFinger: new KeyFinger(place, fingers, moved) };
   }, [tell]);
   fingers.two = two;
+  fingers.off = opens;
 
   React.useEffect(() => {
     const leave = () => fingers.liftAll();
@@ -372,6 +378,9 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
       keyFinger.stop();
     };
   }, [fingers, keyFinger]);
+  React.useEffect(() => {
+    if (opens) fingers.liftAll();
+  }, [opens, fingers]);
 
   const marks = pair.length > 0 ? pair : keys ? (two ? [point, other(point)] : [point]) : [];
 
