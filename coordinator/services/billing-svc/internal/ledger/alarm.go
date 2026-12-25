@@ -104,14 +104,14 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, log *slog.Logger) {
 	}
 }
 
-// lookAtHolds raises an alarm for each hold older than three days, longer than any
-// build waits and runs, and deletes the holds of 0 after one day.
+// lookAtHolds raises an alarm for each hold that nobody has renewed for three days, longer
+// than any build with a fixed time waits and runs, and deletes the holds of 0 after one day.
 func (l *Ledger) lookAtHolds(ctx context.Context) error {
 	if _, err := l.pool.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text)
 		SELECT 'old_hold', build_id, 'Build ' || build_id || ' has held credit of workspace ' || workspace_id
 		       || ' for more than three days. If it has ended, give the credit back with a refund.'
-		  FROM credit_hold WHERE closed_at IS NULL AND created_at < now() - interval '3 days'
+		  FROM credit_hold WHERE closed_at IS NULL AND coalesce(renewed_at, created_at) < now() - interval '3 days'
 		    ON CONFLICT (kind, reference) DO NOTHING`); err != nil {
 		return err
 	}

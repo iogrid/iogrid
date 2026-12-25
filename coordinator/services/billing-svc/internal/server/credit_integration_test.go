@@ -52,6 +52,10 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	want := func(secs string) string {
 		return `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":` + secs + `}`
 	}
+	renewable := `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":600,"renewable":true}`
+	more := func(slice, minutes string) string {
+		return `{"workspace_id":"` + ws + `","slice":` + slice + `,"minutes":` + minutes + `}`
+	}
 	run := func(end string) string {
 		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac + `"}`
 	}
@@ -94,6 +98,19 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"a charge nobody knows", "POST", hold("7") + "/close", run("10:05:01"), 404, map[string]any{"code": "unknown_build"}},
 		{"refund", "POST", hold("2") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"charged": "3000000000", "refunded": true}},
 		{"refund, unknown", "POST", hold("8") + "/refund", `{"by":"op","reason":"x"}`, 404, map[string]any{"code": "unknown_build"}},
+
+		{"a phone", "POST", hold("a"), renewable, 200, map[string]any{"state": "open", "reserved_minutes": 10.0}},
+		{"its next slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "reserved": "10000000000", "slice": 1.0}},
+		{"the same slice", "POST", hold("a") + "/extend", more("1", "20"), 200, map[string]any{"reserved_minutes": 20.0, "slice": 1.0}},
+		{"as much as there is", "POST", hold("a") + "/extend", more("2", "50"), 200, map[string]any{"reserved_minutes": 40.0, "slice": 2.0}},
+		{"no credit left", "POST", hold("a") + "/extend", more("3", "50"), 402,
+			map[string]any{"code": "insufficient_credit", "needed": "5000000000", "available": "0"}},
+		{"a phone that ran for days", "POST", hold("a") + "/close", `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2027-03-30T10:00:00Z","provider_id":"` + mac + `"}`, 200,
+			map[string]any{"charged_minutes": 40.0}},
+		{"a slice after the end", "POST", hold("a") + "/extend", more("3", "50"), 409, map[string]any{"code": "hold_closed"}},
+		{"a slice for nobody", "POST", hold("9") + "/extend", more("1", "20"), 404, map[string]any{"code": "unknown_build"}},
+		{"it was our fault", "POST", hold("a") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"refunded": true}},
+
 		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
 		{"alarm with the longest texts", "POST", "/v1/alarms", `{"kind":"` + wide(200) + `","reference":"` + wide(200) + `","text":"` + wide(2000) + `"}`, 200, nil},
 		{"no such alarm", "POST", "/v1/alarms/999999999/close", `{"by":"op"}`, 404, map[string]any{"code": "unknown_alarm"}},

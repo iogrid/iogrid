@@ -29,6 +29,7 @@ const (
 	HoldClosed         = "hold_closed"
 	OtherContent       = "other_content"
 	UnknownBuild       = "unknown_build"
+	KeyRevoked         = "key_revoked"
 	UnknownAlarm       = "unknown_alarm"
 	GrantTooLarge      = "grant_too_large"
 	GrantsUsedUp       = "grants_used_up"
@@ -70,7 +71,7 @@ type Limits struct {
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
 }
 
-// Ledger is the only writer of the tables of migration 0011.
+// Ledger is the only writer of the tables of the migrations 0011 and 0016.
 type Ledger struct {
 	pool   *pgxpool.Pool
 	limits Limits
@@ -91,6 +92,9 @@ type Hold struct {
 	CreatedAt       time.Time
 	ClosedAt        *time.Time
 	Refunded        bool
+
+	FirstMinutes *int // of a hold that grows: what it began with. nil: it never grows
+	Slice        int  // the last one that it grew by
 }
 
 func (h Hold) Reserved() int64 { return h.Price * int64(h.ReservedMinutes) }
@@ -141,19 +145,24 @@ func post(ctx context.Context, tx pgx.Tx, e entry) error {
 		e.workspace, e.kind, e.reference, e.available, e.reserved, e.who, e.why); err != nil {
 		return err
 	}
+	return move(ctx, tx, e.workspace, e.available, e.reserved)
+}
+
+// move changes the balance of a workspace whose row is locked.
+func move(ctx context.Context, tx pgx.Tx, workspace uuid.UUID, available, reserved int64) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE credit_account SET available = available + $2, reserved = reserved + $3, updated_at = now()
-		 WHERE workspace_id = $1`, e.workspace, e.available, e.reserved)
+		 WHERE workspace_id = $1`, workspace, available, reserved)
 	return err
 }
 
 const holdColumns = `h.build_id, h.workspace_id, h.api_key, h.price, h.reserved_minutes, h.charged_minutes,
-	h.provider_id, h.reason, h.created_at, h.closed_at,
+	h.provider_id, h.reason, h.created_at, h.closed_at, h.first_minutes, h.slice,
 	EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id)`
 
 func (h *Hold) columns() []any {
 	return []any{&h.BuildID, &h.WorkspaceID, &h.APIKey, &h.Price, &h.ReservedMinutes, &h.ChargedMinutes,
-		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.Refunded}
+		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.FirstMinutes, &h.Slice, &h.Refunded}
 }
 
 type querier interface {
@@ -177,6 +186,9 @@ type Order struct {
 	WorkspaceID uuid.UUID
 	APIKey      string
 	Minutes     int
+	// Renewable: the build has no time limit. Minutes are the first slice, of which it gets
+	// what the credit pays for, one minute at least; Extend takes the next.
+	Renewable bool
 }
 
 // Reserve moves the credit for the longest time that the build may take from the
@@ -193,6 +205,9 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 		if err != nil {
 			return nil, err
 		}
+		if o.Renewable {
+			o.Minutes = int(min(int64(o.Minutes), max(a.available/price, 1)))
+		}
 		needed := price * int64(o.Minutes)
 
 		h, err := find(ctx, tx, o.BuildID)
@@ -207,7 +222,8 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 				return refuse(h.Reason, needed, a.available), nil
 			case h.ClosedAt != nil:
 				return &Refusal{Code: HoldClosed, Message: "the hold of this build is closed"}, nil
-			case h.APIKey != o.APIKey || h.ReservedMinutes != o.Minutes:
+			case h.APIKey != o.APIKey || h.Renewable() != o.Renewable ||
+				!o.Renewable && h.ReservedMinutes != o.Minutes:
 				return &Refusal{Code: OtherContent, Message: "this build has a hold for another time or key"}, nil
 			}
 			out = *h
@@ -225,8 +241,9 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 			return refuse(reason, needed, a.available), err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO credit_hold (build_id, workspace_id, api_key, price, reserved_minutes)
-			 VALUES ($1, $2, $3, $4, $5)`, o.BuildID, o.WorkspaceID, o.APIKey, price, o.Minutes); err != nil {
+			`INSERT INTO credit_hold (build_id, workspace_id, api_key, price, reserved_minutes, first_minutes)
+			 VALUES ($1, $2, $3, $4, $5::integer, CASE WHEN $6::boolean THEN $5::integer END)`,
+			o.BuildID, o.WorkspaceID, o.APIKey, price, o.Minutes, o.Renewable); err != nil {
 			return nil, err
 		}
 		if err := post(ctx, tx, entry{o.WorkspaceID, "reserve", o.BuildID, -needed, needed, buildGateway, ""}); err != nil {
@@ -246,15 +263,16 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 const buildGateway = "build-gateway"
 
 // reasonAgainst returns why the order is refused, or "". First what stays true
-// when the open builds have ended, then what changes with them.
+// when the open builds have ended, then what changes with them. The minutes of a day are
+// a limit for builds with a fixed time: one without is limited by the credit alone.
 func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a account, needed int64) (string, error) {
 	var all, open, inHour, held, charged int
 	if err := tx.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE closed_at IS NULL),
 		       count(*) FILTER (WHERE closed_at IS NULL AND api_key = $2),
 		       count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND api_key = $2),
-		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2), 0),
-		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2), 0)
+		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2 AND first_minutes IS NULL), 0),
+		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2 AND first_minutes IS NULL), 0)
 		  FROM credit_hold
 		 WHERE workspace_id = $1 AND reserved_minutes > 0
 		   AND (closed_at IS NULL OR closed_at > now() - interval '24 hours')`,
@@ -266,13 +284,13 @@ func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a accoun
 		return AccountFrozen, nil
 	case a.available+a.reserved < needed:
 		return InsufficientCredit, nil
-	case charged+o.Minutes > l.limits.MinutesPerDay:
+	case !o.Renewable && charged+o.Minutes > l.limits.MinutesPerDay:
 		return DailyLimitReached, nil
 	case inHour >= l.limits.BuildsPerHour:
 		return "submissions", nil
 	case open >= l.limits.OpenBuilds || all >= l.limits.WorkspaceOpenBuilds:
 		return "open_builds", nil
-	case charged+held+o.Minutes > l.limits.MinutesPerDay:
+	case !o.Renewable && charged+held+o.Minutes > l.limits.MinutesPerDay:
 		return "minutes", nil
 	case a.available < needed:
 		return "credit", nil
@@ -301,23 +319,11 @@ func (l *Ledger) Good(ctx context.Context, build string) (*Hold, string, error) 
 	if h.ClosedAt != nil {
 		return h, HoldClosed, nil
 	}
-	var frozen, revoked bool
-	// A key without an id comes from the settings of build-gateway, which has checked it.
-	key, noID := uuid.Parse(h.APIKey)
-	if err := l.pool.QueryRow(ctx, `
-		SELECT frozen_at IS NOT NULL,
-		       $2 AND NOT EXISTS (SELECT 1 FROM api_key WHERE id = $3 AND revoked_at IS NULL)
-		  FROM credit_account WHERE workspace_id = $1`,
-		h.WorkspaceID, noID == nil, key).Scan(&frozen, &revoked); err != nil {
+	reason, err := standing(ctx, l.pool, h)
+	if err != nil {
 		return nil, "", err
 	}
-	switch {
-	case frozen:
-		return h, AccountFrozen, nil
-	case revoked:
-		return h, "key_revoked", nil
-	}
-	return h, "", nil
+	return h, reason, nil
 }
 
 // Run is what is charged for: a started minute from Started to Finished, on one Mac.
@@ -390,15 +396,20 @@ func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, r
 	return out, err
 }
 
-// end closes an open hold and charges the minutes.
+// end closes an open hold and charges the minutes. What a hold grew by was never an entry:
+// it goes back first, and the entry 'close' says what the build cost more, or less, than
+// the entry 'reserve' has booked.
 func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, mac *uuid.UUID, who, why string) (*Hold, error) {
 	if _, err := tx.Exec(ctx,
 		`UPDATE credit_hold SET closed_at = clock_timestamp(), charged_minutes = $2, provider_id = $3 WHERE build_id = $1`,
 		h.BuildID, minutes, mac); err != nil {
 		return nil, err
 	}
-	back := h.Reserved() - h.Price*int64(minutes)
-	if err := post(ctx, tx, entry{h.WorkspaceID, "close", h.BuildID, back, -h.Reserved(), who, why}); err != nil {
+	if err := move(ctx, tx, h.WorkspaceID, h.grown(), -h.grown()); err != nil {
+		return nil, err
+	}
+	booked := h.Reserved() - h.grown()
+	if err := post(ctx, tx, entry{h.WorkspaceID, "close", h.BuildID, booked - h.Price*int64(minutes), -booked, who, why}); err != nil {
 		return nil, err
 	}
 	return find(ctx, tx, h.BuildID)

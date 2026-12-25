@@ -59,8 +59,8 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 10 {
-		t.Errorf("%d routes were tried, want 10", n)
+	if n != 11 {
+		t.Errorf("%d routes were tried, want 11", n)
 	}
 }
 
@@ -106,6 +106,10 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{aHold, `{` + ws + `,"api_key":"ci","timeout_secs":60,"price":"1"}`},
 		{"/v1/credit/holds/" + strings.ToUpper(aBuild), `{` + ws + `,"api_key":"ci","timeout_secs":60}`},
 		{"/v1/credit/holds/b1", `{` + ws + `,"api_key":"ci","timeout_secs":60}`},
+		{aHold + "/extend", `{"slice":1,"minutes":20}`},
+		{aHold + "/extend", `{` + ws + `,"minutes":20}`},
+		{aHold + "/extend", `{` + ws + `,"slice":1}`},
+		{aHold + "/extend", `{` + ws + `,"slice":1,"minutes":9999999}`},
 		{aHold + "/close", `{}`},
 		{aHold + "/close", `{` + run + `}`},
 		// A misspelt end must not close the hold with nothing.

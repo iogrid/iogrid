@@ -45,6 +45,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	ledgerRoutes := map[string]string{
 		"POST /v1/credit/holds/{buildID}":               workload.BuildGateway,
 		"GET /v1/credit/holds/{buildID}":                workload.BuildGateway,
+		"POST /v1/credit/holds/{buildID}/extend":        workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/close":         workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/refund":        workload.GatewayBFF,
 		"POST /v1/credit/grants":                        workload.GatewayBFF,
