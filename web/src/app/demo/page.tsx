@@ -20,10 +20,10 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 /** Where a link to a demo leads: /demo#<reference> (ADR 0006). */
-export default function DemoPage() {
+export default async function DemoPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   return (
     <VisitorPage>
-      <Demo buildUrl={buildUrl()} />
+      <Demo buildUrl={buildUrl()} own={"window" in (await searchParams)} />
       <noscript>
         <p className="container-page relative z-[60] py-6">This page needs JavaScript to show a live picture.</p>
       </noscript>

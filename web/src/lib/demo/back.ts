@@ -17,9 +17,10 @@ export function holdBack(back: () => void): () => void {
   if (!isHeld()) put(); // it is there after a reload
   const moved = () => {
     if (isHeld()) return;
+    const link = window.location.hash !== ""; // the same link once more in this tab, and no step back
     put();
     if (own) own = false;
-    else back();
+    else if (!link) back();
   };
   window.addEventListener("popstate", moved);
   return () => {
