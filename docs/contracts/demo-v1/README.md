@@ -42,7 +42,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right` |
 | `{"t":"button","name":"home"}` | our page does not send it: a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
-| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `launching` to the next state: it was meant for the old picture |
+| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |

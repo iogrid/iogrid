@@ -55,6 +55,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
+  /** He wants the app started again, and the device has not answered yet: it may be at something else. */
+  const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
   const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
   const [picture, setPicture] = React.useState(false);
@@ -86,6 +88,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
           screen.begin(m);
           return;
         case "state":
+          setAgain(false);
           return setDevice(m.state);
         case "keyboard":
           return setKeyboard(m.shown);
@@ -170,7 +173,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
   }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
-  const notThere = picture ? NOT_THERE[device ?? ""] : undefined;
+  const now = again ? "launching" : device;
+  const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
 
   return (
@@ -212,7 +216,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
       {!picture && <Waiting state={state} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        <Phone ref={canvas} app={app} tell={tell} opens={picture && device === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
+        <Phone ref={canvas} app={app} tell={tell} opens={picture && now === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
       </div>
 
       {picture ? (
@@ -225,6 +229,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
           keys={keys}
           keysHelp={keysHelp}
           onKeys={setKeys}
+          onRestart={() => {
+            tell({ t: "restart" });
+            setAgain(true); // until the next state, which a new line begins with too
+          }}
           onEnd={() => question.current!.showModal()}
         />
       ) : (
@@ -450,9 +458,10 @@ function Tools(props: {
   keys: boolean;
   keysHelp: string;
   onKeys(on: boolean): void;
+  onRestart(): void;
   onEnd(): void;
 }) {
-  const { tell, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onEnd } = props;
+  const { tell, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
   return (
     <div className="space-y-5 lg:col-start-2">
       <div>
@@ -466,7 +475,7 @@ function Tools(props: {
           <Switch on={keys} onChange={onKeys}>
             <Keyboard aria-hidden="true" className="h-4 w-4" /> Tap with keys
           </Switch>
-          <Button variant="secondary" size="lg" className="col-span-2" onClick={() => tell({ t: "restart" })}>
+          <Button variant="secondary" size="lg" className="col-span-2" onClick={onRestart}>
             <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
           </Button>
           <End text="End" onEnd={onEnd} className="col-span-2" />

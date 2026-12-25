@@ -604,6 +604,23 @@ describe("an app that starts again", () => {
     expect(touches(), "the next one is one again").toEqual([...tap, ...tap]);
   });
 
+  it("from the press on, also when the device is still at something else", async () => {
+    await press("Start the app again");
+    expect(says()).toEqual(both(OPENS));
+    fireEvent(canvas, new MouseEvent("pointerdown", { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    expect(touches()).toEqual([]);
+    is("launching");
+    expect(says()).toEqual(both(OPENS));
+    is("running");
+    expect(says()).toEqual(nothing);
+
+    await press("Start the app again");
+    lose(); // nobody knows whether the wish got there: the new line says how it is
+    say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+    is("running");
+    expect(says()).toEqual(nothing);
+  });
+
   it("the finger of the keys rests too, and what he types waits for the app", async () => {
     await press("Tap with keys");
     vi.useFakeTimers({ now: Date.now() });

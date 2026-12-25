@@ -192,26 +192,23 @@ maker can make a new link, and an operator can open the old one again (runbook).
 **No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with
 the same inside address (measured by the platform). A limit on it would count the whole world as one visitor, and one
 stranger could close all demos. So what counts is what somebody has: a link, a workspace, a demo. What strangers without
-any of them can use is shared, and only a flood of calls lets one of them shut the others out:
+any of them can use is shared, with places of its own, so that neither the builds nor a demo that runs feel it. A flood of calls is
+the business of the entry in front:
 
 - **Tries with an unknown reference** have no limit: 256 random bits cannot be guessed. Such a try is answered after one read of an
   index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
   builds keep theirs. Up to 2000 calls wait for one of the four, up to 3 s, in the order in which they came; whoever is one too many
-  hears `503 busy` at once. So who calls faster than the four can answer, some thousand times a second, does keep visitors out for as
-  long as he goes on. He does not reach the demos that run or begin: the keys that `demo-gateway` asks about have 2 places of their
-  own. The body of a call has 64 KB and 20 s, as at most routes of the service, and a start takes its place only when it is
+  hears `503 busy` at once. The demos that run or begin do not wait there: the keys that `demo-gateway` asks about have 2 places of
+  their own. The body of a call has 64 KB and 20 s, as at most routes of the service, and a start takes its place only when it is
   there.
 - **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go, at once and
   without the word that a WebSocket ends with: waiting for its answer would keep thousands of them in a flood. The page
-  shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round
-  trip that the page needs for its key, about 1000 a second at 100 ms, and go on with it: the page tries again by itself.
+  shows its key at once, so 100 silent sockets do not keep it out, and it tries again by itself.
 - **Devices whose key is not checked yet:** 100 wait in each pod, one more hears `503` and tries again. Keys are checked 10 at a
   time.
 - **Sockets of a demo that this pod has** wait behind none of those: nobody can guess the id of a demo, so its visitor and its device
   have places of their own. Its visitor does know it, so not more than 8 devices of one demo wait.
 - **Sockets with a key:** 8 of one demo, 400 in each pod.
-
-A flood that fills the line of the entry itself is the business of the entry.
 
 ### 8. What is never stored or logged
 
@@ -233,11 +230,11 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | S | a program of the maker in the VM plays the device | it can: the app's maker owns this order. It reaches only this visitor's page, which takes pictures and five kinds of short messages, and shows no text of a device as HTML |
 | T | huge or broken messages | size, rate and form are checked before anything is passed on; JSON must have one `t`, once |
 | R | who made a link that is misused? | link, workspace and user are stored; the maker answers for the app, an operator ends the link |
-| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone says that it is at a made-up place, and its other programs are covered, Safari too. **What is left:** the app itself, or a page of the web inside it, can show the address of the line, and such a page can lead on to any other; every server that the app calls sees that address, and so the region. The maker of the app answers for that, and reads it when he makes the link |
+| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone says that it is at a made-up place, and its other programs are covered, Safari too. **What is left:** every server that the app calls sees the address of the line, and so the region, and the app itself can show it. The maker of the app answers for that, and reads it when he makes the link |
 | I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
-| D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up. What a flood of calls still does: section 7 |
+| D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up: section 7 |
 | D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
@@ -268,10 +265,8 @@ web that the app opens inside itself.
 - `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in
   `infra/k8s/connections.yaml`), and `build-gateway` counts their calls, not this one. Before `build-gateway` refuses callers without
   such a token, `demo-gateway` needs it as well: that mark in its row, the volume, and its name in `coordinator/shared/workload`.
-- **Who makes a second account is a second person.** Each brings him 2 places and a turn of his own, for one successful build and pages
-  that stay open. Nothing here can tell them apart. An operator sees them in the table of the links and can end those (runbook).
-- **Who has a link can end it.** He can use up its 20 starts, and three demos in which he takes the places of the device away look as
-  if the app did not start. The maker makes a new link.
+- **A person is known by his account only.** An operator sees the makers in the table of the links and can end those (runbook).
+- **Who has a link can use it up.** So the maker gives it to people whom he knows, and makes a new one when it is over.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
 - A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
 - No sound.
