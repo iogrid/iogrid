@@ -88,7 +88,7 @@ type Mail func(ctx context.Context, subject, text string) error
 
 // Watch looks at the holds and mails the new alarms, now and once a minute, and checks the
 // books, now and once a day. Every replica does it: what one has done, the others find
-// done. It also mails the owners of the Macs. A nil mail sends none.
+// done. It also approves the payouts and mails the owners of the Macs. A nil mail sends none.
 func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
 	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
@@ -101,6 +101,9 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.
 		}
 		if err := l.lookAtHolds(ctx); err != nil {
 			log.Error("the holds could not be looked at", slog.String("error", err.Error()))
+		}
+		if err := errors.Join(l.makePayouts(ctx), l.lookAtPayouts(ctx)); err != nil {
+			log.Error("the payouts could not be made", slog.String("error", err.Error()))
 		}
 		if mail != nil {
 			if err := l.mailAlarms(ctx, mail); err != nil {

@@ -144,6 +144,12 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 			if status == Ended {
 				return s.answer(ctx, tx, id, answer)
 			}
+			if held && req.As == AsViewer {
+				// He may be gone before the pod with the session says that he was here, see expire.
+				if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET viewer_seen_at = now() WHERE id = $1`, id); err != nil {
+					return err
+				}
+			}
 			if held {
 				answer.Epoch, answer.Holder, answer.Had = epoch, holder, again != nil
 				return s.answer(ctx, tx, id, answer)

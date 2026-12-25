@@ -1,13 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, Keyboard, RefreshCw, RotateCw } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { FocusedHeading } from "@/components/visitor-message";
-import { demoState, isPhone, keepStart, recall, remember, socketUrl } from "@/lib/demo/calls";
+import { demoState, keepAlso, recall, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
+import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
 import { isCut, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
@@ -15,7 +13,6 @@ import { Ways, type Route } from "@/lib/demo/ways";
 import {
   ENDING,
   NOT_ENDED,
-  NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
   STILL_ENDING,
   TAKES_LONGER,
@@ -23,17 +20,13 @@ import {
   UNKNOWN,
   ended,
   isKept,
-  phoneOf,
   waitingFor,
   type Words,
-  untilWhen,
 } from "@/lib/demo/words";
-import { platformOf } from "@/lib/platform";
 import { useTitle } from "@/lib/use-title";
-import { cn } from "@/lib/utils";
 
 import { FullView } from "./full-view";
-import { End, EndIt, Notice, Question, Status, Switch, TypeField, Waiting, Warning } from "./parts";
+import { Question } from "./parts";
 import { Phone } from "./phone";
 
 interface Props {
@@ -46,8 +39,13 @@ interface Props {
   held: boolean;
   /** Everything goes through the relay: he does not want the machine to see his address. */
   apart: boolean;
+  /** The page that opened this window wants the end. */
+  end: boolean;
   onOver(words: Words): void;
   onElsewhere(): void;
+  /** He came back, and our service does not know his demo any more. */
+  onGone(): void;
+  onHere(h: Pick<Here, "says" | "stays" | "note" | "ending">): void;
 }
 
 /** After so many tries in a row the page asks without the socket. */
@@ -57,13 +55,11 @@ const ASK_AFTER = 4;
 const BACK_FOR = 30_000;
 
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
-export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, onElsewhere }: Props) {
+export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOver, onElsewhere, onGone, onHere }: Props) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const video = React.useRef<HTMLVideoElement>(null);
   const glass = React.useRef<HTMLCanvasElement>(null);
   const question = React.useRef<HTMLDialogElement>(null);
-  /** On a phone the app has the whole screen. */
-  const [full] = React.useState(isPhone);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
@@ -74,23 +70,26 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
+  const [open, setOpen] = React.useState(false);
   const [lost, setLost] = React.useState(0);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
   const keysHelp = React.useId();
   const [ending, setEnding] = React.useState(() => recall().ending === true);
-  const wants = React.useRef(ending); // the same, for the connection
   /** That takes longer than it should. */
   const [slow, setSlow] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
-  const ends = React.useRef({ onOver, onElsewhere });
-  ends.current = { onOver, onElsewhere };
+  const ends = React.useRef({ onOver, onElsewhere, onGone });
+  ends.current = { onOver, onElsewhere, onGone };
+  /** Our service has told this page about the demo. */
+  const known = React.useRef(first !== undefined);
 
   React.useEffect(() => {
     const over = (m: Pick<DemoState, "reason" | "idle_seconds">) => ends.current.onOver(ended(m));
-    const edges = glass.current ? new Edges(glass.current, glass.current.parentElement!) : undefined;
+    const unknown = () => (known.current ? ends.current.onOver(UNKNOWN) : ends.current.onGone());
+    const edges = new Edges(glass.current!, glass.current!.parentElement!);
     const seen = () => {
       setPicture(true);
       ways.picture();
@@ -102,6 +101,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     const message = (m: FromServer) => {
       switch (m.t) {
         case "demo":
+          known.current = true;
           if (m.state === "ended") over(m);
           else setState({ ...m, at: Date.now() });
           return;
@@ -123,28 +123,30 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     const connection = new Connection(socketUrl(buildUrl, id), viewerKey, {
       message,
       picture: (p) => screen.picture(p),
-      anew: () => ways.anew(),
+      anew() {
+        setOpen(false);
+        ways.anew();
+      },
       link(link, tries) {
         opened ||= link === "open";
+        setOpen(link === "open");
         setLost(tries);
         if (tries > 0) setWarning(undefined); // the next connection says it again if it is still so
         if (link === "open") {
           setBlocked(false);
-          // The service may have another pod now, which knows nothing of it.
-          if (wants.current) tell({ t: "end" });
-          else if (Date.now() - back < BACK_FOR) tell({ t: "stay" });
+          if (Date.now() - back < BACK_FOR) tell({ t: "stay" });
         }
         if (tries === 0 || tries % ASK_AFTER !== 0) return;
         void demoState(buildUrl, id, viewerKey).then((a) => {
           if (gone) return;
           if (a.ok && a.value.state === "ended") over(a.value);
           else if (a.ok) setBlocked(!opened); // the service is there, and only the socket is not
-          else if (a.refused === "not_found") ends.current.onOver(UNKNOWN);
+          else if (a.refused === "not_found") unknown();
         });
       },
       closed(why) {
         if (why === "elsewhere") return ends.current.onElsewhere();
-        if (why === "unknown") return ends.current.onOver(UNKNOWN);
+        if (why === "unknown") return unknown();
         // The state came before, unless it was lost on the way.
         void demoState(buildUrl, id, viewerKey).then((a) => {
           if (!gone) over(a.ok ? a.value : { reason: "interrupted" });
@@ -171,7 +173,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       ways.close();
       connection.stop();
       screen.close();
-      edges?.close();
+      edges.close();
     };
   }, [buildUrl, id, viewerKey, apart, tell]);
 
@@ -183,29 +185,37 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     return () => clearInterval(t);
   }, [picture, state, device]);
   React.useEffect(() => {
-    if (progress && progress.step !== recall().start?.step) keepStart(progress);
+    if (progress && progress.step !== recall().start?.step) keepAlso({ start: progress });
   }, [progress]);
 
-  const end = () => {
-    setEnding(true);
-    wants.current = true;
-    remember({ ...recall(), ending: true }); // so a page that is loaded again goes on with it
-    tell({ t: "end" });
-  };
+  React.useEffect(() => {
+    if (end) setEnding(true);
+  }, [end]);
+  // Nothing but this ends the phone, and until then its maker pays. So each new connection says it again: the service may have
+  // another pod by then, which knows nothing of it.
+  React.useEffect(() => {
+    if (!ending) return;
+    keepAlso({ ending: true });
+    if (open) tell({ t: "end" });
+  }, [ending, open, tell]);
   React.useEffect(() => {
     setSlow(false);
-    if (!ending || lost > 0) return;
+    if (!ending) return;
     const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
-  }, [ending, lost]);
+  }, [ending, open]);
 
-  // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
+  // The visitor may be in another tab while the machine starts.
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   /** The machine has no line, and that takes long. */
   const away = device === "away";
-  useTitle(ending ? "Ending the demo" : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
+  const words = ending ? "Ending the demo" : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting";
+  useTitle(words);
+  const stays = state && state.away_seconds === undefined;
+  const note = !ending ? undefined : !slow ? ENDING : open ? STILL_ENDING : NOT_ENDED;
+  React.useEffect(() => onHere({ says: words, stays, note, ending: ending || undefined }), [words, stays, note, ending, onHere]);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -219,18 +229,16 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
-  const late = !away && progress !== undefined && isLate(progress);
+  // Only the start can take longer. A page that is loaded again begins with a step that is long over.
+  const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
   const locked = isCut(now);
   const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
-  const wide = hello !== undefined && hello.width > hello.height;
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const unended = !ending ? undefined : lost > 0 ? NOT_ENDED : slow ? STILL_ENDING : ENDING;
-  const offline = unended
-    ? unended
-    : lost < 2
+  const offline =
+    lost < 2
       ? undefined
       : blocked
         ? "Your network does not let this page keep a connection open. Another network may help."
@@ -242,218 +250,61 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
 
   const says = (
     <p role="status" className="sr-only">
-      {unended
-        ? unended
+      {note
+        ? note
         : lost > 1
-          ? "The connection was lost. We are trying again."
-          : picture
-            ? (notThere ?? `${app} is running.`)
-            : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
+        ? "The connection was lost. We are trying again."
+        : picture
+          ? (notThere ?? `${app} is running.`)
+          : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
     </p>
   );
-  const phone = (
-    <Phone
-      ref={canvas}
-      video={video}
-      edges={full ? glass : undefined}
-      app={app}
-      tell={tell}
-      opens={picture && now === "launching"}
-      locked={locked}
-      two={two}
-      keys={keys}
-      keysHelp={keysHelp}
-    />
-  );
-  // Here, so that it stays open when the picture comes. The button that opened it may be gone then.
-  const asks = <Question ref={question} onEnd={end} onClose={toPicture} />;
-
-  if (full) {
-    return (
-      <>
-        {says}
-        <FullView
-          app={app}
-          title={title}
-          state={state}
-          progress={progress}
-          happens={happens}
-          held={held}
-          hello={hello}
-          route={route}
-          picture={picture}
-          notThere={notThere}
-          stopped={now === "app_stopped"}
-          locked={locked}
-          away={away}
-          lost={offline}
-          warning={warning}
-          question={question}
-          two={two}
-          onTwo={setTwo}
-          keys={keys}
-          onKeys={setKeys}
-          keysHelp={keysHelp}
-          wanted={keyboard}
-          tell={tell}
-          onRestart={restart}
-          toApp={() => canvas.current?.focus({ preventScroll: true })}
-        >
-          {phone}
-        </FullView>
-        {asks}
-      </>
-    );
-  }
   return (
-    <div
-      className={cn(
-        "container-page gap-x-12 gap-y-4 py-4 lg:py-8",
-        picture ? "grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr]" : "max-w-3xl",
-      )}
-    >
+    <>
       {says}
-
-      <div className="lg:col-start-2">
-        <div className="flex items-baseline justify-between gap-4">
-          <FocusedHeading className="min-w-0 truncate text-xl font-semibold tracking-tight">
-            {title}
-          </FocusedHeading>
-          {picture && <Status state={state} route={route} className="shrink-0" />}
-        </div>
-        <Notices onTop={picture}>
-          {offline && <Notice>{offline}</Notice>}
-          {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
-          {/* On the picture, also where that has a column of its own. Without a line nobody knows, and the next one says it again. */}
-          {!offline && notThere && (
-            <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">
-              {notThere}
-              {away && <EndIt onClick={() => question.current!.showModal()} />}
-            </Notice>
-          )}
-        </Notices>
-      </div>
-
-      {!picture && <Waiting state={state} progress={progress} happens={happens} held={held} away={away} />}
-
-      <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        {phone}
-      </div>
-
-      {picture ? (
-        <Tools
+      <FullView
+        app={app}
+        title={title}
+        state={state}
+        progress={progress}
+        late={late}
+        happens={happens}
+        held={held}
+        hello={hello}
+        route={route}
+        picture={picture}
+        notThere={notThere}
+        stopped={now === "app_stopped"}
+        locked={locked}
+        away={away}
+        lost={note ?? offline}
+        warning={warning}
+        question={question}
+        two={two}
+        onTwo={setTwo}
+        keys={keys}
+        onKeys={setKeys}
+        keysHelp={keysHelp}
+        wanted={keyboard}
+        tell={tell}
+        onRestart={restart}
+        toApp={() => canvas.current?.focus({ preventScroll: true })}
+      >
+        <Phone
+          ref={canvas}
+          video={video}
+          edges={glass}
+          app={app}
           tell={tell}
-          state={state}
-          phone={phoneOf(hello)}
-          android={hello !== undefined && platformOf(hello) === "android"}
+          opens={picture && now === "launching"}
           locked={locked}
-          wide={wide}
-          keyboard={keyboard}
           two={two}
-          onTwo={setTwo}
           keys={keys}
           keysHelp={keysHelp}
-          onKeys={setKeys}
-          onRestart={restart}
-          onEnd={() => question.current!.showModal()}
         />
-      ) : (
-        <div className="mt-6">
-          <End text={runs ? undefined : "Stop waiting"} className="w-full sm:w-auto" onEnd={() => question.current!.showModal()} />
-        </div>
-      )}
-      {asks}
-    </div>
-  );
-}
-
-/**
- * Beside the picture they lie on top of the page: he may have scrolled to the field for text, and
- * the picture must not move under his finger. The keyboard of a phone and a page that is made
- * larger with two fingers move what is seen inside of the page, so they go with it.
- */
-function Notices({ onTop, children }: { onTop: boolean; children: React.ReactNode }) {
-  const own = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    const seen = window.visualViewport;
-    const { style } = own.current!;
-    if (!onTop || !seen) return;
-    const follow = () => {
-      style.transform = `translate(${seen.offsetLeft}px, ${seen.offsetTop}px)`;
-      style.width = `${seen.width}px`;
-    };
-    follow();
-    for (const what of ["resize", "scroll"]) seen.addEventListener(what, follow);
-    return () => {
-      for (const what of ["resize", "scroll"]) seen.removeEventListener(what, follow);
-    };
-  }, [onTop]);
-  return (
-    <div ref={own} className={cn(onTop && "pointer-events-none fixed left-0 top-0 z-10 w-full px-4 [&>*]:pointer-events-auto [&>*]:mx-auto [&>*]:max-w-md")}>
-      {children}
-    </div>
-  );
-}
-
-/** The buttons and the text field. */
-function Tools(props: {
-  tell(m: ToServer): void;
-  state?: DemoState;
-  /** What the phone is called. */
-  phone: string;
-  /** Its own button to go back is not in the picture: that is the app, and nothing else of the phone. */
-  android: boolean;
-  /** It cannot be reached. */
-  locked: boolean;
-  wide: boolean;
-  keyboard: boolean;
-  two: boolean;
-  onTwo(on: boolean): void;
-  keys: boolean;
-  keysHelp: string;
-  onKeys(on: boolean): void;
-  onRestart(): void;
-  onEnd(): void;
-}) {
-  const { tell, state, phone, android, locked, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
-  return (
-    <div className="space-y-5 lg:col-start-2">
-      <div>
-        <div role="group" aria-label={phone} className="grid grid-cols-2 gap-2">
-          {android && (
-            <Button variant="secondary" size="lg" disabled={locked} onClick={() => tell({ t: "button", name: "back" })}>
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back
-            </Button>
-          )}
-          <Button variant="secondary" size="lg" className={android ? undefined : "col-span-2"} disabled={locked} onClick={() => tell({ t: "rotate", to: wide ? "portrait" : "landscape" })}>
-            <RotateCw aria-hidden="true" className="h-4 w-4" /> Turn
-          </Button>
-          <Switch on={two} onChange={onTwo}>
-            <Hand aria-hidden="true" className="h-4 w-4" /> Two fingers
-          </Switch>
-          <Switch on={keys} onChange={onKeys}>
-            <Keyboard aria-hidden="true" className="h-4 w-4" /> Tap with keys
-          </Switch>
-          <Button variant="secondary" size="lg" className="col-span-2" disabled={locked} onClick={onRestart}>
-            <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
-          </Button>
-          <End onEnd={onEnd} className="col-span-2" />
-        </div>
-        <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state)}</p>
-        {/* A screen reader says it when it changes, and again with the screen. */}
-        <p id={keysHelp} role="status" className="text-sm [&:not(:empty)]:mt-3">
-          {keys &&
-            "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
-        </p>
-      </div>
-      <TypeField tell={tell} wanted={keyboard} locked={locked} />
-      <ul className="hidden list-disc space-y-1 pl-5 text-sm text-muted-foreground lg:block">
-        <li>Click to tap. Hold and drag to swipe.</li>
-        <li>Hold Alt (Option on a Mac) for two fingers.</li>
-        <li>After you click the screen, your keyboard types into the app. Press Tab to leave the screen.</li>
-        <li>No mouse? “Tap with keys” gives you a point that you move with the arrow keys.</li>
-      </ul>
-      {android && <p className="text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}
-    </div>
+      </FullView>
+      {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
+      <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />
+    </>
   );
 }

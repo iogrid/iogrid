@@ -76,6 +76,7 @@ spec:
         - CREATE ROLE antiabuse_user LOGIN;
         - CREATE ROLE billing_user LOGIN;
         - CREATE ROLE telemetry_user LOGIN;
+        - CREATE ROLE payout_user LOGIN;
         - GRANT ALL PRIVILEGES ON DATABASE identity TO identity_user;
         - GRANT ALL PRIVILEGES ON DATABASE providers TO providers_user;
         - GRANT ALL PRIVILEGES ON DATABASE workloads TO workloads_user;

@@ -260,6 +260,8 @@ export interface OwnerEarnings {
   paid: EarningSum;
   next_payable_at?: string;
   stopped: boolean;
+  /** From which amount on it is paid out, and how much time is between two payouts. None: nothing is paid out. */
+  paying_out?: { from: string; every_seconds: number };
   payouts: OwnerPayout[];
 }
 

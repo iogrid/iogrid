@@ -63,7 +63,7 @@ type Reason string
 
 const (
 	EndedByVisitor Reason = "ended_by_visitor"
-	Left           Reason = "left"           // the visitor went while he was in the line
+	Left           Reason = "left"           // the visitor went while he was in the line, or never came
 	Idle           Reason = "idle"           // no touch and no key for as long as the maker of the link says
 	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
 	TimeOver       Reason = "time_over"      // of old: a demo had ten minutes. Nothing gives it any more

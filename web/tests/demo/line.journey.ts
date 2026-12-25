@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
+import { ends, openPhone } from "./pages";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
@@ -43,20 +44,21 @@ const isLive = async (page: Page, when: string) => {
 const keep = (page: Page, name: string) =>
   process.env.DEMO_PICTURES ? page.screenshot({ path: path.join(process.env.DEMO_PICTURES, `${name}.png`) }) : undefined;
 
-async function phone(browser: Browser, start = "Start", options: BrowserContextOptions = {}) {
+/** `page` is where the phone is, `first` where he opened it. */
+async function phone(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
-  const page = await context.newPage();
-  await page.goto(await stage.link());
-  await page.getByRole("button", { name: start }).click();
+  const first = await context.newPage();
+  await first.goto(await stage.link());
+  const page = await openPhone(first);
   const mac = await stage.mac();
   await expect(glass(page)).toBeVisible({ timeout: 30_000 });
   await shows(page, "start", "at the start");
-  return { context, page, mac };
+  return { context, first, page, mac };
 }
 
 test("a phone goes on where it was, whatever breaks on the way to it", async ({ browser }) => {
   test.setTimeout(240_000);
-  const { context, page, mac } = await phone(browser);
+  const { context, first, page, mac } = await phone(browser);
   await glass(page).click();
   await shows(page, "tapped", "after a touch"); // what is in the phone: a new one begins with "start"
 
@@ -100,9 +102,8 @@ test("a phone goes on where it was, whatever breaks on the way to it", async ({ 
   await isLive(page, "with build-gateway again");
   await shows(page, "typed", "with build-gateway again");
 
-  await page.getByRole("button", { name: "End the demo" }).click();
-  await page.getByRole("button", { name: "End it" }).click();
-  await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+  await ends(page);
+  await expect(first.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
   expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
   expect(mac.said(), "no key in the log").not.toContain(mac.key);
   await context.close();
@@ -110,7 +111,7 @@ test("a phone goes on where it was, whatever breaks on the way to it", async ({ 
 
 test("a Mac whose connection is away for long: the page says so, and he may end the phone", async ({ browser }) => {
   test.setTimeout(300_000);
-  const { context, page, mac } = await phone(browser, "Open", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const { context, page, mac } = await phone(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await glass(page).tap();
   await shows(page, "tapped", "after a touch");
   stage.lines.machine(false);

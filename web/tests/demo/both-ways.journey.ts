@@ -7,8 +7,9 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
+import { ends, openPhone, press } from "./pages";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
@@ -71,7 +72,7 @@ interface Visit {
   platform?: "ios" | "android";
   /** What the owner of the Mac has set on it. */
   owner?: Record<string, string>;
-  before?(page: Page): Promise<unknown>;
+  before?(context: BrowserContext): Promise<unknown>;
   /** So much in a hundred of WebRTC is lost from the start. */
   loses?: number;
 }
@@ -79,28 +80,27 @@ interface Visit {
 /** A visitor of a new demo. */
 async function visit(browser: Browser, { platform = "ios", owner = {}, before = async () => {}, loses = 0 }: Visit = {}) {
   const context = await browser.newContext();
-  const page = await context.newPage();
-  await before(page);
+  await before(context);
   const wrong: string[] = [];
-  page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
-  page.on("console", (m) => {
+  context.on("weberror", (e) => wrong.push(`error: ${e.error().message}`));
+  context.on("console", (m) => {
     if (["error", "warning"].includes(m.type()) && !m.text().includes("willReadFrequently")) wrong.push(`${m.type()}: ${m.text()}`);
   });
+  const first = await context.newPage();
+  await first.goto(await stage.link(platform));
+  const page = await openPhone(first);
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
   /** For WebRTC only, and for a line that begins after the first call. Without a delay it is none. */
   const lose = (packetLoss: number) =>
     cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 1, downloadThroughput: -1, uploadThroughput: -1, packetLoss });
   await lose(loses);
-  await page.goto(await stage.link(platform));
-  await page.getByRole("button", { name: "Start" }).click();
   const mac = await stage.mac(owner);
   await expect(glass(page)).toBeVisible({ timeout: 30_000 });
   /** `did`: so many things he has done, and the machine has done each of them once. */
   const end = async (did?: number) => {
-    await page.getByRole("button", { name: "End the demo" }).click();
-    await page.getByRole("button", { name: "End it" }).click();
-    await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    await ends(page);
+    await expect(first.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
     expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
     console.log(mac.said());
     expect(mac.said(), "no address in the log").not.toMatch(/\d+\.\d+\.\d+\.\d+|::/);
@@ -131,15 +131,14 @@ test("the picture and the fingers go over to the direct way, and back when the l
   await shows(page, "tapped", true);
   console.log(`a tap is seen after ${Date.now() - at} ms at most`);
   await tap(0.5, 0.8);
-  await expect(page.getByText("The app is waiting for text.")).toBeVisible();
   await glass(page).press("h");
   await shows(page, "typed", true);
-  await page.getByRole("button", { name: "Turn" }).click();
+  await press(page, "Turn");
   await shows(page, "wide", true);
   expect((await look(page)).size).toBe("874x402");
-  await page.getByRole("button", { name: "Turn" }).click();
+  await press(page, "Turn");
   await shows(page, "start", true);
-  await page.getByRole("button", { name: "Start the app again" }).click();
+  await press(page, "Start the app again");
   await expect(page.getByRole("status").first()).toHaveText("The app is opening.");
   await expect(page.getByRole("status").first()).toHaveText("Shop is running.");
   await shows(page, "start", true);
@@ -178,13 +177,12 @@ test("the picture and the fingers go over to the direct way, and back when the l
 
 test("a phone with Android goes over to the direct way too, with its own button, and back", async ({ browser }) => {
   const { page, lose, tap, end } = await visit(browser, { platform: "android" });
-  const back = page.getByRole("button", { name: "Back", exact: true });
   await isOn(page, "direct");
   await shows(page, "start", true);
   await isLive(page);
   await tap(0.5, 0.45);
   await shows(page, "tapped", true);
-  await back.click();
+  await press(page, "Back");
   await shows(page, "start", true);
 
   await lose(100);
@@ -192,7 +190,7 @@ test("a phone with Android goes over to the direct way too, with its own button,
   await isLive(page);
   await tap(0.5, 0.45);
   await shows(page, "tapped", false);
-  await back.click();
+  await press(page, "Back");
   await shows(page, "start", false);
   // Down and up of two taps, and the button twice.
   await end(2 * 2 + 2);
@@ -269,8 +267,8 @@ test("the operator switches the direct way off, and on again", async ({ browser 
 test("whoever leaves the relay loses the direct way, also when his page wants to keep it", async ({ browser }) => {
   // Its lines never close, and go on answering the machine.
   const { page, end } = await visit(browser, {
-    before: (p) =>
-      p.addInitScript(() => {
+    before: (c) =>
+      c.addInitScript(() => {
         const kept: RTCPeerConnection[] = [];
         const Real = RTCPeerConnection;
         class Kept extends Real {
@@ -321,7 +319,7 @@ test("the machine hangs, and comes back", async ({ browser }) => {
 
 test("a browser without WebCodecs has H.264 directly, and JPEG again after it", async ({ browser }) => {
   const { page, lose, end } = await visit(browser, {
-    before: (p) => p.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder")),
+    before: (c) => c.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder")),
   });
   await isOn(page, "direct");
   await shows(page, "start", true);

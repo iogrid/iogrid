@@ -6,10 +6,10 @@ import { Power } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Progress } from "@/lib/demo/progress";
+import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { A_WAIT_ENDS, LEAVE_IT_OPEN, LOCKED, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
-import { platformOf } from "@/lib/platform";
+import { LEAVE_IT_OPEN, LOCKED, clock, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -30,42 +30,10 @@ export function Countdown({ from, at, up = false }: { from: number; at: number; 
   );
 }
 
-/** From here on the page says how much time is left. Before that a demo has no clock. */
-const LAST = 120;
-
-/**
- * The seconds that are left, near an end that the service has named. It names none for a demo that
- * goes on until its visitor ends it.
- */
-export function useLast(state?: { left_seconds?: number; at: number }): number | undefined {
-  const [last, setLast] = React.useState<number>();
-  const until = state?.left_seconds === undefined ? undefined : state.at + state.left_seconds * 1000;
-  React.useEffect(() => {
-    if (until === undefined) return setLast(undefined);
-    const look = () => {
-      const left = Math.ceil((until - Date.now()) / 1000);
-      setLast(left > LAST ? undefined : Math.max(left, 0));
-    };
-    look();
-    const t = setInterval(look, 1000);
-    return () => clearInterval(t);
-  }, [until]);
-  return last;
-}
-
-/** Near the end how much time is left, and always which way the picture comes. */
-export function Status({ state, route, className }: { state?: DemoState & { at: number }; route: Route; className?: string }) {
-  const last = useLast(state);
+/** Which way the picture comes. */
+export function Status({ route, className }: { route: Route; className?: string }) {
   return (
     <p className={cn("text-sm text-muted-foreground", className)}>
-      {last !== undefined && (
-        <>
-          <span role="timer" className="tabular-nums">
-            {clock(last)}
-          </span>{" "}
-          left <span aria-hidden="true">·</span>{" "}
-        </>
-      )}
       <span className="sr-only">Connection: </span>
       {route === "direct" ? "direct" : "through iogrid"}
     </p>
@@ -76,22 +44,20 @@ export function Notice({ className, children }: { className?: string; children: 
   return <p className={cn("mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm", className)}>{children}</p>;
 }
 
-export function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: number; at: number; onStay(): void }) {
-  const idle = reason === "idle";
+/** Only a maker who has set an end for a demo that nobody uses has it asked. */
+export function Warning({ seconds, at, onStay }: { seconds: number; at: number; onStay(): void }) {
   return (
     <div role="alert" className="mt-3 rounded-md border-2 border-warning bg-background px-4 py-3 text-sm">
       <p>
-        <strong className="font-semibold">{idle ? "Are you still there?" : "Time is almost up."}</strong>{" "}
+        <strong className="font-semibold">Are you still there?</strong>{" "}
         <span className="sr-only">The demo ends in {seconds} seconds.</span>
         <span aria-hidden="true">
           The demo ends in <Countdown from={seconds} at={at} />.
         </span>
       </p>
-      {idle && (
-        <Button size="sm" className="mt-3" onClick={onStay}>
-          I am still here
-        </Button>
-      )}
+      <Button size="sm" className="mt-3" onClick={onStay}>
+        I am still here
+      </Button>
     </div>
   );
 }
@@ -101,56 +67,24 @@ export interface WaitingProps {
   progress?: Progress;
   happens: string;
   held: boolean;
+  /** It takes longer than such a start should. */
+  late: boolean;
   /** His machine has no line, and nobody knows for how long: no bar can say how far it is. */
   away?: boolean;
-  /** On the whole screen of a phone: without a frame, and only what he needs to know now. */
-  plain?: boolean;
 }
 
-export function Waiting({ state, progress, happens, held, away, plain }: WaitingProps) {
-  const inLine = state?.state === "waiting";
-  if (plain) {
-    return (
-      <div>
-        <p className="text-lg font-medium">{happens}</p>
-        {!away && <StartBar progress={progress} />}
-        {inLine && (
-          <p className="mt-4 text-sm text-muted-foreground">
-            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
-          </p>
-        )}
-        <p className="mt-4 text-sm">{stayHere(held)}</p>
-      </div>
-    );
-  }
+export function Waiting({ state, progress, happens, held, late, away }: WaitingProps) {
   return (
-    <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
+    <div>
       <p className="text-lg font-medium">{happens}</p>
-      {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
-      {!away && <StartBar progress={progress} />}
-      {inLine && (
+      {!away && <StartBar progress={progress} late={late} />}
+      {state?.state === "waiting" && (
         <p className="mt-4 text-sm text-muted-foreground">
-          {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
+          You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
         </p>
       )}
-      {state && <p className="mt-4 text-sm">{LEAVE_IT_OPEN}</p>}
-      {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}
+      <p className="mt-4 text-sm">{isPhone() ? stayHere(held) : LEAVE_IT_OPEN}</p>
     </div>
-  );
-}
-
-/** A button that stays pressed. */
-export function Switch({ on, onChange, children }: { on: boolean; onChange(on: boolean): void; children: React.ReactNode }) {
-  return (
-    <Button
-      variant="secondary"
-      size="lg"
-      aria-pressed={on}
-      className="px-2 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-      onClick={() => onChange(!on)}
-    >
-      {children}
-    </Button>
   );
 }
 
@@ -158,11 +92,11 @@ export function Switch({ on, onChange, children }: { on: boolean; onChange(on: b
  * Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it.
  * `locked`: the phone cannot be reached. What is in the field stays, and nothing new comes in that would be lost.
  */
-export function TypeField({ tell, wanted, locked, full = false }: { tell(m: ToServer): void; wanted: boolean; locked: boolean; full?: boolean }) {
+export function TypeField({ tell, wanted, locked }: { tell(m: ToServer): void; wanted: boolean; locked: boolean }) {
   const field = React.useRef<HTMLInputElement>(null);
   const before = React.useRef("");
-  // On the whole screen it is there because he has just asked for it.
-  React.useEffect(() => void (full && field.current!.focus()), [full]);
+  // It is there because he has just asked for it.
+  React.useEffect(() => field.current!.focus(), []);
   const id = React.useId();
   const enter = () => {
     tell({ t: "key", key: "enter" });
@@ -204,15 +138,9 @@ export function TypeField({ tell, wanted, locked, full = false }: { tell(m: ToSe
           Enter
         </Button>
       </div>
-      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || locked || !full) && "mt-1.5 min-h-5")}>
+      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || locked) && "mt-1.5 min-h-5")}>
         {locked ? LOCKED : wanted ? "The app is waiting for text." : ""}
       </p>
-      {!full && (
-        <p className="text-sm text-muted-foreground">
-          After Delete or Enter, the keyboard in the picture may disappear. It comes back with the next letter you type, or
-          when you tap the field in the app.
-        </p>
-      )}
     </div>
   );
 }
@@ -237,7 +165,7 @@ export function EndIt({ onClick }: { onClick(): void }) {
 /** Before the end: the next demo has to wait for a machine again. */
 export const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose(): void }>(function Question({ onEnd, onClose }, ref) {
   const dialog = React.useRef<HTMLDialogElement>(null);
-  React.useImperativeHandle(ref, () => dialog.current!);
+  React.useImperativeHandle(ref, () => dialog.current!, []);
   const title = React.useId();
   return (
     <dialog

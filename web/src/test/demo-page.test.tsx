@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Demo } from "@/app/demo/demo";
 import type { ToServer } from "@/lib/demo/protocol";
+import { ENDING, NOT_ENDED, STILL_ENDING } from "@/lib/demo/words";
 
 const REFERENCE = "r".repeat(43);
 const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
@@ -38,7 +39,7 @@ const open = (hash: string) => {
 };
 /** The first picture comes, in JPEG. */
 const picture = async (more: object = {}) => {
-  say({ t: "demo", ...demo, ...more, state: "running", left_seconds: 600 });
+  say({ t: "demo", ...demo, ...more, state: "running" });
   say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone", ...more });
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
@@ -51,6 +52,12 @@ const press = async (name: string) => {
     button.focus(); // as in a browser
     fireEvent.click(button);
   });
+};
+
+/** What lies in the menu behind the dot. */
+const choose = async (name: string) => {
+  await press("Menu");
+  await press(name);
 };
 
 /** The line is gone, and the page tries again at once. */
@@ -74,11 +81,13 @@ beforeEach(() => {
   answer = () => json(201, started);
   vi.stubGlobal("fetch", fetched);
   vi.stubGlobal("WebSocket", Socket);
+  // This browser opens no window: then a computer has the phone in this page. The other way: demo-own-window.test.tsx.
+  vi.spyOn(window, "open").mockReturnValue(null);
   // jsdom has no pictures, no layout and no dialogs.
   vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 400));
-  Object.assign(HTMLCanvasElement.prototype, { setPointerCapture() {} });
+  Object.assign(HTMLElement.prototype, { setPointerCapture() {} });
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true;
@@ -100,14 +109,14 @@ afterEach(() => {
 describe("a link to a demo", () => {
   it("starts nothing by itself, and leaves the address at once", async () => {
     open(`#${REFERENCE}`);
-    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Open" })).toBeEnabled();
     expect(screen.getByText(/see how many people and other jobs are ahead of you/)).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 }), "nobody knows yet for which phone it is").toHaveTextContent("Try an app in your browser");
     expect(window.location.href).not.toContain(REFERENCE);
     expect(fetched).not.toHaveBeenCalled();
     expect(Socket.all).toHaveLength(0);
 
-    await press("Start");
+    await press("Open");
     expect(fetched).toHaveBeenCalledOnce();
     const [url, init] = fetched.mock.calls[0]!;
     expect([url, init.body, init.credentials]).toEqual(["https://build.example/v1/demos", `{"reference":"${REFERENCE}"}`, "omit"]);
@@ -118,7 +127,7 @@ describe("a link to a demo", () => {
 
   it("does not mind what a messenger has put behind it", async () => {
     open(`#${REFERENCE}).`);
-    await press("Start");
+    await press("Open");
     expect(fetched.mock.calls[0]![1].body).toBe(`{"reference":"${REFERENCE}"}`);
   });
 
@@ -135,7 +144,7 @@ describe("a link to a demo", () => {
   ])("says why not: %s", async (error, title, again) => {
     answer = () => json(503, { error });
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     expect(screen.getByRole("heading", { name: title })).toHaveFocus();
     expect(screen.queryAllByRole("button", { name: "Start again" })).toHaveLength(again ? 1 : 0);
   });
@@ -143,7 +152,7 @@ describe("a link to a demo", () => {
   it("says when there is no connection", async () => {
     answer = () => Promise.reject(new TypeError("no network"));
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     expect(screen.getByRole("heading", { name: "There is no connection." })).toBeVisible();
     answer = () => json(201, started);
     await press("Start again");
@@ -179,8 +188,41 @@ describe("a link to a demo", () => {
       window.history.replaceState(null, "", `/demo#${other}`);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(screen.getByRole("button", { name: "Start" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open" })).toBeVisible();
     expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${other}"}`);
+  });
+
+  it("the same link once more in the same tab does not hide why the demo ended", async () => {
+    open(`#${REFERENCE}`);
+    await press("Open");
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    act(() => {
+      window.history.replaceState(null, "", `/demo#${REFERENCE}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    expect(window.location.hash, "and it leaves the address again").toBe("");
+  });
+
+  // A backslash behind it: some programs put one there when they turn an address into a link.
+  it.each(["", "\\", "\\n"])("the link stays in nothing that the history of the browser holds, and the framework keeps its own state (%j)", (behind) => {
+    const address = `/demo#${REFERENCE}${behind}`;
+    window.history.replaceState({ tree: ["", address], n: 1 }, "", address);
+    render(<Demo buildUrl="https://build.example" />);
+    expect(window.location.hash).toBe("");
+    expect(window.history.state).toEqual({ tree: ["", "/demo"], n: 1 });
+  });
+
+  it("back at a demo that is over he can open a new one. Who was told of his demo hears that it is gone", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    act(() => Socket.all[0]!.onclose!({ code: 4401 }));
+    expect(screen.queryByText("This demo no longer exists.")).toBeNull();
+    expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${REFERENCE}"}`);
+    await press("Open");
+    say({ t: "demo", ...demo });
+    act(() => Socket.all[1]!.onclose!({ code: 4401 }));
+    expect(screen.getByRole("heading", { name: "This demo no longer exists." })).toBeVisible();
   });
 });
 
@@ -273,8 +315,8 @@ describe("the screen of a phone", () => {
     localStorage.clear();
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     open(`#${REFERENCE}`);
-    await press("Start");
-    expect(screen.getByText(/^Leave this page open\. You can switch to another tab/)).toBeVisible();
+    await press("Open");
+    expect(screen.getByText(/^Leave this open\. You can do something else meanwhile/)).toBeVisible();
   });
 });
 
@@ -422,16 +464,44 @@ describe("on a phone the app has the whole screen", () => {
     expect(screen.queryByText("Without the bars of Safari"), "he is there").toBeNull();
   });
 
-  it("after a reload the next touch asks for the full screen, once", async () => {
+  it("after a reload the next touch on the app asks for the full screen, once, and never a touch on a control", async () => {
     sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
     open("");
-    await picture();
+    const app = await picture();
     expect(ask).not.toHaveBeenCalled();
-    fireEvent.touchEnd(window);
+    fireEvent.touchEnd(screen.getByRole("button", { name: "Menu" }));
+    await press("Menu");
+    fireEvent.touchEnd(within(sheet()).getByRole("heading"));
+    expect(ask, "what it opens would lie under the full screen").not.toHaveBeenCalled();
+    await press("Close the menu");
+    fireEvent.touchEnd(app);
     expect(ask).toHaveBeenCalledOnce();
     whole = null; // he does not want it
-    fireEvent.touchEnd(window);
+    fireEvent.touchEnd(app);
     expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it("the full screen lies over what was open before it, so that comes on top again", async () => {
+    await begin();
+    const change = (to: Element | null) => {
+      whole = to;
+      act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+    };
+    change(null);
+    const shown = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+    change(document.documentElement);
+    expect(shown, "nothing is open").not.toHaveBeenCalled();
+    change(null);
+    await press("Menu");
+    change(document.documentElement);
+    expect(shown.mock.contexts).toEqual([sheet(), sheet()]);
+    await press("End the demo");
+    const question = screen.getByRole("button", { name: "End it" }).closest("dialog")!;
+    change(null);
+    change(document.documentElement);
+    expect(shown.mock.contexts.slice(2)).toEqual([question, question]);
+    expect([question.open, sheet().open]).toEqual([true, false]);
+    shown.mockRestore();
   });
 
   it("the menu has all the rest, and what is chosen closes it", async () => {
@@ -569,21 +639,12 @@ describe("on a phone the app has the whole screen", () => {
     expect(sent()).toHaveLength(now);
   });
 
-  it("the time shows only near an end that the service has named", async () => {
+  it("no clock: a phone has no time that runs out", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     await begin();
-    say({ t: "demo", ...demo, state: "running" });
-    act(() => void vi.advanceTimersByTime(3000));
-    expect(buttons()).toEqual(["Menu"]);
-    say({ t: "demo", ...demo, state: "running", left_seconds: 122 });
+    act(() => void vi.advanceTimersByTime(5 * 60 * 60_000));
     expect(buttons()).toEqual(["Menu"]);
     expect(within(sheet()).queryByRole("timer", { hidden: true })).toBeNull();
-    act(() => void vi.advanceTimersByTime(3000));
-    expect(buttons()).toEqual(["1:59 left. Menu"]);
-    expect(screen.getByRole("button", { name: "1:59 left. Menu" })).toHaveTextContent("1:59");
-    expect(within(sheet()).getByRole("timer", { hidden: true })).toHaveTextContent("1:59");
-    say({ t: "warning", reason: "time_over", seconds: 30 });
-    expect(screen.getByRole("alert")).toHaveTextContent("Time is almost up. The demo ends in 30 seconds.");
     vi.useRealTimers();
   });
 
@@ -679,33 +740,61 @@ describe("a phone that was away", () => {
     expect(kept()).toBeNull();
   });
 
-  it("finds one that lasts an hour after a long wait, but does not look for one that is long over", async () => {
+  it("finds a phone that goes on after days, until our service says that it is over", async () => {
     isPhone();
     open(`#${REFERENCE}`);
     await press("Open");
     thrownAway();
-    vi.useFakeTimers({ now: Date.now() + 110 * 60_000 });
+    vi.useFakeTimers({ now: Date.now() + 3 * 24 * 60 * 60_000 });
     open("");
     expect(Socket.all).toHaveLength(2);
-    thrownAway();
-    vi.setSystemTime(Date.now() + 5 * 60 * 60_000);
-    open(`#${REFERENCE}`);
+    act(() => Socket.all.at(-1)!.onclose!({ code: 4401 })); // it knows no such demo any more
     expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
     expect(kept()).toBeNull();
   });
 
-  it("a computer, which several people may use, keeps nothing outside of the tab", async () => {
+  it("knows the one that an older version of this page has kept", async () => {
+    isPhone();
+    localStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d9", key: "k9", at: Date.now() }));
+    open("");
+    Socket.all.at(-1)!.onopen!();
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: "k9" }]);
+  });
+
+  it("has two links: each finds its own phone, and without a link comes the newest", async () => {
+    isPhone();
+    const [other, mine] = ["o".repeat(43), started.viewer_key];
+    localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: other, id: "d9", key: "k9" }]));
     open(`#${REFERENCE}`);
-    await press("Start");
-    expect(kept()).toBeNull();
+    await press("Open");
+    for (const [hash, key] of [["", mine], [`#${other}`, "k9"], ["", "k9"], [`#${REFERENCE}`, mine]] as const) {
+      thrownAway();
+      open(hash);
+      Socket.all.at(-1)!.onopen!();
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key }]);
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(kept(), "the other one goes on").toContain("k9");
+    expect(kept()).not.toContain(mine);
+  });
+
+  it("a computer can belong to several people: there he comes back with the link, and with nothing else", async () => {
+    open(`#${REFERENCE}`);
+    await press("Open");
+    thrownAway();
+    open("");
+    expect(screen.getByRole("heading", { name: "This link is incomplete." })).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Shop");
     thrownAway();
     open(`#${REFERENCE}`);
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    Socket.all.at(-1)!.onopen!();
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }]);
+    expect(fetched).toHaveBeenCalledOnce();
   });
 
   it("says that he is here, as soon as he looks at the page again", async () => {
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     await picture();
     const sent = () => Socket.all.at(-1)!.sent;
     await visible(false);
@@ -720,13 +809,13 @@ describe("a phone that was away", () => {
     expect(Socket.all).toHaveLength(2);
     Socket.all[1]!.onopen!();
     Socket.all[1]!.sent = [];
-    say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, state: "running" });
     expect(sent()).toEqual([{ t: "stay" }]);
     // A line that breaks later is no sign of him.
     vi.advanceTimersByTime(31_000);
     act(() => Socket.all[1]!.onclose!({ code: 1006 }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
-    say({ t: "demo", ...demo, state: "running", left_seconds: 460 });
+    say({ t: "demo", ...demo, state: "running" });
     expect([Socket.all.length, sent()]).toEqual([3, []]);
   });
 });
@@ -734,7 +823,7 @@ describe("a phone that was away", () => {
 describe("a demo", () => {
   beforeEach(async () => {
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
   });
 
   it("says what happens while the machine starts", () => {
@@ -806,66 +895,71 @@ describe("a demo", () => {
     expect(bar()[0]).toBe("0");
   });
 
+  it("an app that runs since long is not late when the page is loaded again", async () => {
+    vi.useFakeTimers();
+    const late = () => screen.queryAllByText(/takes longer than usual/).length > 0;
+    say({ t: "demo", ...demo, state: "starting" });
+    say({ t: "state", state: "running" });
+    pass(1200);
+    cleanup();
+    open("");
+    expect(late(), "nobody has said yet how it stands").toBe(false);
+    say({ t: "demo", ...demo, state: "running" });
+    expect(late()).toBe(false);
+    say({ t: "demo", ...demo, state: "starting" });
+    expect(late(), "now it is").toBe(true);
+  });
+
   it("says how many builds are before him, and shows no work where there is none", () => {
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 3 });
     expect(screen.getByRole("status")).toHaveTextContent("3 builds are ahead of you.");
-    expect(screen.getByText(/A build is an app that a Mac is putting together/)).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Waiting to start Shop");
     expect(document.title).toBe("Waiting for a Mac — iogrid");
     expect(bar()[0]).toBeNull();
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 0 });
     expect(screen.getByRole("status")).toHaveTextContent("It is your turn. We are waiting for a free Mac.");
-    expect(screen.queryByText(/A build is/)).toBeNull();
-    expect(screen.getByText(/If no Mac becomes free for a long time, the demo ends/)).toBeVisible();
     say({ t: "demo", ...demo, state: "starting" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shop is starting");
     expect(document.title).toBe("Your demo is starting — iogrid");
     expect(bar()[0]).toBe("0");
-    expect(screen.queryByText(/If no Mac becomes free/)).toBeNull();
   });
 
   it("an Android phone has its button to go back, and says what it lacks", async () => {
     say({ t: "demo", ...demo, platform: "android", state: "starting" });
     say({ t: "state", state: "booting" });
     expect(screen.getByRole("status")).toHaveTextContent("The simulated Android phone is starting up.");
-    expect(screen.getByText(/has no Google services/)).toBeVisible();
-    await picture({ platform: "android" });
-    expect(screen.getByRole("group", { name: "Android phone" })).toBeVisible();
+    const canvas = await picture({ platform: "android" });
+    await press("Menu");
     expect(screen.getByText(/has no Google services/)).toBeVisible();
     await press("Back");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "button", name: "back" });
-    expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+    expect(canvas, "the keyboard is the app's again").toHaveFocus();
     expect(document.body).not.toHaveTextContent("iPhone");
   });
 
   it.each([{}, { platform: "ios" }])("an iPhone has no such button: %j", async (more) => {
     await picture(more);
-    expect(screen.getByRole("group", { name: "iPhone" })).toBeVisible();
+    await press("Menu");
+    expect(screen.getByRole("button", { name: "Turn" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.queryByText(/Google/)).toBeNull();
   });
 
   it("only the device says which phone it is", async () => {
     await picture();
-    say({ t: "demo", ...demo, platform: "android", state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, platform: "android", state: "running" });
+    await press("Menu");
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
-  it("says what becomes of the keyboard on the phone", async () => {
-    await picture();
-    expect(screen.getByText(/After Delete or Enter, the keyboard in the picture may disappear\. It comes back with the next letter/)).toBeVisible();
-  });
-
   it("the warning has a button that keeps it", async () => {
-    say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
+    say({ t: "demo", ...demo, state: "running" });
     say({ t: "warning", reason: "idle", seconds: 30 });
     expect(screen.getByRole("alert")).toHaveTextContent("The demo ends in 30 seconds.");
     await press("I am still here");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "stay" });
     say({ t: "warning", reason: "none", seconds: 0 });
     expect(screen.queryByRole("alert")).toBeNull();
-    say({ t: "warning", reason: "time_over", seconds: 30 });
-    expect(screen.queryByRole("button", { name: "I am still here" })).toBeNull();
   });
 
   it("what is lost is kept for as long as the server says", () => {
@@ -879,56 +973,21 @@ describe("a demo", () => {
     expect(screen.getByText("The connection was lost. We are trying again. We will keep your app for 2 minutes.")).toBeVisible();
   });
 
-  it("a warning is where he looks, however far he has scrolled", async () => {
-    const seen = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 393 });
-    vi.stubGlobal("visualViewport", seen);
+  it.each([
+    ["the menu", "Menu", "Turn"],
+    ["the question before the end", "", "End it"],
+  ])("a warning does not lie behind %s", async (_, first, inside) => {
     await picture();
+    if (first) await press(first);
+    else await choose("End the demo");
+    expect(screen.getByRole("button", { name: inside })).toBeVisible();
     say({ t: "warning", reason: "idle", seconds: 30 });
-    const pinned = screen.getByRole("alert").parentElement!;
-    expect(pinned).toHaveClass("fixed", "top-0");
-    // The keyboard of the phone is there, and moves what is seen.
-    Object.assign(seen, { offsetTop: 210, width: 390 });
-    seen.dispatchEvent(new Event("scroll"));
-    expect([pinned.style.transform, pinned.style.width]).toEqual(["translate(0px, 210px)", "390px"]);
-  });
-
-  it("keeps its title when the framework writes the page's own over it, and lets go of it at the end", async () => {
-    const written = (title: string) => act(async () => void (document.title = title));
-    say({ t: "demo", ...demo, app: "Two  spaces", state: "starting" });
-    await written("Try an app — iogrid");
-    expect(document.title).toBe("Your demo is starting — iogrid");
-    await picture({ app: "Two  spaces" }).catch(() => {}); // the picture has the other name
-    await written("Try an app — iogrid");
-    expect(document.title).toBe("Two spaces is ready — iogrid");
-    cleanup();
-    await written("Another page");
-    expect(document.title).toBe("Another page");
-  });
-
-  it("a warning goes with its connection, and the title has it", () => {
-    say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
-    say({ t: "warning", reason: "idle", seconds: 30 });
-    expect(document.title).toBe("Are you still there? — iogrid");
-    act(() => Socket.all[0]!.onclose!({ code: 1006 }));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(document.title).not.toContain("still there");
-  });
-
-  it("says why it is over, and forgets the key", async () => {
-    say({ t: "demo", ...demo, state: "ended", reason: "device_lost" });
-    expect(document.title).toBe("The machine stopped responding. — iogrid");
-    expect(screen.getByRole("heading", { name: "The machine stopped responding." })).toHaveFocus();
-    expect(sessionStorage.getItem("iogrid-demo")).toBe(`{"reference":"${REFERENCE}"}`);
-    await press("Start again");
-    expect(fetched).toHaveBeenCalledTimes(2);
-  });
-
-  it("asks without the socket when that says nothing", async () => {
-    answer = () => json(200, { ...demo, state: "ended", reason: "link_ended" });
-    await act(async () => Socket.all[0]!.onclose!({ code: 1000 }));
-    expect(screen.getByRole("heading", { name: "This link has been closed." })).toBeVisible();
-    const [url, init] = fetched.mock.calls.at(-1)!;
-    expect([url, (init.headers as Record<string, string>).Authorization]).toEqual(["https://build.example/v1/demos/d1/state", `Bearer ${started.viewer_key}`]);
+    expect(screen.queryByRole("button", { name: inside })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "I am still here" })).toBeVisible();
+    // He may still open it while that is there.
+    await press("Menu");
+    expect(screen.getByRole("button", { name: "Turn" })).toBeVisible();
   });
 
   it("no finger stays down when the window is left", async () => {
@@ -946,9 +1005,9 @@ describe("a demo", () => {
     expect(sent()).toEqual({ t: "key", key: "enter" });
     expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(0);
 
-    await press("Tap with keys");
+    await choose("Tap with keys");
     expect(canvas).toHaveFocus();
-    expect(screen.getByText(/Enter taps/)).toHaveAttribute("role", "status");
+    expect(screen.getByText(/You are tapping with keys/)).toHaveAttribute("role", "status");
     expect(canvas).toHaveAccessibleDescription(/arrow keys move the point\. Enter taps.*Shift and an arrow key swipe/);
     expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(1);
     fireEvent.keyDown(canvas, { key: "Enter" });
@@ -971,13 +1030,13 @@ describe("a demo", () => {
     expect(said()).toBe(2);
     vi.useRealTimers();
     // With two fingers there are two points.
-    await press("Two fingers");
+    await choose("Two fingers");
     expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(2);
-    await press("Two fingers");
+    await choose("Two fingers");
     expect(canvas.parentElement!.querySelectorAll("span")).toHaveLength(1);
 
-    await press("Tap with keys");
-    expect(screen.queryByText(/Enter taps/)).toBeNull();
+    await choose("Tap with keys");
+    expect(screen.queryByText(/You are tapping with keys/)).toBeNull();
     fireEvent.keyDown(canvas, { key: "ArrowUp" });
     expect(sent()).toEqual({ t: "key", key: "arrow-up" });
   });
@@ -994,6 +1053,7 @@ describe("a demo", () => {
   });
 
   it("ends when the server says so", async () => {
+    say({ t: "demo", ...demo });
     await press("Stop waiting");
     await press("End it");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
@@ -1015,7 +1075,7 @@ describe("a demo", () => {
       expect(Socket.all[n]!.sent).toEqual([{ t: "end" }]);
       await wait(5_000); // the service hears it, and reaches neither the machine nor whoever keeps the demos
       expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
-      expect(screen.getAllByText(/^The demo has not ended yet, because we cannot reach its Mac\./)).toHaveLength(2);
+      expect(screen.getAllByText(STILL_ENDING)).toHaveLength(2);
       if (n === 1) act(() => Socket.all[1]!.onclose!({ code: 1012 })); // another pod has it now
     }
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
@@ -1029,14 +1089,15 @@ describe("a demo", () => {
     open("");
     await press("Stop waiting");
     await press("End it");
-    expect(screen.getAllByText("We are ending the demo.")).toHaveLength(2);
+    expect(screen.getAllByText(ENDING)).toHaveLength(2);
+    expect(document.title).toMatch(/^Ending the demo/);
     for (const reload of [() => {}, () => sessionStorage.clear()]) {
       cleanup();
       reload();
       open("");
       say({ t: "demo", ...demo, state: "running" });
       expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
-      expect(screen.getAllByText("We are ending the demo.")).toHaveLength(2);
+      expect(screen.getAllByText(ENDING)).toHaveLength(2);
     }
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(localStorage.getItem("iogrid-demo")).toBeNull();
@@ -1047,7 +1108,10 @@ describe("a demo", () => {
     act(() => Socket.all[0]!.onclose!({ code: 1006 }));
     await press("Stop waiting");
     await press("End it");
-    expect(screen.getAllByText(/^The demo has not ended yet, because your connection was lost\. Keep this page open/)).toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2900)));
+    expect(screen.getAllByText(ENDING), "that is no long time yet").toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(screen.getAllByText(NOT_ENDED)).toHaveLength(2);
     for (let i = 0; i < 6; i++) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_000);
@@ -1103,12 +1167,10 @@ describe("the direct way", () => {
     open(`#${REFERENCE}`);
     expect(screen.getByText(/The machine, and with it the app, can then see your internet address \(IP address\)\./)).toBeVisible();
     expect(apart()).not.toBeChecked();
-    await press("Start");
+    await press("Open");
     await allowed();
     expect(tries()).toEqual([1]);
     expect(screen.getByText("Connection:").parentElement, "and no clock").toHaveTextContent(/^Connection: through iogrid$/);
-    say({ t: "demo", ...demo, state: "running", left_seconds: 90 });
-    expect(screen.getByRole("timer").parentElement).toHaveTextContent(/^1:30 left · Connection: through iogrid$/);
     // The next connection is a new one for the relay, and nobody has allowed it there yet.
     lose();
     say({ t: "ways", direct: true, stun: [] });
@@ -1121,7 +1183,7 @@ describe("the direct way", () => {
   it("is never tried for whoever does not want it: after a reload, after the end and with another link", async () => {
     open(`#${REFERENCE}`);
     fireEvent.click(apart());
-    await press("Start");
+    await press("Open");
     await allowed();
     expect(tries()).toEqual([]);
 
@@ -1165,7 +1227,7 @@ describe("an app that starts again", () => {
   const is = (state: string) => say({ t: "state", state });
   /** What lies on top of the page, and what a screen reader says. */
   const says = () => [
-    [...document.querySelectorAll(".fixed > p")].map((p) => p.textContent),
+    [...document.querySelectorAll(".pointer-events-none > p")].map((p) => p.firstChild!.textContent), // without its button
     screen.getAllByRole("status")[0]!.textContent,
   ];
   const nothing = [[], "Shop is running."];
@@ -1173,7 +1235,7 @@ describe("an app that starts again", () => {
   let canvas: HTMLElement;
   beforeEach(async () => {
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     canvas = await picture();
     is("running");
     expect(says()).toEqual(nothing);
@@ -1199,7 +1261,7 @@ describe("an app that starts again", () => {
     lose();
     expect(says()).toEqual([[LOST], LOST]);
     const back = (state: string) => {
-      say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+      say({ t: "demo", ...demo, state: "running" });
       is(state);
     };
     back("launching");
@@ -1244,6 +1306,7 @@ describe("an app that starts again", () => {
 
   it("when that takes long he reads why, without a clock, and may end it", async () => {
     const sent = () => Socket.all.at(-1)!.sent;
+    await choose("Use a text field");
     is("reconnecting");
     expect(screen.queryByRole("button", { name: "End it" }), "a moment is no reason to end it").toBeNull();
     const was = sent().length;
@@ -1257,20 +1320,20 @@ describe("an app that starts again", () => {
     expect(field).toHaveAccessibleDescription("You can type again when the phone is back.");
     fireEvent.keyDown(canvas, { key: "a" });
     fireEvent.keyDown(field, { key: "Backspace" });
-    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     expect(sent()).toHaveLength(was);
     is("running");
     expect(says()).toEqual(nothing);
-    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    for (const name of ["Turn", "Start the app again", "Delete", "Enter"]) expect(screen.getByRole("button", { name, hidden: true })).toBeEnabled();
     is("away");
-    await act(async () => fireEvent.click(document.querySelector(".fixed > p button")!));
-    expect(screen.getByRole("heading", { name: "End the demo?" })).toBeVisible();
-    await act(async () => fireEvent.click(document.querySelector("dialog button")!));
+    await press("End it");
+    const question = screen.getByRole("dialog", { name: "End the demo?" });
+    await act(async () => fireEvent.click(within(question).getByRole("button", { name: "End it" })));
     expect(sent().at(-1)).toEqual({ t: "end" });
   });
 
   it("from the press on, also when the device is still at something else", async () => {
-    await press("Start the app again");
+    await choose("Start the app again");
     expect(says()).toEqual(both(OPENS));
     fireEvent(canvas, new MouseEvent("pointerdown", { button: 0, clientX: 50, clientY: 100, bubbles: true }));
     expect(touches()).toEqual([]);
@@ -1279,15 +1342,15 @@ describe("an app that starts again", () => {
     is("running");
     expect(says()).toEqual(nothing);
 
-    await press("Start the app again");
+    await choose("Start the app again");
     lose(); // nobody knows whether the wish got there: the new line says how it is
-    say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, state: "running" });
     is("running");
     expect(says()).toEqual(nothing);
   });
 
   it("the finger of the keys rests too, and what he types waits for the app", async () => {
-    await press("Tap with keys");
+    await choose("Tap with keys");
     vi.useFakeTimers({ now: Date.now() });
     fireEvent.keyDown(canvas, { key: "ArrowUp", shiftKey: true });
     is("launching");

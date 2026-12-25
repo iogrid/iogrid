@@ -26,10 +26,8 @@ export const socketUrl = (base: string, id: string) =>
   `${base.replace(/^http/, "ws")}/v1/demos/${encodeURIComponent(id)}/view`;
 
 const PLACE = "iogrid-demo";
-/** No demo lasts longer, with all the waiting before it: how long it may last is a setting of the service. */
-const KEPT_FOR = 3 * 60 * 60_000;
 
-/** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `remember`. */
+/** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `keep`. */
 export interface Memory {
   reference?: string;
   /** Everything goes through the relay, also in the next demo. */
@@ -37,61 +35,77 @@ export interface Memory {
   /** The demo that this tab has started. */
   id?: string;
   key?: string;
+  /** On a computer: the name of the window that has the phone (own-window.ts). */
+  own?: string;
+  /** For that window, once: the click that opened it was the start. */
+  begins?: true;
   /** How far its start was when the last step began, so that a page that is loaded again does not begin at zero. */
   start?: Progress;
-  /** He has pressed "End", and nobody has said yet that it is over. Each new connection says it again. */
+  /** He has pressed "End", and nobody has said yet that it is over. Whatever page finds this demo again goes on with that. */
   ending?: true;
 }
 
-function read(from: () => Storage): Memory & { at?: number } {
+export function recall(): Memory {
   try {
-    const m: unknown = JSON.parse(from().getItem(PLACE) ?? "{}");
+    const m: unknown = JSON.parse(sessionStorage.getItem(PLACE) ?? "{}");
     return isObject(m) ? m : {};
   } catch {
     return {};
   }
 }
 
-export const recall = (): Memory => read(() => sessionStorage);
-
-/** A phone or a tablet: a finger is what it is used with. */
-export const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
-
-/**
- * A phone that needs its memory ends the whole browser while another app is in front, and then
- * the tab comes back without what it knew. So on a phone the demo is kept outside of the tab
- * too, until it is over. Not on a computer: that one can belong to several people.
- */
 export function remember(m: Memory): void {
-  const { id } = recall();
   try {
     sessionStorage.setItem(PLACE, JSON.stringify(m));
-    if (m.id && isPhone()) localStorage.setItem(PLACE, JSON.stringify({ ...m, at: Date.now() }));
-    else if (id && id === read(() => localStorage).id) localStorage.removeItem(PLACE);
   } catch {
     // The browser keeps nothing for this page. Then a reload needs the link again.
   }
 }
 
-/** Outside of the tab only where this demo is kept already: another tab can have a newer one. */
-export function keepStart(start: Progress): void {
-  const m = { ...recall(), start };
+/** A phone or a tablet: a finger is what it is used with. */
+export const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
+
+/**
+ * The demos of this browser that nobody has ended yet, the newest last. A phone goes on without its
+ * page, for as long as its maker lets it: so there is no hour after which one is forgotten here.
+ */
+function kept(): Memory[] {
   try {
-    sessionStorage.setItem(PLACE, JSON.stringify(m));
-    const kept = read(() => localStorage);
-    if (m.id && m.id === kept.id) localStorage.setItem(PLACE, JSON.stringify({ ...kept, start }));
+    return [JSON.parse(localStorage.getItem(PLACE) ?? "[]") as unknown].flat().filter(isObject);
   } catch {
-    // Then a page that is loaded again begins with the step that is on.
+    return [];
   }
 }
 
-/** The demo of a tab that is gone, if it can still run and was not started with another link. */
+function save(all: Memory[]): void {
+  try {
+    if (all.length) localStorage.setItem(PLACE, JSON.stringify(all));
+    else localStorage.removeItem(PLACE);
+  } catch {
+    // Then only this tab knows its demo.
+  }
+}
+
+/** So that he finds his phone again when this tab is gone: he closed it, or a phone that needed its memory did. */
+export const keep = (m: Memory) => save([...kept().filter((k) => k.reference !== m.reference), m]);
+
+/** The service has said that this one is over. */
+export const drop = (id: string) => save(kept().filter((k) => k.id !== id));
+
+/** Outside of the tab only where this demo is kept already: another tab can have a newer one. */
+export function keepAlso(more: Pick<Memory, "start" | "ending">): void {
+  const { id } = recall();
+  remember({ ...recall(), ...more });
+  save(kept().map((k) => (k.id === id ? { ...k, ...more } : k)));
+}
+
+/**
+ * The demo that this browser has started with this link. Without a link the newest one, but only on
+ * a phone: a computer can belong to several people.
+ */
 export function lostOne(reference?: string): Memory | undefined {
-  const { at = 0, ...m } = read(() => localStorage);
-  if (!m.id || !m.key || (reference && reference !== m.reference)) return undefined;
-  if (Date.now() - at < KEPT_FOR) return m;
-  localStorage.removeItem(PLACE);
-  return undefined;
+  const all = kept().filter((k) => k.id && k.key);
+  return reference ? all.find((k) => k.reference === reference) : isPhone() ? all.at(-1) : undefined;
 }
 
 /**
@@ -102,6 +116,8 @@ export function lostOne(reference?: string): Memory | undefined {
 export function takeReference(): string | undefined {
   const { hash } = window.location;
   if (!hash) return undefined;
-  window.history.replaceState(window.history.state, "", window.location.pathname);
+  // The framework keeps the address in its state too. In JSON a backslash is written twice.
+  const state = JSON.stringify(window.history.state).split(JSON.stringify(hash).slice(1, -1)).join("");
+  window.history.replaceState(JSON.parse(state), "", window.location.pathname);
   return referenceIn(hash) ?? "";
 }
