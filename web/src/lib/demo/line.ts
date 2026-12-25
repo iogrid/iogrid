@@ -81,6 +81,8 @@ export class Line {
     this.closed = true;
     clearTimeout(this.silence);
     document.removeEventListener("click", this.play, true);
+    document.removeEventListener("visibilitychange", this.goesOn);
+    this.video.removeEventListener("pause", this.goesOn);
     this.pc.close();
     this.video.srcObject = null;
   }
@@ -123,7 +125,14 @@ export class Line {
     if (typeof video.requestVideoFrameCallback === "function") video.requestVideoFrameCallback(seen);
     else video.addEventListener("loadeddata", seen, { once: true });
     this.play();
+    document.addEventListener("visibilitychange", this.goesOn);
+    video.addEventListener("pause", this.goesOn);
   }
+
+  /** A phone pauses the video while another app is in front, or a call comes. Nobody else starts it again. */
+  private readonly goesOn = () => {
+    if (!this.closed && this.video.paused && document.visibilityState === "visible") this.play();
+  };
 
   /** An iPhone that saves power lets no video start by itself, but with a tap. */
   private readonly play = () => {

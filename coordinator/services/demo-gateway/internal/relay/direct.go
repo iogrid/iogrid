@@ -83,7 +83,9 @@ func (s *session) fromHim(v *viewer, m *wire.Short) []byte {
 			s.over(v)
 			break
 		}
-		if !t.answered || t.direct {
+		// The time of the demo runs from the first picture that went to him from here. Before that he cannot go over: his
+		// own page could have the direct way while the app still starts, and neither limit of this service would begin then.
+		if !t.answered || t.direct || s.picture.IsZero() {
 			return nil
 		}
 		t.direct = true
