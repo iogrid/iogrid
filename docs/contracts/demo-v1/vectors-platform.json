@@ -1,0 +1,14 @@
+{
+  "about": "Messages of iogrid-demo.v1 for a phone of either kind, in the form of vectors.json. They stand apart so that a side which does not know Android yet stays green with vectors.json; a side that knows it reads both files.",
+  "vectors": [
+    {"name": "hello of an Android phone", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"avc1.42e01f\",\"device\":\"Android 14\",\"platform\":\"android\"}", "does": "pass"},
+    {"name": "hello of an Android phone with JPEG", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"Android 14\",\"platform\":\"android\"}", "does": "pass"},
+    {"name": "hello of an iPhone that says so", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"avc1.640032\",\"device\":\"iPhone 17\",\"platform\":\"ios\"}", "does": "pass"},
+    {"name": "hello without the word is an iPhone, and the relay adds nothing", "from": "device", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"avc1.640032\",\"device\":\"iPhone 17\"}", "does": "pass"},
+    {"name": "a platform that nobody knows", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"x\",\"platform\":\"watch\"}", "does": "close"},
+    {"name": "an empty platform", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"x\",\"platform\":\"\"}", "does": "close"},
+    {"name": "a platform that is no word", "from": "device", "text": "{\"t\":\"hello\",\"width\":720,\"height\":1280,\"scale\":2,\"codec\":\"jpeg\",\"device\":\"x\",\"platform\":2}", "does": "close"},
+    {"name": "back", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"back\"}", "does": "pass"},
+    {"name": "the list of all apps", "from": "visitor", "text": "{\"t\":\"button\",\"name\":\"overview\"}", "does": "drop"}
+  ]
+}

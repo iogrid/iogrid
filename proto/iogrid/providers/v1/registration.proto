@@ -81,6 +81,9 @@ message CapabilityInventory {
   // provider dashboard show which Xcode a Mac can actually run and keeps
   // the providers-svc record version-bearing (#737, #746).
   uint32 host_macos_version = 4;
+  // True iff the machine can run Android builds AND its owner has switched them on. A yes to
+  // iOS builds is none to these.
+  bool android_build_enabled = 5;
 }
 
 // ProviderStatus is the lifecycle of a provider account on the platform.

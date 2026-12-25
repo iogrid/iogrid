@@ -113,7 +113,7 @@ type EarningsSummary struct {
 	LifetimeWorkloads int64 `protobuf:"varint,6,opt,name=lifetime_workloads,json=lifetimeWorkloads,proto3" json:"lifetime_workloads,omitempty"`
 	// Server-side computation timestamp; clients use this for "as-of" labels.
 	ComputedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=computed_at,json=computedAt,proto3" json:"computed_at,omitempty"`
-	// Count of settled iOS-build settlement rows (grid_build_settlement)
+	// Count of settled build settlement rows, iOS and Android (grid_build_settlement)
 	// attributed to this provider — each is a build that ran AND paid the
 	// provider on-chain in $GRID. Surfaced as the dashboard "builds" number
 	// so a provider who ran real builds sees a non-zero count even when the

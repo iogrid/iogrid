@@ -47,6 +47,40 @@ proto3.util.setEnumType(WorkloadPriority, "iogrid.workloads.v1.WorkloadPriority"
 ]);
 
 /**
+ * How the code of a build comes to the machine (docs/adr/0003, section 1).
+ *
+ * @generated from enum iogrid.workloads.v1.BuildSource
+ */
+export enum BuildSource {
+  /**
+   * Refused: whoever forgets it gets no build of something else.
+   *
+   * @generated from enum value: BUILD_SOURCE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The machine clones `repo_url` without a login.
+   *
+   * @generated from enum value: BUILD_SOURCE_GIT = 1;
+   */
+  GIT = 1,
+
+  /**
+   * The customer sent an archive to build-gateway, the machine fetches it from there.
+   *
+   * @generated from enum value: BUILD_SOURCE_UPLOAD = 2;
+   */
+  UPLOAD = 2,
+}
+// Retrieve enum metadata with: proto3.getEnumType(BuildSource)
+proto3.util.setEnumType(BuildSource, "iogrid.workloads.v1.BuildSource", [
+  { no: 0, name: "BUILD_SOURCE_UNSPECIFIED" },
+  { no: 1, name: "BUILD_SOURCE_GIT" },
+  { no: 2, name: "BUILD_SOURCE_UPLOAD" },
+]);
+
+/**
  * BandwidthRequest: HTTPS proxy / SOCKS5 relay job.
  *
  * @generated from message iogrid.workloads.v1.BandwidthRequest
@@ -364,6 +398,126 @@ export class IosBuildRequest extends Message<IosBuildRequest> {
 }
 
 /**
+ * AndroidBuildRequest: an Android build, or the machine of an Android demo (docs/adr/0007,
+ * docs/contracts/builds-v1).
+ *
+ * All that the queue decides by stands here and not in `Workload.labels`. The label `build_id`
+ * stays: it says to which build of build-gateway a report belongs. What a machine must not see
+ * before it has the build (settings, secrets, patterns of the results) is not here either: the
+ * queue asks build-gateway for it at the hand-over.
+ *
+ * Every value that is not set is refused or means the strict case. Such a build always runs in a
+ * machine of its own, so there is no field for that.
+ *
+ * @generated from message iogrid.workloads.v1.AndroidBuildRequest
+ */
+export class AndroidBuildRequest extends Message<AndroidBuildRequest> {
+  /**
+   * @generated from field: iogrid.workloads.v1.BuildSource source = 1;
+   */
+  source = BuildSource.UNSPECIFIED;
+
+  /**
+   * With BUILD_SOURCE_GIT: an https:// address without a login, and a branch, tag or commit
+   * (empty: the default branch).
+   *
+   * @generated from field: string repo_url = 2;
+   */
+  repoUrl = "";
+
+  /**
+   * @generated from field: string git_ref = 3;
+   */
+  gitRef = "";
+
+  /**
+   * Run by bash in the project folder.
+   *
+   * @generated from field: string build_command = 4;
+   */
+  buildCommand = "";
+
+  /**
+   * Name of the machine's image, for example "iogrid-android:1". Only a machine that has said
+   * that it has this image gets the build.
+   *
+   * @generated from field: string image = 5;
+   */
+  image = "";
+
+  /**
+   * What the machine of the build gets. 0 is refused.
+   *
+   * @generated from field: uint32 cpu = 6;
+   */
+  cpu = 0;
+
+  /**
+   * @generated from field: uint32 memory_mib = 7;
+   */
+  memoryMib = 0;
+
+  /**
+   * From "running" to the final status. 0 is refused.
+   *
+   * @generated from field: uint32 timeout_secs = 8;
+   */
+  timeoutSecs = 0;
+
+  /**
+   * Nothing in this build is private: its code is public and it has no secrets. Only then may it
+   * go to an owner without our mark, and only then may the queue keep the words of the machine.
+   * Not set: trusted machines only. Together with BUILD_SOURCE_UPLOAD it is refused.
+   *
+   * @generated from field: bool any_owner = 9;
+   */
+  anyOwner = false;
+
+  /**
+   * The machine of a demo in the browser (docs/adr/0006): it goes behind the builds that wait.
+   *
+   * @generated from field: bool demo = 10;
+   */
+  demo = false;
+
+  constructor(data?: PartialMessage<AndroidBuildRequest>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.workloads.v1.AndroidBuildRequest";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "source", kind: "enum", T: proto3.getEnumType(BuildSource) },
+    { no: 2, name: "repo_url", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 3, name: "git_ref", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 4, name: "build_command", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 5, name: "image", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 6, name: "cpu", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 7, name: "memory_mib", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 8, name: "timeout_secs", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 9, name: "any_owner", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 10, name: "demo", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): AndroidBuildRequest {
+    return new AndroidBuildRequest().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): AndroidBuildRequest {
+    return new AndroidBuildRequest().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): AndroidBuildRequest {
+    return new AndroidBuildRequest().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: AndroidBuildRequest | PlainMessage<AndroidBuildRequest> | undefined, b: AndroidBuildRequest | PlainMessage<AndroidBuildRequest> | undefined): boolean {
+    return proto3.util.equals(AndroidBuildRequest, a, b);
+  }
+}
+
+/**
  * GpuRequest: compute-heavy GPU workload (CUDA, MLX, ROCm).
  *
  * @generated from message iogrid.workloads.v1.GpuRequest
@@ -529,6 +683,12 @@ export class Workload extends Message<Workload> {
      */
     value: GpuRequest;
     case: "gpu";
+  } | {
+    /**
+     * @generated from field: iogrid.workloads.v1.AndroidBuildRequest android_build = 24;
+     */
+    value: AndroidBuildRequest;
+    case: "androidBuild";
   } | { case: undefined; value?: undefined } = { case: undefined };
 
   constructor(data?: PartialMessage<Workload>) {
@@ -553,6 +713,7 @@ export class Workload extends Message<Workload> {
     { no: 21, name: "docker", kind: "message", T: DockerRequest, oneof: "payload" },
     { no: 22, name: "ios_build", kind: "message", T: IosBuildRequest, oneof: "payload" },
     { no: 23, name: "gpu", kind: "message", T: GpuRequest, oneof: "payload" },
+    { no: 24, name: "android_build", kind: "message", T: AndroidBuildRequest, oneof: "payload" },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Workload {

@@ -93,6 +93,22 @@ missing field) ends the connection.
 Before a connection stands, HTTP tells the same: `400` without the sub-protocol, `401` wrong key, `403` wrong `Origin`,
 `409` the demo has its device, `410` over, `429` and `503` too many connections.
 
+## Which phone
+
+The app can be one for Android as well: then the device is a phone with Android in a Linux machine ([ADR 0007](../../adr/0007-android-builds-and-demos.md)).
+What is written above holds for both. [`vectors-platform.json`](./vectors-platform.json) has the examples for what is different:
+
+- `hello` can have `"platform":"android"` or `"ios"`, behind the other fields. Missing: `ios`. The relay passes on what the device says and adds
+  nothing. With another word the connection ends: the page would show the wrong buttons.
+- `{"t":"button","name":"back"}` is Android's own Back. The page has a button for it when `hello` says `android`, and only then. When Back leads out of the app,
+  the device brings the app to the front again. A device with an iPhone does nothing.
+- There is no button for Home and none for the list of all apps: a visitor gets the app, and nothing else of the phone. `home` does nothing in an Android phone.
+- `scale` is Android's density (points per inch divided by 160). `device` is what the page shows, for example `Android 14`.
+- `{"t":"demo", …}`, the answers of `POST /v1/demos` and `POST /v1/demos/{id}/state`, and the links of a maker have `"platform"` too, so that the page can say it before a phone is there. Missing: `ios`.
+- The order has `DEMO_APP=app/app.apk`: one APK, signed or not. The rest of its environment and the command are the same.
+
+A page or a relay from before this section sees a picture and fingers that work, and has no Back.
+
 ## What the order gives the program of the device
 
 The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`

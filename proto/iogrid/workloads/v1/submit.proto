@@ -97,6 +97,50 @@ message IosBuildRequest {
   uint32 boot_timeout_secs = 13;
 }
 
+// How the code of a build comes to the machine (docs/adr/0003, section 1).
+enum BuildSource {
+  // Refused: whoever forgets it gets no build of something else.
+  BUILD_SOURCE_UNSPECIFIED = 0;
+  // The machine clones `repo_url` without a login.
+  BUILD_SOURCE_GIT = 1;
+  // The customer sent an archive to build-gateway, the machine fetches it from there.
+  BUILD_SOURCE_UPLOAD = 2;
+}
+
+// AndroidBuildRequest: an Android build, or the machine of an Android demo (docs/adr/0007,
+// docs/contracts/builds-v1).
+//
+// All that the queue decides by stands here and not in `Workload.labels`. The label `build_id`
+// stays: it says to which build of build-gateway a report belongs. What a machine must not see
+// before it has the build (settings, secrets, patterns of the results) is not here either: the
+// queue asks build-gateway for it at the hand-over.
+//
+// Every value that is not set is refused or means the strict case. Such a build always runs in a
+// machine of its own, so there is no field for that.
+message AndroidBuildRequest {
+  BuildSource source = 1;
+  // With BUILD_SOURCE_GIT: an https:// address without a login, and a branch, tag or commit
+  // (empty: the default branch).
+  string repo_url = 2;
+  string git_ref = 3;
+  // Run by bash in the project folder.
+  string build_command = 4;
+  // Name of the machine's image, for example "iogrid-android:1". Only a machine that has said
+  // that it has this image gets the build.
+  string image = 5;
+  // What the machine of the build gets. 0 is refused.
+  uint32 cpu = 6;
+  uint32 memory_mib = 7;
+  // From "running" to the final status. 0 is refused.
+  uint32 timeout_secs = 8;
+  // Nothing in this build is private: its code is public and it has no secrets. Only then may it
+  // go to an owner without our mark, and only then may the queue keep the words of the machine.
+  // Not set: trusted machines only. Together with BUILD_SOURCE_UPLOAD it is refused.
+  bool any_owner = 9;
+  // The machine of a demo in the browser (docs/adr/0006): it goes behind the builds that wait.
+  bool demo = 10;
+}
+
 // GpuRequest: compute-heavy GPU workload (CUDA, MLX, ROCm).
 message GpuRequest {
   string image = 1;
@@ -134,6 +178,7 @@ message Workload {
     DockerRequest docker = 21;
     IosBuildRequest ios_build = 22;
     GpuRequest gpu = 23;
+    AndroidBuildRequest android_build = 24;
   }
 }
 

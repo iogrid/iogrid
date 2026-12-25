@@ -22,6 +22,7 @@ fn workload_type_from_slug(s: &str) -> i32 {
         "DOCKER" => W::Docker,
         "GPU" => W::Gpu,
         "IOS_BUILD" => W::IosBuild,
+        "ANDROID_BUILD" => W::AndroidBuild,
         _ => W::Unspecified,
     };
     t as i32
@@ -35,6 +36,7 @@ fn workload_type_to_slug(v: i32) -> String {
         W::Docker => "DOCKER",
         W::Gpu => "GPU",
         W::IosBuild => "IOS_BUILD",
+        W::AndroidBuild => "ANDROID_BUILD",
         W::Unspecified => "UNSPECIFIED",
     }
     .to_string()
@@ -293,9 +295,11 @@ fn serialize_workload_payload(w: &wlv1::Workload) -> String {
             "mlx": serde_json::Value::Null,
         }),
         // Bandwidth is routed by the bandwidth crate (not the JSON-payload
-        // WorkloadRouter), iOS builds come over the poll, and an unset oneof is
+        // WorkloadRouter), builds come over the poll, and an unset oneof is
         // a protocol violation: there is no daemon serde target, so emit nothing.
-        Some(Payload::Bandwidth(_) | Payload::IosBuild(_)) | None => return String::new(),
+        Some(Payload::Bandwidth(_) | Payload::IosBuild(_) | Payload::AndroidBuild(_)) | None => {
+            return String::new()
+        }
     };
     serde_json::to_string(&value).unwrap_or_default()
 }
@@ -477,6 +481,17 @@ mod payload_tests {
             }
             other => panic!("expected Assignment, got {other:?}"),
         }
+    }
+
+    /// A type that this table does not know becomes "UNSPECIFIED", and the owner's
+    /// yes to such builds would never reach the service.
+    #[test]
+    fn each_type_of_work_keeps_its_name() {
+        for slug in ["BANDWIDTH", "DOCKER", "GPU", "IOS_BUILD", "ANDROID_BUILD"] {
+            assert_eq!(workload_type_to_slug(workload_type_from_slug(slug)), slug);
+        }
+        assert_eq!(workload_type_from_slug("ANDROID_BUILD"), 5);
+        assert_eq!(workload_type_to_slug(6), "UNSPECIFIED");
     }
 
     /// #737: the host macOS version the daemon advertises must survive the

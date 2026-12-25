@@ -352,6 +352,14 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
    */
   hostMacosVersion = 0;
 
+  /**
+   * True iff the machine can run Android builds AND its owner has switched them on. A yes to
+   * iOS builds is none to these.
+   *
+   * @generated from field: bool android_build_enabled = 5;
+   */
+  androidBuildEnabled = false;
+
   constructor(data?: PartialMessage<CapabilityInventory>) {
     super();
     proto3.util.initPartial(data, this);
@@ -364,6 +372,7 @@ export class CapabilityInventory extends Message<CapabilityInventory> {
     { no: 2, name: "gpu_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 3, name: "ios_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 4, name: "host_macos_version", kind: "scalar", T: 13 /* ScalarType.UINT32 */ },
+    { no: 5, name: "android_build_enabled", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CapabilityInventory {

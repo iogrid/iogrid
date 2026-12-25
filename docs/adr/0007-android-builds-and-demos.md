@@ -1,0 +1,154 @@
+# ADR 0007 — Android: a Linux machine per order, and the same order, queue, bill and link
+
+Date: 2026-12-25. Issue #904. Builds on [ADR 0001](./0001-ios-build-isolation.md) (a fresh machine per order),
+[ADR 0003](./0003-ios-build-delivery.md) (order, poll, job, results), [ADR 0005](./0005-install-links.md) (install links) and
+[ADR 0006](./0006-demo-in-the-browser.md) (demos). The exact messages, words and numbers are in
+[`docs/contracts/builds-v1`](../contracts/builds-v1/README.md) and [`docs/contracts/demo-v1`](../contracts/demo-v1/README.md#which-phone).
+
+**Marks.** READ = in our code on `main` at 0fa840ec, or on the page named, on 25 December 2026. MEASURED = tried. INFERRED = concluded.
+**No Android machine has run on a provider's Mac yet.** What waits for that trial stands under "Not met yet".
+
+## Context
+
+Four things are wanted: use an Android app in the browser, order an Android build, test in an Android phone with pictures and film, and install a finished
+APK from a link. A person's Mac with an M1 is the only provider today; homes with Linux come later.
+
+| Fact | |
+|---|---|
+| Google's emulator for the Mac has no border between a stranger's app and the home network, and in a virtual machine it does not run: that needs an M3 | READ developer.android.com, `emulator-acceleration`; tart.run/faq |
+| Android 14 from its open sources (redroid, 64-bit) runs as a container in an arm64 Linux machine on an M1, with picture, finger and keyboard in a browser | READ redroid-doc, pull request 939. Not with Tart, as far as we found |
+| Debian 13's own kernel has what that needs (`binder`, pages of 4 KiB) | READ its kernel configuration |
+| Google's build tools, NDK and CMake for Linux are x86-64 only | MEASURED on the files |
+| Google's licence allows the use, and no copy for others (3.4) | READ developer.android.com/studio/terms |
+| A React Native build takes 8.4 to 10.9 GB of memory | MEASURED earlier, on a build host. Our machines have 8 GB (READ `tart.rs`) |
+| Our queue reads every row of the type `ios_build`, takes an image that it does not know as one for every Mac, and programs on Macs ignore fields that they do not know | READ `store_pg.go`, `scheduler.go`, `api.rs` |
+| An app has mostly the same name on both kinds of phone, and a new file with the same name ends the older one's links | READ `store/installs.go` |
+
+## Decision
+
+### 1. The machine
+
+One kind of machine for builds, tests and demos: **Debian 13 for arm64 in Tart, a clone for one order, deleted afterwards**, with Softnet around it as for the iPhone, and Apple's
+Rosetta in it for Google's x86-64 programs. A build gets 12 GB, a demo 4 GB; a provider keeps 4 GB for itself.
+
+Each provider **makes the image itself**: from Debian's machine image by its checksum, Debian's packages, and the redroid image by its checksum, which is started once so that the next
+start is quick. The name of the image is the version of that recipe (`iogrid-android:1`). It is never handed on, because redroid holds parts of others whose licences
+nobody has listed yet.
+
+*Rejected:* containers on a shared Linux machine (a container is no border for a stranger's code). A macOS machine for Android (50 GB, and one of the two that Apple allows at a time);
+it is the way back for **builds** when Rosetta fails in the trial, and only the name of the image would change. A second image for demos (two recipes to keep, 1 GB saved).
+
+### 2. The border
+
+The machine is the border, and nothing inside it is one. The phone is a privileged container: an app that breaks out of Android rules the machine and
+reaches what the machine reaches, the open internet. So nothing that is worth stealing is in it: the device's key of a demo is used up with `hello`, before the
+app starts. In a build the customer's own secrets are in the machine with his own code, as ever.
+
+The phone is closed from the inside as well, against the app: `adb` has no password there, so no app may reach it. `iogrid-phone start` tries that from the place of an app, and
+without the proof there is no phone.
+
+### 3. Google's kit
+
+Every machine fetches it itself for its one order, from Google's own address, with the licence that we have accepted, and it dies with the machine. Nothing of it is in an image, in a store on the
+provider or in a result. The checksums of the files and of the licence text are in our program; when one differs the build does not begin. A demo needs none of it: the
+program that signs an app comes from Debian.
+
+That is about 140 MB for each build (MEASURED on Google's files), fetched before `running`, so the customer does not pay for the time. What a project needs beside it Gradle fetches during the
+build, about 690 MB more for one with C++: that time is the customer's. *Rejected:* a store on the provider, which would save it: that is a copy for the owner of the Mac.
+
+### 4. How the platform enters the order
+
+**A field `platform` for people, a type of its own between services.** An order without the field is one for the iPhone, for good. Inside, Android is
+`WORKLOAD_TYPE_ANDROID_BUILD` with `AndroidBuildRequest`, not a label on the iPhone's type: an old service refuses the new type and an old program is never given one, while a label
+would be overlooked, and an iPhone machine would run an Android order. What the queue decides by is in the message; the labels stay out of it.
+
+**The provider says what it can do.** `platforms`, `memory_mib` and `images` in its poll; nothing said means only the iPhone. The owner switches Android on by itself: his yes to
+iPhone builds was none to this. One queue, one number of places for both.
+
+*Rejected:* a second queue with a second set of calls (two places that hand out one Mac); names that hold both, like `build` with a sub-type (every row and every price of today would have to
+move); a choice of tools in the order (the Gradle files say it already; it can come later as one more field).
+
+### 5. The phone, for tests and for demos
+
+`iogrid-phone` starts it, takes pictures and a film, and stops it: a program in the machine, with no word in the order. So a customer's own command decides when his tests run
+and what he keeps when they fail. The same program shows the phone to a visitor; it comes with each demo order in the version of the server, as ADR 0006 does it.
+
+The visitor's messages are those of `demo-v1`, with `platform` in `hello` and one more button, Android's Back. The app must have code for `arm64-v8a` or none that is native; an
+M1 runs no 32-bit code.
+
+### 6. Results, signing and the link
+
+- **The customer's key stays with the customer.** We give back an unsigned APK or AAB; he signs it at home or in his own pipeline and brings the APK back for the link. The server
+  checks that it is the built one with nothing but a signature added. So what stands under a build is what was built.
+- Key stores and their passwords are refused among the secrets and stopped by the order tool. That is a guard against a mistake, no wall.
+- An app is known by its platform and its name, so the two apps of one maker do not end each other's links.
+- A browser can show no key when it downloads. So the page gives the reference of the link in a body and gets **an address for this one file, for ten minutes**. A link gives five, because a
+  download breaks off, or begins in the browser of a messenger that cannot install.
+- The page says who has signed (the certificate), whether Google knows the maker, and what the app may ask for. From January to March 2027 on, Android refuses apps of makers whom Google does not know, also
+  from a web page (READ, Android developers' blog, 19 November 2026). The customer registers himself: with our name on it we would answer for his app.
+
+### 7. What fails closed
+
+| When | Then |
+|---|---|
+| no switch on the server | `503 platform_off`; no demo link for an Android build |
+| an unknown platform | refused by the servers, given back by a machine, never taken for the iPhone |
+| a field that decides about trust is missing in the hand-over | refused, or the strict case: trusted providers only, the machine's own words are not kept |
+| the provider does not name `android`, or not this image, or too little memory | it gets no such order |
+| Google's licence text or a file is another one | no build, and this provider takes no Android order until its program is updated |
+| the phone cannot be closed, or that cannot be proven | no phone: a demo ends, a test gets exit code 5 |
+| the signed file is not the built one | no link |
+
+### 8. Patterns
+
+| Question | Chosen | Rejected, and why |
+|---|---|---|
+| Old and new parts side by side | **tolerant reader** for a missing `platform`, **closed list** for a present one; additions only (**expand and contract** without the second half) | a new version of all calls: two of everything for one field |
+| Tell the kinds apart | **tagged union**: a type and its own payload | a flag on the iPhone's message: nobody is forced to look at it |
+| Who takes which order | **pull with declared capabilities**, checked by the queue at the hand-over (lease as in ADR 0003, delivery at least once, one result) | push to a provider that is guessed from its hardware |
+| Platform in the code of a provider | **strategy** behind one interface: image, preparation, command, results | `if android` in each step |
+| Isolation | **one disposable machine per order** | shared machine with containers |
+| Kit | **fetched for one use, pinned by checksum** | a cache or a baked image (licence) |
+| Two sides that are built at the same time | **contract tests** on one file of examples (`builds-v1`, `demo-v1`) | tests against each other's code |
+| The file for a browser | **capability address**, short-lived (as signed addresses of object stores) | the reference in the address: it lives a day and stands in every history |
+| CAP and PACELC | as before: PostgreSQL decides who has an order, consistency first; without it nothing new begins | |
+
+### 9. Threats (STRIDE), what is new
+
+| | Threat | Answer |
+|---|---|---|
+| **S** | a provider calls itself trusted, or names a platform to get private work | trust is ours and in our database, as in ADR 0003. The poll can only widen what the owner's machine is asked to do, never what it may see |
+| | an app that looks like another maker's | name and certificate on the page, `maker` stays empty. *Left over:* a name is no proof; only the registration at Google is one |
+| **T** | another file in the place of the build, with a stolen API key | the signed file must be the built one, entry by entry. *Left over:* whoever has the API key can order another build, as ever |
+| | a changed kit or phone image on the way | checksums in our program; nothing is taken by its name alone |
+| | an APK that two programs read in two ways | the checks of ADR 0003 for archives; the package that is compared is the one that is given out, byte for byte |
+| **R** | "I did not install this" | nothing about the person is kept: times of the link and of its five addresses only |
+| **I** | an app in a demo looks at the home around it | Softnet: the machine reaches the open internet only. *To be measured with Linux on the Mac* |
+| | an app takes the device's key, or another order's data | the key is used up before the app starts; the machine has one order in its life |
+| | the address of a file gets into a log or a history | ten minutes, one file, not in our logs. *Left over:* whoever reads it on the way in that time can have the app, as whoever has the link can |
+| | the customer's signing key | we never ask for it and refuse it where we see it |
+| **D** | Android orders push the iPhone's away | one queue in the order of arrival, the limits for each customer count both, demos behind builds |
+| | an app that never lets go of the machine | time limit from outside, as ever |
+| **E** | out of Android into the machine | expected. There is nothing more to get there |
+| | out of the machine into the Mac | Apple's virtual machine, and Softnet as a program of the system, as in ADR 0001. Security patches of redroid's Android 14 stand still since May 2024: one more reason that only the machine counts |
+
+## Not met yet
+
+- **The trial on the Mac:** Tart with this Debian, its `binder`, Android and an app in it, Softnet with Linux, and Rosetta under Gradle, CMake and the NDK. If the phone does not start there, tests and demos
+  wait and builds go on. If Rosetta does not work, builds go to a macOS machine (section 1).
+- **Pictures and film of a test that failed** need results of a command that failed. That is a change of ADR 0003 for both platforms, not on `main` yet.
+- **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
+- `registered` says `unknown` until we have a key for Google's question about it.
+- Whether a service that builds for others is covered by Google's words "to develop applications" has no sentence in the licence, and no lawyer has been asked.
+- An order that needs much memory can wait behind smaller ones on a provider with several places. With one place it cannot.
+- Registration of a maker, a key made in the phone's browser, more than one phone, sound: later.
+
+## Consequences
+
+- **Order of the roll-out:** `workloads-svc`, the price, the website, `demo-gateway`, `build-gateway`; when no old pod is left, the switch; then the providers' programs. Back: the switch off. Then
+  nothing new comes in, and what was taken goes on.
+- Every Android build loads 140 to 830 MB through the line of a home. That is the price of the licence.
+- Names that say iPhone or Mac in old fields (`minimum_ios`, `tart_image`, `mac_not_trusted`) stay. New ones say platform, machine and provider.
+- The guides have to say that an app from our link and the same app from Google Play mostly have different certificates and cannot update each other.
+
+**Status:** Accepted

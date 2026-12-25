@@ -117,7 +117,7 @@ export class EarningsSummary extends Message<EarningsSummary> {
   computedAt?: Timestamp;
 
   /**
-   * Count of settled iOS-build settlement rows (grid_build_settlement)
+   * Count of settled build settlement rows, iOS and Android (grid_build_settlement)
    * attributed to this provider — each is a build that ran AND paid the
    * provider on-chain in $GRID. Surfaced as the dashboard "builds" number
    * so a provider who ran real builds sees a non-zero count even when the
