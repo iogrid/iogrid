@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { type NextFetchEvent, NextRequest } from "next/server";
 import { encode } from "next-auth/jwt";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { authConfig } from "@/auth.config";
 import middleware, { config } from "@/middleware";
@@ -66,6 +66,36 @@ describe("the middleware", () => {
   });
 });
 
+describe("the middleware of a closed website", () => {
+  beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["/customer", "/provider/earnings", "/onboard", "/account/wallets", "/welcome", "/vpn/upgrade"])(
+    "sends a person without a session from %s to the page about the beta, and keeps the way back",
+    async (path) => {
+      expect((await ask(`${path}?a=1`)).leadsTo).toBe(
+        `http://localhost:3000/beta?callbackUrl=${encodeURIComponent(`${path}?a=1`)}`,
+      );
+    },
+  );
+
+  it.each(["/account", "/account?error=Verification", "/account/verify-request"])("shows %s to everybody", async (path) => {
+    expect((await ask(path)).passes).toBe(true);
+  });
+
+  it("lets a person with a session go on, for the page to ask whether she is still invited", async () => {
+    expect((await ask("/customer", await session("identity-svc"))).passes).toBe(true);
+  });
+
+  it.each([["", false], ["false", false], ["true", true], ["1", true], ["True", true]])(
+    "is closed or open by the setting: %j",
+    async (value, closed) => {
+      vi.stubEnv("IOGRID_PRIVATE_BETA", value);
+      expect((await ask("/customer")).leadsTo).toContain(closed ? "/beta" : "/account");
+    },
+  );
+});
+
 describe("the page of a demo", () => {
   const get = () =>
     middleware(
@@ -124,7 +154,7 @@ describe("the page of an install link", () => {
     const [link, closed] = [await get("/install/b"), await get("/customer")];
     vi.unstubAllEnvs();
     expect([link.status, link.headers.get("location")]).toEqual([200, null]);
-    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta");
+    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta?callbackUrl=%2Fcustomer");
   });
 
   it("is one that Next.js brings here", () => {

@@ -20,7 +20,7 @@ const usage = `usage: identity-svc invited add <address>...     may sign in whil
 // command runs what an operator asks for in the pod of the service, with its
 // settings and its database, and returns the exit code:
 //
-//	kubectl -n iogrid exec deploy/identity-svc -- identity-svc invited add person@example.org
+//	kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited add person@example.org
 func command(args []string, out, errs io.Writer) int {
 	if len(args) < 2 || args[0] != "invited" || (args[1] == "list") != (len(args) == 2) {
 		_, _ = fmt.Fprint(errs, usage)

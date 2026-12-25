@@ -49,6 +49,9 @@ export async function signInAtIdentity(person: {
   if (res.status === 409) {
     throw new SignInRefused("the address belongs to another Google account");
   }
+  if (res.status === 403) {
+    throw new SignInRefused("the address is not invited");
+  }
   if (!res.ok) {
     throw new Error(`identity-svc answered ${res.status} to a sign-in`);
   }

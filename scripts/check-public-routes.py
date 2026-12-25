@@ -17,7 +17,8 @@ other may touch those headers. An HTTPRoute has a filter for it. No other kind o
 may lead to a service.
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
-names the Secret with the key of the test chain's payer: no service pays out. And
+names the Secret with the key of the test chain's payer: no service pays out. That web
+and identity-svc are both closed or both open (docs/adr/0010-invited-only.md). And
 that the NetworkPolicies in the same file let exactly its callers into billing-svc,
 which must be there when the file has workloads.
 Needs Python 3.11 or newer and PyYAML. It also takes what a cluster really has:
@@ -468,6 +469,12 @@ def main(files):
         if workloads and not any(is_service(w, "billing-svc") for w in workloads):
             bad += 1
             print(f"{f} has workloads and no billing-svc: who may call it is not checked")
+        closed = {(w["metadata"]["name"], e.get("value")) for w in workloads if is_service(w, "web") or is_service(w, "identity-svc")
+                  for c in w["spec"]["template"]["spec"].get("containers") or () for e in [
+                      next((e for e in c.get("env") or () if e["name"] == "IOGRID_PRIVATE_BETA"), {})]}
+        if len({value for _, value in closed}) > 1:
+            bad += 1
+            print(f"{f}: IOGRID_PRIVATE_BETA is not the same everywhere: {sorted(closed, key=str)}")
         for obj in objs:
             kind, name, spec = obj["kind"], obj["metadata"].get("name"), obj.get("spec") or {}
 

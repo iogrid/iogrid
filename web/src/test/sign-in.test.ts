@@ -60,8 +60,10 @@ describe("signInAtIdentity", () => {
   });
 
   it("tells a refusal from a failure", async () => {
-    answer(409);
-    await expect(signInAtIdentity(person)).rejects.toBeInstanceOf(SignInRefused);
+    for (const no of [409, 403]) {
+      answer(no);
+      await expect(signInAtIdentity(person)).rejects.toBeInstanceOf(SignInRefused);
+    }
     answer(503);
     const err = await signInAtIdentity(person).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
