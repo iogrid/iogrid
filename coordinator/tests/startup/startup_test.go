@@ -173,7 +173,7 @@ func table(tmp string) []service {
 		},
 		{
 			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
-			larger: []string{"POST /api/v1/webhooks/offramp/moonpay"},
+			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/provide/schedule"},
 			check: func(t *testing.T, r *run) {
 				for _, s := range []string{token, "TRANSPARENCY_PUBLISH_TOKEN"} {
 					r.guarded(t, "POST", "/api/v1/transparency/publish", "Authorization", "Bearer "+r.value[s], `{"year":2026,"quarter":4}`)

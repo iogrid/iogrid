@@ -31,8 +31,15 @@ func TestGuard_SizeOfBodies(t *testing.T) {
 		}
 	}
 	message := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
-	code, b := call(t, "POST", base+providersv1connect.ProviderRegistrationServiceListProvidersProcedure, svcToken, message)
-	if code < 400 || code >= 500 || !strings.Contains(b, "resource_exhausted") {
-		t.Errorf("a message of 5 MB: %d %.200s", code, b)
+	// One of each service that LargerBodies names.
+	for _, path := range []string{
+		providersv1connect.ProviderRegistrationServiceListProvidersProcedure,
+		providersv1connect.SchedulingServiceGetSchedulingConfigProcedure,
+		providersv1connect.DashboardServiceListAuditEventsProcedure,
+	} {
+		code, b := call(t, "POST", base+path, svcToken, message)
+		if code < 400 || code >= 500 || !strings.Contains(b, "resource_exhausted") {
+			t.Errorf("%s with 5 MB: %d %.200s", path, code, b)
+		}
 	}
 }

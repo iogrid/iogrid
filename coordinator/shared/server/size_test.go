@@ -71,6 +71,8 @@ func TestBodySize(t *testing.T) {
 			{"POST", "/orders/7", JSONSize + 1, 413, small},
 			{"PUT", "/orders/7/file", 5 * mb, 200, "5242880"},
 			{"POST", "/orders/7/file", JSONSize + 1, 413, small},
+			{"PUT", "/orders/a%2Fb/file", 5 * mb, 200, "5242880"}, // one name, as chi reads it
+			{"PUT", "/orders/7%2Ffile", JSONSize + 1, 413, small}, // no file
 			{"POST", "/own.Service/Call", 5 * mb, 200, "5242880"},
 			{"POST", "/own.ServiceOfAnother/Call", JSONSize + 1, 413, small},
 		} {
@@ -108,6 +110,7 @@ func TestBodySize(t *testing.T) {
 				{"Content-Encoding", "gzip", "/json", 415},
 				{"Connect-Content-Encoding", "gzip", "/json", 415},
 				{"Grpc-Encoding", "gzip", "/json", 415},
+				{"Content-Encoding", "br", "/json", 415},
 				{"Content-Encoding", "gzip", "/orders", 415},
 				{"Content-Encoding", "identity", "/json", 200},
 				{"Content-Encoding", "gzip", "/own.Service/Call", 200}, // it counts what it unpacks

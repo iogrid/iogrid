@@ -12,9 +12,10 @@ import (
 )
 
 // JSONSize is the most that a body may have on every route that Options.LargerBodies does
-// not name. The longest that our pages, the daemon, the app, the command and our services
-// send there is 29 KB: an alarm whose kind, reference and text have the 2,400 characters that
-// they may have together, each of them escaped with 12 bytes.
+// not name. What our pages, the daemon, the app, the command and our services send there has
+// a few short fields. The longest of them with an end of its own has 29 KB: an alarm whose
+// kind, reference and text have the 2,400 characters that they may have together, each of them
+// escaped with 12 bytes. A list that a person pastes has no such end: its route is named there.
 const JSONSize = 64 << 10
 
 // OwnSize stands in Options.LargerBodies for a route that counts for itself: a file, or a
