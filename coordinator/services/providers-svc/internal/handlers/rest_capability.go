@@ -58,6 +58,9 @@ type capabilityRESTRequest struct {
 	// HostMacosVersion is the host macOS MAJOR version (14 = Sonoma, 15 =
 	// Sequoia); 0 = unknown / not macOS.
 	HostMacosVersion uint32 `json:"host_macos_version"`
+	// AndroidBuildEnabled: the owner has said yes to builds of Android apps, apart from iOS. A
+	// program sends it only where it is so.
+	AndroidBuildEnabled bool `json:"android_build_enabled"`
 	// Nil if the report has none of them: programs before 0.1.4 do not say them.
 	*HostFacts
 }
@@ -163,6 +166,8 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 		GPUEnabled:       in.GPUEnabled,
 		IOSBuildEnabled:  in.IOSBuildEnabled,
 		HostMacosVersion: in.HostMacosVersion,
+
+		AndroidBuildEnabled: in.AndroidBuildEnabled,
 	}
 	for _, s := range in.SupportedTypes {
 		s = strings.ToLower(strings.TrimSpace(s))

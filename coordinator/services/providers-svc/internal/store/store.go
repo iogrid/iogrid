@@ -91,6 +91,8 @@ type Capability struct {
 	// dashboard can show which Xcode a Mac can run and scheduling can
 	// route iOS-build jobs by it (#737).
 	HostMacosVersion uint32
+	// AndroidBuildEnabled is the owner's own yes to builds of Android apps.
+	AndroidBuildEnabled bool
 }
 
 // Provider is the persisted projection used by the registration RPCs.

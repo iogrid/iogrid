@@ -57,10 +57,11 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 	}
 
 	rr := postCapabilities(t, h, p.ID, map[string]any{
-		"supported_types":    []string{"BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"},
-		"gpu_enabled":        false,
-		"ios_build_enabled":  true,
-		"host_macos_version": 14,
+		"supported_types":       []string{"BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"},
+		"gpu_enabled":           false,
+		"ios_build_enabled":     true,
+		"android_build_enabled": true,
+		"host_macos_version":    14,
 	})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status: want 200, got %d body=%s", rr.Code, rr.Body.String())
@@ -72,6 +73,9 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 	}
 	if !got.Capabilities.IOSBuildEnabled {
 		t.Fatal("ios_build_enabled must be true after capability report")
+	}
+	if !got.Capabilities.AndroidBuildEnabled || !providerToProto(got).GetCapabilities().GetAndroidBuildEnabled() {
+		t.Fatal("android_build_enabled must be true after capability report")
 	}
 	if got.Capabilities.HostMacosVersion != 14 {
 		t.Fatalf("host_macos_version = %d, want 14", got.Capabilities.HostMacosVersion)

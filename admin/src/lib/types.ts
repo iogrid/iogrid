@@ -337,6 +337,7 @@ export interface CapabilityInventory {
   supported_workload_types?: string[];
   gpu_enabled?: boolean;
   ios_build_enabled?: boolean;
+  android_build_enabled?: boolean;
 }
 
 /**
