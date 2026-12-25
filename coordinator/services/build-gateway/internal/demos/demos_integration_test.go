@@ -305,7 +305,7 @@ func TestStart_WorkspacesBringNeitherPlacesNorTurns(t *testing.T) {
 	e := newEnv(t)
 	var his []string
 	for i := range 20 {
-		_, r := e.linkBy("one person", fmt.Sprintf("33333333-3333-4333-8333-%012d", i/2))
+		_, r := e.linkBy("one person", fmt.Sprintf("33333333-3333-4333-8333-%012d", i%10))
 		his = append(his, r)
 	}
 	open := func() (ids []string) {
