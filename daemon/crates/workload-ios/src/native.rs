@@ -28,7 +28,7 @@ impl Native {
 
     /// An error says why no build can start now.
     pub(crate) async fn ready(&self) -> Result<(), String> {
-        let free = mac::free_gb(&self.df, &self.root).await?;
+        let free = mac::free_gb(&self.df, &self.root, mac::ASK).await?;
         if free < self.min_free_gb {
             return Err(mac::too_little_space(free, self.min_free_gb));
         }

@@ -507,7 +507,7 @@ impl Images {
             Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
         };
         let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
-        let free = mac::free_gb(&self.tools.df, &self.state_dir).await?;
+        let free = mac::free_gb(&self.tools.df, &self.state_dir, mac::ASK).await?;
         let there = self.half().await + taken(download(&self.home, &name)).await;
         let there = there / (1 << 30);
         if free + there < needed {
@@ -798,11 +798,12 @@ impl Images {
         let reserve = RESERVE_GB.min(self.min_free_gb / 2);
         tokio::select! {
             done = work => done,
-            free = mac_is_full(&self.tools.df, &self.state_dir, reserve, self.limits.space) => {
-                Err(Broken::ForGood(format!(
-                    "the disk of this Mac is nearly full: {free} GB free, {reserve} GB have to \
-                     stay free"
-                )))
+            why = no_space(&self.tools.df, &self.state_dir, reserve, &self.limits) => {
+                Err(match why {
+                    NoSpace::Little(why) => Broken::ForGood(why),
+                    // What was fetched is no less good for that.
+                    NoSpace::Unseen(why) => Broken::Off(why),
+                })
             }
         }
     }
@@ -969,14 +970,39 @@ impl Images {
     }
 }
 
-/// Ends when less than `reserve` GB are free, and says how much is.
-pub(crate) async fn mac_is_full(df: &str, disk: &Path, reserve: u64, pause: Duration) -> u64 {
+/// So many looks at the free space in a row may bring no answer.
+const LOOKS_WITHOUT_ANSWER: u32 = 3;
+
+/// Why work that fills the disk of this Mac has to end, in words for a person.
+#[derive(Debug)]
+pub(crate) enum NoSpace {
+    Little(String),
+    /// Nobody can tell how much there is.
+    Unseen(String),
+}
+
+/// Ends when less than `reserve` GB are free, or when that cannot be seen any more.
+pub(crate) async fn no_space(df: &str, disk: &Path, reserve: u64, limits: &Limits) -> NoSpace {
+    let mut without = 0;
     loop {
-        tokio::time::sleep(pause).await;
-        match mac::free_gb(df, disk).await {
-            Ok(free) if free < reserve => return free,
-            Ok(_) => {}
-            Err(why) => tracing::warn!(why, "cannot see how much space is free"),
+        tokio::time::sleep(limits.space).await;
+        match mac::free_gb(df, disk, limits.look).await {
+            Ok(free) if free < reserve => {
+                return NoSpace::Little(format!(
+                    "the disk of this Mac is nearly full: {free} GB free, {reserve} GB have to \
+                     stay free"
+                ));
+            }
+            Ok(_) => without = 0,
+            Err(why) => {
+                tracing::warn!(why, "cannot see how much space is free");
+                without += 1;
+                if without == LOOKS_WITHOUT_ANSWER {
+                    return NoSpace::Unseen(format!(
+                        "the free space on the disk of this Mac could not be measured: {why}"
+                    ));
+                }
+            }
         }
     }
 }

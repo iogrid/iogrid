@@ -133,7 +133,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   folder instead. The Mac then gets only builds that its owner has submitted, also when it
   is trusted, and none with a signing certificate.
 - While a build runs the program looks at the free space every second. Below 15 GB
-  it stops the build and deletes the VM; the customer does not pay.
+  it stops the build and deletes the VM; the customer does not pay. The same when three
+  looks in a row bring no answer, each within five seconds.
 - After a VM that did not start the Mac takes no build until a trial start works. The
   first trial comes after one minute, the next ones later and later, at least every half
   hour. Each takes another image that is on the Mac.

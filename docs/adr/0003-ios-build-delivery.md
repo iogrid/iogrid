@@ -165,7 +165,7 @@ it, so nothing but `409` is a final answer to it. The Mac repeats the final one 
 | the command ended | `succeeded` for 0, else `failed` | the command's |
 | `timeout_secs` have passed since `running`, in whichever step | `timed_out` | 124 |
 | the command ended the shell that ran it, and the VM still answers | `failed` | 137 |
-| the Mac could not do its part: no VM, source not loaded, result not delivered, its disk nearly full (below 15 GB) | `failed` | -1 |
+| the Mac could not do its part: no VM, source not loaded, result not delivered, its disk nearly full (below 15 GB) or its free space not to be measured | `failed` | -1 |
 
 `-1` says that the Mac could not do its part. It does not say who pays: the command rules
 the VM and can bring that about as well. `"retry": true` with it says

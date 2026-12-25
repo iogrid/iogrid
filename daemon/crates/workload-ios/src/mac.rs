@@ -191,10 +191,10 @@ pub(crate) fn keep_end(kept: &mut Vec<u8>, new: &[u8]) {
 }
 
 /// Free space for `dir` in GB.
-pub(crate) async fn free_gb(df: &str, dir: &Path) -> Result<u64, String> {
+pub(crate) async fn free_gb(df: &str, dir: &Path, limit: Duration) -> Result<u64, String> {
     // `dir` may not exist yet.
     let there = dir.ancestors().find(|d| d.exists()).unwrap_or(dir);
-    let text = output(Command::new(df).arg("-Pk").arg(there), ASK).await?;
+    let text = output(Command::new(df).arg("-Pk").arg(there), limit).await?;
     available_gb(&text).ok_or_else(|| format!("{df} printed something unexpected"))
 }
 
