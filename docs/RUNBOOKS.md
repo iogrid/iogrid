@@ -1205,7 +1205,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
 2. The workspace of each key for builds is a UUID: `BUILD_GATEWAY_STATIC_WORKSPACE` in `build-gateway-config`, and each line of `BUILD_GATEWAY_STATIC_API_KEYS`.
 3. Credit for each of these workspaces, on `/credit`. 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start.
-4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say of any key that its workspace cannot be charged.
+4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 
 Builds and phones that were ordered before are not charged. **The way back:** the image of `build-gateway` before. It asks for no hold and charges nothing. What is reserved for builds that were on their way stays so, until the new version is back and closes it, or an operator ends it with a refund.
