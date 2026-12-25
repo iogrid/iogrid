@@ -39,6 +39,9 @@ data:
   # 0009): a day on the test network. With real money it is 168h, which is
   # also what the service takes when nothing is set here.
   IOGRID_EARNING_AGE: "24h"
+  # How long a new wallet of an owner waits before anything is paid to it: the time in which
+  # he notices a change that was not his. 168h with real money.
+  IOGRID_WALLET_WAIT: "24h"
   # FILL IN per installation, in its overlay or in billing-svc-secrets: the
   # address that gets a mail about each new alarm. Empty: nobody does.
   IOGRID_ALARM_MAIL_TO: ""

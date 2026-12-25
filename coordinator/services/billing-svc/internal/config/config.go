@@ -136,6 +136,7 @@ func Load() (*Config, error) {
 	}
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
+	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
 	smtpPort, err := strconv.ParseUint(port, 10, 16)

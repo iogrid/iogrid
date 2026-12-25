@@ -77,10 +77,14 @@ moves an earning that exists. The time is there for a refund and for finding a f
    destination of a payout.
 2. **Proof:** the wallet signs a text that says what it is for: *pay the earnings of this account to this wallet*, with the address, the account, the network and a number that is good once and for five minutes. A signature for signing in does
    not fit, and one for this does not sign anybody in. So nobody can enter a wallet that he does not hold, or a typing mistake.
-3. **Consent:** a second sign-in within five minutes, as for deleting an account.
+3. **Consent:** a sign-in not older than five minutes, looked at when the number is asked for. Deleting an account asks for the "step-up" token of `identity-svc`; the website has none in its session, so
+   the website tells `gateway-bff` when the person signed in (as it tells who he is, believed only with the service token), and either of the two is enough. An undo asks for no second sign-in: it can only lead back to a wallet
+   that stood its wait.
 4. **Waiting:** a new wallet can be used 7 days after it was set (`WALLET_WAIT`; on the test network 24 hours), **also the first one**: an account with earnings and no wallet is what a thief of a login looks for. During the wait
-   **nothing** is paid, not to the old wallet either, because the old one may be the stolen one. The change is mailed; "Undo" on the page brings the wallet before it back at once.
-5. One wallet may not serve two accounts.
+   **nothing** is paid, not to the old wallet either, because the old one may be the stolen one. The change is mailed; "Undo" on the page brings the wallet before it back at once. A new wallet set while another one waits
+   takes its place and waits from the start; the undo then still leads to the last wallet that stood its wait, never to one that did not.
+5. One wallet may not serve two accounts: the first account that proves it keeps it for good, also after it has another one.
+6. The payer reads the signature of the wallet again before it pays, with the same code (`coordinator/shared/payoutwallet`): a row that somebody wrote into the table is no wallet.
 
 *Rejected:* the wallet of the sign-in as destination (a person never said that he wants his money there, and that text never said it). A link in the mail that undoes the change (a secret in a mail; the page behind the login does the same). An address typed in without proof.
 

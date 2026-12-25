@@ -33,6 +33,11 @@ const (
 	GrantTooLarge      = "grant_too_large"
 	GrantsUsedUp       = "grants_used_up"
 	AlreadyPaidOut     = "already_paid_out"
+	BadWallet          = "bad_wallet"
+	BadSignature       = "bad_signature"
+	NumberExpired      = "number_expired"
+	WalletTaken        = "wallet_taken"
+	NothingToUndo      = "nothing_to_undo"
 )
 
 // What a customer waits for when the answer is TryAgainLater: it fits once the
@@ -71,9 +76,10 @@ type Limits struct {
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
 
 	EarningAge time.Duration // from the close of a build until what it earned is payable
+	WalletWait time.Duration // from the day a wallet is set until it can be paid to
 }
 
-// Ledger is the only writer of the tables of the migrations 0011 and 0013.
+// Ledger is the only writer of the tables of the migrations 0011, 0013 and 0014.
 type Ledger struct {
 	pool   *pgxpool.Pool
 	limits Limits

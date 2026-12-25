@@ -79,7 +79,7 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	want := ledger.Limits{
 		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
-		EarningAge: 7 * 24 * time.Hour,
+		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour,
 	}
 	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
 		t.Errorf("without settings: %+v %v", cfg, err)
@@ -106,6 +106,7 @@ func TestTheTimesToWait(t *testing.T) {
 	}{
 		"IOGRID_ALARM_EVENT_WAITS": {time.Hour, func(c *Config) time.Duration { return c.EventTooLong }},
 		"IOGRID_EARNING_AGE":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.EarningAge }},
+		"IOGRID_WALLET_WAIT":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.WalletWait }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for value, want := range map[string]time.Duration{"": c.def, "90m": 90 * time.Minute, "0": 0, "-1h": 0, "60": 0} {

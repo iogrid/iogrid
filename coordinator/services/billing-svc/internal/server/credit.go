@@ -59,6 +59,10 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
 		operators.Post("/v1/earnings/{ownerID}/stop", d.stopPayouts)
+		operators.Get("/v1/earnings/{ownerID}/wallet", d.wallet)
+		operators.Post("/v1/earnings/{ownerID}/wallet", d.walletSet)
+		operators.Post("/v1/earnings/{ownerID}/wallet/ask", d.walletAsk)
+		operators.Post("/v1/earnings/{ownerID}/wallet/undo", d.walletUndo)
 		operators.Get("/v1/alarms", d.alarms)
 		operators.Post("/v1/alarms/{id}/close", d.closeAlarm)
 
@@ -103,6 +107,11 @@ var statusOf = map[string]int{
 	ledger.HoldClosed:         http.StatusConflict,
 	ledger.OtherContent:       http.StatusConflict,
 	ledger.AlreadyPaidOut:     http.StatusConflict,
+	ledger.BadWallet:          http.StatusBadRequest,
+	ledger.BadSignature:       http.StatusBadRequest,
+	ledger.NumberExpired:      http.StatusConflict,
+	ledger.WalletTaken:        http.StatusConflict,
+	ledger.NothingToUndo:      http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 }

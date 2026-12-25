@@ -88,8 +88,8 @@ type Mail func(ctx context.Context, subject, text string) error
 
 // Watch looks at the holds and mails the new alarms, now and once a minute, and checks the
 // books, now and once a day. Every replica does it: what one has done, the others find
-// done. A nil mail sends none.
-func (l *Ledger) Watch(ctx context.Context, mail Mail, log *slog.Logger) {
+// done. It also mails the owners of the Macs. A nil mail sends none.
+func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
 	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
 		if time.Since(checked) >= 24*time.Hour {
@@ -107,6 +107,9 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, log *slog.Logger) {
 				log.Error("the alarms could not be mailed, they stand on the first page of the admin console",
 					slog.String("error", err.Error()))
 			}
+		}
+		if err := l.mailOwners(ctx, owners); err != nil {
+			log.Error("the owners of the Macs could not be mailed", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():

@@ -23,7 +23,7 @@ func TestWatchGoesOn(t *testing.T) {
 		var log bytes.Buffer
 		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 		defer cancel()
-		New(pool, Limits{}).Watch(ctx, nil, slog.New(slog.NewTextHandler(&log, nil)))
+		New(pool, Limits{}).Watch(ctx, nil, nil, slog.New(slog.NewTextHandler(&log, nil)))
 		if n := strings.Count(log.String(), "could not be looked at"); n != 3 {
 			t.Errorf("%d rounds in two and a half minutes, want 3:\n%s", n, log.String())
 		}
