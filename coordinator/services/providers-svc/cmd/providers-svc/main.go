@@ -171,6 +171,7 @@ func main() {
 			Log:        logger,
 		}, svcauth.FromEnv(logger)),
 		LongLivedStreams: true,
+		LargerBodies:     server.LargerBodies,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)

@@ -149,11 +149,12 @@ func main() {
 	}
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
-		ServiceName: serviceName,
-		ListenAddr:  cfg.ListenAddr,
-		Logger:      logger,
-		Health:      hr,
-		Mount:       server.Mount(deps),
+		ServiceName:  serviceName,
+		ListenAddr:   cfg.ListenAddr,
+		Logger:       logger,
+		Health:       hr,
+		Mount:        server.Mount(deps),
+		LargerBodies: server.LargerBodies,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)

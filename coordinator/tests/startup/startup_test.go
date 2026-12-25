@@ -51,11 +51,12 @@ type service struct {
 	name      string            // services/*/cmd/<name>
 	database  bool              // DATABASE_BINDING_DIR
 	table     string            // a table that exists when the migrations have run
-	valkeyDB  int               // REDIS_URL with this database number, and REDIS_PASSWORD_FILE
+	valkey    bool              // REDIS_URL with a database number, and REDIS_PASSWORD_FILE
 	nats      bool              // NATS_URL and NATS_CREDENTIALS_FILE
 	secrets   []string          // each as <name>_FILE
 	env       map[string]string // what is no secret
 	healthEnv string            // the setting of the address with /readyz; default LISTEN_ADDR
+	larger    []string          // routes that take a body of more than 64 KB
 	prepare   func(t *testing.T, r *run)
 	check     func(t *testing.T, r *run)
 }
@@ -68,6 +69,7 @@ type run struct {
 	value  map[string]string // the secrets by name
 	marks  map[string]string // what must not be in the output
 	db     *login
+	number int    // of its database in Valkey
 	creds  string // content of the NATS credentials file
 	user   string // the NATS user in it
 	cmd    *exec.Cmd
@@ -92,11 +94,12 @@ func (o *output) String() string {
 	return o.b.String()
 }
 
-func table(tmp string) []service {
+func table(t *testing.T) []service {
 	const token = "IOGRID_SERVICE_TOKEN"
+	tmp := t.TempDir()
 	return []service{
 		{
-			name: "identity-svc", database: true, table: "goose_db_version", valkeyDB: 1,
+			name: "identity-svc", database: true, table: "goose_db_version", valkey: true,
 			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
 				"JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET"},
 			// Google cannot be reached, whatever the machine of the test can reach.
@@ -111,6 +114,8 @@ func table(tmp string) []service {
 		},
 		{
 			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
+			larger: []string{"POST /iogrid.providers.v1.ProviderRegistrationService/ListProviders",
+				"POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats", "POST /iogrid.providers.v1.DashboardService/ListAuditEvents"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -120,6 +125,9 @@ func table(tmp string) []service {
 			name: "workloads-svc", database: true, table: "goose_db_version",
 			secrets: []string{token, "BUILD_GATEWAY_DISPATCH_TOKEN"},
 			env:     map[string]string{"FORWARDER_LISTEN_ADDR": "127.0.0.1:0"},
+			larger: []string{"POST /v1/providers/p/assigned-workloads/a/status", "POST /v1/providers/p/assigned-workloads/a/logs",
+				"PUT /v1/providers/p/assigned-workloads/a/artifacts/App.ipa",
+				"POST /iogrid.workloads.v1.WorkloadSubmissionService/SubmitWorkload", "POST /iogrid.workloads.v1.WorkloadDispatchService/Dispatch"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.workloads.v1.WorkloadSubmissionService/ListWorkloads",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -134,13 +142,14 @@ func table(tmp string) []service {
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
 				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD"},
-			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			env:    map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			larger: []string{"POST /v1/stripe/webhook", "POST /v1/offramp/webhook/moonpay"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/credit", "Authorization", "Bearer "+r.value[token], "")
 			},
 		},
 		{
-			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkeyDB: 2, nats: true,
+			name: "antiabuse-svc", database: true, table: "antiabuse_audit", valkey: true, nats: true,
 			secrets: []string{"PHISHTANK_API_KEY", "GSB_API_KEY", "PHOTODNA_API_KEY"},
 			check: func(t *testing.T, r *run) {
 				// The rate limiter counts in Valkey. The reputation services are not
@@ -157,6 +166,8 @@ func table(tmp string) []service {
 			// It starts without its object store, and says so.
 			env: map[string]string{"BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
 				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test"},
+			larger: []string{"POST /v1/builds", "PUT /v1/builds/b/source", "POST /internal/v1/builds/b/status",
+				"POST /internal/v1/builds/b/logs", "PUT /internal/v1/builds/b/artifacts/App.ipa"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
@@ -164,6 +175,7 @@ func table(tmp string) []service {
 		},
 		{
 			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
+			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/provide/schedule"},
 			check: func(t *testing.T, r *run) {
 				for _, s := range []string{token, "TRANSPARENCY_PUBLISH_TOKEN"} {
 					r.guarded(t, "POST", "/api/v1/transparency/publish", "Authorization", "Bearer "+r.value[s], `{"year":2026,"quarter":4}`)
@@ -171,7 +183,7 @@ func table(tmp string) []service {
 			},
 		},
 		{
-			name: "proxy-gateway", valkeyDB: 3, nats: true, healthEnv: "HEALTH_ADDR",
+			name: "proxy-gateway", valkey: true, nats: true, healthEnv: "HEALTH_ADDR",
 			secrets: []string{token, "DEV_API_KEYS"},
 			check: func(t *testing.T, r *run) {
 				// A connection to a closed port ends after the sticky session was
@@ -210,23 +222,16 @@ func table(tmp string) []service {
 	}
 }
 
-func newWorld(t *testing.T) *world {
+// entry returns one service of the table, with files that no other test has.
+func entry(t *testing.T, name string) service {
 	t.Helper()
-	w := &world{bin: t.TempDir()}
-	mains, err := filepath.Glob(services + "/*/cmd/*/main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range mains {
-		cmd := filepath.Dir(m)
-		build := exec.Command("go", "build", "-o", filepath.Join(w.bin, filepath.Base(cmd)), ".")
-		build.Dir, build.Env = cmd, append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", cmd, err, out)
+	for _, s := range table(t) {
+		if s.name == name {
+			return s
 		}
 	}
-	w.pg, w.valkey, w.nats = startPostgres(t), startValkey(t), startNATS(t)
-	return w
+	t.Fatalf("no service %s", name)
+	return service{}
 }
 
 // newRun writes the files of a service and returns its environment, in which
@@ -270,8 +275,9 @@ func newRun(t *testing.T, w *world, s service) *run {
 		r.db = w.pg.newDatabase(t, s.name)
 		r.env["DATABASE_BINDING_DIR"], r.marks["the database password"] = r.db.dir, r.db.mark
 	}
-	if s.valkeyDB > 0 {
-		r.env["REDIS_URL"], r.env["REDIS_PASSWORD_FILE"] = withDatabase(w.valkey.addr, s.valkeyDB), w.valkey.passwordFile
+	if s.valkey {
+		r.number = w.valkey.number(t)
+		r.env["REDIS_URL"], r.env["REDIS_PASSWORD_FILE"] = withDatabase(w.valkey.addr, r.number), w.valkey.passwordFile
 		r.marks["the Valkey password"] = w.valkey.mark
 	}
 	if s.nats {
@@ -297,7 +303,8 @@ func (r *run) start(t *testing.T, binary string, args ...string) {
 	}
 	r.exited = make(chan error, 1)
 	go func(c *exec.Cmd, exited chan<- error) { exited <- c.Wait() }(r.cmd, r.exited)
-	t.Cleanup(func() { _ = r.cmd.Process.Kill() })
+	kill := r.cmd.Process.Kill // of this process: r may start another one
+	t.Cleanup(func() { _ = kill() })
 }
 
 // ready waits for /readyz, which asks the database of the services that have one.
@@ -373,6 +380,45 @@ func (r *run) call(t *testing.T, method, path, header, value, body string) int {
 	return resp.StatusCode
 }
 
+// sizes checks that every route refuses a body of more than 64 KB, also one that nobody has
+// thought of, but for those that take more.
+func (r *run) sizes(t *testing.T, larger []string) {
+	t.Helper()
+	send := func(method, path string, size int, length bool) (int, string) {
+		var body io.Reader = strings.NewReader(strings.Repeat(" ", size))
+		if !length {
+			body = io.MultiReader(body) // the client cannot ask this one
+		}
+		req, err := http.NewRequest(method, "http://"+r.health+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(text)
+	}
+	for _, length := range []bool{true, false} {
+		if code, text := send("POST", "/v1/a-route-of-tomorrow", 64<<10+1, length); code != http.StatusRequestEntityTooLarge ||
+			!strings.Contains(text, "the body of the request is larger than 64 KB") {
+			t.Errorf("a body of more than 64 KB (its length is known: %v): %d %s", length, code, text)
+		}
+		if code, text := send("POST", "/v1/a-route-of-tomorrow", 64<<10, length); code == http.StatusRequestEntityTooLarge {
+			t.Errorf("a body of 64 KB (its length is known: %v): %s", length, text)
+		}
+	}
+	for _, route := range larger {
+		method, path, _ := strings.Cut(route, " ")
+		if code, text := send(method, path, 100<<10, true); code == http.StatusRequestEntityTooLarge {
+			t.Errorf("%s with 100 KB: %s", route, text)
+		}
+	}
+}
+
 // guarded checks that a call is let in with the secret from the file, and not
 // with another one.
 func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
@@ -404,17 +450,21 @@ func connect(t *testing.T, addr, key string) string {
 }
 
 func TestStartFromFiles(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	tested := map[string]bool{"transparency-report": true}
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		tested[s.name] = true
 		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
+			s := entry(t, s.name)
 			r := newRun(t, w, s)
 			if s.prepare != nil {
 				s.prepare(t, r)
 			}
 			r.start(t, s.name)
 			r.ready(t)
+			r.sizes(t, s.larger)
 			if s.check != nil {
 				s.check(t, r)
 			}
@@ -422,8 +472,8 @@ func TestStartFromFiles(t *testing.T) {
 				eventually(t, "its connection to Postgres", func() bool { return w.pg.connections(t, r.db) > 0 })
 				r.hasTable(t, s.table)
 			}
-			if s.valkeyDB > 0 {
-				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
+			if s.valkey {
+				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, r.number) })
 			}
 			if s.nats {
 				eventually(t, "its connection to NATS", func() bool { return w.nats.connected(t, r.user) })
@@ -436,6 +486,8 @@ func TestStartFromFiles(t *testing.T) {
 		})
 		if s.nats {
 			t.Run(s.name+" with a NATS password", func(t *testing.T) {
+				t.Parallel()
+				s := entry(t, s.name)
 				b, passwordFile, mark := startPasswordNATS(t)
 				r := newRun(t, w, s)
 				r.user, r.marks["the NATS password"] = "product", mark
@@ -451,10 +503,11 @@ func TestStartFromFiles(t *testing.T) {
 				r.silent(t)
 			})
 		}
-		t.Run(s.name+" set twice", func(t *testing.T) { setTwice(t, w, s.name) })
+		t.Run(s.name+" set twice", func(t *testing.T) { t.Parallel(); setTwice(t, w, s.name) })
 		if s.database {
 			t.Run(s.name+" with a wrong password", func(t *testing.T) {
-				r := newRun(t, w, s)
+				t.Parallel()
+				r := newRun(t, w, entry(t, s.name))
 				password, mark := nasty()
 				writeFile(t, r.db.dir, "password", password)
 				r.marks["the wrong password"] = mark
@@ -467,9 +520,9 @@ func TestStartFromFiles(t *testing.T) {
 			})
 		}
 	}
-	t.Run("refused at first", func(t *testing.T) { refusedAtFirst(t, w) })
-	t.Run("transparency-report", func(t *testing.T) { transparencyReport(t, w) })
-	t.Run("transparency-report set twice", func(t *testing.T) { setTwice(t, w, "transparency-report") })
+	t.Run("refused at first", func(t *testing.T) { t.Parallel(); refusedAtFirst(t, w) })
+	t.Run("transparency-report", func(t *testing.T) { t.Parallel(); transparencyReport(t, w) })
+	t.Run("transparency-report set twice", func(t *testing.T) { t.Parallel(); setTwice(t, w, "transparency-report") })
 
 	built, err := os.ReadDir(w.bin)
 	if err != nil {
@@ -486,22 +539,23 @@ func TestStartFromFiles(t *testing.T) {
 // is refused until the network policies know its address. It must neither end by that nor
 // go on without its store, and it is ready only when it has it.
 func refusedAtFirst(t *testing.T, w *world) {
-	start := func(t *testing.T, s service, late func(r *run)) *run {
-		r := newRun(t, w, s)
+	start := func(t *testing.T, name string, late func(r *run)) *run {
+		t.Parallel()
+		r := newRun(t, w, entry(t, name))
 		late(r)
 		began := time.Now()
-		r.start(t, s.name)
+		r.start(t, name)
 		r.ready(t)
 		if took := time.Since(began); took < closedFor {
 			t.Errorf("it is ready after %s, before its store has answered", took)
 		}
 		return r
 	}
-	for _, s := range table(t.TempDir()) {
+	for _, s := range table(t) {
 		// antiabuse-svc only keeps a copy of its records there, and starts without it.
 		if s.database && s.name != "antiabuse-svc" {
 			t.Run(s.name, func(t *testing.T) {
-				r := start(t, s, func(r *run) {
+				r := start(t, s.name, func(r *run) {
 					_, port, _ := net.SplitHostPort(opensLate(t, net.JoinHostPort(w.pg.host, w.pg.port)))
 					writeFile(t, r.db.dir, "port", port)
 				})
@@ -512,10 +566,10 @@ func refusedAtFirst(t *testing.T, w *world) {
 		}
 		if s.name == "identity-svc" {
 			t.Run(s.name+", by Valkey", func(t *testing.T) {
-				r := start(t, s, func(r *run) {
-					r.env["REDIS_URL"] = withDatabase("redis://"+opensLate(t, w.valkey.admin.Options().Addr), s.valkeyDB)
+				r := start(t, s.name, func(r *run) {
+					r.env["REDIS_URL"] = withDatabase("redis://"+opensLate(t, w.valkey.admin.Options().Addr), r.number)
 				})
-				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, s.valkeyDB) })
+				eventually(t, "its connection to Valkey", func() bool { return w.valkey.connected(t, r.number) })
 				r.stop(t)
 				r.silent(t)
 			})
@@ -608,6 +662,7 @@ func transparencyReport(t *testing.T, w *world) {
 // it, or pieces of it, in their errors. Most of these are even valid URLs, in
 // which a part of the password is the host or the name of the database.
 func TestPasswordThatIsNotEscaped(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	for _, c := range []struct{ service, setting, scheme string }{
 		{"identity-svc", "DATABASE_URL", "postgres"},
@@ -628,6 +683,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 	} {
 		for _, password := range []string{"ONE/TWO%zz", "/ONE+TWO", "1/ONE+TWO", "1?ONE+TWO", "ONE@TWO/x"} {
 			t.Run(c.service+" "+c.setting+" "+password, func(t *testing.T) {
+				t.Parallel()
 				one, mark1 := newSecret("", "")
 				two, mark2 := newSecret("", "")
 				password := strings.NewReplacer("ONE", one, "TWO", two).Replace(password)
@@ -656,6 +712,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 // The address of the Solana RPC can have its API key in several places.
 // vpn-svc says at the start which RPC it uses.
 func TestRPCAddress(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	const mint = "So11111111111111111111111111111111111111112"
 	vpn := service{name: "vpn-svc", env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": mint}}
@@ -664,6 +721,7 @@ func TestRPCAddress(t *testing.T) {
 		"http://user:ONE@HOST/v2/TWO", "http://ONE@HOST/", "http://user:ONE/TWO@HOST", "http://user:/ONE@HOST/?api-key=TWO",
 	} {
 		t.Run(shape, func(t *testing.T) {
+			t.Parallel()
 			one, mark1 := newSecret("", "")
 			two, mark2 := newSecret("", "")
 			r := newRun(t, w, vpn)
@@ -684,7 +742,7 @@ func TestRPCAddress(t *testing.T) {
 // The platform changes a password by changing the role and then the file. What
 // is open stays open; the next connection must use the new one.
 func TestNewPasswordWithoutARestart(t *testing.T) {
-	pg := startPostgres(t)
+	pg := newWorld(t).pg
 	l := pg.newDatabase(t, "rotation")
 	t.Setenv("DATABASE_BINDING_DIR", l.dir)
 	for _, plain := range []string{"DATABASE_URL", "AUDIT_POSTGRES_DSN"} { // scripts/go-integration.sh sets them
@@ -738,7 +796,20 @@ func TestNewPasswordWithoutARestart(t *testing.T) {
 
 // A NATS login ends; the file with the next one arrives only after the server
 // has refused the old one several times.
+//
+// What settings.Load has read stays in the process, and the clients of the other tests
+// would use this login too. So the test has a process of its own.
 func TestNewNATSLoginWithoutARestart(t *testing.T) {
+	const own = "STARTUP_TEST_IN_OWN_PROCESS"
+	if os.Getenv(own) == "" {
+		t.Parallel()
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=2m")
+		cmd.Env = append(os.Environ(), own+"=yes")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+			t.Fatalf("%v:\n%s", err, out)
+		}
+		return
+	}
 	b := startNATS(t)
 	_, account := b.newAccount(t, false)
 	creds, user, _ := newUser(t, account, 3*time.Second)
