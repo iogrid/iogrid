@@ -100,10 +100,10 @@ program of the phone (`closed.go`).
    2 more it is brought to the front, and after the last 2 he hears `app_stopped`, for which the page says how to start it again.
    When it comes later, he hears `running`.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
-
-A line to the relay that breaks ends nothing (`line.go`; [the contract](../docs/contracts/demo-v1/README.md#a-line-that-breaks)). The program
-connects again, for as long as it runs, with a key that it has made itself and keeps in its memory only.
    A phone has no time limit: for it `build-gateway` writes two years there, 63072000.
+
+A line to the relay that breaks ends nothing (`line.go`, `internal/line`; [the contract](../docs/contracts/demo-v1/README.md#a-line-that-breaks)).
+The program connects again, for as long as it runs, with a key that it has made itself and keeps in its memory only.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after

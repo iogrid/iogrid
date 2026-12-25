@@ -89,7 +89,7 @@ key from the order works once, and what is in the app may read it. So the device
   count, because nobody can be let in then who comes to another pod. The pod that has the demo lets in, without asking, the second key whose hash it knows
   and the key of the visitor that opened the demo there.
 - **The device tries for as long as it runs:** at once, then with pauses that grow to 5 s and are never quite the same. `410` and 1000 end it, and so does its
-  order. `401`, and `409` for the second key, are a no for good; `429` and `5xx` never are. Only a first connection that nobody answers at all is
+  order. `401`, and `409` for the second key, are a no for good. Nothing else is, once it has been connected: an entry that has just started says `404`. Only a first connection that nobody answers at all is
   given up, after 20 s.
 - **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken.
 - **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.

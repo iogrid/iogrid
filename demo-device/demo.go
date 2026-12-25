@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,8 @@ type settings struct {
 	reports  string // the folder for all that the compiler says
 	// first is how long the first connection is tried when nobody answers at all.
 	first time.Duration
+	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s.
+	silence time.Duration
 }
 
 type demo struct {
@@ -92,6 +95,7 @@ type eye interface {
 }
 
 func newDemo(s settings) *demo {
+	s.silence = cmp.Or(s.silence, 40*time.Second)
 	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), line: line.New(s.url, s.key, s.first), state: booting, codec: "h264",
 		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.

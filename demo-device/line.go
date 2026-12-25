@@ -41,9 +41,6 @@ func (d *demo) connection(ctx context.Context) error {
 
 func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) { return d.line.Connect(ctx, d.answers) }
 
-// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says.
-var silence = 40 * time.Second // another one in tests
-
 // serve sends and reads until one of the two ends.
 func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Ways) error {
 	defer func() { _ = conn.CloseNow() }()
@@ -79,7 +76,7 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Way
 		}
 	}()
 	go func() {
-		tick := time.NewTicker(silence / 10)
+		tick := time.NewTicker(d.silence / 10)
 		defer tick.Stop()
 		for {
 			select {
@@ -87,7 +84,7 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Way
 				return
 			case <-tick.C:
 			}
-			if time.Since(time.Unix(0, d.heard.Load())) > silence {
+			if time.Since(time.Unix(0, d.heard.Load())) > d.silence {
 				d.log("the relay is silent")
 				lost()
 				return

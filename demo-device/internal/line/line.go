@@ -167,6 +167,8 @@ func (l *Line) Connect(ctx context.Context, ping func(context.Context, []byte) b
 		case res.StatusCode == http.StatusConflict && !second && l.greeted:
 			second = true // our hello got there, and the word that it did has not come back
 			continue
+		case l.was && res.StatusCode != http.StatusUnauthorized && res.StatusCode != http.StatusConflict:
+			// Not the relay's word: an entry that has just started says 404 until it knows its ways.
 		case res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests:
 			return nil, fmt.Errorf("the relay does not take this device: %d", res.StatusCode)
 		}
