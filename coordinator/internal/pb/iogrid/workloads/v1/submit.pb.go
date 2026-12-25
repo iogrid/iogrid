@@ -370,9 +370,9 @@ type IosBuildRequest struct {
 	// Path inside the VM holding the produced `.ipa` / `.xcarchive`. Empty
 	// means the daemon default (`/Users/admin/build/output.ipa`).
 	ArtifactGuestPath string `protobuf:"bytes,10,opt,name=artifact_guest_path,json=artifactGuestPath,proto3" json:"artifact_guest_path,omitempty"`
-	// VM CPU cores (daemon clamps to >=1).
+	// VM CPU cores. 0 = not said: as many as the provider gives to one VM.
 	Cpu uint32 `protobuf:"varint,11,opt,name=cpu,proto3" json:"cpu,omitempty"`
-	// VM memory in MiB (daemon clamps to >=2048).
+	// VM memory in MiB. The daemon does not read it: every such VM has 8192.
 	MemoryMib uint32 `protobuf:"varint,12,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
 	// How long to poll `tart ip` before giving up on VM boot (seconds).
 	BootTimeoutSecs uint32 `protobuf:"varint,13,opt,name=boot_timeout_secs,json=bootTimeoutSecs,proto3" json:"boot_timeout_secs,omitempty"`

@@ -45,7 +45,8 @@ func (w *world) androidMac(t *testing.T, builds int) *mac {
 	}
 
 	// The image: what the stand-in for Tart makes of a Debian, and the settings of the recipe.
-	const name = "iogridd-image-android-1-one"
+	recipe := find(`const RECIPE: u32 = (\d+);`)[1]
+	name := "iogridd-image-android-" + recipe + "-one"
 	home := filepath.Join(".iogrid", "tart")
 	for _, file := range []string{"config.json", "disk.img", "nvram.bin"} {
 		write(t, m.dir, filepath.Join(home, "vms", "base", file), "example.org/debian@sha256:0")
@@ -64,7 +65,7 @@ func (w *world) androidMac(t *testing.T, builds int) *mac {
 	image := filepath.Join(home, "vms", name)
 	base := find(`const BASE: &str = "([^"\\]+)\\\s+([0-9a-f]{64})";`)
 	write(t, m.dir, filepath.Join(image, "iogrid.json"),
-		`{"platform":"android","recipe":`+find(`const RECIPE: u32 = (\d+);`)[1]+`,"from":"`+base[1]+base[2]+`"}`)
+		`{"platform":"android","recipe":1,"android_recipe":`+recipe+`,"from":"`+base[1]+base[2]+`"}`)
 	write(t, m.dir, filepath.Join(image, "home/root/etc/profile.d/iogrid.sh"),
 		"export ANDROID_HOME=\"$HOME/root/opt/android-kit\" ANDROID_SDK_ROOT=\"$HOME/root/opt/android-kit\"\n")
 	if err := os.MkdirAll(filepath.Join(m.dir, image, "home/root/opt/android-kit"), 0o755); err != nil {
