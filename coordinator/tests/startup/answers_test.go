@@ -480,6 +480,27 @@ func (a *all) connectThrough(t *testing.T, key string) (status int, answer strin
 	return status, string(text)
 }
 
+// has reports whether text has the word. A port has no more digits behind it: ":34693" is not in
+// a time with "nanos":346931000.
+func has(text, word string) bool {
+	for {
+		_, rest, found := strings.Cut(text, word)
+		if !found || word[0] != ':' || rest == "" || rest[0] < '0' || rest[0] > '9' {
+			return found
+		}
+		text = rest
+	}
+}
+
+func TestHas(t *testing.T) {
+	for text, want := range map[string]bool{`"nanos":346931000`: false, ":3469": false, "10.0.0.1:34693": true,
+		"db:34693: refused": true, `"nanos":346931000, db:34693`: true} {
+		if has(text, ":34693") != want {
+			t.Errorf("%s: %v", text, !want)
+		}
+	}
+}
+
 // numbered finds the sentence of a fault and its number.
 var numbered = regexp.MustCompile(`this did not work just now, and it is not your fault: [a-z -]+ \(fault ([0-9a-f]{8})\)`)
 
@@ -522,7 +543,7 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 				}
 				low := strings.ToLower(numbered.ReplaceAllString(answer, ""))
 				for word, what := range a.inner {
-					if strings.Contains(low, strings.ToLower(word)) {
+					if has(low, strings.ToLower(word)) {
 						t.Errorf("%s: %s: the answer has %s (%q):\n%s", state, c, what, word, answer)
 					}
 				}
