@@ -8,7 +8,7 @@ import { Message } from "@/components/visitor-message";
 import { formatBytes } from "@/lib/format";
 import { day, isIPhone, lookUp, waitFor, type Found } from "@/lib/install/lookup";
 import { SIZE, qrPath } from "@/lib/install/qr";
-import { CAUTION, ENDS, HEADS, LONGEST_DATE, NEWS, claims, notOutYet, tapAgain, type At, type News } from "@/lib/install/words";
+import { CAUTION, ENDS, HEADS, KEEP_IT, LONGEST_DATE, NEWS, PASTE_IT, SEND_IT, claims, notOutYet, tapAgain, type At, type News } from "@/lib/install/words";
 import { cn } from "@/lib/utils";
 import { REFERENCE } from "@/lib/visitor-call";
 
@@ -118,6 +118,8 @@ function useLook(buildUrl: string, reference: string | undefined, onOver: (why: 
 /** A computer has a mouse. The style sheet knows it before the script does, so nothing moves. */
 const onComputer = "hidden [@media(pointer:fine)]:block";
 const onPhone = "[@media(pointer:fine)]:hidden";
+/** What the script has to do stands there only if there is one. */
+const withScript = "[@media(scripting:none)]:hidden";
 
 function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { reference?: string; onOver: (why: string) => void }) {
   const { found, news } = useLook(buildUrl, reference, onOver);
@@ -152,15 +154,16 @@ function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { refer
       {/* On a host with a very long name the link does not fit into the code. */}
       {(!link || code) && (
         <div className={onComputer}>
-          <p className="mt-3">Open this link on your iPhone: point its camera at this code.</p>
-          {/* Black on white in the dark too: not every camera reads it the other way round. */}
-          <svg viewBox={`-4 -4 ${SIZE + 8} ${SIZE + 8}`} className="mt-3 size-56 rounded" role="img" aria-label="QR code of this link">
-            <path d={`M-4-4h${SIZE + 8}v${SIZE + 8}h-${SIZE + 8}z`} fill="#fff" />
-            {code && <path d={code} fill="#000" shapeRendering="crispEdges" />}
-          </svg>
+          <div className={withScript}>
+            <p className="mt-3">Open this link on your iPhone: point its camera at this code.</p>
+            {/* Black on white in the dark too: not every camera reads it the other way round. */}
+            <svg viewBox={`-4 -4 ${SIZE + 8} ${SIZE + 8}`} className="mt-3 size-56 rounded" role="img" aria-label="QR code of this link">
+              <path d={`M-4-4h${SIZE + 8}v${SIZE + 8}h-${SIZE + 8}z`} fill="#fff" />
+              {code && <path d={code} fill="#000" shapeRendering="crispEdges" />}
+            </svg>
+          </div>
         </div>
       )}
-      {otherDevice && <p className={cn("mt-3", onPhone)}>This is not an iPhone. Open this link on your iPhone.</p>}
       {appUrl ? (
         <div className={onPhone}>
           <Button asChild size="lg" className="mt-3 w-full sm:w-auto">
@@ -175,7 +178,7 @@ function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { refer
           {notOutYet(until)}
         </Kept>
       )}
-      <Copy link={link} send={otherDevice} />
+      <Copy link={link} why={otherDevice ? SEND_IT : appUrl ? PASTE_IT : KEEP_IT} longest={appUrl ? PASTE_IT : SEND_IT} />
     </div>
   );
 }
@@ -206,11 +209,11 @@ function Kept({ longest, className, children, ...rest }: { longest: string } & R
   );
 }
 
-function Copy({ link, send }: { link?: string; send: boolean }) {
+function Copy({ link, why, longest }: { link?: string; why: string; longest: string }) {
   const [copied, setCopied] = React.useState<boolean>();
   const field = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => {
-    if (copied === false) field.current?.select();
+    if (copied === false) field.current?.focus(); // which selects all of it
   }, [copied]);
 
   const copy = async () => {
@@ -224,12 +227,10 @@ function Copy({ link, send }: { link?: string; send: boolean }) {
   };
 
   return (
-    <div className="mt-6">
-      <p className={onPhone}>
-        {send
-          ? "Copy the link, and send it to your iPhone."
-          : "Do you have the app already? Copy the link, open the app that installs it, and paste the link there."}
-      </p>
+    <div className={cn("mt-6", withScript)}>
+      <Kept className={onPhone} longest={longest}>
+        {why}
+      </Kept>
       <p className={onComputer}>Or copy the link, and send it to your iPhone.</p>
       <Button size="lg" variant="secondary" className="mt-3 w-full sm:w-auto" disabled={!link} onClick={copy}>
         Copy the link
@@ -239,7 +240,7 @@ function Copy({ link, send }: { link?: string; send: boolean }) {
         {copied === false && "Your browser does not let this page copy. Take the link from here:"}
       </p>
       {copied === false && (
-        <Input ref={field} readOnly value={link} aria-label="The link" className="h-11 text-base" onFocus={(e) => e.target.select()} />
+        <Input ref={field} readOnly value={link} aria-label="The link" className="mt-3 h-11 text-base" onFocus={(e) => e.target.select()} />
       )}
     </div>
   );

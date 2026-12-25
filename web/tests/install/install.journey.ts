@@ -67,15 +67,27 @@ const moved = (page: Page) => page.evaluate(() => (window as unknown as { moved:
 const text = async (page: Page) => (await page.getByRole("main").innerText()).replace(/\s+/g, " ").trim();
 
 /**
+ * A picture of the whole page for a person to look at, in the folder INSTALL_PICTURES. Not with
+ * `fullPage`: with that Chromium takes a phone for a computer with a mouse while it draws.
+ */
+async function keep(page: Page, name: string) {
+  const folder = process.env.INSTALL_PICTURES;
+  if (!folder) return;
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: Math.max(size.height, await page.evaluate(() => document.documentElement.scrollHeight)) });
+  await page.screenshot({ path: path.join(folder, `${name}.png`) });
+  await page.setViewportSize(size);
+}
+
+/**
  * In the light and in the dark: what a machine finds of WCAG 2.2 AA, the size of all that one
- * presses, and that the text can be twice as large. With INSTALL_PICTURES it keeps a picture.
+ * presses, and that the text can be twice as large.
  */
 async function looksRight(page: Page, name: string) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.waitForTimeout(400); // the colours go over into each other
-    const folder = process.env.INSTALL_PICTURES;
-    if (folder) await page.screenshot({ path: path.join(folder, `${name}-${colorScheme}.png`), fullPage: true });
+    await keep(page, `${name}-${colorScheme}`);
     const { violations } = await new AxeBuilder({ page })
       .setLegacyMode()
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
@@ -118,7 +130,7 @@ test("an own app, on the iPhone of whoever has built it", async ({ browser }) =>
   for (const part of [
     "App My Demo Size 3.0 MB Needs iOS 17.0 or later",
     `The app that installs it is not out yet. Keep this link: it is good until ${until}.`,
-    "Copy the link, open the app that installs it, and paste the link there.",
+    "Copy the link, so that you find it again.",
   ]) expect(said).toContain(part);
   expect(said).not.toMatch(/not an iPhone|camera/);
   expect(await moved(page), "nothing jumps").toEqual([]);
@@ -229,7 +241,8 @@ test("without an answer the page is whole, and goes on by itself", async ({ brow
   for (const mood of ["cut", "nobody there"] as const) {
     stage.front.builds = mood;
     await page.reload();
-    await expect(page.getByText("We do not reach our service. Look at your connection: this page tries again by itself.")).toBeVisible();
+    const news = page.getByRole("status").filter({ hasText: "We do not reach our service. Look at your connection: this page tries again by itself." });
+    await expect(news).toBeVisible();
     if (mood === "cut") await looksRight(page, "no-net");
     stage.front.builds = "pass";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -241,16 +254,19 @@ test("without an answer the page is whole, and goes on by itself", async ({ brow
 
 test("without the script it says what this is and what to do", async ({ browser }) => {
   const link = await stage.link("My Demo", "org.example.no-script");
-  const { context, page } = await visitor(browser, { ...IPHONE, javaScriptEnabled: false });
-  await page.goto(link.url);
-  const said = await text(page);
-  for (const part of [
-    "Your app is ready for your iPhone",
-    "Without JavaScript this page cannot show the app and cannot copy the link. The link itself works.",
-    "The app that installs it is not out yet. Keep this link: it is good for 24 hours after it was made.",
-  ]) expect(said).toContain(part);
-  if (process.env.INSTALL_PICTURES) await page.screenshot({ path: path.join(process.env.INSTALL_PICTURES, "no-script-light.png"), fullPage: true });
-  await context.close();
+  for (const [name, device] of [["phone", IPHONE], ["computer", COMPUTER]] as const) {
+    const { context, page } = await visitor(browser, { ...device, javaScriptEnabled: false });
+    await page.goto(link.url);
+    const said = await text(page);
+    for (const part of [
+      "Your app is ready for your iPhone",
+      "Without JavaScript this page cannot show the app and cannot copy the link. The link itself works.",
+      "The app that installs it is not out yet. Keep this link: it is good for 24 hours after it was made.",
+    ]) expect(said, name).toContain(part);
+    expect(said, `${name}: nothing that needs the script`).not.toMatch(/camera|Copy the link/);
+    await keep(page, `no-script-${name}-light`);
+    await context.close();
+  }
 });
 
 test("a computer shows the link for the camera of the iPhone, another phone sends it on", async ({ browser }) => {
@@ -264,7 +280,7 @@ test("a computer shows the link for the camera of the iPhone, another phone send
     const said = await text(page);
     expect(said).toContain("Open this link on your iPhone: point its camera at this code.");
     expect(said).toContain("Or copy the link, and send it to your iPhone.");
-    expect(said).not.toMatch(/paste the link there|This is not an iPhone/);
+    expect(said).not.toMatch(/paste the link there|not an iPhone/);
     expect(await moved(page)).toEqual([]);
     await looksRight(page, "computer");
     expect(wrong).toEqual([]);
@@ -272,9 +288,10 @@ test("a computer shows the link for the camera of the iPhone, another phone send
   }
   const { context, page, wrong } = await visitor(browser, ANDROID);
   await page.goto(link.url);
-  await expect(page.getByText("This is not an iPhone. Open this link on your iPhone.")).toBeVisible();
+  await expect(page.getByText("This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.")).toBeVisible();
   await expect(page.getByRole("img", { name: "QR code of this link" })).toBeHidden();
   await expect(page.getByText("My Demo")).toBeVisible();
+  expect(await moved(page)).toEqual([]);
   await looksRight(page, "another-phone");
   expect(wrong).toEqual([]);
   await context.close();
@@ -308,8 +325,12 @@ test("the preview of a messenger tells nothing, and everybody gets the same page
       expect(body).toContain('<meta name="robots" content="noindex, nofollow"/>');
       expect(body).not.toMatch(/canonical|og:url|og:image|\/_m\/|ld\+json|Demo/);
     }
-    const [one, ...others] = pages.map((p) => p.body.replace(/nonce(=|\\":\\")"?[A-Za-z0-9+/=]+/g, ""));
-    for (const o of others) expect(o).toBe(one);
+    // Next.js puts the head of the page elsewhere for a program that fetches previews. What stands there is the same.
+    const [one, ...others] = pages.map(({ body }) => ({
+      main: /<main.*<\/main>/s.exec(body)![0],
+      head: [...body.matchAll(/<(?:title|meta)[^>]*>/g)].map(String).sort(),
+    }));
+    for (const o of others) expect(o).toEqual(one);
   }
   expect((await get("/customer")).leadsTo).toMatch(/\/beta$/);
 
@@ -338,7 +359,9 @@ test("once the app is out, the page says where it is, and iOS learns which one i
   await page.goto(link.url);
   await expect(page.getByText("My Demo")).toBeVisible();
   await expect(page.getByRole("link", { name: "Get the app" })).toHaveAttribute("href", "https://store.example/app");
-  expect(await text(page)).toContain("Get the app Then go back to where you found this link and tap it once more.");
+  const said = await text(page);
+  expect(said).toContain("Get the app Then go back to where you found this link and tap it once more.");
+  expect(said).toContain("Do you have the app already? Copy the link, open the app that installs it, and paste the link there.");
   expect(await moved(page)).toEqual([]);
   await looksRight(page, "app-is-out");
   const { applinks } = (await (await fetch(`${stage.web.url}/.well-known/apple-app-site-association`)).json()) as { applinks: { details: unknown[] } };

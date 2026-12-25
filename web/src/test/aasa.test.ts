@@ -32,7 +32,7 @@ describe("the links that install an app", () => {
 
   // Else iOS could open them in our VPN app, which cannot install anything.
   it("are none of our own app's", () => {
-    const own = details()[0] as { paths: string[]; components: { "/": string }[] };
+    const own = details()[0];
     const patterns = [...own.paths, ...own.components.map((c) => c["/"])];
     expect(patterns.length).toBeGreaterThan(0);
     for (const pattern of patterns) {

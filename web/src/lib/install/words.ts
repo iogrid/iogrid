@@ -14,7 +14,7 @@ export type At = "b" | "i";
 export const HEADS: Record<At, Words> = {
   b: {
     title: "Your app is ready for your iPhone",
-    text: "This link brings the app that you have built to your iPhone. It works once, for one iPhone.",
+    text: "This link brings your own app to your iPhone. It works once, for one iPhone.",
   },
   i: {
     title: "Somebody shares an app with you",
@@ -71,5 +71,9 @@ export const notOutYet = (until?: string) =>
   `The app that installs it is not out yet. Keep this link: it is good ${until ? `until ${until}` : "for 24 hours after it was made"}.`;
 export const tapAgain = (until?: string) =>
   `Then go back to where you found this link and tap it once more. It is good ${until ? `until ${until}` : "for 24 hours after it was made"}.`;
+/** Why to copy the link: on an iPhone, before and after the app is out, and on another device without a mouse, where a QR code is of no use. */
+export const KEEP_IT = "Copy the link, so that you find it again.";
+export const PASTE_IT = "Do you have the app already? Copy the link, open the app that installs it, and paste the link there.";
+export const SEND_IT = "This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.";
 /** No date is longer. */
 export const LONGEST_DATE = "Wednesday 30 September at 00:00";

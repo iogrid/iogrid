@@ -35,7 +35,12 @@ const open = async (hash: string, at: At = "b", appUrl = "") => {
   return shown;
 };
 const heading = () => screen.getByRole("heading", { level: 1 });
-const text = () => document.body.textContent!.replace(/\s+/g, " ");
+/** What stands there for a person: not the invisible texts that keep the place of others. */
+const text = () => {
+  const all = document.body.cloneNode(true) as HTMLElement;
+  all.querySelectorAll("[aria-hidden]").forEach((e) => e.remove());
+  return all.textContent!.replace(/\s+/g, " ");
+};
 const visible = (now: boolean) => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(now ? "visible" : "hidden");
   return act(async () => void document.dispatchEvent(new Event("visibilitychange")));
@@ -141,8 +146,10 @@ describe("a link that can be used", () => {
 
 describe("copy the link", () => {
   const press = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Copy the link" })));
-  const clipboard = (writeText: (s: string) => Promise<void>) =>
-    vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
+  // jsdom has none.
+  const clipboard = (writeText?: (s: string) => Promise<void>) =>
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: writeText && { writeText } });
+  afterEach(() => void Reflect.deleteProperty(navigator, "clipboard"));
 
   it("copies all of it, without what a messenger has put into the address", async () => {
     const write = vi.fn(async (_: string) => {});
@@ -156,7 +163,7 @@ describe("copy the link", () => {
 
   it.each([
     ["refuses", () => clipboard(() => Promise.reject(new DOMException("no", "NotAllowedError")))],
-    ["knows no clipboard", () => vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { clipboard: undefined }))],
+    ["knows no clipboard", () => clipboard()],
   ])("gives it by hand when the browser %s", async (_, browser) => {
     browser();
     await open(`#${REFERENCE}`);
@@ -344,8 +351,10 @@ describe("on another device", () => {
 
   it("says so, and draws the link for the camera of the iPhone", async () => {
     await open(`#${REFERENCE}`); // jsdom is no iPhone
-    expect(text()).toContain("This is not an iPhone. Open this link on your iPhone.");
+    expect(text()).toContain("This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.");
+    expect(text()).not.toContain("paste the link there");
     expect(text()).toContain("Or copy the link, and send it to your iPhone.");
+    expect(text()).not.toContain("so that you find it again");
     const code = screen.getByRole("img", { name: "QR code of this link", hidden: true });
     expect(code.querySelectorAll("path")).toHaveLength(2);
   });

@@ -41,7 +41,7 @@ const APP_ID = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
  * it is not our app. Exactly the two addresses of such a link, without a pattern. Our own app must
  * name nothing below /install/, or iOS could open the link there.
  */
-function installLinks() {
+function installLinks(): { appIDs: string[]; components: { "/": string }[] }[] {
   const id = installAppId();
   return id ? [{ appIDs: [id], components: [{ "/": "/install/b" }, { "/": "/install/i" }] }] : [];
 }
@@ -52,23 +52,22 @@ function installLinks() {
  * docs/MULTI_TENANT_MATRIX.md.
  */
 function buildAasa() {
+  const own = {
+    appID: APP_ID,
+    appIDs: [APP_ID],
+    paths: ["/buy-vpn", "/buy-vpn/*", "/vpn", "/vpn/*"],
+    components: [
+      { "/": "/buy-vpn" },
+      { "/": "/buy-vpn/*" },
+      { "/": "/vpn" },
+      { "/": "/vpn/*" },
+    ],
+  };
+  const details: [typeof own, ...ReturnType<typeof installLinks>] = [own, ...installLinks()];
   return {
     applinks: {
       apps: [] as string[],
-      details: [
-        {
-          appID: APP_ID,
-          appIDs: [APP_ID],
-          paths: ["/buy-vpn", "/buy-vpn/*", "/vpn", "/vpn/*"],
-          components: [
-            { "/": "/buy-vpn" },
-            { "/": "/buy-vpn/*" },
-            { "/": "/vpn" },
-            { "/": "/vpn/*" },
-          ],
-        },
-        ...installLinks(),
-      ],
+      details,
     },
     webcredentials: {
       apps: [APP_ID],
