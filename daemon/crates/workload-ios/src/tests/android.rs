@@ -3,7 +3,7 @@
 //! Google's licence or fetch its kit.
 
 use super::*;
-use crate::android::{Archive, Kit, Linux, BASE};
+use crate::android::{image_name, Archive, Kit, Linux, BASE, RECIPE};
 use crate::api::Assignment;
 use crate::platform::Platform::{Android, Ios};
 use crate::scripts::Pattern;
@@ -360,6 +360,15 @@ async fn a_build_waits_until_there_is_memory_for_its_machine() {
     );
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    // The second got its machine when the first one was gone.
+    let calls = mac.read("calls");
+    let at = |call: String| {
+        calls
+            .find(&call)
+            .unwrap_or_else(|| panic!("{call} in {calls}"))
+    };
+    let gone = at(format!("delete iogridd-android-{ONE}"));
+    assert!(gone < at(format!("set iogridd-android-{TWO} ")), "{calls}");
     // Two that fit run side by side.
     std::fs::create_dir_all(mac.path("both")).unwrap();
     let meet = |mine: &str, other: &str| {
@@ -715,7 +724,26 @@ async fn the_next_start_deletes_what_a_killed_program_left_of_android() {
     let offer = "images=ghcr.io";
     wait_for("the offer", || service.last_poll().contains(offer)).await;
     assert!(service.last_poll().contains("iogrid-android%3A1"));
+    // The making goes on with that disk, so nothing else may run on it.
+    let calls = mac.read("calls");
+    assert!(calls.contains("stop iogridd-making-android"), "{calls}");
     program.end().await;
+}
+
+#[tokio::test]
+async fn an_image_for_the_iphone_is_never_one_for_android() {
+    let (mac, settings) = a_mac_for_both().await;
+    let images = Images::new(&settings);
+    let name = image_name(RECIPE);
+    assert!(images.of(Android, &name).is_some());
+    std::fs::remove_dir_all(mac.image_for_android()).unwrap();
+    // The two recipes count by themselves, so their numbers meet.
+    let [iphone] = images.here().try_into().unwrap();
+    let mut record: Record = iphone.record;
+    record.recipe = RECIPE;
+    let folder = mac.path("state/tart/vms").join(iphone.name);
+    record.write(&folder).unwrap();
+    assert!(images.of(Android, &name).is_none());
 }
 
 // ---- the owner ----
