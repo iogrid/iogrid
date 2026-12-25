@@ -308,8 +308,16 @@ struct Program {
 
 impl Program {
     async fn says(&self, words: &str) {
-        let state = || self.state.lock().unwrap().contains(words);
-        wait_for(words, state).await;
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let state = self.state.lock().unwrap().clone();
+            if state.contains(words) {
+                return;
+            }
+            let late = format!("waited too long for {words:?}, and it says {state:?}");
+            assert!(Instant::now() < until, "{late}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     async fn end(self) {
