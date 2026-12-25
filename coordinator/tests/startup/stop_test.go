@@ -31,17 +31,17 @@ import (
 )
 
 func TestStop(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	t.Run("while it starts", func(t *testing.T) { stopWhileItStarts(t, w) })
-	t.Run("with an open stream", func(t *testing.T) { stopWithAnOpenStream(t, w) })
-	t.Run("while NATS is away", func(t *testing.T) { stopWhileNATSIsAway(t, w) })
+	t.Run("while it starts", func(t *testing.T) { t.Parallel(); stopWhileItStarts(t, w) })
+	t.Run("with an open stream", func(t *testing.T) { t.Parallel(); stopWithAnOpenStream(t, w) })
+	t.Run("while NATS is away", func(t *testing.T) { t.Parallel(); stopWhileNATSIsAway(t, w) })
 	t.Run("with usage in memory", func(t *testing.T) {
+		t.Parallel()
 		t.Run("while NATS is away, without Valkey", func(t *testing.T) { t.Parallel(); stopWithoutValkey(t, w) })
 		t.Run("while neither NATS nor Valkey says a word", func(t *testing.T) { t.Parallel(); stopInSilence(t, w) })
 		t.Run("while Valkey does not say a word", func(t *testing.T) { t.Parallel(); silentValkey(t, w) })
 	})
-	// The last one: it changes a setting of the Valkey that all of them use.
-	t.Run("while Valkey takes no write", func(t *testing.T) { valkeyTakesNoWrite(t, w) })
 }
 
 // Each pod gives its service stopLimit. The signal comes only when the preStop hook
@@ -221,8 +221,9 @@ func stopWhileNATSIsAway(t *testing.T, w *world) {
 			p, address := startPeers(t)
 			valkeyAddr := freeport.Addr(t) // at first Valkey is away too
 			proxy, other := findProxy(t, w, "stop", addr, address, workspace), findProxy(t, w, "other", addr, address, workspace)
-			valkey := proxy.withValkey(t, valkeyAddr, 9+i)
-			other.withValkey(t, valkeyAddr, 9+i)
+			number := w.valkey.number(t)
+			valkey := proxy.withValkey(t, valkeyAddr, number)
+			other.withValkey(t, valkeyAddr, number)
 			t.Cleanup(func() {
 				if t.Failed() {
 					t.Logf("proxy-gateway:\n%s\nthe other one:\n%s", &proxy.out, &other.out)
@@ -424,7 +425,7 @@ func stopInSilence(t *testing.T, w *world) {
 			}
 			p, address := startPeers(t)
 			proxy := findProxy(t, w, fmt.Sprint("silence", i), natsAddr, address, uuid.NewString())
-			proxy.withValkey(t, valkeyAddr, 12+i)
+			proxy.withValkey(t, valkeyAddr, w.valkey.number(t))
 			proxy.env["STOP_TIMEOUT"] = "3s"
 			if i == 0 {
 				silence()
@@ -491,7 +492,11 @@ func silentValkey(t *testing.T, w *world) {
 // for example when its disk is full. The library repeats a call after the first of
 // these answers only. What waits in Valkey is sent once, and new usage does not wait
 // for it.
-func valkeyTakesNoWrite(t *testing.T, w *world) {
+//
+// Not parallel: it changes a setting of the Valkey that all tests use. Those that are
+// parallel start only when this one is over.
+func TestValkeyTakesNoWrite(t *testing.T) {
+	w := newWorld(t)
 	const backlog = 300
 	ctx, server := context.Background(), w.valkey.admin
 	for i, c := range []struct {
@@ -513,7 +518,7 @@ func valkeyTakesNoWrite(t *testing.T, w *world) {
 			addr, workspace := freeport.Addr(t), uuid.NewString()
 			p, address := startPeers(t)
 			proxy := findProxy(t, w, fmt.Sprint("no-write", i), addr, address, workspace)
-			valkey := proxy.withValkey(t, server.Options().Addr, 14+i)
+			valkey := proxy.withValkey(t, server.Options().Addr, w.valkey.number(t))
 			waiting := func() int64 { return valkey.HLen(ctx, "iogrid:proxy:usage").Val() }
 			left := map[string]string{}
 			for range backlog {
