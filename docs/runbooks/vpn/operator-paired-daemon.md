@@ -97,8 +97,11 @@ token updates the program later.
 
 **NAT traversal:**
 1. The daemon asks the coordinator (`GET /api/v1/providers/address`) which
-   IPv4 address its home is seen under. It asks no other party. It asks
-   when a stream to the coordinator opens, when the machine's interfaces or
+   IPv4 address its home is seen under. When a gateway in front of the
+   coordinator hides that (the answer is an address inside the cluster, or
+   503), the daemon asks two public STUN servers, `stun.cloudflare.com` and
+   `stun.l.google.com`. They learn the address of the home and nothing else, and
+   when they differ, the address counts as not known. The daemon asks when a stream to the coordinator opens, when the machine's interfaces or
    its way to the coordinator change, when two pings on that stream are missing
    (one comes every 5 seconds), and otherwise every one to two minutes. Until
    it knows the address, and while the coordinator is silent, it asks at least
@@ -116,7 +119,8 @@ out can serve the proxy; the VPN needs UDP.
 
 **Many homes under one address:** the coordinator tells no address (503) while
 providers of three or more owners are seen under it, and logs
-`provider.shared_address` in providers-svc. These homes are not on offer. Find
+`provider.shared_address` in providers-svc. These homes then depend on the STUN
+servers, and one whose network lets no UDP out is not on offer. Find
 out which of the two it is:
 - a proxy in front of the edge, for example a CDN: count it in
   `TRUSTED_PROXY_HOPS` (`infra/k8s/traefik/README.md`). Every home is then told

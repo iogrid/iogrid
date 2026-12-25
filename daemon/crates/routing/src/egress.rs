@@ -19,10 +19,11 @@
 //!   because its router answers on it from the inside, and the /24 around
 //!   that one, because a line with several addresses gets neighbouring ones.
 //! - **Unknown is refused.** Our own server tells the address the home is
-//!   seen under. Until it has, nothing leaves. What it said holds for
-//!   [`VALID_FOR`], for [`VALID_FOR_SILENT`] when our server is silent, and
-//!   until this machine's interfaces change. [`EgressGuard::keep_current`] says
-//!   when it is asked again.
+//!   seen under. Where a gateway in front of it hides that, public STUN servers
+//!   tell it (`stun.rs`). Until the address is known, nothing leaves. The answer
+//!   holds for [`VALID_FOR`], for [`VALID_FOR_SILENT`] when our server is
+//!   silent, and until this machine's interfaces change.
+//!   [`EgressGuard::keep_current`] says when it is asked again.
 //! - **Only the way to the internet.** A target that this machine reaches
 //!   through another interface than our server (the VPN of an employer, a
 //!   second line) is refused, whatever its address.
@@ -53,9 +54,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hyper_util::client::legacy::connect::HttpInfo;
+use reqwest::StatusCode;
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::time::Instant;
+
+use crate::stun;
 
 /// How often this machine's interfaces and ways are looked at.
 const LOOK_INTERVAL: Duration = Duration::from_secs(1);
@@ -185,12 +189,18 @@ fn special(ip: Ipv4Addr) -> Option<&'static str> {
         .map(|(_, _, name)| *name)
 }
 
-/// What our server says about this home.
+/// Whether `address` can be the one that a home is seen under. When it is not,
+/// a gateway in front of our `server` has put its own address there.
+fn is_outside(address: Ipv4Addr, server: Ipv4Addr) -> bool {
+    special(address).is_none() && address != server
+}
+
+/// How this home is seen from outside.
 #[derive(Debug, Clone, Copy)]
 pub struct Seen {
     /// The address the question came from.
     pub address: Ipv4Addr,
-    /// The address of the server.
+    /// The address of our server.
     pub server: Ipv4Addr,
     /// The address of this machine that the question left from: the way that
     /// the answer is about.
@@ -210,13 +220,15 @@ pub trait Network: Send + Sync {
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr>;
     /// The name of the interface that has this address.
     fn interface_of(&self, address: Ipv4Addr) -> Option<String>;
-    /// Ask our server which address this home is seen under.
+    /// Ask which address this home is seen under: our server, and others when it
+    /// cannot see that.
     async fn ask_outside(&self) -> io::Result<Seen>;
 }
 
 struct SystemNetwork {
     http: reqwest::Result<reqwest::Client>,
     question: String,
+    stun: Vec<String>,
 }
 
 impl SystemNetwork {
@@ -239,6 +251,7 @@ impl SystemNetwork {
                 "{}/api/v1/providers/address",
                 coordinator_url.trim_end_matches('/')
             ),
+            stun: stun::SERVERS.map(String::from).to_vec(),
         }
     }
 }
@@ -289,14 +302,27 @@ impl Network for SystemNetwork {
         let http = self.http.as_ref();
         let http = http.map_err(|e| io::Error::other(e.to_string()))?;
         let answer = http.get(&self.question).send().await;
-        let answer = answer.and_then(reqwest::Response::error_for_status);
         let answer = answer.map_err(io::Error::other)?;
         let asked = answer.extensions().get::<HttpInfo>();
         let asked = asked.map(|a| (a.remote_addr().ip(), a.local_addr().ip()));
         let Some((IpAddr::V4(server), IpAddr::V4(way))) = asked else {
             return Err(io::Error::other("not asked over IPv4"));
         };
-        let Answer { address } = answer.json().await.map_err(io::Error::other)?;
+        let told = match answer.error_for_status() {
+            Ok(answer) => answer.json().await.map(|Answer { address }| Some(address)),
+            // It sees too many homes under one address to tell it.
+            Err(e) if e.status() == Some(StatusCode::SERVICE_UNAVAILABLE) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let told = told.map_err(io::Error::other)?;
+        let address = match told.filter(|told| is_outside(*told, server)) {
+            Some(address) => address,
+            None => stun::seen(&self.stun, way).await.map_err(|e| {
+                let told = told.map_or("no address".into(), |told| told.to_string());
+                let why = format!("it sees {told}, which is not this home's, and STUN fails: {e}");
+                io::Error::new(e.kind(), why)
+            })?,
+        };
         Ok(Seen {
             address,
             server,
@@ -732,8 +758,7 @@ impl EgressGuard {
             server,
             way,
         } = seen;
-        if special(address).is_some() || address == server {
-            // A gateway in front of our server put its own address there.
+        if !is_outside(address, server) {
             return Err(format!("it sees {address}, which is not this home's"));
         }
         let now = self.network.source(server);
@@ -1813,6 +1838,43 @@ mod tests {
             let seen = SystemNetwork::new(&url).ask_outside().await;
             assert!(seen.is_err(), "{status} {body}");
         }
+    }
+
+    /// A gateway in front of our server hides the home, or there are too many
+    /// homes under one address.
+    #[tokio::test]
+    async fn where_our_server_does_not_see_the_home_stun_does() {
+        for (status, body) in [
+            ("200 OK", r#"{"address":"10.42.0.1"}"#),
+            ("200 OK", r#"{"address":"127.0.0.1"}"#),
+            ("503 Service Unavailable", r#"{"error":"not now"}"#),
+        ] {
+            let mut system = SystemNetwork::new(&our_server(status, body).await);
+            system.stun = vec![stun::fake::server(Some(OUTSIDE)).await];
+            let seen = system.ask_outside().await.expect(body);
+            assert_eq!(seen.address, OUTSIDE, "{body}");
+            assert_eq!(seen.server, Ipv4Addr::LOCALHOST);
+            assert_eq!(seen.way, Ipv4Addr::LOCALHOST);
+
+            system.stun = vec!["no port".into()];
+            assert!(system.ask_outside().await.is_err(), "{body}");
+        }
+    }
+
+    /// Nobody else is asked when our server knows, and none is believed when it
+    /// is out of order.
+    #[tokio::test]
+    async fn our_server_comes_first() {
+        const NEIGHBOUR: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 99);
+        let known = our_server("200 OK", r#"{"address":"93.184.215.14"}"#).await;
+        let broken = our_server("500 Internal Server Error", "{}").await;
+        let stun = vec![stun::fake::server(Some(NEIGHBOUR)).await];
+        let mut system = SystemNetwork::new(&known);
+        system.stun.clone_from(&stun);
+        assert_eq!(system.ask_outside().await.unwrap().address, OUTSIDE);
+        let mut system = SystemNetwork::new(&broken);
+        system.stun = stun;
+        assert!(system.ask_outside().await.is_err());
     }
 
     /// This machine's side of the connection, not our server's.

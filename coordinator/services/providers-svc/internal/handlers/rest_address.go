@@ -16,8 +16,8 @@ import (
 
 // AddressHandler tells the caller the public address it is seen under. A daemon
 // asks for that of its home: customers must not reach the home by it, and the
-// daemon offers proxy and VPN only while it knows it. Asking us keeps the
-// question away from other parties. Mounted at `GET /api/v1/providers/address`.
+// daemon offers proxy and VPN only while it knows it. It asks public STUN servers
+// only when this answer is no address of a home. Mounted at `GET /api/v1/providers/address`.
 //
 // The answer must be the address of the home, not of a proxy on the way: one
 // more proxy in front of the edge, for example a CDN, is counted in

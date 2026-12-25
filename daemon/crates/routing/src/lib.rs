@@ -32,6 +32,8 @@ mod vpn_listener;
 pub use vpn_listener::VpnListener;
 
 pub mod egress;
+
+mod stun;
 pub use egress::{EgressError, EgressGuard};
 
 pub mod inner_sink;
