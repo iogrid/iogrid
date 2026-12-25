@@ -113,6 +113,20 @@ docker build -t iogrid/web:dev .
 docker run --rm -p 3000:3000 iogrid/web:dev
 ```
 
+## The size of a request
+
+A request to web or admin has a body of at most 64 KB that arrives within 20 seconds. The
+answer above the size is `413 too_large`, after the time `408 late_body`: JSON for the pages'
+own calls, plain words for a browser that sends a form and for a server action.
+
+`request-size.cjs` does it. Node loads it before Next.js, in the image and in `pnpm start`, so it
+holds for every route, page and server action and for the middleware; a new route has nothing to
+do for it. They get a request when its body is complete. `pnpm dev` runs without it.
+
+A route that needs more gets a row in `larger-bodies.cjs`. At most 16 bodies above 64 KB are held
+at a time, the next one gets `503 busy`. `scripts/test-request-size.mjs` starts the built server
+and sends a large request to every route file and page that it finds.
+
 ## CI
 
 `.github/workflows/web-ci.yml` runs typecheck, lint, build, unit tests, and a

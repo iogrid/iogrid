@@ -6,6 +6,7 @@ on:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
@@ -15,6 +16,7 @@ on:
     paths:
       - "admin/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
@@ -81,6 +83,9 @@ jobs:
 
       - name: Start the built server with its secrets in files
         run: node ../scripts/test-web-from-files.mjs admin
+
+      - name: Send every route and page of it a large request
+        run: node ../scripts/test-request-size.mjs admin
 
       - name: Sign in at an issuer of the installation's own
         run: node ../scripts/test-organization-sign-in.mjs admin
