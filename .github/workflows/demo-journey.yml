@@ -1,0 +1,107 @@
+name: demo-journey
+
+# A visitor tries an iPhone app in the browser (docs/adr/0006-demo-in-the-browser.md):
+# the page, build-gateway and demo-gateway as they are, with PostgreSQL, an S3 server and
+# Chromium. A made-up device plays a recording, so it needs no Mac (web/tests/demo).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "coordinator/services/build-gateway/**"
+      - "coordinator/services/demo-gateway/**"
+      - "coordinator/shared/**"
+      - "docs/contracts/demo-v1/**"
+      - "scripts/built-app.mjs"
+      - "scripts/free-port.mjs"
+      - "scripts/with-s3.sh"
+      - ".github/workflows/demo-journey.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "coordinator/services/build-gateway/**"
+      - "coordinator/services/demo-gateway/**"
+      - "coordinator/shared/**"
+      - "docs/contracts/demo-v1/**"
+      - "scripts/built-app.mjs"
+      - "scripts/free-port.mjs"
+      - "scripts/with-s3.sh"
+      - ".github/workflows/demo-journey.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-journey-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journey:
+    name: A visitor of a demo, with the real services
+    # Pinned, because Playwright has browsers for named releases only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      NEXT_TELEMETRY_DISABLED: "1"
+    services:
+      postgres:
+        # Same major version as infra/k8s/base/data/postgres.yaml.
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/go.work
+          cache-dependency-path: |
+            coordinator/shared/go.sum
+            coordinator/services/build-gateway/go.sum
+            coordinator/services/demo-gateway/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install web
+        run: pnpm install --frozen-lockfile
+        working-directory: web
+
+      - name: Build web
+        run: pnpm build
+        working-directory: web
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+
+      - name: The journey
+        run: bash ../scripts/with-s3.sh pnpm test:demo
+        working-directory: web
+
+      - name: Keep the trace of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-journey-trace
+          path: web/test-results/demo
+          retention-days: 7

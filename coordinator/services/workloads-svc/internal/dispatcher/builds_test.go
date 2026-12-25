@@ -1041,3 +1041,189 @@ func TestBuild_TakenBackAttemptCannotBeDeclined(t *testing.T) {
 	}
 	e.want(w, store.StatusRejected)
 }
+
+// The machine of a demo (ADR 0006) goes behind the builds that wait, if there is only one
+// Mac for it. The place that people read is the same order.
+func TestQueue_DemosDoNotKeepBuildsWaiting(t *testing.T) {
+	for _, c := range []struct {
+		wait  DemosWait
+		macs  int
+		order string // what a Mac gets, one after the other
+	}{
+		{DemosWaitOneMac, 1, "build build demo demo"},
+		{DemosWaitOneMac, 2, "demo build demo build"},
+		{DemosWaitAlways, 2, "build build demo demo"},
+		{DemosWaitNever, 1, "demo build demo build"},
+	} {
+		t.Run(fmt.Sprint(c.wait, " ", c.macs), func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			d.DemosWait = c.wait
+			var all []*store.Workload
+			for i, labels := range [][]string{{"demo=true", "needs_vm=true"}, nil, {"demo=true", "needs_vm=true"}, nil} {
+				e.elapsed = time.Duration(i) * time.Second
+				all = append(all, e.submit(d, labels...))
+			}
+			for i := range c.macs {
+				m := newMac(fmt.Sprint("seen-", i))
+				m.LastPollAt = d.now()
+				if err := e.st.SaveMac(bg, &m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A Mac that cannot run a demo does not count as a second one.
+			native := nativeMac("native")
+			native.LastPollAt = d.now()
+			if err := e.st.SaveMac(bg, &native); err != nil {
+				t.Fatal(err)
+			}
+			places := map[int]string{}
+			for _, w := range all {
+				place, _, err := d.Waiting(bg, w)
+				if err != nil {
+					t.Fatal(err)
+				}
+				places[place] = map[bool]string{true: "demo", false: "build"}[w.Demo()]
+			}
+			var got []string
+			for i := range all {
+				hand := e.poll(d, newMac("seen-0"))
+				if len(hand) != 1 {
+					t.Fatalf("got %d builds", len(hand))
+				}
+				kind := map[bool]string{true: "demo", false: "build"}[hand[0].Build.Demo()]
+				if places[i+1] != kind {
+					t.Errorf("place %d was a %s, and the Mac got a %s", i+1, places[i+1], kind)
+				}
+				got = append(got, kind)
+				e.report(d, hand[0].Attempt, store.StatusRunning)
+				e.report(d, hand[0].Attempt, store.StatusSucceeded)
+			}
+			if strings.Join(got, " ") != c.order {
+				t.Errorf("%v, want %s", got, c.order)
+			}
+		})
+	}
+}
+
+// What the visitor of a demo reads (ADR 0006): how many builds go before him, and how many
+// before the next visitor. It is the truth of the queue, for each way in which that can be.
+func TestBuildsBefore(t *testing.T) {
+	demo := []string{"demo=true", "needs_vm=true", "needs_trusted_mac=true"}
+	const otherImage = "ghcr.io/cirruslabs/macos-tahoe-xcode:27.3"
+	for _, c := range []struct {
+		name         string
+		do           func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload
+		before, next int
+	}{
+		{"a free Mac and nobody else", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			see(newMac("a"))
+			return e.submit(d, demo...)
+		}, 0, 0},
+		{"with one Mac also the builds that come later", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			see(newMac("a"))
+			e.submit(d)
+			w := e.submit(d, demo...)
+			e.submit(d)
+			return w
+		}, 2, 2},
+		{"two free Macs: one takes the build, the other one him", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			see(newMac("a"))
+			see(newMac("b"))
+			e.submit(d)
+			w := e.submit(d, demo...)
+			e.submit(d)
+			return w
+		}, 0, 1},
+		{"two free Macs, and more builds before him", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			see(newMac("a"))
+			see(newMac("b"))
+			for range 3 {
+				e.submit(d)
+			}
+			return e.submit(d, demo...)
+		}, 2, 2},
+		{"the one that the Mac has, and one that waits", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			e.submit(d)
+			e.poll(d, newMac("a"))
+			w := e.submit(d, demo...)
+			e.submit(d)
+			return w
+		}, 2, 2},
+		{"a build on the Mac, which has room for one more", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			m := newMac("a")
+			m.MaxBuilds, d.BuildsPerMac = 2, 2
+			e.submit(d)
+			e.poll(d, m)
+			return e.submit(d, demo...)
+		}, 0, 0},
+		{"a build on one Mac, and another one is free", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			e.submit(d)
+			e.poll(d, newMac("a"))
+			see(newMac("b"))
+			return e.submit(d, demo...)
+		}, 0, 0},
+		{"two Macs at work: the first one that ends is enough", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			for _, mac := range []string{"a", "b"} {
+				e.submit(d)
+				e.poll(d, newMac(mac))
+			}
+			e.submit(d)
+			w := e.submit(d, demo...)
+			e.submit(d)
+			return w
+		}, 2, 3},
+		{"a free Mac that no demo gets does not help", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			e.submit(d)
+			e.poll(d, newMac("a"))
+			see(newMac("not trusted"))
+			return e.submit(d, demo...)
+		}, 1, 1},
+		{"a build that another Mac gave back", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			b := e.submit(d)
+			e.giveBack(d, e.take(d, "not trusted", b), true)
+			e.take(d, "a", b)
+			return e.submit(d, demo...)
+		}, 1, 1},
+		{"a build that the Mac cannot run is not in the way", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			m := newMac("a")
+			m.CannotStart = []string{otherImage}
+			see(m)
+			e.submitWith(d, otherImage)
+			return e.submit(d, demo...)
+		}, 0, 0},
+		{"no Mac is there, so each build may be before him", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			e.submitWith(d, otherImage)
+			e.submit(d)
+			return e.submit(d, demo...)
+		}, 2, 2},
+		{"another demo is no build", func(e *buildEnv, d *D, see func(store.Mac)) *store.Workload {
+			e.submit(d, demo...)
+			e.poll(d, newMac("a"))
+			e.submit(d, demo...)
+			return e.submit(d, demo...)
+		}, 0, 0},
+		{"while his demo runs, for the next visitor", func(e *buildEnv, d *D, _ func(store.Mac)) *store.Workload {
+			w := e.submit(d, demo...)
+			e.poll(d, newMac("a"))
+			e.submit(d)
+			return w
+		}, 0, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			e.trusted = map[string]Trust{"a": {Trusted: true}, "b": {Trusted: true}}
+			d := e.replica()
+			w := c.do(e, d, func(m store.Mac) {
+				m.LastPollAt, m.Trusted = d.now(), e.trusted[m.ProviderID].Trusted
+				if err := e.st.SaveMac(bg, &m); err != nil {
+					t.Fatal(err)
+				}
+			})
+			before, next, err := d.BuildsBefore(bg, w)
+			if err != nil || before != c.before || next != c.next {
+				t.Errorf("before him %d and before the next one %d, want %d and %d (%v)", before, next, c.before, c.next, err)
+			}
+		})
+	}
+}

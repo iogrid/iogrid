@@ -18,9 +18,6 @@ type vector struct {
 // device sends has exactly the form that is written there.
 func TestContract(t *testing.T) {
 	raw, err := os.ReadFile("../../../docs/contracts/demo-v1/vectors.json")
-	if os.IsNotExist(err) {
-		t.Skip("NOT RUN: this branch has no docs/contracts/demo-v1/vectors.json yet")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

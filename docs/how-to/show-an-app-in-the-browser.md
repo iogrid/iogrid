@@ -1,0 +1,113 @@
+# Show an app in the browser
+
+You have built an app for the iOS simulator with ioGrid. Make a link to it: whoever has the
+link can use the app in a browser, without an iPhone and without an account. The app runs on a
+simulated iPhone on one of our Macs, in a virtual machine that is deleted afterwards. How it
+works and why: [ADR 0006](../adr/0006-demo-in-the-browser.md).
+
+Demos are switched off until one has worked on a real Mac. Until then every call here answers
+`503 switched_off`. The website has no button for it: there is no page of a build yet (#868).
+
+## Make the link
+
+1. Build for the simulator, with the app as a result. Say nothing about the signature: Xcode signs the app locally, and
+   without that its keychain does not work ([why](./submit-ios-build.md)):
+
+   ```bash
+   iogrid build --result 'build/**/*-iphonesimulator/*.app' \
+     --command 'xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build ARCHS=arm64 build'
+   ```
+
+   An app for a real iPhone (`-sdk iphoneos`, an `.ipa`) does not run there. All demos run on the iPhone of the Xcode
+   version that a build gets when it [names none](./submit-ios-build.md), also when you built with another one: the app must
+   not need a newer iOS.
+
+2. Ask for a link, with the id of the build and your API key for builds:
+
+   ```bash
+   curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
+     "https://build.iogrid.org/v1/builds/$BUILD_ID/demo-links"
+   ```
+
+   ```json
+   {"id": "5c0e…", "url": "https://iogrid.org/demo#wq3…", "build_id": "f7a3…", "artifact": "App.app.zip",
+    "app": "App", "created_at": "…", "expires_at": "…", "starts_left": 20,
+    "note": "The phone says that it is at a made-up place. But every server that the app calls …"}
+   ```
+
+   When the build has more than one app for the simulator, name one:
+   `--data '{"artifact": "App.app.zip"}'`.
+
+3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
+   the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
+   it, such as prices of a country, your visitor sees it too.
+
+4. Give the whole `url` to whom you want. **It is shown once.** The part after `#` is the key: who has it can use the
+   app, at your cost. We keep only a hash of it, so a lost link is replaced by a new one.
+
+| Request | What it does |
+|---|---|
+| `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
+| `GET /v1/builds/{id}/demo-links` | the links of a build with the starts that are left, without their `url`. `ended_why: "app_does_not_start"`: see below |
+| `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
+
+| Answer | Why |
+|---|---|
+| `404 not_found` | the build is not one of yours |
+| `409 build_not_ready` | it has not succeeded |
+| `409 too_many_links` | it has five links; end one |
+| `429 one_at_a_time` | another link of yours is being made; try again when it is there |
+| `410 app_gone` | its results are deleted already (3 days after the end) |
+| `422 no_app` | no result is an app for the simulator, or there is more than one |
+| `422 app_too_large` | the app has more than 250 MB, packed |
+
+**When your app does not start,** three times in a row and on a Mac, its link ends by itself, because you pay for those
+minutes. The list of the links says so, and the next visitor reads that he should tell you. Each start is one of your builds,
+and `iogrid build --attach BUILD_ID` shows its log. Two reasons are common: the app is not built for `arm64`, or it needs a
+newer iOS than that of the default Xcode. Your app is kept until the link would have ended: when it was not the app, just make
+a new link.
+
+## What your visitor sees
+
+A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
+Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
+first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes
+today. The page says less by itself when the last starts were faster. He taps and swipes with
+the mouse or a finger, types, turns the phone, and starts the app again. The page
+works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
+picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
+be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
+not see.
+
+On a phone the page keeps the screen on. Whoever leaves it finds his place in the line again for 5 minutes, and his app for 2.
+
+A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
+no VPN and no phone calls.
+
+## Limits and cost
+
+| | At most |
+|---|---|
+| a link | 7 days, 20 starts, one visitor at a time |
+| links of one build | 5 |
+| your demos at a time | 2, and 100 starts a day: in all your workspaces together, and in one workspace for all its people together |
+| the app, packed | 250 MB |
+
+A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
+those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
+A start is given back to the link when no Mac was free or our service was interrupted before the first picture. Any other start
+counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it works, and count into
+[what we keep for you](./submit-ios-build.md#limits) until then.
+
+## What is kept, and what your app can see
+
+- We store no picture, no touch and no text of a visitor, and write none into a log.
+- **Your app sees what he types**, as on any phone. It may send it anywhere. The page tells
+  the visitor not to type a real password. Give demos test accounts and test data only.
+- The app starts empty each time. What it needs, such as a login for a demo, has to be in it.
+- **A visitor can use your app only.** Links to Safari, Settings and other apps show a short sign, and then your app again.
+  A page of the web that your app opens inside itself stays. Open only pages there whose links you know.
+- **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Every server
+  that your app calls sees the address of that line, and so its region, and so does who sees your app, if your app shows it.
+  An app that asks the phone itself where it is hears a made-up place, the same for each demo. We ourselves tell a visitor
+  nothing about where the Mac is.

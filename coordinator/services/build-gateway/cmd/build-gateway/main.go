@@ -78,6 +78,7 @@
 //	                                Postgres so they survive a pod restart;
 //	                                empty keeps the in-memory store (unit
 //	                                tests / local dev).
+//	BUILD_GATEWAY_DEMOS, _DEMO_*    demos in the browser, see demos.go.
 package main
 
 import (
@@ -88,6 +89,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
@@ -143,7 +147,7 @@ func main() {
 
 	// Store: Postgres when DATABASE_URL is set (builds survive pod
 	// restarts), otherwise the in-memory default for unit tests / local dev.
-	st := buildStore(ctx, logger)
+	st, pool := buildStore(ctx, logger)
 
 	// Dispatcher: the REAL Connect-Go client to workloads-svc when
 	// WORKLOADS_SVC_URL is set, otherwise the in-memory test dispatcher.
@@ -214,12 +218,13 @@ func main() {
 		InstallBase:   installBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
+	mountDemos := buildDemos(ctx, logger, pool, svc, validator)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount:       mount,
+		Mount:       func(r chi.Router) { mountDemos(r); mount(r) },
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,
@@ -298,12 +303,13 @@ func parseDurationEnv(name string, def time.Duration) time.Duration {
 // (durable across pod restarts); empty → in-memory (unit tests / local dev).
 // A Postgres connection failure is fatal: silently falling back to in-memory
 // would lose builds on the next restart without anyone noticing.
-func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
+// The pool is nil without a database.
+func buildStore(ctx context.Context, logger *slog.Logger) (builds.Store, *pgxpool.Pool) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		logger.Warn("no DATABASE_URL set; using in-memory build store",
 			slog.String("impact", "builds are LOST on pod restart; set DATABASE_URL for prod"))
-		return store.NewInMemory(nil)
+		return store.NewInMemory(nil), nil
 	}
 	pool, err := db.Connect(ctx, db.Config{URL: dsn})
 	if err != nil {
@@ -316,7 +322,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) builds.Store {
 		os.Exit(1)
 	}
 	logger.Info("postgres build store ready")
-	return pg
+	return pg, pool
 }
 
 // buildSettler selects who records the $GRID of a finished build (#700/#712).

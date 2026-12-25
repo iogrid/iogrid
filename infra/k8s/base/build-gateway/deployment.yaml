@@ -83,6 +83,13 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
+            # What demo-gateway shows. Needed when BUILD_GATEWAY_DEMOS is on.
+            - name: DEMO_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: demo-gateway-secrets
+                  key: DEMO_GATEWAY_TOKEN
+                  optional: true
             # The token that build-gateway shows to identity-svc when it asks for the wallet of
             # a workspace. Both take it from this one Secret, which the installation makes
             # (docs/RUNBOOKS.md, section 5). Without it identity-svc refuses that call.

@@ -37,6 +37,8 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
 | `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
+| `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `DELETE …/{link}` ends one. |
+| `POST` | `/v1/demos`, `/v1/demos/{id}/state` | The visitor's page: starts a demo with the reference of a link, asks where it stands. No API key. |
 
 Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
 
@@ -60,6 +62,8 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
 | `GET` | `/internal/v1/builds/{id}/source` | The source. |
 | `PUT` | `/internal/v1/builds/{id}/artifacts/{name}` | Takes a result. |
 | `POST` | `/internal/v1/builds/{id}/status`, `/logs` | What the Mac reports. |
+
+`POST /internal/v1/demos/{id}/hold` is for `demo-gateway` alone, with `DEMO_GATEWAY_TOKEN`: who may connect, the lease of a demo, and how it ended. All of the demos is in `internal/demos`, their settings are at the top of `cmd/build-gateway/demos.go`.
 
 ### Submit body
 

@@ -127,6 +127,8 @@ type SubmitRequest struct {
 	TimeoutSecs int
 	// LeaseSecs, see Job; 0 for none.
 	LeaseSecs int
+	// DemoID is Job.DemoID. No customer can set it.
+	DemoID string
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
 	WebhookURL    string
@@ -156,9 +158,12 @@ type Service struct {
 	// sources are the uploads of customers, results those of Macs. All are counted by
 	// workspace.
 	sources, results, logReaders slots
-	checks                       chan struct{} // see parallelChecks
-	onTheirWay                   sync.Map      // the keys of the files that this process takes in, see begin
-	leases                       leases
+	// demoSources are those that we send ourselves, for demos: a customer who uploads slowly
+	// must not keep them waiting.
+	demoSources slots
+	checks      chan struct{} // see parallelChecks
+	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
+	leases      leases
 }
 
 // Options bundles dependencies for NewService.
@@ -232,6 +237,7 @@ func NewService(opts Options) *Service {
 		limits:          limits,
 		retention:       opts.Retention,
 		sources:         slots{most: parallelUploads, each: uploadsPerOwner},
+		demoSources:     slots{most: parallelUploads, each: uploadsPerOwner},
 		results:         slots{most: parallelUploads, each: uploadsPerOwner},
 		logReaders:      slots{most: parallelLogReaders, each: limits.LogReaders},
 		checks:          make(chan struct{}, parallelChecks),
@@ -267,6 +273,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		SubmittedAt:       now,
 		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, ArtifactPaths: req.ArtifactPaths},
 	}
+	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths
@@ -299,7 +306,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			return nil, err
 		}
 		b.HasSecrets, b.SealedSecrets = true, sealed
-		b.NeedsVM = req.Secrets["IOS_CERTIFICATE_P12"] != "" || req.Secrets["IOS_PROVISIONING_PROFILE"] != ""
+		b.NeedsVM = b.NeedsVM || req.Secrets["IOS_CERTIFICATE_P12"] != "" || req.Secrets["IOS_PROVISIONING_PROFILE"] != ""
 	}
 	if req.WebhookURL != "" {
 		b.Webhook = &Webhook{URL: req.WebhookURL, Secret: req.WebhookSecret}
@@ -350,6 +357,7 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 		NeedsTrustedMac:   b.NeedsTrustedMac(),
 		NeedsVM:           b.NeedsVM,
 		HasSecrets:        b.HasSecrets,
+		Demo:              b.DemoID != "",
 		TimeoutSecs:       cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
 	})
 	if err == nil && !resp.Understood {
@@ -485,6 +493,8 @@ type View struct {
 	WaitingReason string `json:"waiting_reason,omitempty"`
 	// ExpiresAt is when results and log are deleted.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// BuildsBefore and BuildsBeforeNext are workloadclient.State's, for the visitors of a demo.
+	BuildsBefore, BuildsBeforeNext *int `json:"-"`
 }
 
 // viewTimeout bounds what an answer waits for workloads-svc.
@@ -507,11 +517,15 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		case b.Status.Terminal():
 			if b.FinishedAt != nil && b.PurgedAt == nil {
 				t := b.FinishedAt.Add(s.retention)
+				if b.KeepUntil != nil && b.KeepUntil.After(t) {
+					t = *b.KeepUntil
+				}
 				v.ExpiresAt = &t
 			}
 		case !away:
 			st, err := s.dispatcher.Lookup(ctx, b.ID)
 			away = err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild)
+			v.BuildsBefore, v.BuildsBeforeNext = st.BuildsBefore, st.BuildsBeforeNext
 			if err == nil && Status(st.Status) == StatusQueued {
 				c.Status, c.StartedAt = StatusQueued, nil
 				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason

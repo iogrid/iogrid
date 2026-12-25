@@ -39,6 +39,7 @@ type ProviderProps = React.PropsWithChildren<{
   disableTransitionOnChange?: boolean;
   forcedTheme?: string;
   themes?: string[];
+  nonce?: string;
 }>;
 
 const TypedProvider = NextThemesProvider as unknown as React.FC<ProviderProps>;

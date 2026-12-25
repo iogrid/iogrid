@@ -10,13 +10,15 @@ name: coordinator-ci
 #             tagged with the commit SHA and "latest" on main.
 #
 # Triggers on any change under coordinator/ to avoid running on unrelated
-# pushes (docs, charts unrelated to coordinator, etc.).
+# pushes (docs, charts unrelated to coordinator, etc.), and under demo-device/:
+# the image of build-gateway holds that program.
 
 on:
   push:
     branches: [main]
     paths:
       - 'coordinator/**'
+      - 'demo-device/**'
       - '.github/workflows/coordinator-ci.yml'
     # NOTE: `infra/**` is deliberately excluded from `paths`. The
     # deploy job below pushes a commit that rewrites
@@ -29,6 +31,7 @@ on:
   pull_request:
     paths:
       - 'coordinator/**'
+      - 'demo-device/**'
       - '.github/workflows/coordinator-ci.yml'
 
 permissions:
@@ -178,6 +181,8 @@ jobs:
             manifest: infra/k8s/base/proxy-gateway/deployment.yaml
           - service: build-gateway
             manifest: infra/k8s/base/build-gateway/deployment.yaml
+          - service: demo-gateway
+            manifest: infra/k8s/base/demo-gateway/deployment.yaml
           - service: vpn-gateway
             manifest: infra/k8s/base/vpn-gateway/deployment.yaml
           - service: vpn-svc

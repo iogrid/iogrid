@@ -1,0 +1,131 @@
+package wire
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The examples of the contract, which the page and the program of the device use too.
+func TestVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../docs/contracts/demo-v1/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Vectors []struct{ Name, From, Text, Hex, Does, Out string }
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Vectors) < 40 {
+		t.Fatalf("only %d vectors", len(file.Vectors))
+	}
+	for _, v := range file.Vectors {
+		in, want := v.Text, v.Out
+		if want == "" {
+			want = v.Text + v.Hex
+		}
+		var out []byte
+		var drop bool
+		var err error
+		if v.Hex != "" {
+			b, bad := hex.DecodeString(v.Hex)
+			if bad != nil {
+				t.Fatal(v.Name, bad)
+			}
+			if v.From == "visitor" {
+				err = ErrBroken // he sends nothing binary: the relay refuses it before this package
+			} else {
+				var p *Picture
+				p, err = ReadPicture(b)
+				if drop = p == nil; !drop {
+					out = []byte(hex.EncodeToString(p.Out))
+				}
+			}
+		} else {
+			read := map[string]func([]byte) (*Short, error){"visitor": FromVisitor, "device": FromDevice}[v.From]
+			var m *Short
+			m, err = read([]byte(in))
+			if drop = m == nil; !drop {
+				out = m.Out
+			}
+		}
+		got := "pass"
+		if err != nil {
+			got = "close"
+		} else if drop {
+			got = "drop"
+		}
+		if got != v.Does || got == "pass" && string(out) != want {
+			t.Errorf("%s: %s %s, want %s %s", v.Name, got, out, v.Does, want)
+		}
+	}
+}
+
+func TestBroken(t *testing.T) {
+	for name, in := range map[string]string{
+		"the kind twice":      `{"t":"restart","t":"end"}`,
+		"a field twice":       `{"t":"key","key":"enter","key":"tab"}`,
+		"null for a place":    `{"t":"touch","phase":"down","x":null,"y":0,"id":0}`,
+		"a number too large":  `{"t":"touch","phase":"down","x":1e999,"y":0,"id":0}`,
+		"half a finger":       `{"t":"touch","phase":"down","x":0,"y":0,"id":0.5}`,
+		"another case":        `{"T":"restart"}`,
+		"cut off":             `{"t":"restart"`,
+		"nothing":             ``,
+		"too long":            `{"t":"text","text":"` + strings.Repeat("x", MaxShort) + `"}`,
+		"the kind is no word": `{"t":["restart"]}`,
+		"text that is none":   `{"t":"text","text":{"a":1}}`,
+	} {
+		if m, err := FromVisitor([]byte(in)); !errors.Is(err, ErrBroken) {
+			t.Errorf("%s: %v %v", name, m, err)
+		}
+	}
+	if _, err := ReadPicture(make([]byte, MaxPicture+1)); !errors.Is(err, ErrBroken) {
+		t.Error("a picture that is too large was taken")
+	}
+}
+
+func TestText_IsCutAt1000Characters(t *testing.T) {
+	m, err := FromVisitor([]byte(`{"t":"text","text":"` + strings.Repeat("ü", 1500) + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Text string }
+	if err := json.Unmarshal(m.Out, &got); err != nil || got.Text != strings.Repeat("ü", 1000) {
+		t.Errorf("%d bytes, %v", len(got.Text), err)
+	}
+}
+
+func TestViewerKey(t *testing.T) {
+	if key, err := ViewerKey([]byte(`{"t":"view","key":"abc"}`)); err != nil || key != "abc" {
+		t.Errorf("%q %v", key, err)
+	}
+	for _, in := range []string{`{"t":"view"}`, `{"t":"end","key":"abc"}`, `abc`, `{"t":"view","key":"` + strings.Repeat("x", 300) + `"}`} {
+		if key, err := ViewerKey([]byte(in)); err == nil {
+			t.Errorf("%.30q gave %q", in, key)
+		}
+	}
+}
+
+// Whatever comes in, nothing panics, and what goes out can be read again and stays as it is.
+func FuzzShort(f *testing.F) {
+	for _, s := range []string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a\u2028"}`, `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"}`, `{}`, `[`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		for _, read := range []func([]byte) (*Short, error){FromVisitor, FromDevice} {
+			m, err := read(raw)
+			if err != nil || m == nil {
+				continue
+			}
+			again, err := read(m.Out)
+			if err != nil || again == nil || string(again.Out) != string(m.Out) {
+				t.Errorf("%q became %q, and that %v %v", raw, m.Out, again, err)
+			}
+		}
+	})
+}

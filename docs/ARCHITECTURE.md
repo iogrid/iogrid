@@ -205,7 +205,8 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
-| **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)) |
+| **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)). Owns the links to demos in the browser, their limits and their orders ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
+| **demo-gateway** | The sockets of a demo | Passes the picture of an app from the machine that runs it to a visitor's browser, and his touches back. Keeps nothing ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
 | **vpn-svc** | VPN sessions | Consumer-VPN session bring-up (incl. `POST /v1/vpn/sessions/mobile`), per-session inner-IP allocation, quota/entitlement |
 | **vpn-gateway** | Customer-facing VPN | VPN data-plane ingress; consumes from the same opted-in residential provider pool |
 
@@ -660,7 +661,7 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `admin.iogrid.org`     | A    | 45.151.123.50   | admin app (separate Next.js Deployment) :3000    |
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
-| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080                              |
+| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080 |
 | `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
 | `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
@@ -748,7 +749,7 @@ Each HTTPRoute targets a listener via `parentRefs[].sectionName`:
 | `httproute-apex-www.yaml`         | web :3000              | Apex `iogrid.org` + www serve the Next.js app  |
 | `httproute-app.yaml`              | (redirect)             | `app.iogrid.org` → 301 apex (subdomain dropped)|
 | `httproute-api.yaml`              | gateway-bff :8080      | REST + gRPC-web BFF                             |
-| `httproute-build.yaml`            | build-gateway :8080    | iOS-build orchestrator                         |
+| `httproute-build.yaml`            | build-gateway :8080, demo-gateway :8080 | iOS-build orchestrator; the WebSockets of demos |
 | `httproute-status.yaml`           | gateway-bff :8080      | URLRewrite to /status                          |
 | `tlsroute-proxy.yaml`             | proxy-gateway :443     | TLS passthrough                                |
 

@@ -87,6 +87,12 @@ order that ioGrid refused.
 
 All options are in the text at the top of [`cmd/iogrid/build.go`](../../cmd/iogrid/build.go).
 
+## Show the app in the browser
+
+An app for the simulator can be tried by others in a browser, without an iPhone: ask for a link
+to the finished build ([how](./show-an-app-in-the-browser.md)). It is switched off until the first
+demo has worked on a real Mac.
+
 ## From GitHub Actions
 
 The job needs no Mac runner:
@@ -305,6 +311,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
+| `POST /v1/builds/{id}/demo-links` | makes a [link with which others try the app in a browser](./show-an-app-in-the-browser.md); `GET` lists them, `DELETE …/{link}` ends one |
 
 Fields of `POST /v1/builds`:
 

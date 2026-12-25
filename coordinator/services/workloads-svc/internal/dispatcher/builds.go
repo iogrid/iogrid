@@ -62,6 +62,16 @@ const (
 	restLook  = 100
 )
 
+// DemosWait says when the machines of demos (ADR 0006) go behind the builds that wait.
+type DemosWait string
+
+const (
+	// DemosWaitOneMac: while no more than one connected Mac can run the demo.
+	DemosWaitOneMac DemosWait = "one-mac"
+	DemosWaitAlways DemosWait = "always"
+	DemosWaitNever  DemosWait = "never"
+)
+
 // ErrNoJob is what D.Job returns for a build that the build-gateway has nothing
 // about, or that has ended there it returns store.ErrInvalidState.
 var ErrNoJob = errors.New("dispatcher: the build-gateway has no job for the build")
@@ -213,7 +223,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		active = append(active, a.ID)
 	}
 
-	room := max(min(m.MaxBuilds, d.BuildsPerMac), 1)
+	room := d.room(m)
 	for _, w := range queue {
 		if len(active) >= room {
 			break
@@ -255,6 +265,9 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	return active, handovers, nil
 }
+
+// room is how many builds a Mac gets at a time.
+func (d *D) room(m store.Mac) int { return max(min(m.MaxBuilds, d.BuildsPerMac), 1) }
 
 // resting returns the images with which a Mac gets no build for a while. Its own
 // program says itself when no VM starts; this is for a Mac that goes on asking.
@@ -358,9 +371,41 @@ func (d *D) takeAway(ctx context.Context, a *store.Assignment, why string) {
 	}
 }
 
+// queued returns the queue, the next build first.
 func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 	live, err := d.Store.ListLiveIOSBuilds(ctx)
-	return slices.DeleteFunc(live, func(w *store.Workload) bool { return w.Status != store.StatusQueued }), err
+	if err != nil {
+		return nil, err
+	}
+	queue := slices.DeleteFunc(live, func(w *store.Workload) bool { return w.Status != store.StatusQueued })
+	first := slices.IndexFunc(queue, (*store.Workload).Demo)
+	if d.DemosWait == DemosWaitNever || first < 0 {
+		return queue, nil
+	}
+	if d.DemosWait == DemosWaitOneMac {
+		macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+		if err != nil {
+			return nil, err
+		}
+		able := 0
+		for _, m := range macs {
+			if d.fits(m, queue[first]) == fits {
+				able++
+			}
+		}
+		if able > 1 {
+			return queue, nil
+		}
+	}
+	var builds, demos []*store.Workload
+	for _, w := range queue {
+		if w.Demo() {
+			demos = append(demos, w)
+		} else {
+			builds = append(builds, w)
+		}
+	}
+	return append(builds, demos...), nil
 }
 
 // Waiting tells the place of a queued build, 1 for the next one, and what it
@@ -381,6 +426,75 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 		best = max(best, d.fits(m, w))
 	}
 	return max(place, 1), waitingFor[best], nil
+}
+
+// BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
+// Macs for it have, unless one of these has room, and the ones that wait and that such a Mac
+// gets first. Of several Macs the first one that ends its build takes the next in the line, so
+// what they have counts as one, and each more that has room takes one of those that wait. next is
+// the same number for a demo that has no machine ordered yet. A build that none of these Macs can
+// run takes nothing from a demo, so it does not count.
+func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next int, err error) {
+	queue, err := d.queued(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+	if err != nil {
+		return 0, 0, err
+	}
+	macs = slices.DeleteFunc(macs, func(m store.Mac) bool { return d.fits(m, w) != fits })
+	running, err := d.buildsInTheWay(ctx, macs)
+	if err != nil {
+		return 0, 0, err
+	}
+	before, next = running, running
+	place := slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID })
+	for i, q := range queue {
+		// While there is no Mac for demos, nobody knows what the next one can run.
+		if q.Demo() || len(macs) > 0 && !slices.ContainsFunc(macs, func(m store.Mac) bool { return d.fits(m, q) == fits }) {
+			continue
+		}
+		next++
+		if i < place {
+			before++
+		}
+	}
+	return max(before, 0), max(next, 0), nil
+}
+
+// buildsInTheWay is 1 when a build has to end before one of these Macs has room, 0 when there is
+// room for one more, and one less for each further one.
+func (d *D) buildsInTheWay(ctx context.Context, macs []store.Mac) (int, error) {
+	taken, err := d.Store.ListLiveIOSBuilds(ctx)
+	if err != nil {
+		return 0, err
+	}
+	taken = slices.DeleteFunc(taken, func(w *store.Workload) bool { return w.Status == store.StatusQueued })
+	all, builds := map[string]int{}, map[string]int{}
+	for _, w := range taken {
+		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
+		if err != nil {
+			return 0, err
+		}
+		if len(attempts) == 0 {
+			continue
+		}
+		mac := attempts[len(attempts)-1].ProviderID
+		all[mac]++
+		if !w.Demo() {
+			builds[mac]++
+		}
+	}
+	room, n := 0, 0
+	for _, m := range macs {
+		room += max(d.room(m)-all[m.ProviderID], 0)
+		n += builds[m.ProviderID]
+	}
+	if room > 0 {
+		return 1 - room, nil
+	}
+	return min(n, 1), nil
 }
 
 // giveBack puts a build that its Mac cannot finish back in its place in the

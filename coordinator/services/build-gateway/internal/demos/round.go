@@ -1,0 +1,228 @@
+package demos
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+)
+
+const (
+	// Every is how often each pod calls Round.
+	Every = 2 * time.Second
+	// orderTimeout bounds one try to send an order. It is shorter than Limits.claim, so
+	// that no second pod begins while the first is still at it.
+	orderTimeout = 4 * time.Minute
+)
+
+// Round brings every open demo one step further, and every one that has to end to its
+// end. It returns the first error; the rest is still done, and all of it again in the
+// next round. Each step has a time limit: when one hangs, the others still end and cancel.
+func (s *Service) Round(ctx context.Context) error {
+	step := func(f func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, s.limits.step)
+		defer cancel()
+		return f(ctx)
+	}
+	return errors.Join(step(s.expire), step(s.follow), s.promote(ctx), step(s.tidy))
+}
+
+// Run calls Round until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	tick := time.NewTicker(Every)
+	defer tick.Stop()
+	for {
+		if err := s.Round(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("demos: not everything was done, it is tried again", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// expire ends what nobody else can: demo-gateway ends its sessions by itself, but not
+// when it is gone. Whoever waits in the line does not lose his place by that: his page cannot
+// come back before the lease is over, so his time to do it begins there.
+func (s *Service) expire(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, CASE
+    WHEN NOT $1 THEN 'switched_off'
+    WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
+    WHEN picture_at + $2::interval < now() THEN 'time_over'
+    WHEN GREATEST(viewer_seen_at, lease_until) + CASE WHEN order_id IS NULL THEN $3::interval ELSE $6::interval END < now() THEN 'left'
+    WHEN picture_at IS NULL AND begun_at + $4::interval < now() THEN 'start_failed'
+    WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $5::interval < now() THEN 'no_machine'
+  END AS why
+  FROM build_gateway_demos WHERE status <> 'ended'`,
+		s.on, s.limits.Run+s.limits.Lease, s.limits.away(false), s.limits.StartWithin, s.limits.WaitFor, s.limits.away(true))
+	if err != nil {
+		return err
+	}
+	type demo struct {
+		ID  string
+		Why *string
+	}
+	open, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, d := range open {
+		if d.Why != nil {
+			failed = errors.Join(failed, s.end(ctx, d.ID, Reason(*d.Why)))
+		}
+	}
+	return failed
+}
+
+// follow looks at the orders: how far they are, whether one has ended without its demo,
+// and whether one runs on after it.
+func (s *Service) follow(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
+  FROM build_gateway_demos WHERE order_id IS NOT NULL AND NOT order_done`)
+	if err != nil {
+		return err
+	}
+	type demo struct {
+		ID, Workspace, Order string
+		Status               Status
+		Pictured             bool
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, d := range all {
+		failed = errors.Join(failed, func() error {
+			b, err := s.builds.Get(ctx, d.Workspace, d.Order)
+			if errors.Is(err, store.ErrNotFound) {
+				return errors.Join(s.end(ctx, d.ID, StartFailed), s.done(ctx, d.ID)) // a database that was set back
+			}
+			if err != nil {
+				return err
+			}
+			switch {
+			case b.Status.Terminal():
+				why := StartFailed
+				switch {
+				case d.Status == Ended:
+					return s.done(ctx, d.ID)
+				case d.Pictured:
+					why = DeviceLost
+				case b.StartedAt == nil:
+					why = NoMachine
+				}
+				return errors.Join(s.end(ctx, d.ID, why), s.done(ctx, d.ID))
+			case d.Status == Ended:
+				_, err := s.builds.Cancel(ctx, d.Workspace, d.Order, "the demo is over")
+				if errors.Is(err, workloadclient.ErrAlreadyTerminal) {
+					return nil // it is recorded as ended in a moment
+				}
+				return err
+			case b.Status == builds.StatusAwaitingSource:
+				return nil
+			}
+			v := s.builds.Views(ctx, b)[0]
+			_, err = s.pool.Exec(ctx, `
+UPDATE build_gateway_demos
+   SET builds_before = $2, builds_before_next = $3,
+       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
+       status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
+ WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
+				// His Mac makes the machine. The status alone does not say so: it is the same while workloads-svc is away.
+				v.Status == builds.StatusDispatched && v.BuildsBefore != nil)
+			return err
+		}())
+	}
+	return failed
+}
+
+func (s *Service) done(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demos SET order_done = TRUE WHERE id = $1`, id)
+	return err
+}
+
+// promote gives an order to whoever is next in the line, if there is room for one. The
+// app may be large, so that does not hold up the round.
+func (s *Service) promote(ctx context.Context) error {
+	if !s.on || s.sending.Load() >= int64(s.limits.Orders) {
+		return nil
+	}
+	limit, cancel := context.WithTimeout(ctx, s.limits.step)
+	defer cancel()
+	c, ok, err := s.claim(limit)
+	if err != nil || !ok {
+		return err
+	}
+	s.sending.Add(1)
+	go func() {
+		defer s.sending.Add(-1)
+		ctx, cancel := context.WithTimeout(ctx, orderTimeout)
+		defer cancel()
+		err := s.order(ctx, c)
+		if err == nil {
+			return
+		}
+		s.log.Warn("demo not ordered", slog.String("demo_id", c.id), slog.String("error", err.Error()))
+		ctx, cancelEnd := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancelEnd()
+		if final(err) {
+			err = s.end(ctx, c.id, StartFailed)
+		} else {
+			// The next one a little later, by whichever pod. If the maker has too many builds,
+			// others go first. Anything else is a fault of ours, our database is away for
+			// example, and hits whoever is next: that does not cost him his turn.
+			_, err = s.pool.Exec(ctx, `
+UPDATE build_gateway_demos SET claimed_until = now() + interval '10 seconds', refused_at = CASE WHEN $2 THEN now() ELSE refused_at END WHERE id = $1`,
+				c.id, errors.Is(err, builds.ErrTooManyBuilds))
+		}
+		if err != nil {
+			s.log.Warn("demo not given back", slog.String("demo_id", c.id), slog.String("error", err.Error()))
+		}
+	}()
+	return nil
+}
+
+// final reports whether the next try to send an order would end in the same way. The files of
+// a maker without room stay for days, and an order without its source has the only place. So has
+// a demo that keeps its turn: a build that is not there, in a database that was set back, is final.
+func final(err error) bool {
+	var no *Refusal
+	var wrong *builds.ErrValidation
+	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, store.ErrNotFound) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) ||
+		errors.Is(err, builds.ErrTooMuchStored) || errors.Is(err, builds.ErrTooLarge)
+}
+
+// tidy marks what ended before it had an order, and once an hour deletes what is old.
+func (s *Service) tidy(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `
+UPDATE build_gateway_demos SET order_done = TRUE
+ WHERE status = 'ended' AND NOT order_done AND order_id IS NULL AND claimed_until < now()`); err != nil {
+		return err
+	}
+	now := time.Now().UnixNano()
+	if last := s.tidied.Load(); last != 0 && now-last < int64(s.limits.tidyRest) {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_demos WHERE order_done AND ended_at < now() - $1::interval`, s.limits.KeepStatistics)
+	if err == nil {
+		_, err = s.pool.Exec(ctx, `
+DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < now() - $1::interval
+   AND NOT EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND NOT d.order_done)`, s.limits.KeepStatistics)
+	}
+	if err == nil {
+		s.tidied.Store(now)
+	}
+	return err
+}

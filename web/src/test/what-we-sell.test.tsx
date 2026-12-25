@@ -383,7 +383,7 @@ describe("work that cannot be ordered is not sold", () => {
 
   it("in the root layout: description, preview text, structured data", async () => {
     const { default: Layout, generateMetadata } = await import("@/app/layout");
-    const html = renderToStaticMarkup(<Layout>{null}</Layout>);
+    const html = renderToStaticMarkup(await Layout({ children: null }));
     const data = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)];
     expect(data).not.toHaveLength(0);
     expectHonest("layout", [

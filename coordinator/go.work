@@ -6,6 +6,7 @@ use (
 	./services/antiabuse-svc
 	./services/billing-svc
 	./services/build-gateway
+	./services/demo-gateway
 	./services/gateway-bff
 	./services/identity-svc
 	./services/providers-svc

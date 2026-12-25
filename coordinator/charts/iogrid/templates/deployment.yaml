@@ -10,7 +10,7 @@ metadata:
     {{- include "iogrid.labels" (dict "Release" $.Release "svcName" $name) | nindent 4 }}
 spec:
   {{- if not $cfg.autoscaling.enabled }}
-  replicas: {{ $cfg.replicaCount }}
+  replicas: {{ if hasKey $svc "replicaCount" }}{{ $svc.replicaCount }}{{ else }}{{ $cfg.replicaCount }}{{ end }}
   {{- end }}
   selector:
     matchLabels:
@@ -28,6 +28,9 @@ spec:
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cfg.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
       {{- end }}
       securityContext:
         {{- toYaml $cfg.podSecurityContext | nindent 8 }}
