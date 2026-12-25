@@ -350,7 +350,9 @@ func (d *device) to(ctx context.Context, name string) error {
 }
 
 func (d *device) answer(ctx context.Context, m wire.Message) error {
-	d.did++
+	if !slices.Contains([]string{"codec", "keyframe", "quality"}, m.T) { // his page says those by itself
+		d.did++
+	}
 	switch m.T {
 	case "touch":
 		if m.Phase != "up" {

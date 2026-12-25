@@ -27,7 +27,8 @@ const services = path.join(root, "coordinator/services");
 
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 
-export const startStage = (settings: Record<string, string> = {}) => onFreePorts(() => begin(settings));
+/** `inner`: the direct way takes the addresses of this machine. Without it, it needs real STUN servers. */
+export const startStage = (settings: Record<string, string> = {}, inner = true) => onFreePorts(() => begin(settings, inner));
 
 /** This website as in its image. It takes `outside` for the address of the two services. */
 function website(port: number, tmp: string, outside: string) {
@@ -59,13 +60,12 @@ export const startWebsite = (outside: string) =>
     return { site: `http://localhost:${port}`, log: () => web.log(), stop };
   });
 
-async function begin(settings: Record<string, string>) {
+async function begin(settings: Record<string, string>, inner: boolean) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
   const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
-  // With the tag the direct way takes the addresses of this machine.
   const program = (folder: string, pkg: string, to: string) =>
-    execFileSync("go", ["build", "-tags", "demo_inner", "-o", to, pkg], {
+    execFileSync("go", ["build", ...(inner ? ["-tags", "demo_inner"] : []), "-o", to, pkg], {
       cwd: path.join(root, folder),
       env: { ...process.env, GOWORK: "off", CGO_ENABLED: "0" },
       stdio: "inherit",

@@ -13,6 +13,7 @@ import (
 	"github.com/pion/interceptor/pkg/rtpfb"
 	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/logging"
+	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
@@ -29,6 +30,9 @@ const (
 // checks is how many packets a pair of addresses gets before it is given up: 5 s of them. pion gives up after seven and
 // never comes back to the pair, and a phone on a slow line can take longer until it answers.
 const checks = 25
+
+// network is that of this machine. A test puts a made-up one here.
+var network transport.Net
 
 // connection is what pion has of one try.
 type connection struct {
@@ -115,6 +119,7 @@ func api(end wire.End) (*webrtc.API, error) {
 	all.Add(numbers)
 
 	s := webrtc.SettingEngine{LoggerFactory: mute{}}
+	s.SetNet(network)
 	s.SetICECredentials(end.Ufrag, end.Pwd)
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	s.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)

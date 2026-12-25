@@ -75,6 +75,9 @@ type demo struct {
 	phone *madeUp
 	ways  *Ways
 	him   *visitor.Visitor
+
+	stun    []string
+	between func([]byte) []byte // what becomes of his messages on the way
 }
 
 func (d *demo) relay(raw string) {
@@ -89,9 +92,9 @@ func (d *demo) relay(raw string) {
 	}
 }
 
-func begun(t *testing.T) *demo {
+func begun(t *testing.T, stun ...string) *demo {
 	t.Helper()
-	d := &demo{T: t, phone: &madeUp{}}
+	d := &demo{T: t, phone: &madeUp{}, stun: stun}
 	d.ways = New(d.phone, d.phone.logf)
 	t.Cleanup(d.ways.Close)
 	d.meet(1)
@@ -103,7 +106,7 @@ func (d *demo) meet(try int) {
 	toHim, toIt := make(chan []byte, 100), make(chan []byte, 100)
 	over := make(chan struct{})
 	var both sync.WaitGroup
-	him, err := visitor.Meet(try, nil, func(b []byte) { toIt <- b })
+	him, err := visitor.Meet(try, d.stun, func(b []byte) { toIt <- b })
 	if err != nil {
 		d.Fatal(err)
 	}
@@ -121,7 +124,12 @@ func (d *demo) meet(try int) {
 			}
 		})
 	}
-	carry(toIt, func(b []byte) { d.relay(string(b)) })
+	carry(toIt, func(b []byte) {
+		if d.between != nil {
+			b = d.between(b)
+		}
+		d.relay(string(b))
+	})
 	carry(toHim, func(b []byte) {
 		if err := him.Take(b); err != nil {
 			d.Errorf("he cannot take %s: %v", b, err)
