@@ -26,8 +26,13 @@ import (
 //
 // At a closed edge iOS gets a finger as a whole tap or not there.
 
-// top and side are what is closed there, as a part of the glass: 65 of 874 points, for the status bar, and 30 of 402.
-const top, side = 0.075, 0.075
+// Measured on an iPhone 17 with iOS 26.5: at the app's upper edge iOS takes a finger up to 30 points further in for its messages,
+// 20 when the app lies on its side, and up to 55 near the app's upper right corner, for its switches. That corner is at the upper
+// end of the glass's left side when the app lies on the one side, and at the lower end of the right side when it lies on the other.
+//
+// top, side and switches are what is closed, as a part of the glass: 65 of 874 points, 30 of 402 and 66 of 402. The last one for
+// the half of a long side that ends in such a corner.
+const top, side, switches = 0.075, 0.075, 0.165
 
 // So far a finger may slip and is still a tap; for iOS that is about 10 points.
 const slipX, slipY = 0.025, 0.012
@@ -47,19 +52,24 @@ type first struct {
 	since time.Time
 }
 
-// furtherIn is the next place that is not at a closed edge, and whether this one is.
-func (d *demo) furtherIn(x, y float64) (float64, float64, bool) {
+// furtherIn is the next place that is not at a closed edge, and whether this one is. How deep a long side is closed depends on
+// where the finger began, so it does not jump when it moves along the side.
+func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
 	d.mu.Lock()
 	wide, long := d.wide, d.phone.mayTurn
 	d.mu.Unlock()
 	// On the glass. When the visitor has turned the phone, its top is on the right of his picture.
-	atX, atY := x, y
+	atX, atY, began := x, y, f.y
 	if wide {
-		atX, atY = y, 1-x
+		atX, atY, began = y, 1-x, 1-f.x
 	}
 	inX, inY := atX, max(atY, top)
 	if long {
-		inX = min(max(atX, side), 1-side)
+		left, right := switches, side
+		if began > 0.5 {
+			left, right = side, switches
+		}
+		inX = min(max(atX, left), 1-right)
 	}
 	switch {
 	case inX == atX && inY == atY:
@@ -76,7 +86,7 @@ func (d *demo) touch(ctx context.Context, f *first, m wire.Message) {
 	switch m.Phase {
 	case "down":
 		*f = first{x: m.X, y: m.Y, since: time.Now()}
-		if _, _, closed := d.furtherIn(m.X, m.Y); closed {
+		if _, _, closed := d.furtherIn(f, m.X, m.Y); closed {
 			f.waits = true
 			time.AfterFunc(toHold, func() { d.hands.put(wire.Message{T: held, ID: m.ID}) })
 			return
@@ -102,7 +112,7 @@ func (d *demo) touch(ctx context.Context, f *first, m wire.Message) {
 		m.X, m.Y = f.x, f.y
 	}
 	if f.kept {
-		m.X, m.Y, f.kept = d.furtherIn(m.X, m.Y)
+		m.X, m.Y, f.kept = d.furtherIn(f, m.X, m.Y)
 	}
 	d.finger(ctx, m.Phase, m.ID, m.X, m.Y)
 }
@@ -116,7 +126,7 @@ func (d *demo) rests(ctx context.Context, f *first, id int) {
 
 func (d *demo) begin(ctx context.Context, f *first, id int) {
 	f.waits, f.kept = false, true
-	x, y, _ := d.furtherIn(f.x, f.y)
+	x, y, _ := d.furtherIn(f, f.x, f.y)
 	d.finger(ctx, "down", id, x, y)
 }
 

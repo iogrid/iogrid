@@ -52,8 +52,10 @@ program of the phone (`closed.go`).
   goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the
   app's `UISupportedInterfaceOrientations` (on an iPhone first the list with `~iphone`):
   - When all in it are upright, only the top of the glass is closed in this way.
-  - Else the two long sides too, also when there is no list or something in it that we do not know. A drawer of the app that hears only a finger from the
-    very edge (`UIScreenEdgePanGestureRecognizer`) does not open then. An app that is always upright should say so in its list.
+  - Else the two long sides too, also when there is no list or something in it that we do not know: 30 points of each, and 66 in
+    the half that ends in the corner where iOS has its switches when the app lies on that side. A drawer of the app that hears only
+    a finger from the very edge (`UIScreenEdgePanGestureRecognizer`) does not open then, and a small thing in that strip cannot be
+    dragged, only tapped. An app that is always upright should say so in its list.
 - **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
   that it gets. iOS writes into its log which of its windows gets a touch; that line, without a place or a letter, is all that is
   read of it.

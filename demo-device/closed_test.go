@@ -88,14 +88,14 @@ func TestNoHomeScreen(t *testing.T) {
 	w.connected()
 	w.until("running", isState(running))
 	w.until("a picture", isKeyFrame)
-	w.send(`{"t":"touch","phase":"down","x":0.125,"y":0.5,"id":0}`)
-	w.has("screen: touch down 0 0.12500")
+	w.send(`{"t":"touch","phase":"down","x":0.25,"y":0.5,"id":0}`)
+	w.has("screen: touch down 0 0.25000")
 	w.demo.mu.Lock()
 	pid := w.demo.pid
 	w.demo.mu.Unlock()
 	kill(t, pid)
 	// Quicker than anybody can say that it has ended.
-	w.send(`{"t":"touch","phase":"up","x":0.125,"y":0.5,"id":0}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`,
+	w.send(`{"t":"touch","phase":"up","x":0.25,"y":0.5,"id":0}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`,
 		`{"t":"touch","phase":"up","x":0.375,"y":0.5,"id":0}`,
 		`{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":2}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":-1}`,
 		`{"t":"text","text":"example.org"}`, `{"t":"key","key":"enter"}`, `{"t":"button","name":"home"}`)
@@ -103,7 +103,7 @@ func TestNoHomeScreen(t *testing.T) {
 	w.send(`{"t":"restart"}`)
 	w.until("the app runs again", isState(running))
 	w.send(`{"t":"key","key":"tab"}`)
-	w.has("screen: touch up 0 0.12500", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "key 43")
+	w.has("screen: touch up 0 0.25000", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop", "key 43")
 	proofs := 0
 	for _, call := range w.calls() {
 		if strings.HasSuffix(call, safari) {
