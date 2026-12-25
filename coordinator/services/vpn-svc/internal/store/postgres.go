@@ -349,7 +349,7 @@ func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) 
 	var providerID uuid.UUID
 	err := p.pool.QueryRow(ctx, query, region).Scan(&providerID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("select provider: %w", err)
+		return uuid.Nil, fmt.Errorf("select provider: %w", orWord(err, ErrNoProvider))
 	}
 	// Increment session count. last_seen_at is NOT touched, here or in the
 	// other two selectors: only the daemon proves it is alive. Stamping it
@@ -539,7 +539,7 @@ func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, clientIPHint
 	var region string
 	err := p.pool.QueryRow(ctx, query).Scan(&providerID, &region)
 	if err != nil {
-		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", err)
+		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", orWord(err, ErrNoProvider))
 	}
 	// Increment session count (same bookkeeping as
 	// SelectProviderForSession).
@@ -584,7 +584,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	var providerID uuid.UUID
 	err := p.pool.QueryRow(ctx, query, region, excludeStrs).Scan(&providerID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("select alternate provider: %w", err)
+		return uuid.Nil, fmt.Errorf("select alternate provider: %w", orWord(err, ErrNoProvider))
 	}
 	updateQuery := `
 		UPDATE vpn_providers
@@ -853,6 +853,14 @@ func (p *Postgres) MarkSessionBilled(ctx context.Context, sessionID uuid.UUID) e
 	return err
 }
 
+// orWord returns word if err says that no row was found, and err otherwise.
+func orWord(err, word error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return word
+	}
+	return err
+}
+
 // Helper to scan a session row
 func (p *Postgres) scanSession(row interface {
 	Scan(dest ...interface{}) error
@@ -887,7 +895,7 @@ func (p *Postgres) scanSession(row interface {
 		&session.ExpiresAt,            // Session.Live needs it
 	)
 	if err != nil {
-		return nil, fmt.Errorf("scan session: %w", err)
+		return nil, fmt.Errorf("scan session: %w", orWord(err, ErrNotFound))
 	}
 	session.TerminatedAt = terminatedAt
 	session.ExitReason = exitReason.String
@@ -1056,7 +1064,7 @@ func (p *Postgres) PersistSessionPeerConfig(ctx context.Context, sessionID uuid.
 		return fmt.Errorf("persist peer config: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	// peerEndpoint reserved for future per-session pinning; the
 	// mobile flow derives it from the provider's ICE candidates so

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 const (
@@ -56,7 +56,7 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	defer g.mu.Unlock()
 	g.calls++
 	if g.away {
-		return nil, errors.New("no answer")
+		return nil, fault.Away("no answer")
 	}
 	a := g.answer
 	if g.anyDemo {

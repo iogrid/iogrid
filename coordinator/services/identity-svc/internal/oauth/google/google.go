@@ -24,6 +24,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Config holds the OAuth client config plus the state-store backing.
@@ -75,9 +77,9 @@ type stateStore interface {
 var ErrNotConfigured = errors.New("google: sign-in with Google is not configured")
 
 // ErrUnavailable means that Google, or our own store of the sign-ins that have
-// begun, did not answer just now. Every other error of Complete is about the code
-// and the state that the caller has sent.
-var ErrUnavailable = errors.New("google: a sign-in cannot be checked just now")
+// begun, did not answer just now, or not with what it should. Every other error of
+// Complete is about the code and the state that the caller has sent.
+const ErrUnavailable = fault.Away("google: a sign-in cannot be checked just now")
 
 const (
 	discoveryTries   = 3
@@ -269,23 +271,25 @@ func (c *Client) Complete(ctx context.Context, code, state string) (*Identity, e
 	tok, err := c.oauthConfig.Exchange(ctx, code,
 		oauth2.SetAuthURLParam("code_verifier", pending.CodeVerifier),
 	)
-	if no, ok := errors.AsType[*oauth2.RetrieveError](err); ok && no.Response.StatusCode < http.StatusInternalServerError {
-		return nil, fmt.Errorf("google: token exchange: %w", err)
+	// RFC 6749, 5.2: only this one is about the code. The others are about us, or about how
+	// much we have asked.
+	if no, ok := errors.AsType[*oauth2.RetrieveError](err); ok && no.ErrorCode == "invalid_grant" {
+		return nil, errors.New("google: this code is not valid, or was used before")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: token exchange: %w", ErrUnavailable, err)
 	}
 	rawIDToken, ok := tok.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {
-		return nil, errors.New("google: response missing id_token")
+		return nil, fmt.Errorf("%w: the answer has no id_token", ErrUnavailable)
 	}
 	idTok, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		return nil, fmt.Errorf("google: id_token verify: %w", err)
+		return nil, fmt.Errorf("%w: id_token verify: %w", ErrUnavailable, err)
 	}
 	var claims IDClaims
 	if err := idTok.Claims(&claims); err != nil {
-		return nil, fmt.Errorf("google: parse id_token claims: %w", err)
+		return nil, fmt.Errorf("%w: parse id_token claims: %w", ErrUnavailable, err)
 	}
 	if claims.Nonce != "" && claims.Nonce != pending.Nonce {
 		return nil, errors.New("google: nonce mismatch")

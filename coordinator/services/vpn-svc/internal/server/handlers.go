@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"errors"
+	"fmt"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -18,6 +19,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/payment"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/peer"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -161,6 +163,10 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		wsID, custID, tier, err := h.validator.Validate(r.Context(), req.APIKey)
+		if err != nil && !errors.Is(err, errInvalidKey) {
+			respondFault(w, r, err)
+			return
+		}
 		if err != nil {
 			h.logger.Warn("api key rejected",
 				slog.String("customer_id", req.CustomerID),
@@ -222,6 +228,10 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		ipHint := server.ClientIP(r.Header, r.RemoteAddr)
 		var err error
 		providerID, chosenRegion, err = h.st.SelectProviderAcrossRegions(r.Context(), ipHint)
+		if err != nil && !errors.Is(err, store.ErrNoProvider) {
+			respondFault(w, r, err)
+			return
+		}
 		if err != nil {
 			h.logger.Warn("no healthy provider across regions",
 				slog.String("client_ip_hint", ipHint),
@@ -233,6 +243,10 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var err error
 		providerID, err = h.st.SelectProviderForSession(r.Context(), req.Region)
+		if err != nil && !errors.Is(err, store.ErrNoProvider) {
+			respondFault(w, r, err)
+			return
+		}
 		if err != nil {
 			h.logger.Warn("no healthy provider in region",
 				slog.String("region", req.Region),
@@ -256,8 +270,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		LastActivityAt:  time.Now(),
 	}
 	if err := h.st.CreateSession(r.Context(), session); err != nil {
-		h.logger.Error("create session failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to create session")
+		respondFault(w, r, fmt.Errorf("create session: %w", err))
 		return
 	}
 
@@ -296,7 +309,8 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, payment.ErrNonceReplay):
 				respondError(w, http.StatusConflict, "payment authorization: nonce replay")
 			default:
-				respondError(w, http.StatusBadRequest, "payment authorization: "+err.Error())
+				a := fault.Of(r, http.StatusBadRequest, "", fmt.Errorf("payment authorization: %w", err))
+				respondError(w, a.Status, a.Message)
 			}
 			return
 		}
@@ -334,7 +348,7 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	sessionID := uuid.MustParse(chi.URLParam(r, "sessionID"))
 	session, err := h.st.GetSession(r.Context(), sessionID)
 	if err != nil {
-		respondError(w, http.StatusNotFound, "session not found")
+		respondStoreError(w, r, "session not found", err)
 		return
 	}
 
@@ -406,8 +420,7 @@ func (h *ConfirmCandidate) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.st.ConfirmWorkingCandidate(r.Context(), sessionID, req.ChosenCandidate); err != nil {
-		h.logger.Error("confirm candidate failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to confirm candidate")
+		respondFault(w, r, fmt.Errorf("confirm candidate: %w", err))
 		return
 	}
 
@@ -439,8 +452,7 @@ func (h *RefreshSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.st.UpdateSessionMetrics(r.Context(), sessionID, req.BytesIn, req.BytesOut, req.RoamingEvents, req.FailoverCount); err != nil {
-		h.logger.Error("refresh failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to refresh session")
+		respondFault(w, r, fmt.Errorf("refresh: %w", err))
 		return
 	}
 
@@ -487,8 +499,7 @@ func (h *TerminateSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.st.TerminateSession(r.Context(), sessionID, req.Reason); err != nil {
-		h.logger.Error("terminate failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to terminate session")
+		respondFault(w, r, fmt.Errorf("terminate: %w", err))
 		return
 	}
 
@@ -528,10 +539,7 @@ func (h *TerminateAllForCustomer) Handle(w http.ResponseWriter, r *http.Request)
 	}
 	n, err := h.st.TerminateAllForCustomer(r.Context(), customerID, req.Reason)
 	if err != nil {
-		h.logger.Error("terminate all failed",
-			slog.String("customer_id", customerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to terminate sessions")
+		respondFault(w, r, fmt.Errorf("terminate all, customer %v: %w", customerID, err))
 		return
 	}
 	h.logger.Info("customer sessions terminated",
@@ -562,8 +570,7 @@ func (h *RegisterCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 
 	candidates := publicCandidates(req.Candidates)
 	if err := h.st.RegisterCandidates(r.Context(), providerID, candidates); err != nil {
-		h.logger.Error("register candidates failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to register candidates")
+		respondFault(w, r, fmt.Errorf("register candidates: %w", err))
 		return
 	}
 
@@ -601,8 +608,7 @@ func (h *GetCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 	providerID := uuid.MustParse(chi.URLParam(r, "providerID"))
 	candidates, err := h.st.GetProviderCandidates(r.Context(), providerID)
 	if err != nil {
-		h.logger.Error("get candidates failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to get candidates")
+		respondFault(w, r, fmt.Errorf("get candidates: %w", err))
 		return
 	}
 
@@ -634,7 +640,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 	// Get current session to determine region
 	session, err := h.st.GetSession(r.Context(), sessionID)
 	if err != nil {
-		respondError(w, http.StatusNotFound, "session not found")
+		respondStoreError(w, r, "session not found", err)
 		return
 	}
 
@@ -672,6 +678,10 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	altProviderID, err := h.st.SelectAlternateProvider(r.Context(), region, exclude)
 	if err != nil {
+		if !errors.Is(err, store.ErrNoProvider) {
+			respondFault(w, r, err)
+			return
+		}
 		FailoversTriggered.WithLabelValues(region, "no_alternate").Inc()
 		h.logger.Error("no alternate provider available",
 			slog.String("region", region),
@@ -682,12 +692,8 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 
 	// Trigger failover in store (updates session.CurrentProvider, increments FailoverCount, sets FAILING_OVER state)
 	if err := h.st.TriggerFailover(r.Context(), sessionID, failedProviderID, altProviderID); err != nil {
-		if errors.Is(err, store.ErrSessionNotLive) { // ended since the check above
-			respondError(w, http.StatusNotFound, "session terminated or expired")
-			return
-		}
-		h.logger.Error("failover failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to trigger failover")
+		// ErrSessionNotLive: ended since the check above
+		respondStoreError(w, r, "session terminated or expired", fmt.Errorf("failover: %w", err))
 		return
 	}
 	FailoversTriggered.WithLabelValues(region, "success").Inc()
@@ -791,9 +797,8 @@ func (h *UpdateHealth) Handle(w http.ResponseWriter, r *http.Request) {
 		// daemon — that's a 404, not a 500.
 		h.logger.Warn("update health failed",
 			slog.String("provider_id", providerID.String()),
-			slog.String("status", req.Status),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusNotFound, "provider not found")
+			slog.String("status", req.Status))
+		respondStoreError(w, r, "provider not found", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -835,9 +840,8 @@ func (h *MarkOffline) Handle(w http.ResponseWriter, r *http.Request) {
 	if err := h.st.UpdateProviderHealth(r.Context(), providerID, "offline", time.Now()); err != nil {
 		h.logger.Warn("mark offline failed",
 			slog.String("provider_id", providerID.String()),
-			slog.String("reason", req.Reason),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusNotFound, "provider not found")
+			slog.String("reason", req.Reason))
+		respondStoreError(w, r, "provider not found", err)
 		return
 	}
 	h.logger.Info("provider marked offline",
@@ -884,11 +888,7 @@ func (h *ListProvidersInRegion) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		probes, err := h.st.SelectTopProvidersInRegion(r.Context(), region, limit)
 		if err != nil {
-			h.logger.Error("select top providers failed",
-				slog.String("region", region),
-				slog.Int("limit", limit),
-				slog.String("error", err.Error()))
-			respondError(w, http.StatusInternalServerError, "failed to list providers")
+			respondFault(w, r, fmt.Errorf("select top providers, region %v limit %v: %w", region, limit, err))
 			return
 		}
 		out := make([]map[string]interface{}, 0, len(probes))
@@ -912,10 +912,7 @@ func (h *ListProvidersInRegion) Handle(w http.ResponseWriter, r *http.Request) {
 
 	providers, err := h.st.GetProvidersInRegion(r.Context(), region)
 	if err != nil {
-		h.logger.Error("list providers failed",
-			slog.String("region", region),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to list providers")
+		respondFault(w, r, fmt.Errorf("list providers, region %v: %w", region, err))
 		return
 	}
 
@@ -998,10 +995,7 @@ func (h *RegisterProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		WgPublicKey: req.WgPublicKey,
 	}
 	if err := h.st.RegisterProvider(r.Context(), info); err != nil {
-		h.logger.Error("register provider failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to register provider")
+		respondFault(w, r, fmt.Errorf("register provider, provider %v: %w", providerID, err))
 		return
 	}
 	h.logger.Info("provider registered",
@@ -1047,10 +1041,7 @@ func (h *ListAssignedSessions) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := h.st.ListAssignedSessions(r.Context(), providerID)
 	if err != nil {
-		h.logger.Error("list assigned sessions failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to list assigned sessions")
+		respondFault(w, r, fmt.Errorf("list assigned sessions, provider %v: %w", providerID, err))
 		return
 	}
 	writeSessionList(w, providerID, sessions)
@@ -1110,10 +1101,7 @@ func (h *ListBoundSessions) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := h.st.ListBoundSessions(r.Context(), providerID)
 	if err != nil {
-		h.logger.Error("list bound sessions failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to list bound sessions")
+		respondFault(w, r, fmt.Errorf("list bound sessions, provider %v: %w", providerID, err))
 		return
 	}
 	writeSessionList(w, providerID, sessions)
@@ -1161,10 +1149,8 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := h.st.BindProviderToSession(r.Context(), sessionID, req.ProviderWgPublicKey, expect); err != nil {
-		h.logger.Warn("bind provider failed",
-			slog.String("session_id", sessionID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusNotFound, "session not found")
+		h.logger.Warn("bind provider failed", slog.String("session_id", sessionID.String()))
+		respondStoreError(w, r, "session not found", err)
 		return
 	}
 	h.logger.Info("provider bound to session",
@@ -1203,7 +1189,7 @@ func (h *BindCustomerWgKey) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.st.BindCustomerWgKey(r.Context(), sessionID, req.CustomerWgPublicKey); err != nil {
-		respondError(w, http.StatusNotFound, "session not found")
+		respondStoreError(w, r, "session not found", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1230,10 +1216,7 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 	}
 	sessions, err := h.st.ListSessionsByCustomer(r.Context(), customerID)
 	if err != nil {
-		h.logger.Error("list sessions failed",
-			slog.String("customer_id", customerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to list sessions")
+		respondFault(w, r, fmt.Errorf("list sessions, customer %v: %w", customerID, err))
 		return
 	}
 	// Wire format: only ACTIVE (non-terminated) sessions, with the fields
@@ -1275,8 +1258,7 @@ func NewListRegions(st store.Store, logger *slog.Logger) *ListRegions {
 func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
 	regions, err := h.st.ListRegions(r.Context())
 	if err != nil {
-		h.logger.Error("list regions failed", slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to list regions")
+		respondFault(w, r, fmt.Errorf("list regions: %w", err))
 		return
 	}
 	out := make([]map[string]interface{}, 0, len(regions))
@@ -1409,6 +1391,11 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, custID, tier, vErr := h.validator.Validate(r.Context(), req.APIKey)
+		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
+			MobileSessionRequests.WithLabelValues("internal_error").Inc()
+			respondFault(w, r, vErr)
+			return
+		}
 		if vErr != nil {
 			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
 			h.logger.Warn("mobile session: api key rejected",
@@ -1480,7 +1467,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		respondError(w, http.StatusInternalServerError, "peer selection failed")
+		respondFault(w, r, pickErr)
 		return
 	}
 
@@ -1489,6 +1476,11 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// (preferring srflx > host > relay). If none is available we
 	// surface 503 — the peer is registered but un-reachable.
 	providerInfo, providerErr := h.lookupProvider(r.Context(), providerID, chosenRegion)
+	if providerErr != nil && !errors.Is(providerErr, errUnpublished) {
+		MobileSessionRequests.WithLabelValues("internal_error").Inc()
+		respondFault(w, r, providerErr)
+		return
+	}
 	if providerErr != nil {
 		MobileSessionRequests.WithLabelValues("no_peer").Inc()
 		h.logger.Warn("mobile session: peer endpoint lookup failed",
@@ -1529,10 +1521,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	ended, err := h.st.CreateMobileSession(r.Context(), session)
 	if err != nil {
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
-		h.logger.Error("mobile session: create failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "failed to create session")
+		respondFault(w, r, fmt.Errorf("mobile session: create, provider %v: %w", providerID, err))
 		return
 	}
 	innerIP := session.InnerIP
@@ -1604,6 +1593,9 @@ type mobilePeerInfo struct {
 	Endpoint    string
 }
 
+// errUnpublished says that a provider cannot be reached yet by what it has registered.
+var errUnpublished = errors.New("provider has not published how to reach it")
+
 // lookupProvider resolves a provider UUID to its WG pubkey + a
 // best-guess UDP endpoint (preferring srflx > host > relay ICE
 // candidates). Returns error if no endpoint is published — the
@@ -1620,7 +1612,7 @@ func (h *RequestMobileSession) lookupProvider(ctx context.Context, providerID uu
 		}
 		endpoint := pickEndpoint(p.Candidates)
 		if endpoint == "" {
-			return mobilePeerInfo{}, errors.New("no ICE candidate published yet")
+			return mobilePeerInfo{}, fmt.Errorf("%w: no ICE candidate", errUnpublished)
 		}
 		// Fail safe (#696): a provider that registered without its static WG
 		// public key would yield peer_public_key:"" — the customer's tunnel
@@ -1629,14 +1621,14 @@ func (h *RequestMobileSession) lookupProvider(ctx context.Context, providerID uu
 		// unpublished endpoint: surface 503 + Retry-After so the client
 		// retries once the daemon's register (now carrying the key) lands.
 		if strings.TrimSpace(p.WgPublicKey) == "" {
-			return mobilePeerInfo{}, errors.New("provider WG public key not published yet")
+			return mobilePeerInfo{}, fmt.Errorf("%w: no WG public key", errUnpublished)
 		}
 		return mobilePeerInfo{WgPublicKey: p.WgPublicKey, Endpoint: endpoint}, nil
 	}
 	// Provider isn't in the top-50 probe result — surface 404-shaped
 	// error string but as a generic "endpoint not published" so the
 	// caller path stays uniform.
-	return mobilePeerInfo{}, errors.New("provider not in region top-N (no fresh candidates)")
+	return mobilePeerInfo{}, fmt.Errorf("%w: not in region top-N", errUnpublished)
 }
 
 // pickEndpoint applies the srflx > host > relay preference order to a
@@ -1733,16 +1725,13 @@ func (h *MobileHeartbeat) Handle(w http.ResponseWriter, r *http.Request) {
 	// know about them).
 	sess, getErr := h.st.GetSession(r.Context(), sessionID)
 	if getErr != nil {
-		respondError(w, http.StatusNotFound, "session not found")
+		respondStoreError(w, r, "session not found", getErr)
 		return
 	}
 	if err := h.st.UpdateSessionMetrics(r.Context(), sessionID,
 		req.BytesIn, req.BytesOut,
 		sess.RoamingEvents, sess.FailoverCount); err != nil {
-		h.logger.Error("mobile heartbeat: update failed",
-			slog.String("session_id", sessionID.String()),
-			slog.String("error", err.Error()))
-		respondError(w, http.StatusInternalServerError, "heartbeat update failed")
+		respondFault(w, r, fmt.Errorf("mobile heartbeat: update, session %v: %w", sessionID, err))
 		return
 	}
 	SessionRefreshes.Inc()

@@ -62,7 +62,7 @@ func registerStub(t *testing.T, fail bool) *httptest.Server {
 func TestConsumerRegistering_HealsOnFirstUse(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
-	inner := &scriptedValidator{results: []error{errors.New("invalid api key"), nil}}
+	inner := &scriptedValidator{results: []error{errInvalidKey, nil}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
 	ws, _, _, err := v.Validate(context.Background(), "1234567890123456")
@@ -78,7 +78,7 @@ func TestConsumerRegistering_HealsOnFirstUse(t *testing.T) {
 func TestConsumerRegistering_PassesThroughWorkspaceKeys(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
-	inner := &scriptedValidator{results: []error{errors.New("invalid api key")}}
+	inner := &scriptedValidator{results: []error{errInvalidKey}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
 	_, _, _, err := v.Validate(context.Background(), "iog_abc123def456")
@@ -90,16 +90,16 @@ func TestConsumerRegistering_PassesThroughWorkspaceKeys(t *testing.T) {
 	}
 }
 
-// Registration failure → fail closed with the ORIGINAL error.
+// Registration failure → nobody gets in, and nobody is told that their number is wrong.
 func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	srv := registerStub(t, true)
 	defer srv.Close()
-	inner := &scriptedValidator{results: []error{errors.New("invalid api key")}}
+	inner := &scriptedValidator{results: []error{errInvalidKey}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
 	_, _, _, err := v.Validate(context.Background(), "1234567890123456")
-	if err == nil || err.Error() != "invalid api key" {
-		t.Fatalf("expected the original fail-closed error, got %v", err)
+	if err == nil || errors.Is(err, errInvalidKey) {
+		t.Fatalf("expected that nobody knows the number, got %v", err)
 	}
 	if inner.calls != 1 {
 		t.Fatalf("no re-validate after failed registration (calls=%d)", inner.calls)

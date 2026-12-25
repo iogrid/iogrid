@@ -303,7 +303,7 @@ func (h *IdentityHandler) jsonRemoveIdentifier(w http.ResponseWriter, r *http.Re
 	}
 	remaining, err := h.removeIdentifierTx(r.Context(), userID, identifierID)
 	if err != nil {
-		writeStoreError(w, err)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -341,7 +341,7 @@ func (h *IdentityHandler) jsonDeleteAccount(w http.ResponseWriter, r *http.Reque
 	}
 	deletedAt, revoked, err := h.deleteAccountTx(r.Context(), userID)
 	if err != nil {
-		writeStoreError(w, err)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -579,14 +579,14 @@ func mapStoreError(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
-func writeStoreError(w http.ResponseWriter, err error) {
+func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		writeFailure(w, r, http.StatusNotFound, "not_found", err)
 		return
 	}
 	if errors.Is(err, store.ErrLastIdentifier) {
-		writeError(w, http.StatusConflict, "last_identifier", err.Error())
+		writeFailure(w, r, http.StatusConflict, "last_identifier", err)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	writeFault(w, r, err)
 }

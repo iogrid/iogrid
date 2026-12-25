@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -99,12 +100,7 @@ func (h *Heartbeat) Handle(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if h.deps.Logger != nil {
-			h.deps.Logger.Error("heartbeat failed",
-				slog.String("session_id", sessionID.String()),
-				slog.String("error", err.Error()))
-		}
-		respondError(w, http.StatusInternalServerError, "heartbeat failed")
+		respondStoreError(w, r, "escrow not found", fmt.Errorf("heartbeat of %s: %w", sessionID, err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -146,7 +142,7 @@ func (h *SettleSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	e, err := h.deps.Svc.Store.GetEscrow(r.Context(), sessionID)
 	if err != nil {
-		respondError(w, http.StatusNotFound, "escrow not found")
+		respondStoreError(w, r, "escrow not found", err)
 		return
 	}
 	if e.SettledAt != nil {
@@ -158,7 +154,7 @@ func (h *SettleSession) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.deps.Svc.Store.SettleEscrow(r.Context(), sessionID); err != nil {
-		respondError(w, http.StatusInternalServerError, "settle escrow failed")
+		respondStoreError(w, r, "escrow not found", fmt.Errorf("settle %s: %w", sessionID, err))
 		return
 	}
 	if h.deps.SessionEnded != nil {

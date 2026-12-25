@@ -77,7 +77,7 @@ func (a *API) bindWallet(w http.ResponseWriter, r *http.Request) {
 	}
 	var req bindWalletReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
 	if !store.IsValidWalletProvider(req.WalletProvider) {
@@ -96,7 +96,7 @@ func (a *API) bindWallet(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, walletpkg.ErrInvalidSignature):
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "signature does not match wallet_address")
 		default:
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeFault(w, r, err)
 		}
 		return
 	}
@@ -107,11 +107,12 @@ func (a *API) bindWallet(w http.ResponseWriter, r *http.Request) {
 		WalletProvider: store.WalletProvider(req.WalletProvider),
 	}
 	if err := a.Store.UpsertCustomerWalletBinding(r.Context(), nil, binding); err != nil {
-		// Most likely: the wallet address is already bound by ANOTHER
-		// user (the address_uk unique index trips). Mapped to 409 so the
-		// client can render "this wallet is already linked to another
-		// iogrid account; sign in with that account or switch wallets".
-		writeError(w, http.StatusConflict, "already_bound", err.Error())
+		if errors.Is(err, store.ErrTaken) { // the address is unique
+			writeError(w, http.StatusConflict, "already_bound",
+				"this wallet is already linked to another iogrid account; sign in with that account or take another wallet")
+			return
+		}
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, bindWalletResp{
@@ -136,7 +137,7 @@ func (a *API) unbindCustomerWallet(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -156,7 +157,7 @@ func (a *API) getBoundCustomerWallet(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"binding": nil})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	out := bindWalletJSON{
