@@ -23,11 +23,85 @@ func finger(phase string, x, y float64) string {
 	return fmt.Sprintf(`{"t":"touch","phase":"%s","x":%v,"y":%v,"id":0}`, phase, x, y)
 }
 
-// With a finger that comes down from the upper edge iOS would lay its messages or its switches over the app.
-func TestUpperEdge(t *testing.T) {
+// With a finger from the upper edge of the app iOS would lay its messages or its switches over it. When the app names no
+// position on its side, that is the top of the glass, which is on the right when he has turned the phone. All else is open.
+func TestEdges(t *testing.T) {
+	from := map[string][2]float64{"above": {0.4, 0.001}, "below": {0.4, 0.999}, "left": {0.001, 0.4}, "right": {0.999, 0.4}, "a corner": {0.999, 0.001},
+		"the last place that is closed": {0.4, 0.074}, "the first one that is open": {0.4, 0.076}}
+	for _, app := range []struct {
+		name, positions string
+		in              map[string]map[string][2]float64 // where such a finger begins; all others begin where they are
+	}{
+		{"an upright app", `["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown"]`, map[string]map[string][2]float64{
+			"portrait":  {"above": {0.4, 0.075}, "a corner": {0.999, 0.075}, "the last place that is closed": {0.4, 0.075}},
+			"landscape": {"right": {0.925, 0.4}, "a corner": {0.925, 0.001}},
+		}},
+		{"an app that may turn", `["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft"]`, map[string]map[string][2]float64{
+			"portrait":  {"above": {0.4, 0.075}, "a corner": {0.925, 0.075}, "the last place that is closed": {0.4, 0.075}, "left": {0.075, 0.4}, "right": {0.925, 0.4}},
+			"landscape": {"right": {0.925, 0.4}, "a corner": {0.925, 0.075}, "the last place that is closed": {0.4, 0.075}, "above": {0.4, 0.075}, "below": {0.4, 0.925}},
+		}},
+	} {
+		t.Run(app.name, func(t *testing.T) {
+			t.Setenv("STAND_IN_POSITIONS", app.positions)
+			w := shown(t)
+			for _, held := range []string{"portrait", "landscape", "portrait"} {
+				before := len(w.calls())
+				w.send(`{"t":"rotate","to":"` + held + `"}`)
+				for end := time.Now().Add(10 * time.Second); !slices.Contains(w.calls()[before:], "screen: turn "+held) && time.Now().Before(end); {
+					time.Sleep(10 * time.Millisecond)
+				}
+				for name, at := range from {
+					in, moved := app.in[held][name]
+					if !moved {
+						in = at
+					}
+					want := []string{fmt.Sprintf("down 0 %.5f %.5f", in[0], in[1]), "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}
+					if got := w.glass(finger("down", at[0], at[1]), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)); !slices.Equal(got, want) {
+						t.Errorf("he holds it %s, from %s: %q", held, name, got)
+					}
+				}
+			}
+			if err := w.end(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// What the app says of its positions, and in doubt that it may turn.
+func TestPositionsOfTheApp(t *testing.T) {
+	const up, down, left = `["UIInterfaceOrientationPortrait"]`, `["UIInterfaceOrientationPortraitUpsideDown"]`, `["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft"]`
+	for _, c := range []struct {
+		name string
+		says map[string]string
+		want bool
+	}{
+		{"upright", map[string]string{"": up}, false},
+		{"upright, both ways", map[string]string{"": down}, false},
+		{"on its side too", map[string]string{"": left}, true},
+		{"on its side on an iPhone", map[string]string{"": up, "_IPHONE": left}, true},
+		{"on its side, but not on an iPhone", map[string]string{"": left, "_IPHONE": up}, false},
+		{"nothing", nil, true},
+		{"an empty list", map[string]string{"": `[]`}, true},
+		{"no list", map[string]string{"": `"UIInterfaceOrientationPortrait"`}, true},
+		{"what nobody can read, for an iPhone", map[string]string{"": up, "_IPHONE": `[7]`}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			standInsFor(t)
+			for key, said := range c.says {
+				t.Setenv("STAND_IN_POSITIONS"+key, said)
+			}
+			if got := (&phone{app: "Shop.app"}).namesLandscape(t.Context()); got != c.want {
+				t.Errorf("%v", got)
+			}
+		})
+	}
+}
+
+// How a finger at a closed edge gets to iOS.
+func TestFingerAtAnEdge(t *testing.T) {
 	w := shown(t)
-	w.lies("Portrait")
-	const turn, key = `{"t":"rotate","to":"landscape"}`, `{"t":"key","key":"tab"}`
+	const key = `{"t":"key","key":"tab"}`
 	for _, c := range []struct {
 		name string
 		does []string
@@ -35,21 +109,43 @@ func TestUpperEdge(t *testing.T) {
 	}{
 		{"a tap on the clock", []string{finger("down", 0.25, 0.01), finger("move", 0.26, 0.02), finger("up", 0.26, 0.02)},
 			[]string{"down 0 0.25000 0.01000", "up 0 0.25000 0.01000"}},
-		{"a pull", []string{finger("down", 0.2, 0.002), finger("move", 0.2, 0.02), key, finger("move", 0.2, 0.5), key, finger("move", 0.2, 0.03), finger("up", 0.2, 0.01)},
-			[]string{"down 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.50000", "move 0 0.20000 0.07500", "up 0 0.20000 0.07500"}},
+		{"a tap in the lowest row", []string{finger("down", 0.9, 0.98), finger("up", 0.9, 0.98)},
+			[]string{"down 0 0.90000 0.98000", "up 0 0.90000 0.98000"}},
+		{"a pull", []string{finger("down", 0.2, 0.002), finger("move", 0.2, 0.02), key, finger("move", 0.2, 0.05), key, finger("move", 0.2, 0.5), key, finger("move", 0.2, 0.03), finger("up", 0.2, 0.01)},
+			[]string{"down 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.50000", "move 0 0.20000 0.03000", "up 0 0.20000 0.01000"}},
 		{"along the edge", []string{finger("down", 0.2, 0.05), finger("move", 0.5, 0.05), finger("up", 0.5, 0.05)},
 			[]string{"down 0 0.20000 0.07500", "move 0 0.50000 0.07500", "up 0 0.50000 0.07500"}},
-		{"up into the strip", []string{finger("down", 0.2, 0.5), finger("move", 0.2, 0.01), finger("up", 0.2, 0.01)},
+		{"from one edge to the other", []string{finger("down", 0.01, 0.5), finger("move", 0.5, 0.5), key, finger("move", 0.99, 0.5), finger("up", 0.99, 0.5)},
+			[]string{"down 0 0.07500 0.50000", "move 0 0.50000 0.50000", "move 0 0.99000 0.50000", "up 0 0.99000 0.50000"}},
+		{"to the edge", []string{finger("down", 0.2, 0.5), finger("move", 0.2, 0.01), finger("up", 0.2, 0.01)},
 			[]string{"down 0 0.20000 0.50000", "move 0 0.20000 0.01000", "up 0 0.20000 0.01000"}},
-		{"from the right", []string{finger("down", 0.99, 0.5), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
-			[]string{"down 0 0.99000 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
-		{"from the right of a phone on its side", []string{turn, finger("down", 0.99, 0.5), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
-			[]string{"down 0 0.92500 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
 	} {
 		if got := w.glass(c.does...); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}
 	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A finger that rests at an edge is a key that is held or a long press. The timer of a tap before it does not count for it.
+func TestFingerRestsAtAnEdge(t *testing.T) {
+	before := toHold
+	toHold = 700 * time.Millisecond
+	defer func() { toHold = before }()
+	w := shown(t)
+	w.send(finger("down", 0.99, 0.6), finger("up", 0.99, 0.6))
+	w.has("screen: touch up 0 0.99000 0.60000")
+	time.Sleep(toHold / 2)
+	from := time.Now()
+	w.send(finger("down", 0.99, 0.6))
+	w.has("screen: touch up 0 0.99000 0.60000", "screen: touch down 0 0.92500 0.60000")
+	if took := time.Since(from); took < toHold {
+		t.Errorf("after %v: that may still be a tap", took)
+	}
+	w.send(finger("up", 0.99, 0.6))
+	w.has("screen: touch down 0 0.92500 0.60000", "screen: touch up 0 0.92500 0.60000")
 	if err := w.end(); err != nil {
 		t.Error(err)
 	}
@@ -73,91 +169,8 @@ func (w *world) glass(does ...string) (got []string) {
 	}
 }
 
-// lies turns the app, or says that nobody knows, and waits until the program has looked at it.
-func (w *world) lies(how string) {
-	w.t.Helper()
-	file := filepath.Join(w.folder, "side")
-	if how == "" {
-		_ = os.Remove(file)
-	} else {
-		must(w.t, os.WriteFile(file, []byte(how), 0o600))
-	}
-	want := map[string]lie{"Portrait": upright, "Landscape Left": sideways, "Landscape Right": sideways}[how]
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		w.demo.mu.Lock()
-		is := w.demo.lie
-		w.demo.mu.Unlock()
-		if is == want {
-			return
-		}
-	}
-	w.t.Errorf("nobody has seen that the app lies %q", how)
-}
-
-// The upper edge is where the app has it, whoever turned it: the visitor or the app itself.
-func TestUpperEdgeOfATurnedApp(t *testing.T) {
-	before := toLook
-	toLook = 50 * time.Millisecond
-	defer func() { toLook = before }()
-	w := shown(t)
-	from := map[string][2]float64{"above": {0.4, 0.01}, "below": {0.4, 0.99}, "left": {0.01, 0.4}, "right": {0.99, 0.4}}
-	for _, c := range []struct {
-		held, app string
-		moved     map[string]string // where such a finger begins; all others begin where they are
-	}{
-		{"portrait", "Portrait", map[string]string{"above": "0.40000 0.07500"}},
-		{"portrait", "Landscape Left", map[string]string{"left": "0.07500 0.40000", "right": "0.92500 0.40000"}},
-		{"portrait", "Landscape Right", map[string]string{"left": "0.07500 0.40000", "right": "0.92500 0.40000"}},
-		{"portrait", "", map[string]string{"above": "0.40000 0.07500"}},
-		{"landscape", "Landscape Left", map[string]string{"above": "0.40000 0.07500", "below": "0.40000 0.92500"}},
-		{"landscape", "Portrait", map[string]string{"right": "0.92500 0.40000"}},
-		{"landscape", "", map[string]string{"above": "0.40000 0.07500", "right": "0.92500 0.40000"}},
-	} {
-		w.send(`{"t":"rotate","to":"` + c.held + `"}`)
-		w.has("screen: turn " + c.held)
-		w.lies(c.app)
-		for edge, at := range from {
-			want := fmt.Sprintf("%.5f %.5f", at[0], at[1])
-			if moved := c.moved[edge]; moved != "" {
-				want = moved
-			}
-			got := w.glass(finger("down", at[0], at[1]), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5))
-			if !slices.Equal(got, []string{"down 0 " + want, "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}) {
-				t.Errorf("he holds it %s, the app lies %q, from %s: %q", c.held, c.app, edge, got)
-			}
-		}
-	}
-	if err := w.end(); err != nil {
-		t.Error(err)
-	}
-	if n := strings.Count(w.log.String(), "simctl does not say how the app lies"); n != 1 {
-		t.Errorf("said %d times that nobody knows", n)
-	}
-}
-
-// Right after he has turned the phone nobody knows whether the app turned too. Then both edges count.
-func TestUpperEdgeRightAfterATurn(t *testing.T) {
-	before := toLook
-	toLook = time.Hour // it looks once, at the begin
-	defer func() { toLook = before }()
-	w := newWorld(t)
-	must(t, os.WriteFile(filepath.Join(w.folder, "side"), []byte("Portrait"), 0o600))
-	w.connected()
-	w.until("running", isState(running))
-	w.until("a picture", isKeyFrame)
-	w.lies("Portrait")
-	w.send(`{"t":"rotate","to":"landscape"}`)
-	got := w.glass(finger("down", 0.99, 0.01), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5))
-	if !slices.Equal(got, []string{"down 0 0.92500 0.07500", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}) {
-		t.Errorf("%q", got)
-	}
-	if err := w.end(); err != nil {
-		t.Error(err)
-	}
-}
-
 // A finger that waits in the strip when the app ends does not get to the home screen.
-func TestUpperEdgeWithoutTheApp(t *testing.T) {
+func TestEdgesWithoutTheApp(t *testing.T) {
 	w := shown(t)
 	w.send(finger("down", 0.25, 0.01), `{"t":"key","key":"tab"}`)
 	w.has("key 43")
@@ -217,17 +230,22 @@ func TestSomethingOverTheApp(t *testing.T) {
 		t.Errorf("after one finger: %q", got)
 	}
 	time.Sleep(toUncover)
-	w.touched("SBControlCenterWindow", "SBControlCenterWindow")
+	w.touched("SBCoverSheetWindow", "SBCoverSheetWindow")
 	w.has(app, sign, app)
 	time.Sleep(300 * time.Millisecond)
 	if got := ways(); !slices.Equal(got, []string{app, sign, app}) {
 		t.Errorf("after it did not help: %q", got)
 	}
-	time.Sleep(max(0, 5*toUncover-toRead))
-	w.touched("SBHomeScreenWindow")
+	w.touched("SBControlCenterWindow")
 	w.has(app, sign, app, app)
-	if got := ways(); !slices.Equal(got, []string{app, sign, app, app}) {
-		t.Errorf("after a while: %q", got)
+	w.touched("SBHomeScreenWindow")
+	w.has(app, sign, app, app, app)
+	time.Sleep(toUncover)
+	w.touched("SBHomeScreenWindow")
+	w.has(app, sign, app, app, app, app)
+	time.Sleep(300 * time.Millisecond)
+	if got := ways(); !slices.Equal(got, []string{app, sign, app, app, app, app}) {
+		t.Errorf("another window, and the home screen twice: %q", got)
 	}
 	if err := w.end(); err != nil {
 		t.Error(err)

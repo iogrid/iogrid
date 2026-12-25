@@ -46,9 +46,13 @@ program of the phone (`closed.go`).
   as he left it. The page can leave the button Home away.
 - **The phone is at Apple's head office,** the place that Xcode itself offers. An app that asks where it is hears that, and no demo
   begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can.
-- **A finger from the upper edge** would bring the messages of iOS or its switches over the app, and nothing would lead back. So no
-  finger that moves begins in the status bar (`edge.go`): it begins just below, and pulls what the app has there. A tap in the
-  status bar goes where it is, and a list goes to its top.
+- **A finger from the upper edge of the app** would bring the messages of iOS or its switches over it, and nothing would lead back.
+  So no finger that moves or rests begins there (`edge.go`): it begins a little further in, and pulls what the app has there. A tap
+  goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the
+  app's `UISupportedInterfaceOrientations` (on an iPhone first the list with `~iphone`):
+  - Without a Landscape in it, only the top of the glass is closed in this way.
+  - With one, or without a list that can be read, the two long sides too. A drawer of the app that hears only a finger from the
+    very edge (`UIScreenEdgePanGestureRecognizer`) does not open then. An app that is always upright should say so in its list.
 - **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
   that it gets. iOS writes into its log which of its windows gets a touch; that line, without a place or a letter, is all that is
   read of it.

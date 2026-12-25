@@ -80,12 +80,6 @@ func xcrun(args []string) error {
 		if os.Getenv("STAND_IN_SHUTDOWN") == "no" {
 			return errors.New("it does not go off")
 		}
-	case "io":
-		side, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "side"))
-		if err != nil {
-			return errors.New("no screens today")
-		}
-		fmt.Printf("Connected Screens:\n    (1) LCD:\n        Screen Type: Integrated\n        UI Orientation: %s\n    (2) TVOut:\n        UI Orientation: Portrait\n", side)
 	case "location":
 		if os.Getenv("STAND_IN_PLACE") == "no" {
 			return errors.New("no location today")
@@ -265,6 +259,14 @@ func plutil(args []string) error {
 		raw, err := os.ReadFile(args[len(args)-1])
 		fmt.Print(string(raw))
 		return err
+	}
+	if list, ok := strings.CutPrefix(args[1], "UISupportedInterfaceOrientations"); ok {
+		said, there := os.LookupEnv("STAND_IN_POSITIONS" + strings.ReplaceAll(list, "~iphone", "_IPHONE"))
+		if !there {
+			return errors.New("no value at that key path")
+		}
+		fmt.Println(said)
+		return nil
 	}
 	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": "com.example.shop", "CFBundleExecutable": "Shop"}
 	if os.Getenv("STAND_IN_APP") == "outside" {

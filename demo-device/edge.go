@@ -14,117 +14,110 @@ import (
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
-// iOS takes a finger that comes down from the upper edge for its own: for its messages on the left, for its switches on the
-// right. Both stand over the app, and the visitor has no way back. For that iOS looks only at where the finger began, and
-// not, as at the lower edge, for a mark in the touch (measured with iOS 26.5). So no finger that moves begins there.
+// iOS takes a finger that comes from the upper edge for its own: for its messages on the left, for its switches on the right.
+// Both stand over the app, and the visitor has no way back. For that iOS looks only at where the finger began, and not, as at
+// the lower edge, for a mark in the touch (measured with iOS 26.5).
+//
+// Which edge of the glass is the upper one depends on how the app lies, and an app can turn itself at any moment. Whoever asks
+// for that knows what was, not what is. What does not change is what the app names in its Info.plist. When it names no
+// position on its side, its upper edge is always the top of the glass. Else the long sides are closed too, all the time. The
+// bottom of the glass is open: no iPhone of this kind shows an app upside down. An app that turns itself and does not name it
+// is left to landings, below.
+//
+// At a closed edge iOS gets a finger as a whole tap or not there.
 
-// The upper edge is where the app has it. An app may turn itself, as many games do, or stay as it is when the visitor turns
-// the phone.
-
-// strip is the status bar and a little more, as a part of the picture.
-const strip = 0.075
-
-// lie is how the app lies on the glass of the phone, whatever the visitor's picture does.
-type lie int
-
-const (
-	nobodyKnows lie = iota
-	upright
-	sideways
-)
-
-// UI Orientation is what simctl says of each screen. It means the app in front, not the phone.
-var orientation = regexp.MustCompile(`(?m)^\s*UI Orientation:\s*(Portrait|Landscape)\b`)
-
-var toLook = 2 * time.Second // another one in tests
-
-// lies looks how the app lies, as long as the demo goes on. It cannot turn without a new picture, so only then.
-func (d *demo) lies(ctx context.Context) {
-	seen, quiet := int64(0), false
-	for ctx.Err() == nil {
-		if sent := d.sent.Load(); sent != seen {
-			seen = sent
-			said, err := simctl(ctx, 10*time.Second, "io", d.phone.udid, "enumerate")
-			now := nobodyKnows
-			// The first screen is the one of the phone itself.
-			if found := orientation.FindStringSubmatch(said); found != nil {
-				now = map[string]lie{"Portrait": upright, "Landscape": sideways}[found[1]]
-			}
-			if now == nobodyKnows && ctx.Err() == nil && !quiet {
-				quiet = true
-				d.log("simctl does not say how the app lies on the glass, so an app that turns itself has an open edge: %v", err)
-			}
-			d.mu.Lock()
-			d.lie = now
-			d.mu.Unlock()
-		}
-		wait(ctx, toLook)
-	}
-}
+// top and side are what is closed there, as a part of the glass: 65 of 874 points, for the status bar, and 30 of 402.
+const top, side = 0.075, 0.075
 
 // So far a finger may slip and is still a tap; for iOS that is about 10 points.
 const slipX, slipY = 0.025, 0.012
 
-// upper is a finger of the visitor's that went down in the strip.
-type upper struct {
+// toHold is when a finger that rests is no tap any more. The app gets it then, a little further in: a key that is held, a menu
+// of a long press.
+var toHold = 300 * time.Millisecond // another one in tests
+
+// held is a message of our own in the queue of the visitor's: look whether this finger still rests.
+const held = "held"
+
+// first is a finger of the visitor's that went down at a closed edge.
+type first struct {
 	waits bool // iOS knows nothing of it yet
-	kept  bool // iOS has it, and it does not get into the strip
+	kept  bool // iOS has it further in, until it comes there itself
 	x, y  float64
+	since time.Time
 }
 
-// below is the next place outside the strip. An app on its side can have its upper edge at either long side of the glass.
-func (d *demo) below(x, y float64) (float64, float64) {
+// furtherIn is the next place that is not at a closed edge, and whether this one is.
+func (d *demo) furtherIn(x, y float64) (float64, float64, bool) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	switch {
-	case d.lie == sideways && d.wide: // the app turned with the picture, perhaps the other way round
-		return x, min(max(y, strip), 1-strip)
-	case d.lie == sideways:
-		return min(max(x, strip), 1-strip), y
-	case d.lie == upright && d.wide: // it did not turn with the picture
-		return min(x, 1-strip), y
-	case d.wide:
-		return min(x, 1-strip), max(y, strip)
+	wide, long := d.wide, d.phone.mayTurn
+	d.mu.Unlock()
+	// On the glass. When the visitor has turned the phone, its top is on the right of his picture.
+	atX, atY := x, y
+	if wide {
+		atX, atY = y, 1-x
 	}
-	return x, max(y, strip)
+	inX, inY := atX, max(atY, top)
+	if long {
+		inX = min(max(atX, side), 1-side)
+	}
+	switch {
+	case inX == atX && inY == atY:
+		return x, y, false
+	case wide:
+		return 1 - inY, inX, true
+	}
+	return inX, inY, true
 }
 
-// touch gives a touch to iOS. A finger in the strip waits: when it is lifted there it was a tap, and for iOS that is the way
-// to the top of a list. When it moves, it begins below the strip, and pulls what the app has there.
-func (d *demo) touch(ctx context.Context, u *upper, m wire.Message) {
+// touch gives a touch to iOS. A finger at a closed edge waits: when it is lifted there it was a tap, and that iOS gets where it was,
+// at the upper edge it is the way to the top of a list. When it moves or rests, it begins further in.
+func (d *demo) touch(ctx context.Context, f *first, m wire.Message) {
 	switch m.Phase {
 	case "down":
-		*u = upper{x: m.X, y: m.Y}
-		if x, y := d.below(m.X, m.Y); x != m.X || y != m.Y {
-			u.waits = true
+		*f = first{x: m.X, y: m.Y, since: time.Now()}
+		if _, _, closed := d.furtherIn(m.X, m.Y); closed {
+			f.waits = true
+			time.AfterFunc(toHold, func() { d.hands.put(wire.Message{T: held, ID: m.ID}) })
 			return
 		}
 	case "move":
-		if !u.waits {
+		if !f.waits {
 			break
 		}
-		if math.Abs(m.X-u.x) < slipX && math.Abs(m.Y-u.y) < slipY {
+		if math.Abs(m.X-f.x) < slipX && math.Abs(m.Y-f.y) < slipY {
 			return
 		}
-		u.waits, u.kept = false, true
-		x, y := d.below(u.x, u.y)
-		d.finger(ctx, "down", m.ID, x, y)
+		d.begin(ctx, f, m.ID)
 	case "up":
-		if !u.waits {
+		if !f.waits {
 			break
 		}
-		u.waits = false
+		f.waits = false
 		if !d.inApp() {
 			return
 		}
-		d.finger(ctx, "down", m.ID, u.x, u.y)
+		d.finger(ctx, "down", m.ID, f.x, f.y)
 		wait(ctx, betweenWays)
-		m.X, m.Y = u.x, u.y
+		m.X, m.Y = f.x, f.y
 	}
-	if u.kept {
-		m.X, m.Y = d.below(m.X, m.Y)
+	if f.kept {
+		m.X, m.Y, f.kept = d.furtherIn(m.X, m.Y)
 	}
 	d.finger(ctx, m.Phase, m.ID, m.X, m.Y)
+}
+
+// rests is for a finger that still waits when a tap would be over. A timer of an earlier finger finds a later one too young.
+func (d *demo) rests(ctx context.Context, f *first, id int) {
+	if f.waits && time.Since(f.since) >= toHold {
+		d.begin(ctx, f, id)
+	}
+}
+
+func (d *demo) begin(ctx context.Context, f *first, id int) {
+	f.waits, f.kept = false, true
+	x, y, _ := d.furtherIn(f.x, f.y)
+	d.finger(ctx, "down", id, x, y)
 }
 
 func (d *demo) finger(ctx context.Context, phase string, id int, x, y float64) {
@@ -163,7 +156,7 @@ func (d *demo) readLandings(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	var last time.Time
+	var last uncovered
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
 		var line struct {
@@ -182,17 +175,28 @@ func (d *demo) readLandings(ctx context.Context) error {
 // A finger is told many times, and the app needs a moment to come back.
 var toUncover = 3 * time.Second // another one in tests
 
-// uncover brings the app back. When it was brought back a moment ago and that did not help, the sign goes between.
-func (d *demo) uncover(window string, last time.Time) time.Time {
-	since := time.Since(last)
+// uncovered is the last window of iOS that got a touch, and when the app was brought back for it.
+type uncovered struct {
+	window string
+	at     time.Time
+}
+
+// uncover brings the app back. When it was brought back a moment ago and the same window is still there, the sign goes between.
+// Not for the home screen: every start of an app takes it away, and its window gets touches also while the app is in front.
+// An app that is in front notices nothing of being brought there.
+func (d *demo) uncover(window string, last uncovered) uncovered {
+	since := toUncover * 5
+	if window == last.window {
+		since = time.Since(last.at)
+	}
 	if since < toUncover {
 		return last
 	}
 	d.log("a touch got to %s of iOS and not to the app", window)
-	if since < 5*toUncover {
+	if since < 5*toUncover && window != "SBHomeScreenWindow" {
 		d.hands.put(wire.Message{T: "button", Name: "home"})
 	} else {
 		d.hands.put(wire.Message{T: back})
 	}
-	return time.Now()
+	return uncovered{window, time.Now()}
 }

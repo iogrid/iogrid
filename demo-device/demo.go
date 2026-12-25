@@ -59,7 +59,6 @@ type demo struct {
 	form   wire.Form
 	codec  string
 	wide   bool
-	lie    lie
 	state  string
 	phone  *phone
 	pid    int
@@ -159,6 +158,11 @@ func (d *demo) show(ctx context.Context) (err error) {
 	p := &phone{}
 	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
 		return err
+	}
+	if p.mayTurn {
+		d.log("the app names positions on its side, or none: the long sides of the glass are closed too")
+	} else {
+		d.log("the app names upright positions only: just the top of the glass is closed")
 	}
 	from := time.Now()
 	if err := makeCache(ctx); err != nil && ctx.Err() == nil {
@@ -324,7 +328,6 @@ func (d *demo) show(ctx context.Context) (err error) {
 	})
 	all.Go(func() { d.act(visit) })
 	all.Go(func() { d.landings(visit) })
-	all.Go(func() { d.lies(visit) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():
@@ -494,7 +497,7 @@ func (d *demo) comeBack(ctx context.Context) {
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
 	var down [2]bool // fingers
-	var at [len(down)]upper
+	var at [len(down)]first
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
@@ -526,11 +529,13 @@ func (d *demo) act(ctx context.Context) {
 					d.log("there is no sign: %v", err)
 				}
 			}
+		case held:
+			d.rests(ctx, &at[m.ID], m.ID)
 		case back:
 			d.comeBack(ctx)
 		case "rotate":
 			d.mu.Lock()
-			d.wide, d.lie = m.To == "landscape", nobodyKnows
+			d.wide = m.To == "landscape"
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
 				d.fromOutside(ctx, "turn %s", m.To)

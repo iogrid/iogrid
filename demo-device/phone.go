@@ -66,6 +66,7 @@ type phone struct {
 	others     []program // the programs of iOS beside the app
 	app        string    // its folder
 	bundle     string    // its name for iOS
+	mayTurn    bool      // it names a position on its side
 }
 
 // makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
@@ -214,7 +215,26 @@ func (p *phone) unpack(ctx context.Context, zip, into string) error {
 	if err != nil {
 		return err
 	}
+	p.mayTurn = p.namesLandscape(ctx)
 	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
+}
+
+// namesLandscape reads which positions the app says it has. For an iPhone the list with that name comes first. No list, an
+// empty one and one that cannot be read count as all positions.
+func (p *phone) namesLandscape(ctx context.Context) bool {
+	const list = "UISupportedInterfaceOrientations"
+	for _, key := range []string{list + "~iphone", list} {
+		said, err := run(ctx, time.Minute, "", "plutil", "-extract", key, "json", "-o", "-", filepath.Join(p.app, "Info.plist"))
+		if err != nil {
+			continue // it is not there
+		}
+		var names []string
+		if err := json.Unmarshal([]byte(said), &names); err != nil || len(names) == 0 {
+			return true
+		}
+		return slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "Landscape") })
+	}
+	return true
 }
 
 // theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to
