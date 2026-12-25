@@ -69,7 +69,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory()}
+	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(),
+		limits: Limits{settle: -1}} // each pod of a test has just started, and what is over ends at once all the same
 	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)

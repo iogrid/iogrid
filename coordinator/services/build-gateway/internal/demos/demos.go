@@ -72,7 +72,7 @@ const (
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
-	Interrupted    Reason = "interrupted"    // the pod with the session is gone
+	Interrupted    Reason = "interrupted"    // no pod has the session any more
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -138,9 +138,12 @@ type Limits struct {
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
+	ReturnWithin    time.Duration // for a device whose line broke, while a pod of demo-gateway has the session
+	Unheard         time.Duration // for a device that can come back, while no pod has it, see expire
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
 	step            time.Duration // of a round
+	settle          time.Duration // after a start, or after the database was away, see expire
 }
 
 func (l Limits) orDefaults() Limits {
@@ -149,9 +152,10 @@ func (l Limits) orDefaults() Limits {
 		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
+		ReturnWithin: cmp.Or(l.ReturnWithin, 2*time.Minute), Unheard: cmp.Or(l.Unheard, time.Hour),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
-		step: cmp.Or(l.step, 30*time.Second),
+		step: cmp.Or(l.step, 30*time.Second), settle: cmp.Or(l.settle, 2*time.Minute),
 	}
 }
 
@@ -217,6 +221,9 @@ type Service struct {
 	making    sync.Map      // the workspaces for which this pod makes a link at the moment
 	tidied    atomic.Int64
 	sending   atomic.Int64 // orders that this pod sends at the moment
+
+	rounds      sync.Mutex
+	since, last time.Time // the first and the last round with an answer of the database, see awake
 }
 
 // New checks the options. A Service that is off still ends what runs.
@@ -268,6 +275,9 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	// in hand it and a request on another pod could wait for each other.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios',
   ADD COLUMN IF NOT EXISTS idle_seconds INT`)
+	if err == nil {
+		_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA`)
+	}
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -299,6 +309,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     person             TEXT NOT NULL, -- who made its link: see person
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
+    again_key_sha256   BYTEA, -- with this one the device comes back. NULL: it cannot
     status             TEXT NOT NULL DEFAULT 'waiting',
     reason             TEXT NOT NULL DEFAULT '',
     order_id           TEXT,

@@ -208,7 +208,7 @@ func (late) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 // with a link of his own, must all get in.
 func TestHTTP_VisitorsWithOneAddress(t *testing.T) {
 	e := newEnv(t)
-	e.limits = Limits{OpenPerSpace: 100}
+	e.limits.OpenPerSpace = 100
 	h := e.api()
 	for i := range 12 {
 		_, reference := e.link(maker)

@@ -55,19 +55,26 @@ func (s *Service) Run(ctx context.Context) {
 // phone also with a closed page: its maker pays for it, and ends it. No row here counts how long
 // a phone has run. Without the program for
 // Android nobody waits for such a phone any more, but whoever has one keeps it.
+//
+// Each of these times goes on while this service or its database is away, and then nobody could say
+// that he is still there. So for a while after that nothing ends because of them. A device that can
+// come back tries for as long as its machine runs, and when that ends its order does (see follow). So
+// it has far longer than the lease.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
     WHEN NOT $1 OR NOT $5 AND ordered_at IS NULL
          AND (SELECT platform FROM build_gateway_demo_links l WHERE l.id = link_id) = 'android' THEN 'switched_off'
-    WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
+    WHEN NOT $6 THEN NULL
+    WHEN device_at IS NOT NULL AND lease_until + CASE WHEN again_key_sha256 IS NULL THEN interval '0' ELSE $7::interval END < now() THEN 'interrupted'
     WHEN order_id IS NULL AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
   END AS why
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil)
+		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil, s.awake(time.Now()) >= s.limits.settle, s.limits.Unheard)
 	if err != nil {
+		s.sleeps()
 		return err
 	}
 	type demo struct {
@@ -76,6 +83,7 @@ SELECT id, CASE
 	}
 	open, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
 	if err != nil {
+		s.sleeps()
 		return err
 	}
 	var failed error
@@ -85,6 +93,24 @@ SELECT id, CASE
 		}
 	}
 	return failed
+}
+
+// awake is for how long this pod has had an answer of the database in each round. A gap that is
+// shorter than half a lease is none: every lease that was renewed before it is still good after it.
+func (s *Service) awake(now time.Time) time.Duration {
+	s.rounds.Lock()
+	defer s.rounds.Unlock()
+	if s.since.IsZero() || now.Sub(s.last) > s.limits.Lease/2 {
+		s.since = now
+	}
+	s.last = now
+	return now.Sub(s.since)
+}
+
+func (s *Service) sleeps() {
+	s.rounds.Lock()
+	defer s.rounds.Unlock()
+	s.since = time.Time{}
 }
 
 // follow looks at the orders: how far they are, whether one has ended without its demo,
