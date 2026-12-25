@@ -89,9 +89,11 @@ func firstError(said string) string {
 	return fmt.Sprintf("%s (errors: %d)", all[0], len(all))
 }
 
-// heard is what the screen says beside its pictures: ready, or a new form.
+// heard is what the screen says beside its pictures: ready, that nothing is on the glass but the clock or that something is
+// again, or a new form.
 type heard struct {
-	Ready bool `json:"ready"`
+	Ready bool  `json:"ready"`
+	Dark  *bool `json:"dark"`
 	wire.Form
 }
 
@@ -99,8 +101,8 @@ type heard struct {
 var screenTime = 5 * time.Minute // another one in tests
 
 // startScreen starts it and returns when it knows the screen of the phone; iOS may still be starting then.
-// on gets each picture, and said each new form, one after the other.
-func startScreen(ctx context.Context, program, udid string, kbps int, said func(wire.Form), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
+// on gets each picture, and said what else it says, one after the other.
+func startScreen(ctx context.Context, program, udid string, kbps int, said func(heard), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
 	cmd := exec.CommandContext(ctx, program, udid, strconv.Itoa(longestSide), strconv.Itoa(perSecond), strconv.Itoa(kbps))
 	cmd.Stderr = os.Stderr
 	cmd.WaitDelay = 2 * time.Second
@@ -123,7 +125,7 @@ func startScreen(ctx context.Context, program, udid string, kbps int, said func(
 			if h.Ready {
 				close(ready)
 			} else {
-				said(h.Form)
+				said(h)
 			}
 		}, on)
 		_ = in.Close()

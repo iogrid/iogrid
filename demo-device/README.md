@@ -51,7 +51,9 @@ program of the phone (`closed.go`).
   So no finger that moves or rests begins there (`edge.go`): it begins a little further in, and pulls what the app has there. A tap
   goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the
   app's `UISupportedInterfaceOrientations` (on an iPhone first the list with `~iphone`):
-  - When all in it are upright, only the top of the glass is closed in this way.
+  - When all in it are upright, only the top of the glass is closed in this way. A finger that begins in the
+    outermost 10 points of its left or right side says so in iOS's own way, so a drawer opens and the page before comes back as on
+    an iPhone.
   - Else the two long sides too, also when there is no list or something in it that we do not know: 30 points of each, and 66 in
     the half that ends in the corner where iOS has its switches when the app lies on that side. A drawer of the app that hears only
     a finger from the very edge (`UIScreenEdgePanGestureRecognizer`) does not open then, and a small thing in that strip cannot be
@@ -86,6 +88,11 @@ program of the phone (`closed.go`).
    one takes some seconds.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
    a start: that takes 90 s and more, and touches were as quick before it was over.
+   Open means that something is on the glass. iOS can start an app and not show it: once, after a restart out of a page that it had
+   laid over the app itself, the glass stayed black for nine seconds and no touch got to the app. So after a start and after each
+   `restart` the state stays `launching` until something is there. After 2 s of black the app is brought to the front, after 2 more
+   it is started once again (not at the first start: an app may need that long), and after the last 2 he hears `app_stopped`, for
+   which the page says how to start it again. When it comes later, he hears `running`.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.

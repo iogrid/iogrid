@@ -62,6 +62,9 @@ type demo struct {
 	state  string
 	phone  *phone
 	pid    int
+	dark   bool    // nothing is on the glass but the clock
+	looks  int     // how often that has changed
+	unseen bool    // the app runs, and for the visitor it has stopped: iOS does not show it
 	screen *screen // nil as long as the visitor sees nothing
 	number uint32
 	did    int
@@ -303,6 +306,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.log("the app has started: %.1f s", time.Since(from).Seconds())
+	started := time.Now()
 	now := <-screens
 	if now.err != nil {
 		return now.err
@@ -313,8 +317,10 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.pid = pid
 	d.mu.Unlock()
 	_ = os.Remove(d.sign) // that was the proof
+	wait(ctx, toSettle-time.Since(started))
+	seen := d.appears(ctx, d.comeBack)
 	d.give(s)
-	d.say(running)
+	d.opened(seen)
 	d.log("the visitor has the phone")
 
 	var all sync.WaitGroup
@@ -372,7 +378,7 @@ func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
 }
 
 func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
-	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.newForm, d.picture)
+	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.said, d.picture)
 }
 
 // give lets the visitor see the phone and touch it.
@@ -406,10 +412,19 @@ func (d *demo) say(state string) {
 	d.out.message(wire.State(state))
 }
 
-func (d *demo) newForm(f wire.Form) {
+func (d *demo) said(h heard) {
 	d.mu.Lock()
-	d.form = f
-	hello := wire.Hello(f, scale, d.device)
+	if h.Dark != nil {
+		d.dark = *h.Dark
+		d.looks++
+		if d.looks <= 10 {
+			d.log("on the glass is something: %t", !d.dark)
+		}
+		d.mu.Unlock()
+		return
+	}
+	d.form = h.Form
+	hello := wire.Hello(h.Form, scale, d.device)
 	d.mu.Unlock()
 	d.out.message(hello)
 }
@@ -454,10 +469,15 @@ func (d *demo) watch(ctx context.Context) error {
 		if ended {
 			d.state = appStopped
 		}
+		late := d.unseen && !d.dark && alive(d.pid)
 		d.mu.Unlock()
 		if ended {
 			d.log("the app has stopped")
 			d.out.message(wire.State(appStopped))
+		}
+		if late {
+			d.log("the app is on the glass after all")
+			d.opened(true)
 		}
 		switch err := os.Remove(d.sign); {
 		case err == nil && seen.IsZero():
@@ -642,6 +662,9 @@ func (d *demo) writeLine(ctx context.Context, text string) {
 }
 
 func (d *demo) restart(ctx context.Context) {
+	d.mu.Lock()
+	d.unseen = false
+	d.mu.Unlock()
 	d.say(launching)
 	pid, err := d.phone.launch(ctx)
 	if err != nil {
@@ -654,7 +677,63 @@ func (d *demo) restart(ctx context.Context) {
 	d.mu.Lock()
 	d.pid = pid
 	d.mu.Unlock()
-	d.say(running)
+	wait(ctx, toSettle)
+	d.opened(d.appears(ctx, d.comeBack, func(ctx context.Context) {
+		pid, err := d.phone.launch(ctx)
+		if err != nil {
+			return // it runs, and is not seen
+		}
+		d.mu.Lock()
+		d.pid = pid
+		d.mu.Unlock()
+	}))
+}
+
+// iOS can start an app and not show it: the glass is black but for the clock, and no touch gets to the app. That was so for
+// nine seconds after a restart out of a page of another program that iOS had put over the app, until the next restart
+// (measured with iOS 26.5; that iOS mixes up the end of that page and the start of the app is a guess).
+//
+// For toSettle after a start the glass still shows what was there before. After toAppear without the app something is done.
+var (
+	toSettle = 1500 * time.Millisecond // others in tests
+	toAppear = 2 * time.Second
+)
+
+// appears waits until something is on the glass. When it takes too long there are helps, the harmless one first. An app that has
+// ended has nothing to show; that is for watch.
+func (d *demo) appears(ctx context.Context, helps ...func(context.Context)) bool {
+	for n := 0; ; n++ {
+		for end := time.Now().Add(toAppear); time.Now().Before(end); wait(ctx, 50*time.Millisecond) {
+			d.mu.Lock()
+			seen := !d.dark || !alive(d.pid)
+			d.mu.Unlock()
+			if seen || ctx.Err() != nil {
+				if n > 0 {
+					d.log("the app is on the glass, helps: %d", n)
+				}
+				return true
+			}
+		}
+		if n == len(helps) {
+			d.log("the app runs, and iOS does not show it")
+			return false
+		}
+		d.log("the app has started, and nothing is on the glass")
+		helps[n](ctx)
+	}
+}
+
+// opened says how a start has ended. The sentence that the visitor has for an app that has stopped is the right one for an app
+// that he does not see, too: start it again. When it comes all the same, watch says that it runs.
+func (d *demo) opened(seen bool) {
+	d.mu.Lock()
+	d.unseen = !seen
+	d.mu.Unlock()
+	if seen {
+		d.say(running)
+	} else {
+		d.say(appStopped)
+	}
 }
 
 func wait(ctx context.Context, long time.Duration) {

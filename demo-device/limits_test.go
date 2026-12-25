@@ -96,7 +96,7 @@ func TestScreenIsNeverReady(t *testing.T) {
 	program := filepath.Join(standInsFor(t), "screen")
 	must(t, errors.Join(err, os.Symlink(self, program)))
 	from := time.Now()
-	_, _, err = startScreen(t.Context(), program, "SEVENTEEN", 1000, func(wire.Form) {}, func(byte, bool, []byte) {})
+	_, _, err = startScreen(t.Context(), program, "SEVENTEEN", 1000, func(heard) {}, func(byte, bool, []byte) {})
 	if err == nil || !strings.Contains(err.Error(), "not ready") || time.Since(from) > 10*time.Second {
 		t.Errorf("after %s: %v", time.Since(from), err)
 	}

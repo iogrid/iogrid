@@ -506,6 +506,38 @@ func findSurface() {
     surface = found.max { IOSurfaceGetWidth($0) * IOSurfaceGetHeight($0) < IOSurfaceGetWidth($1) * IOSurfaceGetHeight($1) }
 }
 
+/// Whether nothing is on the glass but the clock: iOS can start an app and not show it. A black app is not that, it has the
+/// bar of iOS at its lower edge (measured with iOS 26.5: every point is 0 then, and with an app the bar has 33 or more).
+func isDark(_ surface: IOSurface) -> Bool {
+    guard IOSurfaceGetPixelFormat(surface) == kCVPixelFormatType_32BGRA else { return false }
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    let from = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
+    let (width, height, step) = (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), IOSurfaceGetBytesPerRow(surface))
+    // The bar is 15 points of the picture high and 400 wide. The clock is in the uppermost part.
+    for y in stride(from: height - 5, to: height * 8 / 100, by: -11) {
+        for x in stride(from: 5, to: width, by: 11) {
+            let point = from + y * step + x * 4
+            if max(point[0], point[1], point[2]) > 12 { return false }
+        }
+    }
+    return true
+}
+
+/// What was said last about that, and the number of the drawing it was said of.
+var dark: Bool?
+var darkSeed: UInt32?
+
+func sayDark() {
+    guard let surface = surface, IOSurfaceGetSeed(surface) != darkSeed else { return }
+    darkSeed = IOSurfaceGetSeed(surface)
+    let now = isDark(surface)
+    if now != dark {
+        dark = now
+        send(3, 0, Data("{\"dark\":\(now)}".utf8))
+    }
+}
+
 let later = DispatchSource.makeTimerSource(flags: .strict, queue: work)
 
 /// Sends a picture when one is owed: something has changed, somebody has asked, or it can become sharper.
@@ -573,6 +605,7 @@ tick.setEventHandler {
         guard phoneRuns() else { fail("the phone does not run any more") }
         findSurface()
     }
+    sayDark()
     look()
 }
 
@@ -640,10 +673,24 @@ let onGlass: UInt32 = 0x07
 let lifted: UInt32 = 0x06
 let cancelled: UInt32 = 0x83
 
+/// The bits with which a finger says that it came in over the left or the right side of the glass. They go into the event mask,
+/// beside the usual ones (idb, Indigo.h). iOS does not work this out from the place: without them an app's drawer at its edge
+/// stays shut. Ask once, when the finger goes down, and give the answer with each message of this finger until it is lifted.
+/// 0 is for all other fingers. At the top and at the bottom that is always so, also in the corners: there iOS would take the
+/// finger for itself, at the bottom for the home screen.
+/// The place is the one on the glass that stands upright, from 0 to 1; the glass is that of an iPhone 17, in points.
+func edge(_ place: Place, wide: Double = 402, high: Double = 874) -> UInt32 {
+    let rim = 10.0 // points: as far as a tap may slip (edge.go)
+    let across = place.x * wide, down = place.y * high
+    guard down > rim, high - down > rim else { return 0 }
+    if across <= rim { return 0x0804_0000 } // from the left side to the right
+    if wide - across <= rim { return 0x0404_0000 } // from the right side to the left
+    return 0
+}
+
 /// One finger, or two of one hand. Without the mark 0x32 in each part of the message the phone does not take
-/// it for its own glass. No touch says that it began at an edge of the glass: with that iOS would take a finger that comes
-/// from there for its own, for the home screen, and here is only the app.
-func touch(_ places: [Place], _ mask: UInt32) {
+/// it for its own glass.
+func touch(_ places: [Place], _ mask: UInt32, from edge: UInt32 = 0) {
     let now = mach_absolute_time()
     let contact: UInt32 = mask == onGlass ? 1 : 0
     let middle = Place(x: places.map { $0.x }.reduce(0, +) / Double(places.count), y: places.map { $0.y }.reduce(0, +) / Double(places.count))
@@ -662,7 +709,9 @@ func touch(_ places: [Place], _ mask: UInt32) {
     let size = malloc_size(message)
     for part in 0...places.count {
         let at = 0xa0 * part
-        if size >= at + 0x70 { message.storeBytes(of: UInt32(0x32), toByteOffset: at + 0x6c, as: UInt32.self) }
+        guard size >= at + 0x70 else { break }
+        message.storeBytes(of: UInt32(0x32), toByteOffset: at + 0x6c, as: UInt32.self)
+        if edge != 0 { message.storeBytes(of: mask | edge, toByteOffset: at + 0x38, as: UInt32.self) }
     }
     give(message)
 }
@@ -670,6 +719,8 @@ func touch(_ places: [Place], _ mask: UInt32) {
 /// Where the fingers are; the queue `hands` has them.
 var fingers: [Int: Place] = [:]
 var turnedWide = false
+/// The mark of the one finger that is down; two fingers have none.
+var cameFrom: UInt32 = 0
 
 func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
     let at = turnedWide ? Place(x: shown.y, y: 1 - shown.x) : shown
@@ -678,22 +729,24 @@ func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
         guard fingers[id] == nil else { return }
         if fingers.isEmpty {
             fingers[id] = at
-            touch([at], onGlass)
+            cameFrom = edge(at)
+            touch([at], onGlass, from: cameFrom)
         } else {
             // A second one makes a hand of them. The app must not take the first one for a tap.
-            if let first = fingers.values.first { touch([first], cancelled) }
+            if let first = fingers.values.first { touch([first], cancelled, from: cameFrom) }
+            cameFrom = 0
             fingers[id] = at
             touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass)
         }
     case "move":
         guard fingers[id] != nil else { return }
         fingers[id] = at
-        touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass)
+        touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass, from: cameFrom)
     default:
         guard fingers[id] != nil else { return }
         fingers[id] = at
         // A hand is lifted as a whole; the finger that stays is no new touch.
-        touch([fingers[0], fingers[1]].compactMap { $0 }, lifted)
+        touch([fingers[0], fingers[1]].compactMap { $0 }, lifted, from: cameFrom)
         fingers = [:]
     }
 }
@@ -782,7 +835,8 @@ func order(_ line: Substring) {
 }
 
 step("screen and touches")
-work.sync { findSurface() }
+// Whoever hears "ready" knows already whether something is on the glass.
+work.sync { findSurface(); sayDark() }
 step("first picture tried")
 note("seconds until: " + steps.joined(separator: ", "))
 tick.resume()

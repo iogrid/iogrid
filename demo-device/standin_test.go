@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	toSettle = 50 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -155,6 +157,11 @@ func xcrun(args []string) error {
 				return err
 			}
 		}
+		if args[len(args)-1] != safari {
+			if err := seenOrNot(); err != nil {
+				return err
+			}
+		}
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
 			return err
@@ -169,6 +176,30 @@ func xcrun(args []string) error {
 			return err
 		}
 		return note("clipboard " + string(text))
+	}
+	return nil
+}
+
+// darkGlass is there while nothing is on the glass but the clock.
+func darkGlass() string { return filepath.Join(os.Getenv(standInFolder), "nothing on the glass") }
+
+// seenOrNot is for a start of the app: STAND_IN_DARK has the numbers of those after which iOS does not show it.
+func seenOrNot() error {
+	calls, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "calls"))
+	if err != nil {
+		return err
+	}
+	n := 0
+	for call := range strings.Lines(string(calls)) {
+		if strings.HasPrefix(call, "xcrun simctl launch ") && !strings.HasSuffix(strings.TrimSpace(call), safari) {
+			n++
+		}
+	}
+	if slices.Contains(strings.Fields(os.Getenv("STAND_IN_DARK")), strconv.Itoa(n)) {
+		return os.WriteFile(darkGlass(), nil, 0o600)
+	}
+	if err := os.Remove(darkGlass()); !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -422,9 +453,18 @@ func fakeScreen(args []string) error {
 		head := binary.BigEndian.AppendUint32(nil, uint32(len(data)+2))
 		_, _ = os.Stdout.Write(append(append(head, kind, flags), data...))
 	}
+	dark := false
+	look := func() {
+		if _, err := os.Stat(darkGlass()); dark != (err == nil) {
+			dark = !dark
+			send(3, 0, fmt.Appendf(nil, `{"dark":%t}`, dark))
+		}
+	}
+	look()
 	go func() {
 		for range time.Tick(5 * time.Millisecond) {
 			mu.Lock()
+			look()
 			if shown {
 				if form {
 					codec := map[byte]string{1: "avc1.640028", 2: "jpeg"}[kind]

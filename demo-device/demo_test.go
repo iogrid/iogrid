@@ -764,3 +764,90 @@ func TestEnvironment(t *testing.T) {
 		})
 	}
 }
+
+// iOS can start an app and not show it: the glass stays black. Nobody says that the app runs before it is seen, and what helps is
+// done for the visitor. When nothing helps he gets the sentence that says what he can do.
+func TestAppThatIsNotSeen(t *testing.T) {
+	const front, anew = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toAppear
+	toAppear = 300 * time.Millisecond
+	defer func() { toAppear = before }()
+	for name, c := range map[string]struct {
+		dark   string // after which starts of the app nothing is on the glass
+		first  string // the state with which the visitor gets the phone
+		starts []string
+		last   string // the state after his restart
+	}{
+		"it is brought to the front":   {"2", running, []string{anew, anew, front}, running},
+		"it is started once more":      {"2 3", running, []string{anew, anew, front, anew}, running},
+		"nothing helps":                {"2 3 4", running, []string{anew, anew, front, anew}, appStopped},
+		"at the first start":           {"1", running, []string{anew, front, anew}, running},
+		"at the first start, no help":  {"1 2", appStopped, []string{anew, front, anew}, running},
+		"it is seen as it always is":   {"", running, []string{anew, anew}, running},
+		"after a restart that is good": {"3", running, []string{anew, anew}, running},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("STAND_IN_DARK", c.dark)
+			w := newWorld(t)
+			w.connected()
+			w.until("the visitor has the phone", func(g got) bool { return isState(running)(g) || isState(appStopped)(g) })
+			w.demo.mu.Lock()
+			first := w.demo.state
+			w.demo.mu.Unlock()
+			if first != c.first {
+				t.Errorf("he has it with the state %q", first)
+			}
+			w.until("a picture", isKeyFrame)
+			w.send(`{"t":"restart"}`, finger("down", 0.5, 0.5), finger("up", 0.5, 0.5))
+			w.until("it starts again", isState(launching))
+			// What the relay hears is what the visitor sees: he is not told that it runs while the glass is black.
+			w.until("how it went", func(g got) bool {
+				if !isState(running)(g) && !isState(appStopped)(g) {
+					return false
+				}
+				if _, err := os.Stat(filepath.Join(w.folder, "nothing on the glass")); (err == nil) != isState(appStopped)(g) {
+					t.Errorf("black: %t, and he hears %v", err == nil, g.message)
+				}
+				if !isState(c.last)(g) {
+					t.Errorf("he hears %v", g.message)
+				}
+				return true
+			})
+			w.send(`{"t":"key","key":"tab"}`)
+			var starts []string
+			heard := func() (all []string) {
+				starts = nil
+				for _, call := range w.calls() {
+					if call == front || call == anew {
+						starts = append(starts, call)
+					}
+					if strings.HasPrefix(call, "screen: touch down") {
+						all = append(all, call)
+					}
+				}
+				return all
+			}
+			if c.last == running {
+				w.has("key 43")
+				if len(heard()) != 1 {
+					t.Errorf("the finger that waited: %q", heard())
+				}
+			} else {
+				time.Sleep(200 * time.Millisecond)
+				if len(heard()) != 0 {
+					t.Errorf("a finger went to an app that is not seen: %q", heard())
+				}
+				must(t, os.Remove(filepath.Join(w.folder, "nothing on the glass")))
+				w.until("it is there after all", isState(running))
+				w.send(finger("down", 0.5, 0.5))
+				w.has("screen: touch down 0 0.50000 0.50000")
+			}
+			if !slices.Equal(starts, c.starts) {
+				t.Errorf("the starts: %q", starts)
+			}
+			if err := w.end(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
