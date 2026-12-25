@@ -76,7 +76,8 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     for image in images.here() {
         let line = line(&images, &image);
         // One of another Xcode stays as it is.
-        lines.push(if image.record.is_older() && image.record.build == build {
+        let is_ours = image.record.platform == Platform::Android || image.record.build == build;
+        lines.push(if image.record.is_older() && is_ours {
             line + "; builds use it until this Mac has made a newer one"
         } else {
             line
@@ -112,10 +113,12 @@ pub async fn make_android(
     let images = Images::new(settings);
     match images.wanted(Platform::Android).await? {
         Some(job) => run(&images, &job, say).await,
-        None => {
+        None if images.here().iter().any(|i| Job::Android.brings(i)) => {
             say("the image for Android is here already");
             Ok(())
         }
+        // An older one is here, and there is too little space for a new one: that says how much.
+        None => run(&images, &Job::Android, say).await,
     }
 }
 
@@ -145,8 +148,8 @@ pub async fn delete(settings: &Settings, version: Option<&str>) -> Result<Vec<St
 fn line(images: &Images, image: &Image) -> String {
     let r = &image.record;
     let what = if r.platform == Platform::Android {
-        let name = crate::android::image_name(r.recipe);
-        format!("Android ({name}), made here from {}", r.from)
+        let recipe = r.android_recipe.max(1);
+        format!("Android (recipe {recipe}), made here from {}", r.from)
     } else if r.made_here() {
         format!(
             "Xcode {} ({}), {}, macOS {}, made here from {}",

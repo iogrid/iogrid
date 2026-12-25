@@ -33,11 +33,27 @@ One kind of machine for builds, tests and demos: **Debian 13 for arm64 in Tart, 
 Rosetta in it for Google's x86-64 programs. A build gets 12 GB, a demo 4 GB; a provider keeps 4 GB for itself.
 
 Each provider **makes the image itself**: from Debian's machine image by its checksum, Debian's packages, and the redroid image by its checksum, which is started once so that the next
-start is quick. The name of the image is the version of that recipe (`iogrid-android:1`). It is never handed on, because redroid holds parts of others whose licences
-nobody has listed yet.
+start is quick. It is never handed on, because redroid holds parts of others whose licences nobody has listed yet.
+
+**`iogrid-android:1` is the name of this machine and no version of its recipe.** A provider gets only orders for an image that it says it has, and services and programs are never new at the
+same moment: with a new name for each recipe one side would wait for the other, and its providers would get no order. The version is known to the provider's program alone and stands in the record of its
+image. When it goes up, the program makes the image anew once no order runs, takes none for the minutes that this needs, and until then builds run in the older one.
+While it waits it keeps no order away, because a phone in the browser can run for days. The price: a provider that is never without an order keeps the older image, and
+`iogridd status` says what the new one waits for. A provider whose Android image works and that has no iPhone image (yet, or after an update) makes that one only when no Android phone is open any more, and until then it gets no iPhone order. *Rejected:* a new name with a service that
+knows both (every later recipe would need a service first, and the old name could never go).
+
+**What it has for apps in JavaScript** (since the second recipe):
+
+- `make`, `g++` and Python, for npm packages with a part in C or C++ whose maker has nothing ready for arm64: `node-gyp` compiles them. An iPhone machine has the same from Xcode. They take 252 MiB (READ, Debian's
+  package data). No `pkg-config`: it only finds libraries, and those are not there either. A build adds both to its own machine, with `sudo apt-get`.
+- **Hermes' compiler for React Native.** Its Gradle plugin knows it on Windows, macOS and Linux for Intel and ends every other release build with "OS not recognized" (READ `detectOSAwareHermesCommand`, in 0.76,
+  0.81 and the main branch), although the packages hold one that runs here under Rosetta. A Gradle init script names our finder to it (`iogrid.gradle`, `iogrid-hermesc`); an app that names a compiler itself keeps it. *Rejected:* the variable
+  `REACT_NATIVE_OVERRIDE_HERMES_DIR`: the template of Expo names its own command, so the variable is never read there, and since 0.74 another part of React Native takes it for the folder with Hermes' source.
+  MEASURED with the real plugin that was told it runs on arm64: React Native 0.76, 0.81 and 0.83 and Expo 54 and 58, one of them with pnpm, fail without the script and give Hermes' bytecode with it. Not met: an app older than
+  React Native 0.71, and an order that sets its own `GRADLE_USER_HOME`.
 
 *Rejected:* containers on a shared Linux machine (a container is no border for a stranger's code). A macOS machine for Android (50 GB, and one of the two that Apple allows at a time);
-it is the way back for **builds** when Rosetta fails in the trial, and only the name of the image would change. A second image for demos (two recipes to keep, 1 GB saved).
+it is the way back for **builds** when Rosetta fails in the trial, and only the name of the image would change, for that is another machine. A second image for demos (two recipes to keep, 1 GB saved).
 
 ### 2. The border
 
@@ -63,8 +79,30 @@ build, about 690 MB more for one with C++: that time is the customer's. *Rejecte
 `WORKLOAD_TYPE_ANDROID_BUILD` with `AndroidBuildRequest`, not a label on the iPhone's type: an old service refuses the new type and an old program is never given one, while a label
 would be overlooked, and an iPhone machine would run an Android order. What the queue decides by is in the message; the labels stay out of it.
 
-**The provider says what it can do.** `platforms`, `memory_mib` and `images` in its poll; nothing said means only the iPhone. The owner switches Android on by itself: his yes to
+**The provider says what it can do.** `platforms`, `memory_mib`, `machines_mib` and `images` in its poll; nothing said means only the iPhone. The owner switches Android on by itself: his yes to
 iPhone builds was none to this. One queue, one number of places for both.
+
+**The memory decides which machines run beside each other.** 4 GB stay for the owner. With 16 GB, 12 are left: a machine for the iPhone (8) and a demo (4), or an Android build (12) alone.
+With 24 GB and 10 processors, 20 are left: one of each, or two for the iPhone. With 24 GB and fewer processors two for the iPhone are too many, so the program says a little less than 16: a machine for
+the iPhone and a demo, or an Android build alone. It counts that itself and never starts a second one for the iPhone on less, whatever the service sends.
+An iPhone order needs its 8 GB like any other: a provider that has less free gets none, and the order goes to another one or stays in the line. A program that says nothing about its memory
+is one for the iPhone alone and gets its orders as ever.
+
+**The processors are divided.** Where two machines may run, each gets half of what the owner leaves (all but two), and at least four: 4 and 4 of 8 or 10, 5 and 5 of 12. So both together never have
+more than the provider. An order that names a number gets that many, at least four and at most this half: 4 for one that names 6 on 8 processors. How many a machine has is fixed when it starts, and
+nobody knows then what comes beside it. *The price:* with two places every iPhone build on 8 processors has 4 instead of 6, also when nothing runs beside it, and on 8 the owner's two are not kept free
+while both are busy. With one place a machine has all but two, as before. *Rejected:* for each as many as it would have alone, shared by macOS: 10 for 8, and nobody has measured what that does to
+a build and to the owner.
+
+**What waits for memory is not overtaken by what would take it.** The line is gone through from the front. An order that waits only for the memory of a machine that still runs holds back each one
+behind it, unless that one would also fit beside it. So it begins at the latest when what ran and what stood before it is over, as on a provider with one place. Where an order is over and the
+provider only still deletes its machine, that memory is for the one that waits: until it is free the provider gets nothing from behind it. The service sees that by `machines_mib`. A program that
+does not say it (those of before) can still give the place to a smaller order that came later, once for each order that is cancelled, until it is updated.
+Where phones in use have so much memory that the one that waits could not begin beside them, builds do go past it: nobody knows when a phone ends, and until then they take nothing from it. Further
+phones do not. Once the phone has ended only builds are in the way, and nothing more goes past, so small builds cannot keep a big one away for ever.
+
+**With `WORKLOADS_SVC_DEMOS_WAIT=first` a build goes before the demos when it has waited for 30 minutes.** Else demos that keep coming would keep it away for ever. 30 minutes is what a visitor
+waits at most for his demo. After that the build waits only until what runs is over. With the other values nothing moves up: they keep the order of arrival, or put the builds first.
 
 *Rejected:* a second queue with a second set of calls (two places that hand out one Mac); names that hold both, like `build` with a sub-type (every row and every price of today would have to
 move); a choice of tools in the order (the Gradle files say it already; it can come later as one more field).
@@ -109,6 +147,8 @@ M1 runs no 32-bit code.
 | Old and new parts side by side | **tolerant reader** for a missing `platform`, **closed list** for a present one; additions only (**expand and contract** without the second half) | a new version of all calls: two of everything for one field |
 | Tell the kinds apart | **tagged union**: a type and its own payload | a flag on the iPhone's message: nobody is forced to look at it |
 | Who takes which order | **pull with declared capabilities**, checked by the queue at the hand-over (lease as in ADR 0003, delivery at least once, one result) | push to a provider that is guessed from its hardware |
+| Two machines on one provider | **admission by declared memory**, checked by both sides (**bulkhead**), and the head of the line keeps its claim on it | first fit: a big order can wait for ever behind small ones |
+| Demos before builds (`first`) | **ageing**: after 30 minutes a build goes before them | strict priority: demos that keep coming keep a build away for ever |
 | Platform in the code of a provider | **strategy** behind one interface: image, preparation, command, results | `if android` in each step |
 | Isolation | **one disposable machine per order** | shared machine with containers |
 | Kit | **fetched for one use, pinned by checksum** | a cache or a baked image (licence) |
@@ -130,18 +170,20 @@ M1 runs no 32-bit code.
 | | an app takes the device's key, or another order's data | the key is used up before the app starts; the machine has one order in its life |
 | | the address of a file gets into a log or a history | ten minutes, one file, not in our logs. *Left over:* whoever reads it on the way in that time can have the app, as whoever has the link can |
 | | the customer's signing key | we never ask for it and refuse it where we see it |
-| **D** | Android orders push the iPhone's away | one queue in the order of arrival, the limits for each customer count both, demos behind builds |
+| **D** | Android orders push the iPhone's away | one queue in the order of arrival, the limits for each customer count both; whether a demo goes before or behind builds is a setting (`WORKLOADS_SVC_DEMOS_WAIT`), and with `first` a build goes before them after 30 minutes. What waits for the memory of a build is not overtaken (section 4) |
 | | an app that never lets go of the machine | time limit from outside, as ever |
 | **E** | out of Android into the machine | expected. There is nothing more to get there |
 | | out of the machine into the Mac | Apple's virtual machine, and Softnet as a program of the system, as in ADR 0001. Security patches of redroid's Android 14 stand still since May 2024: one more reason that only the machine counts |
 
 ## Not met yet
 
-- **An M1 with 16 GB:** the trial ran on an M4 with 24 GB. The times above are its times.
+- **An M1 with 16 GB:** the trial ran on an M4 with 24 GB. The times above are its times. How an iPhone build and a demo do beside each other on 16 GB and 8 processors, 4 for each, is not measured.
 - **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
 - `registered` says `unknown` until we have a key for Google's question about it.
 - Whether a service that builds for others is covered by Google's words "to develop applications" has no sentence in the licence, and no lawyer has been asked.
-- An order that needs much memory can wait behind smaller ones on a provider with several places. With one place it cannot.
+- With `WORKLOADS_SVC_DEMOS_WAIT=first` a build can wait 30 minutes for the demos and then for what runs. That can be a phone that stays open: nobody knows when it ends,
+  no phone is ended for a build, and the build says so while it waits (ADR 0003, section 6). An iPhone build fits beside one demo on 16 GB, so mostly an Android build waits like that.
+- Until its program says `machines_mib`, a provider can give the place of a cancelled order to a smaller one that came later (section 4).
 - Registration of a maker, a key made in the phone's browser, more than one phone, sound: later.
 
 ## Consequences

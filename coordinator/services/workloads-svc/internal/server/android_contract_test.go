@@ -26,6 +26,7 @@ type contract struct {
 			Name, Query string
 			Platforms   []string
 			MemoryMiB   int `json:"memory_mib"`
+			MachinesMiB int `json:"machines_mib"`
 			Images      []string
 		}
 	}
@@ -58,7 +59,7 @@ func readContract(t *testing.T) (c contract) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Polls.Cases) < 7 || len(c.Choices.Cases) < 13 || len(c.Assignments.Cases) < 7 {
+	if len(c.Polls.Cases) < 7 || len(c.Choices.Cases) < 16 || len(c.Assignments.Cases) < 7 {
 		t.Fatalf("only %d polls, %d choices, %d assignments", len(c.Polls.Cases), len(c.Choices.Cases), len(c.Assignments.Cases))
 	}
 	return c
@@ -71,7 +72,7 @@ func TestPollsOfTheContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := macFromQuery("mac", q)
-		if m.Platforms == nil || !slices.Equal(m.Platforms, c.Platforms) || m.MemoryMiB != c.MemoryMiB || !slices.Equal(m.Images, c.Images) {
+		if m.Platforms == nil || !slices.Equal(m.Platforms, c.Platforms) || m.MemoryMiB != c.MemoryMiB || m.MachinesMiB != c.MachinesMiB || !slices.Equal(m.Images, c.Images) {
 			t.Errorf("%s: understood %+v", c.Name, m)
 		}
 	}

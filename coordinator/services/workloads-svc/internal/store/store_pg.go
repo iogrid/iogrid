@@ -430,7 +430,14 @@ func (p *pgStore) ClaimBuild(ctx context.Context, a *Assignment, max int) error 
 	})
 }
 
+// saysNoMemory is the memory_mib of a Mac that did not say it.
+const saysNoMemory = -1
+
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
+	mib := m.MemoryMiB
+	if !m.SaysMemory {
+		mib = saysNoMemory
+	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib)
 		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13)
@@ -441,7 +448,7 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		    platforms = EXCLUDED.platforms, memory_mib = EXCLUDED.memory_mib
 		RETURNING macos`,
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
-		m.Trusted, m.OwnerUserID, m.Platforms, m.MemoryMiB).Scan(&m.MacOS)
+		m.Trusted, m.OwnerUserID, m.Platforms, mib).Scan(&m.MacOS)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -468,6 +475,7 @@ func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
 		var m Mac
 		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
 			&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB)
+		m.SaysMemory, m.MemoryMiB = m.MemoryMiB != saysNoMemory, max(m.MemoryMiB, 0)
 		return m, err
 	})
 }

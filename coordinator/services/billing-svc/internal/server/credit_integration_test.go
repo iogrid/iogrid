@@ -33,6 +33,10 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	// What the tests of another package left open is not counted below.
+	if _, err := pool.Exec(t.Context(), `UPDATE alarm SET closed_at = now() WHERE closed_at IS NULL`); err != nil {
+		t.Fatal(err)
+	}
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{
 		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid,
 	})}
@@ -53,7 +57,8 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		return `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":` + secs + `}`
 	}
 	run := func(end string) string {
-		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac + `"}`
+		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac +
+			`","owner_user_id":"` + mac + `","ordered_by":"` + ws + `"}`
 	}
 	give := func(amount string) string {
 		return `{"id":"` + grant + `","workspace_id":"` + ws + `","amount":"` + amount + `","by":"op","reason":"trial"}`
@@ -147,7 +152,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	}
 	open := list()
 	if len(open) != 4 || open[1].Reference != "b9" {
-		t.Fatalf("alarms: %+v", open)
+		t.Fatalf("%d alarms: %.300s", len(open), asService(d, "GET", "/v1/alarms", "").Body)
 	}
 	if w := asService(d, "POST", "/v1/alarms/"+open[1].ID.String()+"/close", `{"by":"op"}`); w.Code != http.StatusOK {
 		t.Errorf("close an alarm: %d %s", w.Code, w.Body)

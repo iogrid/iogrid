@@ -24,12 +24,14 @@ BUILD_ID=$(iogrid build --detach --platform android --command './gradlew assembl
 iogrid build --attach "$BUILD_ID"
 ```
 
-The app is then in `iogrid-results/`, mostly as `app-release-unsigned.apk`. With React Native or Expo the command is such as
-`npm ci && npx expo prebuild --platform android && cd android && ./gradlew assembleRelease`.
+The app is then in `iogrid-results/`, mostly as `app-release-unsigned.apk`. With Expo the command is such as
+`npm ci && npx expo prebuild --platform android && cd android && ./gradlew assembleRelease`, with plain React Native the same without the step in the middle.
 
 | | |
 |---|---|
-| The machine | Debian 13 for arm64, with JDK 17, Node 22, Git and Google's Android kit (`ANDROID_HOME`). There is no choice of versions in the order: your Gradle files name them, and Gradle fetches what is missing |
+| The machine | Debian 13 for arm64, with JDK 17, Node 22, Git, Google's Android kit (`ANDROID_HOME`), and `make`, `g++` and Python 3 for npm packages with a part in C or C++. There is no choice of versions in the order: your Gradle files name them, and Gradle fetches what is missing |
+| Something is missing | your command may add any package of Debian; the machine is yours alone and is deleted afterwards: `sudo apt-get update && sudo apt-get install -y pkg-config libcairo2-dev`. `npm install -g pnpm` and the like work as they are |
+| React Native | its Gradle plugin does not find Hermes' compiler on Linux for arm64 by itself, so the machine names it. You change nothing; a `hermesCommand` of your own stays. Not for versions before 0.71, and not when your command sets another `GRADLE_USER_HOME` |
 | What comes back | without `--result`, below every `build/` folder: `.apk` and `.aab`, `mapping.txt`, the reports and the results of tests. A folder comes as a `.zip`, and of two files with one name the second is called `2-…` |
 | At most 50 files | with more the build fails. The results of tests are one file for each test class: with many of them name what you want, such as `--result '**/build/outputs/apk/**/*.apk' --result '**/build/reports/**'` |
 | When it fails | the reports and results of tests come back all the same, beside the results in `iogrid-results-on-failure/`. `--result-on-failure` names others, `--no-results` wants none. The tool does this from `v0.1.6-cli` on; an older one brings nothing. Over the API nothing comes that the order does not name: `"artifact_paths_on_failure": ["**/build/reports/**", "**/build/test-results/**/*.xml"]` |

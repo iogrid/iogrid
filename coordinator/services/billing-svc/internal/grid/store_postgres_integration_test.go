@@ -404,107 +404,6 @@ func newBuildSettlement(consumed, escrowed uint64) *BuildSettlement {
 	}
 }
 
-// TestSumProviderEarnings_CountsPaidShares: shares that were paid in test tokens,
-// for a provider without any usage_event row, are earned and no longer pending.
-// See #758.
-func TestSumProviderEarnings_CountsPaidShares(t *testing.T) {
-	pool, gridStore, cleanup := newPostgresFixture(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	providerID := uuid.New()
-	// Two settled builds: 0.85 GRID + 2.55 GRID provider_share (consumed
-	// 1.0 + 3.0 GRID atomic). Settled NOW so they land in the 30d/7d windows.
-	b1 := newBuildSettlement(1_000_000_000, 1_200_000_000) // provShare 850_000_000
-	b1.ProviderID = providerID
-	b2 := newBuildSettlement(3_000_000_000, 3_000_000_000) // provShare 2_550_000_000
-	b2.ProviderID = providerID
-	for _, b := range []*BuildSettlement{b1, b2} {
-		if err := gridStore.InsertBuildSettlement(ctx, b); err != nil {
-			t.Fatalf("InsertBuildSettlement: %v", err)
-		}
-	}
-	settledWith(t, pool, "grid_build_settlement", "TestTxSigBase58XXXXXXXXXXXXXXXXXXXXXXXXXXXXX", b1.ID, b2.ID)
-
-	// A DIFFERENT provider's settled build must NOT leak into our totals.
-	other := newBuildSettlement(5_000_000_000, 5_000_000_000)
-	if err := gridStore.InsertBuildSettlement(ctx, other); err != nil {
-		t.Fatalf("InsertBuildSettlement(other): %v", err)
-	}
-	settledWith(t, pool, "grid_build_settlement", "OtherSigXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", other.ID)
-
-	// SumProviderEarnings lives in the store package; it shares this pool.
-	bs := billingstore.New(pool)
-	tot, err := bs.SumProviderEarnings(ctx, providerID, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("SumProviderEarnings: %v", err)
-	}
-
-	// provider_share atomic = 850_000_000 + 2_550_000_000 = 3_400_000_000.
-	// micros = atomic / 1000 = 3_400_000.
-	const wantMicros int64 = 3_400_000
-	if tot.SettledGridMicros != wantMicros {
-		t.Errorf("SettledGridMicros = %d, want %d", tot.SettledGridMicros, wantMicros)
-	}
-	if tot.LifetimeMicros != wantMicros {
-		t.Errorf("LifetimeMicros = %d, want %d (no usage_event rows, so == settled)", tot.LifetimeMicros, wantMicros)
-	}
-	if tot.PendingPayoutMicros != 0 {
-		t.Errorf("PendingPayoutMicros = %d, want 0 (all paid)", tot.PendingPayoutMicros)
-	}
-	if tot.Last30DMicros != wantMicros {
-		t.Errorf("Last30DMicros = %d, want %d (settled now)", tot.Last30DMicros, wantMicros)
-	}
-	if tot.SettledBuilds != 2 {
-		t.Errorf("SettledBuilds = %d, want 2", tot.SettledBuilds)
-	}
-	if tot.LifetimeWorkloads != 2 {
-		t.Errorf("LifetimeWorkloads = %d, want 2 (each settled build is a workload)", tot.LifetimeWorkloads)
-	}
-	if tot.Currency != "GRID" {
-		t.Errorf("Currency = %q, want GRID (real on-chain $GRID present)", tot.Currency)
-	}
-}
-
-// TestSumProviderEarnings_CountsRecordedShares: nothing is paid any more, so a
-// new share is earned and pending, and none of it counts as paid.
-func TestSumProviderEarnings_CountsRecordedShares(t *testing.T) {
-	pool, gridStore, cleanup := newPostgresFixture(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	providerID := uuid.New()
-	b := newBuildSettlement(2_000_000_000, 2_000_000_000) // share 1_700_000_000
-	b.ProviderID = providerID
-	if err := gridStore.InsertBuildSettlement(ctx, b); err != nil {
-		t.Fatalf("InsertBuildSettlement: %v", err)
-	}
-	s := newSettlement(1_000_000_000, 1_000_000_000) // share 850_000_000
-	s.ProviderID = providerID
-	if err := gridStore.InsertSettlement(ctx, s); err != nil {
-		t.Fatalf("InsertSettlement: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE grid_settlement SET created_at = now() - interval '10 days' WHERE id = $1`, s.ID); err != nil {
-		t.Fatalf("ten days ago: %v", err)
-	}
-
-	got, err := billingstore.New(pool).SumProviderEarnings(ctx, providerID, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("SumProviderEarnings: %v", err)
-	}
-	want := billingstore.EarningsTotals{
-		LifetimeMicros:      2_550_000,
-		Last30DMicros:       2_550_000,
-		Last7DMicros:        1_700_000,
-		PendingPayoutMicros: 2_550_000,
-		LifetimeWorkloads:   1,
-		Currency:            "GRID",
-	}
-	if got != want {
-		t.Errorf("got  %+v\nwant %+v", got, want)
-	}
-}
-
 // TestMigration0010_OwnBuilds: own builds recorded before it lose their share, in
 // both forms they had; those of others and those that were paid keep it.
 func TestMigration0010_OwnBuilds(t *testing.T) {
@@ -535,11 +434,13 @@ func TestMigration0010_OwnBuilds(t *testing.T) {
 	if _, err := pool.Exec(ctx, up); err != nil {
 		t.Fatalf("0010: %v", err)
 	}
-	got, err := billingstore.New(pool).SumProviderEarnings(ctx, providerID, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("SumProviderEarnings: %v", err)
+	var all, unpaid int64
+	if err := pool.QueryRow(ctx, `
+		SELECT sum(provider_share), sum(provider_share) FILTER (WHERE settled_at IS NULL)
+		  FROM grid_build_settlement WHERE provider_id = $1`, providerID).Scan(&all, &unpaid); err != nil {
+		t.Fatal(err)
 	}
-	if got.LifetimeMicros != 1_700_000 || got.PendingPayoutMicros != 850_000 {
-		t.Errorf("earned %d, pending %d; want 1700000 and 850000", got.LifetimeMicros, got.PendingPayoutMicros)
+	if all != 1_700_000_000 || unpaid != 850_000_000 {
+		t.Errorf("shares %d, not paid %d; want 1700000000 and 850000000", all, unpaid)
 	}
 }

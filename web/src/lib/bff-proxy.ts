@@ -122,6 +122,7 @@ export async function proxyToBff(
     email?: string | null;
     roles?: string[];
     role?: string;
+    signedInAt?: string;
   };
   const sessionRoles: string[] = Array.isArray(session_user.roles)
     ? session_user.roles
@@ -139,6 +140,10 @@ export async function proxyToBff(
   };
   if (session_user.email) {
     outHeaders["x-iogrid-user-email"] = session_user.email;
+  }
+  // From the session only, never from the request: a browser could claim it.
+  if (session_user.signedInAt) {
+    outHeaders["x-iogrid-signed-in-at"] = session_user.signedInAt;
   }
   if (roles.length > 0) {
     outHeaders["x-iogrid-user-roles"] = roles.join(",");

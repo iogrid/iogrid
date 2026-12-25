@@ -1,14 +1,9 @@
-// earnings.go handles the /provide/earnings headline-card + payout-
-// method surface (#324). Three routes:
+// earnings.go: what a provider earned, and the older payout-method surface (#324):
 //
-//	GET  /api/v1/provide/earnings/summary  → billing-svc.GetEarningsSummary
+//	GET  /api/v1/provide/earnings          → the ledger of billing-svc
+//	GET  /api/v1/provide/earnings/builds   → the ledger of billing-svc
 //	GET  /api/v1/provide/payout-method     → billing-svc.GetPayoutMethod
 //	PUT  /api/v1/provide/payout-method     → billing-svc.SetPayoutMethod
-//
-// The earnings-summary route runs the same resolveOwnedProviderID gate
-// the other /provide/* endpoints use (#305 / PR #310), so an
-// authenticated user with zero paired providers gets a zero-typed
-// envelope rather than a synthesised one keyed by user_id.
 //
 // The payout-method routes are user-scoped (NOT provider-scoped) — a
 // user with multiple daemons receives one consolidated election —
@@ -25,49 +20,20 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 )
 
-// GetProviderEarningsSummary returns the headline-card aggregation that
-// /provide/earnings renders at the top of the page.
+// Earnings passes on what the signed-in user earned with his Macs, as the ledger has it
+// (ADR 0009). The owner is the login and nothing else: a request cannot name another one.
 //
-//	GET /api/v1/provide/earnings/summary
-func (a *API) GetProviderEarningsSummary(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.FromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
-		return
+//	GET /api/v1/provide/earnings                            the sums and his payouts
+//	GET /api/v1/provide/earnings/builds?state=&payout=&before=
+func (a *API) Earnings(part string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := auth.FromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+			return
+		}
+		a.toLedger(w, r, "/v1/earnings/"+claims.UserID().String()+part, nil)
 	}
-	if a.Clients == nil || a.Clients.BillingEarnings == nil {
-		writeError(w, http.StatusServiceUnavailable, "earnings_client_unwired",
-			"billing-svc Earnings client not configured")
-		return
-	}
-	pid, _, ok := a.resolveOwnedProviderID(w, r, claims.UserID().String())
-	if !ok {
-		return
-	}
-	if pid == "" {
-		// Zero-provider Phase-0 path: return a typed empty envelope with
-		// currency "GRID" so the page renders "0 $GRID" via #315's
-		// formatMoney, instead of "—" or a 404.
-		//
-		// protojson (NOT stdlib writeJSON) so the web protobuf-es client
-		// reads camelCase fields (totalEarned, pendingPayout) and Money as
-		// {currency, micros}. See #633.
-		writeProtoJSON(w, http.StatusOK, &billingv1.GetEarningsSummaryResponse{
-			Summary: emptyGridSummary(),
-		})
-		return
-	}
-	resp, err := a.Clients.BillingEarnings.GetEarningsSummary(r.Context(), &billingv1.GetEarningsSummaryRequest{
-		ProviderId: &commonv1.UUID{Value: pid},
-	})
-	if err != nil {
-		writeUpstreamError(w, r, err)
-		return
-	}
-	// protojson so the headline cards (lifetime / last_30d / last_7d /
-	// pending) actually populate on the web — stdlib snake_case made every
-	// card read `undefined` ⇒ "0 $GRID" even for credited providers. #633.
-	writeProtoJSON(w, http.StatusOK, resp)
 }
 
 // GetProviderPayoutMethod returns the caller's saved election.
@@ -167,18 +133,3 @@ func parsePayoutMethodKind(s string) (billingv1.PayoutMethodKind, bool) {
 		return billingv1.PayoutMethodKind_PAYOUT_METHOD_KIND_UNSPECIFIED, false
 	}
 }
-
-// emptyGridSummary returns the zero-state envelope the no-provider
-// path emits. Currency is "GRID" (the native ledger currency, #312/
-// #315), all Money values are typed-zero so formatMoney renders
-// "0 $GRID" on the cards instead of "—".
-func emptyGridSummary() *billingv1.EarningsSummary {
-	z := &commonv1.Money{Currency: "GRID", Micros: 0}
-	return &billingv1.EarningsSummary{
-		TotalEarned:   z,
-		Last_30D:      z,
-		Last_7D:       z,
-		PendingPayout: z,
-	}
-}
-

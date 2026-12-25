@@ -40,9 +40,8 @@ func NewEarningsHandler(s *store.Store) *EarningsHandler {
 	return &EarningsHandler{Store: s, Now: func() time.Time { return time.Now().UTC() }}
 }
 
-// GetEarningsSummary returns the five-figure headline aggregation. Zero
-// metered events ⇒ zero totals (lifetime/last_30d/last_7d/pending) with
-// currency "GRID" — that's the Phase-0 empty-state contract (#312/#315).
+// GetEarningsSummary returns what one Mac earned with charged builds, in GRID.
+// An owner with several Macs is told all of it by GET /v1/earnings/{ownerID}.
 func (h *EarningsHandler) GetEarningsSummary(
 	ctx context.Context,
 	req *connect.Request[billingv1.GetEarningsSummaryRequest],
@@ -56,21 +55,17 @@ func (h *EarningsHandler) GetEarningsSummary(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	currency := strings.TrimSpace(t.Currency)
-	if currency == "" {
-		currency = "GRID"
-	}
+	grid := func(micros int64) *commonv1.Money { return &commonv1.Money{Currency: "GRID", Micros: micros} }
 	out := &billingv1.EarningsSummary{
 		ProviderId:        &commonv1.UUID{Value: pid.String()},
-		TotalEarned:       &commonv1.Money{Currency: currency, Micros: t.LifetimeMicros},
-		Last_30D:          &commonv1.Money{Currency: currency, Micros: t.Last30DMicros},
-		Last_7D:           &commonv1.Money{Currency: currency, Micros: t.Last7DMicros},
-		PendingPayout:     &commonv1.Money{Currency: currency, Micros: t.PendingPayoutMicros},
+		TotalEarned:       grid(t.LifetimeMicros),
+		Last_30D:          grid(t.Last30DMicros),
+		Last_7D:           grid(t.Last7DMicros),
+		PendingPayout:     grid(t.LifetimeMicros - t.PaidMicros),
 		LifetimeWorkloads: t.LifetimeWorkloads,
 		ComputedAt:        timestamppb.New(now),
-		// What was paid in test tokens before paying out was removed.
-		SettledBuilds: t.SettledBuilds,
-		SettledGrid:   &commonv1.Money{Currency: "GRID", Micros: t.SettledGridMicros},
+		SettledBuilds:     t.PaidWorkloads,
+		SettledGrid:       grid(t.PaidMicros),
 	}
 	return connect.NewResponse(&billingv1.GetEarningsSummaryResponse{Summary: out}), nil
 }
