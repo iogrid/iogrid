@@ -67,7 +67,7 @@ describe("EarningsView", () => {
     await screen.findByText("15.3 $GRID");
     expect(screen.getByText("15.3 $GRID").parentElement).toHaveTextContent("9 builds");
     expect(screen.getByText("3.4 $GRID").parentElement).toHaveTextContent(
-      /2 builds, the next from .*28/,
+      /2 builds, the next from .*28.*\d{1,2}:\d{2}/,
     );
     expect(screen.getByText("5.1 $GRID").parentElement).toHaveTextContent("3 builds");
     expect(screen.getByText("6.8 $GRID").parentElement).toHaveTextContent("4 builds");
@@ -79,8 +79,30 @@ describe("EarningsView", () => {
     const { container } = render(<EarningsView />);
     await screen.findByText("15.3 $GRID");
     expect(container).toHaveTextContent("Paying out is not open yet.");
-    expect(container).toHaveTextContent(/You earn 85 % .* without value/);
+    expect(container).toHaveTextContent(/You earn 85 % .* without value\. It is kept for you here\./);
     expect(container).toHaveTextContent("A build on your own Mac earns nothing.");
+  });
+
+  it.each([
+    [600, "10 minutes"],
+    [3600, "hour"],
+    [86400, "24 hours"],
+    [5400, "90 minutes"],
+  ])("says when and from which amount on it is paid, as the service has it: %d s", async (every, words) => {
+    earnings.paying_out = { from: "1000000000", every_seconds: every };
+    const { container } = render(<EarningsView />);
+    await screen.findByText("15.3 $GRID");
+    expect(container).toHaveTextContent(`Paid to your wallet about every ${words}, from 1 $GRID on.`);
+    expect(container).toHaveTextContent(/You earn 85 % .* without value\. A build on your own/);
+    expect(container).not.toHaveTextContent("not open");
+  });
+
+  it("says nothing about paying out while it does not know", async () => {
+    delete answers[EARNINGS];
+    const { container } = render(<EarningsView />);
+    await screen.findByText("build-new");
+    expect(container).toHaveTextContent("You earn a share");
+    expect(container).not.toHaveTextContent("not open");
   });
 
   it("names the state of every build", async () => {
@@ -96,7 +118,7 @@ describe("EarningsView", () => {
     };
     render(<EarningsView />);
     expect((await screen.findByText("b1")).parentElement).toHaveTextContent(
-      /4 minutes.*Can be paid out from .*21/,
+      /4 minutes.*Can be paid out from .*21.*\d{1,2}:\d{2}/,
     );
     expect(screen.getByText("b2").parentElement).toHaveTextContent("Refunded to the customer");
     expect(screen.getByText("b3").parentElement).toHaveTextContent(

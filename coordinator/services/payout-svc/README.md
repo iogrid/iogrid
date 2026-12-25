@@ -28,7 +28,10 @@ can approve nothing and change no earning, no wallet and no limit
    payout and one that is paid.
 4. After a restore the books may know less than the chain. So before anything is signed, every
    transaction of the paying wallet is held against the books, and one that is not in them stops all
-   payouts.
+   payouts. A worker that starts waits until whatever was signed before it is final or dead: 300
+   blocks, counted from a final block that was made after its start.
+5. The newest attempt that a worker has seen also stays in its memory. When the books do not have it
+   any more, they were taken back while it worked: it stops, with an alarm, until it is started again.
 
 `TestPaidOnceWhereverItEnds` cuts the worker at every step and lets a new one go on.
 

@@ -98,13 +98,14 @@ func TestAWalletIsProven(t *testing.T) {
 	set(owner, "nobody", a.Number, mine.sign(a.Text), BadWallet)
 	// A signature for one account, network or number is none for another.
 	set(other, mine.address, a.Number, mine.sign(a.Text), BadSignature)
-	set(owner, mine.address, a.Number, mine.sign(payoutwallet.Text(owner, mine.address, "mainnet-beta", a.Number)), BadSignature)
+	set(owner, mine.address, a.Number, mine.sign(payoutwallet.Text(l.limits.Site, owner, mine.address, "mainnet-beta", a.Number)), BadSignature)
+	set(owner, mine.address, a.Number, mine.sign(payoutwallet.Text("grid.example", owner, mine.address, Network, a.Number)), BadSignature)
 	set(owner, mine.address, strings.Repeat("0", 64), mine.sign(a.Text), BadSignature)
 	// A number that nobody asked for, and the number of another account and of another wallet.
-	set(owner, mine.address, strings.Repeat("0", 64), mine.sign(payoutwallet.Text(owner, mine.address, Network, strings.Repeat("0", 64))), NumberExpired)
-	set(other, mine.address, a.Number, mine.sign(payoutwallet.Text(other, mine.address, Network, a.Number)), NumberExpired)
+	set(owner, mine.address, strings.Repeat("0", 64), mine.sign(payoutwallet.Text(l.limits.Site, owner, mine.address, Network, strings.Repeat("0", 64))), NumberExpired)
+	set(other, mine.address, a.Number, mine.sign(payoutwallet.Text(l.limits.Site, other, mine.address, Network, a.Number)), NumberExpired)
 	second := newWallet()
-	set(owner, second.address, a.Number, second.sign(payoutwallet.Text(owner, second.address, Network, a.Number)), NumberExpired)
+	set(owner, second.address, a.Number, second.sign(payoutwallet.Text(l.limits.Site, owner, second.address, Network, a.Number)), NumberExpired)
 	l.has1(t, owner, "")
 
 	// The right one, and the same call again because the answer was lost.

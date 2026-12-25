@@ -18,6 +18,8 @@ import (
 
 // Settings are the limits of payout-svc itself. The ledger has its own; the lower one counts.
 type Settings struct {
+	Site string // our web address, as an owner signs it
+
 	OwnerPerDay    int64 // for one owner, in the smallest part of a GRID
 	AllPerDay      int64 // for all together
 	LamportsPerDay int64 // the fees and the opened accounts of all together
@@ -27,6 +29,7 @@ type Settings struct {
 	Second time.Duration // between the two looks that find a transaction lost
 	Check  time.Duration // from one check of the wallet to the next while nothing is to be paid
 	Late   time.Duration // so long may the chain not answer before a person hears of it
+	Skew   time.Duration // so far may the clock of the chain be ahead of ours
 }
 
 // Payer is one worker. Any number may run; one of them works.
@@ -37,6 +40,14 @@ type Payer struct {
 	log   *slog.Logger
 
 	failing time.Time // since when no round has gone well; zero when the last one has
+
+	// The newest attempt that the books have shown. It is kept here and not in the database,
+	// so that a database which was taken back to an earlier hour is found out.
+	last struct {
+		id        int64
+		signature string
+	}
+	forgotten bool // the books do not have it any more
 }
 
 // New makes a worker.
@@ -70,6 +81,7 @@ type turn struct {
 	*Payer
 	db *pgx.Conn
 
+	began   time.Time // since when the lock is ours
 	settled uint64    // from this final height on nothing that was signed before the turn can come
 	seen    uint64    // the newest final slot that a node has shown
 	checked time.Time // when the wallet was last found sound
@@ -92,7 +104,7 @@ func (p *Payer) turn(ctx context.Context) error {
 	if err != nil || !mine {
 		return err
 	}
-	t := &turn{Payer: p, db: db, refused: map[uuid.UUID]int{}}
+	t := &turn{Payer: p, db: db, began: time.Now(), refused: map[uuid.UUID]int{}}
 	for {
 		open, err := t.round(ctx)
 		if ctx.Err() != nil {
@@ -121,7 +133,11 @@ func (t *turn) went(ctx context.Context, err error) {
 		t.failing = time.Now()
 	}
 	if time.Since(t.failing) >= t.set.Late {
-		t.alarm(ctx, "stuck", "No round of the payouts has gone well for "+t.set.Late.String()+
+		what := "stuck"
+		if errors.Is(err, chain.ErrUnread) {
+			what = "unread"
+		}
+		t.alarm(ctx, what, "No round of the payouts has gone well for "+t.set.Late.String()+
 			". Nothing is lost, and nothing goes out. The last reason: "+err.Error())
 	}
 }
@@ -148,6 +164,9 @@ func alarm(ctx context.Context, db interface {
 // round follows what is under way, and then pays what waits. It says whether something is
 // under way when it ends.
 func (t *turn) round(ctx context.Context) (open bool, err error) {
+	if whole, err := t.remembered(ctx); err != nil || !whole {
+		return false, err
+	}
 	if err := t.chain.Check(ctx); err != nil {
 		if errors.Is(err, chain.ErrOtherChain) {
 			t.alarm(ctx, "other chain", "The node of the payouts serves another chain than the settings name. Nothing goes out.")
@@ -158,14 +177,12 @@ func (t *turn) round(ctx context.Context) (open bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if t.settled == 0 {
-		newest, err := t.chain.Newest(ctx)
-		if err != nil {
-			return false, err
-		}
-		// A transaction is good for 150 blocks. This waits for twice as many, for whatever
-		// the worker before us, or a database that was since restored, may have sent last.
-		t.settled = newest.Height + 300
+	if t.settled == 0 && !final.Made.Before(t.began.Add(t.set.Skew)) {
+		// Whatever was signed before this turn, by the worker before us or by a database that
+		// was since restored, is good for 150 blocks more than there were then. The first final
+		// block from after the start is higher than that, however far this node is behind.
+		// Twice as many blocks are waited for.
+		t.settled = final.Height + 300
 	}
 	all, err := t.underway(ctx)
 	if err != nil {
@@ -191,7 +208,7 @@ func (t *turn) round(ctx context.Context) (open bool, err error) {
 		}
 		t.checked = time.Now()
 	}
-	if len(waiting) == 0 || final.Height < t.settled {
+	if len(waiting) == 0 || t.settled == 0 || final.Height < t.settled {
 		return len(all)+len(waiting) > 0, errors.Join(errs...)
 	}
 	for _, id := range waiting {
@@ -204,6 +221,35 @@ func (t *turn) round(ctx context.Context) (open bool, err error) {
 	}
 	all, err = t.underway(ctx)
 	return len(all) > 0, errors.Join(append(errs, err)...)
+}
+
+// remembered says whether the books still have the newest attempt that this worker has seen.
+// When they do not, they were taken back to an earlier hour while it worked: what else they
+// have lost only a person can find out, so nothing goes out until payout-svc is started again.
+func (t *turn) remembered(ctx context.Context) (bool, error) {
+	if !t.forgotten {
+		var there bool
+		var id *int64
+		var signature *string
+		err := t.db.QueryRow(ctx, `
+			SELECT $1::bigint = 0 OR EXISTS (SELECT FROM payout_attempt WHERE id = $1 AND signature = $2), n.id, n.signature
+			FROM (SELECT) one
+			LEFT JOIN (SELECT id, signature FROM payout_attempt ORDER BY id DESC LIMIT 1) n ON true`,
+			t.last.id, t.last.signature).Scan(&there, &id, &signature)
+		if err != nil {
+			return false, err
+		}
+		if there {
+			if id != nil {
+				t.last.id, t.last.signature = *id, *signature
+			}
+			return true, nil
+		}
+		t.forgotten = true
+	}
+	t.alarm(ctx, "books", "Nothing goes out: the books have lost a payout that was signed, so the database was taken back to an earlier hour. "+
+		"Set payout-svc to 0 replicas and go on with docs/RUNBOOKS.md, section 10.4. The lost transaction: "+t.last.signature)
+	return false, nil
 }
 
 // final is the newest final block. A node that is behind what was already seen is refused:

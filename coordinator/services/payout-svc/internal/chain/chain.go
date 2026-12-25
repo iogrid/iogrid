@@ -154,13 +154,18 @@ func (c *Client) ask(ctx context.Context, method string, params []any) (json.Raw
 		return nil, err
 	}
 	if answer.Error != nil {
-		return nil, fmt.Errorf("%s (%d)", answer.Error.Message, answer.Error.Code)
+		return nil, refusal(fmt.Sprintf("%s (%d)", answer.Error.Message, answer.Error.Code))
 	}
 	if len(answer.Result) == 0 || string(answer.Result) == "null" {
 		return nil, errors.New("no answer")
 	}
 	return answer.Result, nil
 }
+
+// refusal is what the node says instead of an answer.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
 
 // at is an answer with the slot it is from.
 type at[T any] struct {
@@ -184,8 +189,9 @@ func (c *Client) Check(ctx context.Context) error {
 
 // Tip is the newest block of a kind.
 type Tip struct {
-	Slot   uint64 `json:"absoluteSlot"`
-	Height uint64 `json:"blockHeight"`
+	Slot   uint64    `json:"absoluteSlot"`
+	Height uint64    `json:"blockHeight"`
+	Made   time.Time `json:"-"` // in whole seconds; Final knows it
 }
 
 // Final is the newest block that no fork can undo.
@@ -202,11 +208,9 @@ func (c *Client) Final(ctx context.Context) (Tip, error) {
 	if age := time.Since(time.Unix(made, 0)); age > Behind {
 		return Tip{}, fmt.Errorf("solana: the node is behind: its newest final block is from %s", time.Unix(made, 0).UTC().Format(time.RFC3339))
 	}
+	tip.Made = time.Unix(made, 0)
 	return tip, nil
 }
-
-// Newest is the newest block that most of the chain has voted for.
-func (c *Client) Newest(ctx context.Context) (Tip, error) { return c.tip(ctx, confirmed) }
 
 func (c *Client) tip(ctx context.Context, commitment string) (Tip, error) {
 	t, err := call[Tip](ctx, c, "getEpochInfo", map[string]any{"commitment": commitment})
@@ -579,29 +583,37 @@ func (c *Client) History(ctx context.Context, to Tip, since time.Time) ([]Entry,
 	}
 }
 
+// ErrUnread is a transaction that the node has and does not give out, or that cannot be read:
+// to ask again may never help.
+var ErrUnread = errors.New("solana: a transaction cannot be read")
+
 // OwnSignature says whether the paying wallet signed a final transaction.
 func (c *Client) OwnSignature(ctx context.Context, signature string) (bool, error) {
 	res, err := call[struct {
 		Transaction []string `json:"transaction"`
 	}](ctx, c, "getTransaction", signature,
 		map[string]any{"commitment": finalized, "encoding": "base64", "maxSupportedTransactionVersion": 0})
+	var refused refusal
+	if errors.As(err, &refused) {
+		return false, fmt.Errorf("%w: %s", ErrUnread, refused)
+	}
 	if err != nil {
 		return false, err
 	}
 	if len(res.Transaction) != 2 {
-		return false, errors.New("solana: getTransaction: an answer without the transaction")
+		return false, fmt.Errorf("%w: the answer does not hold it", ErrUnread)
 	}
 	raw, err := base64.StdEncoding.DecodeString(res.Transaction[0])
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrUnread, err)
 	}
 	tx, err := types.TransactionDeserialize(raw)
 	if err != nil {
-		return false, fmt.Errorf("solana: getTransaction: %w", err)
+		return false, fmt.Errorf("%w: %w", ErrUnread, err)
 	}
 	signers := int(tx.Message.Header.NumRequireSignatures)
-	if signers == 0 || len(tx.Message.Accounts) < signers || base58.Encode(tx.Signatures[0]) != signature {
-		return false, errors.New("solana: getTransaction: not the transaction that was asked for")
+	if signers == 0 || len(tx.Message.Accounts) < signers || len(tx.Signatures) == 0 || base58.Encode(tx.Signatures[0]) != signature {
+		return false, fmt.Errorf("%w: the answer is not the one that was asked for", ErrUnread)
 	}
 	for _, a := range tx.Message.Accounts[:signers] {
 		if a == c.key.PublicKey {

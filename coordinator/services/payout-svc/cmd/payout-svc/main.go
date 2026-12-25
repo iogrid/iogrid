@@ -10,6 +10,8 @@
 //	GRID_TOKEN_MINT_ADDRESS  the token
 //	IOGRID_PAYOUT_GENESIS    the hash of the first block of the network on which it pays;
 //	                         the main network is refused
+//	WEB_BASE_URL             our web address, the same as in billing-svc: an owner signs for his
+//	                         wallet with its name in the text
 //	IOGRID_PAYOUT_OWNER_PER_DAY  GRID for one owner (1000)
 //	IOGRID_PAYOUT_ALL_PER_DAY    GRID for all together (10000)
 package main
@@ -68,8 +70,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	logger.Info("the paying wallet", slog.String("wallet", network.Wallet()))
 
 	worker := payer.New(pool, network, payer.Settings{
+		Site:        cfg.Site,
 		OwnerPerDay: cfg.OwnerPerDay, AllPerDay: cfg.AllPerDay, LamportsPerDay: cfg.LamportsPerDay,
 		Every: time.Minute, Open: 15 * time.Second, Second: time.Minute, Check: time.Hour, Late: time.Hour,
+		Skew: time.Minute,
 	}, logger)
 	paying, stop := context.WithCancel(ctx)
 	ended := make(chan struct{})

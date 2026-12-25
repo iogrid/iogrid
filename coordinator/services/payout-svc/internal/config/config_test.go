@@ -14,6 +14,7 @@ func set(t *testing.T, more map[string]string) {
 		"SOLANA_RPC_URL":              "http://node",
 		"GRID_TOKEN_MINT_ADDRESS":     "mint",
 		"IOGRID_PAYOUT_GENESIS":       "genesis",
+		"WEB_BASE_URL":                "https://iogrid.example/",
 		"IOGRID_PAYOUT_OWNER_PER_DAY": "",
 		"IOGRID_PAYOUT_ALL_PER_DAY":   "",
 	}
@@ -33,6 +34,7 @@ func TestLoad(t *testing.T) {
 	}
 	want := Config{
 		Listen: ":8080", DatabaseURL: "postgres://db/x", KeyPath: "/key", NodeURL: "http://node", Mint: "mint", Genesis: "genesis",
+		Site:        "iogrid.example",
 		OwnerPerDay: 1_000 * grid, AllPerDay: 10_000 * grid, LamportsPerDay: 100_000_000,
 	}
 	if *c != want {
@@ -47,11 +49,15 @@ func TestLoad(t *testing.T) {
 // No network, no key and no token has a default: a service that pays must have
 // been told where.
 func TestWhatIsMissingIsNamed(t *testing.T) {
-	for _, name := range []string{"DATABASE_URL", "IOGRID_PAYOUT_KEY_PATH", "SOLANA_RPC_URL", "GRID_TOKEN_MINT_ADDRESS", "IOGRID_PAYOUT_GENESIS"} {
+	for _, name := range []string{"DATABASE_URL", "IOGRID_PAYOUT_KEY_PATH", "SOLANA_RPC_URL", "GRID_TOKEN_MINT_ADDRESS", "IOGRID_PAYOUT_GENESIS", "WEB_BASE_URL"} {
 		set(t, map[string]string{name: ""})
 		if _, err := Load(); err == nil || err.Error() != name+" is required" {
 			t.Errorf("without %s: %v", name, err)
 		}
+	}
+	set(t, map[string]string{"WEB_BASE_URL": "iogrid.example"})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "WEB_BASE_URL") {
+		t.Errorf("a site without its scheme: %v", err)
 	}
 	for _, bad := range []string{"0", "-5", "ten", "1000000001", "1.5"} {
 		set(t, map[string]string{"IOGRID_PAYOUT_ALL_PER_DAY": bad})

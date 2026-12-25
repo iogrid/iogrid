@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -137,6 +138,12 @@ func Load() (*Config, error) {
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
 	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
+	web, err := url.Parse(cfg.WebBaseURL)
+	if err != nil || web.Host == "" {
+		bad = append(bad, fmt.Errorf("WEB_BASE_URL=%q is not an address such as https://iogrid.example", cfg.WebBaseURL))
+	} else {
+		cfg.CreditLimits.Site = web.Host
+	}
 	switch v := getenv("IOGRID_PAYOUTS", "off"); v {
 	case "off":
 	case ledger.Network:
@@ -144,9 +151,13 @@ func Load() (*Config, error) {
 	default:
 		bad = append(bad, fmt.Errorf("IOGRID_PAYOUTS=%q is neither off nor %s, the only network that a payout goes to", v, ledger.Network))
 	}
+	cfg.CreditLimits.PayoutEvery = duration("IOGRID_PAYOUT_EVERY", "24h")
 	cfg.CreditLimits.PayoutMin = int64(number("IOGRID_PAYOUT_MIN", 10)) * ledger.Grid
 	cfg.CreditLimits.PayoutOwnerPerDay = int64(number("IOGRID_PAYOUT_OWNER_PER_DAY", 1000)) * ledger.Grid
 	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 10000)) * ledger.Grid
+	if l := cfg.CreditLimits; l.PayoutMin > l.PayoutOwnerPerDay || l.PayoutOwnerPerDay > l.PayoutAllPerDay {
+		bad = append(bad, errors.New("IOGRID_PAYOUT_MIN is at most IOGRID_PAYOUT_OWNER_PER_DAY, and that at most IOGRID_PAYOUT_ALL_PER_DAY"))
+	}
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
 	smtpPort, err := strconv.ParseUint(port, 10, 16)

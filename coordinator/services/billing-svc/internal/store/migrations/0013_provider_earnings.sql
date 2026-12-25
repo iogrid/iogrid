@@ -35,12 +35,14 @@ CREATE TABLE owner_payout_stop (
 );
 CREATE INDEX payout_stop_owner ON owner_payout_stop (owner_user_id, id DESC);
 
--- One approved payout: at most one for one owner and one day. It ends paid, with the
--- transfer that is final on the chain, or returned, and then its builds are payable again.
+-- One approved payout. An owner has at most one that is open. It ends paid, with the transfer
+-- that is final on the chain, or returned, and then its builds are payable again.
+-- What keeps a build from being paid twice is payout_item_once below and the signed attempt of
+-- payout-svc, not the rhythm: how often an owner is paid is a setting (IOGRID_PAYOUT_EVERY).
 CREATE TABLE owner_payout (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_user_id UUID NOT NULL,
-    day           DATE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
+    day           DATE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date, -- the limits of a day count by it
     wallet        TEXT NOT NULL CHECK (wallet <> ''),
     amount        BIGINT NOT NULL CHECK (amount > 0),
     network       TEXT NOT NULL CHECK (network = 'devnet'),
@@ -49,12 +51,14 @@ CREATE TABLE owner_payout (
     signature     TEXT UNIQUE,
     returned_at   TIMESTAMPTZ,
     return_reason TEXT NOT NULL DEFAULT '',
-    UNIQUE (owner_user_id, day),
     CHECK (paid_at IS NULL OR returned_at IS NULL),
     CHECK ((paid_at IS NULL) = (signature IS NULL)),
     CHECK ((returned_at IS NULL) = (return_reason = ''))
 );
 CREATE INDEX payout_open ON owner_payout (created_at) WHERE paid_at IS NULL AND returned_at IS NULL;
+CREATE UNIQUE INDEX payout_one_open ON owner_payout (owner_user_id) WHERE paid_at IS NULL AND returned_at IS NULL;
+CREATE INDEX payout_owner ON owner_payout (owner_user_id, created_at DESC);
+CREATE INDEX payout_day ON owner_payout (day);
 
 -- The builds of a payout. A build is in one payout that was not returned, never in two.
 CREATE TABLE owner_payout_item (
@@ -99,6 +103,17 @@ END $$;
 DROP TRIGGER IF EXISTS earning_guard ON earning;
 CREATE TRIGGER earning_guard BEFORE INSERT OR UPDATE OR DELETE ON earning
     FOR EACH ROW EXECUTE FUNCTION earning_guard();
+
+-- What the customer gets back the owner does not earn. The database does this itself: while
+-- billing-svc is rolled out, the version before it still refunds and knows no earnings.
+CREATE OR REPLACE FUNCTION earning_refunded() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE earning SET reversed_at = clock_timestamp() WHERE build_id = NEW.reference AND reversed_at IS NULL;
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS earning_refunded ON credit_entry;
+CREATE TRIGGER earning_refunded AFTER INSERT ON credit_entry
+    FOR EACH ROW WHEN (NEW.kind = 'refund') EXECUTE FUNCTION earning_refunded();
 
 -- What was approved stays. A payout ends once, and gives its builds back when it is returned.
 CREATE OR REPLACE FUNCTION payout_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -229,6 +244,8 @@ DROP TABLE IF EXISTS owner_payout_item;
 DROP TABLE IF EXISTS owner_payout;
 DROP TABLE IF EXISTS owner_payout_stop;
 DROP TABLE IF EXISTS earning;
+DROP TRIGGER IF EXISTS earning_refunded ON credit_entry;
+DROP FUNCTION IF EXISTS earning_refunded();
 DROP FUNCTION IF EXISTS payout_kept();
 DROP FUNCTION IF EXISTS payout_sum();
 DROP FUNCTION IF EXISTS payout_item_guard();

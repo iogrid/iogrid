@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// After a restore the chain knows of a payout that the books have lost. The runbook says how a
-// person enters it; this runs those very lines, because nobody tries them before that day.
-func TestTheRunbookEntersALostPayout(t *testing.T) {
+// After a restore the chain knows of payouts that the books have lost. The runbook says how a
+// person enters them; this runs those very lines, because nobody tries them before that day.
+func TestTheRunbookEntersLostPayouts(t *testing.T) {
 	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
 	if err != nil {
 		t.Fatal(err)
@@ -30,31 +30,40 @@ func TestTheRunbookEntersALostPayout(t *testing.T) {
 	l := paying(t, 10, 1000, 10000)
 	owner, wallet := uuid.New(), newWallet()
 	l.setUsable(t, owner, wallet)
-	builds := l.hours(t, l.funded(t, 1000), owner, 3)
+	builds := l.hours(t, l.funded(t, 1000), owner, 4)
 
-	lines = strings.NewReplacer(
-		"<owner>", owner.String(),
-		"<amount>", "51000000000", // two of the three hours
-		"<day>", time.Now().UTC().Format(time.DateOnly),
-		"<wallet>", wallet.address,
-		"<transaction>", "the-lost-one",
-		"<your name>", "somebody",
-	).Replace(lines)
-	if strings.Contains(lines, "'<") {
-		t.Fatalf("the runbook has a blank that this test does not fill:\n%s", lines)
+	filled := func(amount, transaction string) string {
+		s := strings.NewReplacer(
+			"<owner>", owner.String(),
+			"<amount>", amount,
+			"<day>", time.Now().UTC().Format(time.DateOnly),
+			"<wallet>", wallet.address,
+			"<transaction>", transaction,
+			"<your name>", "somebody",
+		).Replace(lines)
+		if strings.Contains(s, "'<") {
+			t.Fatalf("the runbook has a blank that this test does not fill:\n%s", s)
+		}
+		return s
 	}
-	l.exec(t, lines)
-
-	p := l.one(t, owner)
-	if !p.Paid || p.Returned || p.Amount != 2*anHour || p.Wallet != wallet.address || !slices.Equal(p.Builds, sorted(builds[:2]...)) {
-		t.Fatalf("entered: %+v, want the two oldest of %v", p, builds)
+	// Two on one day, as the rhythm of the test network makes them.
+	l.exec(t, filled("51000000000", "the-first-one")) // two of the four hours
+	l.exec(t, filled("25500000000", "the-second-one"))
+	all := l.payouts(t, owner)
+	if len(all) != 2 || !slices.Equal(all[0].Builds, sorted(builds[:2]...)) || !slices.Equal(all[1].Builds, builds[2:3]) {
+		t.Fatalf("entered: %+v, want the three oldest of %v", all, builds)
 	}
-	// The next day pays what is left and nothing of that again.
+	for i, p := range all {
+		if !p.Paid || p.Returned || p.Amount != int64(2-i)*anHour || p.Wallet != wallet.address {
+			t.Errorf("entered: %+v", p)
+		}
+	}
+	// The next one pays what is left and nothing of that again.
 	l.tomorrow(t)
 	l.day(t)
-	all := l.payouts(t, owner)
-	if len(all) != 2 || all[1].Amount != anHour || !slices.Equal(all[1].Builds, builds[2:]) {
-		t.Fatalf("the day after: %+v, want only the build %v", all, builds[2:])
+	all = l.payouts(t, owner)
+	if len(all) != 3 || all[2].Amount != anHour || !slices.Equal(all[2].Builds, builds[3:]) {
+		t.Fatalf("the one after: %+v, want only the build %v", all, builds[3:])
 	}
 	if err := l.checkBooks(t.Context()); err != nil {
 		t.Fatal(err)

@@ -70,6 +70,10 @@ spec:
             # docs/SOLANA-ADDRESSES.md
             - name: GRID_TOKEN_MINT_ADDRESS
               value: BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR
+            # The site whose name the owners sign for their wallets: the same as in
+            # billing-svc-config. Where the two differ, no payout goes out.
+            - name: WEB_BASE_URL
+              value: https://iogrid.org
             # Its own limits, in whole GRID. The ledger has the same two (billing-svc-config),
             # and the lower ones count.
             - name: IOGRID_PAYOUT_OWNER_PER_DAY
