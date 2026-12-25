@@ -25,9 +25,13 @@ import (
 // The calls of a Mac about its builds. The contract is in docs/adr/0003-ios-build-delivery.md,
 // and for Android in docs/contracts/builds-v1.
 
-// maxJSON limits the body of a status report or of a batch of log lines. The program on a Mac
-// sends up to 320 KB of lines at once, some of them escaped, and a note as long as it is.
-const maxJSON = 4 << 20
+const (
+	// maxJSON limits the body of a status report or of a batch of log lines. The program on a
+	// Mac sends up to 320 KB of lines at once, some of them escaped, and a note as long as it is.
+	maxJSON = 4 << 20
+	// maxMeasured limits what a Mac says about the machine that it has built with.
+	maxMeasured = 32 << 10
+)
 
 // bodyError answers a request whose body cannot be read.
 func bodyError(w http.ResponseWriter, r *http.Request, err error) {
@@ -215,6 +219,9 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		Note     string `json:"note"`
 		// Retry comes with "failed": the Mac did not do its part, another one can.
 		Retry bool `json:"retry"`
+		// Failure and Measured, see store.Result. A program from before them leaves them out.
+		Failure  string          `json:"failure"`
+		Measured json.RawMessage `json:"measured"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in statusReq
@@ -251,7 +258,11 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 			// A Mac that wants to give the build back, although it came back before: the
 			// customer does not pay for what was no end of the build.
 			gaveUp := in.Retry && st == store.StatusFailed
-			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, note, &store.Result{ExitCode: in.ExitCode, Abandoned: gaveUp})
+			result := &store.Result{ExitCode: in.ExitCode, Abandoned: gaveUp, Failure: shortened(in.Failure, 32)}
+			if len(in.Measured) <= maxMeasured {
+				result.Measured = string(in.Measured)
+			}
+			err = deps.Dispatcher.Report(r.Context(), a.WorkloadID, a.ID, st, note, result)
 		}
 		if errors.Is(err, store.ErrInvalidState) {
 			http.Error(w, "the build has already ended", http.StatusConflict)
@@ -342,11 +353,21 @@ func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
 	}
 }
 
-// assignedWorkloadArtifactHandler takes one result of a build from the Mac.
-func assignedWorkloadArtifactHandler(deps Deps) http.HandlerFunc {
+// assignedWorkloadArtifactHandler takes one file of a build from the Mac: a result, or, with
+// the folder artifacts-on-failure, one of a build that has failed.
+func assignedWorkloadArtifactHandler(deps Deps, folder string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a, wl := ownAttempt(deps, w, r, false); a != nil {
-			deps.serveFile(w, r, a, wl, "artifacts/"+url.PathEscape(chi.URLParam(r, "name")))
+			deps.serveFile(w, r, a, wl, folder+"/"+url.PathEscape(chi.URLParam(r, "name")))
+		}
+	}
+}
+
+// assignedWorkloadStatementHandler takes what the Mac has signed about these results.
+func assignedWorkloadStatementHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a, wl := ownAttempt(deps, w, r, false); a != nil {
+			deps.serveFile(w, r, a, wl, "statement")
 		}
 	}
 }

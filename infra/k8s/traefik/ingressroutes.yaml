@@ -215,9 +215,11 @@ spec:
   # workloads-svc forwards it to the build-gateway so the customer's SSE log
   # tail is non-empty. Applied + verified live (returns 200 from workloads-svc).
   # /source and /artifacts/{name} carry the customer's archive to the Mac and the
-  # results back (docs/adr/0003): a Mac gets no address of the object store.
+  # results back (docs/adr/0003): a Mac gets no address of the object store. /statement
+  # is what the Mac has signed about them, /artifacts-on-failure/{name} what comes back
+  # from a build whose command has failed.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs|source|artifacts/[^/]+))?$`)
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/providers/[^/]+/assigned-workloads(/[^/]+/(status|logs|source|statement|artifacts(-on-failure)?/[^/]+))?$`)
     middlewares:
     - name: from-outside
     priority: 110
@@ -357,7 +359,7 @@ spec:
 # Customer-facing iOS-build CI API: POST /v1/builds (Authorization: Bearer
 # <api_key> or X-Iogrid-Api-Key), PUT .../source (the customer's archive), GET
 # and DELETE /v1/builds/{id}, GET .../logs (SSE), DELETE .../lease, GET
-# .../artifacts/{name} (the file itself).
+# .../artifacts/{name} and .../artifacts-on-failure/{name} (the file itself).
 # An iPhone comes without an API key (ADR 0005): POST /v1/install-links/lookup and
 # /v1/installs with a link in the body; with its own key GET and DELETE /v1/installs/current, GET
 # .../current/app and .../current/rights, POST /v1/installs/events.
@@ -385,7 +387,7 @@ spec:
   - kind: Rule
     match: >-
       Host(`build.iogrid.org`) && (
-      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
+      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
       || PathRegexp(`^/v1/demos(/[^/]+/state)?$`)
       || Path(`/v1/xcode-versions`)
       || Path(`/v1/install-links/lookup`)

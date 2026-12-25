@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -41,8 +40,13 @@ import (
 // internal/store via the StoreAdapter helper.
 type Store interface {
 	// Create stores a new build, unless its workspace has maxOpen builds already that have
-	// not ended: then it returns ErrTooManyBuilds.
+	// not ended: then it returns ErrTooManyBuilds. If b has an Order whose key the
+	// workspace has used within KeyLife, it stores nothing and returns an *OrderedBefore.
 	Create(ctx context.Context, b *Build, maxOpen int) error
+	// Ordered returns what the workspace ordered with this key within KeyLife, or nil.
+	Ordered(ctx context.Context, workspaceID, key string) (*OrderedBefore, error)
+	// ForgetOrders deletes the keys that are older than KeyLife.
+	ForgetOrders(ctx context.Context) error
 	// CountOpen says how many builds of the workspace have not ended and return something.
 	CountOpen(ctx context.Context, workspaceID string) (int, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
@@ -108,33 +112,40 @@ func (e *ErrValidation) Error() string {
 	return fmt.Sprintf("%s: %s", e.Field, e.Message)
 }
 
-// SubmitRequest is the customer-supplied submission payload, post-decode.
+// SubmitRequest is the customer-supplied submission payload, post-decode. As JSON it has no
+// field that is not set, see fingerprint.
 type SubmitRequest struct {
 	// Platform is PlatformIOS (also if empty) or PlatformAndroid.
-	Platform string
+	Platform string `json:",omitzero"`
 	// Source is SourceGit (also if empty) or SourceUpload.
-	Source        string
-	GitURL        string
-	GitRef        string
-	XcodeVersion  string
-	BuildCommand  string
-	SigningTeamID string
-	EnvVars       map[string]string
+	Source        string            `json:",omitzero"`
+	GitURL        string            `json:",omitzero"`
+	GitRef        string            `json:",omitzero"`
+	XcodeVersion  string            `json:",omitzero"`
+	BuildCommand  string            `json:",omitzero"`
+	SigningTeamID string            `json:",omitzero"`
+	EnvVars       map[string]string `json:",omitzero"`
 	// Secrets are given to the Mac and to nobody else.
-	Secrets map[string]string
+	Secrets map[string]string `json:",omitzero"`
 	// ArtifactPaths are the patterns of the results. nil means that the customer
 	// said nothing about them, an empty list that they want none.
-	ArtifactPaths []string
+	ArtifactPaths []string `json:",omitzero"`
+	// ArtifactPathsOnFailure, see Job. nil and an empty list are as above.
+	ArtifactPathsOnFailure []string `json:",omitzero"`
 	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
-	TimeoutSecs int
+	TimeoutSecs int `json:",omitzero"`
 	// LeaseSecs, see Job; 0 for none.
-	LeaseSecs int
+	LeaseSecs int `json:",omitzero"`
+	// Nonce, see Job; may be empty.
+	Nonce string `json:",omitzero"`
 	// DemoID is Job.DemoID. No customer can set it.
-	DemoID string
+	DemoID string `json:",omitzero"`
 	// WebhookURL and WebhookSecret are optional; if either is set the
 	// other must also be set (we'll refuse partial config).
-	WebhookURL    string
-	WebhookSecret string
+	WebhookURL    string `json:",omitzero"`
+	WebhookSecret string `json:",omitzero"`
+	// Key makes it safe to send the order again, see Order; empty for none.
+	Key string `json:"-"`
 }
 
 // Service ties the building blocks together.
@@ -275,6 +286,18 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if workspaceID == "" {
 		return nil, &ErrValidation{Field: "workspace_id", Message: "missing workspace context"}
 	}
+	var order *Order
+	if req.Key != "" {
+		order = &Order{Key: req.Key, Fingerprint: s.fingerprint(&req)}
+		// Before all limits: the build that the customer asks for is there already.
+		before, err := s.store.Ordered(ctx, workspaceID, req.Key)
+		if err != nil {
+			return nil, err
+		}
+		if before != nil {
+			return s.sameOrder(ctx, workspaceID, order, before)
+		}
+	}
 	platform, version := cmp.Or(req.Platform, PlatformIOS), ""
 	if platform == PlatformIOS {
 		version, _, _ = xcode.Resolve(req.XcodeVersion)
@@ -294,10 +317,13 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		EnvVars:           req.EnvVars,
 		Status:            StatusQueued,
 		SubmittedAt:       now,
-		Job: Job{Platform: platform, Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs,
-			ArtifactPaths: req.ArtifactPaths},
+		Job: Job{Platform: platform, Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, Nonce: req.Nonce,
+			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
+	if req.ArtifactPathsOnFailure == nil && s.storage != nil && (req.ArtifactPaths == nil || len(req.ArtifactPaths) > 0) {
+		b.ArtifactPathsOnFailure = defaultPathsOnFailure[platform]
+	}
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]
@@ -308,10 +334,10 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if b.Source == SourceUpload {
 		b.Status, b.QueuedAt = StatusAwaitingSource, nil
 	}
+	if s.storage == nil && (b.Source == SourceUpload || b.Returns()) {
+		return nil, ErrNoObjectStore
+	}
 	if b.Source == SourceUpload || len(b.ArtifactPaths) > 0 {
-		if s.storage == nil {
-			return nil, ErrNoObjectStore
-		}
 		// Better now than after an hour on a Mac: there has to be room for one result.
 		u, err := s.store.Usage(ctx, workspaceID)
 		if err == nil {
@@ -347,14 +373,22 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		}
 	}
 	err := s.store.Create(ctx, b, s.limits.OpenBuilds)
+	var before *OrderedBefore
+	if errors.As(err, &before) { // sent twice at the same time
+		return s.sameOrder(ctx, workspaceID, order, before)
+	}
 	if errors.Is(err, ErrTooManyBuilds) {
 		return nil, fmt.Errorf("%w, at most %d at a time; wait for one of them, or cancel it", ErrTooManyBuilds, s.limits.OpenBuilds)
 	}
 	if err != nil {
 		return nil, err
 	}
-	b.SealedSecrets = nil
+	b.SealedSecrets, b.Order = nil, nil
 	_ = plan // plan-based webhook gating is enforced by the handler
+	if order != nil {
+		// Whoever has hung up sends the order again and gets this build.
+		ctx = context.WithoutCancel(ctx)
+	}
 	if b.Status == StatusAwaitingSource {
 		return b, nil
 	}
@@ -443,8 +477,12 @@ func (s *Service) reject(ctx context.Context, id, why string, cause error) (*Bui
 	)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
 	defer cancel()
+	failure := FailureMachine // the same order may do later
+	if errors.Is(cause, workloadclient.ErrRefused) {
+		failure = FailureRefused
+	}
 	updated, err := s.applyStatus(ctx, id, statusUpdate{
-		next: StatusRejected, note: why, onlyFrom: StatusQueued,
+		next: StatusRejected, note: why, onlyFrom: StatusQueued, failure: failure,
 		// The error may hide a submission that did arrive (a timeout, a
 		// restarting workloads-svc): do not let a provider run it (#843).
 		withdraw: true,
@@ -524,6 +562,8 @@ type View struct {
 	WaitingReason string `json:"waiting_reason,omitempty"`
 	// ExpiresAt is when results and log are deleted.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// StatementNote says that nobody has signed the files.
+	StatementNote string `json:"statement_note,omitempty"`
 	// BuildsBefore and BuildsBeforeNext are workloadclient.State's, for the visitors of a demo.
 	BuildsBefore, BuildsBeforeNext *int `json:"-"`
 }
@@ -622,6 +662,10 @@ type statusUpdate struct {
 	startedAt, finishedAt time.Time
 	// abandoned: no provider reported this outcome (see paysProvider).
 	abandoned bool
+	// failure is who failed in the word of whoever ended the build, "" if they did not say
+	// it (see failureOf). measured is what the Mac says about itself.
+	failure  Failure
+	measured *Measured
 	// withdraw: the gateway ended the build on its own, so workloads-svc has to
 	// be told.
 	withdraw bool
@@ -680,6 +724,7 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 		}
 		if Status(st.Status) == next {
 			u.finishedAt, u.abandoned = st.FinishedAt, st.Abandoned
+			u.failure, u.measured = Failure(st.Failure), readMeasured(st.Measured)
 		}
 	}
 	return s.applyStatus(ctx, id, u)
@@ -694,6 +739,7 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 	// error). We silently keep the advanced status and warn. The mutator sets
 	// this flag and returns nil so the store leaves the record untouched.
 	var dropped, repeated bool
+	var gone []Artifact
 	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
 		// The first final status ends the build, once: its repetition (a retry,
 		// or another replica reading the same outcome) must not meter, settle
@@ -736,11 +782,8 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if u.withdraw {
 			curr.WithdrawDue = true
 		}
-		if next == StatusSucceeded && len(curr.ArtifactPaths) > 0 && len(curr.Artifacts) == 0 {
-			curr.ResultsNote = "the build left no file that matches artifact_paths"
-		}
-		if next.Terminal() && endedByStore(curr) {
-			curr.ResultsNote = slices.Min(slices.Collect(maps.Values(curr.StoreFailed)))
+		if next.Terminal() {
+			gone = curr.end(u)
 		}
 		if next.Terminal() && paysProvider(curr, u.abandoned) {
 			due := now.Add(settleRetry)
@@ -773,6 +816,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		return updated, nil
 	}
 	s.fireWebhook(ctx, updated, note)
+	for _, a := range gone {
+		s.remove(ctx, a.Key)
+	}
 	if next.Terminal() {
 		if updated.SourceKey != "" {
 			s.dropSource(ctx, updated)
@@ -941,6 +987,7 @@ func (s *Service) expireSource(ctx context.Context, b *Build) {
 	}
 	if _, err := s.applyStatus(ctx, b.ID, statusUpdate{
 		next: StatusRejected, exitCode: -1, note: "the source did not arrive within an hour", onlyFrom: StatusAwaitingSource,
+		failure: FailureSource,
 	}); err != nil {
 		s.logger.Warn("reap: build without a source not ended",
 			slog.String("build_id", b.ID), slog.String("error", err.Error()))
@@ -998,13 +1045,13 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 		if curr.Status.Terminal() || curr.GivenBack >= givenBack {
 			return ErrInvalidTransition
 		}
-		begun, old = curr.StartedAt != nil, curr.Artifacts
-		curr.GivenBack, curr.Artifacts, curr.StoreFailed = givenBack, nil, nil
+		begun, old = curr.StartedAt != nil, slices.Concat(curr.Artifacts, curr.ArtifactsOnFailure)
+		curr.GivenBack, curr.Artifacts, curr.ArtifactsOnFailure, curr.Statement, curr.StoreFailed = givenBack, nil, nil, nil, nil
 		if !begun {
 			return nil // the customer has not seen anything of that Mac
 		}
 		curr.StartedAt, curr.ProviderID = nil, ""
-		curr.StatusNote = "the " + curr.host() + " that had the build disappeared, another one starts it anew"
+		curr.StatusNote = "the " + curr.Host() + " that had the build disappeared, another one starts it anew"
 		if curr.Status == StatusRunning {
 			curr.Status = StatusDispatched
 		}
@@ -1041,6 +1088,7 @@ func (s *Service) adopt(ctx context.Context, b *Build, st workloadclient.State) 
 	updated, err := s.applyStatus(ctx, b.ID, statusUpdate{
 		next: next, note: s.maskNote(ctx, b, st.Note), providerID: st.ProviderID, exitCode: st.ExitCode,
 		startedAt: st.StartedAt, finishedAt: st.FinishedAt, abandoned: st.Abandoned,
+		failure: Failure(st.Failure), measured: readMeasured(st.Measured),
 	})
 	if err != nil {
 		s.logger.Warn("reconcile: status from workloads-svc not applied",
@@ -1218,6 +1266,13 @@ var defaultArtifactPaths = map[string][]string{
 		"**/build/reports/**", "**/build/test-results/**/*.xml"},
 }
 
+// defaultPathsOnFailure is the same for a command that fails: without them nobody sees the film
+// of a test that did. Gradle writes them always at these places; for the iPhone there is no such
+// place. An order that wants no results gets none of these either, unless it names some.
+var defaultPathsOnFailure = map[string][]string{
+	PlatformAndroid: {"**/build/reports/**", "**/build/test-results/**/*.xml"},
+}
+
 // envName is what a shell can export.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -1286,10 +1341,19 @@ func validateSubmit(req *SubmitRequest) error {
 	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
 		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}
 	}
+	if req.Nonce != "" && !nonce.MatchString(req.Nonce) {
+		return &ErrValidation{Field: "nonce", Message: "must be 16 to 128 letters, digits, - or _"}
+	}
+	if err := validateKey(req.Key); err != nil {
+		return err
+	}
 	if err := validateEnv(req.EnvVars, req.Secrets, req.DemoID != ""); err != nil {
 		return err
 	}
-	return validateArtifactPaths(req.ArtifactPaths)
+	if err := validateArtifactPaths("artifact_paths", req.ArtifactPaths); err != nil {
+		return err
+	}
+	return validateArtifactPaths("artifact_paths_on_failure", req.ArtifactPathsOnFailure)
 }
 
 // validatePlatform refuses what belongs to the other platform: ignored, it would only be
@@ -1297,6 +1361,7 @@ func validateSubmit(req *SubmitRequest) error {
 func validatePlatform(req *SubmitRequest) error {
 	switch req.Platform {
 	case "", PlatformIOS:
+		req.Platform = "" // the same order as one that does not say it, see fingerprint
 		return nil
 	case PlatformAndroid:
 	default:
@@ -1359,18 +1424,18 @@ func validateEnv(env, secrets map[string]string, demo bool) error {
 	return nil
 }
 
-func validateArtifactPaths(patterns []string) error {
+func validateArtifactPaths(field string, patterns []string) error {
 	if len(patterns) > MaxResults {
-		return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("at most %d patterns", MaxResults)}
+		return &ErrValidation{Field: field, Message: fmt.Sprintf("at most %d patterns", MaxResults)}
 	}
 	for _, p := range patterns {
 		if p == "" || len(p) > 512 || strings.ContainsAny(p, "\r\n\x00\\") || path.IsAbs(p) || path.Clean(p) != p ||
 			p == "." || p == ".." || strings.HasPrefix(p, "../") {
-			return &ErrValidation{Field: "artifact_paths",
+			return &ErrValidation{Field: field,
 				Message: fmt.Sprintf("%.100q is not a pattern inside the project folder, such as build/**/*.ipa", p)}
 		}
 		if strings.Count(p, "*") > maxStars {
-			return &ErrValidation{Field: "artifact_paths", Message: fmt.Sprintf("%.100q has more than %d stars", p, maxStars)}
+			return &ErrValidation{Field: field, Message: fmt.Sprintf("%.100q has more than %d stars", p, maxStars)}
 		}
 	}
 	return nil

@@ -103,6 +103,10 @@ type State struct {
 	// GivenBack counts the Macs that had the build before the one that has it now, or
 	// gets it next, whether they had begun or not. StartedAt belongs to the last one.
 	GivenBack int
+	// Failure and Measured are what the Mac says with its final report: one word for who
+	// failed, and JSON. Both are empty if its program, or workloads-svc, is older than that.
+	Failure  string
+	Measured string
 }
 
 // Dispatcher is the seam against workloads-svc.
@@ -456,6 +460,8 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		Abandoned:  w.GetLabels()["result_abandoned"] == "true",
 
 		WaitingReason: w.GetLabels()["waiting_reason"],
+		Failure:       w.GetLabels()["result_failure"],
+		Measured:      w.GetLabels()["result_measured"],
 	}
 	// Both are left out when they are 0, and by a workloads-svc from before ADR 0003.
 	st.QueuePosition, _ = strconv.Atoi(w.GetLabels()["queue_position"])

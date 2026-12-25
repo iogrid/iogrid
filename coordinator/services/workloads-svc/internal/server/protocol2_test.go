@@ -123,6 +123,12 @@ func TestProtocol2(t *testing.T) {
 		t.Errorf("the result is said to come from %+v, want %+v", fwd.from, want)
 	}
 
+	// One of a build that has failed goes to another place, never among the results.
+	code, body = call("PUT", macA, "/"+attempt+"/artifacts-on-failure/run.log", "why")
+	check("file of a failure", code, body, 200, "PUT bld/artifacts-on-failure/run.log round 0: why")
+	code, body = call("PUT", macB, "/"+attempt+"/artifacts-on-failure/run.log", "why")
+	check("file of a failure from another Mac", code, body, 403, "another provider")
+
 	// A line that did not arrive is reported to the Mac, which then sends it again.
 	fwd.logErr = errors.New("the build-gateway is away")
 	code, body = call("POST", macA, "/"+attempt+"/logs", `{"lines":["x"]}`)

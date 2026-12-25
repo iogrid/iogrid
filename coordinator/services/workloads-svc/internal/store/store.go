@@ -306,6 +306,11 @@ type Result struct {
 	// Abandoned marks an outcome no provider reported: the coordinator gave
 	// the workload up (#843). The build-gateway never pays for one.
 	Abandoned bool
+	// Failure and Measured are what a Mac says with its final report on an iOS build: one
+	// word for who failed, and JSON about what it has built with. The build-gateway reads
+	// and checks them. Text, because a JSONB column takes no JSON with \u0000 in it.
+	Failure  string `json:",omitempty"`
+	Measured string `json:",omitempty"`
 }
 
 // Assignment is one dispatch attempt against a specific provider.

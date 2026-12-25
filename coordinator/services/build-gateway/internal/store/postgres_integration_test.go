@@ -120,6 +120,37 @@ func TestLimits_OneAfterTheOther(t *testing.T) {
 	}
 }
 
+// A key that is a day old finds no build any more, and its row does not stay for ever.
+func TestForgetOrders(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	now := time.Now()
+	s := NewPostgres(testPool(t), func() time.Time { return now })
+	if err := s.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("orders-%d", now.UnixNano())
+	order := func(key string) {
+		t.Helper()
+		b := &builds.Build{ID: name + key, WorkspaceID: name}
+		b.Order = &builds.Order{Key: key, Fingerprint: []byte("f")}
+		if err := s.Create(ctx, b, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	order("old")
+	now = now.Add(23 * time.Hour)
+	order("new")
+	now = now.Add(time.Hour)
+	if err := s.ForgetOrders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := s.pool.QueryRow(ctx, `SELECT string_agg(key, ' ') FROM build_gateway_orders WHERE workspace_id = $1`, name).Scan(&left); err != nil || left != "new" {
+		t.Errorf("left: %q, %v", left, err)
+	}
+}
+
 // The schema step of a new pod and a request on an old one must not wait for each other:
 // PostgreSQL ends one of them then, and if it is the step, the new pod does not start.
 func TestEnsureSchema_BesideARequest(t *testing.T) {

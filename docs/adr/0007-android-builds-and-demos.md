@@ -82,6 +82,8 @@ M1 runs no 32-bit code.
 - **The customer's key stays with the customer.** We give back an unsigned APK or AAB; he signs it at home or in his own pipeline and brings the APK back for the link. The server
   checks that it is the built one with nothing but a signature added. So what stands under a build is what was built.
 - Key stores and their passwords are refused among the secrets and stopped by the order tool. That is a guard against a mistake, no wall.
+- A command that fails brings back the reports and results of its tests, where Gradle writes them, or what the order names for that case, in a list of its own ([ADR 0003](./0003-ios-build-delivery.md), section 4).
+- **What a Mac signs is the list of files**, for both platforms, under a type of its own for each (ADR 0003, addendum). That is not the signature in an APK, and has nothing to do with the customer's key.
 - An app is known by its platform and its name, so the two apps of one maker do not end each other's links.
 - A browser can show no key when it downloads. So the page gives the reference of the link in a body and gets **an address for this one file, for ten minutes**. A link gives five, because a
   download breaks off, or begins in the browser of a messenger that cannot install.
@@ -136,7 +138,6 @@ M1 runs no 32-bit code.
 ## Not met yet
 
 - **An M1 with 16 GB:** the trial ran on an M4 with 24 GB. The times above are its times.
-- **Pictures and film of a test that failed** need results of a command that failed. That is a change of ADR 0003 for both platforms, not on `main` yet.
 - **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
 - `registered` says `unknown` until we have a key for Google's question about it.
 - Whether a service that builds for others is covered by Google's words "to develop applications" has no sentence in the licence, and no lawyer has been asked.

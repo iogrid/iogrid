@@ -130,6 +130,8 @@ func table(t *testing.T) []service {
 			env:     map[string]string{"FORWARDER_LISTEN_ADDR": "127.0.0.1:0"},
 			larger: []string{"POST /v1/providers/p/assigned-workloads/a/status", "POST /v1/providers/p/assigned-workloads/a/logs",
 				"PUT /v1/providers/p/assigned-workloads/a/artifacts/App.ipa",
+				"PUT /v1/providers/p/assigned-workloads/a/artifacts-on-failure/App.ipa",
+				"PUT /v1/providers/p/assigned-workloads/a/statement",
 				"POST /iogrid.workloads.v1.WorkloadSubmissionService/SubmitWorkload", "POST /iogrid.workloads.v1.WorkloadDispatchService/Dispatch"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.workloads.v1.WorkloadSubmissionService/ListWorkloads",
@@ -172,7 +174,8 @@ func table(t *testing.T) []service {
 				"BUILD_GATEWAY_DEMOS": "on", "BUILD_GATEWAY_DEMO_PAGE_URL": "https://iogrid.org/demo",
 				"BUILD_GATEWAY_DEMO_DEVICE_URL": "wss://build.iogrid.org", "BUILD_GATEWAY_DEMO_KIT": demoKit(t, tmp)},
 			larger: []string{"POST /v1/builds", "PUT /v1/builds/b/source", "POST /internal/v1/builds/b/status",
-				"POST /internal/v1/builds/b/logs", "PUT /internal/v1/builds/b/artifacts/App.ipa"},
+				"POST /internal/v1/builds/b/logs", "PUT /internal/v1/builds/b/artifacts/App.ipa",
+				"PUT /internal/v1/builds/b/artifacts-on-failure/App.ipa", "PUT /internal/v1/builds/b/statement"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")

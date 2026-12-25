@@ -139,7 +139,7 @@ spec:
         - path:
             # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
+            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
         - path:
             type: RegularExpression
             value: "^/v1/demos(/[^/]+/state)?$"

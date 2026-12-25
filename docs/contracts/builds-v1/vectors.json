@@ -83,19 +83,20 @@
   },
 
   "results": {
-    "about": "The patterns of an Android order that names none (build-gateway), and what they find in a project folder (the program of the provider, with its own matcher).",
+    "about": "The patterns of an Android order that names none (build-gateway), and what they find in a project folder (the program of the provider, with its own matcher): patterns and found when the command ends with 0, patterns_on_failure and found_on_failure when it fails.",
     "patterns": ["**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab", "**/build/outputs/mapping/**/mapping.txt", "**/build/reports/**", "**/build/test-results/**/*.xml"],
+    "patterns_on_failure": ["**/build/reports/**", "**/build/test-results/**/*.xml"],
     "cases": [
-      {"path": "app/build/outputs/apk/release/app-release-unsigned.apk", "found": true},
-      {"path": "android/app/build/outputs/apk/debug/app-debug.apk", "found": true},
-      {"path": "app/build/outputs/bundle/release/app-release.aab", "found": true},
-      {"path": "app/build/outputs/mapping/release/mapping.txt", "found": true},
-      {"path": "app/build/reports/androidTests/connected/debug/index.html", "found": true},
-      {"path": "build/reports/phone.mp4", "found": true},
-      {"path": "app/build/test-results/testDebugUnitTest/TEST-org.example.ShopTest.xml", "found": true},
-      {"path": "app/build/intermediates/apk/debug/app-debug.apk", "found": false},
-      {"path": "app/src/main/AndroidManifest.xml", "found": false},
-      {"path": "local.properties", "found": false}
+      {"path": "app/build/outputs/apk/release/app-release-unsigned.apk", "found": true, "found_on_failure": false},
+      {"path": "android/app/build/outputs/apk/debug/app-debug.apk", "found": true, "found_on_failure": false},
+      {"path": "app/build/outputs/bundle/release/app-release.aab", "found": true, "found_on_failure": false},
+      {"path": "app/build/outputs/mapping/release/mapping.txt", "found": true, "found_on_failure": false},
+      {"path": "app/build/reports/androidTests/connected/debug/index.html", "found": true, "found_on_failure": true},
+      {"path": "build/reports/phone.mp4", "found": true, "found_on_failure": true},
+      {"path": "app/build/test-results/testDebugUnitTest/TEST-org.example.ShopTest.xml", "found": true, "found_on_failure": true},
+      {"path": "app/build/intermediates/apk/debug/app-debug.apk", "found": false, "found_on_failure": false},
+      {"path": "app/src/main/AndroidManifest.xml", "found": false, "found_on_failure": false},
+      {"path": "local.properties", "found": false, "found_on_failure": false}
     ]
   },
 

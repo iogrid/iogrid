@@ -217,10 +217,13 @@ func TestAndroid_KeysOfTheContract(t *testing.T) {
 				Refused     bool
 			}
 		}
-		Results struct{ Patterns []string }
+		Results struct {
+			Patterns          []string
+			PatternsOnFailure []string `json:"patterns_on_failure"`
+		}
 	}
 	readContract(t, &c)
-	if len(c.Keys.Cases) == 0 || len(c.Results.Patterns) == 0 {
+	if len(c.Keys.Cases) == 0 || len(c.Results.Patterns) == 0 || len(c.Results.PatternsOnFailure) == 0 {
 		t.Fatal("the contract has no example")
 	}
 	e := newRestartEnv(t)
@@ -240,6 +243,82 @@ func TestAndroid_KeysOfTheContract(t *testing.T) {
 				t.Errorf("%s in an order for %s: %v", k.Name, platform, err)
 			case platform == builds.PlatformAndroid && !slices.Equal(b.ArtifactPaths, c.Results.Patterns):
 				t.Errorf("an order without patterns has %q", b.ArtifactPaths)
+			case platform == builds.PlatformAndroid && !slices.Equal(b.ArtifactPathsOnFailure, c.Results.PatternsOnFailure):
+				t.Errorf("when it fails, an order without patterns has %q", b.ArtifactPathsOnFailure)
+			case platform == builds.PlatformIOS && b.ArtifactPathsOnFailure != nil:
+				t.Errorf("an order for iOS has %q", b.ArtifactPathsOnFailure)
+			}
+		}
+	}
+}
+
+// Who names no patterns gets what the tests wrote, and who says "nothing" gets nothing.
+func TestAndroid_FilesOfAFailedBuild(t *testing.T) {
+	failed := workloadclient.State{Status: "failed", ExitCode: 1, Failure: "command"}
+	none, own := []string{}, []string{"logs/**"}
+	for name, c := range map[string]struct{ paths, onFailure, want []string }{
+		"nothing is said":           {want: []string{"**/build/reports/**", "**/build/test-results/**/*.xml"}},
+		"other results":             {paths: own, want: []string{"**/build/reports/**", "**/build/test-results/**/*.xml"}},
+		"no results":                {paths: none},
+		"no results, but these":     {paths: none, onFailure: own, want: own},
+		"nothing of a failed build": {onFailure: none},
+		"others of a failed build":  {onFailure: own, want: own},
+	} {
+		e := newRestartEnv(t)
+		e.android = true
+		req := androidRequest()
+		req.ArtifactPaths, req.ArtifactPathsOnFailure = c.paths, c.onFailure
+		b := e.submitted(t, req)
+		job, err := e.gateway().Job(bg, b.ID)
+		if err != nil || !slices.Equal(job.ArtifactPathsOnFailure, c.want) {
+			t.Fatalf("%s: the program hears %q, %v", name, job.ArtifactPathsOnFailure, err)
+		}
+		e.report(t, b.ID, builds.StatusRunning, 0)
+		got := e.ends(t, b.ID, failed)
+		if note := "if the machine has reported the end"; strings.Contains(got.ResultsNote, note) != (len(c.want) > 0) || strings.Contains(got.ResultsNote, "Mac") {
+			t.Errorf("%s: the customer reads %q", name, got.ResultsNote)
+		}
+	}
+}
+
+// Both platforms go through the same machines and the same calls. A statement says what was
+// built, so one about the other platform is not about this build.
+func TestAndroid_SignedAsWhatItIs(t *testing.T) {
+	for _, c := range []struct {
+		order       builds.SubmitRequest
+		right, bad  string
+		rightFailed string
+		badFailed   string
+	}{
+		{androidRequest(), "android", "git", "android_failed", "failed"},
+		{validSubmit(), "git", "android", "failed", "android_failed"},
+	} {
+		e := newRestartEnv(t)
+		e.android = true
+		c.order.ArtifactPathsOnFailure = []string{"logs/**"}
+		for _, end := range []struct {
+			right, bad string
+			put        func(id, name, content string, round int) error
+			state      workloadclient.State
+		}{
+			{c.right, c.bad, e.result, workloadclient.State{Status: "succeeded"}},
+			{c.rightFailed, c.badFailed, e.onFailure, workloadclient.State{Status: "failed", ExitCode: 65, Failure: "command"}},
+		} {
+			b := e.submitted(t, c.order)
+			e.report(t, b.ID, builds.StatusRunning, 0)
+			if err := end.put(b.ID, "a.txt", "the file", 0); err != nil {
+				t.Fatal(err)
+			}
+			var ve *builds.ErrValidation
+			if err := e.state(b.ID, about(t, macSample(t, end.bad), b.ID, "attempt-1", "a.txt", "the file"), 0); !errors.As(err, &ve) ||
+				!strings.Contains(ve.Message, "is not about a build for "+b.Platform) {
+				t.Errorf("%s at a build for %s: %v", end.bad, b.Platform, err)
+			}
+			if err := e.state(b.ID, about(t, macSample(t, end.right), b.ID, "attempt-1", "a.txt", "the file"), 0); err != nil {
+				t.Errorf("%s at a build for %s: %v", end.right, b.Platform, err)
+			}
+			if got := e.ends(t, b.ID, end.state); got.Statement == nil {
+				t.Errorf("%s: the end took the statement away", end.right)
 			}
 		}
 	}

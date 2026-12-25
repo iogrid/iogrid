@@ -55,6 +55,19 @@ The archive holds the project folder itself (`./App.xcodeproj`, not
 `./my-app/App.xcodeproj`). It is deleted when the build ends. Until then it lies in the
 bucket as it came: we do not encrypt it ourselves, so whoever can read the bucket can read it.
 
+**An order can be sent again.** When the answer to `POST /v1/builds` is lost, nobody knows
+whether there is a build. With the header `Idempotency-Key` (1 to 255 visible ASCII
+characters, chosen by the customer) the same order gives the build of the first one, on
+every replica and for 24 hours, whatever has happened to that build since and also when a new
+order would be refused. The key belongs to the workspace. Another order with the same key is
+refused with `422 idempotency_key_reused`: nobody knows which of the two is meant. We compare
+what was understood, not the bytes, and keep only an HMAC of it. When the customer hangs up
+before the answer, an order without a key ends as `rejected`, because its number is known to
+nobody; one with a key stays, because they will ask again.
+
+**A refused order** is answered with `error`, a code that does not change, `message` for a
+person, and `field`, the name of the field or header that is wrong, if it is one.
+
 ### 2. Settings and secrets
 
 `env_vars` are settings: they are exported into the build and shown in answers about this
@@ -108,12 +121,15 @@ Each assignment has these fields besides the old ones:
 | Field | Meaning |
 |---|---|
 | `protocol` | `2`. An assignment without it comes from an older coordinator: only the old fields count |
+| `build_id` | the number that the customer knows. It stands in the signed statement (addendum). An older `build-gateway` does not send it, and then nothing is signed |
+| `nonce` | the random value that the customer sent with his order, if he did. It stands in the signed statement too |
 | `source` | `git` (`repo_url`, `git_ref`) or `upload` (fetch it, see below) |
 | `source_sha256`, `source_size_bytes` | of the archive, with `upload` |
 | `env`, `secrets` | maps, never `null`. Secrets stay in memory: not on the Mac's disk, not on a command line |
 | `artifact_paths` | patterns of the results, already resolved. Empty: nothing is returned |
+| `artifact_paths_on_failure` | patterns of the files for the case that the command fails (section 4). Left out if there are none |
 | `timeout_secs` | limit from `running` to the final status; the Mac ends the build then |
-| `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before |
+| `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before. If that has another version, the Mac ends the build as `failed` |
 | `native_allowed` | whether the build may run without a VM: only if the owner of this Mac submitted it. The trust mark changes nothing about that. A Mac with `runner=native` gets no others, and none with a signing certificate |
 
 An assignment comes again with every poll until the Mac has reported on it.
@@ -132,7 +148,18 @@ on.
 the same name again replaces it. A name has 1 to 128 characters from
 `A-Z a-z 0-9 . _ + -` and does not begin with a dot. A build has at most 50.
 
-**Order.** `running` when the VM is up, then the results, then the final status.
+**A file of a failed build** `PUT …/assigned-workloads/{attempt}/artifacts-on-failure/{name}`,
+with the same header, limits and answers. It has a path of its own, and is no mark on the one
+above: a service in between that does not know the mark would drop it, and the file would be a
+result.
+
+**What the Mac has signed** `PUT …/assigned-workloads/{attempt}/statement`: see the
+addendum on signed results. `204` when it is stored. The VM is gone by then, and
+`timeout_secs` does not end it.
+
+**Order.** `running` when the VM is up, then the results, then what the Mac has signed about
+them, then the final status. After a command that failed or a time limit: `running`, then the
+files for that case, then what the Mac has signed about them, then the final status.
 Log lines may come before `running`. The Mac repeats them while the service is away, and keeps up
 to 16 MB; after the build it waits ten minutes for the last ones. The customer pays from `running` on, so the Mac must
 not send it before the VM answers. A Mac does not load an image for one build: its program
@@ -158,7 +185,8 @@ it, so nothing but `409` is a final answer to it. The Mac repeats the final one 
 12 hours.
 
 **The final status** has `status`, `exit_code`, `note` (shown to the customer) and
-`retry`.
+`retry`, and since 24 December `failure` and `measured` (section 4). A Mac that leaves the two
+out is an older one, and nothing else changes.
 
 | What happened | `status` | `exit_code` |
 |---|---|---|
@@ -177,8 +205,8 @@ go back any more, it ends as `failed` and is marked as given up, and nobody pays
 
 `artifact_paths` are patterns relative to the project folder. `*` matches inside
 one folder, `**` any number of folders. A folder that matches (`.app`,
-`.xcarchive`) is returned as `<name>.zip`, and nothing inside it again. Nothing is
-returned when the command did not end with 0; the log is.
+`.xcarchive`) is returned as `<name>.zip`, and nothing inside it again. When the command did
+not end with 0 none of these is returned: see "When a build fails" below.
 
 | `artifact_paths` | What is returned |
 |---|---|
@@ -237,6 +265,65 @@ Whoever downloads a result, a phone too, must be able to rely on it:
 | `package_too_large` | more than 100,000 files, or more than 4 GiB when it is unpacked |
 
 This says nothing about the app itself: not who signed it, nor what it does.
+
+**When a build fails**, the customer wants to know why, who has to do something, and what the
+build ran on.
+
+`artifact_paths_on_failure` are patterns for the case that the command ends with something
+else than 0 or the build runs into its time limit, for example `build/*.xcresult`. Left out:
+nothing; for Android ([ADR 0007](./0007-android-builds-and-demos.md)) the reports and results of tests
+where Gradle writes them, unless `artifact_paths` is `[]`. What they match lies in `artifacts_on_failure`, never in `artifacts`, and is fetched
+from `GET /v1/builds/{id}/artifacts-on-failure/{name}`. So whoever installs or passes on what
+is in `artifacts` cannot take the app of a failed build for a good one.
+
+- Everything else is as for results: names, checks of an archive, access, three days. The
+  limits of a build, 50 files and 1000 MB, are for both lists together.
+- **None of these files changes how the build ends.** One that is missing, too large or not
+  delivered, and a pattern that no file matches, is one line in the log, and `status`, `exit_code` and `failure` stay. A store of ours
+  that is full or away does not make such a build free.
+  Of more than 50 files the first 50 come.
+- The Mac sends them after the end of the command, for five minutes at most. The customer pays
+  for these minutes as for returning results, and never for more than `timeout_secs`: after the
+  time limit they cost nothing. A program that the command has left may still write, so the Mac
+  sends a copy.
+- **After the time limit a file can be half of something.** In a VM nobody ends the command
+  before its files are copied. The copy is whole and signed as it is, but a file that the
+  command was still writing is not complete, and a report that Xcode closes only at its end may
+  not open. The Mac writes that into the log.
+- `iogrid build` puts them into one folder, and never deletes there what it does not know. If
+  that folder has files that did not come with this build, the tool names them each time: a
+  picture of yesterday is none of today.
+- Nothing comes back of a build that was cancelled, of one whose Mac is gone, and of one that
+  ended by something else than its command or its time, or before its source was there. If
+  files were ordered, `results_note` or the log says which of these it was. A Mac with an older
+  program does not know the field; the note says that too. When a Mac answers but never reports
+  the end, `workloads-svc` ends the build 20 minutes after its time limit: what has come stays,
+  unsigned, `status_note` says what happened, and the log has no word about the files.
+- The Mac signs them, as files of a failed build and never as results (addendum). Nobody masks
+  them: we do not read what is in a file, so a secret that the command writes into one comes back
+  as it is.
+
+`failure` says in one word who failed. A build that succeeded has none:
+
+| `failure` | What happened |
+|---|---|
+| `command` | the command ended with something else than 0 |
+| `time_limit` | `timeout_secs` were over |
+| `source` | the source did not come, could not be cloned, or is no `tar.gz` |
+| `machine` | the Mac, its VM or ioGrid. The same order may end well |
+| `results` | the command ended with 0, but its results could not be returned |
+| `refused` | the order cannot be carried out as it is |
+| `cancelled` | the customer has cancelled the build, or its lease was over |
+
+It is a help for programs and decides nothing: not who pays, and no exit code. An older Mac
+gives no word. Then ours stands there where we know it for certain, and else none.
+
+`measured` is what the Mac has found where the command ran, just before it began: `commit` or
+`source_sha256`, `xcode`, `xcode_build`, `ios_sdk`, `macos`, `macos_build`, `image` and
+`simulators` (`name`, `os`); of an Android build only the first two and `image`. The order says what the customer wanted, this says what they
+got. What did not answer within a minute is left out, and no build fails for that. It is
+there for every build that came so far, also for one that succeeded, but not in lists. It is
+not signed: the statement of the addendum has what a Mac answers for.
 
 One client serves SeaweedFS and MinIO. The settings are `BUILD_GATEWAY_S3_*`, or
 the files of the platform's object-storage contract v1 in
@@ -417,6 +504,9 @@ upload the code.
   server and the rules of the public edge (`coordinator/tests/builds`). Only Tart
   and macOS are stand-ins.
 
+- **An order is sent at least once and carried out once**: the key of the order is stored in
+  the transaction that makes the build.
+
 ## Consequences
 
 - Results are gone after three days, and large ones do not fit: 500 MB each. A larger store
@@ -429,6 +519,14 @@ upload the code.
   field that it does not know, with `400`. For the same reason it does not go back to one
   before that. During the update a replica of the release before may drop the lease of a build;
   that build then goes on without one.
+- The same order holds for the files of a failed build and for `Idempotency-Key`:
+  `workloads-svc`, then `build-gateway`, then the rules of the public edge, then the Macs, and
+  the tool at the end. Each of them goes on with older ones around it. An older
+  `workloads-svc` does not pass `failure` and `measured` on. A Mac gives up after three tries
+  when a service does not know the path. An older `build-gateway` refuses the field with
+  `400 invalid_body`; the tool then orders without it and says so. An older one ignores the
+  header, and a lost answer can make a second build, as before. While it is being updated, a
+  replica of the release before drops the new fields of a build that it writes.
 - Macs with an old program get no builds any more. The builds wait for one that is updated,
   and `waiting_reason` says so.
 - Three things changed for customers: `git_url` with ssh is refused, a download
@@ -441,5 +539,208 @@ upload the code.
   from a label; for a build without it, it takes the longest limit, two hours.
 - Losing the key for the secrets loses only the secrets of builds that wait at that
   moment. They end as `failed` and are not charged.
+
+## Addendum (2026-12-24): signed results
+
+The checksum of a result comes from the same service as the result. So until now a
+customer had to believe our servers that a file is what the Mac has built. Now the Mac
+signs it, with a key that none of our servers has, and the customer checks that with a
+public key which reaches him on another way.
+
+**The format is the standard one**: a [DSSE](https://github.com/secure-systems-lab/dsse)
+envelope with the type `application/vnd.in-toto+json`, around an [in-toto statement
+v1](https://in-toto.io/Statement/v1) with [SLSA provenance
+v1](https://slsa.dev/provenance/v1). The type is a part of what is signed, so the
+signature is good for nothing else.
+
+**The key** is an Ed25519 key. `iogridd` makes it when it is first needed and keeps it as
+`signing.key` in its state folder, readable for its own account only. It is another key
+than the one for our services, it is never sent, and no log has it. `iogridd signing-key`
+prints the public key, its fingerprint and when it was made.
+
+| What happens to the Mac | The key |
+|---|---|
+| an update, also one that fails, and a new pairing in the same account | stays |
+| `iogridd pair --change-account` into another account | is deleted: it spoke for the owner before |
+| `iogridd uninstall`, the disk is erased | is deleted |
+| it built without a VM (`native`) before, and now with one | stays, but the commands of those builds could read it: the owner makes a new one |
+| the file cannot be read or is damaged | stays as it is, and nothing is signed |
+| the file is gone | a new one is made, and never without a word: the log has its fingerprint, and `iogridd status` shows the key and since when it is there |
+
+**What is signed, and when.** One statement for each attempt, when all its files are
+with us: its results, or the files for the case that it fails. None for a build that was
+cancelled, and none for one that returns nothing. Everything in it is what `iogridd` has
+ordered or measured itself, outside the VM or before the first command of the customer ran in
+it. So a build cannot choose what is said about it, except for the names and the content of its
+files, and the code that its command ends with:
+
+- `iogridd` computes size and SHA-256 of a result from the bytes that it passes on to us.
+  A VM that names another checksum than it sends ends its build as `failed`.
+- The commit is read right after the clone. With an uploaded source it is the SHA-256 of
+  the archive that was unpacked.
+- The version of Xcode is that of the image, not the one that was ordered.
+
+**An Android build is signed as one.** Its statement has [a type of its own](#android-build-v1),
+for the same reason as below, and names no Xcode. `build-gateway` takes no statement of one
+platform for a build of the other, and the tool refuses it. All of this is the signature of
+the **Mac** under the list of files. The signature **in** an app is another one: an APK that
+the customer has signed himself and sent back (`PUT /v1/builds/{id}/signed/{name}`) is not what the
+Mac has built, so no statement has its checksum.
+
+A `native` build gets no statement: without a VM its commands could read the key.
+
+**Files of a failed build are signed as what they are.** A customer believes the report and
+the pictures of his tests, so nobody may be able to show him those of another build. The Mac
+signs what came back with `artifact_paths_on_failure` like results, and the exit code with it.
+It says "this command has run here on this source, it ended with this code, and these files
+came back", and never that something good was made:
+
+- **The statement has a type of its own**, [described below](#ios-build-that-failed-v1). Whoever
+  does not know the field with the exit code would take the files for results, and SLSA allows
+  a field of one's own only where nobody is misled by ignoring it. So a program that knows only
+  the type of good results refuses them; a tool from before this change does. `cosign` compares
+  no `buildType`: the how-to shows how to read it.
+- **Nobody gets them who did not ask for them.** `iogrid build verify` refuses them without
+  `--failed`, and results with it. `iogrid build --signed-by` puts them into a folder of
+  their own, beside the one of the results.
+- **The exit code of `iogrid build` stays the one of the command.** It compares these files like
+  results, and the exit code too. If something does not fit, it fetches none of them and says
+  why, but does not end with 123: the build has failed either way.
+- **`build-gateway`** takes such a statement only for a build that has such files, and
+  one about results only for a build that has none. When a build ends in another way than what
+  was signed, the statement goes.
+- **Signed is what had come** when the Mac had to stop, after five minutes or because its disk was
+  full. If the last file came in that very moment, so that the Mac does not know it, the list
+  does not fit, and nothing is signed.
+- The patterns are signed as well, and the tool compares them when it has the order at hand.
+  They are no part of the checksum in the random value (below): an older Mac does not name them,
+  and its good results would be refused. With `--attach` and `verify` the tool shows them, and
+  says that it has not compared them.
+
+**Which order it answers.** The number of a build comes from us, and a folder that did not
+change is packed into the same archive. So a statement about an older build, true and
+signed, would fit a new order. And whoever comes back for the results later does not have
+the order at hand any more. Therefore the tool sends a random value with the order
+(`nonce`, 16 to 128 letters, digits, `-` or `_`), the Mac signs it with the rest, and the
+tool takes no statement without it. What the tool sends are 26 random characters, a `-`,
+and a SHA-256 over the order: the archive, the command, the settings, the names of the
+secrets, the patterns, the platform if it is Android, and the version of Xcode and the time
+limit if they were named. So the
+value alone is enough: `--attach` and `verify` compute the same from what the Mac has signed,
+and a build with another command does not fit. The tool prints the value when somebody has to
+come back for the results, with `--detach` also in a line for a script.
+
+An order that was made without the tool, for example of a repository, has another value or
+none. Then the tool can compare the key, the number of the build and the files. That this Mac
+has signed exactly these files is worth knowing by itself. But the exit code is 0 then, and a
+script sees no more than that. So `--attach` asks for the value, and ends before it has asked
+the service anything if there is none, or only a part of one. Whoever has none says so:
+`--nonce none`. Then the tool shows the whole order, and its last words are what it did not
+compare. `verify --nonce` also takes a value of the customer's own.
+
+**What we do with it.** `build-gateway` takes a statement (`204`) if it is about this
+build, this attempt and exactly the files that are stored (`400` if not, `409` when the
+build has ended). It cannot make one and does not say that a signature is right: it does
+not know the key. `GET /v1/builds/{id}` has it as `statement`, and `statement_note` when
+files came back without one; lists have neither. It is deleted together with the results,
+and when another file or another Mac takes their place. A Mac that cannot sign, or cannot
+deliver it within two minutes, ends the build as usual: the results are there, and there
+is no statement. These two minutes begin when the VM is gone. The limit of the build does
+not cut them off, and the customer never pays for more than that limit. An older program
+sends none either. While `build-gateway` is being updated, an old replica that writes a
+build drops its `nonce` and its statement. The files stay, and `--signed-by` refuses them.
+
+**A folder with old results.** A file too many would look like a result, so the tool looks
+before it orders, when nothing is paid yet. What the last build has returned, unchanged, may
+stay until the next results are accepted; then it goes. Before that the tool looks once more:
+what somebody has changed or put there while the build ran stays, and the tool names it and
+the command that fetches the results. Anything else in the folder ends the tool, and it has
+deleted nothing by then.
+
+**Who checks.** `iogrid build --signed-by KEY`, the input `signed-by` of the action, and
+`iogrid build verify` for files that are there already. For results they end with exit code 123
+when there is no statement, when it has the signature of another key, is about another build,
+source, command or setting than what was ordered, or names other files. No file is fetched
+before that. One that then arrives different does not get its name.
+
+### iOS build, v1
+
+`buildType` of the provenance is the address of this section. The statement has:
+
+| Field | Content |
+|---|---|
+| `subject` | each file with `name`, `digest.sha256` and `annotations.size` |
+| `buildDefinition.externalParameters` | the order: `source` (`kind` is `git` with `repository` and `ref`, or `upload`), `command`, `env`, `secrets` (names only), `results`, `results_on_failure` if the customer named any, `xcode`, `timeout_secs`, and `nonce` if the customer sent one |
+| `buildDefinition.internalParameters.image` | the image: `name`, `xcode` (the version that is in it), `macos`, and `made_on_this_mac` |
+| `buildDefinition.resolvedDependencies` | `source` with the `gitCommit` that was checked out, or the `sha256` of the archive; and `image` with its digest, or `base image` with the digest of the one that this Mac has made its image from |
+| `runDetails.builder` | the program and its version |
+| `runDetails.metadata` | `invocationId` is `<build_id>/<attempt_id>`; `startedOn` and `finishedOn` by the clock of the Mac |
+
+A change that a reader of v1 would misunderstand gets a new `buildType`.
+
+### iOS build that failed, v1
+
+`buildType` of the provenance is the address of this section. The files in `subject` are those
+that `results_on_failure` names, and no results. All fields are as above, with two more:
+
+| Field | Content |
+|---|---|
+| `runDetails.metadata.iogrid_exit_code` | how the command has ended, never 0; 124 when its time was over |
+| `runDetails.metadata.iogrid_failure` | `command` or `time_limit` |
+
+### Android build, v1
+
+`buildType` of the provenance is the address of this section. All fields are as in "iOS build,
+v1", with these differences: `externalParameters` has `platform`, always `android`, and no
+`xcode`; `internalParameters.image` has no `xcode` and no `macos`. The image is a Linux that
+this Mac has made, so `resolvedDependencies` has the digest of its base.
+
+### Android build that failed, v1
+
+`buildType` of the provenance is the address of this section. It is to "Android build, v1" what
+"iOS build that failed, v1" is to "iOS build, v1", with the same two fields more.
+
+### Keys
+
+The public key has to come on a way that is not ours. From our website or our API it would
+prove nothing: whoever could swap a file there could swap the key as well. So the owner of
+the Mac reads it there and gives it to the customer, best with the fingerprint on a second
+way. A new key he announces on the same way, before he builds with it; that the tool names an
+unknown key is no announcement. The old key stays good for the files that it has signed. When
+a Mac is lost, or others had access to it, to its disk or to a backup, the customer takes its
+key out at once, and builds again what he had not checked before the day on which they had
+it. If nobody knows that day, he builds everything again.
+
+There is no list of keys that are no longer valid, and no end date in a key. Each customer
+has the few keys of the Macs that he trusts. A public log with trusted times, as Sigstore
+has, would tell when something was signed. It would also show everybody who builds what,
+and when.
+
+**A customer learns of a new key only after the build.** The tool refuses the results, names
+the key and the command that fetches them once the owner has confirmed the new key, so the
+build is not lost. To say it before the build begins, we would have to know with which key the
+Mac is going to sign, and we do not: no service of ours stores a key, and a Mac shows its key
+only to people at that Mac. It would take the fingerprint in what the Mac reports about
+itself, a place for it in `workloads-svc`, and a choice among several Macs by key. Such a word
+of ours could be a warning and never a proof, because it comes from the server that need not be
+believed. That is a piece of work of its own, and there is nothing of it here.
+
+### What it does not prove
+
+- That the Mac is honest. Its owner can still see and change what happens there, the key
+  included. The signature says which Mac's key has made the statement, and no more.
+- That the program on the Mac is honest. It comes from our releases. A key that we do not
+  have protects against a server that swaps files, not against a changed program.
+- That nobody has broken out of a VM. `iogridd` and its VMs run in one account of the Mac
+  ([ADR 0001](./0001-ios-build-isolation.md)), so whoever breaks out of one can read the key
+  and sign as that Mac. Where builds of several customers run on a Mac, its signature is
+  as good as the VMs.
+- That a build is the newest one, and that it is what was ordered, if nobody compares its
+  random value, that is with `--attach --nonce none` and with `verify` without `--nonce`.
+- That a build has failed, if it returned no files for that: then its exit code is only our word.
+- That the values of the secrets were the customer's. The statement has their names only:
+  a checksum of a short secret would give it away.
+- That the app does no harm, or that a second build gives the same file. What the command
+  fetches from elsewhere, such as packages, is not in the statement.
 
 **Status:** Accepted

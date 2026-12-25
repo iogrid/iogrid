@@ -250,11 +250,27 @@ type Job struct {
 	LeaseSecs int `json:"lease_secs,omitempty"`
 	// SeenAt is when they last asked, to a tenth of LeaseSecs. nil if they never did.
 	SeenAt *time.Time `json:"-"`
+	// Nonce is a random value of the customer. The Mac signs it as a part of the order, so
+	// the statement about an older build is none about this one.
+	Nonce string `json:"nonce,omitempty"`
 	// ArtifactPaths are the patterns of what the build returns; nil for nothing.
 	ArtifactPaths []string `json:"artifact_paths"`
+	// ArtifactPathsOnFailure are the patterns of what comes back when the command fails or
+	// runs into the time limit; none for nothing.
+	ArtifactPathsOnFailure []string `json:"artifact_paths_on_failure,omitempty"`
 	// ResultsNote says why nothing comes back.
 	ResultsNote string     `json:"results_note,omitempty"`
 	Artifacts   []Artifact `json:"artifacts,omitempty"`
+	// ArtifactsOnFailure are no results. They have their own list and their own path, so
+	// that nobody who only knows Artifacts takes one for something that was built.
+	ArtifactsOnFailure []Artifact `json:"artifacts_on_failure,omitempty"`
+	// Statement is what the Mac has signed about exactly Artifacts, or of a failed build about
+	// exactly ArtifactsOnFailure; nil if it has not. A build from a list never has it, nor
+	// Measured.
+	Statement *Envelope `json:"statement,omitempty"`
+	// Failure and Measured are known when the build has ended.
+	Failure  Failure   `json:"failure,omitempty"`
+	Measured *Measured `json:"measured,omitempty"`
 	// HasSecrets stays set when the secrets themselves are gone.
 	HasSecrets bool `json:"-"`
 	// NeedsVM: a signing certificate or a profile is among them, or it is a demo. A Mac
@@ -269,6 +285,8 @@ type Job struct {
 	// SealedSecrets is only read by Store.Create. A build that comes from a store
 	// never has it: Store.Secrets does.
 	SealedSecrets []byte `json:"-"`
+	// Order is the same for the key of the order.
+	Order *Order `json:"-"`
 	// StoreFailed are the files that our store did not take from the Mac that has the build,
 	// or did not give it, by StoredFile.Place, each with the reason as the customer reads
 	// it. A file that goes through after all is taken out again.
@@ -281,12 +299,15 @@ type Job struct {
 	PurgedAt *time.Time `json:"-"`
 }
 
+// Returns reports whether anything may come back.
+func (j *Job) Returns() bool { return len(j.ArtifactPaths)+len(j.ArtifactPathsOnFailure) > 0 }
+
 // NeedsTrustedMac: private code and secrets go to trusted Macs only.
 func (b *Build) NeedsTrustedMac() bool { return b.Source == SourceUpload || b.HasSecrets }
 
-// host is what the customer reads for the computer that builds: an Android build runs on
+// Host is what the customer reads for the computer that builds: an Android build runs on
 // any kind.
-func (b *Build) host() string {
+func (b *Build) Host() string {
 	if b.Platform == PlatformAndroid {
 		return "machine"
 	}

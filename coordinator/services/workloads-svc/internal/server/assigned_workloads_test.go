@@ -132,6 +132,35 @@ func TestNoteOfAMacHasALimit(t *testing.T) {
 	}
 }
 
+// What a Mac says about a build that has ended is kept for the build-gateway, which asks for
+// it. Nothing of it makes a report fail: then nobody would know how the build has ended.
+func TestReportSaysWhoFailedAndWhatTheMacHas(t *testing.T) {
+	const mac = "55555555-5555-4555-8555-555555555555"
+	for body, want := range map[string]store.Result{
+		`"failure":"command","measured":{"xcode":"26.5"}`: {Failure: "command", Measured: `{"xcode":"26.5"}`},
+		// A program from before that.
+		`"note":""`: {},
+		`"failure":"` + strings.Repeat("x", 500) + `","measured":"` + strings.Repeat("x", 40<<10) + `"`: {Failure: strings.Repeat("x", 32) + " (cut)"},
+		`"failure":"a\u0000b"`: {Failure: "ab"}, // the database takes no zero byte
+	} {
+		st, ctx := store.NewInMemory(), context.Background()
+		if err := errors.Join(st.CreateWorkload(ctx, &store.Workload{ID: "wl", Type: store.TypeIOSBuild, Status: store.StatusRunning}),
+			st.CreateAssignment(ctx, &store.Assignment{ID: "attempt", WorkloadID: "wl", ProviderID: mac, LatestStatus: store.StatusRunning})); err != nil {
+			t.Fatal(err)
+		}
+		r := chi.NewRouter()
+		r.Group(Mount(Deps{Store: st, Dispatcher: dispatcher.New(st, nil)}))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/providers/"+mac+"/assigned-workloads/attempt/status",
+			strings.NewReader(`{"status":"failed","exit_code":65,`+body+`}`)))
+		wl, err := st.GetWorkload(ctx, "wl")
+		if w.Code != 200 || err != nil || wl.Status != store.StatusFailed || wl.Result == nil || wl.Result.ExitCode != 65 ||
+			wl.Result.Failure != want.Failure || wl.Result.Measured != want.Measured {
+			t.Errorf("%.80s: %d, %v, %+v", body, w.Code, err, wl.Result)
+		}
+	}
+}
+
 // A file comes with the number of Macs that had the build before, also of those that did
 // not begin: the build-gateway tells by it whose files count.
 func TestResultSaysWhoseItIs(t *testing.T) {
