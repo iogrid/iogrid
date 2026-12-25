@@ -62,6 +62,7 @@ type visitor struct {
 	times   *os.File // of the pictures in it
 	heard   string   // the file of the probe
 	looks   int
+	upright bool         // the app names upright positions only
 	rate    atomic.Int64 // of the line to the relay, in bytes a second; 0 = as quick as it is
 
 	mu       sync.Mutex
@@ -80,7 +81,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: try <app.zip> <folder for the results> <command of the device...>")
 		os.Exit(2)
 	}
-	v := &visitor{folder: os.Args[2], reports: "build", from: time.Now(), conns: make(chan *websocket.Conn, 1), results: map[string]any{}}
+	v := &visitor{folder: os.Args[2], reports: "build", upright: os.Getenv("TRY") == "upright", from: time.Now(), conns: make(chan *websocket.Conn, 1), results: map[string]any{}}
 	err := v.run(os.Args[1], os.Args[3:])
 	if err != nil {
 		v.wrong = append(v.wrong, err.Error())
@@ -195,12 +196,13 @@ func (v *visitor) run(app string, command []string) error {
 	}
 	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"turns_in_code", v.turnsInCode}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
 	if only := strings.Fields(os.Getenv("PARTS")); len(only) > 0 {
 		parts = slices.DeleteFunc(parts, func(p part) bool { return !slices.Contains(only, p.name) })
+		slices.SortFunc(parts, func(a, b part) int { return slices.Index(only, a.name) - slices.Index(only, b.name) })
 	}
 	frozen := map[string][]float64{}
 	for _, part := range parts {

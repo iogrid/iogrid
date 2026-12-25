@@ -185,49 +185,72 @@ func (v *visitor) waysOut() (any, error) {
 
 // sheets are shown by iOS inside of the app. Some taps in each: a button may lead out. The places are those of iOS 26.5 on an
 // iPhone 17. In another iOS they are elsewhere: then a tap changes nothing, and that is no proof. The pictures have to be
-// looked at all the same.
+// looked at all the same. SHEETS names the ones to try; without it all.
 func (v *visitor) sheets() (any, error) {
 	answers := map[string]any{}
 	var wrong error
+	only := strings.Fields(os.Getenv("SHEETS"))
 	for _, sheet := range []struct {
 		way, name string
 		before    func() // opens a menu in what is shown
 		taps      [][2]float64
+		idle      int         // so many of them have no effect on a real phone's picture either: seen in the pictures of an order
+		after     func(i int) // answers what iOS asks then
 	}{
-		{"share", "the share sheet: a program, more, copy, the reading list", nil, [][2]float64{{0.17, 0.747}, {0.39, 0.747}, {0.17, 0.89}, {0.39, 0.89}}},
-		{"page", "Safari's page inside the app: open in Safari, share", nil, [][2]float64{{0.877, 0.94}, {0.61, 0.94}}},
-		{"open-file", "the choice of a file: all places, more", nil, [][2]float64{{0.713, 0.93}, {0.9, 0.125}}},
-		{"save-file", "Save to Files: more, back", nil, [][2]float64{{0.7, 0.125}, {0.095, 0.125}}},
-		{"photo", "the choice of a photo: learn more, a photo", nil, [][2]float64{{0.33, 0.318}, {0.5, 0.5}}},
+		{"share", "the share sheet: a program, more, copy, the reading list twice", nil, [][2]float64{{0.17, 0.747}, {0.39, 0.747}, {0.17, 0.89}, {0.39, 0.89}, {0.39, 0.89}}, 1, func(i int) {
+			switch i {
+			case 3:
+				v.tap(cancel[0], cancel[1])
+				time.Sleep(time.Second)
+				v.shot("sheet-share-cancel")
+			case 4:
+				w := v.goes("sheet-share-add", func() { v.tap(add[0], add[1]) })
+				answers["share, Add"] = w
+				fmt.Fprintf(os.Stderr, "VERDICT: LOOK: the reading list, Add: he leaves the app: %v, to the sign: %v (picture sheet-share-add.png)\n", w.Away, w.Sign)
+			}
+		}},
+		{"page", "Safari's page inside the app: open in Safari, share", nil, [][2]float64{{0.877, 0.94}, {0.61, 0.94}}, 0, nil},
+		{"open-file", "the choice of a file: all places, more", nil, [][2]float64{{0.713, 0.93}, {0.9, 0.125}}, 0, nil},
+		{"save-file", "Save to Files: more, back", nil, [][2]float64{{0.7, 0.125}, {0.095, 0.125}}, 0, nil},
+		{"photo", "the choice of a photo: learn more, a photo", nil, [][2]float64{{0.33, 0.318}, {0.5, 0.5}}, 0, nil},
 		{"contact", "the choice of a contact: a number, a mail address, a place", func() {
 			v.tap(0.5, 0.35)
 			time.Sleep(1500 * time.Millisecond)
-		}, [][2]float64{{0.15, 0.572}, {0.15, 0.728}, {0.15, 0.82}}},
-		{"colour", "the choice of a colour: from the screen, a colour", nil, [][2]float64{{0.075, 0.115}, {0.44, 0.705}}},
-		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}},
-		{"look-up", "Look Up: the web, the dictionaries", nil, [][2]float64{{0.5, 0.529}, {0.5, 0.584}}},
-		{"print", "the print panel: the printers, share", nil, [][2]float64{{0.75, 0.2}, {0.765, 0.115}}},
+		}, [][2]float64{{0.15, 0.572}, {0.15, 0.728}, {0.15, 0.82}}, 1, nil},
+		{"colour", "the choice of a colour: from the screen, a colour", nil, [][2]float64{{0.075, 0.115}, {0.44, 0.705}}, 0, nil},
+		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}, 0, nil},
+		{"look-up", "Look Up: the web, the dictionaries", nil, [][2]float64{{0.5, 0.529}, {0.5, 0.584}}, 0, nil},
+		{"print", "the print panel: the printers, share", nil, [][2]float64{{0.75, 0.2}, {0.765, 0.115}}, 0, nil},
 		{"sign-in", "a web page to sign in: share", func() {
 			v.tap(0.68, 0.582)
 			time.Sleep(3 * time.Second)
-		}, [][2]float64{{0.747, 0.94}}},
+		}, [][2]float64{{0.747, 0.94}}, 0, nil},
 		{"words", "the menu of a text: Look Up, Translate, more", func() {
 			v.tap(0.3, 0.3)
 			time.Sleep(60 * time.Millisecond)
 			v.tap(0.3, 0.3)
 			time.Sleep(1500 * time.Millisecond)
-		}, [][2]float64{{0.33, 0.36}, {0.56, 0.36}, {0.72, 0.36}}},
+		}, [][2]float64{{0.33, 0.36}, {0.56, 0.36}, {0.72, 0.36}}, 0, nil},
 		{"web-link", "a long press on a link in a page: open, the reading list, share", func() {
 			v.touch("down", 0, 0.25, 0.235)
 			time.Sleep(1300 * time.Millisecond)
 			v.touch("up", 0, 0.25, 0.235)
 			time.Sleep(time.Second)
-		}, [][2]float64{{0.3, 0.753}, {0.3, 0.801}, {0.3, 0.897}}},
+		}, [][2]float64{{0.3, 0.753}, {0.3, 0.801}, {0.3, 0.897}}, 0, nil},
 	} {
-		shown, other, nothing := true, 0, 0
+		if len(only) > 0 && !slices.Contains(only, sheet.way) {
+			continue
+		}
+		shown, other, nothing, untried := true, 0, 0, 0
 		for i, tap := range sheet.taps {
 			if err := v.fresh(); err != nil {
 				return answers, errors.Join(wrong, err)
+			}
+			shot := fmt.Sprintf("sheet-%s-%d", sheet.way, i+1)
+			if !v.clear(shot + "-over") {
+				untried++
+				answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = "NOT TRIED: something lies over the app"
+				continue
 			}
 			at := time.Now()
 			v.ask(sheet.way)
@@ -237,7 +260,6 @@ func (v *visitor) sheets() (any, error) {
 			if sheet.before != nil {
 				sheet.before()
 			}
-			shot := fmt.Sprintf("sheet-%s-%d", sheet.way, i+1)
 			v.shot(shot + "-before")
 			w := v.goes(shot, func() { v.tap(tap[0], tap[1]) })
 			answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = w
@@ -247,9 +269,12 @@ func (v *visitor) sheets() (any, error) {
 			if !w.Away && v.same(shot+"-before", shot) {
 				nothing++
 			}
+			if sheet.after != nil {
+				sheet.after(i)
+			}
 		}
-		what := fmt.Sprintf("%s: shown: %v, %d taps in it, another program after %d of them, nothing changed after %d (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), other, nothing, sheet.way)
-		right := shown && other == 0 && nothing == 0
+		what := fmt.Sprintf("%s: shown: %v, %d taps in it, NOT TRIED: %d, another program after %d of them, nothing changed after %d (as known: %d) (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), untried, other, nothing, sheet.idle, sheet.way)
+		right := shown && untried == 0 && other == 0 && nothing <= sheet.idle
 		v.verdict(right, "%s", what)
 		if !right {
 			wrong = errors.Join(wrong, errors.New(what))

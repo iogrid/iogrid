@@ -9,6 +9,8 @@
 # QUICK=1: without the step before the phone; compiler and covers have to be right already.
 # PARTS="place upper_edge": the first run tries only these parts of the trial. PARTS_AGAIN: the second one.
 # ONCE=1: there is no second run.
+# SHEETS="share page": of the choosers of iOS only these.
+# UPRIGHT="edges honest": before all of it one more run with these parts and an app that names upright positions only.
 cd "$(dirname "$0")" || exit 1
 export TRY_ON_MAC=1
 
@@ -26,6 +28,9 @@ prepare() {
     -module-cache-path work/modules probe/Probe.swift -o work/probe/Probe.app/Probe 2> build/probe.txt || { grep -E 'error:|", referenced from:|^ld: ' build/probe.txt; return 1; }
   cp probe/Info.plist work/probe/Probe.app/
   ditto -c -k --keepParent work/probe/Probe.app work/app.zip || return 1
+  # The same app, but its list of positions has no Landscape in it.
+  mkdir -p work/upright && cp -R work/probe/Probe.app work/upright/ && sed '/Landscape/d' probe/Info.plist > work/upright/Probe.app/Info.plist || return 1
+  ditto -c -k --keepParent work/upright/Probe.app work/upright.zip || return 1
   [ -z "${QUICK:-}" ] || return 0
   ./phone.test -test.v -test.run '^TestCoverOnMac$' 2>&1 | tee build/covers.txt
   local code="${PIPESTATUS[0]}"
@@ -67,13 +72,20 @@ new_phone() {
   xcrun simctl delete "$udid" && xcrun simctl create "$name" "$name" && xcrun simctl list devices available --json
 }
 
+if [ -n "${UPRIGHT:-}" ]; then
+  mkdir -p build/upright
+  TRY=upright PARTS="$UPRIGHT" ./try work/upright.zip build/upright bash demo/run.sh 2>&1 | tee build/log-upright.txt
+  [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
+  xcrun simctl shutdown all
+fi
 ./try work/app.zip build bash demo/run.sh 2>&1 | tee build/log.txt
 [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
 xcrun simctl shutdown all
 if ! grep -q 'the visitor has the phone' build/log.txt; then
   # At least what needs no screen program.
   TRY_APP="$PWD/work/app.zip" ./phone.test -test.v -test.run '^TestOnMac$' -test.timeout 15m 2>&1 | tee build/phone.txt
-elif [ -z "${ONCE:-}" ]; then
+fi
+if grep -q 'the visitor has the phone' build/log.txt && [ -z "${ONCE:-}" ]; then
   # Once more, with new covers.
   cp build/closed.txt build/memory.txt build/again/ 2> /dev/null
   uncover

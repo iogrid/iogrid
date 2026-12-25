@@ -106,8 +106,31 @@ final class Pad: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { say("cancelled", event) }
 }
 
-/// A list that says how far it is, and two pages that say when a finger leads back to the first one.
-final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINavigationControllerDelegate, CLLocationManagerDelegate {
+/// What apps have at their edges: a list that says how far it is, two pages that say when a finger leads back to the first
+/// one, drawers that hear only a finger from the very edge, a sheet with a handle near the lower edge, a slider, tabs, a map.
+final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINavigationControllerDelegate, CLLocationManagerDelegate,
+                  UITabBarControllerDelegate, MKMapViewDelegate {
+    @objc func drawer(_ finger: UIScreenEdgePanGestureRecognizer) {
+        if finger.state == .began { Heard.tell("drawer", finger.edges == .left ? "left" : "right") }
+    }
+
+    private var pulled = false
+
+    @objc func handle(_ finger: UIPanGestureRecognizer) {
+        if finger.state == .began { pulled = false }
+        guard !pulled, finger.translation(in: finger.view).y < -200 else { return }
+        pulled = true
+        Heard.tell("sheet-up", true)
+    }
+
+    @objc func slid(_ slider: UISlider) { Heard.tell("slider", Double(slider.value)) }
+
+    func tabBarController(_ tabs: UITabBarController, didSelect page: UIViewController) { Heard.tell("tab", tabs.selectedIndex) }
+
+    func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
+        Heard.tell("region", [map.region.center.latitude, map.region.center.longitude])
+    }
+
     func tableView(_ list: UITableView, numberOfRowsInSection section: Int) -> Int { return 200 }
 
     func tableView(_ list: UITableView, cellForRowAt at: IndexPath) -> UITableViewCell {
@@ -149,13 +172,20 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
     private var looks = 0
     private var since = CACurrentMediaTime()
 
-    private var ways: UIInterfaceOrientationMask = .allButUpsideDown
+    // An app that names upright positions only stays upright, until it turns itself in code.
+    private var ways: UIInterfaceOrientationMask = {
+        let named = Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations") as? [String] ?? []
+        return named.contains { $0.contains("Landscape") } ? .allButUpsideDown : .portrait
+    }()
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return ways }
 
-    /// As a game does that has only one position, however the phone is held.
+    /// As a game does that has only one position, however the phone is held. The corners do nothing any more: what they open
+    /// would lie over the pad.
     private func lie(_ only: UIInterfaceOrientationMask) {
         ways = only
+        pad.left = {}
+        pad.right = {}
         setNeedsUpdateOfSupportedInterfaceOrientations()
         view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: only)) { Heard.tell("lies not", "\($0)") }
     }
@@ -181,12 +211,16 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
         center.addObserver(self, selector: #selector(front(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(front(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(covered), name: UIApplication.willResignActiveNotification, object: nil)
         Timer.scheduledTimer(timeInterval: 0.1, target: self, selector: #selector(leave), userInfo: nil, repeats: true)
     }
 
     @objc private func front(_ note: Notification) {
         Heard.tell(note.name == UIApplication.didBecomeActiveNotification ? "front" : "away", true)
     }
+
+    /// Something of iOS stands over the app, or it goes away.
+    @objc private func covered() { Heard.tell("covered", true) }
 
     @objc private func leave() {
         let path = NSHomeDirectory() + "/Documents/do"
@@ -239,6 +273,41 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
         case "landscape-left": lie(.landscapeLeft)
         case "landscape-right": lie(.landscapeRight)
         case "as-held": lie(.allButUpsideDown)
+        case "drawers":
+            for side in [UIRectEdge.left, UIRectEdge.right] {
+                let finger = UIScreenEdgePanGestureRecognizer(target: rows, action: #selector(Rows.drawer(_:)))
+                finger.edges = side
+                view.addGestureRecognizer(finger)
+            }
+            let handle = UIView(frame: CGRect(x: view.bounds.midX - 60, y: view.bounds.maxY - 54, width: 120, height: 44))
+            handle.backgroundColor = .systemPink
+            handle.addGestureRecognizer(UIPanGestureRecognizer(target: rows, action: #selector(Rows.handle(_:))))
+            view.addSubview(handle)
+            Heard.tell("sheet", way)
+        case "slider":
+            let slider = UISlider(frame: CGRect(x: 0, y: view.bounds.midY, width: view.bounds.width, height: 44))
+            slider.addTarget(rows, action: #selector(Rows.slid(_:)), for: .valueChanged)
+            view.addSubview(slider)
+            Heard.tell("sheet", way)
+        case "tabs":
+            let tabs = UITabBarController()
+            tabs.viewControllers = ["star", "heart", "house", "gear"].map { name in
+                let page = UIViewController()
+                page.view.backgroundColor = .systemTeal
+                page.tabBarItem = UITabBarItem(title: name, image: UIImage(systemName: name), tag: 0)
+                return page
+            }
+            tabs.delegate = rows
+            tabs.modalPresentationStyle = .fullScreen
+            present(tabs, animated: false) { Heard.tell("sheet", way) }
+        case "map-edge":
+            let map = MKMapView(frame: view.bounds)
+            view.addSubview(map)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                map.delegate = self.rows
+                Heard.tell("region", [map.region.center.latitude, map.region.center.longitude])
+                Heard.tell("sheet", way)
+            }
         case "place":
             rows.askWhere()
         case "map":
@@ -401,5 +470,10 @@ final class Program: UIResponder, UIApplicationDelegate {
         watchTheMainThread()
         Heard.tell("keychain", keychain())
         return true
+    }
+
+    /// iOS asks this and not the Info.plist when an app has it. So an app can turn itself without naming it anywhere.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        return .allButUpsideDown
     }
 }
