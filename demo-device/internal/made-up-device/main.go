@@ -134,9 +134,13 @@ func (r *row) wake() {
 	}
 }
 
-// do takes the next step, after a word from more.
+// do takes the next step, after a word from more. The word can come late, for a step that is done already.
 func (r *row) do(ctx context.Context) error {
 	r.mu.Lock()
+	if len(r.all) == 0 {
+		r.mu.Unlock()
+		return nil
+	}
 	s := r.all[0]
 	r.all = r.all[1:]
 	left := len(r.all)
