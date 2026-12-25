@@ -473,6 +473,48 @@ test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   await context.close();
 });
 
+// Nothing ends a phone but its visitor, its maker, and a fault.
+test("who closes everything finds his phone again with the same link, as he left it", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const { context, page, wrong } = await visitor(browser);
+  const link = await stage.link();
+  await page.goto(link);
+  const phone = await openPhone(page);
+  const mac = await stage.mac();
+  await hasColour(phone, "start");
+  await isLive(phone);
+  await screen(phone).click();
+  await hasColour(phone, "tapped");
+  await dot(phone).click();
+  await expect(phone.getByText("If you only close this window, the phone goes on")).toBeVisible();
+  await phone.close();
+  await page.close();
+  await sleep(35_000); // a visitor in the line has lost his place by now
+
+  const later = await context.newPage();
+  await later.goto(link);
+  await expect(later.getByRole("heading", { name: "The window with the phone was closed." })).toBeVisible();
+  const again = await openPhone(later, later.getByRole("button", { name: "Open it again" }));
+  await hasColour(again, "tapped");
+  await isLive(again);
+  expect(wrong).toEqual([]);
+
+  // Another browser does not get it: the link is no key to what he does.
+  const other = await visitor(browser);
+  await other.page.goto(link);
+  const theirs = await openPhone(other.page);
+  await expect(theirs.getByRole("heading", { name: "Someone is using this link right now." })).toBeVisible();
+  await other.context.close();
+
+  await ends(again);
+  await expect(later.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+  expect(await mac.ended).toBe(0);
+  await later.goto("about:blank");
+  await later.goto(link);
+  await expect(starts(later), "what is over is forgotten").toBeEnabled();
+  await context.close();
+});
+
 // There is no workloads-svc on this stage, so this test says what it says about the builds.
 // The number itself, from the real one, is in coordinator/tests/builds.
 test("a visitor who has builds before him reads how many", async ({ browser }) => {
