@@ -5440,10 +5440,11 @@ fn a_mac_carries_one_for_android_beside_the_iphone() {
     assert_eq!((s.vms(), s.fewer_than_wanted()), (2, None));
 }
 
-// A customer may ask for more than the owner wants to give.
+// A customer may ask for more than the owner wants to give, and 0 says nothing: it gets what
+// there is for one machine.
 #[tokio::test]
 async fn two_processors_stay_free_for_the_owner() {
-    for (asked, given) in [(64, "--cpu 8"), (1, "--cpu 4")] {
+    for (asked, given) in [(64, "--cpu 8"), (5, "--cpu 5"), (1, "--cpu 4"), (0, "--cpu 8")] {
         let mac = Mac::new();
         let mut a = build(ONE, "true");
         a["cpu"] = asked.into();

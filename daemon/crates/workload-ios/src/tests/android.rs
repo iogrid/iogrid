@@ -394,8 +394,8 @@ async fn builds_for_both_run_one_after_the_other() {
             .any(|c| c.starts_with("run ") && c.contains(vm))
     };
     assert!(run(ONE) && run(TWO));
-    // The machine for the iPhone is as it was.
-    let set = format!("set iogridd-ios-{ONE} --memory 8192 --cpu 4\n");
+    // The order for the iPhone names no processors: all but the owner's two.
+    let set = format!("set iogridd-ios-{ONE} --memory 8192 --cpu 8\n");
     assert!(calls.contains(&set), "{calls}");
     let all = "memory_mib=28672&";
     wait_for("the memory", || service.last_poll().contains(all)).await;
@@ -512,9 +512,7 @@ fn go(mac: &Mac, machine: &str) {
 #[tokio::test]
 async fn with_16_gb_an_iphone_and_an_android_phone_run_side_by_side() {
     let (mac, settings) = a_mac_with(16).await;
-    let mut asks_for_many = build(ONE, UNTIL_GO);
-    asks_for_many["cpu"] = 64.into();
-    let service = Service::new(vec![asks_for_many]).await;
+    let service = Service::new(vec![build(ONE, UNTIL_GO)]).await;
     service.seen().source = archive(&[]);
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     service.hears(ONE, "ios begins").await;
@@ -538,7 +536,7 @@ async fn with_16_gb_an_iphone_and_an_android_phone_run_side_by_side() {
     go(&mac, &iphone);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
 
-    // The iPhone can have the processors that it can have alone.
+    // The order for the iPhone names no processors: it has those that it would have alone.
     let calls = mac.read("calls");
     for set in [
         format!("set {iphone} --memory 8192 --cpu 6"),
