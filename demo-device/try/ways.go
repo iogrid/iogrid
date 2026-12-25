@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -185,11 +186,16 @@ func (v *visitor) waysOut() (any, error) {
 
 // sheets are shown by iOS inside of the app. Some taps in each: a button may lead out. The places are those of iOS 26.5 on an
 // iPhone 17. In another iOS they are elsewhere: then a tap changes nothing, and that is no proof. The pictures have to be
-// looked at all the same. SHEETS names the ones to try; without it all.
+// looked at all the same. SHEETS names the ones to try, "page share:4,5" only
+// these taps of the second; without it all.
 func (v *visitor) sheets() (any, error) {
 	answers := map[string]any{}
 	var wrong error
-	only := strings.Fields(os.Getenv("SHEETS"))
+	only := map[string]string{}
+	for _, one := range strings.Fields(os.Getenv("SHEETS")) {
+		way, taps, _ := strings.Cut(one, ":")
+		only[way] = taps
+	}
 	for _, sheet := range []struct {
 		way, name string
 		before    func() // opens a menu in what is shown
@@ -254,11 +260,16 @@ func (v *visitor) sheets() (any, error) {
 			}
 		}},
 	} {
-		if len(only) > 0 && !slices.Contains(only, sheet.way) {
+		wanted, named := only[sheet.way]
+		if len(only) > 0 && !named {
 			continue
 		}
-		shown, other, nothing, untried := true, 0, 0, 0
+		shown, tried, other, nothing, untried := true, 0, 0, 0, 0
 		for i, tap := range sheet.taps {
+			if wanted != "" && !slices.Contains(strings.Split(wanted, ","), strconv.Itoa(i+1)) {
+				continue
+			}
+			tried++
 			if err := v.fresh(); err != nil {
 				return answers, errors.Join(wrong, err)
 			}
@@ -289,7 +300,7 @@ func (v *visitor) sheets() (any, error) {
 				sheet.after(i)
 			}
 		}
-		what := fmt.Sprintf("%s: shown: %v, %d taps in it, NOT TRIED: %d, another program after %d of them, nothing changed after %d (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), untried, other, nothing, sheet.way)
+		what := fmt.Sprintf("%s: shown: %v, %d taps in it, NOT TRIED: %d, another program after %d of them, nothing changed after %d (LOOK: pictures sheet-%s*.png)", sheet.name, shown, tried, untried, other, nothing, sheet.way)
 		right := shown && untried == 0 && other == 0 && nothing == 0
 		v.verdict(right, "%s", what)
 		if !right {

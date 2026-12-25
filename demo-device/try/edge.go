@@ -293,9 +293,11 @@ func (v *visitor) edges() (any, error) {
 func (v *visitor) turnsInCode() (any, error) {
 	answers := map[string]any{}
 	var wrong error
-	times := 0 // iOS came
+	times := 0         // iOS came
+	var last time.Time // when it did
 	for _, p := range []position{{"portrait", "landscape-right"}, {"portrait", "landscape-left"}} {
 		for _, at := range [][2]float64{{0.001, 0.15}, {0.001, 0.85}, {0.999, 0.15}, {0.999, 0.85}} {
+			time.Sleep(time.Until(last.Add(16 * time.Second))) // sooner the sign would come first: it is not alone then
 			if err := v.lies(p); err != nil {
 				return answers, errors.Join(wrong, err)
 			}
@@ -307,11 +309,11 @@ func (v *visitor) turnsInCode() (any, error) {
 				answers[name] = "nothing of iOS"
 				continue
 			}
-			times++
+			times, last = times+1, time.Now()
 			shot := fmt.Sprintf("code-%s-%.0f-%.0f", p.app, at[0], at[1]*100)
 			v.shot(shot)
 			touched := v.tap(0.5, 0.55)
-			front, back := v.hears(from, "front", 5*time.Second)
+			front, back := v.hears(from, "front", 10*time.Second)
 			time.Sleep(700 * time.Millisecond)
 			v.shot(shot + "-after")
 			sign, answersIt := v.isSign(shot+"-after"), v.arrives()
