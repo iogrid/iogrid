@@ -153,9 +153,12 @@ pub(crate) struct Record {
     pub(crate) macos: String,
     /// The image it was made from, or that it is.
     pub(crate) from: String,
-    /// See [`RECIPE`], and [`android::RECIPE`]. A ready-made image has none until its iPhone
-    /// has started once, see [`crate::make::warm`].
+    /// See [`RECIPE`], and for Android [`android::NUMBER`]. A ready-made image has none until
+    /// its iPhone has started once, see [`crate::make::warm`].
     pub(crate) recipe: u32,
+    /// See [`android::RECIPE`]. Images from before there was a second one say nothing.
+    #[serde(skip_serializing_if = "is_none")]
+    pub(crate) android_recipe: u32,
     /// The iPhone in it has never started. The image is good for builds, and a copy of it
     /// gets the start.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -177,6 +180,10 @@ fn is_for_the_iphone(platform: &Platform) -> bool {
     *platform == Platform::Ios
 }
 
+fn is_none(number: &u32) -> bool {
+    *number == 0
+}
+
 impl Record {
     pub(crate) fn read(folder: &Path) -> Option<Self> {
         let text = std::fs::read(folder.join(RECORD)).ok()?;
@@ -195,7 +202,10 @@ impl Record {
 
     /// This version of the program would make it in another way, or has to finish it.
     pub(crate) fn is_older(&self) -> bool {
-        self.made_here() && (self.recipe < RECIPE || self.cold)
+        match self.platform {
+            Platform::Ios => self.made_here() && (self.recipe < RECIPE || self.cold),
+            Platform::Android => self.android_recipe < android::RECIPE,
+        }
     }
 
     /// Fetched as a whole. The one for Android never is, though it has no Xcode.
@@ -270,7 +280,7 @@ impl Job {
         match self {
             Self::Make(x) => format!("{} {}", x.version, x.build),
             Self::Fetch(r) => r.pinned(),
-            Self::Android => android::image_name(android::RECIPE),
+            Self::Android => format!("Android {}", android::RECIPE),
             Self::Look(r) => format!("look into {}", r.pinned()),
             Self::Warm(r) => format!("warm {}", r.pinned()),
         }
@@ -284,7 +294,7 @@ impl Job {
     }
 
     /// The image that it brings.
-    fn brings(&self, image: &Image) -> bool {
+    pub(crate) fn brings(&self, image: &Image) -> bool {
         let r = &image.record;
         r.platform == self.platform()
             && match self {
@@ -292,7 +302,7 @@ impl Job {
                 Self::Fetch(ready) => r.from == ready.pinned(),
                 Self::Look(ready) => r.from == ready.pinned() && r.pods.is_some(),
                 Self::Warm(ready) => r.from == ready.pinned() && !r.is_cold_as_fetched(),
-                Self::Android => r.recipe == android::RECIPE,
+                Self::Android => !r.is_older(),
             }
     }
 
@@ -535,7 +545,7 @@ impl Images {
                     let entry = self.entry(&record.xcode)?;
                     !record.made_here() && record.from != entry.pinned()
                 }
-                // It has its number in its name, and the service asks for that.
+                // Builds use an older one until the new one is here.
                 Platform::Android => false,
             };
             let whole = FILES.iter().all(|f| folder.join(f).exists());
@@ -568,8 +578,8 @@ impl Images {
         self.catalog.iter().find(of).map(|r| r.xcode)
     }
 
-    /// The image for a build: one that was made here first. An image for one platform is
-    /// never one for the other, whatever its name.
+    /// The image for a build: one that was made here first, for Android the newest. An image
+    /// for one platform is never one for the other, whatever its name.
     pub(crate) fn of(&self, platform: Platform, name: &str) -> Option<Image> {
         let mut images = self.here();
         images.retain(|i| i.record.platform == platform);
@@ -579,7 +589,10 @@ impl Images {
                 images.retain(|i| i.record.xcode == xcode);
                 images.sort_by_key(|i| !i.record.made_here());
             }
-            Platform::Android => images.retain(|i| android::image_name(i.record.recipe) == name),
+            Platform::Android => {
+                images.retain(|_| name == android::NAME);
+                images.sort_by_key(|i| std::cmp::Reverse(i.record.android_recipe));
+            }
         }
         images.into_iter().next()
     }
@@ -603,7 +616,7 @@ impl Images {
                 let entry = self.entry(&i.record.xcode);
                 entry.map(|e| e.names().to_vec()).unwrap_or_default()
             }
-            Platform::Android => vec![android::image_name(i.record.recipe)],
+            Platform::Android => vec![android::NAME.into()],
         };
         let mut names: Vec<String> = images.into_iter().flat_map(names).collect();
         names.sort();
@@ -637,6 +650,16 @@ impl Images {
         })
     }
 
+    /// Builds have an older image until this job is done, and wait only while it runs.
+    fn renews(&self, job: &Job) -> bool {
+        // The one for Android is made anew: no copy, and so no image `before` it.
+        let older = || self.of(Platform::Android, android::NAME);
+        match job {
+            Job::Android => older().is_some_and(|i| i.record.is_older()),
+            _ => self.before(job).is_some(),
+        }
+    }
+
     /// What betters a ready-made image that is here and can be done now.
     pub(crate) async fn to_better(&self) -> Option<Job> {
         self.nothing_begun().ok()?;
@@ -654,12 +677,12 @@ impl Images {
     }
 
     /// The image that a build has chosen, or the version of it that has taken its place since.
-    /// One for Android has its version in its name, and nothing takes its place.
     pub(crate) fn as_it_is_now(&self, image: &Image) -> Image {
-        if image.record.platform == Platform::Android {
-            return image.clone();
-        }
-        let of = |r: &Record| (r.xcode.clone(), r.build.clone(), r.from.clone());
+        let of = |r: &Record| match r.platform {
+            Platform::Ios => Some((r.xcode.clone(), r.build.clone(), r.from.clone())),
+            // Each is the one image for Android, whatever it was made from.
+            Platform::Android => None,
+        };
         let same = |i: &Image| of(&i.record) == of(&image.record);
         let new = || self.here().into_iter().find(same);
         let gone = !self.vm(&image.name).exists();
@@ -670,8 +693,9 @@ impl Images {
     pub(crate) async fn stays_older(&self) -> Option<String> {
         let own = Xcode::of_this_mac(self, &self.tools.xcode).await.ok();
         let ready = self.catalog.iter().map(|r| Job::Warm(*r));
-        for job in own.map(Job::Make).into_iter().chain(ready) {
-            if self.before(&job).is_some() {
+        let all = own.map(Job::Make).into_iter().chain(ready);
+        for job in all.chain([Job::Android]) {
+            if self.renews(&job) {
                 if let Err(why) = self.room_for(&job).await {
                     return Some(why);
                 }
@@ -1111,12 +1135,12 @@ impl Images {
             self.failed(broken, job).await;
             let last = self.failure(job).unwrap_or_default();
             let tries = last.times;
-            let most = match self.before(job) {
+            let most = match self.renews(job) {
                 // It takes minutes of this Mac, and each build can do without it.
-                Some(_) if last.for_good > 0 || job.gives_way() => MOST_TRIES_AGAIN,
-                Some(_) => MOST_TRIES_RENEWED,
-                None if self.steps_done(platform) > 0 => MOST_TRIES_BEGUN,
-                None => MOST_TRIES,
+                true if last.for_good > 0 || job.gives_way() => MOST_TRIES_AGAIN,
+                true => MOST_TRIES_RENEWED,
+                false if self.steps_done(platform) > 0 => MOST_TRIES_BEGUN,
+                false => MOST_TRIES,
             };
             match broken {
                 Broken::Off(why) if tries >= most => {
@@ -1178,9 +1202,8 @@ impl Images {
         let same = match job {
             Job::Make(xcode) => making.is_some_and(|r| r.build == xcode.build),
             Job::Fetch(_) | Job::Look(_) | Job::Warm(_) => false,
-            Job::Android => {
-                making.is_some_and(|r| r.recipe == android::RECIPE && r.from == android::BASE)
-            }
+            Job::Android => making
+                .is_some_and(|r| r.android_recipe == android::RECIPE && r.from == android::BASE),
         };
         if self.vm(vm).exists() {
             // It still runs if this program was killed.
@@ -1231,14 +1254,10 @@ impl Images {
         // The owner's number is for each platform: an image for one is no other one for the
         // other.
         images.retain(|i| i.record.platform == new.record.platform);
-        // One that is made again takes the place of the old one of its version.
+        // One that is made again takes the place of the old one of its version. For Android
+        // there is one version, for all that the service asks for is one name.
         let same = |i: &Image| i.record.xcode == new.record.xcode && i.name != new.name;
-        // For Android it takes no place: builds ask for the older one until the service asks
-        // for the new one.
-        let replaces = |i: &Image| {
-            let same_ready_made = new.record.is_ready_made() && i.record.from == new.record.from;
-            new.record.made_here() || same_ready_made
-        };
+        let replaces = |i: &Image| !new.record.is_ready_made() || i.record.from == new.record.from;
         let replaced = images.extract_if(.., |i| same(i) && replaces(i));
         let mut old: Vec<Image> = replaced.collect();
         images.retain(|i| i.name != new.name);
@@ -1277,7 +1296,8 @@ impl Images {
             }
         }
         for old in here.iter().filter(|i| i.record.is_older()) {
-            let newer = |i: &Image| i.record.build == old.record.build && !i.record.is_older();
+            let of = |r: &Record| (r.platform, r.build.clone());
+            let newer = |i: &Image| of(&i.record) == of(&old.record) && !i.record.is_older();
             if here.iter().any(newer) {
                 if let Err(why) = self.delete(&old.name).await {
                     tracing::warn!(why, "cannot delete an old image");
@@ -1349,7 +1369,7 @@ impl Images {
         let id = Uuid::new_v4().simple().to_string();
         let what = match record.platform {
             Platform::Ios => record.xcode.clone(),
-            Platform::Android => format!("android-{}", record.recipe),
+            Platform::Android => format!("android-{}", record.android_recipe),
         };
         let name = format!("{IMAGE}{what}-{}", &id[..8]);
         let to = self.vm(&name);

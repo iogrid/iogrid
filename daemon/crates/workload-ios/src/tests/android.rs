@@ -3,10 +3,14 @@
 //! Google's licence or fetch its kit.
 
 use super::*;
-use crate::android::{image_name, Archive, Kit, Linux, BASE, RECIPE};
+use crate::android::{Archive, Kit, Linux, BASE, NAME, NUMBER, RECIPE};
 use crate::api::Assignment;
 use crate::platform::Platform::{Android, Ios};
 use crate::scripts::Pattern;
+
+/// Where a machine has our help for React Native, from the home of the stand-in.
+const HERMES: &str = "root/usr/local/bin/iogrid-hermesc";
+const FOR_GRADLE: &str = ".gradle/init.d/iogrid.gradle";
 
 /// What the machines find outside: Java and Node, and a kit with one file in each part.
 const INTERNET: &str = r##"
@@ -206,7 +210,8 @@ async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
 
     let image = mac.image_for_android();
     let record = Record::read(&image).unwrap();
-    assert_eq!((record.platform, record.recipe), (Android, 1));
+    assert_eq!((record.platform, record.recipe), (Android, NUMBER));
+    assert_eq!(record.android_recipe, RECIPE);
     assert_eq!((record.from.as_str(), record.slow.as_str()), (BASE, ""));
     let home = image.join("home");
     let read = |name: &str| std::fs::read_to_string(home.join(name)).unwrap();
@@ -228,6 +233,13 @@ async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
         let at = at.unwrap_or_else(|| panic!("{step} in {done}"));
         rest = &rest[at..];
     }
+    assert!(installs_a_compiler(&done), "{done}");
+    // The file for Gradle names the program by the place where it is.
+    assert_eq!(read(HERMES), include_str!("../../android/iogrid-hermesc"));
+    let gradle = read(FOR_GRADLE);
+    assert_eq!(gradle, include_str!("../../android/iogrid.gradle"));
+    let there = HERMES.strip_prefix("root").unwrap();
+    assert!(gradle.contains(&format!("set('{there}')")), "{gradle}");
     let agent = "root/etc/systemd/system/tart-guest-agent.service.d/iogrid.conf";
     assert_eq!(read(agent), "[Service]\nOOMPolicy=continue\n");
     // The phone has shown a picture, and it has ended.
@@ -890,6 +902,8 @@ async fn an_image_with_which_no_android_build_would_work_does_not_count() {
     for (fault, words) in [
         ("licence", "another licence"),
         ("java", "a build would not work"),
+        ("make", "a build would not work"),
+        ("g++", "a build would not work"),
         ("disk", "the larger disk failed"),
         ("sum", "this is not the file that iogrid knows"),
     ] {
@@ -904,9 +918,10 @@ async fn an_image_with_which_no_android_build_would_work_does_not_count() {
                 std::fs::write(mac.path("internet/java.tar.gz"), &other).unwrap();
                 settings.linux.tools[0].sha256 = sha256(&other);
             }
-            "disk" => {
+            "disk" | "make" | "g++" => {
+                let program = if fault == "disk" { "growpart" } else { fault };
                 std::fs::create_dir_all(mac.path("faults")).unwrap();
-                mac.write("faults/fail-growpart", "9");
+                mac.write(&format!("faults/fail-{program}"), "9");
             }
             _ => mac.write("internet/node.tar.gz", "another file"),
         }
@@ -951,49 +966,281 @@ async fn the_next_start_deletes_what_a_killed_program_left_of_android() {
 async fn an_image_for_the_iphone_is_never_one_for_android() {
     let (mac, settings) = a_mac_for_both().await;
     let images = Images::new(&settings);
-    let name = image_name(RECIPE);
-    assert!(images.of(Android, &name).is_some());
+    assert!(images.of(Android, NAME).is_some());
     std::fs::remove_dir_all(mac.image_for_android()).unwrap();
     // The two recipes count by themselves, so their numbers meet.
     let [iphone] = images.here().try_into().unwrap();
     let mut record: Record = iphone.record;
-    record.recipe = RECIPE;
+    (record.recipe, record.android_recipe) = (NUMBER, RECIPE);
     let folder = mac.path("state/tart/vms").join(iphone.name);
     record.write(&folder).unwrap();
-    assert!(images.of(Android, &name).is_none());
+    assert!(images.of(Android, NAME).is_none());
 }
 
-// The service asks for the older one until the Macs have the new one.
-#[tokio::test]
-async fn an_image_for_android_does_not_take_the_place_of_an_older_one() {
-    let (mac, settings) = a_mac_for_both().await;
-    let images = Images::new(&settings);
-    let older = mac.image_for_android();
-    let mut record = Record::read(&older).unwrap();
-    record.recipe = RECIPE - 1;
-    record.write(&older).unwrap();
-    let job = images.wanted(Android).await.unwrap();
-    assert!(matches!(job, Some(Job::Android)), "{job:?}");
+// ---- another recipe ----
+
+/// A Mac whose image for Android was made by 0.1.4 or 0.1.5: their record knows one number,
+/// and their image has nothing of what came later. The name of that image is the last value.
+async fn a_mac_with_an_older_one(platforms: &[Platform]) -> (Mac, Settings, String) {
+    let mac = if platforms.contains(&Ios) {
+        Mac::new()
+    } else {
+        Mac::without_image()
+    };
+    let mut settings = settings_for(&mac, platforms);
     make(&settings).await.unwrap();
-    images.sweep().await;
-    let names = images.names_of(&images.offered_now().await);
-    for recipe in [RECIPE - 1, RECIPE] {
-        assert!(names.contains(&image_name(recipe)), "{names:?}");
+    settings.limits.check = Duration::from_millis(100);
+    let made = mac.image_for_android();
+    let old = "iogridd-image-android-1-0ld0ld00".to_string();
+    std::fs::rename(made, mac.path("state/tart/vms").join(&old)).unwrap();
+    from_before(&mac, &old);
+    (mac, settings, old)
+}
+
+fn from_before(mac: &Mac, folder: &str) {
+    let folder = format!("state/tart/vms/{folder}");
+    let file = format!("{folder}/iogrid.json");
+    let mut record: Value = serde_json::from_str(&mac.read(&file)).unwrap();
+    let new = record.as_object_mut().unwrap().remove("android_recipe");
+    assert_eq!(new, Some(json!(RECIPE)));
+    assert_eq!(record["recipe"], 1);
+    mac.write(&file, &record.to_string());
+    for new in [HERMES, FOR_GRADLE, "guest-calls"] {
+        std::fs::remove_file(mac.path(&folder).join("home").join(new)).unwrap();
     }
-    // What a build has asked for, or nothing.
-    let chosen = images
-        .of_a_build(Android, &image_name(RECIPE - 1))
-        .await
-        .unwrap();
-    images.delete(&chosen.name).await.unwrap();
-    assert_eq!(images.as_it_is_now(&chosen).name, chosen.name);
-    // Nobody asks it about CocoaPods or an iPhone.
+}
+
+/// Whether a machine was asked for what npm packages with a part in C++ need.
+fn installs_a_compiler(calls: &str) -> bool {
+    let mut installs = calls.lines().filter(|c| c.contains(" install -y "));
+    installs.any(|c| c.contains(" make ") && c.contains(" g++ "))
+}
+
+fn starts_of_the_making(mac: &Mac) -> usize {
+    let calls = mac.read("calls");
+    let runs = calls.lines().filter(|c| c.starts_with("run "));
+    runs.filter(|c| c.contains("iogridd-making-android"))
+        .count()
+}
+
+fn calls_in(mac: &Mac, vm: &str) -> String {
+    mac.read(&format!("state/tart/vms/{vm}/home/guest-calls"))
+}
+
+// The service knows one name for this machine. A Mac whose program is new builds with the
+// image that it has until it has made a new one, and says the same all the time.
+#[tokio::test]
+async fn a_mac_builds_for_android_with_the_older_image_until_the_new_one_is_there() {
+    let (mac, settings, old) = a_mac_with_an_older_one(&[Android]).await;
+    let images = Images::new(&settings);
+    assert_eq!(images.names_of(&images.offered_now().await), [NAME]);
     let list = image::list(&settings).await.join("\n");
-    assert!(list.contains("Android (iogrid-android:1)"), "{list}");
+    let line = "Android (recipe 1), made here from";
+    let until = "; builds use it until this Mac has made a newer one";
+    assert!(list.contains(line) && list.contains(until), "{list}");
+    // Nobody asks it about CocoaPods or an iPhone.
+    assert!(!list.contains("CocoaPods"), "{list}");
+    assert!(!list.contains("simulator"), "{list}");
+
+    // It cannot be renewed now. Until the next try there is time for builds.
+    mac.write("fail-pull", "the registry says no");
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let failed = || !images.pausing(Android).is_empty();
+    wait_for("the first try", failed).await;
+    let offer = "platforms=android&memory_mib=28672&machines_mib=28672&images=iogrid-android%3A1";
+    wait_for("the offer", || service.last_poll().contains(offer)).await;
+    assert!(!service.last_poll().contains("cannot_start"));
+    // The machine of a build gets what this program brings, whatever its image is.
+    let finds = format!("test -x ~/{HERMES} && test -s ~/{FOR_GRADLE}");
+    service.give(vec![order(ONE, &finds)]);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded", "{}", service.seen().log);
+    assert_eq!(mac.clones(&old), 1);
+
+    std::fs::remove_file(mac.path("fail-pull")).unwrap();
+    mac.end_the_pause();
+    wait_for("the new image", || {
+        !mac.images().contains(&old) && images.job().is_none()
+    })
+    .await;
+    wait_for("the offer", || service.last_poll().contains(offer)).await;
+    service.give(vec![order(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    program.end().await;
+    let [new] = mac.images().try_into().unwrap();
+    assert_eq!(mac.clones(&new), 1);
+    assert!(new.starts_with("iogridd-image-android-2-"), "{new}");
+    assert!(installs_a_compiler(&calls_in(&mac, &new)));
+    let list = image::list(&settings).await.join("\n");
     assert!(
-        !list.contains("CocoaPods") && !list.contains("simulator"),
+        list.contains("Android (recipe 2), made here from"),
         "{list}"
     );
+    assert!(!list.contains("until this Mac"), "{list}");
+
+    // A Mac may go back to 0.1.4 or 0.1.5. They take an image for theirs if it says this, and
+    // make one if none does.
+    let record = mac.read(&format!("state/tart/vms/{new}/iogrid.json"));
+    let record: Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(record["platform"], "android");
+    assert_eq!(record["recipe"], 1);
+    assert_eq!(record["from"], BASE);
+}
+
+#[tokio::test]
+async fn the_new_image_for_android_takes_the_place_of_the_older_one_and_of_no_other() {
+    for keep in [1, 2] {
+        let (mac, mut settings, old) = a_mac_with_an_older_one(&[Ios, Android]).await;
+        settings.keep_images = keep;
+        let images = Images::new(&settings);
+        // An order may have come before the new image, and begin after it.
+        let chosen = images.of_a_build(Android, NAME).await.unwrap();
+        assert_eq!(chosen.name, old);
+        let new = make(&settings).await.unwrap();
+        assert_ne!(new.name, old);
+        assert_eq!(mac.images(), [HAS.to_string(), new.name.clone()]);
+        assert_eq!(images.as_it_is_now(&chosen).name, new.name);
+        let iphone = images.here().into_iter().find(|i| i.name == HAS).unwrap();
+        assert_eq!(images.as_it_is_now(&iphone).name, HAS);
+        assert!(images.wanted(Android).await.unwrap().is_none());
+    }
+}
+
+// A demo or a build has its machine to the end, and the making has the Mac afterwards.
+#[tokio::test]
+async fn no_image_for_android_is_made_while_an_order_runs() {
+    for (attempt, running) in [
+        (ONE, demo(ONE, UNTIL_GO)),
+        (TWO, order(TWO, UNTIL_GO)),
+        (THREE, build(THREE, UNTIL_GO)),
+    ] {
+        let (mac, settings, old) = a_mac_with_an_older_one(&[Ios, Android]).await;
+        let platform = if attempt == THREE { Ios } else { Android }.word();
+        let before = starts_of_the_making(&mac);
+        let images = Images::new(&settings);
+        mac.write("fail-pull", "the registry says no");
+        let service = Service::new(vec![]).await;
+        service.seen().source = archive(&[]);
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        let failed = || !images.pausing(Android).is_empty();
+        wait_for("the first try", failed).await;
+        program.says("ready").await;
+        service.give(vec![running]);
+        service.hears(attempt, &format!("{platform} begins")).await;
+        std::fs::remove_file(mac.path("fail-pull")).unwrap();
+        mac.end_the_pause();
+        let waits = "the image waits until the running build is over";
+        let job = || images.job().is_some_and(|now| now.contains(waits));
+        wait_for("the job", job).await;
+        service.more_polls(5).await;
+        assert_eq!(starts_of_the_making(&mac), before, "{platform}");
+        assert!(mac.images().contains(&old), "{platform}");
+        go(&mac, &format!("iogridd-{platform}-{attempt}"));
+        assert_eq!(service.end_of(attempt).await["status"], "succeeded");
+        wait_for("the new image", || !mac.images().contains(&old)).await;
+        assert!(starts_of_the_making(&mac) > before, "{platform}");
+        program.end().await;
+    }
+}
+
+// The program was updated while an image was in the making. What the older one had done would
+// leave out what is new.
+#[tokio::test]
+async fn an_image_for_android_that_an_older_program_began_is_begun_anew() {
+    let mac = Mac::without_image();
+    let mut settings = settings_for(&mac, &[Android]);
+    settings.limits.again = Duration::from_millis(50);
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/fail-docker", "99");
+    make(&settings).await.unwrap_err();
+    let making = "iogridd-making-android";
+    assert!(installs_a_compiler(&calls_in(&mac, making)));
+    from_before(&mac, making);
+    std::fs::remove_dir_all(mac.path("faults")).unwrap();
+    let image = make(&settings).await.unwrap();
+    assert!(installs_a_compiler(&calls_in(&mac, &image.name)));
+}
+
+// Two programs may use one Mac's folder one after the other, and the newer one was here first.
+#[tokio::test]
+async fn an_image_for_android_of_a_later_recipe_stays() {
+    let (mac, settings) = a_mac_for_both().await;
+    let later = mac.image_for_android();
+    let mut record = Record::read(&later).unwrap();
+    record.android_recipe = RECIPE + 1;
+    record.write(&later).unwrap();
+    let images = Images::new(&settings);
+    assert!(images.wanted(Android).await.unwrap().is_none());
+    images.sweep().await;
+    assert_eq!(mac.image_for_android(), later);
+    let found = images.of(Android, NAME).unwrap();
+    assert_eq!(mac.path("state/tart/vms").join(found.name), later);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_older_image_for_android_stays_where_there_is_no_room_for_a_new_one() {
+    let (mac, settings, old) = a_mac_with_an_older_one(&[Android]).await;
+    let images = Images::new(&settings);
+    assert!(images.wanted(Android).await.unwrap().is_some());
+    mac.write("free-gb", "60");
+    assert!(images.wanted(Android).await.unwrap().is_none());
+    images.android_now().await.unwrap();
+    assert_eq!(images.names_of(&images.offered_now().await), [NAME]);
+    let lines = image::list(&settings).await;
+    let why = "too little space: 10 GB free, ";
+    let line = format!("no newer one can be made: {why}");
+    assert!(lines[1].starts_with(&line), "{lines:?}");
+    // Whoever asks for it by hand hears the same, and not that all is well.
+    let said = image::make_android(&settings, |_| {}).await.unwrap_err();
+    assert!(said.contains(why), "{said}");
+    assert_eq!(mac.images(), [old]);
+}
+
+// Each try takes the Mac from its builds.
+#[tokio::test]
+async fn a_failed_renewal_for_android_has_the_pauses_of_every_other() {
+    let (mac, settings, old) = a_mac_with_an_older_one(&[Android]).await;
+    mac.write("fail-pull", "the registry says no");
+    let images = Images::new(&settings);
+    let mut pauses = Vec::new();
+    for _ in 0..5 {
+        let job = images.wanted(Android).await.unwrap().unwrap();
+        images.run(&job, |_| {}).await.unwrap_err();
+        pauses.push(in_words(images.pause_left(&job)));
+        mac.end_the_pause();
+    }
+    let must = ["a minute", "2 minutes", "24 hours", "48 hours", "96 hours"];
+    assert_eq!(pauses, must);
+    assert_eq!(mac.images(), [old]);
+}
+
+#[tokio::test]
+async fn an_older_image_for_android_that_was_left_goes_at_the_next_start() {
+    let (mac, settings, old) = a_mac_with_an_older_one(&[Ios, Android]).await;
+    let vms = mac.path("state/tart/vms");
+    let copy = |from: PathBuf, to: PathBuf| {
+        let done = Command::new("cp").arg("-a").arg(from).arg(to).status();
+        assert!(done.unwrap().success());
+    };
+    copy(vms.join(&old), mac.path("kept"));
+    let new = make(&settings).await.unwrap();
+    // The program was killed before it had deleted the old one.
+    copy(mac.path("kept"), vms.join(&old));
+    let images = Images::new(&settings);
+    assert_eq!(images.of(Android, NAME).unwrap().name, new.name);
+    assert_eq!(mac.images().len(), 3);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("ready").await;
+    // The ready-made one for the iPhone has no recipe either, and is nobody's older one.
+    wait_for("the end of the old one", || {
+        mac.images() == [HAS.to_string(), new.name.clone()]
+    })
+    .await;
+    program.end().await;
 }
 
 #[tokio::test]
@@ -1181,10 +1428,164 @@ async fn an_owner_makes_sees_and_deletes_the_image_for_android() {
     );
     let list = image::list(&settings).await.join("\n");
     assert!(
-        list.contains("Android (iogrid-android:1), made here from"),
+        list.contains("Android (recipe 2), made here from"),
         "{list}"
     );
     assert!(list.contains("26.5"), "{list}");
     image::delete(&settings, Some("android")).await.unwrap();
     assert_eq!(mac.images(), [HAS]);
+}
+
+// ---- React Native ----
+
+/// The files of a customer. Each `hermesc` says where it lies and what it was asked.
+fn an_app(files: &[&str], links: &[(&str, &str)]) -> tempfile::TempDir {
+    let app = tempfile::tempdir().unwrap();
+    let place = |name: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path
+    };
+    for name in files {
+        let path = place(name);
+        let text = format!("#!/bin/bash\necho \"{name}\"\nprintf '[%s]' \"$@\"\nexit 7\n");
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    for (name, to) in links {
+        symlink(app.path().join(to), place(name)).unwrap();
+    }
+    app
+}
+
+/// Our program, as Gradle's plugin of React Native starts a compiler: in the folder of the app.
+fn hermesc(at: &Path, own: Option<&Path>) -> (i32, String, String) {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("android/iogrid-hermesc");
+    let mut command = Command::new("bash");
+    command
+        .arg(program)
+        .args(["-emit-binary", "-out", "a file"]);
+    command.current_dir(at);
+    command.env_remove("REACT_NATIVE_OVERRIDE_HERMES_DIR");
+    if let Some(own) = own {
+        command.env("REACT_NATIVE_OVERRIDE_HERMES_DIR", own);
+    }
+    let end = command.output().unwrap();
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    (
+        end.status.code().unwrap(),
+        text(&end.stdout),
+        text(&end.stderr),
+    )
+}
+
+const REACT_NATIVE: &str = "node_modules/react-native/package.json";
+/// Until 0.82.
+const IN_REACT_NATIVE: &str = "node_modules/react-native/sdks/hermesc/linux64-bin/hermesc";
+/// Since 0.83.
+const IN_ITS_PACKAGE: &str = "node_modules/hermes-compiler/hermesc/linux64-bin/hermesc";
+
+#[test]
+fn the_compiler_of_hermes_is_found_wherever_react_native_has_it() {
+    let from_source =
+        "node_modules/react-native/ReactAndroid/hermes-engine/build/hermes/bin/hermesc";
+    let of_the_app = "apps/app/node_modules/react-native/sdks/hermesc/linux64-bin/hermesc";
+    // pnpm: what a package needs lies beside its real folder, and the app has only a link.
+    let store = "node_modules/.pnpm/react-native@0.83.10/node_modules";
+    let react_native = format!("{store}/react-native");
+    let of_pnpm = "node_modules/.pnpm/hermes-compiler@1.0.0";
+    let in_pnpm = format!("{of_pnpm}/{IN_ITS_PACKAGE}");
+    let beside = format!("{store}/hermes-compiler");
+    let compiler = format!("{of_pnpm}/node_modules/hermes-compiler");
+    let links = [
+        ("apps/app/node_modules/react-native", react_native.as_str()),
+        (beside.as_str(), compiler.as_str()),
+    ];
+    let package = format!("{react_native}/package.json");
+    for (files, links, start, found) in [
+        (vec![IN_REACT_NATIVE], &links[..0], "", IN_REACT_NATIVE),
+        (
+            vec![REACT_NATIVE, IN_ITS_PACKAGE],
+            &links[..0],
+            "",
+            IN_ITS_PACKAGE,
+        ),
+        // 0.82 has both, and its own bytecode is that of the first.
+        (
+            vec![IN_ITS_PACKAGE, IN_REACT_NATIVE],
+            &links[..0],
+            "",
+            IN_REACT_NATIVE,
+        ),
+        (
+            vec![IN_REACT_NATIVE, from_source],
+            &links[..0],
+            "",
+            from_source,
+        ),
+        // The packages of a workspace lie above the app, but for those that it has itself.
+        (
+            vec![IN_REACT_NATIVE],
+            &links[..0],
+            "apps/app",
+            IN_REACT_NATIVE,
+        ),
+        (
+            vec![REACT_NATIVE, IN_ITS_PACKAGE],
+            &links[..0],
+            "apps/app",
+            IN_ITS_PACKAGE,
+        ),
+        (
+            vec![IN_REACT_NATIVE, of_the_app],
+            &links[..0],
+            "apps/app",
+            of_the_app,
+        ),
+        (
+            vec![package.as_str(), in_pnpm.as_str()],
+            &links[..],
+            "apps/app",
+            in_pnpm.as_str(),
+        ),
+    ] {
+        let app = an_app(&files, links);
+        let at = app.path().join(start);
+        std::fs::create_dir_all(&at).unwrap();
+        // It gets each word as it was, and its end is the end.
+        let said = format!("{found}\n[-emit-binary][-out][a file]");
+        assert_eq!(hermesc(&at, None), (7, said, String::new()), "{files:?}");
+    }
+}
+
+// The plugin goes by this variable too, so what it names goes first here as well.
+#[test]
+fn a_compiler_of_hermes_that_an_order_names_goes_first() {
+    let app = an_app(&[IN_REACT_NATIVE, "own/build/bin/hermesc"], &[]);
+    let own = app.path().join("own");
+    let (_, said, _) = hermesc(app.path(), Some(&own));
+    assert!(said.starts_with("own/build/bin/hermesc\n"), "{said}");
+    let (_, said, _) = hermesc(app.path(), Some(&app.path().join("nothing")));
+    assert!(said.starts_with(IN_REACT_NATIVE), "{said}");
+}
+
+#[test]
+fn a_customer_reads_why_there_is_no_compiler_of_hermes() {
+    for (files, words) in [
+        (vec![], vec!["no node_modules/react-native in "]),
+        (
+            // The package of 0.82 is an empty one.
+            vec![REACT_NATIVE, "node_modules/hermes-compiler/package.json"],
+            vec!["none of these is there:", IN_REACT_NATIVE, IN_ITS_PACKAGE],
+        ),
+    ] {
+        let app = an_app(&files, &[]);
+        let (code, said, why) = hermesc(app.path(), None);
+        assert_eq!((code, said.as_str()), (1, ""), "{why}");
+        let begin = "iogrid: Hermes' compiler was not found: ";
+        assert!(why.starts_with(begin), "{why}");
+        for words in words.into_iter().chain(["react { hermesCommand = "]) {
+            assert!(why.contains(words), "{words} in {why}");
+        }
+    }
 }

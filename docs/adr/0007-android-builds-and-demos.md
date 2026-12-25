@@ -33,11 +33,25 @@ One kind of machine for builds, tests and demos: **Debian 13 for arm64 in Tart, 
 Rosetta in it for Google's x86-64 programs. A build gets 12 GB, a demo 4 GB; a provider keeps 4 GB for itself.
 
 Each provider **makes the image itself**: from Debian's machine image by its checksum, Debian's packages, and the redroid image by its checksum, which is started once so that the next
-start is quick. The name of the image is the version of that recipe (`iogrid-android:1`). It is never handed on, because redroid holds parts of others whose licences
-nobody has listed yet.
+start is quick. It is never handed on, because redroid holds parts of others whose licences nobody has listed yet.
+
+**`iogrid-android:1` is the name of this machine and no version of its recipe.** A provider gets only orders for an image that it says it has, and services and programs are never new at the
+same moment: with a new name for each recipe one side would wait for the other, and its providers would get no order. The version is known to the provider's program alone and stands in the record of its
+image. When it goes up, the program makes the image anew once no order runs, takes none for the minutes that this needs, and until then builds run in the older one. *Rejected:* a new name with a service that
+knows both (every later recipe would need a service first, and the old name could never go).
+
+**What it has for apps in JavaScript** (since the second recipe):
+
+- `make`, `g++` and Python, for npm packages with a part in C or C++ whose maker has nothing ready for arm64: `node-gyp` compiles them. An iPhone machine has the same from Xcode. They take 252 MiB (READ, Debian's
+  package data). No `pkg-config`: it only finds libraries, and those are not there either. A build adds both to its own machine, with `sudo apt-get`.
+- **Hermes' compiler for React Native.** Its Gradle plugin knows it on Windows, macOS and Linux for Intel and ends every other release build with "OS not recognized" (READ `detectOSAwareHermesCommand`, in 0.76,
+  0.81 and the main branch), although the packages hold one that runs here under Rosetta. A Gradle init script names our finder to it (`iogrid.gradle`, `iogrid-hermesc`); an app that names a compiler itself keeps it. *Rejected:* the variable
+  `REACT_NATIVE_OVERRIDE_HERMES_DIR`: the template of Expo names its own command, so the variable is never read there, and since 0.74 another part of React Native takes it for the folder with Hermes' source.
+  MEASURED with the real plugin that was told it runs on arm64: React Native 0.76, 0.81 and 0.83 and Expo 54 and 58, one of them with pnpm, fail without the script and give Hermes' bytecode with it. Not met: an app older than
+  React Native 0.71, and an order that sets its own `GRADLE_USER_HOME`.
 
 *Rejected:* containers on a shared Linux machine (a container is no border for a stranger's code). A macOS machine for Android (50 GB, and one of the two that Apple allows at a time);
-it is the way back for **builds** when Rosetta fails in the trial, and only the name of the image would change. A second image for demos (two recipes to keep, 1 GB saved).
+it is the way back for **builds** when Rosetta fails in the trial, and only the name of the image would change, for that is another machine. A second image for demos (two recipes to keep, 1 GB saved).
 
 ### 2. The border
 

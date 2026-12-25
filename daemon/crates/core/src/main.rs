@@ -120,8 +120,8 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_MAX_BUILDS", value_parser = clap::value_parser!(u8).range(1..=2))]
     ios_max_builds: Option<u8>,
 
-    /// How many images with macOS and Xcode to keep, 50 to 85 GB each, and as many for
-    /// Android, 8 GB each.
+    /// How many images with macOS and Xcode to keep, 50 to 85 GB each. The one for Android,
+    /// 8 GB, does not count.
     #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
     ios_keep_images: Option<usize>,
 

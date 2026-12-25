@@ -89,7 +89,7 @@ new_vm() {
     mkdir -p "$tart/vms/$1/home/bin" "$tart/vms/$1/home/root"
     for name in git sudo mountpoint mount getent curl apt-get findmnt lsblk growpart df unzip \
       zip docker modprobe adb apksigner chown dpkg resize2fs sync systemctl udevadm usermod \
-      shutdown; do
+      shutdown make g++; do
       ln -s "$programs/linux" "$tart/vms/$1/home/bin/$name"
     done
     echo "$here/internet" > "$tart/vms/$1/home/internet"

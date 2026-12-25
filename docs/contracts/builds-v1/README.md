@@ -75,7 +75,7 @@ Section `assignments`. As in ADR 0003, section 3, and:
 | Field | For the iPhone | For Android |
 |---|---|---|
 | `platform` | `ios`; missing from an older service | `android` |
-| `image` | the same as `tart_image` | the image, for example `iogrid-android:1` |
+| `image` | the same as `tart_image` | `iogrid-android:1`, the machine of section 5. It is a name and no version: a provider renews its image and says the same name |
 | `tart_image`, `xcode_version` | as ever | not there |
 | `memory_mib` | not there: 8192, as ever | what the machine gets |
 | `native_allowed` | as ever | always `false` |
@@ -98,7 +98,8 @@ An arm64 Debian 13 in a virtual machine of its own, for one order. It can run x8
 | | |
 |---|---|
 | user | `admin`, with `sudo` and Docker. The shell is `bash -lc`, in the project folder `$HOME/build/repo` |
-| there | JDK 17 (`JAVA_HOME`), Node 22, `git`, `adb`, `apksigner` (both from Debian) |
+| there | JDK 17 (`JAVA_HOME`), Node 22, `git`, `adb`, `apksigner` (both from Debian). From 0.1.6 of the provider's program on also `make`, `g++` and `python3`, for npm packages with a part in C or C++ |
+| React Native | from 0.1.6 on `~/.gradle/init.d/iogrid.gradle` names Hermes' compiler to its Gradle plugin, which knows none for Linux on arm64. An app that names one itself (`hermesCommand`) keeps it |
 | Google's kit | `ANDROID_HOME` and `ANDROID_SDK_ROOT`: `/opt/android-kit`, writable, with `platform-tools`, one platform, one version of the build tools, and `licenses/`. What else a project names Gradle fetches there by itself |
 | in the environment | `IOGRID_PLATFORM=android` (from now on also `ios` in the machine for the iPhone), and what the order sets |
 | `ANDROID_SERIAL` | `127.0.0.1:5555`: the phone of this machine, once it is started |
