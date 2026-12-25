@@ -84,7 +84,7 @@ no VPN and no phone calls.
 |---|---|
 | a link | 7 days, 20 starts, one visitor at a time |
 | links of one build | 5 |
-| your demos at a time | 2; and 100 starts a day |
+| your demos at a time | 2, and 100 starts a day: in all your workspaces together, and in one workspace for all its people together |
 | the app, packed | 250 MB |
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like

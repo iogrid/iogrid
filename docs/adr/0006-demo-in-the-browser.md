@@ -154,7 +154,7 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | links that a workspace makes at a time | 1 in each pod | `429 one_at_a_time` |
 | starts in a row without a picture, on a Mac | 3, then the link has ended | `410 app_does_not_start` |
 | open demos per link | 1 | `409 already_running` |
-| open demos per workspace; starts a day | 2; 100 | `429 too_many_for_workspace` |
+| open demos per workspace, and per person who made their links; starts a day, also of each | 2; 100 | `429 too_many_for_workspace` |
 | open demos in all, those that wait included | 20 | `503 busy` |
 | **orders of demos at a time** | 1 | the visitor waits in the line and sees his place among the visitors |
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |
@@ -167,12 +167,15 @@ that ends takes the next in the line. With room on a Mac that one does not count
 the number is not known the page says only that it waits for a Mac. The time that others needed is counted from the begin on a Mac,
 since what was before them says nothing about him. The number says nothing about whose builds they are.
 
-**No customer holds up the others.** The workspaces take turns: the next order goes to the one whose last one is the longest ago,
-and among its demos to the oldest. So a visitor waits for one demo of each other customer, not for all that they start again and
-again, and his place in the line can go up by one when somebody comes who had no turn yet. It is still one place: an app that never
+**No customer holds up the others.** The makers of the links take turns: the next order goes to the one whose last one is the longest
+ago, and among his demos to the oldest. A workspace is one maker, however many people it has, and a person is one maker in all his
+workspaces: anybody can make any number of those, and they bring him neither more places nor more turns. The person is the owner of
+the key with which the link was made; when we do not know him, the workspace counts alone. So
+a visitor waits for one demo of each other maker, not for all that they start again and again, and his place in the line can go up by one when somebody comes who had no turn yet. It is still one place: an app that never
 shows a picture has it for 15 minutes, so behind two of them he hears after 30 that there was no Mac, and is the next one when he
-starts again. When an order is refused, because its maker has too many builds for example, that demo goes behind all the others,
-and the next one of the same maker does not go with it. A demo that has its order keeps the place, so nothing of the maker's may hold
+starts again. When an order is refused because its maker has too many builds, that demo goes behind all the others,
+and the next one of the same maker does not go with it. When a fault of ours prevents it, that demo keeps its turn and is tried again
+10 s later: the fault would hit the next one too. A demo that has its order keeps the place, so nothing of the maker's may hold
 up an order. Its source does not count among the uploads he may have at a time, nobody but us can
 send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default, whatever
 the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has does not
@@ -189,12 +192,14 @@ maker can make a new link, and an operator can open the old one again (runbook).
 **No limit, block or trust uses the address of a visitor.** Our entries hide it: on both installations every visitor arrives with
 the same inside address (measured by the platform). A limit on it would count the whole world as one visitor, and one
 stranger could close all demos. So what counts is what somebody has: a link, a workspace, a demo. What strangers without
-any of them can use is shared, and none of it lets one of them shut the others out:
+any of them can use is shared, and only a flood of calls lets one of them shut the others out:
 
 - **Tries with an unknown reference** have no limit: 256 random bits cannot be guessed. Such a try is answered after one read of an
   index, before the lock of the starts, and all calls of visitors share 4 of the 10 connections to the database in each pod, so the
-  builds keep theirs. Up to 200 calls wait for one of the four; whoever is one too many hears `503 busy` at once. The body of such a
-  call has 5 s.
+  builds keep theirs. Up to 2000 calls wait for one of the four, up to 3 s, in the order in which they came; whoever is one too many
+  hears `503 busy` at once. So who calls faster than the four can answer, some thousand times a second, does keep visitors out for as
+  long as he goes on. He does not reach the demos that run or begin: the keys that `demo-gateway` asks about have 2 places of their
+  own. The body of such a call has 5 s.
 - **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go, at once and
   without the word that a WebSocket ends with: waiting for its answer would keep thousands of them in a flood. The page
   shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round
@@ -231,8 +236,8 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
-| D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up (section 7) |
-| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace, three failed ones in a row end the link, `DELETE` ends it at once |
+| D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up. What a flood of calls still does: section 7 |
+| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
 
@@ -262,6 +267,10 @@ web that the app opens inside itself.
 - `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in
   `infra/k8s/connections.yaml`), and `build-gateway` counts their calls, not this one. Before `build-gateway` refuses callers without
   such a token, `demo-gateway` needs it as well: that mark in its row, the volume, and its name in `coordinator/shared/workload`.
+- **Who makes a second account is a second person.** Each brings him 2 places and a turn of his own, for one successful build and pages
+  that stay open. Nothing here can tell them apart. An operator sees them in the table of the links and can end those (runbook).
+- **Who has a link can end it.** He can use up its 20 starts, and three demos in which he takes the places of the device away look as
+  if the app did not start. The maker makes a new link.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
 - A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
 - No sound.
