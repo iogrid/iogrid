@@ -20,6 +20,7 @@ use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
 use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
+use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason};
@@ -438,9 +439,15 @@ impl Poller {
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
                         let room = Places { room, gives_way };
-                        let end = build_it(&runner, &a, &attempt, &masker, &stop, &room).await;
+                        let mut measured = Measured::default();
+                        let work =
+                            build_it(&runner, &a, &attempt, &masker, &stop, &room, &mut measured);
+                        let end = work.await;
                         tracing::info!(attempt_id = %build, "the build is over");
-                        let body = end.report(&masker)?;
+                        let mut body = end.report(&masker)?;
+                        if let Some(measured) = measured.report() {
+                            body["measured"] = measured;
+                        }
                         report_final(&attempt, &body, &stop).await;
                         Some(body)
                     });
@@ -590,6 +597,7 @@ async fn build_it(
     masker: &Arc<Masker>,
     stop: &Stop,
     room: &Places,
+    measured: &mut Measured,
 ) -> End {
     let _place = tokio::select! {
         biased;
@@ -597,8 +605,8 @@ async fn build_it(
         place = room.enter(a.memory()) => place,
     };
     let (logs, mut sending) = Logs::start(attempt.clone(), Arc::clone(masker), stop.clone());
-    let end = runner.build(a, attempt, &logs, stop).await;
-    if let End::Refused(why) | End::Fault(why) | End::NotBegun(why) = &end {
+    let end = runner.build(a, attempt, &logs, stop, measured).await;
+    if let End::Refused(_, why) | End::Fault(_, why) | End::NotBegun(why) = &end {
         logs.say(why);
     }
     drop(logs);

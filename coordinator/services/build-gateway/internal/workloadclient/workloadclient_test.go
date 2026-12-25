@@ -54,7 +54,8 @@ func (f *fakeWorkloads) GetWorkload(_ context.Context, r *connect.Request[worklo
 		Workload: &workloadsv1.Workload{
 			Id: &commonv1.UUID{Value: testWorkloadID}, Status: "failed", StartedAt: timestamppb.New(f.started),
 			Labels: map[string]string{"dispatched_provider_id": "mac-1", "result_note": "why", "result_abandoned": "true",
-				"queue_position": "3", "waiting_reason": "busy", "given_back": "1", "builds_before": "0"},
+				"queue_position": "3", "waiting_reason": "busy", "given_back": "1", "builds_before": "0",
+				"result_failure": "machine", "result_measured": `{"xcode":"26.5"}`},
 		},
 		Result: &workloadsv1.WorkloadResult{ExitCode: -1},
 	}), nil
@@ -104,7 +105,7 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	}
 	st, err := c.Lookup(ctx, testBuildID)
 	wantState := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true,
-		QueuePosition: 3, WaitingReason: "busy", GivenBack: 1, BuildsBefore: new(int)}
+		QueuePosition: 3, WaitingReason: "busy", GivenBack: 1, BuildsBefore: new(int), Failure: "machine", Measured: `{"xcode":"26.5"}`}
 	if err != nil || !reflect.DeepEqual(st, wantState) { // 0 builds is not the same as not known
 		t.Fatalf("Lookup = %+v, %v; want %+v", st, err, wantState)
 	}

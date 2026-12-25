@@ -64,12 +64,15 @@ func TestBuilds(t *testing.T) {
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
+		{"OrderedTwice", orderedTwice},
 		{"CustomerGone", customerGone},
+		{"SignedResults", signedResults},
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
 		{"DemoInTheBrowser", demo},
 		{"AndroidApp", androidApp},
+		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
@@ -430,17 +433,105 @@ func givenBack(t *testing.T, w *world) {
 	healthy.nothingLeft(t, code)
 }
 
+// A command that fails: its exit code, its log and the files for that case come back, signed
+// as what they are, and nothing of it can be taken for a result.
 func failedCommand(t *testing.T, w *world) {
 	m := w.mac(t, 1)
 	m.trust(t)
+	// What is in this folder comes into each new VM: an Xcode that is selected, with a simulator.
+	write(t, m.dir, "Xcode.app/Contents/version.plist", "CFBundleShortVersionString=26.5\nProductBuildVersion=17F42\n")
+	write(t, m.dir, "Xcode.app/Contents/Developer/empty", "")
+	write(t, m.dir, "faults/selected", filepath.Join(m.dir, "Xcode.app/Contents/Developer"))
+	write(t, m.dir, "faults/runtime", "")
 	m.start(t)
 	dir := t.TempDir()
 	write(t, dir, "a", "x")
-	r := w.tool(t, dir, nil, "--command", "echo out of luck\nexit 65", "--result", "nothing/*")
+	by := m.publicKey(t)
+	r := w.tool(t, dir, nil, "--signed-by", by, "--result", "build/*", "--result-on-failure", "build/*",
+		"--result-on-failure", "nothing/*", "--command", `echo out of luck
+mkdir build; echo why > build/run.log; python3 -m zipfile -c build/App.ipa a
+exit 65`)
 	r.exits(t, 65)
-	if !strings.Contains(r.log.String(), "out of luck") {
+	if !strings.Contains(r.log.String(), "out of luck") || !strings.Contains(r.log.String(), `no file matches "nothing/*" of artifact_paths_on_failure`) {
 		t.Fatalf("log = %q", &r.log)
 	}
+	if got, err := os.ReadFile(filepath.Join(dir, "iogrid-results-on-failure", "run.log")); err != nil || string(got) != "why\n" {
+		t.Errorf("the file of the failed build: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "iogrid-results", "App.ipa")); !os.IsNotExist(err) {
+		t.Errorf("the app of a failed build is a result: %v", err)
+	}
+	v := w.build(t, r.id(t))
+	if v.Status != "failed" || v.Failure != "command" || len(v.OnFailure) != 2 || len(v.Artifacts) != 0 || v.Statement == nil {
+		t.Errorf("build = %+v", v)
+	}
+	r.says(t, ", as files of a failed build\n")
+	r.says(t, `exit code 65, failure "command"`)
+	other := w.tool(t, dir, nil, "--out", "other", "--result-on-failure", "build/*", "--command", "mkdir build; echo pretty > build/run.log; exit 65")
+	other.exits(t, 65)
+	verify := func(want int, says string, args ...string) {
+		t.Helper()
+		got := w.tool(t, dir, []string{"IOGRID_API_KEY=", "IOGRID_BUILD_URL=http://127.0.0.1:1"}, append([]string{"verify", "--signed-by", by}, args...)...)
+		got.exits(t, want)
+		got.says(t, says)
+	}
+	verify(0, "as files of a failed build", "--failed", "--build", r.id(t))
+	verify(123, "these are no results", "iogrid-results-on-failure")
+	verify(123, "another build", "--failed", "--build", other.id(t))
+	// The service shows the files of another build that has failed, or calls them results.
+	_, raw := w.ask(t, w.apiKey, "GET", "/"+other.id(t), "")
+	var ofOther map[string]any
+	if err := json.Unmarshal([]byte(raw), &ofOther); err != nil || ofOther["statement"] == nil {
+		t.Fatalf("the other build: %s", raw)
+	}
+	for i, c := range []struct {
+		lie  func(v map[string]any)
+		want int
+		says string
+	}{
+		{func(map[string]any) {}, 65, "as files of a failed build"},
+		{func(v map[string]any) {
+			v["statement"], v["artifacts_on_failure"] = ofOther["statement"], ofOther["artifacts_on_failure"]
+		}, 65, "are not accepted, so none is fetched: the Mac has signed the files of another build"},
+		{func(v map[string]any) { delete(v, "statement") }, 65, "nobody has signed these files"},
+		{func(v map[string]any) {
+			v["status"], v["exit_code"], v["artifacts"] = "succeeded", 0, v["artifacts_on_failure"]
+			delete(v, "artifacts_on_failure")
+		}, 123, "these are no results"},
+	} {
+		srv := httptest.NewServer(liar(t, w, r.id(t), c.lie, nil))
+		folder := "seen-" + strconv.Itoa(i)
+		got := w.tool(t, dir, []string{"IOGRID_BUILD_URL=" + srv.URL}, "--attach", r.id(t), "--signed-by", by, "--nonce", "none", "--out", folder)
+		got.exits(t, c.want)
+		srv.Close()
+		got.says(t, c.says)
+		if _, err := os.Stat(filepath.Join(dir, folder+"-on-failure", "run.log")); (err == nil) != (i == 0) {
+			t.Errorf("%d: the file: %v", i, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, folder)); err == nil {
+			t.Errorf("%d: there are results", i)
+		}
+	}
+	if v.OnFailure[0].ProviderID != m.id || v.OnFailure[0].BuildID != r.id(t) {
+		t.Errorf("its files = %+v", v.OnFailure)
+	}
+	if v.Measured.Xcode != "26.5" || v.Measured.MacOS == "" || v.Measured.Image == "" || len(v.Measured.SourceSHA256) != 64 || len(v.Measured.Simulators) == 0 {
+		t.Errorf("made with %+v", v.Measured)
+	}
+	for _, c := range []struct {
+		key, path string
+		want      int
+	}{
+		{w.apiKey, "/artifacts-on-failure/App.ipa", 200},
+		{w.apiKey, "/artifacts/App.ipa", 404},
+		{w.foreignKey, "/artifacts-on-failure/App.ipa", 404},
+		{"", "/artifacts-on-failure/App.ipa", 401},
+	} {
+		if code, body := w.ask(t, c.key, "GET", "/"+r.id(t)+c.path, ""); code != c.want {
+			t.Errorf("GET %s: %d, want %d: %.100q", c.path, code, c.want, body)
+		}
+	}
+	w.paid(t, r.id(t), m)
 	// The log is still there, and so is the exit code.
 	again := w.tool(t, dir, nil, "--attach", r.id(t))
 	again.exits(t, 65)
@@ -455,6 +546,51 @@ func failedCommand(t *testing.T, w *world) {
 	}
 }
 
+// The answer to an order is lost, and the customer sends it again: at once, and when
+// build-gateway has started anew. It is one build all the time.
+func orderedTwice(t *testing.T, w *world) {
+	key := random()
+	order := func(command string) (code int, id, answer string) {
+		t.Helper()
+		req, err := http.NewRequest("POST", w.front.build+"/v1/builds",
+			strings.NewReader(`{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"`+command+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+w.apiKey)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := w.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out struct {
+			BuildID string `json:"build_id"`
+		}
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out.BuildID, string(raw)
+	}
+	code, first, answer := order("make")
+	if code != 202 || first == "" {
+		t.Fatalf("order: %d %s", code, answer)
+	}
+	if code, id, answer := order("make"); code != 202 || id != first {
+		t.Errorf("again: %d %s", code, answer)
+	}
+	w.gateway.kill()
+	w.gateway.start(t, w.bin)
+	if code, id, answer := order("make"); code != 202 || id != first {
+		t.Errorf("after a restart: %d %s", code, answer)
+	}
+	if code, _, answer := order("make all"); code != 422 || !strings.Contains(answer, `"idempotency_key_reused"`) {
+		t.Errorf("another order with this key: %d %s", code, answer)
+	}
+	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+first, ""); code != 202 {
+		t.Fatalf("cancel: %d %s", code, body)
+	}
+}
+
 var itsLines = regexp.MustCompile(`^\d\d:\d\d:\d\d \[iogrid\] `)
 
 // The machine of a customer is switched off while their build runs, so nobody cancels it.
@@ -466,7 +602,7 @@ func customerGone(t *testing.T, w *world) {
 	m.start(t)
 	dir, code := t.TempDir(), "private code "+random()
 	write(t, dir, "a", code)
-	left := w.tool(t, dir, nil, "--command", waits, "--no-results")
+	left := w.tool(t, dir, nil, "--command", waits, "--no-results", "--result-on-failure", "a")
 	vm, _ := m.vm(t, "a", code)
 	eventually(t, "the log", func() bool { return strings.Contains(left.log.String(), "begun\n") })
 	alone := w.tool(t, dir, nil, "--detach", "--command", "mkdir build; python3 -m zipfile -c build/App.ipa a")
@@ -500,6 +636,10 @@ func customerGone(t *testing.T, w *world) {
 		return status == "cancelled"
 	})
 	if v := w.build(t, left.id(t)); v.StatusNote != "no sign of its customer for 10s" {
+		t.Errorf("build = %+v", v)
+	}
+	if v := w.build(t, left.id(t)); v.Failure != "cancelled" || len(v.OnFailure) != 0 ||
+		v.ResultsNote != "no files come back for a build that was cancelled" {
 		t.Errorf("build = %+v", v)
 	}
 	w.paid(t, left.id(t), m) // as one that the customer cancels
@@ -571,7 +711,7 @@ func action(t *testing.T, w *world) {
 		"PATH=" + bin + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
 		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > App\npython3 -m zipfile -c out/App.ipa App\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
 		"IOGRID_BUILD_ENV=A=one two\n", "IOGRID_BUILD_SECRETS=B=" + strings.Repeat("x", 20) + "\n",
-		"PLATFORM=ios", "PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true",
+		"PLATFORM=ios", "PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true", "SIGNED_BY=" + m.publicKey(t),
 	}
 	bad := w.program(t, dir, append(env, "TOOL_SHA256="+strings.Repeat("0", 64)), "bash", script)
 	bad.exits(t, 125)
@@ -598,6 +738,9 @@ func action(t *testing.T, w *world) {
 	if !off || len(word) < 20 || !strings.Contains(output, "***\n") || !strings.HasSuffix(output, "\n::"+word+"::\n") {
 		t.Fatalf("log = %q", &r.log)
 	}
+	if !strings.Contains(r.say.String(), "signed by the Mac") {
+		t.Fatalf("said %q", &r.say)
+	}
 	seen, err := os.ReadFile(filepath.Join(bin, "seen"))
 	if err != nil || !bytes.Contains(seen, []byte("curl:\n")) || !bytes.Contains(seen, []byte("git:\n")) {
 		t.Fatalf("the action started: %v\n%s", err, seen)
@@ -611,10 +754,12 @@ func action(t *testing.T, w *world) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, set := range []string{"IOGRID_BUILD_COMMAND: ${{ inputs.command }}", "IOGRID_BUILD_RESULTS: ${{ inputs.results }}", "IOGRID_BUILD_ENV: ${{ inputs.env }}",
+		for _, set := range []string{"IOGRID_BUILD_COMMAND: ${{ inputs.command }}", "IOGRID_BUILD_RESULTS: ${{ inputs.results }}",
+			"IOGRID_BUILD_RESULTS_ON_FAILURE: ${{ inputs.results-on-failure }}", "IOGRID_BUILD_ENV: ${{ inputs.env }}",
 			"IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}", "IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}",
 			"PROJECT_DIR: ${{ inputs.project-directory }}", "OUTPUT_DIR: ${{ inputs.output-directory }}", "XCODE_VERSION: ${{ inputs.xcode-version }}",
-			"TIMEOUT: ${{ inputs.timeout }}", "MAX_WAIT: ${{ inputs.max-wait }}", "TOOL_VERSION: ${{ inputs.version }}", "TOOL_SHA256: ${{ inputs.sha256 }}"} {
+			"TIMEOUT: ${{ inputs.timeout }}", "MAX_WAIT: ${{ inputs.max-wait }}", "SIGNED_BY: ${{ inputs.signed-by }}",
+			"TOOL_VERSION: ${{ inputs.version }}", "TOOL_SHA256: ${{ inputs.sha256 }}"} {
 			if !strings.Contains(string(inputs), " "+set+"\n") {
 				t.Errorf("the action %s does not set %s", name, set)
 			}

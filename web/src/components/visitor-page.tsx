@@ -13,8 +13,9 @@ const target = "inline-flex min-h-11 min-w-11 items-center rounded-md focus-visi
  */
 export function VisitorPage({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-border">
+    // Where the demo has the whole screen (data-full), nothing of the website is there, also for a screen reader.
+    <div className="group/page flex min-h-dvh flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
+      <header className="border-b border-border group-has-[[data-full]]/page:hidden">
         <div className="container-page flex min-h-14 items-center justify-between">
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a href="/" aria-label="iogrid home" className={`${target} gap-2`}>
@@ -25,7 +26,7 @@ export function VisitorPage({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <main className="flex-1">{children}</main>
-      <footer className="border-t border-border">
+      <footer className="border-t border-border pb-[env(safe-area-inset-bottom)] group-has-[[data-full]]/page:hidden">
         <nav aria-label="Legal" className="container-page flex gap-6 py-1 text-sm text-muted-foreground">
           <a href="/privacy" className={`${target} underline-offset-4 hover:underline`}>
             Privacy

@@ -28,12 +28,13 @@ const LOGS: &str = "/private/var/log/iogrid";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
 /// person's own files may lie beside them.
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "config.toml",
     "cert.pem",
     "key.pem",
     "bearer.txt",
     "wg.key",
+    "signing.key",
     "provider_id",
     "adopted-from",
     "paused",
@@ -824,6 +825,8 @@ esac
         for name in FILES {
             test.put(&format!("home/.iogrid/{name}"), "");
         }
+        // It signs in the name of this Mac, so it may not be forgotten in the list.
+        test.put("home/.iogrid/signing.key", "");
         test.put("home/.iogrid/ios-builds/iogridd-ios-x/a", "");
         test.put("home/.iogrid/id_ed25519", "mine");
         test.put(&format!("{agents}/org.iogrid.daemon.plist"), "");

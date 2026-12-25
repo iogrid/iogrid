@@ -29,6 +29,8 @@ workloads-svc POST /v1/providers/{id}/assigned-workloads/{id}/status fault {"sta
 workloads-svc POST /v1/providers/{id}/assigned-workloads/{id}/logs fault {"text":"x"}
 workloads-svc GET /v1/providers/{id}/assigned-workloads/{id}/source fault
 workloads-svc PUT /v1/providers/{id}/assigned-workloads/{id}/artifacts/{name} fault x
+workloads-svc PUT /v1/providers/{id}/assigned-workloads/{id}/artifacts-on-failure/{name} fault x
+workloads-svc PUT /v1/providers/{id}/assigned-workloads/{id}/statement fault {}
 
 vpn-svc GET /v1/vpn/regions fault
 vpn-svc GET /v1/vpn/regions/{name}/providers fault
@@ -61,6 +63,7 @@ build-gateway GET /v1/builds/{id}/logs fault
 build-gateway PUT /v1/builds/{id}/source fault x
 build-gateway DELETE /v1/builds/{id}/lease fault
 build-gateway GET /v1/builds/{id}/artifacts/{name} fault
+build-gateway GET /v1/builds/{id}/artifacts-on-failure/{name} fault
 build-gateway GET /v1/builds/{id}/install-links fault
 build-gateway POST /v1/builds/{id}/install-links fault {}
 build-gateway DELETE /v1/builds/{id}/install-links fault

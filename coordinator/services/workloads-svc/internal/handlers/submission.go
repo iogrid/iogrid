@@ -192,6 +192,12 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		if w.Result.Abandoned {
 			out.Workload.Labels["result_abandoned"] = "true"
 		}
+		if w.Result.Failure != "" {
+			out.Workload.Labels["result_failure"] = w.Result.Failure
+		}
+		if w.Result.Measured != "" {
+			out.Workload.Labels["result_measured"] = w.Result.Measured
+		}
 	}
 	return out, nil
 }

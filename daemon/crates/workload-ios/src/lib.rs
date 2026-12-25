@@ -44,10 +44,12 @@ mod images;
 mod logs;
 mod mac;
 mod make;
+mod measured;
 mod native;
 mod place;
 mod platform;
 mod scripts;
+mod statement;
 mod tart;
 #[cfg(all(test, unix))]
 mod tests;
@@ -67,13 +69,16 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use api::{Assignment, Attempt};
-use build::End;
+use build::{End, Who};
 use images::{no_space, Image, NoSpace};
 use logs::Logs;
 pub use mac::TOOLS;
+use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::Platform;
+pub use statement::{key_in_use, public_key, KEY_FILE};
+use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
 use vm_host::Starter;
 
@@ -442,7 +447,7 @@ pub struct Runner {
     max_builds: usize,
     limits: Limits,
     df: String,
-    /// Where builds take space.
+    /// The state folder: builds take space there, and the key for their results is in it.
     disk: PathBuf,
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
@@ -596,9 +601,45 @@ impl Runner {
             NoSpace::Little(why) | NoSpace::Unseen(why) =
                 no_space(&self.df, &self.disk, reserve, &self.limits) => {
                 *full = true;
-                Err(End::Fault(why))
+                Err(End::Fault(Who::Machine, why))
             }
         }
+    }
+
+    /// Send the files that the customer wants of a build that has failed, if this `end` is
+    /// one for that. It stays the end, whatever becomes of the files, unless nobody wants
+    /// the build any more. `harm` says when they have to stop, besides what holds for each
+    /// build.
+    async fn files_of(
+        &self,
+        end: End,
+        full: &mut bool,
+        stop: &Stop,
+        harm: impl Future<Output = String>,
+        files: impl Future<Output = Result<(), StopReason>>,
+        logs: &Logs,
+    ) -> End {
+        let why = tokio::select! {
+            biased;
+            why = stop.wait() => match why {
+                StopReason::Over => return End::Stopped(why),
+                StopReason::Shutdown => "the program on the Mac was stopped".into(),
+            },
+            sent = files => return sent.map_or_else(End::Stopped, |()| end),
+            why = harm => why,
+            NoSpace::Little(why) | NoSpace::Unseen(why) =
+                no_space(&self.df, &self.disk, self.reserve_gb, &self.limits) => {
+                *full = true;
+                why
+            }
+            () = tokio::time::sleep(self.limits.files) => {
+                format!("it took longer than {} seconds", self.limits.files.as_secs())
+            }
+        };
+        logs.say(&format!(
+            "no more files of the failed build come back: {why}"
+        ));
+        end
     }
 
     /// Delete what an earlier run of this program left, of both runners: the
@@ -631,8 +672,16 @@ impl Runner {
         })
     }
 
-    /// Run one build. When this returns, its VM or folder is gone.
-    async fn build(&self, a: &Assignment, attempt: &Attempt, logs: &Logs, stop: &Stop) -> End {
+    /// Run one build. When this returns, its VM or folder is gone. `measured` becomes what
+    /// it was made with.
+    async fn build(
+        &self,
+        a: &Assignment,
+        attempt: &Attempt,
+        logs: &Logs,
+        stop: &Stop,
+        measured: &mut Measured,
+    ) -> End {
         if let Err(why) = self.ready().await {
             return End::NotBegun(format!("this Mac cannot build: {}", why.why()));
         }
@@ -645,33 +694,67 @@ impl Runner {
                     let why = format!("this Mac does not have the image {name}");
                     return End::NotBegun(why);
                 };
+                let (ordered, has) = (&a.xcode_version, &image.record.xcode);
+                if !ordered.is_empty() && ordered != has {
+                    // No other Mac could do both.
+                    let why = format!(
+                        "the service orders Xcode {ordered} with an image that has Xcode {has}"
+                    );
+                    return End::Fault(Who::Machine, why);
+                }
                 if let Some(why) = self.tart.trouble_with(&image) {
                     let why = format!("this Mac cannot build with {name}: {why}");
                     return End::NotBegun(why);
                 }
+                // The key of now: the owner may change the account of this Mac meanwhile, and
+                // then the next build has another one. A service that does not name the
+                // build takes no statement.
+                let key = (!a.build_id.is_empty()).then(|| statement::key(&self.disk));
+                measured.set("image", &image.record.from);
+                let mut made = Made::default();
                 let mut vm = self.tart.vm(a.platform, a.attempt_id);
                 let size = Size {
                     cpus: a.cpu,
                     memory_mib: a.memory(),
                 };
-                let end = {
+                let mut place = None;
+                let mut end = {
                     let work = async {
                         let start = self.tart.start(&image, size, &mut vm, logs);
-                        let place = start.await.map_err(End::NotBegun)?;
+                        let place = &*place.insert(start.await.map_err(End::NotBegun)?);
+                        let patience = self.limits.measure;
                         let steps = async {
-                            self.fetch_kit(&place, a, logs).await?;
-                            build::steps(&place, a, attempt, logs).await
+                            self.fetch_kit(place, a, logs).await?;
+                            build::steps(place, a, attempt, logs, &mut made, measured, patience)
+                                .await
                         };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
-                            why = self.tart.home_moves(&vm) => Err(End::Fault(why)),
+                            why = self.tart.home_moves(&vm) => Err(End::Fault(Who::Machine, why)),
                         }
                     };
                     until_stopped(stop, work).await
                 };
+                made.failed = a.wants_files_of(&end);
+                if let (Some(place), Some(_)) = (&place, made.failed) {
+                    let files = build::return_on_failure(place, a, attempt, logs, &mut made);
+                    let moves = self.tart.home_moves(&vm);
+                    end = self
+                        .files_of(end, &mut full, stop, moves, files, logs)
+                        .await;
+                }
                 vm.at_once = full;
                 self.tart.remove(vm).await;
-                end
+                // Its limit is over then, and so is all that can end a build.
+                let wanted = !matches!(end, End::Stopped(_)) && !made.files.is_empty();
+                let Some(key) = key.filter(|_| wanted) else {
+                    return end;
+                };
+                let signed = key.map(|key| statement::signed(&key, a, &image.record, &made));
+                let (what, limit) = (made.what(), self.limits.statement);
+                build::send_statement(signed, what, limit, attempt, logs, stop)
+                    .await
+                    .map_or_else(End::Stopped, |()| end)
             }
             // Whether this Mac is trusted does not matter here: without a VM a build can
             // read the builds beside it and the key of this program.
@@ -682,19 +765,45 @@ impl Runner {
             RunnerKind::Native => {
                 let dir = self.native.folder(a.attempt_id);
                 let place = Place::folder(&dir);
-                let end = {
+                let mut made = Made::default();
+                let mut end = {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
-                        let steps = build::steps(&place, a, attempt, logs);
+                        let patience = self.limits.measure;
+                        let steps =
+                            build::steps(&place, a, attempt, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await
                 };
+                made.failed = a.wants_files_of(&end);
+                if made.failed.is_some() {
+                    let files = build::return_on_failure(&place, a, attempt, logs, &mut made);
+                    let never = std::future::pending();
+                    end = self
+                        .files_of(end, &mut full, stop, never, files, logs)
+                        .await;
+                }
                 place.end().await;
                 self.native.remove(&dir).await;
+                if !made.files.is_empty() {
+                    // It could read the key and sign what it likes.
+                    logs.say(&format!(
+                        "{} are not signed: this Mac builds without a virtual machine",
+                        made.what()
+                    ));
+                }
                 end
             }
         }
+    }
+}
+
+impl Assignment {
+    /// How the build has failed, if there may be files for that case to send.
+    fn wants_files_of(&self, end: &End) -> Option<Failed> {
+        let failed = end.failed();
+        failed.filter(|_| !self.artifact_paths_on_failure.is_empty())
     }
 }
 

@@ -13,7 +13,7 @@ pub(crate) const RESULT: &str = "result";
 /// Exit code of [`unpack`] when the archive did not come through whole.
 pub(crate) const DAMAGED: i32 = 66;
 /// More results a build cannot have.
-const MAX_RESULTS: usize = 50;
+pub(crate) const MAX_RESULTS: usize = 50;
 const MAX_NAME: usize = 128;
 /// More files are not looked at, and no path is longer. The list comes out of the
 /// build's place, so it can hold anything.
@@ -79,6 +79,17 @@ fn git_clone_checkout_fragment(repo_url: &str, git_ref: &str) -> String {
         repo = sh_quote(repo_url),
         gref = sh_quote(git_ref),
     )
+}
+
+/// Ask which commit [`clone`] has checked out.
+pub(crate) const COMMIT: &str = "git -C repo rev-parse --verify HEAD";
+
+/// The answer to [`COMMIT`].
+pub(crate) fn commit(line: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(line).ok()?;
+    let is_one = matches!(line.len(), 40 | 64)
+        && line.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    is_one.then(|| line.to_string())
 }
 
 /// Check the customer's archive and unpack it into `repo`.
@@ -188,8 +199,8 @@ fn is_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// A pattern of `artifact_paths`: `*` and `?` inside one folder, `**` any number
-/// of folders, and at the end what is in the folder.
+/// A pattern of `artifact_paths` or `artifact_paths_on_failure`: `*` and `?` inside one
+/// folder, `**` any number of folders, and at the end what is in the folder.
 #[derive(Debug)]
 pub(crate) struct Pattern(Vec<String>);
 
@@ -203,7 +214,7 @@ impl Pattern {
         let bad = text.starts_with('/') || text.contains(['\0', '\n']);
         if bad || parts.is_empty() || parts.iter().any(|p| p == "..") {
             return Err(format!(
-                "{text:?} in artifact_paths is not inside the project"
+                "{text:?} is no pattern of files inside the project"
             ));
         }
         if parts.last().is_some_and(|p| p == "**") {
@@ -290,14 +301,14 @@ pub(crate) struct Found {
 }
 
 impl Found {
-    /// Read a line of [`list`]. `None` when no pattern wants it.
-    fn wanted(line: &[u8], patterns: &[Pattern]) -> Option<Self> {
+    /// Read a line of [`list`]. `None` when nobody could name it.
+    fn read(line: &[u8]) -> Option<Self> {
         if line.len() > MAX_PATH {
             return None;
         }
         let line = std::str::from_utf8(line).ok()?;
         let (kind, path) = line.split_once(" ./")?;
-        patterns.iter().any(|p| p.matches(path)).then(|| Self {
+        Some(Self {
             path: path.to_string(),
             is_folder: kind == "d",
         })
@@ -306,10 +317,23 @@ impl Found {
     /// Put it into [`RESULT`], a folder as a zip, and tell size and checksum.
     pub(crate) fn pack(&self, platform: Platform) -> String {
         let path = sh_quote(&format!("repo/{}", self.path));
+        let a_file = format!("ln {path} {RESULT} 2> /dev/null || cp {path} {RESULT}");
+        self.put(platform, &a_file)
+    }
+
+    /// The same for a build that has failed: a program that it has left may still write into
+    /// the file, so a copy goes out.
+    pub(crate) fn copy(&self, platform: Platform) -> String {
+        let path = sh_quote(&format!("repo/{}", self.path));
+        self.put(platform, &format!("cp {path} {RESULT}"))
+    }
+
+    fn put(&self, platform: Platform, a_file: &str) -> String {
+        let path = sh_quote(&format!("repo/{}", self.path));
         let put = if self.is_folder {
             platform.zip(&path, RESULT)
         } else {
-            format!("ln {path} {RESULT} 2> /dev/null || cp {path} {RESULT}")
+            a_file.to_string()
         };
         format!(
             "set -euo pipefail\n\
@@ -335,21 +359,29 @@ pub(crate) fn packed(line: &[u8]) -> Option<(u64, String)> {
 pub(crate) struct Results {
     listed: usize,
     found: BTreeSet<Found>,
+    /// The patterns that something matches, by their place in the list.
+    used: BTreeSet<usize>,
 }
 
 impl Results {
-    /// Read a line. An error says why this build cannot return its results; the
-    /// rest of the list changes nothing then.
+    /// Read a line. An error says why this is not all; the rest of the list changes
+    /// nothing then. The name of the list in the order belongs behind its text.
     pub(crate) fn add(&mut self, line: &[u8], patterns: &[Pattern]) -> Result<(), String> {
         self.listed += 1;
         if self.listed > MAX_LISTED {
             return Err(format!(
-                "more than {MAX_LISTED} files lie in the folders of artifact_paths, name smaller ones"
+                "name smaller folders, more than {MAX_LISTED} files lie in those of"
             ));
         }
-        let Some(new) = Found::wanted(line, patterns) else {
+        let Some(new) = Found::read(line) else {
             return Ok(());
         };
+        let places = (0..patterns.len()).filter(|&i| patterns[i].matches(&new.path));
+        let places: Vec<usize> = places.collect();
+        if places.is_empty() {
+            return Ok(());
+        }
+        self.used.extend(places);
         // What lies in a folder that is a result itself is left out.
         let inside = |f: &Found| {
             let below = new.path.strip_prefix(f.path.as_str());
@@ -360,15 +392,20 @@ impl Results {
         }
         if self.found.len() > MAX_RESULTS {
             return Err(format!(
-                "more than {MAX_RESULTS} files match artifact_paths, and a build can return only so many"
+                "a build can return only {MAX_RESULTS} files, and more than {MAX_RESULTS} files match"
             ));
         }
         Ok(())
     }
 
+    /// Whether something matches the pattern at this place of the list.
+    pub(crate) fn has_match(&self, place: usize) -> bool {
+        self.used.contains(&place)
+    }
+
     /// Give each result its name at the service.
     pub(crate) fn named(self) -> Vec<(String, Found)> {
-        let mut names = HashSet::new();
+        let mut names = HashSet::from([STATEMENT.to_string()]);
         let with_name = |f: Found| {
             let name = service_name(&f);
             let mut unique = name.clone();
@@ -385,6 +422,10 @@ impl Results {
         self.found.into_iter().map(with_name).collect()
     }
 }
+
+/// Under this name the tool of the customer puts what this Mac has signed beside the
+/// results, so none of them gets it.
+const STATEMENT: &str = "iogrid-build.intoto.jsonl";
 
 fn service_name(found: &Found) -> String {
     let base = found.path.rsplit('/').next().unwrap_or_default();
@@ -567,6 +608,9 @@ mod tests {
         assert_eq!(names[3], "2-a.ipa");
         assert!(names[4].len() == MAX_NAME && names[4].ends_with("x.ipa"));
         assert_eq!(names.len(), 5);
+        // The statement about the results goes under this name.
+        let taken = results(&[pattern("*")], &["f ./iogrid-build.intoto.jsonl"]).unwrap();
+        assert_eq!(taken, ["2-iogrid-build.intoto.jsonl"]);
     }
 
     // The list comes out of the build's place and can be invented.
@@ -583,7 +627,7 @@ mod tests {
             .contains("more than 50 files"));
         let noise = vec!["f ./x"; MAX_LISTED + 1];
         let why = results(&[pattern("nothing")], &noise).unwrap_err();
-        assert!(why.contains("name smaller ones"), "{why}");
+        assert!(why.contains("name smaller folders"), "{why}");
         let mut line = String::from("f ./");
         line += &"x".repeat(MAX_PATH);
         assert_eq!(results(&all, &[&line]), Ok(vec![]));

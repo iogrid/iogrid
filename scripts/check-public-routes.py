@@ -79,6 +79,8 @@ PUBLISHED = {
         "/v1/providers/{id}/assigned-workloads/{id}/logs",
         "/v1/providers/{id}/assigned-workloads/{id}/source",
         "/v1/providers/{id}/assigned-workloads/{id}/artifacts/{name}",
+        "/v1/providers/{id}/assigned-workloads/{id}/artifacts-on-failure/{name}",
+        "/v1/providers/{id}/assigned-workloads/{id}/statement",
     ],
     (API, "vpn-svc"): [
         "/v1/vpn/regions",
@@ -103,6 +105,7 @@ PUBLISHED = {
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/installs/current", "/v1/installs/events",
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
+        "/v1/builds/{id}/artifacts-on-failure/{name}", # what a build that failed has made
         "/v1/builds/{id}/signed/{name}", "/v1/install-links/download",
         "/v1/install-files/{secret}/{name}", # for Android: whoever has the address has the file, for ten minutes
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address

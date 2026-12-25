@@ -90,8 +90,6 @@ type StoredFile struct {
 
 const placeSource = "source"
 
-func placeOfResult(name string) string { return "results/" + name }
-
 // room says whether there is room for u. The customer's own limit comes first: nobody
 // else can do anything about that.
 func (s *Service) room(u Usage) error {

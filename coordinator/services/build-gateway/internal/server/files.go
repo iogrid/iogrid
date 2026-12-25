@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -68,17 +69,21 @@ func (h *handlers) putSource(w http.ResponseWriter, r *http.Request) {
 	h.writeBuild(w, r, http.StatusAccepted, b)
 }
 
-// --- GET /v1/builds/{id}/artifacts/{name} -----------------------------------
+// --- GET /v1/builds/{id}/artifacts/{name}, .../artifacts-on-failure/{name} ----
 
-func (h *handlers) getArtifact(w http.ResponseWriter, r *http.Request) {
-	id, _ := auth.IdentityFrom(r.Context())
-	art, f, err := h.deps.Service.OpenResult(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "name"))
-	if err != nil {
-		h.serviceError(w, r, err)
-		return
+// getArtifact answers with a file from one of the two lists: open is OpenResult or
+// OpenOnFailure.
+func (h *handlers) getArtifact(open func(ctx context.Context, workspaceID, id, name string) (*builds.Artifact, io.ReadSeekCloser, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := auth.IdentityFrom(r.Context())
+		art, f, err := open(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "name"))
+		if err != nil {
+			h.serviceError(w, r, err)
+			return
+		}
+		defer f.Close()
+		serveFile(w, r, f, art.Name, art.SHA256)
 	}
-	defer f.Close()
-	serveFile(w, r, f, art.Name, art.SHA256)
 }
 
 // --- internal: what workloads-svc asks for on behalf of a Mac ----------------
@@ -103,19 +108,47 @@ func (h *handlers) internalSource(w http.ResponseWriter, r *http.Request) {
 	serveFile(w, r, f, "source.tar.gz", b.SourceSHA256)
 }
 
-func (h *handlers) internalPutArtifact(w http.ResponseWriter, r *http.Request) {
+// origin says which Mac sends r. If the answer is false, it is written already.
+func origin(w http.ResponseWriter, r *http.Request) (builds.Origin, bool) {
 	round, err := strconv.Atoi(r.Header.Get(givenBackHeader))
 	if err != nil && r.Header.Get(givenBackHeader) != "" {
 		writeError(w, http.StatusBadRequest, "invalid_header", givenBackHeader+" must be a number")
+		return builds.Origin{}, false
+	}
+	return builds.Origin{Round: round, ProviderID: r.Header.Get(providerHeader), AttemptID: r.Header.Get(attemptHeader)}, true
+}
+
+// internalPutArtifact stores a file by put, which is PutResult or PutOnFailure.
+func (h *handlers) internalPutArtifact(put func(ctx context.Context, id, name, sum string, size int64, from builds.Origin, body io.Reader) (*builds.Artifact, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		from, ok := origin(w, r)
+		if !ok {
+			return
+		}
+		art, err := put(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), r.ContentLength, from, r.Body)
+		if err != nil {
+			h.serviceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, art)
+	}
+}
+
+func (h *handlers) internalPutStatement(w http.ResponseWriter, r *http.Request) {
+	from, ok := origin(w, r)
+	if !ok {
 		return
 	}
-	from := builds.Origin{Round: round, ProviderID: r.Header.Get(providerHeader), AttemptID: r.Header.Get(attemptHeader)}
-	art, err := h.deps.Service.PutResult(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "name"), checksum(r), r.ContentLength, from, r.Body)
-	if err != nil {
+	var e builds.Envelope
+	if err := decodeJSON(r, &e); err != nil {
+		bodyError(w, r, err)
+		return
+	}
+	if err := h.deps.Service.PutStatement(r.Context(), chi.URLParam(r, "id"), from, &e); err != nil {
 		h.serviceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, art)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- GET /v1/builds/{id}/logs (SSE) -----------------------------------------

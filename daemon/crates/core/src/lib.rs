@@ -1391,14 +1391,17 @@ fn keep_awake() {
     tracing::warn!("keep_awake only works on macOS; set the sleep mode in this system's settings");
 }
 
-/// Initialise structured logging from `RUST_LOG` (defaults to `info`).
-pub fn init_tracing() {
+/// Initialise structured logging from `RUST_LOG` (defaults to `info`). `to_stderr` is for a
+/// command whose standard output is saved to a file: no line of the log may be in it.
+pub fn init_tracing(to_stderr: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .json()
-        .try_init();
+    let log = tracing_subscriber::fmt().with_env_filter(filter).json();
+    let _ = if to_stderr {
+        log.with_writer(std::io::stderr).try_init()
+    } else {
+        log.try_init()
+    };
 }
 
 #[cfg(test)]

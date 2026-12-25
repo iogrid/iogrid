@@ -286,6 +286,7 @@ func TestGuard_PollRoutes(t *testing.T) {
 		logsA  = listA + "/" + attA + "/logs"
 		srcA   = listA + "/" + attA + "/source"
 		resA   = listA + "/" + attA + "/artifacts/App.ipa"
+		saysA  = listA + "/" + attA + "/statement"
 		doneBA = "/v1/providers/" + provA + "/assigned-workloads/" + attB + "/status"
 		ok     = `{"status":"succeeded","exit_code":0}`
 		line   = `{"stream":"stdout","text":"x"}`
@@ -308,6 +309,9 @@ func TestGuard_PollRoutes(t *testing.T) {
 		{"result by nobody", "PUT", resA, "", "x", 401},
 		{"result by another provider", "PUT", resA, g.credB, "x", 403},
 		{"result of another provider's build under the own id", "PUT", listA + "/" + attB + "/artifacts/App.ipa", g.credA, "x", 403},
+		{"statement by nobody", "PUT", saysA, "", "{}", 401},
+		{"statement by another provider", "PUT", saysA, g.credB, "{}", 403},
+		{"statement about another provider's build under the own id", "PUT", listA + "/" + attB + "/statement", g.credA, "{}", 403},
 		{"escaped slash in the path", "GET", "/v1/providers/" + provA + "%2F" + provB + "/assigned-workloads", g.credA, "", 400},
 	} {
 		if code, body := g.call(t, c.method, c.path, c.cred, c.body); code != c.want {
@@ -331,10 +335,13 @@ func TestGuard_PollRoutes(t *testing.T) {
 	if code, body := g.call(t, "PUT", resA, g.credA, "the app"); code != 200 || body != "PUT build-a/artifacts/App.ipa round 0: the app" {
 		t.Errorf("own result: %d %s", code, body)
 	}
+	if code, body := g.call(t, "PUT", saysA, g.credA, "{}"); code != 200 || body != "PUT build-a/statement round 0: {}" {
+		t.Errorf("own statement: %d %s", code, body)
+	}
 	if code, body := g.call(t, "POST", doneA, g.credA, ok); code != 200 {
 		t.Errorf("own status: %d %s", code, body)
 	}
-	for what, c := range map[string][3]string{"log": {"POST", logsA, line}, "source": {"GET", srcA, ""}, "result": {"PUT", resA, "x"}} {
+	for what, c := range map[string][3]string{"log": {"POST", logsA, line}, "source": {"GET", srcA, ""}, "result": {"PUT", resA, "x"}, "statement": {"PUT", saysA, "{}"}} {
 		if code, body := g.call(t, c[0], c[1], g.credA, c[2]); code != 409 {
 			t.Errorf("%s after the end: %d %s, want 409", what, code, body)
 		}
