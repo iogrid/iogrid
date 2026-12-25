@@ -127,6 +127,8 @@ gives:
   reference they would say of a good link that it is not whole.
 - It would not keep the link out of the history for sure: a browser may have written down the first
   address by then, and a page cannot delete what stands there.
+- What a messenger or a sentence has put behind the 43 characters, such as a full stop, does not belong to
+  the reference. One more letter does, and the link is not whole.
 - What is left is small: the history is that of the person whom the link is for, the link works once and
   for 24 hours, and the page loads nothing from others.
 
@@ -287,7 +289,7 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | Threat | What stands against it |
 |---|---|---|
 | **S**poofing | Guess a reference or a key | 256 random bits each |
-| | Send a person the link of somebody else's app | The page and the helper show name and kind. `maker` is empty rather than claimed. `kind` comes from the database, never from the request: a link of somebody else that was given the address for one's own gets the heading of its kind as soon as the answer is there. *Left over:* a link of the kind "own" installs on any iPhone; the helper asks the person |
+| | Send a person the link of somebody else's app | The page and the helper show name and kind. `maker` is empty rather than claimed. `kind` comes from the database, never from the request: a link of somebody else that was given the address for one's own gets the heading of its kind as soon as the answer is there. *Left over:* a link of the kind "own" installs on any iPhone; the helper asks the person. A maker can also call an app "Checked by iogrid": beside each name the page says not to believe it |
 | | Order a link for the build of somebody else | The build is searched within the workspace of the API key, or of a login whose membership `identity-svc` confirms. The internal call needs the service token and is not published |
 | **T**ampering | A Mac gives back another app than it built | Only Macs with our mark, from before the build until now. *Left over:* the owner of a trusted Mac. The database has a place for the Mac's own signature |
 | | The file changes on its way | SHA-256 in the answer to `POST /v1/installs` and in the `ETag`; the helper compares |
@@ -296,6 +298,8 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | **R**epudiation | "I never got a link" | The row says when a link was made and used. By whom, we do not know, on purpose |
 | **I**nformation disclosure | A reference, attempt or key in a log, a trace or a referrer | Behind `#`, in bodies and in `Authorization` only; one test sends every request through the real middleware and searches all records. The `id` of a link stands in addresses; it opens nothing |
 | | A reference in the history of the browser | It goes out of the address when the link is over, and not before (section 2 says why). *Left over:* whoever uses the browser of that person within the 24 hours, before the link is used, or gets the history of it from a sync. That is the person's own browser; the link works once, and its maker can take it back |
+| | A program on the way writes the `#` of a link as `%23` | The page is a `404` then and says that the link is not whole; nobody but us gets the address. *Left over:* the reference has gone to our own edge and to the website as a path. The link works once |
+| | A link that has lost its `/b` leads to a page with our statistics | They leave out what stands behind the `#` |
 | | A page of somebody else asks about a link, or shows our page inside its own | It would need the reference first. Only the website's origin can read an answer in a browser, and `frame-ancestors 'none'` stands on the page |
 | | Our database gets out | Only hashes of references and keys, and nothing of an attempt. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
@@ -327,8 +331,9 @@ website leads to `/beta`, and for a messenger that fetches a preview.
 - **On a computer** it draws the link as a QR code, itself: a service that draws one would get the reference.
 - **While there is no answer** it tries again after 5, 10, 20, 40 and then every 60 seconds, with up to a quarter
   more by chance so that not all come back at once, and never earlier than `Retry-After` says. In a tab that nobody
-  sees it does not ask. It looks again when somebody comes back to it. An answer that is not in our form, for example the
-  `404` of an entry while a new version starts, says nothing about the link, so it is a reason to try again.
+  sees it does not ask. It looks again when somebody comes back to it, and once an hour: a link does not stay
+  good, and the clock of the device can be wrong. An answer that is not in our form, for example the `404` of an
+  entry while a new version starts, says nothing about the link, so it is a reason to try again.
 - **Without the script** it says what the link is for and what to do.
 - **What it is allowed** is what the page of a demo is allowed ([ADR 0006](./0006-demo-in-the-browser.md)), without
   the connection for the picture: its own files and `build-gateway`, no frame around it, no referrer, nothing of the
@@ -349,6 +354,8 @@ The sentences about links that do not work are agreed with the app that installs
   holds.
 - Who builds from a public repository without secrets may get a Mac that we do not trust, and
   then no link (`mac_not_trusted`). An uploaded source always goes to a trusted Mac.
+- The website has one address. `www` redirects to the bare host at the edge, because the page could not read an
+  answer there.
 - An installation whose website has another address has to say it in `BUILD_GATEWAY_INSTALL_BASE_URL`: else its links
   lead elsewhere, and its page cannot read the answer.
 
