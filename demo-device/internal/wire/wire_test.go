@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -14,38 +16,73 @@ type vector struct {
 	Name, From, Text, Hex, Does, Out string
 }
 
-// The examples of the contract: what the relay sends to the device is understood, and what the
-// device sends has exactly the form that is written there.
-func TestContract(t *testing.T) {
+// contract is the file of the examples.
+type contract struct {
+	Vectors []vector
+	Relay   []struct{ Name, To, Text string }
+	Order   []struct {
+		Name    string
+		Arrives []string
+		Does    []int
+	}
+	SDP struct {
+		Offer, Answer struct {
+			From string
+			SDP  []string
+		}
+		Candidate struct{ From, Line string }
+	}
+}
+
+func readContract(t *testing.T) (c contract) {
+	t.Helper()
 	raw, err := os.ReadFile("../../../docs/contracts/demo-v1/vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file struct{ Vectors []vector }
-	if err := json.Unmarshal(raw, &file); err != nil {
+	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
+	return c
+}
+
+// The examples of the contract: what the relay sends to the device is understood, and what the
+// device sends has exactly the form that is written there.
+func TestContract(t *testing.T) {
+	file := readContract(t)
 	ours := map[string]func() []byte{
-		"hello":           func() []byte { return Hello(Form{1206, 2622, "avc1.640032"}, 3, "iPhone 17") },
-		"hello with JPEG": func() []byte { return Hello(Form{402, 874, "jpeg"}, 1, "iPhone 17") },
-		"state":           func() []byte { return State("launching") },
-		"keyboard":        func() []byte { return Keyboard(true) },
+		"hello": func() []byte { return Hello(Form{1206, 2622, "avc1.640032"}, 3, "iPhone 17", false) },
+		"hello of a device that can be reached directly": func() []byte { return Hello(Form{800, 1744, "avc1.42e028"}, 2, "iPhone 17", true) },
+		"offer":                   func() []byte { return Offer(1, deviceEnd) },
+		"candidate of the device": func() []byte { return Candidate(1, netip.MustParseAddrPort("203.0.113.7:50000")) },
+		"back to the relay":       func() []byte { return ByRelay(1) },
+		"what went directly":      func() []byte { return Sent(1, 150, 1250000) },
+		"hello with JPEG":         func() []byte { return Hello(Form{402, 874, "jpeg"}, 1, "iPhone 17", false) },
+		"state":                   func() []byte { return State("launching") },
+		"keyboard":                func() []byte { return Keyboard(true) },
 		"a key frame of H.264": func() []byte {
 			return Picture(H264, true, 7, 10_000_000, []byte{0, 0, 0, 1, 0x67, 0x42})
 		},
 		"a picture of H.264 between key frames": func() []byte { return Picture(H264, false, 8, 11_000_000, []byte{0, 0, 0, 1, 0x41}) },
 		"a JPEG":                                func() []byte { return Picture(JPEG, true, 9, 12_000_000, []byte{0xff, 0xd8, 0xff, 0xd9}) },
 	}
-	known := " touch text key button rotate restart quality codec keyframe "
-	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg "
+	known := " touch text key button rotate restart quality codec keyframe direct answer candidate way "
+	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
+	for _, m := range file.Relay {
+		if m.To == "device" {
+			known += m.Name + " "
+			file.Vectors = append(file.Vectors, vector{Name: m.Name, From: "visitor", Text: m.Text, Does: "pass"})
+		}
+	}
 	seen := 0
 	for _, v := range file.Vectors {
-		if v.Does != "pass" {
+		if v.Does != "pass" && v.Does != "keep" {
 			continue
 		}
 		if make := ours[v.Name]; v.From == "device" && make != nil {
 			want := []byte(v.Text)
 			if v.Hex != "" {
+				var err error
 				if want, err = hex.DecodeString(v.Hex); err != nil {
 					t.Fatal(err)
 				}
@@ -69,7 +106,7 @@ func TestContract(t *testing.T) {
 				t.Errorf("%s: %v", v.Name, err)
 			}
 			// The words that the program compares with.
-			for _, word := range []string{m.Phase, m.Key, m.Name, m.To, m.Want} {
+			for _, word := range []string{m.Phase, m.Key, m.Name, m.To, m.Want, m.Way} {
 				if word != "" && !strings.Contains(words, " "+word+" ") {
 					t.Errorf("%s: the device does not know %q", v.Name, word)
 				}
@@ -85,7 +122,7 @@ func TestContract(t *testing.T) {
 
 func TestRead(t *testing.T) {
 	m, err := Read([]byte(`{"t":"touch","phase":"move","x":0.25,"y":1,"id":1}`))
-	if err != nil || m != (Message{T: "touch", Phase: "move", X: 0.25, Y: 1, ID: 1}) {
+	if err != nil || !reflect.DeepEqual(m, Message{T: "touch", Phase: "move", X: 0.25, Y: 1, ID: 1}) {
 		t.Fatalf("%+v, %v", m, err)
 	}
 	if _, err := Read([]byte("touch")); err == nil {

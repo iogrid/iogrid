@@ -1,7 +1,8 @@
 # iogrid-demo.v1: the messages between a visitor, the relay and a device
 
 A visitor tries an iPhone app in the browser. The app runs in a simulator on a Mac, in a VM that is there for this
-one demo. Both ends connect to `demo-gateway` with a WebSocket, and it passes the messages on. Why it is so:
+one demo. Both ends connect to `demo-gateway` with a WebSocket, and it passes the messages on. Beside that both look for a
+[direct way](#the-direct-way) to each other; pictures and fingers move over to it when there is one. Why it is so:
 [ADR 0006](../../adr/0006-demo-in-the-browser.md). [`vectors.json`](./vectors.json) has examples of every message and
 what the relay does with each. Its own tests, those of the page and those of the program for the device use that file.
 
@@ -29,7 +30,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 | Message | |
 |---|---|
-| `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in |
+| `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in. `"direct":true` in it: this device can be reached directly. The relay keeps that for itself |
 | `{"t":"state","state":"launching"}` | `booting`, `installing`, `launching`, `running` or `app_stopped`. After `restart` it is `launching` at once, and the old picture stays until `running` or `app_stopped`. An app that shows up late is `running` after `app_stopped`, by itself |
 | `{"t":"keyboard","shown":true}` | the app wants text, or no more |
 
@@ -47,6 +48,8 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
 
+`touch`, `text`, `key`, `button`, `rotate` and `restart` can have a number, `"n":17`: see [the direct way](#one-row-of-fingers-over-two-ways).
+
 ## From the relay to the visitor
 
 - `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"start_up_to_seconds":240,"away_seconds":300}`:
@@ -61,6 +64,67 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
 `{"t":"end"}`, the demo is over. The device cannot send any of these four, and never gets one.
+
+## The direct way
+
+WebRTC: ICE with STUN, DTLS, one H.264 track to the visitor and one data channel. The picture begins over the relay and nobody
+waits. An older page drops `ways` as each word that it does not know, an older device never hears of it, an older relay never says it:
+then everything goes through the relay as before.
+
+| Step | Who | Message, through the relay |
+|---|---|---|
+| 1 | relay to visitor | `{"t":"ways","direct":true,"stun":["host:3478"]}`: the device can, and nobody has switched it off. `{"t":"ways","direct":false}` later: not any more; the page closes its end at once |
+| 2 | visitor | `{"t":"direct","try":1}`, when he sees the first picture. The relay adds `"stun"` for the device. `try` goes up by 1 with each, and is in all that follows; what belongs to another try than the last one counts for nothing |
+| 3 | device | `{"t":"offer","try":1,"ufrag":"…","pwd":"…","fingerprint":"0A:…"}`: its end of ICE, and the SHA-256 of a certificate that is new for this try |
+| 4 | visitor | `{"t":"answer", …}` with the same fields |
+| 3, 4 | both | `{"t":"candidate","try":1,"ip":"203.0.113.7","port":50000}`: where this end may be reached (UDP), as soon as it knows. Up to 8 from each |
+| 5 | visitor | `{"t":"way","try":1,"way":"direct"}`: he **sees** a picture that came directly. Only now the device sends none to the relay any more |
+| end | either, or the relay | `{"t":"way","try":1,"way":"relay"}`: this try is over, whatever it was at. Both close their end, and a try that is over stays over. The device's next picture to the relay is a key frame |
+| | relay to device | `{"t":"gone"}`: the visitor's connection has ended. The device closes its end at once and lifts his fingers |
+| | device | `{"t":"sent","try":1,"pictures":150,"bytes":1250000}`: what went directly since the last one, every 5 s and at the end. For the relay's metrics, and it goes no further |
+
+**No SDP is sent.** All in it but those three fields and the candidates is the same each time, and each side writes the other one's
+description itself: `sdp` in the vectors has both, line by line. The device offers. Its end is `actpass`, the browser's `active`.
+Codec: H.264 Constrained Baseline, `packetization-mode=1`, payload type 102; parameter sets in front of each key frame. No B-frames, no RTX:
+a packet that is asked for again comes as it was. No MID header: a browser that was promised one drops all packets without it.
+While both ways get pictures they are the same ones. When the page had asked for `jpeg`, the device goes over to H.264 as soon as the direct way
+stands (a new `hello` says so), and back to `jpeg` when the try is over; in between the page keeps its last picture and asks for nothing.
+
+**A candidate is an address of the open internet** with a port from 1024 on. The relay drops all others, and the device looks again: a
+visitor must not make the machine knock at what stands in the home around it, nor a device the browser in his. Names (`….local`, which
+browsers show instead of inner addresses) are dropped too. A side whose candidates are all dropped can still be reached: the other one
+sees where its packets come from.
+
+### The data channel
+
+`hands`, `negotiated` with `id` 0, not ordered, `maxRetransmits` 0, text of up to 4 KiB. The device opens no other and takes no other.
+
+| Who | Message |
+|---|---|
+| visitor | what he does, with its number, exactly as through the relay. The device reads it as strictly as the relay does |
+| device | `{"t":"alive","n":17}` five times a second. The page sends each one back as it is, at once and not by a timer: a hidden tab has slow ones |
+
+**Whoever has heard nothing in the channel for 1.2 s goes back to the relay** (step "end"), without waiting for what ICE says, which takes 5 s
+and more. The page keeps the last picture until one from the relay is drawn. So the picture goes on within 2 s.
+
+### One row of fingers over two ways
+
+From `direct` on, the page gives a number to each thing that the visitor does: 1, 2, 3, and from 1 again with the next `direct`. **It sends each
+over both ways, with the same number,** as long as the try lasts, and only through the relay after it. The device does each number once, in their
+order. One that is ahead of its turn waits for the relay, where all of them come, in their order. A gap in the relay's row is one that the
+relay has dropped. So nothing is lost when the direct way dies, nothing is done twice, and the relay still sees with its own eyes whether
+somebody is there. `order` in the vectors has examples.
+
+### Limits of the direct way
+
+| | |
+|---|---|
+| the demo | the same limits as ever, and the relay's: it closes the socket of the device, and the device closes both ways. So does a device that has heard nothing from the relay for 40 s, not even a ping |
+| the visitor's socket | when it ends the direct way ends with it (`gone`). The next one begins with `direct`, as a new try |
+| from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked, else after 60 s |
+| tries | 10 in one connection of the visitor; the relay drops more |
+| messages in the channel | 120 a second. The device drops more; they come through the relay |
+| a broken message in the channel | ends the try |
 
 ## What the relay does with a message
 
@@ -98,4 +162,8 @@ Before a connection stands, HTTP tells the same: `400` without the sub-protocol,
 The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`
 at its top. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `DEMO_URL` (the whole address of its socket),
 `DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long a demo can last from the begin of the order) and the secret
-`DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there.
+`DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there, and no
+address of the direct way.
+
+`DEMO_DIRECT=off` is not from the order: the program on the Mac sets it when the owner does not want that visitors see the address of
+his home. Then `hello` has no `direct`, and nobody tries. Without it the direct way is on.

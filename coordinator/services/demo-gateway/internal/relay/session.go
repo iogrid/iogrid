@@ -457,6 +457,8 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.touched = time.Now()
 			d = nil
 		case wire.Quality, wire.Codec: // the page does that by itself
+		case wire.Direct, wire.Answer, wire.Candidate, wire.Way:
+			d = nil // this relay has not said that they may try (wire.Ways)
 		default:
 			s.touched = time.Now()
 		}
@@ -549,6 +551,10 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 		}
 		if m == nil || !hello && m.Kind != wire.Hello {
 			continue
+		}
+		switch m.Kind {
+		case wire.Offer, wire.Candidate, wire.Way, wire.Sent:
+			continue // nobody has asked for them (wire.Ways)
 		}
 		s.mu.Lock()
 		if !hello {
