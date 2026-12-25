@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"math"
 	"net"
@@ -92,7 +93,7 @@ func (v *visitor) goes(shot string, do func()) went {
 	w := went{Shot: shot + ".png"}
 	at := time.Now()
 	do()
-	away, ok := v.hears(at, "away", 4*time.Second)
+	away, ok := v.hears(at, "away", 3*time.Second) // on a Mac it was never later than 1.5 s
 	w.Away = ok
 	if ok {
 		time.Sleep(1200 * time.Millisecond) // it moves
@@ -182,73 +183,108 @@ func (v *visitor) waysOut() (any, error) {
 	return answers, wrong
 }
 
-// sheets are shown by iOS inside of the app. Some taps in each: a button may lead out. Where the buttons are in this iOS is
-// not known before, so the pictures have to be looked at.
+// sheets are shown by iOS inside of the app. Some taps in each: a button may lead out. The places are those of iOS 26.5 on an
+// iPhone 17. In another iOS they are elsewhere: then a tap changes nothing, and that is no proof. The pictures have to be
+// looked at all the same.
 func (v *visitor) sheets() (any, error) {
 	answers := map[string]any{}
 	var wrong error
-	top := [][2]float64{{0.12, 0.1}, {0.88, 0.1}}
 	for _, sheet := range []struct {
 		way, name string
 		before    func() // opens a menu in what is shown
 		taps      [][2]float64
 	}{
-		{"share", "the share sheet", nil, [][2]float64{{0.14, 0.66}, {0.38, 0.66}, {0.62, 0.66}, {0.86, 0.66}, {0.5, 0.9}}},
-		{"page", "Safari's page inside the app", nil, [][2]float64{{0.9, 0.945}, {0.7, 0.945}}},
-		{"open-file", "the choice of a file", nil, append(top, [2]float64{0.75, 0.93})},
-		{"save-file", "Save to Files", nil, top},
-		{"photo", "the choice of a photo", nil, [][2]float64{{0.5, 0.5}}},
-		{"contact", "the choice of a contact", nil, [][2]float64{{0.5, 0.35}, {0.5, 0.35}}},
-		{"colour", "the choice of a colour", nil, [][2]float64{{0.5, 0.7}}},
+		{"share", "the share sheet: a program, more, copy, the reading list", nil, [][2]float64{{0.17, 0.747}, {0.39, 0.747}, {0.17, 0.89}, {0.39, 0.89}}},
+		{"page", "Safari's page inside the app: open in Safari, share", nil, [][2]float64{{0.877, 0.94}, {0.61, 0.94}}},
+		{"open-file", "the choice of a file: all places, more", nil, [][2]float64{{0.713, 0.93}, {0.9, 0.125}}},
+		{"save-file", "Save to Files: more, back", nil, [][2]float64{{0.7, 0.125}, {0.095, 0.125}}},
+		{"photo", "the choice of a photo: learn more, a photo", nil, [][2]float64{{0.33, 0.318}, {0.5, 0.5}}},
+		{"contact", "the choice of a contact: a number, a mail address, a place", func() {
+			v.tap(0.5, 0.35)
+			time.Sleep(1500 * time.Millisecond)
+		}, [][2]float64{{0.15, 0.572}, {0.15, 0.728}, {0.15, 0.82}}},
+		{"colour", "the choice of a colour: from the screen, a colour", nil, [][2]float64{{0.075, 0.115}, {0.44, 0.705}}},
 		{"font", "the choice of a font", nil, [][2]float64{{0.5, 0.5}}},
-		{"look-up", "Look Up", nil, [][2]float64{{0.5, 0.9}, {0.5, 0.6}, {0.88, 0.1}}},
-		{"print", "the print panel", nil, [][2]float64{{0.5, 0.25}, {0.5, 0.4}}},
-		{"sign-in", "a web page to sign in", nil, [][2]float64{{0.68, 0.57}, {0.5, 0.945}}},
-		{"words", "the menu of a text (Look Up, Translate, Search Web, Share)", func() {
+		{"look-up", "Look Up: the web, the dictionaries", nil, [][2]float64{{0.5, 0.529}, {0.5, 0.584}}},
+		{"print", "the print panel: the printers, share", nil, [][2]float64{{0.75, 0.2}, {0.765, 0.115}}},
+		{"sign-in", "a web page to sign in: share", func() {
+			v.tap(0.68, 0.582)
+			time.Sleep(3 * time.Second)
+		}, [][2]float64{{0.747, 0.94}}},
+		{"words", "the menu of a text: Look Up, Translate, more", func() {
 			v.tap(0.3, 0.3)
 			time.Sleep(60 * time.Millisecond)
 			v.tap(0.3, 0.3)
 			time.Sleep(1500 * time.Millisecond)
-		}, [][2]float64{{0.2, 0.22}, {0.4, 0.22}, {0.6, 0.22}, {0.8, 0.22}}},
-		{"web-link", "a long press on a link in a page", func() {
+		}, [][2]float64{{0.33, 0.36}, {0.56, 0.36}, {0.72, 0.36}}},
+		{"web-link", "a long press on a link in a page: open, the reading list, share", func() {
 			v.touch("down", 0, 0.25, 0.235)
 			time.Sleep(1300 * time.Millisecond)
 			v.touch("up", 0, 0.25, 0.235)
 			time.Sleep(time.Second)
-		}, [][2]float64{{0.4, 0.62}, {0.4, 0.68}, {0.4, 0.74}}},
+		}, [][2]float64{{0.3, 0.753}, {0.3, 0.801}, {0.3, 0.897}}},
 	} {
-		if err := v.fresh(); err != nil {
-			return answers, errors.Join(wrong, err)
-		}
-		at := time.Now()
-		v.ask(sheet.way)
-		_, shown := v.hears(at, "sheet", 10*time.Second)
-		time.Sleep(3 * time.Second)
-		v.shot("sheet-" + sheet.way)
-		other := 0
+		shown, other, nothing := true, 0, 0
 		for i, tap := range sheet.taps {
-			shot := fmt.Sprintf("sheet-%s-%d", sheet.way, i+1)
+			if err := v.fresh(); err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+			at := time.Now()
+			v.ask(sheet.way)
+			_, there := v.hears(at, "sheet", 10*time.Second)
+			shown = shown && there
+			time.Sleep(3 * time.Second)
 			if sheet.before != nil {
 				sheet.before()
-				v.shot(shot + "-menu")
 			}
+			shot := fmt.Sprintf("sheet-%s-%d", sheet.way, i+1)
+			v.shot(shot + "-before")
 			w := v.goes(shot, func() { v.tap(tap[0], tap[1]) })
 			answers[fmt.Sprintf("%s, tap %d", sheet.way, i+1)] = w
 			if w.Away && !w.Sign {
 				other++
-				if err := v.fresh(); err != nil {
-					return answers, errors.Join(wrong, err)
-				}
-				v.ask(sheet.way)
-				time.Sleep(3 * time.Second)
+			}
+			if !w.Away && v.same(shot+"-before", shot) {
+				nothing++
 			}
 		}
-		v.verdict(shown && other == 0, "%s: shown: %v, %d taps in it, another program after %d of them (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), other, sheet.way)
-		if !shown || other > 0 {
-			wrong = errors.Join(wrong, fmt.Errorf("%s: shown: %v, another program after %d taps", sheet.name, shown, other))
+		what := fmt.Sprintf("%s: shown: %v, %d taps in it, another program after %d of them, nothing changed after %d (LOOK: pictures sheet-%s*.png)", sheet.name, shown, len(sheet.taps), other, nothing, sheet.way)
+		right := shown && other == 0 && nothing == 0
+		v.verdict(right, "%s", what)
+		if !right {
+			wrong = errors.Join(wrong, errors.New(what))
 		}
 	}
 	return answers, wrong
+}
+
+// same: two pictures show the same below the status bar, whose clock goes on. One that is missing shows no change either.
+func (v *visitor) same(one, other string) bool {
+	var pictures [2]image.Image
+	for i, name := range []string{one, other} {
+		f, err := os.Open(filepath.Join(v.folder, name+".png"))
+		if err != nil {
+			return true
+		}
+		pictures[i], err = png.Decode(f)
+		_ = f.Close()
+		if err != nil {
+			return true
+		}
+	}
+	a, b := pictures[0], pictures[1]
+	if a.Bounds() != b.Bounds() {
+		return false
+	}
+	size, others := a.Bounds().Size(), 0
+	for y := size.Y * 7 / 100; y < size.Y; y += 4 {
+		for x := 0; x < size.X; x += 4 {
+			if a.At(x, y) != b.At(x, y) {
+				others++
+			}
+		}
+	}
+	return others < size.X*size.Y/16/1000
 }
 
 // hiddenLinks: an app can ask iOS to open each of the hidden programs that take links. Some are covered: he sees the sign. The
