@@ -26,8 +26,10 @@ Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build. It has to be `v0.1.4-cli` or newer
-(`iogrid version`); an older one does not do all that is written here.
+Install the tool (Linux and macOS), then build. From `v0.1.6-cli` on it does all that is
+written here (`iogrid version`). An older one brings nothing back from a build that failed, cannot
+[check who made the files](#check-who-made-the-files), and does not send an order again whose
+answer was lost.
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh
@@ -41,8 +43,10 @@ This packs the folder, sends it, shows the log and puts the results into
 `iogrid-results/`. Lines of the log that begin with a time and `[iogrid]` say what the Mac
 does; the others are from your command. The exit code is the one of your command; 124 means
 that it ran out of time, 125 that ioGrid could not do its part, 130 that the build was
-cancelled, and 2 that nothing was built: a wrong option, a file that looks like a key, or an
-order that ioGrid refused.
+cancelled, 2 that nothing was built: a wrong option, a file that looks like a key, or an order
+that ioGrid refused. And 123 says that the results are not signed as you
+[asked for](#check-who-made-the-files). Your command can end with one of these numbers too
+(`xargs` knows 123): the text of the tool says who it was.
 
 - **No word about signing** is in this command: an app for the simulator needs no certificate,
   and with `CODE_SIGNING_ALLOWED=NO` it would start but could not use the keychain, so it would
@@ -52,8 +56,8 @@ order that ioGrid refused.
   the folder it makes for them has a `.gitignore` of its own.
 - **Files that look like a key** (`.p12`, `.p8`, `.keystore`, `.env.production`, SSH keys
   and others) stop the tool before anything is sent. So does a text with a token in it: one of
-  GitHub, GitLab, Slack or AWS, a live key of Stripe, or an API key of ioGrid. In tools after
-  `v0.1.4-cli` so do provisioning profiles, which hold the numbers of iPhones, and what
+  GitHub, GitLab, Slack or AWS, a live key of Stripe, or an API key of ioGrid. So do
+  provisioning profiles, which hold the numbers of iPhones, and what
   [`cmd/adhoc`](./sign-ad-hoc.md) reads and writes. The tool names the file and the kind of
   key, and never shows it. It does not look into binary files, and it does not know every kind.
   Two ways out:
@@ -73,21 +77,38 @@ order that ioGrid refused.
   `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
   others, for example an unsigned app for a device: `--result 'build/**/*-iphoneos/*.app'`.
   `--no-results` wants none. Folders come as `.zip`. We keep them for 3 days.
+- **What comes back when it fails:** the log, and what `--result-on-failure PATTERN` names,
+  also after the time limit: `--result-on-failure 'build/*.xcresult'` for the report of the
+  tests with its pictures. These files lie in `iogrid-results-on-failure/` and never among
+  the results. If one is missing, the tool says so in one line, and the exit code stays the one
+  of your command. Your own logs and pictures come back as they are, so write no secret into them.
+  For the iPhone nothing comes that you do not name; for Android [the reports of the
+  tests](./build-an-android-app.md#1-build) come by themselves.
+  - **After the time limit** a file that your command was still writing is not complete, and a
+    report that Xcode had not closed yet may not open. For a report of slow tests give them a
+    limit of their own that ends before `--timeout`.
+  - **Files of an earlier build** stay in that folder until you delete them or a file of the same
+    name comes. The tool names them each time, so that you do not take an old picture for a new one.
+- **Who failed, and on what:** the last line has the exit code and one word for who failed,
+  such as `command` or `machine`. Before it stand the versions of Xcode, its iOS SDK and macOS
+  and the simulators that the build had. [The API](#when-a-build-has-failed) has both too.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
-- **Lost connection:** the tool goes on by itself. Ctrl-C cancels the build.
+- **Lost connection:** the tool goes on by itself, also when it does not know whether its order
+  has arrived: it sends the order again, and that makes no second build. Ctrl-C cancels the build.
 - **If the tool is gone** without a word, because its machine was switched off, a laptop was
   closed or somebody killed it, ioGrid cancels the build about 8 minutes after its last sign:
   nobody would fetch the result. It costs what a cancelled build costs. If only the connection
   is away, that counts the same; when it is back within 5 minutes, the build goes on. Two ways
   to let a build go on without the tool:
   - `iogrid build --detach …` ends as soon as the source is sent, and prints the id of the
-    build.
+    build. With [`--signed-by`](#check-who-made-the-files) a second line is the command that
+    brings the results.
   - `iogrid build --attach BUILD_ID` shows a build again, from any machine, and brings its
     results. From then on the build needs no tool any more, and Ctrl-C only ends the tool.
 
-All options are in the text at the top of [`cmd/iogrid/build.go`](../../cmd/iogrid/build.go).
+`iogrid build --help` has all options.
 
 ## Show the app in the browser
 
@@ -115,6 +136,8 @@ jobs:
             xcodebuild -workspace ios/App.xcworkspace -scheme App \
               -archivePath build/App.xcarchive archive CODE_SIGNING_ALLOWED=NO
           results: build/App.xcarchive
+          results-on-failure: |
+            build/*.xcresult
           env: |
             API_BASE=https://api.example.com
           secrets: |
@@ -127,13 +150,19 @@ jobs:
         with:
           name: app
           path: iogrid-results/
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-build
+          path: iogrid-results-on-failure/
+          if-no-files-found: ignore
 ```
 
 Name the action by a commit, as any action that sees your secrets. It fetches the
 released `iogrid` tool in the version and with the checksum that are written in its file
-[`tool`](../../.github/actions/ios-build/tool). Take a commit in which that file names
-`v0.1.4-cli` or newer: an older commit fetches an older tool, which does not do all that is
-written here.
+[`tool`](../../.github/actions/ios-build/tool). `results-on-failure` and `signed-by` need a
+commit in which that file names `v0.1.6-cli` or newer: an older tool brings no files of a failed
+build and does not say so, and with `signed-by` it builds nothing.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8
@@ -151,6 +180,147 @@ user can see what the tool was started with.
 Each line of `secrets` is one secret, so a value has to be on one line. Store a file, or a
 text of several lines, as base64 without line breaks: `base64 -w0 FILE` on Linux,
 `base64 < FILE | tr -d '\n'` on any system.
+
+## Check who made the files
+
+The Mac signs what it returns: name, size and SHA-256 of each file, the number of the
+build, the commit or the SHA-256 of your upload, your command and settings, the image,
+start and end. No server of ours has the key. With the public key of the Mac you need not
+believe us that a file is what that Mac has built.
+
+This is not the signature **in** an app, which a phone asks for and which you make: see
+[Signing](#signing), and for Android [Sign](./build-an-android-app.md#2-sign). An app that you
+have signed is another file than the one that the Mac has built. So check first, then sign, and
+keep what you sign in another folder.
+
+```bash
+iogrid build --signed-by mac.pub --command '…'         # build, and take only what is signed
+iogrid build verify --signed-by mac.pub                # check the files in iogrid-results/ again
+iogrid build verify --signed-by mac.pub --failed       # those in iogrid-results-on-failure/
+iogrid build verify --signed-by mac.pub --commit SHA --repo https://github.com/example/app.git DIR
+```
+
+`mac.pub` is the public key, as a file or as the text itself. Repeat `--signed-by` if you
+trust several Macs. A tool that is too old for this says `flag provided but not defined`
+and builds nothing. In the GitHub action the input is `signed-by`. Write the key into the
+workflow, not into a variable: one that is missing is empty, and an empty input checks
+nothing.
+
+The tool compares the platform, the archive that it sent, the command, the settings, the names of the
+secrets, the patterns of the results, the version of Xcode in the image and the time limit
+if you named them, and the list of files. If anything is not as signed, or nobody has signed, it says in one
+sentence what is wrong, stores no file that is not signed and ends with exit code **123**.
+
+**Files of a failed build**, which you get with `--result-on-failure`, are signed too, as files
+of a failed build and with the exit code of your command. So nobody can show you the
+pictures of another build. The tool compares them like results. If something is wrong, it says so
+and fetches none of them, but it ends with the exit code of your command and not with 123.
+`verify` takes them only with `--failed`, because they are no results. If you only run tests, name
+a result as well that comes when all goes well, for example a log: with `--signed-by` a build that
+succeeds and returns nothing ends with 123.
+
+The folder of the results may then hold nothing but results, and the one beside it nothing but
+the files of a failed build: an old file among the new ones would look like one of them. The tool
+looks before it orders, and names what has to go. What the last build returned may stay if nobody
+has changed it. The tool takes it away when the new files are there, also a file that has another
+name now. If you change a file there while the build runs, or add one, it stays: the tool names
+it, and the command that fetches the files once it is elsewhere. Builds
+that run at the same time need a folder each (`--out`).
+
+**Later, or on another computer.** With every such order the tool sends a random value that
+the Mac signs with the rest. So nobody can answer it with an older build of the same
+folder, whose signature is right as well. The value also has a checksum of the order in it:
+the source, the command, the settings, the names of the secrets, the patterns, the platform if
+it is Android, and Xcode and the time limit if you named them. So when you come back for the results, that value is all
+the tool needs to see whether they are what you ordered. It prints the command when it ends
+before the build does:
+
+```bash
+iogrid build --attach BUILD_ID --signed-by mac.pub --nonce VALUE
+```
+
+In a script, order with `--detach` and keep what the tool prints: the first line is the id of
+the build, and the second one the whole command, with the key, the value and `--out` in it:
+
+```bash
+iogrid build --detach --signed-by mac.pub --command '…' > ../order
+# later, also in another job:
+[ -s ../order ] || exit 1
+sed -n 2p ../order | sh
+```
+
+`iogrid build verify --nonce VALUE` compares the order in the same way. For a build that was
+ordered without the tool, or when the value is lost, nobody can compare the order for you.
+`--attach` wants to hear that and ends with exit code 2 if you do not say it: `--nonce none`.
+Then it checks the key, the number of the build and the files, and `verify` without `--nonce`
+the key, the files and what you ask it for (`verify --help`). They show the rest, and all of
+it: source, command, settings, names of the secrets, patterns, image and times. Their last
+words are what they did **not** compare. The exit code is 0 then as well, so look at it. A
+`nonce` of your own, from an order over the API, is compared by `verify --nonce`.
+
+What the Mac has signed lies beside the files as `iogrid-build.intoto.jsonl`; `verify`
+needs it. It has your command and your settings (`--env`), and of secrets the names.
+Whoever gets it from you reads them.
+
+**Without our tool.** The format is a standard one, so
+[cosign](https://github.com/sigstore/cosign) can check it too, one file at a time. We have
+tried 2.6.1, and 3.0.2 with `--new-bundle-format=false` in addition:
+
+```bash
+cosign verify-blob-attestation --key mac.pub --type slsaprovenance1 --insecure-ignore-tlog \
+  --signature iogrid-results/iogrid-build.intoto.jsonl iogrid-results/App.ipa
+```
+
+That says that the key of this Mac has signed this file, and nothing about the build, the
+source or missing files, nor whether the build has failed: the files of a failed build pass
+as well. So read then what kind of statement it is:
+
+```bash
+jq -r .payload iogrid-results/iogrid-build.intoto.jsonl | base64 -d |
+  jq '.predicate.buildDefinition.buildType, .predicate.runDetails.metadata'
+```
+
+The first line ends with `#ios-build-v1` for results. With `#ios-build-that-failed-v1` these are
+files of a failed build, and `iogrid_exit_code` says how it ended. For Android the two are
+`#android-build-v1` and `#android-build-that-failed-v1`. A script must accept only the one for
+results of its own platform. The order, the source and the list of files are in the same statement.
+`--insecure-ignore-tlog` is there because no public log knows about your builds.
+
+**Where the key comes from.** Not from us: a server that can swap a file can swap a key as
+well. The owner of the Mac runs `iogridd signing-key` there. That prints the key and its
+fingerprint, `SHA256:…`, and when it was made. He gives you the key on a way that you trust to be his, and best
+the fingerprint on a second one, for example by telephone. For a Mac of your own do it
+yourself.
+
+**A new key.** A Mac gets one after `iogridd uninstall`, when it moves to another account,
+or when its disk was erased, and when its owner makes one. An update changes nothing. The
+owner tells you on the same way as the first time, before he builds with it. Until then
+builds end with 123, and the tool names the key that signed: that is not an announcement.
+The build is not lost. The tool prints the command that fetches its results; use it with the
+new key once the owner has confirmed that. Nobody can tell you before the build, because our
+service does not know the keys of the Macs.
+Add the new key and drop the old one for new builds. For files that it signed, the old key
+stays good, so keep it for `verify`.
+
+**A Mac is lost, or somebody else had access to it.** That includes its disk and its
+backups: the key is in them. It could now sign anything, with any date: the times come from
+the clock of the Mac. Take the key out of your list at once. Files that you had checked
+before the day on which the others had the key, and that lay with you since, stay as good as
+they were. Build everything else again, and everything if nobody knows that day.
+
+**What it does not prove.** The owner of the Mac can still see and change what happens
+there. The signature says which Mac's key has made the statement, not that the Mac is
+honest. The program that signs comes from our releases, so it protects you from a server
+that swaps files, and not from a program that was changed. The key lies on the Mac in the
+account in which the VMs run: whoever breaks out of a VM can read it and sign as that Mac. It has the names of your
+secrets and not their values, so it does not show if other values reached the Mac. It says
+nothing about packages that your command fetches, or about what the app does.
+
+**No statement.** A build has none (`statement_note` says so) if the program on the Mac is
+older than this, if it was built without a VM, or if the Mac could not deliver it. The Mac
+tries that for two minutes at most, from when the VM is gone. They count as time of the
+build, but never beyond `timeout_secs`. Without `--signed-by` a missing
+statement changes nothing.
 
 ## Signing
 
@@ -253,9 +423,9 @@ simply waits on.
 ## What it costs
 
 You pay for the time from `started_at` to `finished_at`: fetching the source, your command
-and returning the results. Every minute that began counts, at least one, and never more than
-`timeout_secs`. A build that you cancel costs what it has run until then, and so does one that
-ioGrid cancels because its customer is gone.
+and returning the results, or the files that you want when it fails. Every minute that began
+counts, at least one, and never more than `timeout_secs`. A build that you cancel costs what
+it has run until then, and so does one that ioGrid cancels because its customer is gone.
 
 Waiting costs nothing. Neither does a build that never began, nor the time on a Mac that
 disappeared, nor a build that failed because our store was full or did not answer
@@ -271,7 +441,7 @@ too. If it was our fault, tell us, and we give the charge back.
 | an order, as JSON | 1 MB, with 256 KB of values in `env_vars` and `secrets` |
 | source, packed | 300 MB |
 | one result | 500 MB |
-| all results of a build | 1000 MB, 50 files |
+| all results of a build, and its files after a failure | 1000 MB, 50 files |
 | what we keep for you, sources and results together | 2500 MB |
 | time that we keep results and logs | 3 days after the end |
 | the files for your iPhones, together | 1000 MB; they do not count above. 100 MB you have for sure, more only while our store has room (`507 store_full`). Of each app only the largest version counts |
@@ -302,11 +472,12 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | Request | What it does |
 |---|---|
 | `GET /v1/xcode-versions` | the Xcode versions, newest first, and the default |
-| `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, `room_left_bytes`, a `warning` if that may be too little, and `source_url` if it waits for your source |
+| `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, `room_left_bytes`, a `warning` if that may be too little, and `source_url` if it waits for your source. With `Idempotency-Key` it can be sent again, see below |
 | `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most three at a time for one workspace, otherwise `503` with `Retry-After` |
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
+| `GET /v1/builds/{id}/artifacts-on-failure/{name}` | the same for a file of a failed build |
 | `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone), or [on an Android phone](./build-an-android-app.md#3-get-the-link) |
 | `PUT /v1/builds/{id}/signed/{name}` | takes back [an app for Android that you have signed](./build-an-android-app.md#3-get-the-link) |
 | `GET /v1/builds/{id}/install-links` | what became of the links |
@@ -327,10 +498,21 @@ Fields of `POST /v1/builds`:
 | `xcode_version` | one of the list; without it the one that `resolves_to` names there |
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`, and those in `env_vars` not with `DEMO_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
+| `artifact_paths_on_failure` | patterns of the same kind for the case that the command ends with something else than 0 or the time is over, for example `["build/*.xcresult", "logs/**"]`. Left out: none; for Android the reports and results of tests, unless `artifact_paths` is `[]` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
 | `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not, one and a half times that long after your last request. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |
+| `nonce` | a random value of yours, 16 to 128 letters, digits, `-` or `_`. The Mac [signs it](#check-who-made-the-files) with the rest. The tool sends one with `--signed-by` |
 | `signing_team_id` | reaches the build as `IOGRID_SIGNING_TEAM_ID` |
 | `webhook_url`, `webhook_secret` | signed calls when the status changes (plans pro and enterprise) |
+
+**Send an order again without a second build.** Give each order a header `Idempotency-Key`
+with a value of your own, for example a random one: 1 to 255 visible ASCII characters. If the
+answer does not come, send the same order with the same key. For 24 hours it gives the build
+of the first one. Another order with that key is refused with `422 idempotency_key_reused`.
+
+**A refused order** has `error`, a code that does not change (`validation_failed`,
+`invalid_body`, `plan_required`, `too_many_builds` and so on), `message` for a person, and
+`field`, the name of the field or header that is wrong, if it is one.
 
 The status goes `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,
@@ -343,6 +525,47 @@ one of these reasons: `package_not_an_app` (no readable archive), `package_unsaf
 or a link that leads out, or any link in an app for iOS), `package_ambiguous` (two files of one
 name, or a list of files that does not fit the files) or `package_too_large` (more than 100,000
 files, or 4 GiB unpacked).
+
+`statement` is what the Mac has signed about the files, a DSSE envelope ([its
+content](../adr/0003-ios-build-delivery.md#ios-build-v1); for files of a failed build it has [a
+type of its own](../adr/0003-ios-build-delivery.md#ios-build-that-failed-v1)). `statement_note` is there
+instead when files came back and nobody has signed them. `iogrid build verify --statement
+FILE` reads this whole answer too.
+
+### When a build has failed
+
+`failure` says in one word who has failed, so who has to do something:
+
+| `failure` | What happened | What helps |
+|---|---|---|
+| `command` | your command ended with something else than 0; `exit_code` has it | the log, and the files below |
+| `time_limit` | `timeout_secs` were over | a longer limit or a shorter build |
+| `source` | the source did not come, could not be cloned, or is no `tar.gz` | look at the address and the branch, or send it again |
+| `machine` | the Mac, its virtual machine or ioGrid | the same order again, with a new `Idempotency-Key` if you gave it one |
+| `results` | the command went well, but its results could not be returned | `status_note` says why |
+| `refused` | the order cannot be carried out as it is | `status_note` says why |
+| `cancelled` | you have cancelled it, or its lease was over | |
+
+Without a word nobody knows it: the program on that Mac is older than this field.
+
+**Files of a failed build.** What `artifact_paths_on_failure` names is listed in
+`artifacts_on_failure`, with the same fields as a result, and we keep it as long. It never
+stands in `artifacts`: nobody should install the app of a build that has failed. The Mac [signs
+these files](#check-who-made-the-files) as those of a failed build. If one of them is missing or
+cannot be delivered, that is a line in the log, and status and exit code stay as they are. With
+`time_limit` a file that your command was still writing is not complete. Nothing comes back of a
+build that was cancelled or whose Mac is gone; `results_note` says so.
+
+They are what your command has written, names and contents, and we do not read them. Your own
+logs and pictures come back as they are, so write no secret into them. The log of the build shows
+`***` for a secret, these files do not. Think of that before you put them where others can read
+them, for example as an artifact of a public repository.
+
+**What it ran on.** `measured` has what the Mac has found just before your command began, also
+for a build that went well: `commit` (what `git_ref` was then) or `source_sha256`, `xcode`,
+`xcode_build`, `ios_sdk`, `macos`, `macos_build`, `image`, and `simulators` with the `name` and
+`os` of each device that `-destination` can name. A build for Android has only the first two and
+`image`.
 
 ## A public repository without the tool
 

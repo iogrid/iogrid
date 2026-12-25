@@ -100,8 +100,11 @@ Response (`202 Accepted`):
 `build_command` is one shell command that runs after the clone and the checkout.
 What your project needs first goes into it too, for example
 `pod install && xcodebuild ...`. Without `artifact_paths` you get back every `.ipa`,
-`.xcarchive` and simulator `.app` under `build/`. A field that the API does not know is refused
-with `400`. All fields are in the
+`.xcarchive` and simulator `.app` under `build/`. For a command that fails or takes too long
+name other files in `artifact_paths_on_failure`, for example `build/*.xcresult`. A field that
+the API does not know is refused with `400`. If the answer to an order can get lost, send the
+header `Idempotency-Key`: the same order with the same key gives the same build. All fields are
+in the
 [full guide](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#the-api).
 
 ## Follow the build
@@ -119,6 +122,14 @@ curl -sS https://build.iogrid.org/v1/builds/$BUILD_ID \
 curl -sS -O https://build.iogrid.org/v1/builds/$BUILD_ID/artifacts/MyApp.app.zip \
   -H "Authorization: Bearer $IOGRID_API_KEY"
 ```
+
+When a build has failed, `failure` says in one word who has: `command`, `time_limit`,
+`source`, `machine`, `results`, `refused` or `cancelled`. What `artifact_paths_on_failure`
+named is listed in `artifacts_on_failure` and lies under
+`/v1/builds/$BUILD_ID/artifacts-on-failure/`, never among the results. These files come back as
+they are, so write no secret into them. After the time limit one that your command was still
+writing is not complete. `measured` has the
+commit, the versions of Xcode, its SDK and macOS, and the simulators, as the Mac found them.
 
 ## Xcode versions
 

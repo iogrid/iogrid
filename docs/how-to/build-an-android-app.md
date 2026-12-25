@@ -32,6 +32,7 @@ The app is then in `iogrid-results/`, mostly as `app-release-unsigned.apk`. With
 | The machine | Debian 13 for arm64, with JDK 17, Node 22, Git and Google's Android kit (`ANDROID_HOME`). There is no choice of versions in the order: your Gradle files name them, and Gradle fetches what is missing |
 | What comes back | without `--result`, below every `build/` folder: `.apk` and `.aab`, `mapping.txt`, the reports and the results of tests. A folder comes as a `.zip`, and of two files with one name the second is called `2-…` |
 | At most 50 files | with more the build fails. The results of tests are one file for each test class: with many of them name what you want, such as `--result '**/build/outputs/apk/**/*.apk' --result '**/build/reports/**'` |
+| When it fails | the reports and results of tests come back all the same, beside the results in `iogrid-results-on-failure/`. `--result-on-failure` names others, `--no-results` wants none. The tool does this from `v0.1.6-cli` on |
 | Not for Android | `--xcode`, and `xcode_version` and `signing_team_id` in the API: `400 validation_failed` |
 
 **A key that signs the app is refused** among the secrets (`400 validation_failed`), and the tool does not send a key store
@@ -41,6 +42,11 @@ In GitHub Actions the action `iogrid/iogrid/.github/actions/build` does the same
 the id of the build, which the next steps need. So for a link use the tool itself, as in [the whole way](#the-whole-way-in-github-actions).
 
 ## 2. Sign
+
+**Do you want to know first that the file is what the Mac has built?** Order with `--signed-by`, as in [Check who made the
+files](./submit-ios-build.md#check-who-made-the-files). The Mac signs a list of its files, never the app itself, so the app still comes without
+a signature. Leave `iogrid-results/` as it is, as the commands below do: a file that you have signed is no longer the one on that list.
+`--detach` then prints a second line after the id, with the command that brings the results.
 
 `zipalign` first, then `apksigner`: after that no byte may change. Both are in the build tools of the Android kit, on your computer
 and on GitHub's Linux runners; `-P 16` needs version 35 or newer. `apksigner` asks for the password; in a pipeline it comes from the environment.
@@ -136,8 +142,10 @@ exit $code
 
 Write that into a file of your project, `test.sh`, and order `--command 'bash test.sh'`. Film, pictures and the report come back by themselves.
 
-**When the command fails, nothing comes back yet,** also not the film. As long as that is so, let it end with 0 and write the outcome down, for
-example with `echo $code > build/reports/exit-code` in the place of `exit $code`. Then look into that file.
+**When a test fails, they come back too,** in `iogrid-results-on-failure/`, and the exit code stays the one of your command. If the tool says that the
+program on the machine does not return files of a failed build yet, its owner has an older one. For such a machine let the command end with 0 and
+write the outcome down, for example with `echo $code > build/reports/exit-code` in the place of `exit $code`. What else holds for these files is in
+[When a build has failed](./submit-ios-build.md#when-a-build-has-failed).
 
 The phone is Android 14 with a screen of 720 × 1280. `iogrid-phone start --width 1080 --height 2400 --dpi 420` makes another one. What it cannot do is in the next section.
 
