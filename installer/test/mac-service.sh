@@ -58,7 +58,8 @@ if grep -nE '["=]/(private|Library)/' "$work/install.sh"; then fail "this test d
 
 # ---- the stand-ins ----
 # $MAC/users and $MAC/groups are what the directory of macOS knows: <name> <number>, and
-# for a user <group> <shell>. $MAC/procs/<pid> is an iogridd: <uid> <program> <state
+# for a user <group> <shell>, and for one that the installer made <hidden> <password> <home>
+# <full name>. $MAC/procs/<pid> is an iogridd: <uid> <program> <state
 # folder>. $ME_NOW is the account that a command runs in. $MAC/closed names files that only
 # one account can open, and root: <account> <file>. $MAC/of-a-person names the folders that
 # belong to a person.
@@ -178,9 +179,10 @@ EOF
 stand_in id <<'EOF'
 #!/bin/sh
 what=$1 name=${2:-$ME_NOW}
+set -f
 case "$what" in -*) ;; *) name=${what:-$ME_NOW} what= ;; esac
 if [ "$what" = -nu ]; then awk -v n="$name" '$2 == n { print $1 }' "$MAC/users"; exit; fi
-grep -q "^$name " "$MAC/users" || { echo "id: $name: no such user" >&2; exit 1; }
+grep -q "^$name [0-9]" "$MAC/users" || { echo "id: $name: no such user" >&2; exit 1; }
 set -- $(grep "^$name " "$MAC/users")
 case "$what" in
     -un) echo "$1" ;;
@@ -202,9 +204,15 @@ stand_in fdesetup <<'EOF'
 #!/bin/sh
 if [ -e "$MAC/encrypted" ]; then echo "FileVault is On."; else echo "FileVault is Off."; fi
 EOF
+# A new account has no number until somebody writes it. Without the right to administer the
+# computer nobody changes one that is there, and nobody deletes an account: that is a Mac with a
+# file $MAC/no-right. With $MAC/says-no macOS refuses the first one too and writes it all the
+# same, with $MAC/no-number it does not write it, and with $MAC/no-account there is no account.
 stand_in dscl <<'EOF'
 #!/bin/sh
+set -f
 echo "dscl $*" >>"$MAC/calls"
+refused() { echo "<dscl_cmd> DS Error: -14120 (eDSPermissionError)" >&2; exit 40; }
 file=$MAC/users
 case "$3" in /Groups*) file=$MAC/groups ;; esac
 name=$(basename "$3")
@@ -214,26 +222,41 @@ case "$2" in
         grep -q "^$name " "$file" || exit 56
         set -- "$4" $(grep "^$name " "$file")
         case "$1-$file" in
-            UniqueID-* | PrimaryGroupID-*/groups) echo "$1: $3" ;;
+            RecordName-*) echo "$1: $2" ;;
+            UniqueID-*) if [ "$3" != - ]; then echo "$1: $3"; else echo "No such key: $1"; fi ;;
+            PrimaryGroupID-*/groups) echo "$1: $3" ;;
             PrimaryGroupID-*) echo "$1: $4" ;;
             UserShell-*) echo "$1: $5" ;;
             NFSHomeDirectory-*) echo "$1: $MAC/Users/$2" ;;
         esac ;;
     -create)
         [ "$ME_NOW" = root ] || exit 40
-        sed "s/^\($name [0-9]*\) [0-9]*/\1 $5/" "$file" >"$file.new" && mv "$file.new" "$file" ;;
+        if [ $# = 3 ]; then
+            [ ! -e "$MAC/no-account" ] || refused
+            if grep -q "^$name " "$file"; then exit 40; fi
+            echo "$name - 20 - - - - -" >>"$file"
+            exit
+        fi
+        case "$4" in
+            UniqueID)
+                at=2
+                [ ! -e "$MAC/no-number" ] || refused
+                if [ -e "$MAC/no-right" ] && ! grep -q "^$name - " "$file"; then refused; fi ;;
+            PrimaryGroupID) at=3 ;;
+            UserShell) at=4 ;;
+            IsHidden) at=5 ;;
+            Password) at=6 ;;
+            NFSHomeDirectory) at=7 ;;
+            RealName) at=8 ;;
+            *) exit 1 ;;
+        esac
+        awk -v n="$name" -v at="$at" -v to="$5" '$1 == n { $at = to } 1' "$file" >"$file.new" && mv "$file.new" "$file"
+        if [ "$4" = UniqueID ] && [ -e "$MAC/says-no" ]; then refused; fi ;;
     -delete)
         [ "$ME_NOW" = root ] || exit 40
+        case "$file" in */users) [ ! -e "$MAC/no-right" ] || refused ;; esac
         grep -v "^$name " "$file" >"$file.new"; mv "$file.new" "$file" ;;
 esac
-EOF
-stand_in sysadminctl <<'EOF'
-#!/bin/sh
-# What the real one refuses for an account of a service, it refuses here.
-[ "$ME_NOW" = root ] && [ "$1" = -addUser ] && [ "$3" = -UID ] && [ "$5" = -roleAccount ] || exit 1
-if [ "$4" -lt 450 ] || [ "$4" -gt 499 ]; then echo "UID must be in 450-499" >&2; exit 0; fi
-[ ! -e "$MAC/no-account" ] || { echo "### Error:-14120" >&2; exit 0; }
-echo "$2 $4 20 /usr/bin/false" >>"$MAC/users"
 EOF
 stand_in dseditgroup <<'EOF'
 #!/bin/sh
@@ -346,7 +369,7 @@ EOF
 stand_in lsof <<'EOF'
 #!/bin/sh
 case "$1" in
-    -nP) for pid in $(pgrep -x -U 0,501,502,450,451); do echo "p$pid"; done ;;
+    -nP) for pid in $(pgrep -x -U 0,501,502,450,451,503); do echo "p$pid"; done ;;
     -a) read -r uid program state <"$MAC/procs/$3"
         printf 'p%s\nfcwd\nn/\nftxt\nn%s\n' "$3" "$program" ;;
 esac
@@ -584,6 +607,10 @@ a_service() {
     offer 0.1.5 broken
 }
 the_service() { sha256sum "$daemons"/*; }
+account() { grep -h '^_iogrid ' "$MAC/users" "$MAC/groups" | tr '\n' ';'; }
+# Closed: no shell, hidden, a password that nobody can type, no home, a group of its own.
+closed="_iogrid 451 451 /usr/bin/false 1 * /var/empty ioGrid;_iogrid 451;"
+by_hand="sudo dscl . -delete /Users/_iogrid; sudo dscl . -delete /Groups/_iogrid"
 untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
 a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
 
@@ -604,8 +631,7 @@ first=
 same "$rc" 0 "a new Mac"
 grep -q "this Mac now gets the system in which it builds" "$work/out" || fail "it does not say what comes now"
 if grep -q '^sudo [^ ]*iogridd.new version' "$MAC/calls"; then fail "root starts the program to see which one it is"; fi
-same "$(grep '^_iogrid ' "$MAC/users")" "_iogrid 451 451 /usr/bin/false" "the account"
-same "$(grep '^_iogrid ' "$MAC/groups")" "_iogrid 451" "its group"
+same "$(account)" "$closed" "the account and its group"
 job system_org.iogrid.daemon || fail "the service is not loaded"
 job system_org.iogrid.vm-host || fail "the service that starts virtual machines is not loaded"
 same "$(owner "$state")" _iogrid:_iogrid "owner of the state folder"
@@ -1141,6 +1167,88 @@ for account in "_iogrid 503 20 /bin/zsh" "_iogrid 460 460 /bin/zsh" "_iogrid 300
     cmp "$MAC/users" "$work/users" || fail "it changed a foreign account"
     same "$(snapshot "$old")" "$(cat "$work/before")" "the folder of the person"
 done
+}
+
+part_rights() {
+# A Mac on which root may not write the number of an account, and not delete one.
+new_mac
+touch "$MAC/no-right"
+offer 0.1.4 broken
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+same "$rc" 3 "a program that does not come up"
+grep -qF "$by_hand" "$work/out" || fail "it does not say how the account goes"
+same "$(account)" "$closed" "the account that stays, with its group"
+for path in "$state" "$public" "$daemons"/* "$MAC/usr/local/libexec/iogrid" "$MAC/usr/local/iogrid/iogridd"; do
+    [ ! -e "$path" ] || fail "$path is still there"
+done
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
+same "$rc" 0 "the next try, in the account that is there"
+same "$(account)" "$closed" "the account"
+if grep -qF "one for a person" "$work/out"; then fail "it complains about a good number"; fi
+new_mac
+touch "$MAC/no-right" "$MAC/says-no"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a new Mac that refuses the number and has it"
+same "$(account)" "$closed" "the account"
+echo "passed: an account gets the number of a service, also where nobody can change it"
+
+# It is an account only when it has its number, and that is the last thing it gets.
+same "$(grep -F 'dscl . -create /Users/_iogrid' "$MAC/calls" | grep -v '^sudo' | tail -n 1)" \
+    "dscl . -create /Users/_iogrid UniqueID 451" "the last thing that the account gets"
+
+# macOS gives it no number. Nothing goes on, and what macOS keeps does no harm to the next try.
+new_mac
+touch "$MAC/no-right" "$MAC/no-number"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 1 "an account without a number"
+grep -qF "(the number 451 and a group of its own): <dscl_cmd> DS Error: -14120 (eDSPermissionError)" "$work/out" \
+    || fail "it does not say what macOS said"
+grep -qF "$by_hand" "$work/out" || fail "it does not say how the account goes"
+[ ! -e "$state" ] || fail "it made a folder for this account"
+same "$(account)" "_iogrid - 451 /usr/bin/false 1 * /var/empty ioGrid;_iogrid 451;" "what macOS keeps"
+rm "$MAC/no-number"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 0 "the next try"
+same "$(account)" "$closed" "the account of the next try"
+
+# All numbers of services are in use.
+new_mac
+for number in $(seq 451 499); do echo "_other$number $number $number /usr/bin/false" >>"$MAC/users"; done
+go me IOGRID_PAIR_CODE=good
+same "$rc" 1 "no free number"
+grep -qF "no free number" "$work/out" || fail "it does not say what is missing"
+no_trace "no free number"
+
+# An account with the number of a person, which nobody can change or delete.
+new_mac
+touch "$MAC/no-right"
+echo "_iogrid 503 503 /usr/bin/false 1 * /var/empty ioGrid" >>"$MAC/users"
+echo "_iogrid 503" >>"$MAC/groups"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 1 "an account with the number of a person"
+grep -qF "with the number 503, which is one for a person" "$work/out" || fail "it does not say what is wrong with it"
+grep -qF "$by_hand" "$work/out" || fail "it does not say how it goes"
+[ ! -e "$state" ] || fail "it made a folder for this account"
+echo "passed: no service gets the number of a person"
+
+# A service that runs in such an account goes on with it.
+a_service
+sed -i 's/^_iogrid 451 451 /_iogrid 503 503 /' "$MAC/users"
+sed -i 's/^_iogrid 451/_iogrid 503/' "$MAC/groups"
+sed -i 's/^451 /503 /' "$MAC"/procs/*
+touch "$MAC/no-right"
+before=$(account)
+go me
+same "$rc" 3 "an update that does not come up"
+same "$(account)" "$before" "the account after it"
+if grep -qF "$by_hand" "$work/out"; then fail "it wants the account of the service that runs to be deleted"; fi
+offer 0.1.5
+go me
+same "$rc" 0 "an update"
+same "$(account)" "$before" "the account after the update"
+same "$(grep -c "has the number 503, which is one for a person" "$work/out")" 1 "how often it says so"
+echo "passed: an update keeps an account with the number of a person"
 }
 
 part_others() {

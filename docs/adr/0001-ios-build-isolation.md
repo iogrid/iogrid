@@ -657,6 +657,12 @@ not see it, and we cannot repair it. An account of a service has none that could
   came out of a VM would be in this account and not in the one of the owner. On a Mac that
   has been updated for years a home folder can still be open to every account, so the
   installer looks at each one as `_iogrid`, and names the open ones to the person.
+- **How the account is made.** With `dseditgroup` and `dscl`: the group, the record, what
+  closes it, and its number, one of 450 to 499, at the end. Measured on macOS 26.7: without
+  the right to administer the computer, for example over `ssh`, root can write a number that
+  is not there yet, but can neither change one nor delete an account. So the installer looks
+  at the number before anything belongs to the account, and where macOS keeps an account, the
+  installer and the uninstall print the line for the Terminal that deletes it.
 - **After a restart** the services come back with nobody signed in. FileVault is the
   exception: until somebody has typed a password at the Mac, its disk is closed and nothing
   runs. The installer says so where it is on.

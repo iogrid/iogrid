@@ -156,6 +156,16 @@ impl Mac {
         )
     }
 
+    /// The number of the account of the service. The installer makes it with one of 450 to 499
+    /// and without a shell, and refuses another one of that name. There is one Mac or another
+    /// where macOS gave it a number for a person; the installer keeps that one.
+    pub fn account(&self) -> Option<u32> {
+        let user = format!("/Users/{ACCOUNT}");
+        let id = self.known(&user, "UniqueID")?.parse().ok()?;
+        let closed = self.known(&user, "UserShell").as_deref() == Some("/usr/bin/false");
+        (id >= 450 && closed).then_some(id)
+    }
+
     fn label_files(&self) -> [PathBuf; 2] {
         LABELS.map(|l| self.at(format!("/Library/LaunchDaemons/{l}.plist")))
     }
@@ -187,18 +197,13 @@ impl Mac {
             remove(&file, &mut left);
         }
 
-        let user = format!("/Users/{ACCOUNT}");
-        let id = self.known(&user, "UniqueID");
-        // The installer makes it like this, and refuses any other one.
-        let ours = id.as_ref().filter(|id| {
-            id.parse().is_ok_and(|id: u32| (450..500).contains(&id))
-                && self.known(&user, "UserShell").as_deref() == Some("/usr/bin/false")
-        });
+        let ours = self.account();
         if let Some(id) = ours {
             // A virtual machine outlives the service when that was killed.
+            let id = id.to_string();
             let none = || {
-                self.works("/usr/bin/pkill", &["-KILL", "-U", id]);
-                !self.works("/usr/bin/pgrep", &["-U", id])
+                self.works("/usr/bin/pkill", &["-KILL", "-U", &id]);
+                !self.works("/usr/bin/pgrep", &["-U", &id])
             };
             if !soon(20, none) {
                 return Err(format!(
@@ -213,18 +218,22 @@ impl Mac {
                 say(format!("removed {}", folder.display()));
             }
         }
-        match (ours, &id) {
-            (Some(_), _) => {
-                if self.remove_account() {
-                    say(format!("removed the account and the group {ACCOUNT}"));
-                } else {
-                    left.push(format!("the account {ACCOUNT}"));
-                }
+        let user = format!("/Users/{ACCOUNT}");
+        if ours.is_some() {
+            if self.remove_account() {
+                say(format!("removed the account and the group {ACCOUNT}"));
+            } else {
+                // Root is not enough for that, for example over ssh.
+                left.push(format!(
+                    "the account {ACCOUNT}, which macOS lets nobody delete from here. It has no \
+                     password and no shell. To delete it, type in the Terminal of this Mac: \
+                     sudo dscl . -delete /Users/{ACCOUNT}; sudo dscl . -delete /Groups/{ACCOUNT}"
+                ));
             }
-            (None, Some(_)) => say(format!(
+        } else if self.known(&user, "UniqueID").is_some() {
+            say(format!(
                 "the account {ACCOUNT} is not one of iogrid, so it stays"
-            )),
-            (None, None) => {}
+            ));
         }
         if left.is_empty() {
             return Ok(());
@@ -279,14 +288,13 @@ impl Mac {
         let there = |what: &str, key| self.known(what, key).is_some();
         self.works("/usr/bin/dscl", &[".", "-delete", &user]);
         if there(&user, "UniqueID") {
-            // Its home is a folder of macOS.
-            let args = ["-deleteUser", ACCOUNT, "-keepHome"];
-            self.works("/usr/sbin/sysadminctl", &args);
+            // Its group stays with it, so that nobody else gets the number.
+            return false;
         }
         if there(&group, "PrimaryGroupID") {
             self.works("/usr/bin/dscl", &[".", "-delete", &group]);
         }
-        !there(&user, "UniqueID") && !there(&group, "PrimaryGroupID")
+        !there(&group, "PrimaryGroupID")
     }
 
     /// Take away what older versions left: with `is_home` in the account whose home folder
@@ -357,8 +365,11 @@ impl Mac {
     /// Whether this folder, or one above it, belongs to a person. sudo keeps `HOME` on a Mac,
     /// and what root writes there the person may not be able to delete.
     pub fn is_of_a_person(&self, folder: &Path) -> bool {
-        // Accounts of macOS and of services have lower numbers.
-        matches!(self.whose(folder), Whose::Account(500.., _))
+        // Accounts of macOS and of services have lower numbers, and so should the one of ours.
+        match self.whose(folder) {
+            Whose::Account(uid @ 500.., _) => self.account() != Some(uid),
+            _ => false,
+        }
     }
 
     /// Take away what older versions left in the account of a person, but nothing that is
@@ -605,7 +616,6 @@ case "$name $*" in
   "dscl . -read /Groups/_iogrid PrimaryGroupID") sed -n 's/^gid /PrimaryGroupID: /p' "$root/account" | grep . ;;
   "dscl . -delete /Users/_iogrid") [ ! -e "$root/refuse" ] || exit 40; sed -i '/^uid/d; /^shell/d' "$root/account" ;;
   "dscl . -delete /Groups/_iogrid") sed -i /^gid/d "$root/account" ;;
-  "sysadminctl -deleteUser _iogrid -keepHome") sed -i '/^uid/d; /^shell/d' "$root/account" ;;
 esac
 "#;
 
@@ -637,7 +647,6 @@ esac
                 "usr/bin/dscl",
                 "usr/bin/pkill",
                 "usr/bin/pgrep",
-                "usr/sbin/sysadminctl",
             ] {
                 test.put_program(name, PROGRAM);
             }
@@ -702,11 +711,9 @@ esac
 
     #[test]
     fn the_service_goes_with_all_that_belongs_to_it() {
-        for refuse in [false, true] {
-            let test = Test::new(OURS);
-            if refuse {
-                test.put("refuse", "");
-            }
+        // The second one macOS has numbered like a person.
+        for number in ["450", "502"] {
+            let test = Test::new(&OURS.replace("450", number));
             assert!(test.mac().has_service());
             let (done, said) = test.remove();
             assert_eq!(done, Ok(()), "{said}");
@@ -726,11 +733,26 @@ esac
             for call in [
                 "launchctl bootout system/org.iogrid.daemon",
                 "launchctl bootout system/org.iogrid.vm-host",
-                "pkill -KILL -U 450",
+                &format!("pkill -KILL -U {number}"),
             ] {
                 assert!(calls.contains(call), "{call}: {calls}");
             }
         }
+    }
+
+    // Without the right to administer the computer not even root can delete an account.
+    #[test]
+    fn an_account_that_macos_keeps_is_named_with_the_line_to_type() {
+        let test = Test::new(OURS);
+        test.put("refuse", "");
+        let (done, said) = test.remove();
+        let why = done.unwrap_err();
+        let line = "sudo dscl . -delete /Users/_iogrid; sudo dscl . -delete /Groups/_iogrid";
+        assert!(why.ends_with(line), "{why}");
+        assert!(!said.contains("removed the account"), "{said}");
+        // All else is gone, and its group still holds the number.
+        assert!(!test.path("private/var/iogrid").exists());
+        assert_eq!(test.read("account"), OURS);
     }
 
     #[test]
@@ -784,6 +806,7 @@ esac
         for account in [
             "uid 502\nshell /bin/zsh\ngid 20\n",
             "uid 460\nshell /bin/zsh\n",
+            "uid 300\nshell /usr/bin/false\n",
         ] {
             let test = Test::new(account);
             let (done, said) = test.remove();
@@ -1006,6 +1029,12 @@ esac
                 is,
                 "{folder}"
             );
+        }
+        // macOS has numbered the account of the service like a person.
+        let test = Test::new(&OURS.replace("450", "502"));
+        for (folder, is) in [("of-502", false), ("of-501", true)] {
+            std::fs::create_dir(test.path(folder)).unwrap();
+            assert_eq!(test.mac().is_of_a_person(&test.path(folder)), is);
         }
     }
 

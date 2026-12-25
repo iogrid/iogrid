@@ -226,7 +226,7 @@ network look into the VM of a build. It is one of a public app with the command
 | 23 | With one image there and less than 125 GB free, send a build with an older Xcode version | it waits because no Mac has the image, and builds with the first version still run |
 | 24 | Send a build with the command `time xcrun simctl bootstatus "iPhone 17" -b`, once with an image that an older version has made and once with the new one | the new one is minutes faster, and as fast as the making said for its copy. If `iogridd status` says that a build waits longer for its simulator, it names the reason |
 | 25 | On a Mac whose image an older version has made: the install command, then `iogridd ios-image list` every few minutes, and a build with `sleep 60` while it says that the image is an older one | the build runs in the older image. Nothing is downloaded. The new image takes the place of the old one, and `T list` shows one image |
-| 26 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
+| 26 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
 ## Auto-update (issue #59)
 
