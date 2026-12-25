@@ -280,6 +280,49 @@ func TestANodeWhoseStatusesAreOldIsAskedAgain(t *testing.T) {
 	w.sent(1)
 }
 
+// lateOne is a payout that was sent and that no block has yet, on a chain that stands still.
+func (w *world) lateOne() (payout uuid.UUID, wallet string) {
+	w.Helper()
+	w.net.PerCall(1)
+	w.net.OnSend(func(int) fakechain.Verdict { return fakechain.Verdict{Last: true} })
+	payout, wallet, _ = w.one()
+	w.until(w.worker(nil), func() bool { return w.is(payout) == "open: under way" })
+	w.net.PerCall(0)
+	w.got(wallet)
+	return payout, wallet
+}
+
+// Its blocks are new and its statuses are from before the payout: "I do not know it" is no answer.
+func TestAnOldStatusIsNoWitness(t *testing.T) {
+	w := fresh(t)
+	payout, wallet := w.lateOne()
+	w.net.Advance(300)
+	w.got(wallet, earned)
+	w.net.Lag(400)
+	w.rounds(w.worker(nil), 30)
+	w.must(payout, "open: under way")
+	w.net.Lag(0)
+	w.net.PerCall(40)
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, earned)
+}
+
+// A look that found nothing does not count any more once a node knows the transaction.
+func TestAFindEndsTheFirstLook(t *testing.T) {
+	w := fresh(t)
+	payout, wallet := w.lateOne()
+	for n := 0; n < 200 && len(w.net.Got(wallet)) == 0; n++ {
+		w.net.Advance(1)
+	}
+	w.around(`UPDATE payout_attempt SET missed_at = now() - interval '2 hours'`)
+	w.rounds(w.worker(nil), 3)
+	w.must(payout, "open: under way")
+	if n := w.text(`SELECT count(missed_at)::text FROM payout_attempt`); n != "0" {
+		t.Error("the look from before still counts")
+	}
+}
+
 // Paid is what no fork can take back.
 func TestAForkTakesATransactionBack(t *testing.T) {
 	w := fresh(t)
@@ -304,6 +347,7 @@ func TestAnotherChain(t *testing.T) {
 	waiting, wallet, _ := w.one()
 	w.net.Become("other")
 	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+	w.rounds(w.worker(nil), 30)
 	w.alarmed("other chain")
 	w.must(waiting, "open")
 	w.sent(0)
@@ -314,12 +358,14 @@ func TestAnotherChain(t *testing.T) {
 	w.until(w.worker(nil), func() bool { return w.is(waiting) == "open: under way" })
 	w.net.OnSend(nil)
 	w.net.Become("other")
+	w.genesis = "other"
 	p := w.worker(nil)
 	w.net.Advance(200)
 	w.rounds(p, 30)
 	w.must(waiting, "open: under way")
 	w.got(wallet)
 	w.net.Become(right)
+	w.genesis = right
 	w.ends()
 	w.got(wallet, earned)
 }
@@ -333,6 +379,24 @@ func TestANodeThatIsBehind(t *testing.T) {
 	w.genesis = w.net.Genesis()
 	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
 	w.alarmed("stuck")
+	if why := w.text(`SELECT text FROM alarm`); !strings.Contains(why, "the node is behind") {
+		t.Errorf("the reason is %q", why)
+	}
+	w.must(payout, "open")
+	w.sent(0)
+}
+
+// Its clock says a few minutes only, but another node has shown us a later block.
+func TestANodeThatIsALittleBehind(t *testing.T) {
+	w := fresh(t)
+	w.set.Late = 50 * time.Millisecond
+	payout, _, _ := w.one()
+	w.do(`INSERT INTO payout_look (slot, who) VALUES (1000000, 'another node')`)
+	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+	w.alarmed("stuck")
+	if why := w.text(`SELECT text FROM alarm`); !strings.Contains(why, "was seen before") {
+		t.Errorf("the reason is %q", why)
+	}
 	w.must(payout, "open")
 	w.sent(0)
 }
@@ -402,9 +466,10 @@ func TestARestoredDatabase(t *testing.T) {
 func TestARestoredDatabaseAndATransactionOnItsWay(t *testing.T) {
 	for _, last := range []bool{false, true} {
 		w := fresh(t)
-		w.net.OnSend(func(int) fakechain.Verdict { return fakechain.Verdict{Last: last} })
+		w.net.OnSend(func(int) fakechain.Verdict { w.net.PerCall(0); return fakechain.Verdict{Last: last} })
 		payout, wallet, _ := w.one()
 		w.until(w.worker(nil), func() bool { return len(w.net.Sent()) > 0 })
+		w.net.PerCall(1) // the new worker is at work long before the transaction can be seen
 		w.around(`DELETE FROM payout_attempt; DELETE FROM payout_look; UPDATE owner_payout SET paid_at = NULL, signature = NULL`)
 		w.until(w.worker(nil), func() bool { return w.alarms() != "" })
 		w.alarmed("history")
@@ -426,6 +491,16 @@ func TestTheBooksAgainstTheWallet(t *testing.T) {
 	w.alarmed("history")
 	w.must(next, "open")
 	w.sent(1)
+
+	w = fresh(t)
+	w.net.OnSend(func(int) fakechain.Verdict { return fakechain.Verdict{Fail: "refused"} })
+	payout, _, _ = w.one()
+	w.until(w.worker(nil), func() bool { return strings.HasPrefix(w.is(payout), "open: failed") })
+	w.around(`UPDATE payout_attempt SET outcome = 'paid' WHERE id = (SELECT min(id) FROM payout_attempt);
+		DELETE FROM payout_attempt WHERE outcome = ''`)
+	w.one()
+	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+	w.alarmed("history")
 }
 
 func TestTheWalletWasUsedByHand(t *testing.T) {
@@ -554,6 +629,26 @@ func TestTheWalletIsEmpty(t *testing.T) {
 			w.got(wallet, earned)
 		})
 	}
+}
+
+// What is under way is still in the balance, and it is not there for a second payout.
+func TestWhatIsUnderWayIsSpent(t *testing.T) {
+	w := fresh(t)
+	first, _, _ := w.one()
+	second, _, _ := w.one()
+	w.net.Fill(earned)
+	w.net.OnSend(func(int) fakechain.Verdict { w.net.PerCall(0); return fakechain.Verdict{Lose: true} })
+	rounds := 0
+	w.until(w.worker(nil), func() bool {
+		if rounds == 0 && len(w.net.Sent()) > 0 {
+			rounds = w.net.Calls("getGenesisHash")
+		}
+		return rounds > 0 && w.net.Calls("getGenesisHash") > rounds+5
+	})
+	w.must(first, "open: under way")
+	w.must(second, "open")
+	w.alarmed("grid") // it runs low, and it is not empty
+	w.sent(1)
 }
 
 func TestTheKeyHasARightOverTheToken(t *testing.T) {
