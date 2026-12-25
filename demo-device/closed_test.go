@@ -56,7 +56,7 @@ func TestOnlyTheApp(t *testing.T) {
 		t.Errorf("the phone starts before the others are closed: %v", calls)
 	}
 	if raw, err := os.ReadFile(filepath.Join(w.demo.reports, "closed.txt")); err != nil || !strings.Contains(string(raw), "covered  MobileSafariWidget.appex") ||
-		!strings.Contains(string(raw), "stays  hidden, links: http https  FamilyWidget.appex") || !strings.Contains(string(raw), "stays  only a name") {
+		!strings.Contains(string(raw), "stays  hidden, and no link opens it, links: http https  FamilyWidget.appex") || !strings.Contains(string(raw), "stays  only a name") {
 		t.Errorf("the list of what is closed: %s, %v", raw, err)
 	}
 
@@ -73,6 +73,15 @@ func TestOnlyTheApp(t *testing.T) {
 	}
 }
 
+// kill returns when the program has ended.
+func kill(t *testing.T, pid int) {
+	t.Helper()
+	must(t, syscall.Kill(pid, syscall.SIGKILL))
+	for alive(pid) {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // When the app has ended the home screen is there. Nothing that the visitor does gets to it, only a finger is lifted.
 func TestNoHomeScreen(t *testing.T) {
 	w := newWorld(t)
@@ -84,10 +93,7 @@ func TestNoHomeScreen(t *testing.T) {
 	w.demo.mu.Lock()
 	pid := w.demo.pid
 	w.demo.mu.Unlock()
-	must(t, syscall.Kill(pid, syscall.SIGKILL))
-	for alive(pid) {
-		time.Sleep(time.Millisecond)
-	}
+	kill(t, pid)
 	// Quicker than anybody can say that it has ended.
 	w.send(`{"t":"touch","phase":"up","x":0.125,"y":0.5,"id":0}`, `{"t":"touch","phase":"down","x":0.375,"y":0.5,"id":0}`,
 		`{"t":"touch","phase":"up","x":0.375,"y":0.5,"id":0}`,
@@ -441,7 +447,7 @@ func TestRealProgramsOfIOS(t *testing.T) {
 	lists := map[string]map[string]any{}
 	for line := range strings.Lines(string(raw)) {
 		words := strings.Split(strings.TrimRight(line, "\n"), " | ")
-		if strings.HasPrefix(line, "#") || len(words) != 3 {
+		if strings.HasPrefix(line, "#") || len(words) < 3 {
 			continue
 		}
 		kind, place, _ := strings.Cut(words[0], " ")
@@ -451,7 +457,15 @@ func TestRealProgramsOfIOS(t *testing.T) {
 		}
 		must(t, os.MkdirAll(at, 0o755))
 		if _, err := os.Stat(filepath.Join(at, "Info.plist")); err != nil && id != "-" {
-			must(t, os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(map[string]any{"CFBundleIdentifier": id, "CFBundleExecutable": "x", "SBAppTags": tags}), 0o600))
+			info := map[string]any{"CFBundleIdentifier": id, "CFBundleExecutable": "x", "SBAppTags": tags}
+			if len(words) > 3 {
+				links := []any{}
+				for _, link := range strings.Fields(words[3]) {
+					links = append(links, link)
+				}
+				info["CFBundleURLTypes"] = []any{map[string]any{"CFBundleURLSchemes": links}}
+			}
+			must(t, os.WriteFile(filepath.Join(at, "Info.plist"), writePlist(info), 0o600))
 		}
 		if kind != "folder" {
 			if lists[kind] == nil {
@@ -463,17 +477,23 @@ func TestRealProgramsOfIOS(t *testing.T) {
 	p := &phone{root: root, bundle: "com.example.shop"}
 	p.others, err = p.programs(t.Context())
 	must(t, err)
-	covered, names, photos := 0, 0, false
+	covered, names := 0, 0
+	var special []string
 	for _, o := range p.others {
 		if o.info == nil {
 			names++
 		} else if !o.stays {
 			covered++
-			photos = photos || o.id == "com.apple.mobileslideshow"
+			if hidden(o.info) || o.id == "com.apple.mobileslideshow" {
+				special = append(special, o.id)
+			}
 		}
 	}
-	if len(p.others) != 245 || covered != 31 || names != 86 || !photos {
-		t.Errorf("%d folders, %d to cover (Photos: %v), %d only a name", len(p.others), covered, photos, names)
+	slices.Sort(special)
+	// A link opened the first three in front of the visitor, on a Mac.
+	if len(p.others) != 245 || covered != 34 || names != 86 ||
+		!slices.Equal(special, []string{"com.apple.CarPlaySettings", "com.apple.PeopleMessageService", "com.apple.PeopleViewService", "com.apple.mobileslideshow"}) {
+		t.Errorf("%d folders, %d to cover, with %v, %d only a name", len(p.others), covered, special, names)
 	}
 	if len(lists) != 3 {
 		t.Errorf("lists: %d", len(lists))

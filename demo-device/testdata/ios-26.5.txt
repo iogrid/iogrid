@@ -1,13 +1,13 @@
 # The programs of iOS 26.5 (23F77) in the simulator of Xcode 26.5, as a Mac had them on 25 December 2026.
-# folder <place> | <id, - = only a name> | <tags>            what lies there
+# folder <place> | <id, - = only a name> | <tags> | <links>  what lies there; the links only of hidden ones
 # <list> <place> | <id> | <tags>                             what simctl listapps says: open = without covers, closed = with them, fresh = a phone that never ran
 folder Applications/AAUIViewService.app | com.apple.AAUIViewService | hidden
-folder Applications/AMSEngagementViewService.app | com.apple.AMSEngagementViewService | hidden
+folder Applications/AMSEngagementViewService.app | com.apple.AMSEngagementViewService | hidden | ams-ue ams-ui ams-sdu
 folder Applications/AMSUIAuthenticationViewService.app | com.apple.AMSUIAuthenticationViewService | hidden
 folder Applications/AVKitRoutingService.app | com.apple.avkit.AVKitRoutingService | hidden
 folder Applications/AXRemoteViewService.app | com.apple.AXRemoteViewService | hidden
 folder Applications/AXUIViewService.app | com.apple.AXUIViewService | hidden
-folder Applications/AccessibilityReader_iOS.app | com.apple.accessibility.AccessibilityReader | hidden
+folder Applications/AccessibilityReader_iOS.app | com.apple.accessibility.AccessibilityReader | hidden | apple-axreader
 folder Applications/AccessoryLiveActivities_AuthorizationAppSheet.app | com.apple.chrono.AccessoryLiveActivities-AuthorizationAppSheet | hidden
 folder Applications/AccessoryNotificationsSourceSelection.app | com.apple.AccessoryNotifications.SourceSelection | hidden
 folder Applications/AccessorySetupUI.app | com.apple.AccessorySetupUI | hidden
@@ -31,7 +31,7 @@ folder Applications/AppleVisionProApp.app | - |
 folder Applications/AskPermissionUI.app | com.apple.AskPermissionUI | hidden
 folder Applications/AskToUIHost.app | com.apple.AskToUIHost | hidden
 folder Applications/AuthKitUIService.app | com.apple.AuthKitUIService | hidden
-folder Applications/AuthenticationServicesUI.app | com.apple.AuthenticationServicesUI | hidden
+folder Applications/AuthenticationServicesUI.app | com.apple.AuthenticationServicesUI | hidden | fido
 folder Applications/BacklinkIndicator.app | com.apple.BacklinkIndicator | hidden
 folder Applications/BarcodeScanner.app | com.apple.BarcodeScanner | hidden
 folder Applications/Batteries.app | com.apple.Batteries | hidden
@@ -48,7 +48,7 @@ folder Applications/Calculator.app | - |
 folder Applications/Camera.app | - | 
 folder Applications/CameraOverlayAngel.app | com.apple.CameraOverlayAngel | hidden
 folder Applications/CarCamera.app | - | 
-folder Applications/CarPlaySettings.app | com.apple.CarPlaySettings | hidden
+folder Applications/CarPlaySettings.app | com.apple.CarPlaySettings | hidden | carplaysettings
 folder Applications/CarPlaySetup.app | com.apple.CarPlaySetupApp | hidden
 folder Applications/CarPlaySplashScreen.app | com.apple.CarPlaySplashScreen | hidden
 folder Applications/CarPlayWallpaper.app | com.apple.CarPlayWallpaper | hidden
@@ -71,7 +71,7 @@ folder Applications/ContinuityCaptureShieldUI.app | - |
 folder Applications/ContinuitySingShieldUI.app | - | 
 folder Applications/CoreIDVUIService.app | com.apple.coreidv.CoreIDVUIService | hidden
 folder Applications/Coverage Details.app | - | 
-folder Applications/CredentialSharingUIViewService.app | com.apple.CredentialSharingService | hidden
+folder Applications/CredentialSharingUIViewService.app | com.apple.CredentialSharingService | hidden | shareablecredentialsuiservice
 folder Applications/DDActionsService.app | com.apple.datadetectors.DDActionsService | hidden
 folder Applications/DKPairingUIService.app | - | 
 folder Applications/Device Recovery Assistant.app | - | 
@@ -88,8 +88,8 @@ folder Applications/EyeReliefUI.app | - |
 folder Applications/FMDMagSafeSetupRemoteUI.app | - | 
 folder Applications/FTMInternal.app | - | 
 folder Applications/FaceTime.app | - | 
-folder Applications/FaceTimeLinkTrampoline.app | com.apple.FaceTimeLinkTrampoline | hidden
-folder Applications/Family.app | com.apple.family | hidden
+folder Applications/FaceTimeLinkTrampoline.app | com.apple.FaceTimeLinkTrampoline | hidden | facetime-open-link
+folder Applications/Family.app | com.apple.family | hidden | family
 folder Applications/FamilyControlsAuthenticationUI.app | com.apple.FCAuthenticationUI | hidden
 folder Applications/FamilyExtensionHost.app | com.apple.FamilyExtensionHost | hidden
 folder Applications/Feedback Assistant iOS.app | - | 
@@ -121,7 +121,7 @@ folder Applications/HealthPrivacyService.app | com.apple.HealthPrivacyService | 
 folder Applications/HearingApp.app | com.apple.HearingApp | hidden
 folder Applications/HelloPoster.app | - | 
 folder Applications/HomeCaptiveViewService.app | com.apple.HomeCaptiveViewService | hidden
-folder Applications/HomeControlService.app | com.apple.Home.HomeControlService | hidden
+folder Applications/HomeControlService.app | com.apple.Home.HomeControlService | hidden | homeutil
 folder Applications/HomeUIService.app | com.apple.Home.HomeUIService | hidden
 folder Applications/Image Playground.app | - | 
 folder Applications/InputUI.app | com.apple.InputUI | hidden
@@ -161,10 +161,10 @@ folder Applications/Passbook.app | com.apple.Passbook |
 folder Applications/PassbookSecureUIService.app | com.apple.PassbookSecureUIService | hidden
 folder Applications/PassbookStub.app | com.apple.PassbookStub | hidden
 folder Applications/PassbookUISceneService.app | com.apple.PassbookUISceneService | hidden
-folder Applications/PassbookUIService.app | com.apple.PassbookUIService | hidden
+folder Applications/PassbookUIService.app | com.apple.PassbookUIService | hidden | passuiservice
 folder Applications/Passwords.app | com.apple.Passwords | 
-folder Applications/PeopleMessageService.app | com.apple.PeopleMessageService | hidden
-folder Applications/PeopleViewService.app | com.apple.PeopleViewService | hidden
+folder Applications/PeopleMessageService.app | com.apple.PeopleMessageService | hidden | peopleMessage
+folder Applications/PeopleViewService.app | com.apple.PeopleViewService | hidden | people
 folder Applications/Photo Booth.app | - | 
 folder Applications/Photos.app | com.apple.mobileslideshow | 
 folder Applications/PhotosUIService.app | com.apple.Photos.PhotosUIService | hidden
@@ -214,15 +214,15 @@ folder Applications/StickerPickerService.app | - |
 folder Applications/StickersUltra.app | com.apple.Stickers.UserGenerated | 
 folder Applications/StoreDemoViewService.app | - | 
 folder Applications/StoreKitUISceneService.app | com.apple.StoreKitUISceneService | hidden
-folder Applications/StoreKitUIService.app | com.apple.ios.StoreKitUIService | hidden
-folder Applications/SubcredentialUIService.app | com.apple.SubcredentialUIService | hidden
-folder Applications/SupportFlow.app | com.apple.SupportFlow | hidden
+folder Applications/StoreKitUIService.app | com.apple.ios.StoreKitUIService | hidden | itms-services itms-ui appstore-ui
+folder Applications/SubcredentialUIService.app | com.apple.SubcredentialUIService | hidden | subcredentialuiservice
+folder Applications/SupportFlow.app | com.apple.SupportFlow | hidden | supportflow
 folder Applications/SystemActions.app | com.apple.systemactions | hidden
 folder Applications/SystemPaperViewService.app | com.apple.SystemPaperViewService | hidden
 folder Applications/SystemVoiceAssistant.app | - | 
 folder Applications/TDGSharingViewService.app | com.apple.TDGSharingViewService | hidden
 folder Applications/TVAccessViewService.app | com.apple.TVAccessViewService | hidden
-folder Applications/TVRemoteUIService.app | com.apple.TVRemoteUIService | hidden
+folder Applications/TVRemoteUIService.app | com.apple.TVRemoteUIService | hidden | tvremote
 folder Applications/TVSetupUIService.app | com.apple.TVSetupUIService | hidden
 folder Applications/Tamale.app | - | 
 folder Applications/Text Message Filter.app | - | 

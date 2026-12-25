@@ -104,6 +104,24 @@ final class Pad: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { say("cancelled", event) }
 }
 
+/// A list that says how far it is, and two pages that say when a finger leads back to the first one.
+final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINavigationControllerDelegate {
+    func tableView(_ list: UITableView, numberOfRowsInSection section: Int) -> Int { return 200 }
+
+    func tableView(_ list: UITableView, cellForRowAt at: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell()
+        cell.textLabel?.text = "Row \(at.row)"
+        return cell
+    }
+
+    func scrollViewDidScroll(_ list: UIScrollView) { Heard.tell("offset", Double(list.contentOffset.y)) }
+    func scrollViewDidScrollToTop(_ list: UIScrollView) { Heard.tell("top", true) }
+
+    func navigationController(_ pages: UINavigationController, didShow page: UIViewController, animated: Bool) {
+        Heard.tell("pages", pages.viewControllers.count)
+    }
+}
+
 final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let field = UITextField()
     private let pad = Pad()
@@ -191,6 +209,23 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             words.text = "\n\nexample example example example"
             view.addSubview(words)
             Heard.tell("sheet", way)
+        case "list":
+            let list = UITableView(frame: view.bounds)
+            list.dataSource = rows
+            list.delegate = rows
+            view.addSubview(list)
+            Heard.tell("sheet", way)
+        case "pages":
+            let first = UIViewController(), second = UIViewController()
+            first.view.backgroundColor = .systemTeal
+            second.view.backgroundColor = .systemOrange
+            let pages = UINavigationController(rootViewController: first)
+            pages.modalPresentationStyle = .fullScreen
+            present(pages, animated: false) {
+                pages.pushViewController(second, animated: false)
+                pages.delegate = self.rows
+                Heard.tell("sheet", way)
+            }
         case "web-link":
             let web = WKWebView(frame: pad.frame)
             view.addSubview(web)
@@ -202,6 +237,7 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
         }
     }
 
+    private let rows = Rows()
     private var signIn: ASWebAuthenticationSession?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { return view.window ?? ASPresentationAnchor() }

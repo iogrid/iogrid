@@ -322,6 +322,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	})
 	all.Go(func() { d.act(visit) })
+	all.Go(func() { d.landings(visit) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():
@@ -491,6 +492,7 @@ func (d *demo) comeBack(ctx context.Context) {
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
 	var down [2]bool // fingers
+	var at [len(down)]upper
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
@@ -507,7 +509,7 @@ func (d *demo) act(ctx context.Context) {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
 				down[m.ID] = m.Phase != "up"
-				d.fromOutside(ctx, "touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
+				d.touch(ctx, &at[m.ID], m)
 			}
 		case "text":
 			d.write(ctx, m.Text)

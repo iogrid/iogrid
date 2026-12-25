@@ -449,7 +449,7 @@ func TestWithoutLetters(t *testing.T) {
 	w.until("a picture", isKeyFrame)
 	w.send(`{"t":"text","text":"für"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"é"}`, `{"t":"key","key":"tab"}`)
 	w.has("xcrun simctl pbcopy SEVENTEEN", "clipboard für", "screen: press 25 8", "screen: press 43 0", "clipboard é", "screen: press 25 8", "screen: press 43 0")
-	if n := strings.Count(strings.Join(w.calls(), "\n"), "xcrun simctl spawn"); n != 1 {
+	if n := strings.Count(strings.Join(w.calls(), "\n"), "xcrun simctl spawn SEVENTEEN "+w.demo.work); n != 1 {
 		t.Errorf("a program that never ran was started %d times", n)
 	}
 	if err := w.end(); err != nil {
@@ -494,7 +494,7 @@ func TestLateLettersAreTypedOnce(t *testing.T) {
 	w.connected()
 	w.until("a picture", isKeyFrame)
 	w.send(`{"t":"text","text":"abc"}`, `{"t":"key","key":"tab"}`)
-	w.has("letters: abc", "xcrun simctl spawn SEVENTEEN", "key 43")
+	w.has("letters: abc", "xcrun simctl spawn SEVENTEEN "+w.demo.work, "key 43")
 	if got := typed(w); got != "abc<43>" {
 		t.Errorf("it went in as %q", got)
 	}

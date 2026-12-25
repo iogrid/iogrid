@@ -28,11 +28,6 @@ func (v *visitor) verdict(right bool, format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "VERDICT: %s: %s\n", word, fmt.Sprintf(format, args...))
 }
 
-// toLookAt is for what only a person can judge, from a picture.
-func toLookAt(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: %s\n", fmt.Sprintf(format, args...))
-}
-
 // Where things are on the home screen of an iPhone 17 with iOS 26 (from a picture of it).
 var (
 	dockSafari   = [2]float64{0.39, 0.921}
@@ -312,70 +307,48 @@ func (v *visitor) hiddenLinks() (any, error) {
 	return answers, nil
 }
 
-// homeScreen is the worst case: an app that goes to the home screen by itself. All that is there leads to the sign.
+// homeScreen is the worst case: an app that goes to the home screen by itself. The first touch there leads back to the app.
 func (v *visitor) homeScreen() (any, error) {
 	answers := map[string]any{}
 	var wrong error
-	away := func() error {
+	for i, touch := range []struct {
+		name string
+		do   func()
+	}{
+		{"Safari in the dock", func() { v.tap(dockSafari[0], dockSafari[1]) }},
+		{"Messages in the dock", func() { v.tap(dockMessages[0], dockMessages[1]) }},
+		{"Files", func() { v.tap(files[0], files[1]) }},
+		{"the search", func() { v.tap(search[0], search[1]) }},
+		{"the page on the left (widgets)", func() { v.swipe(0.1, 0.5, 0.9, 0.5, 0) }},
+	} {
 		at := time.Now()
 		v.ask("home")
 		if _, ok := v.hears(at, "away", 5*time.Second); !ok {
-			return errors.New("the app does not get to the home screen")
+			return answers, errors.Join(wrong, errors.New("the app does not get to the home screen"))
 		}
 		time.Sleep(1500 * time.Millisecond)
-		return nil
-	}
-	if err := away(); err != nil {
-		return nil, err
-	}
-	v.shot("home")
-	for i, icon := range []struct {
-		name  string
-		place [2]float64
-	}{{"Safari in the dock", dockSafari}, {"Messages in the dock", dockMessages}, {"Files", files}} {
-		if i > 0 {
-			if err := away(); err != nil {
-				return answers, errors.Join(wrong, err)
-			}
+		if i == 0 {
+			v.shot("home")
 		}
-		at := time.Now()
-		v.tap(icon.place[0], icon.place[1])
-		time.Sleep(1800 * time.Millisecond)
-		shot := fmt.Sprintf("home-%d", i+1)
+		at = time.Now()
+		touch.do()
+		time.Sleep(700 * time.Millisecond)
+		v.shot(fmt.Sprintf("home-%d", i+1))
+		front, back := v.hears(at, "front", 15*time.Second)
+		time.Sleep(5 * time.Second) // when it opened the sign too, that is over now
+		shot := fmt.Sprintf("home-%d-after", i+1)
 		v.shot(shot)
-		sign := v.isSign(shot)
-		_, back := v.hears(at, "front", 15*time.Second)
-		answers[icon.name] = map[string]any{"sign": sign, "back": back}
-		// Where nothing opens, he is still on the home screen: closed, but not nice.
-		v.verdict(sign && back, "%s: sign: %v, back in the app: %v (picture %s.png)", icon.name, sign, back, shot)
-		if !sign || !back {
-			wrong = errors.Join(wrong, fmt.Errorf("%s: sign: %v, back: %v", icon.name, sign, back))
+		_, err := v.places()
+		took := ms(front.time().Sub(at)) / 1000
+		answers[touch.name] = map[string]any{"back": back, "after_s": took, "touches": fmt.Sprint(err)}
+		v.verdict(back && err == nil, "the home screen, %s: back in the app: %v, after %.1f s, touches then: %v (pictures home-%d.png, %s.png)", touch.name, back, took, err, i+1, shot)
+		if !back || err != nil {
+			wrong = errors.Join(wrong, fmt.Errorf("%s: back: %v, %w", touch.name, back, err))
 			if err := v.fresh(); err != nil {
 				return answers, errors.Join(wrong, err)
 			}
 		}
 	}
-	if err := away(); err != nil {
-		return answers, errors.Join(wrong, err)
-	}
-	v.tap(search[0], search[1])
-	time.Sleep(2 * time.Second)
-	v.shot("spotlight-1")
-	v.send(`{"t":"text","text":"example.org"}`)
-	time.Sleep(5 * time.Second)
-	v.shot("spotlight-2-typed")
-	at := v.send(`{"t":"key","key":"enter"}`)
-	time.Sleep(3 * time.Second)
-	v.shot("spotlight-3-enter")
-	_, back := v.hears(at, "front", 10*time.Second)
-	toLookAt("the search of the home screen: pictures spotlight-1 to 3; after enter the sign: %v, back in the app: %v", v.isSign("spotlight-3-enter"), back)
-	if err := errors.Join(v.fresh(), away()); err != nil {
-		return answers, errors.Join(wrong, err)
-	}
-	v.swipe(0.1, 0.5, 0.9, 0.5, 0)
-	time.Sleep(2 * time.Second)
-	v.shot("widgets")
-	toLookAt("left of the home screen (widgets): picture widgets.png")
 	return answers, wrong
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -106,6 +107,9 @@ func xcrun(args []string) error {
 	case "spawn":
 		if filepath.Base(args[3]) == "letters" {
 			return fakeLetters()
+		}
+		if args[3] == "log" {
+			return fakeLog()
 		}
 	case "listapps":
 		if said := os.Getenv("STAND_IN_LIST"); said != "" {
@@ -338,6 +342,19 @@ func sudo(args []string) error {
 		return os.Chmod(folder, 0o755)
 	}
 	return fmt.Errorf("sudo %v", args)
+}
+
+// fakeLog is the log of iOS: what a test has written into this file.
+func fakeLog() error {
+	fmt.Println("Filtering the log data using ...")
+	for from := 0; ; time.Sleep(10 * time.Millisecond) {
+		said, _ := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "log of iOS"))
+		_, _ = os.Stdout.Write(said[from:])
+		from = len(said)
+		if bytes.HasSuffix(said, []byte("the end\n")) {
+			return nil
+		}
+	}
 }
 
 // fakeLetters is the program inside the phone.

@@ -1,0 +1,150 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func shown(t *testing.T) *world {
+	w := newWorld(t)
+	w.connected()
+	w.until("running", isState(running))
+	w.until("a picture", isKeyFrame)
+	return w
+}
+
+func finger(phase string, x, y float64) string {
+	return fmt.Sprintf(`{"t":"touch","phase":"%s","x":%v,"y":%v,"id":0}`, phase, x, y)
+}
+
+// With a finger that comes down from the upper edge iOS would lay its messages or its switches over the app.
+func TestUpperEdge(t *testing.T) {
+	w := shown(t)
+	const turn, key = `{"t":"rotate","to":"landscape"}`, `{"t":"key","key":"tab"}`
+	for _, c := range []struct {
+		name string
+		does []string
+		want []string
+	}{
+		{"a tap on the clock", []string{finger("down", 0.25, 0.01), finger("move", 0.26, 0.02), finger("up", 0.26, 0.02)},
+			[]string{"down 0 0.25000 0.01000", "up 0 0.25000 0.01000"}},
+		{"a pull", []string{finger("down", 0.2, 0.002), finger("move", 0.2, 0.02), key, finger("move", 0.2, 0.5), key, finger("move", 0.2, 0.03), finger("up", 0.2, 0.01)},
+			[]string{"down 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.50000", "move 0 0.20000 0.07500", "up 0 0.20000 0.07500"}},
+		{"along the edge", []string{finger("down", 0.2, 0.05), finger("move", 0.5, 0.05), finger("up", 0.5, 0.05)},
+			[]string{"down 0 0.20000 0.07500", "move 0 0.50000 0.07500", "up 0 0.50000 0.07500"}},
+		{"up into the strip", []string{finger("down", 0.2, 0.5), finger("move", 0.2, 0.01), finger("up", 0.2, 0.01)},
+			[]string{"down 0 0.20000 0.50000", "move 0 0.20000 0.01000", "up 0 0.20000 0.01000"}},
+		{"from the right", []string{finger("down", 0.99, 0.5), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
+			[]string{"down 0 0.99000 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
+		{"from the right of a phone on its side", []string{turn, finger("down", 0.99, 0.5), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
+			[]string{"down 0 0.92500 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
+		{"from above on its side", []string{finger("down", 0.99, 0.01), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
+			[]string{"down 0 0.92500 0.07500", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
+	} {
+		before := len(w.calls())
+		w.send(append(c.does, `{"t":"key","key":"escape"}`)...)
+		var got []string
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			calls := w.calls()[before:]
+			if !slices.Contains(calls, "key 41") && time.Now().Before(end) {
+				continue
+			}
+			for _, call := range calls {
+				if touch, ok := strings.CutPrefix(call, "screen: touch "); ok {
+					got = append(got, touch)
+				}
+			}
+			break
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A finger that waits in the strip when the app ends does not get to the home screen.
+func TestUpperEdgeWithoutTheApp(t *testing.T) {
+	w := shown(t)
+	w.send(finger("down", 0.25, 0.01), `{"t":"key","key":"tab"}`)
+	w.has("key 43")
+	w.demo.mu.Lock()
+	pid := w.demo.pid
+	w.demo.mu.Unlock()
+	kill(t, pid)
+	w.send(finger("up", 0.25, 0.01), `{"t":"restart"}`, `{"t":"key","key":"escape"}`)
+	w.has("key 41")
+	if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.HasPrefix(call, "screen: touch") }) {
+		t.Error("the home screen got the finger")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// touched writes into the log of iOS that a window got a touch.
+func (w *world) touched(windows ...string) {
+	w.t.Helper()
+	file, err := os.OpenFile(filepath.Join(w.folder, "log of iOS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	must(w.t, err)
+	defer func() { must(w.t, file.Close()) }()
+	for _, window := range windows {
+		line, err := json.Marshal(map[string]any{"eventMessage": "Sending UIEvent type: 0; subtype: 0; to window: <" + window + ": 0x105a0>; contextId: 0x7", "processID": 7})
+		must(w.t, err)
+		_, err = fmt.Fprintf(file, "%s\n", line)
+		must(w.t, err)
+	}
+}
+
+// What stands over the app goes away with the first touch that it gets.
+func TestSomethingOverTheApp(t *testing.T) {
+	const app, sign = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl launch SEVENTEEN " + safari
+	before := toUncover
+	toUncover = time.Second
+	defer func() { toUncover = before }()
+	w := shown(t)
+	ways := func() (all []string) {
+		for _, call := range w.calls() {
+			if call == app || call == sign {
+				all = append(all, call)
+			}
+		}
+		return all[1:] // the first one is the proof, before he has the phone
+	}
+	w.has("xcrun simctl spawn SEVENTEEN log stream --style ndjson --predicate " + landing)
+	w.touched("SBStatusBarWindow", "SBMainSwitcherWindow", "SBAlertItemWindow", "_UISystemGestureWindow", "SBBannerWindow")
+	time.Sleep(300 * time.Millisecond)
+	if got := ways(); len(got) != 0 {
+		t.Errorf("these belong to the app: %q", got)
+	}
+	w.touched("SBCoverSheetWindow", "SBCoverSheetWindow", "SBCoverSheetWindow")
+	w.has(app)
+	time.Sleep(300 * time.Millisecond)
+	if got := ways(); !slices.Equal(got, []string{app}) {
+		t.Errorf("after one finger: %q", got)
+	}
+	time.Sleep(toUncover)
+	w.touched("SBControlCenterWindow", "SBControlCenterWindow")
+	w.has(app, sign, app)
+	time.Sleep(300 * time.Millisecond)
+	if got := ways(); !slices.Equal(got, []string{app, sign, app}) {
+		t.Errorf("after it did not help: %q", got)
+	}
+	time.Sleep(max(0, 5*toUncover-toRead))
+	w.touched("SBHomeScreenWindow")
+	w.has(app, sign, app, app)
+	if got := ways(); !slices.Equal(got, []string{app, sign, app, app}) {
+		t.Errorf("after a while: %q", got)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}

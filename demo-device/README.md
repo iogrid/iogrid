@@ -44,9 +44,16 @@ program of the phone (`closed.go`).
 - **What he sees:** the button Home, a link that leads out of the app, "open in Safari" show a dark page: "This leads out of the
   app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
   as he left it. The page can leave the button Home away.
+- **A finger from the upper edge** would bring the messages of iOS or its switches over the app, and nothing would lead back. So no
+  finger that moves begins in the status bar (`edge.go`): it begins just below, and pulls what the app has there. A tap in the
+  status bar goes where it is, and a list goes to its top.
+- **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
+  that it gets. iOS writes into its log which of its windows gets a touch; that line, without a place or a letter, is all that is
+  read of it.
 - **When the app has ended** the home screen is there. Nothing of the visitor goes to it, only `restart`.
 - **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
-  draws the background; what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
+  draws the background; the hidden programs that no link opens (one that takes links and is not named in `closed.go` is covered
+  too); what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
   also to sign in, which has no field for an address. The list of a demo is in `build/closed.txt`.
 - **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac: every server that the
   app or a page in it calls sees the address of that line, and a page of the web inside the app can lead on to any other page.

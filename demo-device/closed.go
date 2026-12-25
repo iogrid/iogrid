@@ -43,7 +43,24 @@ var kept = map[string]string{
 	"com.apple.Spotlight":         "the home screen is made of it, and its way to the net is switched off (services.go)",
 	"com.apple.SafariViewService": "apps show a page of the web in it, also to sign in. It has no field for an address",
 	"com.apple.springboard":       "the home screen itself",
+
+	// These are hidden and take links. iOS 26.5 opens none of them by a link: it refuses, or nothing is to be seen
+	// (measured). It shows them inside of an app: a purchase, a passkey, a pass.
+	"com.apple.AMSEngagementViewService":          noWay,
+	"com.apple.accessibility.AccessibilityReader": noWay,
+	"com.apple.AuthenticationServicesUI":          noWay,
+	"com.apple.CredentialSharingService":          noWay,
+	"com.apple.FaceTimeLinkTrampoline":            noWay,
+	"com.apple.family":                            noWay,
+	"com.apple.Home.HomeControlService":           noWay,
+	"com.apple.PassbookUIService":                 noWay,
+	"com.apple.ios.StoreKitUIService":             noWay,
+	"com.apple.SubcredentialUIService":            noWay,
+	"com.apple.SupportFlow":                       noWay,
+	"com.apple.TVRemoteUIService":                 noWay,
 }
+
+const noWay = "hidden, and no link opens it"
 
 var errOpen = errors.New("the rest of the phone cannot be closed, so there is no demo")
 
@@ -106,7 +123,8 @@ func (o *program) read(ctx context.Context) error {
 		return err
 	}
 	o.id, _ = o.info["CFBundleIdentifier"].(string)
-	o.stays = kept[o.id] != "" || hidden(o.info)
+	// A link opens some of the hidden ones, as the settings for a car: another program in front of the visitor.
+	o.stays = kept[o.id] != "" || hidden(o.info) && len(o.links()) == 0
 	return nil
 }
 
