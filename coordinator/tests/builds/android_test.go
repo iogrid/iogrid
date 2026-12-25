@@ -114,24 +114,17 @@ func program(t *testing.T, name, content string) []byte {
 	return b.Bytes()
 }
 
-// madeUpApp is an app that nobody has signed, as an Android build returns it.
-func (w *world) madeUpApp(t *testing.T) string {
-	t.Helper()
-	app, err := exec.Command(filepath.Join(w.bin, "made-up-app")).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(app)
-}
-
-// newApp is a project for Android, and with builds it the command for it.
+// newApp is a project for Android, and builds is the command for it. The app that comes out is
+// one that nobody has signed, as from any build without a key.
 func (w *world) newApp(t *testing.T) (p *project, builds string) {
 	t.Helper()
 	p = &project{dir: t.TempDir(), code: "private code " + random(), secret: "s3cr3t-" + random()}
 	write(t, p.dir, "app/src/Main.kt", p.code)
-	write(t, p.dir, "made-up.apk", w.madeUpApp(t))
+	if out, err := exec.Command(filepath.Join(w.bin, "make-apk"), p.dir, "Shop", "com.example.shop", "1.4.0", "0").CombinedOutput(); err != nil {
+		t.Fatalf("make-apk: %v\n%s", err, out)
+	}
 	return p, "mkdir -p app/build/outputs/apk/debug app/build/tmp\n" +
-		"cp made-up.apk app/build/outputs/apk/debug/app-debug.apk\ncp made-up.apk app/build/tmp/other.apk\n"
+		"cp unsigned.apk app/build/outputs/apk/debug/app-debug.apk\ncp unsigned.apk app/build/tmp/other.apk\n"
 }
 
 // An order for Android goes the way of one for the iPhone, but only to a Mac whose owner has
@@ -181,8 +174,8 @@ func androidApp(t *testing.T, w *world) {
 	if v := w.build(t, p.id); v.Status != "succeeded" || len(v.Artifacts) != 1 || v.Artifacts[0] != want {
 		t.Errorf("build = %+v, want the result %+v", v, want)
 	}
-	if got, err := os.ReadFile(result); err != nil || string(got) != w.madeUpApp(t) {
-		t.Errorf("the app came back with %d bytes: %v", len(got), err)
+	if came, made := sum(t, result), sum(t, filepath.Join(p.dir, "unsigned.apk")); came != made {
+		t.Errorf("the app came back with the sum %s, it had %s", came, made)
 	}
 	w.paid(t, p.id, both)
 	if n := iPhones.begun(t); n != 0 {

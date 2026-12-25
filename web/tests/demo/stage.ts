@@ -83,7 +83,7 @@ async function begin(settings: Record<string, string>, inner: boolean) {
   writeFileSync(path.join(tmp, "Shop.app/Info.plist"), "<plist><array><string>iPhoneSimulator</string></array></plist>");
   writeFileSync(path.join(tmp, "Shop.app/Shop"), "a program");
   execFileSync("python3", ["-m", "zipfile", "-c", "Shop.app.zip", "Shop.app"], { cwd: tmp });
-  program("build-gateway", "./internal/apk/apktest/make-apk", path.join(tmp, "make-apk"));
+  program("coordinator/services/build-gateway", "./internal/apk/apktest/make-apk", path.join(tmp, "make-apk"));
   execFileSync(path.join(tmp, "make-apk"), [tmp, "Shop", "com.example.shop", "1.4.0", "0"]);
   const results = {
     ios: { order: { artifact_paths: ["build/*.app"] }, name: "Shop.app.zip", app: readFileSync(path.join(tmp, "Shop.app.zip")) },
