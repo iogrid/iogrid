@@ -33,6 +33,7 @@ resources:
   - vpn-svc
   - build-gateway
   - demo-gateway
+  - payout-svc
   - web
   - admin
   # marketing/ was removed in EPIC #422 Phase 3 — the static-export

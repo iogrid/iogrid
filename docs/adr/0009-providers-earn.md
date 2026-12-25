@@ -108,8 +108,8 @@ One small Go service that turns approved payouts into transfers. It alone holds 
 
 - **Reachable by nobody:** no route but the two for health; a network policy that lets nobody in but the kubelet, and out only to the database, the nodes of the chain and DNS.
 - **Its own database login** (`payout_user`): it reads payouts, items, earnings and wallets, and writes its own table `payout_attempt` and alarms. It can neither make a payout nor raise an amount nor change a wallet. `billing-svc` runs the migrations and gives these rights.
-- **Its own key**, in a Secret that only this pod mounts, as a file. The wallet holds what a few days need, filled by hand. **It cannot mint:** at the start and every hour the service reads the token and stops when its own key is the
-  authority to mint or to freeze.
+- **Its own key**, in a Secret that only this pod mounts, as a file. The wallet holds what a few days need, filled by hand. **It cannot mint:** at the start and every hour the service reads the token and stops when its own key stands
+  anywhere in it: as the authority to mint, to freeze, or in one of its extensions.
 - **It checks the approval itself:** the amount is the sum of the builds; every build is this owner's, charged, 85 %, not taken back and old enough; the wallet is the owner's, signed by it (it verifies the signature again) and past its wait. The database checks the same things once more
   when an attempt is written. So a false row in `owner_payout` alone moves nothing.
 - **One network:** the hash of the first block is in its settings and checked before every signature; the one of Solana's main network is refused in the code.
@@ -131,18 +131,18 @@ nothing half done. The rent belongs to the owner of the account: he gets it when
 The chain knows no "once". So: **at least once, with a message that the chain itself takes only once.**
 
 1. **Write before you send.** The service signs the transfer, and stores the signed bytes, the signature and the last block in which they can count, *before* it sends them. Lost anywhere after that, the same bytes are sent again: the same signature can never pay twice.
-2. **Look before you sign again.** A second attempt is allowed only when the first can never count: the chain's *final* height is past its last block, **and** a node that still has all blocks since the first attempt does not know the signature, **and** two looks at least a minute apart say so. A node that does not know
+2. **Look before you sign again.** A second attempt is allowed only when the first can never count: the chain's *final* height is past its last block, **and** a node that still has all blocks since the first attempt does not know the signature, **and** two looks at least a minute apart say so. A node that is more than ten minutes behind, or behind what another node has shown us, is refused. A node that does not know
    its past, or that is another chain, is no witness: the payout waits, and an alarm is raised after an hour.
 3. **The database keeps the rule**, not the programmer: one open attempt for a payout (unique index), none after a paid one, none for a withdrawn one.
-4. **One worker at a time** by a lock of the database. That saves work; the rule does not hang on it: two workers that both wake up end at the unique index.
-5. **Paid** is a payout whose transfer is final on the chain. One that the chain refused for ever (the wallet cannot take the token) comes back: its builds are payable again, once, and the owner is told on his page.
+4. **One worker at a time** by a lock of the database. That saves work; the rule does not hang on it: two workers that both wake up end at the unique index. A new worker waits for 300 blocks, twice the life of a transaction, before its first signature: whatever the one before it sent last is final or dead by then.
+5. **Paid** is a payout whose transfer is final on the chain. One that the chain refuses (the wallet cannot take the token), three times, comes back: its builds are payable again, once, and the owner is told on his page.
 
 *Rejected:* our own number inside the transfer and a search for it (nodes do not have to answer such a search). Sending through several nodes with a new signature each (#856: paid twice). A nonce account (one more thing to hold and to lose; the last block does it).
 
 ### 9. After a restore of the database
 
 The ledger goes back, the chain does not. A payout that was sent after the copy is gone from the ledger, and its builds look payable. So the service keeps the wallet's own history against its attempts: **every transfer out of the wallet that no attempt names stops all payouts** and raises an alarm, before anything is signed.
-It looks at every start and before the first signature of a day. An operator enters what the chain shows as paid; then it goes on.
+It looks before every round that signs and at least every hour, from its last look on, with the hour before read twice, and it signs nothing when the node does not reach back so far. An operator enters what the chain shows as paid; then it goes on ([RUNBOOKS, section 10](../RUNBOOKS.md#10-paying-the-owners-of-macs)).
 
 ## STRIDE for what is new
 

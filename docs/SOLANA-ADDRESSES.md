@@ -6,9 +6,10 @@ EPIC [#581](https://github.com/iogrid/iogrid/issues/581)).
 
 > **Source of truth.** When any of these change, edit THIS file in the same
 > commit as the code/env that consumes them. No service holds a key for these
-> addresses or pays out ([RUNBOOKS §1](./RUNBOOKS.md#1-grid-nothing-pays-out)).
-> `vpn-svc` reads `GRID_TOKEN_MINT_ADDRESS`, when it is set, to check a
-> customer's balance.
+> addresses. `payout-svc` pays the owners of Macs from a wallet of its own, which has
+> no right over the token, and it is off ([RUNBOOKS §10](./RUNBOOKS.md#10-paying-the-owners-of-macs)).
+> It reads `GRID_TOKEN_MINT_ADDRESS`; `vpn-svc` reads it too, when it is set, to check
+> a customer's balance.
 
 ## Devnet (active for staging)
 
