@@ -371,8 +371,12 @@ direct way (`web/tests/demo/both-ways.journey.ts`), on one build host. MEASURED:
 |---|---|---|
 | from the visitor's wish to the picture that he sees | 0.1 to 0.2 s | 0.3 to 0.4 s |
 | from a cut to the moving picture of the relay | 1.4 to 1.5 s | 1.4 to 1.5 s |
-| 830 taps and more while the way changes six times | each was done once | each was done once |
+| 580 taps and more while the way changes six times, 100 messages a second at most | each was done once | each was done once |
 | the visitor's connection to the relay is cut, and his page keeps the direct one open and goes on answering | nothing comes over it any more after 1.5 s, when we looked | the same |
+
+This holds below the limit of 120 messages a second, which two fingers that move all the time do not reach. Above it the relay lets the
+messages wait, and what waits when the demo ends, or when his connection breaks, is not done. The answers to the pings and the words about
+the ways wait behind them too: with 138 a second and more for half a minute a new direct way did not always come about.
 
 A network that lets no such packet through, the operator's switch in the middle, the owner's switch and a machine that hangs are tried there as well.
 
