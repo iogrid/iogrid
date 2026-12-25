@@ -298,7 +298,16 @@ time (1.2 s) instead of ICE's own; one row of commands over two channels by sequ
 12 ms, no IPv6. So the home gives a socket the same port for everybody, and a visitor can reach it whose own net does the same or is open.
 A visitor whose net gives a new port for each other end (some companies, some mobile networks) reaches it only when the router of the home lets
 in any port of an address that it has sent to; we do not know that of a router. Where UDP is closed it never works. All of them stay on the
-relay. How many that are only the metric will say.
+relay. How many that are only the metric will say. MEASURED in a made-up network, with our program and a STUN server
+(`demo-device/internal/direct/routers_test.go`):
+
+| Router of the home | Router of the visitor | Direct |
+|---|---|---|
+| one port for everybody, and lets in only the port that it has sent to | the same, or lets in more | yes |
+| one port for everybody, and lets in any port of the address, or everything | a new port for each other end | yes |
+| one port for everybody, and lets in only the port that it has sent to | a new port for each other end | **no** |
+| a new port for each other end | one port for everybody, and lets in any port of the address | yes |
+| a new port for each other end | the same | **no** |
 
 **The addresses.** The visitor sees the address of the home where the Mac stands, and the program in the machine sees his. Neither is
 in a log or a metric.
@@ -355,9 +364,24 @@ quickest of the last seconds (the idea of CoDel, RFC 8289), or when one in ten i
 frame goes out at 2.5 times the rate, not at once. INFERRED from a calculated line, not from a real one: 1,500 kbit/s are used to 97 % with
 a queue of 165 ms at most.
 
-**Not met yet.** The page does not use it, so all goes through the relay. The sentence before "Start", the privacy page and the guide come
-with the page, before anybody is shown an address. The switch of the owner needs a field in the program on the Mac, which is
-released later; until then it is on.
+**Tried as a whole,** with the page in headless Chromium, `demo-gateway`, `build-gateway` and a made-up device with the program's own
+direct way (`web/tests/demo/both-ways.journey.ts`), on one build host. MEASURED:
+
+| | Inside of the machine | Over the STUN servers of Cloudflare and Google, at the outer address, programs as in the images |
+|---|---|---|
+| from the visitor's wish to the picture that he sees | 0.1 to 0.2 s | 0.3 to 0.4 s |
+| from a cut to the moving picture of the relay | 1.4 to 1.5 s | 1.4 to 1.5 s |
+| 830 taps and more while the way changes six times | each was done once | each was done once |
+| the visitor's connection to the relay is cut, and his page keeps the direct one open and goes on answering | nothing comes over it any more after 1.5 s, when we looked | the same |
+
+A network that lets no such packet through, the operator's switch in the middle, the owner's switch and a machine that hangs are tried there as well.
+
+**Not met yet.**
+
+- Two homes with real routers between them, and what is gained from a touch to its picture on a real line.
+- Safari and Firefox: no build host has them.
+- The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
+  environment of the order). That program is released later; until then the direct way is on for each Mac.
 
 ## Not met yet
 

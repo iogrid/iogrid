@@ -109,7 +109,8 @@ and more. The page keeps the last picture until one from the relay is drawn. So 
 
 ### One row of fingers over two ways
 
-From `direct` on, the page gives a number to each thing that the visitor does: 1, 2, 3, and from 1 again with the next `direct`. **It sends each
+From the `offer` on, the page gives a number to each thing that the visitor does: 1, 2, 3, and from 1 again in the next try. The device is
+ready for them from `direct` on. The page waits for the `offer`, because the relay may have dropped its `direct`. **It sends each
 over both ways, with the same number,** as long as the try lasts, and only through the relay after it. The device does each number once, in their
 order. One that is ahead of its turn waits for the relay, where all of them come, in their order. A gap in the relay's row is one that the
 relay has dropped. So nothing is lost when the direct way dies, nothing is done twice, and the relay still sees with its own eyes whether
@@ -121,7 +122,7 @@ somebody is there. `order` in the vectors has examples.
 |---|---|
 | the demo | the same limits as ever, and the relay's: it closes the socket of the device, and the device closes both ways. So does a device that has heard nothing from the relay for 40 s, not even a ping |
 | the visitor's socket | when it ends the direct way ends with it (`gone`). The next one begins with `direct`, as a new try |
-| from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked, else after 60 s |
+| from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked or that ended in a tab that was not seen, else after 60 s |
 | tries | 10 in one connection of the visitor; the relay drops more |
 | messages in the channel | 120 a second. The device drops more; they come through the relay |
 | a broken message in the channel | ends the try |
