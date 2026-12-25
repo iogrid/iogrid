@@ -130,8 +130,7 @@ func main() {
 	gridStore := grid.NewPostgresStore(pool)
 	gridMetrics := grid.NewPromMetrics()
 	gridDeps := &server.GridDeps{
-		Meter:      &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
-		BuildMeter: &grid.BuildMeter{St: gridStore, Metrics: gridMetrics},
+		Meter: &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
 	}
 
 	credit := ledger.New(pool, cfg.CreditLimits)

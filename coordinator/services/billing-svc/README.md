@@ -1,6 +1,6 @@
 # billing-svc
 
-Bounded context: API keys, metering aggregation, the ledger of prepaid credit, the alarms for operators, the **$GRID** record of sessions and builds, Stripe top-up / subscription checkout, fiat off-ramp redirects, quarterly 1099 generation.
+Bounded context: API keys, metering aggregation, the ledger of prepaid credit, the alarms for operators, the **$GRID** record of VPN sessions, Stripe top-up / subscription checkout, fiat off-ramp redirects, quarterly 1099 generation.
 
 **It pays nothing out** and holds no key that could ([RUNBOOKS §1](../../../docs/RUNBOOKS.md#1-grid-nothing-pays-out)). Its callers are `gateway-bff`, `build-gateway`, `proxy-gateway` and `vpn-svc`; its network policy lets in nobody else (`infra/k8s/base/billing-svc/networkpolicy.yaml`).
 
@@ -10,9 +10,9 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 
 | Subsystem | Status | File |
 |-----------|--------|------|
-| Credit per workspace, holds for iOS builds, limits, grants, refunds, freezing (`/v1/credit/…`, [ADR 0004](../../../docs/adr/0004-paying-for-builds.md)) | Wired; `build-gateway` does not reserve yet | `internal/ledger/ledger.go`, `internal/server/credit.go` |
+| Credit per workspace, holds for iOS builds, limits, grants, refunds, freezing (`/v1/credit/…`, [ADR 0004](../../../docs/adr/0004-paying-for-builds.md)) | Wired; `build-gateway` reserves, asks and closes | `internal/ledger/ledger.go`, `internal/server/credit.go` |
 | Alarms for operators (`/v1/alarms`), with a mail about each | Wired | `internal/ledger/alarm.go` |
-| $GRID record of VPN sessions and iOS builds, split 85/15 (`/v1/grid/session-end`, `/v1/grid/build-end`) | Wired; nobody pays from it | `internal/grid/session_meter.go`, `internal/grid/build_meter.go` |
+| $GRID record of VPN sessions, split 85/15 (`/v1/grid/session-end`) | Wired; nobody pays from it. The rows of builds in `grid_build_settlement` are of older releases | `internal/grid/session_meter.go` |
 | `/v1/grid/balance` | Always 503: no balance to show | `internal/server/grid_handlers.go` |
 | Stripe Checkout (customer subscriptions / top-up) | Production-ready | `internal/stripeapi/stripe.go` |
 | Stripe Customer Portal | Production-ready | `internal/stripeapi/stripe.go` |

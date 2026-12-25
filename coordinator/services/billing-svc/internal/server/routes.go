@@ -114,7 +114,7 @@ func Mount(d Deps) func(chi.Router) {
 		sPath, sh := billingv1connect.NewSubscriptionServiceHandler(subs, faults)
 		r.Mount(sPath, sh)
 
-		// $GRID — session-end (#597), build-end (#700), balance. Mounted
+		// $GRID — session-end (#597), balance. Mounted
 		// as flat /v1/grid/* (not nested under the /v1 Route block above
 		// because the call sequence already established the sub-router;
 		// the helper attaches via the outer r).
