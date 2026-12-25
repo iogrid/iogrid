@@ -3,6 +3,8 @@ name: demo-journey
 # A visitor tries an iPhone app in the browser (docs/adr/0006-demo-in-the-browser.md):
 # the page, build-gateway and demo-gateway as they are, with PostgreSQL, an S3 server and
 # Chromium. A made-up device plays a recording, so it needs no Mac (web/tests/demo).
+# And somebody opens a link that installs an app (docs/adr/0005-install-links.md, section 6),
+# with the same services but demo-gateway (web/tests/install).
 
 on:
   push:
@@ -98,10 +100,15 @@ jobs:
         run: bash ../scripts/with-s3.sh pnpm test:demo
         working-directory: web
 
+      - name: The journey of an install link
+        if: success() || failure()
+        run: bash ../scripts/with-s3.sh pnpm test:install
+        working-directory: web
+
       - name: Keep the trace of a failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: demo-journey-trace
-          path: web/test-results/demo
+          path: web/test-results
           retention-days: 7

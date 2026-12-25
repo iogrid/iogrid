@@ -190,8 +190,8 @@ Their owners could change what the build returns: do not ship such a result.
 
 ## Get the app onto your own iPhone
 
-Not usable yet: the page behind the link and the helper on the iPhone are still being built
-(#866). What the API does already:
+Not usable yet: the helper on the iPhone, which installs the app, is still being built (#866).
+What the API does already:
 
 ```bash
 curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
@@ -199,7 +199,8 @@ curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
 ```
 
 The answer has a `link`. Whoever opens it on an iPhone can install the app there, so send it to
-nobody else. It works once and for 24 hours. The helper on the iPhone signs the app there, with
+nobody else. It works once and for 24 hours. In a browser it shows what it brings and until when it is
+good; to look at it does not use it up. The helper on the iPhone signs the app there, with
 the Apple account of the person; we never see that account.
 
 - **The build** has to have ended with `succeeded` on a trusted Mac: send your code with

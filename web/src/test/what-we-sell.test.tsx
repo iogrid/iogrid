@@ -361,8 +361,11 @@ async function render(file: string, route: string): Promise<Element[]> {
       Page.constructor.name === "AsyncFunction" ? await Page(props) : <Page {...props} />,
     );
   } catch (e) {
+    const digest = String((e as { digest?: string }).digest);
+    // It says that there is no such page: then we read that.
+    if (digest === "NEXT_HTTP_ERROR_FALLBACK;404") return render(path.join(path.dirname(file), "not-found.tsx"), route);
     // It sends a visitor who is not signed in elsewhere: nothing to read.
-    if (!String((e as { digest?: string }).digest).startsWith("NEXT_REDIRECT")) throw e;
+    if (!digest.startsWith("NEXT_REDIRECT")) throw e;
   }
   return [parse(html), ...strings(mod.metadata ?? (await mod.generateMetadata?.(props)))];
 }

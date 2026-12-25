@@ -82,14 +82,15 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
 });
 
 /**
- * What the page of a demo may do (ADR 0006). An app of a stranger is shown to a stranger
- * there, and the page has the keys to a machine. So it runs only our own scripts, which
- * carry a number that is new for each answer, and it speaks to build-gateway only.
+ * What a page may do that somebody opens with a link: a demo (ADR 0006), and an app for an
+ * iPhone (ADR 0005). He is a stranger to us, and so is the app. The page has a secret, the
+ * reference of the link or the keys to a machine. So it runs only our own scripts, which carry a
+ * number that is new for each answer, and it speaks to build-gateway only.
  */
-function demoPage(request: NextRequest): NextResponse {
+function visitorPage(request: NextRequest): NextResponse {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
   const { origin, protocol, host } = new URL(buildUrl());
-  const socket = `${protocol === "https:" ? "wss" : "ws"}://${host}`;
+  const socket = request.nextUrl.pathname === "/demo" ? ` ${protocol === "https:" ? "wss" : "ws"}://${host}` : "";
   // `next dev` compiles in the browser, and puts styles into the page.
   const [evaluate, inline] =
     process.env.NODE_ENV === "development" ? [" 'unsafe-eval'", "'unsafe-inline'"] : ["", `'nonce-${nonce}'`];
@@ -100,7 +101,7 @@ function demoPage(request: NextRequest): NextResponse {
     `style-src 'self' ${inline}`,
     "img-src 'self'",
     "font-src 'self'",
-    `connect-src ${origin} ${socket}`,
+    `connect-src ${origin}${socket}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
@@ -127,7 +128,9 @@ export default async function middleware(
   request: NextRequest,
   event: NextFetchEvent,
 ) {
-  if (request.nextUrl.pathname === "/demo") return demoPage(request);
+  const { pathname } = request.nextUrl;
+  // Also what stands below /install/ by mistake: it can have a piece of a link in its address.
+  if (pathname === "/demo" || pathname.startsWith("/install/")) return visitorPage(request);
   const answer = await gate(request, event);
   answer?.headers.delete("set-cookie");
   return answer;
@@ -142,5 +145,6 @@ export const config = {
     "/welcome/:path*",
     "/vpn/upgrade/:path*",
     "/demo",
+    "/install/:path+",
   ],
 };

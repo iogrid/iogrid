@@ -108,8 +108,8 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Only /demo has it (src/middleware.ts): a page for strangers with a strict policy, on
-  // which nothing runs that it does not need. No statistics, no wallet, no toasts.
+  // Only the pages for whoever has a link have it (src/middleware.ts). Their policy is strict,
+  // and nothing runs there that they do not need: no statistics, no wallet, no toasts.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // `suppressHydrationWarning` is required by next-themes — the
@@ -121,7 +121,8 @@ export default async function RootLayout({
         {/* Umami web analytics (Manassa): cookie-free, served first-party at
             /_m (Traefik routes it to Umami; only iogrid.org has that route).
             Query strings are not recorded, so no token in an account or
-            onboarding URL reaches the store.
+            onboarding URL reaches the store, and neither is what stands
+            behind a #: an install link that has lost its /b leads to /install.
             A plain deferred tag: next/script's ScriptProps lose `src` under
             this workspace's type resolution and fail the typecheck. */}
         {!nonce && siteUrl() === "https://iogrid.org" && (
@@ -131,6 +132,7 @@ export default async function RootLayout({
             data-website-id="e4ca1a15-85b0-446e-b3ad-4c0151d07212"
             data-domains="iogrid.org"
             data-exclude-search="true"
+            data-exclude-hash="true"
           />
         )}
         {!nonce && (

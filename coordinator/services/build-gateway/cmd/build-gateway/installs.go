@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,17 +39,23 @@ func buildInstalls(st builds.Store, storage s3artifact.Storage, svc *builds.Serv
 
 // installBase is the address in front of /install/b in a link.
 func installBase(logger *slog.Logger) string {
-	v := os.Getenv("BUILD_GATEWAY_INSTALL_BASE_URL")
-	if v == "" {
-		return "https://iogrid.org"
-	}
-	// The part behind the # has the right to install the app, so no address without encryption.
-	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "https" || u.Host == "" || v != "https://"+u.Host {
+	base, ok := asOrigin(cmp.Or(os.Getenv("BUILD_GATEWAY_INSTALL_BASE_URL"), "https://iogrid.org"))
+	if !ok {
 		logger.Error("refusing to start: BUILD_GATEWAY_INSTALL_BASE_URL must be https://<host> and nothing more")
 		os.Exit(1)
 	}
-	return v
+	return base
+}
+
+// asOrigin returns the address as a browser names it in Origin, or false. The page behind a link
+// can read an answer only if the two are the same, letter for letter. The part behind the # has the
+// right to install the app, so no address without encryption.
+func asOrigin(v string) (string, bool) {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || v != "https://"+u.Host {
+		return "", false
+	}
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), true
 }
 
 // trustedSince asks providers-svc each time and keeps nothing: an administrator who takes the

@@ -656,7 +656,7 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | Hostname               | Type | Value           | Backend                                          |
 |------------------------|------|-----------------|--------------------------------------------------|
 | `iogrid.org`           | A    | 45.151.123.50   | web (Next.js) :3000 — the apex serves the app    |
-| `www.iogrid.org`       | A    | 45.151.123.50   | web (Next.js) :3000                              |
+| `www.iogrid.org`       | A    | 45.151.123.50   | **301 → apex**: the website has one address        |
 | `api.iogrid.org`       | A    | 45.151.123.50   | gateway-bff :8080                                |
 | `admin.iogrid.org`     | A    | 45.151.123.50   | admin app (separate Next.js Deployment) :3000    |
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |

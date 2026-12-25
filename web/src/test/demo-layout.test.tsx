@@ -17,8 +17,12 @@ describe("the frame of the public website", () => {
 
   it("counts visits, and has the wallet", async () => {
     nonce = undefined;
-    expect(await page()).toContain("/_m/script.js");
-    expect(await page()).toContain("wallet and toasts");
+    const html = await page();
+    expect(html).toContain("wallet and toasts");
+    const script = /<script[^>]*_m\/script\.js[^>]*>/.exec(html)![0];
+    // A secret can stand in either: a sign-in in the first, a link that has lost its /b in the second.
+    expect(script).toContain('data-exclude-search="true"');
+    expect(script).toContain('data-exclude-hash="true"');
   });
 
   // Its policy would refuse the script. It is not to be asked for at all.

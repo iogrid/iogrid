@@ -38,6 +38,7 @@
     "test-results",
     "tests/**/*.spec.ts",
     "tests/journey",
-    "tests/demo"
+    "tests/demo",
+    "tests/install"
   ]
 }

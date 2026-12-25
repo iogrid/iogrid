@@ -4,7 +4,7 @@ import { encode } from "next-auth/jwt";
 import { describe, expect, it, vi } from "vitest";
 
 import { authConfig } from "@/auth.config";
-import middleware from "@/middleware";
+import middleware, { config } from "@/middleware";
 
 const COOKIE = "authjs.session-token";
 // NextAuth reads the settings when the middleware is loaded.
@@ -95,6 +95,39 @@ describe("the page of a demo", () => {
     // What the layout and Next.js get, whatever the browser has sent.
     expect(a!.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
     expect(a!.headers.get("x-middleware-request-content-security-policy")).toBe(policy);
+  });
+});
+
+describe("the page of an install link", () => {
+  const get = async (path: string) =>
+    (await middleware(
+      new NextRequest(`http://localhost:3000${path}`, { headers: { host: "localhost:3000" } }),
+      {} as NextFetchEvent,
+    ))!;
+
+  // What stands below /install/ by mistake can have a piece of a link in its address.
+  it.each(["/install/b", "/install/i", "/install/b/x"])("%s has the policy of a demo without its socket", async (path) => {
+    vi.stubEnv("IOGRID_BUILD_URL", "https://build.example/");
+    const { headers } = await get(path);
+    vi.unstubAllEnvs();
+    const policy = headers.get("content-security-policy")!.split("; ");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("connect-src https://build.example");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(headers.get("referrer-policy")).toBe("no-referrer");
+    expect(headers.get("x-middleware-request-x-nonce")).toHaveLength(24);
+  });
+
+  it("is open while the rest of the website is closed", async () => {
+    vi.stubEnv("IOGRID_PRIVATE_BETA", "true");
+    const [link, closed] = [await get("/install/b"), await get("/customer")];
+    vi.unstubAllEnvs();
+    expect([link.status, link.headers.get("location")]).toEqual([200, null]);
+    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta");
+  });
+
+  it("is one that Next.js brings here", () => {
+    expect(config.matcher).toContain("/install/:path+");
   });
 });
 
