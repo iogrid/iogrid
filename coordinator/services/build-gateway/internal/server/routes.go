@@ -21,7 +21,10 @@
 //
 //	POST   /v1/install-links/lookup          what such a link is for
 //	POST   /v1/installs                      use it up, for the key of an installation
-//	GET    /v1/installs/current/app          the file, for that key (installs.go, ADR 0005)
+//	GET    /v1/installs/current              what the iPhone has, for that key (installs.go, ADR 0005)
+//	DELETE /v1/installs/current              the app is not on the iPhone any more
+//	POST   /v1/installs/events               it was installed or renewed
+//	GET    /v1/installs/current/app          the file, for that key
 //	GET    /v1/installs/current/rights       what the app was built for, for that key
 //
 // All of the first group but the last require a customer API key. The routes under /internal/v1 take

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
@@ -610,15 +611,19 @@ func markOf(text string) (install.Secret, error) {
 func (s *Postgres) Installation(ctx context.Context, key install.Hash, at time.Time) (*install.Installation, error) {
 	var in install.Installation
 	var fileID *string
-	var seen time.Time
 	err := s.pool.QueryRow(ctx, `
 SELECT kind, file_id, last_seen_at, CASE WHEN ended_at IS NOT NULL THEN end_reason ELSE '' END FROM build_gateway_installations WHERE key_hash = $1`, key[:]).
-		Scan(&in.Kind, &fileID, &seen, &in.End)
+		Scan(&in.Kind, &fileID, &in.SeenAt, &in.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, install.ErrKeyUnknown
 	}
-	if err == nil && in.End == "" && at.Sub(seen) > 24*time.Hour {
-		_, err = s.pool.Exec(ctx, `UPDATE build_gateway_installations SET last_seen_at = $2 WHERE key_hash = $1`, key[:], at)
+	if err == nil && in.End == "" && at.Sub(in.SeenAt) > 24*time.Hour {
+		in.SeenAt = at
+		var tag pgconn.CommandTag
+		tag, err = s.pool.Exec(ctx, `UPDATE build_gateway_installations SET last_seen_at = $2 WHERE key_hash = $1`, key[:], at)
+		if err == nil && tag.RowsAffected() == 0 {
+			return nil, install.ErrKeyUnknown // removed or forgotten since we have read it
+		}
 	}
 	if err == nil && fileID != nil {
 		if in.File, err = oneFile(ctx, s.pool, `f.id = $1`, *fileID); errors.Is(err, install.ErrNoFile) {
@@ -629,6 +634,13 @@ SELECT kind, file_id, last_seen_at, CASE WHEN ended_at IS NOT NULL THEN end_reas
 		return nil, failed("read an installation", err)
 	}
 	return &in, nil
+}
+
+// Remove implements install.Store. This locks the one row and nothing after it, so it fits any
+// order of locks.
+func (s *Postgres) Remove(ctx context.Context, key install.Hash) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_installations WHERE key_hash = $1`, key[:])
+	return failed("remove an installation", err)
 }
 
 // notNeeded holds for a file at $1 that neither a link that can still be used nor an

@@ -49,6 +49,8 @@ func (s *slowQuestions) Installation(ctx context.Context, _ Hash, _ time.Time) (
 	return &Installation{Kind: KindOwn, File: s.file}, s.ask(ctx)
 }
 
+func (s *slowQuestions) Remove(ctx context.Context, _ Hash) error { return s.ask(ctx) }
+
 func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 	return Rights{}, s.ask(ctx)
 }
@@ -70,6 +72,14 @@ var ofStrangers = map[string]struct {
 		return err
 	}},
 	"rights": {2, func(s *Service, ctx context.Context) error { _, err := s.Rights(ctx, NewSecret().Reveal()); return err }},
+	"current": {1, func(s *Service, ctx context.Context) error {
+		_, err := s.Current(ctx, NewSecret().Reveal())
+		return err
+	}},
+	"report": {1, func(s *Service, ctx context.Context) error {
+		return s.Report(ctx, NewSecret().Reveal(), "installed", "")
+	}},
+	"remove": {1, func(s *Service, ctx context.Context) error { return s.Remove(ctx, NewSecret().Reveal()) }},
 	"file": {1, func(s *Service, ctx context.Context) error {
 		_, _, err := s.Open(ctx, NewSecret().Reveal(), "another")
 		if errors.Is(err, ErrOtherFile) {
@@ -166,7 +176,11 @@ func TestStrangersHearInTime(t *testing.T) {
 // A question that ends with its caller takes its connection to the database along. Only the use of
 // a link ends so: that one should not count when nobody gets the key.
 func TestStrangersWhoHangUp(t *testing.T) {
-	for what, want := range map[string]time.Duration{"look": 3 * time.Second, "use": time.Second, "rights": 3 * time.Second, "file": 3 * time.Second} {
+	for what := range ofStrangers {
+		want := 3 * time.Second
+		if what == "use" {
+			want = time.Second
+		}
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, store := newSlow()
@@ -252,6 +266,31 @@ func TestOpen_TakenBackMeanwhile(t *testing.T) {
 		_, _, err := New(Options{Store: s, Storage: s, Logger: slog.New(slog.NewTextHandler(&log, nil))}).Open(t.Context(), NewSecret().Reveal(), "")
 		if !errors.Is(err, want) || strings.Contains(log.String(), "ERROR") != (end == "") {
 			t.Errorf("%q: %v, log: %s", end, err, &log)
+		}
+	}
+}
+
+// endsMeanwhile is a Store whose installation ends between its two reads, so that the first look has
+// one that goes on with a file that is gone.
+type endsMeanwhile struct {
+	Store
+	end   End
+	asked int
+}
+
+func (s *endsMeanwhile) Installation(context.Context, Hash, time.Time) (*Installation, error) {
+	in := &Installation{Kind: KindOwn, File: &File{State: Gone}}
+	if s.asked++; s.asked > 1 {
+		in.End = s.end
+	}
+	return in, nil
+}
+
+func TestCurrent_EndsMeanwhile(t *testing.T) {
+	for end, want := range map[End]error{Withdrawn: ErrWithdrawn, Replaced: ErrReplaced, "": ErrOtherFile} {
+		s := &endsMeanwhile{end: end}
+		if _, err := New(Options{Store: s}).Current(t.Context(), NewSecret().Reveal()); !errors.Is(err, want) || s.asked != 2 {
+			t.Errorf("%q: %v after %d looks", end, err, s.asked)
 		}
 	}
 }

@@ -88,6 +88,8 @@ var (
 	ErrNoResult = errors.New("nothing was taken back")
 	// ErrOtherFile: the installation has no file with the SHA-256 that was asked for.
 	ErrOtherFile = errors.New("this installation has no such file")
+	// ErrEvent: a report that says something else than what we know.
+	ErrEvent = errors.New(`"event" has to be "installed" or "renewed"`)
 
 	// ErrMaking: the file is not ready yet.
 	ErrMaking = errors.New("the file for the iPhone is being made; ask again in a few seconds")
@@ -262,7 +264,12 @@ type Installation struct {
 	Kind string
 	End  End // empty while it goes on
 	File *File
+	// SeenAt is its last sign of life, up to a day too early: it is written down once a day.
+	SeenAt time.Time
 }
+
+// KnownUntil is when it is forgotten, with its file, if nobody asks with its key until then.
+func (in *Installation) KnownUntil() time.Time { return in.SeenAt.Add(Keep) }
 
 // Usage is what is kept, in bytes. Of the files of one app only the largest one counts for its
 // maker: a new version takes the place of the one before it.
@@ -330,6 +337,8 @@ type Store interface {
 	Redeem(ctx context.Context, link, key Hash, at time.Time) (l *Link, mark Secret, err error)
 	// Installation returns ErrKeyUnknown if there is none. It counts as a sign of life.
 	Installation(ctx context.Context, key Hash, at time.Time) (*Installation, error)
+	// Remove forgets an installation, whether it goes on or not. It is no error if there is none.
+	Remove(ctx context.Context, key Hash) error
 	// Collect marks the files as gone that nobody needs at that time. It returns the ids of those
 	// whose objects have to be deleted, and the makers take turns: one with thousands of files
 	// does not keep the others from getting their room back.
@@ -616,40 +625,83 @@ func (s *Service) Redeem(caller context.Context, reference string, attempt *stri
 	return r, nil
 }
 
-// installed returns the file of the installation that has this key. ctx is from patient.
-func (s *Service) installed(ctx context.Context, key string) (*File, error) {
+// installed returns the installation that has this key, if it goes on. Its file is ready then. ctx
+// is from patient.
+func (s *Service) installed(ctx context.Context, key string) (*Installation, error) {
 	k, ok := ParseSecret(key)
 	if !ok {
 		return nil, ErrKeyUnknown
 	}
-	var in *Installation
-	err := s.asStranger(ctx, func(ctx context.Context) (err error) {
-		in, err = s.Store.Installation(ctx, k.Hash(), s.Now())
-		return err
-	})
+	// The store reads the installation and then its file. If both end in between, only a second
+	// look says why.
+	for range 2 {
+		var in *Installation
+		err := s.asStranger(ctx, func(ctx context.Context) (err error) {
+			in, err = s.Store.Installation(ctx, k.Hash(), s.Now())
+			return err
+		})
+		switch {
+		case err != nil:
+			return nil, err
+		case in.End == Withdrawn:
+			return nil, ErrWithdrawn
+		case in.End != "":
+			return nil, ErrReplaced
+		case in.File != nil && in.File.State == Ready:
+			return in, nil
+		}
+	}
+	return nil, ErrOtherFile
+}
+
+// Current returns the installation with this key: what the iPhone has, and until when we know of
+// it. The helper asks with every renewal.
+func (s *Service) Current(ctx context.Context, key string) (*Installation, error) {
+	ctx, cancel := s.patient(ctx)
+	defer cancel()
+	return s.installed(ctx, key)
+}
+
+// Report takes from the helper that the file with the SHA-256 sum is on the iPhone, for the first
+// time or signed anew. The helper repeats it until it has an answer. An app of a person's own has
+// one file for ever, so there is nothing to write down but the sign of life.
+func (s *Service) Report(ctx context.Context, key, event, sum string) error {
+	in, err := s.Current(ctx, key)
 	switch {
 	case err != nil:
-		return nil, err
-	case in.End == Withdrawn:
-		return nil, ErrWithdrawn
-	case in.End != "":
-		return nil, ErrReplaced
-	case in.File == nil || in.File.State != Ready:
-		return nil, ErrOtherFile
+		return err
+	case event != "installed" && event != "renewed":
+		return ErrEvent
+	case sum != in.File.SHA256:
+		return ErrOtherFile
 	}
-	return in.File, nil
+	return nil
+}
+
+// Remove forgets the installation with this key: the app is not on the iPhone any more. A second
+// call finds nothing and is no error, nor is a key that we have never had: the helper repeats it
+// until it has an answer. The link stays used, and the next Sweep deletes the file if nobody else
+// needs it.
+func (s *Service) Remove(ctx context.Context, key string) error {
+	k, ok := ParseSecret(key)
+	if !ok {
+		return ErrKeyUnknown
+	}
+	ctx, cancel := s.patient(ctx)
+	defer cancel()
+	return s.asStranger(ctx, func(ctx context.Context) error { return s.Store.Remove(ctx, k.Hash()) })
 }
 
 // Rights returns what the app of the installation with this key was built for.
 func (s *Service) Rights(ctx context.Context, key string) (Rights, error) {
 	ctx, cancel := s.patient(ctx)
 	defer cancel()
-	f, err := s.installed(ctx, key)
+	in, err := s.installed(ctx, key)
 	if err != nil {
 		return Rights{}, err
 	}
 	var r Rights
-	err = s.asStranger(ctx, func(ctx context.Context) (err error) { r, err = s.Store.Rights(ctx, f.ID); return err })
+	err = s.asStranger(ctx, func(ctx context.Context) (err error) { r, err = s.Store.Rights(ctx, in.File.ID); return err })
 	if errors.Is(err, ErrNoFile) {
 		err = ErrOtherFile // withdrawn or replaced just now; the next call says which
 	}
@@ -665,20 +717,20 @@ func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeek
 	if err != nil {
 		return nil, nil, err
 	}
-	if sum != "" && sum != in.SHA256 {
+	if sum != "" && sum != in.File.SHA256 {
 		return nil, nil, ErrOtherFile
 	}
-	f, _, err := s.Storage.Open(ctx, in.key())
+	f, _, err := s.Storage.Open(ctx, in.File.key())
 	if err != nil {
 		if _, ended := s.installed(patient, key); errors.Is(ended, ErrWithdrawn) || errors.Is(ended, ErrReplaced) {
 			return nil, nil, ended // just now, and its file was deleted at once
 		}
 		if ctx.Err() == nil {
-			s.Logger.Error("the file of an installation cannot be read", slog.String("file_id", in.ID), slog.String("error", err.Error()))
+			s.Logger.Error("the file of an installation cannot be read", slog.String("file_id", in.File.ID), slog.String("error", err.Error()))
 		}
 		return nil, nil, ErrStoreAway
 	}
-	return in, f, nil
+	return in.File, f, nil
 }
 
 func (e End) link() error {

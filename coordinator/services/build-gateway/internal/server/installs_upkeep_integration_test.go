@@ -528,7 +528,7 @@ func TestInstalls_NoCacheKeepsAnything(t *testing.T) {
 	p := newPhones(t, install.Limits{}, nil)
 	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
 	front := "/internal/v1/workspaces/ada/builds/" + build + "/install-links"
-	paths := []string{linksOf(build), linksOf(build) + "/x", front, front + "/x", look, use, app, "/v1/installs/current/rights", "/v1/installs/current", "/v1/install-links"}
+	paths := []string{linksOf(build), linksOf(build) + "/x", front, front + "/x", look, use, app, "/v1/installs/current/rights", current, events, current + "/", "/v1/installs/", "/v1/install-links"}
 	seen := map[int]int{}
 	for _, path := range paths {
 		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"} {
