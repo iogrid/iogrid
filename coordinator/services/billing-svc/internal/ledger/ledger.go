@@ -79,10 +79,11 @@ type Limits struct {
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
 	Site       string        // its name stands in the text that an owner signs for his wallet
 
-	Payouts           bool // false: no payout is approved
+	Payouts           bool          // false: no payout is approved
+	PayoutEvery       time.Duration // from one payout of an owner to his next
 	PayoutMin         int64
 	PayoutOwnerPerDay int64
-	PayoutAllPerDay   int64 // of all owners together
+	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
 // Ledger is the only writer of the tables of the migrations 0011, 0013 and 0014, but for payout_attempt
