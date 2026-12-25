@@ -108,7 +108,13 @@ func (v *visitor) windows() (*windows, func()) {
 		}
 	}()
 	time.Sleep(2 * time.Second) // until it hears
-	return w, func() { _ = cmd.Process.Signal(syscall.SIGTERM); _ = cmd.Wait(); _ = kept.Close() }
+	return w, func() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		late := time.AfterFunc(3*time.Second, func() { _ = cmd.Process.Kill() })
+		_ = cmd.Wait()
+		late.Stop()
+		_ = kept.Close()
+	}
 }
 
 func (w *windows) since(at time.Time) (names []string) {
