@@ -266,6 +266,7 @@ too. If it was our fault, tell us, and we give the charge back.
 
 | | At most |
 |---|---|
+| an order, as JSON | 1 MB, with 256 KB of values in `env_vars` and `secrets` |
 | source, packed | 300 MB |
 | one result | 500 MB |
 | all results of a build | 1000 MB, 50 files |

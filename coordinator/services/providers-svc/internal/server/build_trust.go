@@ -40,7 +40,7 @@ func putBuildTrust(st store.Store) http.HandlerFunc {
 			By      string `json:"by"`
 			Reason  string `json:"reason"`
 		}
-		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+		err := json.NewDecoder(r.Body).Decode(&in)
 		in.Reason = strings.TrimSpace(in.Reason)
 		if _, idErr := uuid.Parse(in.By); err != nil || idErr != nil || in.Trusted == nil || in.Reason == "" || len(in.Reason) > 1000 {
 			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"trusted" (true or false), "by" and a "reason" of up to 1000 bytes are needed`)

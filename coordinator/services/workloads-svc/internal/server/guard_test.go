@@ -28,6 +28,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const (
@@ -107,6 +108,7 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 	g.disp = dispatcher.New(g.store, nil)
 	r := chi.NewRouter()
 	r.Use(before...)
+	r.Use(sharedserver.BodySize(LargerBodies))
 	MountGuarded(Deps{Store: g.store, Dispatcher: g.disp, BuildGateway: g.fwd}, serviceToken, dspToken,
 		func(_ context.Context, id string) ([]byte, error) {
 			if k, ok := keys[id]; ok {
@@ -337,9 +339,15 @@ func TestGuard_PollRoutes(t *testing.T) {
 func TestGuard_LargeMessage(t *testing.T) {
 	g := startGuarded(t, svcToken)
 	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
-	code, got := g.call(t, "POST", workloadsv1connect.WorkloadSubmissionServiceListWorkloadsProcedure, svcToken, body)
-	if code != http.StatusTooManyRequests || !strings.Contains(got, "resource_exhausted") {
-		t.Errorf("%d %.200s", code, got)
+	// One of each service that LargerBodies names.
+	for _, path := range []string{
+		workloadsv1connect.WorkloadSubmissionServiceListWorkloadsProcedure,
+		workloadsv1connect.WorkloadDispatchServiceGetAssignmentProcedure,
+	} {
+		code, got := g.call(t, "POST", path, svcToken, body)
+		if code != http.StatusTooManyRequests || !strings.Contains(got, "resource_exhausted") {
+			t.Errorf("%s: %d %.200s", path, code, got)
+		}
 	}
 }
 
