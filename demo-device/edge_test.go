@@ -26,6 +26,7 @@ func finger(phase string, x, y float64) string {
 // With a finger that comes down from the upper edge iOS would lay its messages or its switches over the app.
 func TestUpperEdge(t *testing.T) {
 	w := shown(t)
+	w.lies("Portrait")
 	const turn, key = `{"t":"rotate","to":"landscape"}`, `{"t":"key","key":"tab"}`
 	for _, c := range []struct {
 		name string
@@ -44,30 +45,93 @@ func TestUpperEdge(t *testing.T) {
 			[]string{"down 0 0.99000 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
 		{"from the right of a phone on its side", []string{turn, finger("down", 0.99, 0.5), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
 			[]string{"down 0 0.92500 0.50000", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
-		{"from above on its side", []string{finger("down", 0.99, 0.01), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)},
-			[]string{"down 0 0.92500 0.07500", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}},
 	} {
-		before := len(w.calls())
-		w.send(append(c.does, `{"t":"key","key":"escape"}`)...)
-		var got []string
-		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			calls := w.calls()[before:]
-			if !slices.Contains(calls, "key 41") && time.Now().Before(end) {
-				continue
-			}
-			for _, call := range calls {
-				if touch, ok := strings.CutPrefix(call, "screen: touch "); ok {
-					got = append(got, touch)
-				}
-			}
-			break
-		}
-		if !slices.Equal(got, c.want) {
+		if got := w.glass(c.does...); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}
 	}
 	if err := w.end(); err != nil {
 		t.Error(err)
+	}
+}
+
+// glass is what the glass hears of what he does.
+func (w *world) glass(does ...string) (got []string) {
+	before := len(w.calls())
+	w.send(append(does, `{"t":"key","key":"escape"}`)...)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		calls := w.calls()[before:]
+		if !slices.Contains(calls, "key 41") && time.Now().Before(end) {
+			continue
+		}
+		for _, call := range calls {
+			if touch, ok := strings.CutPrefix(call, "screen: touch "); ok {
+				got = append(got, touch)
+			}
+		}
+		return got
+	}
+}
+
+// lies turns the app, or says that nobody knows, and waits until the program has looked at it.
+func (w *world) lies(how string) {
+	w.t.Helper()
+	file := filepath.Join(w.folder, "side")
+	if how == "" {
+		_ = os.Remove(file)
+	} else {
+		must(w.t, os.WriteFile(file, []byte(how), 0o600))
+	}
+	want := map[string]lie{"Portrait": upright, "Landscape Left": sideways, "Landscape Right": sideways}[how]
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		w.demo.mu.Lock()
+		is := w.demo.lie
+		w.demo.mu.Unlock()
+		if is == want {
+			return
+		}
+	}
+	w.t.Errorf("nobody has seen that the app lies %q", how)
+}
+
+// The upper edge is where the app has it, whoever turned it: the visitor or the app itself.
+func TestUpperEdgeOfATurnedApp(t *testing.T) {
+	before := toLook
+	toLook = 50 * time.Millisecond
+	defer func() { toLook = before }()
+	w := shown(t)
+	from := map[string][2]float64{"above": {0.4, 0.01}, "below": {0.4, 0.99}, "left": {0.01, 0.4}, "right": {0.99, 0.4}}
+	for _, c := range []struct {
+		held, app string
+		moved     map[string]string // where such a finger begins; all others begin where they are
+	}{
+		{"portrait", "Portrait", map[string]string{"above": "0.40000 0.07500"}},
+		{"portrait", "Landscape Left", map[string]string{"left": "0.07500 0.40000", "right": "0.92500 0.40000"}},
+		{"portrait", "Landscape Right", map[string]string{"left": "0.07500 0.40000", "right": "0.92500 0.40000"}},
+		{"portrait", "", map[string]string{"above": "0.40000 0.07500"}},
+		{"landscape", "Landscape Left", map[string]string{"above": "0.40000 0.07500", "below": "0.40000 0.92500"}},
+		{"landscape", "Portrait", map[string]string{"right": "0.92500 0.40000"}},
+		{"landscape", "", map[string]string{"above": "0.40000 0.07500", "right": "0.92500 0.40000"}},
+	} {
+		w.send(`{"t":"rotate","to":"` + c.held + `"}`)
+		w.has("screen: turn " + c.held)
+		w.lies(c.app)
+		for edge, at := range from {
+			want := fmt.Sprintf("%.5f %.5f", at[0], at[1])
+			if moved := c.moved[edge]; moved != "" {
+				want = moved
+			}
+			got := w.glass(finger("down", at[0], at[1]), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5))
+			if !slices.Equal(got, []string{"down 0 " + want, "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}) {
+				t.Errorf("he holds it %s, the app lies %q, from %s: %q", c.held, c.app, edge, got)
+			}
+		}
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(w.log.String(), "simctl does not say how the app lies"); n != 1 {
+		t.Errorf("said %d times that nobody knows", n)
 	}
 }
 

@@ -149,7 +149,16 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
     private var looks = 0
     private var since = CACurrentMediaTime()
 
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .allButUpsideDown }
+    private var ways: UIInterfaceOrientationMask = .allButUpsideDown
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return ways }
+
+    /// As a game does that has only one position, however the phone is held.
+    private func lie(_ only: UIInterfaceOrientationMask) {
+        ways = only
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: only)) { Heard.tell("lies not", "\($0)") }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -226,6 +235,10 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             words.text = "\n\nexample example example example"
             view.addSubview(words)
             Heard.tell("sheet", way)
+        case "portrait": lie(.portrait)
+        case "landscape-left": lie(.landscapeLeft)
+        case "landscape-right": lie(.landscapeRight)
+        case "as-held": lie(.allButUpsideDown)
         case "place":
             rows.askWhere()
         case "map":

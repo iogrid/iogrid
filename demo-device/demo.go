@@ -59,6 +59,7 @@ type demo struct {
 	form   wire.Form
 	codec  string
 	wide   bool
+	lie    lie
 	state  string
 	phone  *phone
 	pid    int
@@ -323,6 +324,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	})
 	all.Go(func() { d.act(visit) })
 	all.Go(func() { d.landings(visit) })
+	all.Go(func() { d.lies(visit) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():
@@ -528,7 +530,7 @@ func (d *demo) act(ctx context.Context) {
 			d.comeBack(ctx)
 		case "rotate":
 			d.mu.Lock()
-			d.wide = m.To == "landscape"
+			d.wide, d.lie = m.To == "landscape", nobodyKnows
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
 				d.fromOutside(ctx, "turn %s", m.To)

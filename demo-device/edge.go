@@ -18,8 +18,49 @@ import (
 // right. Both stand over the app, and the visitor has no way back. For that iOS looks only at where the finger began, and
 // not, as at the lower edge, for a mark in the touch (measured with iOS 26.5). So no finger that moves begins there.
 
+// The upper edge is where the app has it. An app may turn itself, as many games do, or stay as it is when the visitor turns
+// the phone.
+
 // strip is the status bar and a little more, as a part of the picture.
 const strip = 0.075
+
+// lie is how the app lies on the glass of the phone, whatever the visitor's picture does.
+type lie int
+
+const (
+	nobodyKnows lie = iota
+	upright
+	sideways
+)
+
+// UI Orientation is what simctl says of each screen. It means the app in front, not the phone.
+var orientation = regexp.MustCompile(`(?m)^\s*UI Orientation:\s*(Portrait|Landscape)\b`)
+
+var toLook = 2 * time.Second // another one in tests
+
+// lies looks how the app lies, as long as the demo goes on. It cannot turn without a new picture, so only then.
+func (d *demo) lies(ctx context.Context) {
+	seen, quiet := int64(0), false
+	for ctx.Err() == nil {
+		if sent := d.sent.Load(); sent != seen {
+			seen = sent
+			said, err := simctl(ctx, 10*time.Second, "io", d.phone.udid, "enumerate")
+			now := nobodyKnows
+			// The first screen is the one of the phone itself.
+			if found := orientation.FindStringSubmatch(said); found != nil {
+				now = map[string]lie{"Portrait": upright, "Landscape": sideways}[found[1]]
+			}
+			if now == nobodyKnows && ctx.Err() == nil && !quiet {
+				quiet = true
+				d.log("simctl does not say how the app lies on the glass, so an app that turns itself has an open edge: %v", err)
+			}
+			d.mu.Lock()
+			d.lie = now
+			d.mu.Unlock()
+		}
+		wait(ctx, toLook)
+	}
+}
 
 // So far a finger may slip and is still a tap; for iOS that is about 10 points.
 const slipX, slipY = 0.025, 0.012
@@ -31,12 +72,19 @@ type upper struct {
 	x, y  float64
 }
 
-// below is the next place outside the strip. When the phone lies on its side, an app that does not turn has it on the right.
+// below is the next place outside the strip. An app on its side can have its upper edge at either long side of the glass.
 func (d *demo) below(x, y float64) (float64, float64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.wide {
-		x = min(x, 1-strip)
+	switch {
+	case d.lie == sideways && d.wide: // the app turned with the picture, perhaps the other way round
+		return x, min(max(y, strip), 1-strip)
+	case d.lie == sideways:
+		return min(max(x, strip), 1-strip), y
+	case d.lie == upright && d.wide: // it did not turn with the picture
+		return min(x, 1-strip), y
+	case d.wide:
+		return min(x, 1-strip), max(y, strip)
 	}
 	return x, max(y, strip)
 }

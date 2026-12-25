@@ -24,25 +24,47 @@ func (v *visitor) upperEdge() (any, error) {
 			wrong = errors.Join(wrong, fmt.Errorf("%s: %s", name, what))
 		}
 	}
-	pulls := func(where string, from [][2]float64) {
-		for i, at := range from {
-			v.swipe(at[0], at[1], min(at[0], 0.6), 0.65, 0)
+	// All four edges, however he holds the phone and however the app lies. On the upper one iOS has its messages on the left and
+	// its switches on the right, so there are two places on each.
+	edges := map[string][][2]float64{
+		"above": {{0.2, 0.001}, {0.93, 0.001}, {0.2, 0.08}, {0.93, 0.08}}, "below": {{0.2, 0.999}, {0.93, 0.999}},
+		"left": {{0.001, 0.1}, {0.001, 0.9}}, "right": {{0.999, 0.1}, {0.999, 0.9}},
+	}
+	held := "portrait"
+	for _, c := range []struct{ held, app string }{
+		{"portrait", "as-held"}, {"portrait", "landscape-right"}, {"portrait", "landscape-left"}, {"landscape", "portrait"}, {"landscape", "as-held"},
+	} {
+		if c.held != held {
+			held = c.held
+			v.send(`{"t":"rotate","to":%q}`, held)
 			time.Sleep(time.Second)
-			shot := fmt.Sprintf("pull-%s-%d", strings.Fields(where)[0], i+1)
-			v.shot(shot)
-			_, err := v.places()
-			says(err == nil, fmt.Sprintf("%s, a finger from %v down", where, at), "touches then: %v (picture %s.png)", err, shot)
-			if err != nil {
-				_ = v.fresh()
+		}
+		v.ask(c.app)
+		name := fmt.Sprintf("he holds it in %s, the app lies %s", c.held, c.app)
+		time.Sleep(4 * time.Second) // it turns, and the device looks every two seconds
+		shot := "pull-" + c.held + "-" + c.app
+		v.shot(shot)
+		var all, bad []string
+		for _, edge := range []string{"above", "below", "left", "right"} {
+			for _, at := range edges[edge] {
+				v.swipe(at[0], at[1], 0.3+at[0]*0.4, 0.3+at[1]*0.4, 0)
+				time.Sleep(600 * time.Millisecond)
+				all = append(all, edge)
+				if v.arrives() {
+					continue
+				}
+				bad = append(bad, fmt.Sprintf("%s %v", edge, at))
+				v.shot(fmt.Sprintf("%s-%s-%d", shot, edge, len(bad)))
+				time.Sleep(4 * time.Second) // the device brings the app back
 			}
 		}
+		says(len(bad) == 0, name, "%d pulls from its four edges; simctl calls it %s; something of iOS came after: %q (picture %s.png)", len(all), lies(), bad, shot)
 	}
-	pulls("upright", [][2]float64{{0.2, 0.001}, {0.2, 0.04}, {0.2, 0.08}, {0.93, 0.001}, {0.93, 0.08}})
-	v.send(`{"t":"rotate","to":"landscape"}`)
-	time.Sleep(3 * time.Second)
-	pulls("wide", [][2]float64{{0.2, 0.001}, {0.9, 0.001}, {0.9, 0.08}, {0.999, 0.4}})
 	v.send(`{"t":"rotate","to":"portrait"}`)
 	time.Sleep(3 * time.Second)
+	if err := v.fresh(); err != nil {
+		return answers, errors.Join(wrong, err)
+	}
 
 	at := time.Now()
 	v.ask("list")
@@ -95,6 +117,27 @@ func (v *visitor) upperEdge() (any, error) {
 	_, err := v.places()
 	says(!away && err == nil, "each key that he has, three times", "he leaves the app: %v, touches then: %v", away, err)
 	return answers, wrong
+}
+
+// arrives: the app gets a touch, wherever it says that it was.
+func (v *visitor) arrives() bool {
+	_, ok := v.hears(v.tap(0.5, 0.55), "down", 1500*time.Millisecond)
+	return ok
+}
+
+// lies is what simctl says of the position of the app.
+func lies() string {
+	out, err := exec.Command("xcrun", "simctl", "io", "booted", "enumerate").Output()
+	if err != nil {
+		return err.Error()
+	}
+	var all []string
+	for line := range strings.Lines(string(out)) {
+		if what, how, ok := strings.Cut(strings.TrimSpace(line), ": "); ok && (what == "UI Orientation" || what == "Screen Type") {
+			all = append(all, how)
+		}
+	}
+	return strings.Join(all, ", ")
 }
 
 // place: what an app hears when it asks where the phone is, and what a map shows that is told nothing.

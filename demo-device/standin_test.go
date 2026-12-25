@@ -80,6 +80,12 @@ func xcrun(args []string) error {
 		if os.Getenv("STAND_IN_SHUTDOWN") == "no" {
 			return errors.New("it does not go off")
 		}
+	case "io":
+		side, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "side"))
+		if err != nil {
+			return errors.New("no screens today")
+		}
+		fmt.Printf("Connected Screens:\n    (1) LCD:\n        Screen Type: Integrated\n        UI Orientation: %s\n    (2) TVOut:\n        UI Orientation: Portrait\n", side)
 	case "location":
 		if os.Getenv("STAND_IN_PLACE") == "no" {
 			return errors.New("no location today")
