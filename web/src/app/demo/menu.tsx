@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
 
+import { isPhone } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { NOT_IN_THE_ANDROID_PHONE, untilWhen } from "@/lib/demo/words";
@@ -40,6 +41,17 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
     own.current!.close();
     chosen();
   };
+  const phone = isPhone();
+  // A computer has a keyboard and room for the button: there these two are for few.
+  const type = (
+    <Entry
+      icon={Keyboard}
+      name={phone ? "Use your own keyboard" : "Use a text field"}
+      line={phone ? "For long texts, or your own language." : "For long texts, or languages such as Chinese."}
+      onClick={then(props.onType)}
+    />
+  );
+  const move = <Entry icon={Move} name="Move the menu button" line="To the other side. You can also drag it." onClick={then(props.onMove)} />;
   return (
     <Sheet
       ref={own}
@@ -57,14 +69,20 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
         {android && <Entry icon={ArrowLeft} name="Back" line="To the page before, in the app." onClick={then(props.onBack)} />}
         <Entry icon={RotateCw} name="Turn" line="Turns the simulated phone. Some apps stay as they are." onClick={then(props.onTurn)} />
         {props.onFull && <Entry icon={Maximize} name="Full screen" line="Hides the browser around the app." onClick={then(props.onFull)} />}
-        <Entry icon={Keyboard} name="Use your own keyboard" line="For long texts, or your own language." onClick={then(props.onType)} />
+        {phone && type}
         <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." onClick={then(props.onRestart)} />
-        <Entry icon={Move} name="Move the menu button" line="To the other side. You can also drag it." onClick={then(props.onMove)} />
+        {phone && move}
         <details className="group/more">
           <summary className={cn(press, "flex min-h-11 cursor-pointer list-none items-center px-3 text-sm text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden")}>
-            Without a touch screen
+            {phone ? "Without a touch screen" : "More"}
           </summary>
-          <Entry icon={Hand} name="Two fingers" line="One pointer is two fingers, to make things larger or smaller." on={two} onClick={then(() => props.onTwo(!two))} />
+          {!phone && (
+            <p className="px-3 pb-2 text-sm text-muted-foreground">
+              Click to tap. Hold and drag to swipe. Your keyboard types into the app, and the Tab key leaves the screen.
+            </p>
+          )}
+          {!phone && type}
+          <Entry icon={Hand} name="Two fingers" line={`One pointer is two fingers, to make things larger or smaller.${phone ? "" : " Or hold Alt (Option on a Mac)."}`} on={two} onClick={then(() => props.onTwo(!two))} />
           <Entry
             icon={Pointer}
             name="Tap with keys"
@@ -72,6 +90,7 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
             on={keys}
             onClick={then(() => props.onKeys(!keys))}
           />
+          {!phone && move}
         </details>
       </div>
       {android && <p className="px-3 pb-3 pt-1 text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}

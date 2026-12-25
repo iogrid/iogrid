@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Fingers } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, readMessage, readPicture, textMessages, typed, type ToServer } from "@/lib/demo/protocol";
-import { REASONS, REFUSALS, clock, startTakes, untilWhen, waitingFor } from "@/lib/demo/words";
+import { REASONS, REFUSALS, clock, untilWhen, waitingFor } from "@/lib/demo/words";
 
 const root = path.resolve(__dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -352,10 +352,6 @@ describe("words", () => {
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
     for (const its of ["running", "app_stopped"]) expect(waitingFor(starting, its)).toBe("The first picture is on its way.");
-    expect(startTakes({ ...s, start_up_to_seconds: 240 })).toBe("Once a Mac is working for you, it can take up to 4 minutes to start.");
-    expect(startTakes({ ...s, start_up_to_seconds: 61 }), "never less than the truth").toMatch(/up to 2 minutes to start\.$/);
-    expect(startTakes({ ...s, start_up_to_seconds: 44 })).toMatch(/up to a minute to start\.$/);
-    expect(startTakes(s)).toBe("");
     expect([-1, 7, 750, 3593, 3599.6, 3725, 36_000].map(clock)).toEqual(["0:00", "0:07", "12:30", "59:53", "1:00:00", "1:02:05", "10:00:00"]);
   });
 });

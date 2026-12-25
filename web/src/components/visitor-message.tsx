@@ -19,8 +19,8 @@ export function FocusedHeading({ children, className }: { children: React.ReactN
 }
 
 /** One thing that a page for a visitor has to say, and what he can do now. */
-export function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
-  useTitle(title); // he may be in another tab
+export function Message({ title, text, tab = title, children }: { title: string; text: string; tab?: string; children?: React.ReactNode }) {
+  useTitle(tab); // he may be in another one
   return (
     <div className="container-page max-w-3xl py-16 sm:py-24">
       <FocusedHeading className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</FocusedHeading>

@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 interface Props {
   /** On the canvas while the pictures come directly (screen.ts). */
   video: React.Ref<HTMLVideoElement>;
-  /** Around the picture, where the phone fills the screen (edges.ts). Without it the phone stands in a frame on the page. */
-  edges?: React.Ref<HTMLCanvasElement>;
+  /** Around the picture (edges.ts). */
+  edges: React.Ref<HTMLCanvasElement>;
   app: string;
   tell(m: ToServer): void;
   /** The app is not there yet, and the picture is the old one. */
@@ -32,7 +32,6 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
   const surface = React.useRef<HTMLDivElement>(null);
-  const full = edges !== undefined;
   const help = React.useId();
   const [pair, setPair] = React.useState<Point[]>([]);
   const [point, setPoint] = React.useState<Point>({ x: 0.5, y: 0.5 });
@@ -67,18 +66,18 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   // no menu, no page before. React listens in a way that cannot forbid it.
   React.useEffect(() => {
     const { current } = surface;
-    if (!full || !current) return;
+    if (!current) return;
     const ours = (e: TouchEvent) => e.preventDefault();
     current.addEventListener("touchstart", ours, { passive: false });
     return () => current.removeEventListener("touchstart", ours);
-  }, [full]);
+  }, []);
 
   const marks = pair.length > 0 ? pair : keys ? (two ? [point, other(point)] : [point]) : [];
   const pointer: React.DOMAttributes<HTMLElement> = {
     onPointerDown: (e) => {
       if (e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      if (full) own.current!.focus({ preventScroll: true });
+      own.current!.focus({ preventScroll: true });
       fingers.press(e);
     },
     onPointerMove: (e) => fingers.move(e),
@@ -97,12 +96,9 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
         aria-label={`Screen of ${app}`}
         aria-describedby={`${help} ${keysHelp}`}
         className={cn(
-          "block cursor-pointer touch-none select-none outline-none",
-          full
-            ? ["h-full w-full", tabbed && "focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-ring"]
-            : "h-auto max-h-[max(16rem,calc(100dvh-17rem))] w-auto max-w-full rounded-[1.75rem] focus-visible:ring-4 focus-visible:ring-ring lg:max-h-[max(20rem,calc(100dvh-11rem))]",
+          "block h-full w-full cursor-pointer touch-none select-none outline-none",
+          tabbed && "focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-ring",
         )}
-        {...(!full && pointer)}
         onKeyDown={(e) => {
           // Alone it would open the menu of some browsers. Here it is for two fingers.
           if (e.key === "Alt") return e.preventDefault();
@@ -123,22 +119,18 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
         muted
         playsInline
         aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute object-fill opacity-[0.01]",
-          full ? "inset-0 h-full w-full" : "left-2.5 top-2.5 h-[calc(100%-1.25rem)] w-[calc(100%-1.25rem)] rounded-[1.75rem]",
-        )}
+        className="pointer-events-none absolute inset-0 h-full w-full object-fill opacity-[0.01]"
       />
       {marks.map((p, i) => (
-        <Finger key={i} at={p} frame={full ? "0rem" : "0.625rem"} />
+        <Finger key={i} at={p} />
       ))}
       <p id={help} className="sr-only">
         A live picture of the app. A screen reader cannot read what is in it. Press Tab to leave the screen.
-        {!keys && ` Keys you press go to the app. To tap and swipe with keys, press the “Tap with keys” button ${full ? "in the menu" : "after the screen"}.`}
+        {!keys && " Keys you press go to the app. To tap and swipe with keys, press the “Tap with keys” button in the menu."}
       </p>
     </>
   );
 
-  if (!full) return <div className="relative rounded-[2.25rem] border border-border bg-neutral-900 p-2.5">{screen}</div>;
   // The box around the picture has its shape, and is as large as the screen of the visitor lets it.
   return (
     <div ref={surface} className="absolute inset-0 touch-none bg-black" {...pointer}>
@@ -149,8 +141,8 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
 });
 
 /** Shows where a finger is while one pointer is two, or where the point of the keys is. */
-function Finger({ at, frame }: { at: Point; frame: string }) {
-  const place = (part: number) => `calc(${frame} + ${part} * (100% - 2 * ${frame}))`;
+function Finger({ at }: { at: Point }) {
+  const place = (part: number) => `${part * 100}%`;
   return (
     <span
       aria-hidden="true"

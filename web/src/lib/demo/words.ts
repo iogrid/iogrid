@@ -79,7 +79,7 @@ export const THE_APP = "The app";
 
 /** What the phone is called. */
 const PHONES: Record<Platform, string> = { ios: "iPhone", android: "Android phone" };
-export const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(m ?? {})!] ?? "phone";
+const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(m ?? {})!] ?? "phone";
 
 /** An app for Android that needs one of these looks broken here, and is not. */
 export const NOT_IN_THE_ANDROID_PHONE =
@@ -115,10 +115,6 @@ export function waitingFor(s: DemoState, device?: string): string {
   return builds ? `${place} ${builds} too.` : place;
 }
 
-/** For a visitor who has builds before him. */
-export const WHAT_A_BUILD_IS =
-  "A build is an app that a Mac is putting together for its maker. Nobody knows in advance how long one takes, and new ones can still go ahead of you.";
-
 /** For each who waits: it does not go on for ever. */
 export const A_WAIT_ENDS = "If no Mac becomes free for a long time, the demo ends, and this start does not count.";
 
@@ -126,7 +122,7 @@ export const A_WAIT_ENDS = "If no Mac becomes free for a long time, the demo end
 const long = (seconds: number) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`);
 
 /** What a visitor at a computer has to do while he waits. */
-export const LEAVE_IT_OPEN = "Leave this page open. You can switch to another tab: the title of this one changes when the app is ready.";
+export const LEAVE_IT_OPEN = "Leave this open. You can do something else meanwhile: the title changes when the app is ready.";
 
 /** And one with a phone. `held`: this page keeps the screen on. */
 export const stayHere = (held: boolean): string =>
@@ -143,13 +139,6 @@ export function clock(seconds: number): string {
   const two = (n: number) => String(n).padStart(2, "0");
   const [hours, minutes] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
   return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(s % 60)}`;
-}
-
-/** For the line, where there is no time left to say: in whole minutes, and never less than the server says. */
-export function startTakes({ start_up_to_seconds: seconds }: DemoState): string {
-  if (!seconds) return "";
-  const minutes = Math.ceil(seconds / 60);
-  return `Once a Mac is working for you, it can take up to ${minutes === 1 ? "a minute" : `${minutes} minutes`} to start.`;
 }
 
 /** The steps under the bar. Each reads well before, while and after it happens. */

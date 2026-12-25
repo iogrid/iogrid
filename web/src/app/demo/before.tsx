@@ -5,6 +5,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { isPhone, recall } from "@/lib/demo/calls";
 import { fromHomeScreen, isApple } from "@/lib/demo/full-screen";
+import { isOwnWindow } from "@/lib/demo/own-window";
 import { A_WAIT_ENDS, THE_APP } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +15,6 @@ import { press, Sheet } from "./sheet";
 interface BeforeProps {
   /** The page has read its link. */
   ready: boolean;
-  asking: boolean;
   onStart(): void;
   apart: boolean;
   onApart(on: boolean): void;
@@ -38,7 +38,7 @@ export function Before(props: BeforeProps) {
       </>
     );
   }
-  if (!isPhone()) return <Intro {...props} />;
+  if (!isPhone() && !isOwnWindow()) return <Intro {...props} />;
   return (
     <Stage of="wait">
       <Front {...props} />
@@ -46,7 +46,7 @@ export function Before(props: BeforeProps) {
   );
 }
 
-/** On a phone: as if the app lay there already. The wait that follows has the same face (full-view.tsx). */
+/** On a phone, and in the window of its own: as if the app lay there already. The wait that follows has the same face (full-view.tsx). */
 function Front({ ready, onStart, apart, onApart }: BeforeProps) {
   const how = React.useRef<HTMLDialogElement>(null);
   const [reads, setReads] = React.useState(false);
@@ -78,12 +78,12 @@ function Front({ ready, onStart, apart, onApart }: BeforeProps) {
       <Sheet ref={how} title="How this works" close="Close" onClose={() => setReads(false)}>
         <div className="px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <p className="mt-2">{WHAT_IT_IS}</p>
-          {reads && isApple() && !fromHomeScreen() && <HomeScreen />}
+          {reads && isPhone() && isApple() && !fromHomeScreen() && <HomeScreen />}
           <h3 className="mt-6 font-semibold">Your internet address</h3>
           <Address />
           <Apart ready={ready} apart={apart} onApart={onApart} />
           <h3 className="mt-6 font-semibold">What happens</h3>
-          <Steps begin="You tap Open." />
+          <Steps begin={isPhone() ? "You tap Open." : "You press Open."} />
           <h3 className="mt-6 font-semibold">Good to know</h3>
           <GoodToKnow />
           {/* Plain links, as in the frame of the website (visitor-page.tsx). */}
@@ -105,26 +105,22 @@ function Front({ ready, onStart, apart, onApart }: BeforeProps) {
 }
 
 /** On a computer. */
-function Intro({ ready, asking, onStart, apart, onApart }: BeforeProps) {
+function Intro({ ready, onStart, apart, onApart }: BeforeProps) {
   return (
     <div className="container-page max-w-3xl py-10 sm:py-16">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an app in your browser</h1>
       <p className="mt-4 text-lg text-muted-foreground">{WHAT_IT_IS}</p>
 
       <div className="mt-8">
-        {/* Not `disabled`: the focus would be lost while it asks. */}
-        <Button size="lg" className="min-w-40 aria-disabled:opacity-60" disabled={!ready} aria-disabled={asking} onClick={asking ? undefined : onStart}>
-          {asking ? "One moment …" : "Start"}
+        <Button size="lg" className="min-w-40" disabled={!ready} onClick={onStart}>
+          Open
         </Button>
       </div>
-      <p role="status" className="sr-only">
-        {asking ? "One moment. We are asking for a machine." : ""}
-      </p>
       <Address className="mt-6" />
       <Apart ready={ready} apart={apart} onApart={onApart} />
 
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
-      <Steps begin="You press Start." />
+      <Steps begin="You press Open, and the phone opens in a window of its own." />
 
       <h2 className="mt-8 text-xl font-semibold tracking-tight">Good to know</h2>
       <GoodToKnow />

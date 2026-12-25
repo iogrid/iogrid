@@ -7,8 +7,10 @@ import { Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FocusedHeading } from "@/components/visitor-message";
 import { holdBack } from "@/lib/demo/back";
+import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { fromHomeScreen, goFull, hold, isApple, mayBeFull, useFull, useSideways } from "@/lib/demo/full-screen";
+import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState, Hello, ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { THE_APP } from "@/lib/demo/words";
@@ -67,7 +69,7 @@ export function Cover({ app, title, children }: { app: string; title: React.Reac
 export function FullWait({ app, title, onStop, ...waiting }: WaitingProps & { app: string; title: string; onStop?(): void }) {
   return (
     <Cover app={app} title={<FocusedHeading className={NAME}>{title}</FocusedHeading>}>
-      <Waiting {...waiting} plain />
+      <Waiting {...waiting} />
       {/* Not where "Open" was: a second tap on that must not stop what it has begun. */}
       {onStop && (
         <div className="mt-auto pt-6">
@@ -106,7 +108,7 @@ interface Props extends WaitingProps {
   children: React.ReactNode;
 }
 
-/** The app on the whole screen of a phone, as if it ran there. */
+/** The app on the whole screen of a phone, as if it ran there, or in all of its own window on a computer. */
 export function FullView(props: Props) {
   const { app, title, state, hello, route, picture, notThere, stopped, lost, warning, question, two, keys, tell, toApp } = props;
   const menu = React.useRef<HTMLDialogElement>(null);
@@ -129,12 +131,12 @@ export function FullView(props: Props) {
     else if (android) tell({ t: "button", name: "back" });
     else menu.current!.showModal();
   };
-  React.useEffect(() => holdBack(() => back.current()), []);
+  React.useEffect(() => (isPhone() ? holdBack(() => back.current()) : undefined), []);
 
   // "Open" has asked for the full screen already. After the page was loaded again only a touch may ask. Once: he may
   // not want it. Never a touch on a control: what that opens would lie under the full screen, which comes after it.
   React.useEffect(() => {
-    if (isApple()) return;
+    if (isApple() || !isPhone()) return;
     const touched = (e: TouchEvent) => {
       if (e.target instanceof Element && e.target.closest("button, a, input, textarea, summary, dialog")) return;
       window.removeEventListener("touchend", touched);
@@ -158,8 +160,25 @@ export function FullView(props: Props) {
   const wide = React.useRef(false);
   wide.current = shape > 1;
   React.useEffect(() => {
-    if (picture && sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
+    if (isPhone() && picture && sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
   }, [picture, sideways, tell]);
+
+  // The window of its own has the shape of the phone, also when that is turned.
+  const shown = React.useRef<number>();
+  const said = hello !== undefined;
+  React.useEffect(() => {
+    if (!said || !isOwnWindow()) return;
+    fit(shape, shown.current !== undefined && shown.current > 1 !== shape > 1);
+    shown.current = shape;
+  }, [said, shape]);
+
+  // Behind an open menu nobody could see, press or hear it.
+  const asked = warning?.reason === "idle" ? warning.at : undefined;
+  React.useLayoutEffect(() => {
+    if (asked === undefined) return;
+    if (menu.current!.open) menu.current!.close();
+    if (question.current?.open) question.current.close();
+  }, [asked, question]);
 
   const turn = () => {
     const to = wide.current ? "portrait" : "landscape";
@@ -180,7 +199,7 @@ export function FullView(props: Props) {
     <Stage of={picture ? "app" : "wait"}>
       {/* It has its place before it is seen: the colour beside the picture comes from the first one, and a still app sends no second. */}
       <div className={cn("absolute inset-0", !picture && "invisible")}>{props.children}</div>
-      {!picture && <FullWait app={app} title={title} state={state} progress={props.progress} happens={props.happens} held={props.held} onStop={ask} />}
+      {!picture && <FullWait app={app} title={title} state={state} progress={props.progress} happens={props.happens} held={props.held} late={props.late} onStop={ask} />}
       {picture && (
         <>
           {/* From the Home Screen the visitor's own clock and battery stand here. The simulated phone has its own below. */}
@@ -196,7 +215,7 @@ export function FullView(props: Props) {
         {typing && picture && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-background p-3">
             <div className="min-w-0 flex-1">
-              <TypeField tell={tell} wanted={props.wanted} full />
+              <TypeField tell={tell} wanted={props.wanted} />
             </div>
             <Button variant="ghost" size="icon" aria-label="Close the text field" className="-mr-1 -mt-1 h-11 w-11 shrink-0" onClick={chosen(() => setTyping(false))}>
               <X aria-hidden="true" className="h-5 w-5" />
@@ -229,7 +248,7 @@ export function FullView(props: Props) {
         android={android}
         two={two}
         keys={keys}
-        onFull={mayBeFull() && !full ? chosen(() => void goFull()) : undefined}
+        onFull={isPhone() && mayBeFull() && !full ? chosen(() => void goFull()) : undefined}
         onBack={chosen(() => tell({ t: "button", name: "back" }))}
         onTurn={chosen(turn)}
         // At once, in the click: only then a phone shows its keyboard for the field.

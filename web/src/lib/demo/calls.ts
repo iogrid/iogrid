@@ -37,6 +37,10 @@ export interface Memory {
   /** The demo that this tab has started. */
   id?: string;
   key?: string;
+  /** On a computer: the name of the window that has the phone (own-window.ts). */
+  own?: string;
+  /** For that window, once: the click that opened it was the start. */
+  begins?: true;
   /** How far its start was when the last step began, so that a page that is loaded again does not begin at zero. */
   start?: Progress;
 }

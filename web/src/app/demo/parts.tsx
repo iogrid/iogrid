@@ -6,10 +6,10 @@ import { Power } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Progress } from "@/lib/demo/progress";
+import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { A_WAIT_ENDS, LEAVE_IT_OPEN, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
-import { platformOf } from "@/lib/platform";
+import { LEAVE_IT_OPEN, clock, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -101,63 +101,31 @@ export interface WaitingProps {
   progress?: Progress;
   happens: string;
   held: boolean;
-  /** On the whole screen of a phone: without a frame, and only what he needs to know now. */
-  plain?: boolean;
+  /** It takes longer than such a start should. */
+  late: boolean;
 }
 
-export function Waiting({ state, progress, happens, held, plain }: WaitingProps) {
-  const inLine = state?.state === "waiting";
-  if (plain) {
-    return (
-      <div>
-        <p className="text-lg font-medium">{happens}</p>
-        <StartBar progress={progress} />
-        {inLine && (
-          <p className="mt-4 text-sm text-muted-foreground">
-            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
-          </p>
-        )}
-        <p className="mt-4 text-sm">{stayHere(held)}</p>
-      </div>
-    );
-  }
+export function Waiting({ state, progress, happens, held, late }: WaitingProps) {
   return (
-    <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
+    <div>
       <p className="text-lg font-medium">{happens}</p>
-      {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
-      <StartBar progress={progress} />
-      {inLine && (
+      <StartBar progress={progress} late={late} />
+      {state?.state === "waiting" && (
         <p className="mt-4 text-sm text-muted-foreground">
-          {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
+          You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
         </p>
       )}
-      {state && <p className="mt-4 text-sm">{LEAVE_IT_OPEN}</p>}
-      {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}
+      <p className="mt-4 text-sm">{isPhone() ? stayHere(held) : LEAVE_IT_OPEN}</p>
     </div>
   );
 }
 
-/** A button that stays pressed. */
-export function Switch({ on, onChange, children }: { on: boolean; onChange(on: boolean): void; children: React.ReactNode }) {
-  return (
-    <Button
-      variant="secondary"
-      size="lg"
-      aria-pressed={on}
-      className="px-2 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-      onClick={() => onChange(!on)}
-    >
-      {children}
-    </Button>
-  );
-}
-
 /** Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it. */
-export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): void; wanted: boolean; full?: boolean }) {
+export function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean }) {
   const field = React.useRef<HTMLInputElement>(null);
   const before = React.useRef("");
-  // On the whole screen it is there because he has just asked for it.
-  React.useEffect(() => void (full && field.current!.focus()), [full]);
+  // It is there because he has just asked for it.
+  React.useEffect(() => field.current!.focus(), []);
   const id = React.useId();
   const enter = () => {
     tell({ t: "key", key: "enter" });
@@ -198,15 +166,9 @@ export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): v
           Enter
         </Button>
       </div>
-      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || !full) && "mt-1.5 min-h-5")}>
+      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", wanted && "mt-1.5 min-h-5")}>
         {wanted ? "The app is waiting for text." : ""}
       </p>
-      {!full && (
-        <p className="text-sm text-muted-foreground">
-          After Delete or Enter, the keyboard in the picture may disappear. It comes back with the next letter you type, or
-          when you tap the field in the app.
-        </p>
-      )}
     </div>
   );
 }
