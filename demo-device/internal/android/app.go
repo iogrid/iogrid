@@ -60,7 +60,7 @@ func put(ctx context.Context, most time.Duration, apk string) error {
 
 // Ours puts our own app into the phone: the sign and the empty home screen. It comes before any other, so no other can have its name.
 func (p *Phone) Ours(ctx context.Context) error {
-	return put(ctx, 2*time.Minute, filepath.Join(p.Programs, "phone.apk"))
+	return put(ctx, 2*time.Minute, filepath.Join(p.Programs, ourAPK))
 }
 
 // Install puts the visitor's app into the phone. One that nobody has signed gets a signature here, with a key that is made for it

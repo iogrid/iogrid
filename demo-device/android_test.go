@@ -141,7 +141,7 @@ func TestAndroidDemo(t *testing.T) {
 		t.Errorf("the app is not on the first picture: %s", at)
 	}
 	w.phone.Has("docker image inspect", "sudo -n modprobe binder_linux", "docker run", "sudo -n iptables-restore", "sudo -n nsenter --target 4242 --net iptables-restore",
-		"docker exec iogrid-phone /system/bin/getprop", "docker exec --user 19999:19999", "adb install -r -t", "docker exec iogrid-phone /system/bin/sh -c cmd package set-home-activity",
+		"docker exec iogrid-phone /system/bin/getprop", "docker exec --user 19999:19999", "adb install -r -t", "docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; cmd package set-home-activity",
 		"adb shell cmd package query-activities", "adb install -r -t", "adb shell am force-stop com.example.shop && am start")
 
 	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
@@ -172,7 +172,7 @@ func TestAndroidDemo(t *testing.T) {
 	if err := w.end(); err != nil {
 		t.Errorf("the end: %v", err)
 	}
-	w.phone.Has("docker run", "docker stop", "docker rm --force iogrid-phone")
+	w.phone.Has("docker run", "docker rm --force iogrid-phone")
 	for _, secret := range []string{key, "Grüße", "Hi", "0.25"} {
 		if strings.Contains(w.log.String(), secret) {
 			t.Errorf("the log has %q", secret)
@@ -220,6 +220,7 @@ func TestAndroidOpen(t *testing.T) {
 	for _, one := range []struct{ name, say, value, want string }{
 		{"no rule in the phone", "no rules", "rules in the phone", "cannot be closed"},
 		{"root for everybody", "root", "yes", "an app reaches root"},
+		{"a first process that closes nothing", "kernel", "open", "an app reaches the way from machine to machine"},
 		{"a proof that proves nothing", "proof", "broken", "the proof itself did not work"},
 		{"programs that stay on", "rest", "stays", "the rest of the phone cannot be closed"},
 		{"no image", "image", "no", "no phone with Android"},

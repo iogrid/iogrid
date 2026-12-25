@@ -73,10 +73,10 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		// The machine is there for this one demo. It is off when nobody needs it, so nothing runs on in it.
+		// The machine is there for this one demo, so nobody needs what Android has not written down yet.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := r.phone.Stop(ctx); err != nil {
+		if err := r.phone.Stop(ctx, false); err != nil {
 			r.log("the phone is not off: %v", err)
 		}
 	}()

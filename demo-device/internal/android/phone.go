@@ -7,10 +7,12 @@ package android
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +52,7 @@ func (f Form) String() string { return fmt.Sprintf("%dx%dx%dx%d", f.Width, f.Hei
 // Phone is the one phone of this machine.
 type Phone struct {
 	Form
-	// Programs is the folder with what we bring along: reach, phone.apk and the encoder.
+	// Programs is the folder with what we bring along: inside, phone.apk and the encoder.
 	Programs string
 	Log      func(format string, args ...any)
 
@@ -68,7 +70,7 @@ func sudo(ctx context.Context, most time.Duration, args ...string) (string, erro
 
 // Root does something in the phone as its root. Only for words of ours: nothing that an app has said goes in unquoted.
 func (p *Phone) Root(ctx context.Context, most time.Duration, script string) (string, error) {
-	return docker(ctx, most, "exec", name, "/system/bin/sh", "-c", script)
+	return docker(ctx, most, "exec", name, "/system/bin/sh", "-c", "export PATH=/system/bin\n"+script)
 }
 
 func adb(ctx context.Context, most time.Duration, args ...string) (string, error) {
@@ -98,7 +100,7 @@ func (p *Phone) Start(ctx context.Context) error {
 		return err
 	}
 	if err := p.proof(ctx); err != nil {
-		_ = p.Stop(context.WithoutCancel(ctx))
+		_ = p.Stop(context.WithoutCancel(ctx), false)
 		return fmt.Errorf("%w: %w", ErrOpen, err)
 	}
 	// So that nothing of the phone lies over an app: no lock, no sleep.
@@ -145,13 +147,10 @@ func (p *Phone) running(ctx context.Context) (form string, is bool) {
 	return words[2], true
 }
 
-// noVsock is the one rule of this container for calls of the kernel: no socket of the kind that goes past every network, from machine to
-// machine. adb listens there as well (Android 14, daemon/main.cpp), and so does whoever steers this machine from outside.
-const noVsock = `{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["socket","socketpair"],"action":"SCMP_ACT_ERRNO","errnoRet":97,` +
-	`"args":[{"index":0,"value":40,"op":"SCMP_CMP_EQ"}]}]}`
-
 func (p *Phone) run(ctx context.Context) error {
-	_, _ = docker(ctx, time.Minute, "rm", "--force", name)
+	if err := p.Stop(ctx, true); err != nil {
+		return err
+	}
 	if _, err := sudo(ctx, 30*time.Second, "modprobe", "binder_linux", "devices=binder,hwbinder,vndbinder"); err != nil {
 		return fmt.Errorf("the kernel of this machine has no binder: %w", err)
 	}
@@ -161,22 +160,21 @@ func (p *Phone) run(ctx context.Context) error {
 	if err := p.folders(ctx); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp("", "iogrid-phone-")
+	// The image says how Android begins. Our program goes before that, and becomes it.
+	said, err := docker(ctx, 20*time.Second, "image", "inspect", "-f", "{{json .Config.Entrypoint}}", Image)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(work) }()
-	rule := filepath.Join(work, "calls.json")
-	if err := os.WriteFile(rule, []byte(noVsock), 0o644); err != nil {
-		return err
+	var begins []string
+	if err := json.Unmarshal([]byte(said), &begins); err != nil || len(begins) == 0 {
+		return fmt.Errorf("the image does not say how it begins: %q", command.Tail(said, 100))
 	}
-	_, err = docker(ctx, 2*time.Minute, "run", "--detach", "--name", name, "--label", "iogrid.form="+p.String(),
-		"--privileged", "--security-opt", "seccomp="+rule, "--publish", "127.0.0.1:"+port+":"+port,
-		"--volume", Data+":/data", "--volume", Share+":"+inside, "--volume", filepath.Join(p.Programs, "reach")+":"+reachInside+":ro", Image,
-		"androidboot.redroid_width="+strconv.Itoa(p.Width), "androidboot.redroid_height="+strconv.Itoa(p.Height),
-		"androidboot.redroid_dpi="+strconv.Itoa(p.DPI), "androidboot.redroid_fps="+strconv.Itoa(p.FPS),
-		"androidboot.redroid_gpu_mode=guest", "androidboot.use_memfd=1")
-	if err != nil {
+	if _, err = docker(ctx, 2*time.Minute, slices.Concat([]string{"run", "--detach", "--name", name, "--label", "iogrid.form=" + p.String(),
+		"--privileged", "--publish", "127.0.0.1:" + port + ":" + port, "--volume", Data + ":/data", "--volume", Share + ":" + share,
+		"--volume", filepath.Join(p.Programs, "inside") + ":" + insideThere + ":ro", "--entrypoint", insideThere, Image, "begin"}, begins, []string{
+		"androidboot.redroid_width=" + strconv.Itoa(p.Width), "androidboot.redroid_height=" + strconv.Itoa(p.Height),
+		"androidboot.redroid_dpi=" + strconv.Itoa(p.DPI), "androidboot.redroid_fps=" + strconv.Itoa(p.FPS),
+		"androidboot.redroid_gpu_mode=guest", "androidboot.use_memfd=1"})...); err != nil {
 		return err
 	}
 	if _, is := p.running(ctx); !is {
@@ -187,8 +185,8 @@ func (p *Phone) run(ctx context.Context) error {
 
 // Where the container has our folder and our program for the proof.
 const (
-	inside      = "/iogrid"
-	reachInside = "/iogrid-reach"
+	share       = "/iogrid"
+	insideThere = "/iogrid-inside"
 )
 
 func (p *Phone) glassFile() string { return filepath.Join(Share, "glass") }
@@ -202,6 +200,7 @@ func (p *Phone) folders(ctx context.Context) error {
 		{"install", "-d", "-m", "0771", "-o", "1000", "-g", "1000", Data}, // Android's own form of /data
 		{"install", "-d", "-m", "0711", "-o", strconv.Itoa(shell), "-g", strconv.Itoa(shell), Share},
 		{"install", "-m", "0660", "-o", strconv.Itoa(shell), "-g", strconv.Itoa(os.Getgid()), "/dev/null", p.glassFile()},
+		{"install", "-m", "0644", filepath.Join(p.Programs, ourAPK), filepath.Join(Share, ourAPK)},
 	} {
 		if _, err := sudo(ctx, 30*time.Second, args...); err != nil {
 			return err
@@ -259,13 +258,17 @@ func (p *Phone) reaches(ctx context.Context) error {
 	}
 }
 
-// Stop ends the phone. What was installed stays, so the next start is quick.
-func (p *Phone) Stop(ctx context.Context) error {
+// Stop ends the phone. What was installed stays, so the next start is quick. Android gets the time to write that down, unless nobody
+// needs it any more.
+func (p *Phone) Stop(ctx context.Context, keep bool) error {
 	if _, err := docker(ctx, 20*time.Second, "inspect", "-f", "{{.Id}}", name); err != nil {
 		return nil // there is none
 	}
 	_, _ = command.Run(ctx, 10*time.Second, "", "adb", "disconnect", Serial)
-	_, stopped := docker(ctx, time.Minute, "stop", "--time", "20", name)
+	var stopped error
+	if keep {
+		_, stopped = docker(ctx, time.Minute, "stop", "--time", "20", name)
+	}
 	_, err := docker(ctx, time.Minute, "rm", "--force", name)
 	opens(ctx)
 	return errors.Join(stopped, err)

@@ -204,6 +204,9 @@ func docker(args []string) error {
 		if asks("image") == "no" {
 			return errors.New("Error response from daemon: No such image: " + args[len(args)-1])
 		}
+		if strings.Contains(args[3], "Entrypoint") {
+			fmt.Println(`["/init","androidboot.hardware=redroid"]`)
+		}
 	case "inspect":
 		if asks("container") == "" {
 			return errors.New("Error: No such object: " + args[len(args)-1])
@@ -221,17 +224,13 @@ func docker(args []string) error {
 					return err
 				}
 			}
-			if file, ok := strings.CutPrefix(arg, "seccomp="); ok && args[i-1] == "--security-opt" {
-				rule, err := os.ReadFile(file)
-				if err != nil {
-					return err
-				}
-				if err := say("calls of the kernel", string(rule)); err != nil {
+			if arg == "/init" {
+				if err := say("first process", args[i-1]); err != nil {
 					return err
 				}
 			}
 		}
-		return errors.Join(say("rules in the phone", ""), say("front", "com.android.launcher3/com.android.launcher3.Launcher"),
+		return errors.Join(say("rules in the phone", ""), say("rules in the phone, iptables", ""), say("front", "com.android.launcher3/com.android.launcher3.Launcher"),
 			say("begun", time.Now().Format(time.RFC3339Nano)), say("off", ""), say("bar", "0"), say("home", ""))
 	case "logs":
 		fmt.Println(asks("dies"))
@@ -245,7 +244,7 @@ func docker(args []string) error {
 func inside(args []string) error {
 	switch {
 	case args[0] == "--user":
-		return reach(args[4:])
+		return reach(args[5:])
 	case args[1] == "/system/bin/getprop":
 		begun, err := time.Parse(time.RFC3339Nano, asks("begun"))
 		long, _ := time.ParseDuration(asks("boot"))
@@ -264,23 +263,24 @@ func reach(places []string) error {
 	if asks("proof") != "broken" {
 		fmt.Println("works")
 	}
-	say := func(open bool, what string) {
-		word := "shut"
-		if open {
-			word = "open"
-		}
-		fmt.Println(word, what)
-	}
 	for _, place := range places {
-		if strings.HasSuffix(place, ":5555") && !strings.HasPrefix(place, "192.0.2.") {
-			say(!strings.Contains(asks("rules in the phone"), "--dport 5555 -j REJECT"), place)
+		if strings.HasSuffix(place, ":5555") {
+			// Android empties the chain INPUT when it starts.
+			openOrShut(!strings.Contains(asks("rules in the phone"), "-o lo -p tcp -m tcp --dport 5555 -j REJECT") || asks("rules in the phone, iptables") != "OUTPUT", place)
 		} else {
-			say(!strings.Contains(asks("rules at the machine"), "-s "+address+" -j REJECT"), place)
+			openOrShut(!strings.Contains(asks("rules at the machine"), "-s "+address+" -j REJECT"), place)
 		}
 	}
-	say(!strings.Contains(asks("calls of the kernel"), `"value":40`), "vsock")
-	say(asks("root") == "yes", "root")
+	openOrShut(asks("root") == "yes", "root")
 	return nil
+}
+
+func openOrShut(open bool, what string) {
+	word := "shut"
+	if open {
+		word = "open"
+	}
+	fmt.Println(word, what)
 }
 
 func sudo(args []string) error {
@@ -307,7 +307,8 @@ func sudo(args []string) error {
 		if args[1] == "-d" {
 			return os.MkdirAll(file, 0o755)
 		}
-		return os.WriteFile(file, nil, 0o600)
+		raw, err := os.ReadFile(args[len(args)-2])
+		return errors.Join(err, os.WriteFile(file, raw, 0o600))
 	case "iptables-restore":
 		if asks("no rules") == where {
 			return errors.New("iptables-restore: no such table")
@@ -322,7 +323,7 @@ func sudo(args []string) error {
 				return errors.New("no such rule")
 			}
 		case "--insert":
-			return say(jumps, "yes")
+			return say(jumps, args[4])
 		}
 	default:
 		return fmt.Errorf("sudo %v", args)

@@ -77,6 +77,14 @@ func shell(script string, root bool) error {
 		words := strings.Fields(line)
 		last := words[len(words)-1]
 		var err error
+		if words[0] == "export" {
+			continue
+		}
+		if words[0] == "/iogrid-inside" { // what comes from the first process
+			fmt.Println("works")
+			openOrShut(asks("first process") != "begin" || asks("kernel") == "open", "the way from machine to machine")
+			continue
+		}
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
 			err = say("runs", "")

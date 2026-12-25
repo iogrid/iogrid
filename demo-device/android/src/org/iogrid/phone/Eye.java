@@ -22,7 +22,7 @@ import java.nio.charset.StandardCharsets;
  * The eye and the hand of the program outside (internal/android). It runs as the user "shell", who may look at the glass
  * and touch it:
  *
- * <pre>CLASSPATH=phone.apk app_process / org.iogrid.phone.Eye /iogrid/glass</pre>
+ * <pre>CLASSPATH=/iogrid/phone.apk app_process / org.iogrid.phone.Eye /iogrid/glass</pre>
  *
  * The pictures go into that file, which both sides have in their memory, as the pixels are: this Android has no encoder for
  * video, and a pipe would copy 100 MB a second several times. One picture is in it at a time.

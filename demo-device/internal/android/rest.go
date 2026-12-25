@@ -22,9 +22,10 @@ import (
 
 // Ours is the name of what we put into the phone.
 const (
-	ours = "org.iogrid.phone"
-	home = ours + "/.Home"
-	sign = ours + "/.Sign"
+	ours   = "org.iogrid.phone"
+	home   = ours + "/.Home"
+	sign   = ours + "/.Sign"
+	ourAPK = "phone.apk"
 
 	// HomeInFront is what Android calls our empty home screen when that is on the glass.
 	HomeInFront = ours + "/" + ours + ".Home"

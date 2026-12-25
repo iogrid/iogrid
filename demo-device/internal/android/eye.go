@@ -53,8 +53,8 @@ func (p *Phone) Look(ctx context.Context, seen Seen) (*Eye, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the pictures of the phone: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "adb", "-s", Serial, "shell", "-T", "apk=$(pm path "+ours+") && CLASSPATH=${apk#package:} "+
-		"exec app_process / "+ours+".Eye "+inside+"/glass")
+	cmd := exec.CommandContext(ctx, "adb", "-s", Serial, "shell", "-T", "export CLASSPATH="+share+"/"+ourAPK+"; "+
+		"exec app_process / "+ours+".Eye "+share+"/glass")
 	cmd.WaitDelay = 2 * time.Second
 	var wrong bytes.Buffer
 	cmd.Stderr = &wrong
