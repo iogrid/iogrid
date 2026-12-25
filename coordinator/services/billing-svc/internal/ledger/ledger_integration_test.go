@@ -91,7 +91,7 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		                    AND NOT EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id)), 0)::bigint
 		  FROM credit_account a`)
 	if err != nil {
-		t.Error(err)
+		t.Errorf("the sums were not compared: %v", err)
 		return
 	}
 	defer rows.Close()
@@ -110,7 +110,7 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		t.Error(err)
+		t.Errorf("the sums were not compared: %v", err)
 	}
 }
 
@@ -156,7 +156,7 @@ func (l *Ledger) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
 	if err := l.pool.QueryRow(t.Context(), `SELECT count(*) FROM `+query, args...).Scan(&n); err != nil {
-		t.Fatal(err)
+		t.Fatalf("not counted: %v, in %s", err, query)
 	}
 	return n
 }
@@ -184,13 +184,17 @@ func (l *Ledger) atOnce(t *testing.T, n int, f func(i int) error) []error {
 	var open []*pgxpool.Conn
 	for range min(n, connections) {
 		c, err := l.pool.Acquire(t.Context())
-		if err != nil {
-			t.Fatal(err)
+		if err != nil { // the pool cannot close while somebody holds a connection
+			t.Errorf("%d connections and no more: %v", len(open), err)
+			break
 		}
 		open = append(open, c)
 	}
 	for _, c := range open {
 		c.Release()
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 	errs, start := make([]error, n), make(chan struct{})
 	var wg sync.WaitGroup
