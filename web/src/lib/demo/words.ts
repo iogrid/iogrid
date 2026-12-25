@@ -36,7 +36,7 @@ export const REFUSALS: Record<string, Words> = {
   ),
   link_used_up: say("This link is used up.", "It has been started as often as it may be. Ask for a new one.", false),
   app_gone: say("The app is not there any more.", "Its maker has to build it again and give you a new link.", false),
-  already_running: say("Somebody is using this link now.", "One person at a time can use a link. If that was you in another tab, close it and wait half a minute."),
+  already_running: say("Somebody is using this link now.", "One person at a time can use a link. If that was you on another page, go on there, or wait five minutes."),
   too_many_for_workspace: say("Too many demos of this maker.", "Too many are running now, or were started today. Please try again later."),
   busy: say("Too many people are here now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),

@@ -1078,20 +1078,21 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
    shred -u /dev/shm/token
    ```
 
-2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first.
-3. `infra/k8s/base/demo-gateway` with `replicas: 1`.
+2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first. The images alone are not enough: take `configmap.yaml` and `deployment.yaml` of `build-gateway` as in 7.3, because the token and the addresses of the page and for the machines are new there. Proof: `kubectl -n iogrid get deployment build-gateway -o yaml | grep -c demo-gateway-secrets` prints a number above 0, and `kubectl -n iogrid get configmap build-gateway-config -o yaml | grep -c 'BUILD_GATEWAY_DEMO_[PD].*_URL: '` prints 2.
+3. `infra/k8s/base/demo-gateway` with `replicas: 1`. Proof: `kubectl -n iogrid rollout status deployment/demo-gateway`.
 4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`.
-5. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running.
-6. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
+5. The website, by hand like always (7.3, step 6): its image has the page. Proof: `curl -s -o /dev/null -w '%{http_code}\n' https://iogrid.org/demo` prints 200.
+6. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running.
+7. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
 
-**Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end).
+**Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end). An older image of `build-gateway` only after that, when no demo is open any more: it knows none of this, so a demo's build would go on to its end, and it deletes results after 3 days also when a link still needs them.
 
 | Setting | Service | Default | What it is |
 |---|---|---|---|
 | `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once |
 | `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never` |
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
-| `BUILD_GATEWAY_DEMO_PER_WORKSPACE`, `_PER_WORKSPACE_DAY` | build-gateway | 2, 100 | of one customer at a time, and starts in 24 hours: `429 too_many_for_workspace` |
+| `BUILD_GATEWAY_DEMO_PER_WORKSPACE`, `_PER_WORKSPACE_DAY` | build-gateway | 2, 100 | of one workspace at a time, and of one person in all his workspaces; and starts in 24 hours: `429 too_many_for_workspace` |
 | `BUILD_GATEWAY_DEMO_LINK_DAYS`, `_LINK_STARTS`, `_LINKS_PER_BUILD` | build-gateway | 7, 20, 5 | a link; the results of its build are kept as long |
 | `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
@@ -1100,6 +1101,8 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
 
 None of the limits counts the address of a visitor: behind our entries all have the same one.
+
+**A new `demo-gateway` with a new field in its calls** comes after the new `build-gateway`: that one refuses a call with a field that it does not know, and then no demo gets its picture.
 
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
