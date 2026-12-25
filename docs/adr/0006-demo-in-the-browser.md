@@ -461,8 +461,8 @@ stability: what runs goes on without the service that starts it; retries with ba
   ten minutes for example. Then a crash of a pod costs each of its phones ten minutes, and an outage of eleven all of them.
 - **An "End" is not lost, and it is not over before it is.** The owner pays until his machine ends, so a page that says "ended" too early costs him money without a word. When
   `build-gateway` is away the pod ends the machine itself, over its line, and the visitor reads "ended" when the machine has said yes. When that line is away as well, nobody can end anything. Then the
-  wish is in two places that do not fail together: the pod says it to `build-gateway` until that has heard it, also when no socket is left; and the page keeps it, over a reload and on a phone also over
-  the end of the browser, says "the demo has not ended yet", and sends it again in each new connection, to whichever pod has the demo by then. `build-gateway` takes it down from a pod
+  wish is in two places that do not fail together: the pod says it to `build-gateway` until that has heard it, also when no socket is left; and the page keeps it, over a reload and also
+  over the end of the browser, on a computer in both windows (section 6). It says "the demo has not ended yet" and sends it again in each new connection, to whichever pod has the demo by then. `build-gateway` takes it down from a pod
   that has lost the demo in the meantime, too: a demo is one phone for ever, so there is nothing that an old "End" could mean by mistake (**idempotent and final**, so it needs no fencing number).
   *Rejected:* the relay writes it on a disk of its own. It has none, and the page is there anyway. **What is left:** the pod dies, its page is closed, and `build-gateway` and the line of the machine are
   away, all at the same time. Then the phone goes on, and stands in its owner's list, where he can end it.
