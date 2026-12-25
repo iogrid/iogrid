@@ -32,6 +32,7 @@ type HTTP struct {
 //
 //	POST   /v1/builds/{id}/demo-links         make a link (API key)
 //	GET    /v1/builds/{id}/demo-links         the links of a build (API key)
+//	PUT    /v1/builds/{id}/demo-links/{link}  give one other limits (API key)
 //	DELETE /v1/builds/{id}/demo-links/{link}  end one (API key)
 //	GET    /v1/demos                          the phones of a workspace that have not ended (API key)
 //	DELETE /v1/demos/{id}                     end one of them (API key)
@@ -44,6 +45,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Use(limit, auth.Middleware(h.Validator, writeError))
 		r.Post("/v1/builds/{id}/demo-links", h.createLink)
 		r.Get("/v1/builds/{id}/demo-links", h.listLinks)
+		r.Put("/v1/builds/{id}/demo-links/{link}", h.setLimits)
 		r.Delete("/v1/builds/{id}/demo-links/{link}", h.endLink)
 		r.Get("/v1/demos", h.listPhones)
 		r.Delete("/v1/demos/{id}", h.endPhone)
@@ -84,6 +86,21 @@ func (h HTTP) listLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"demo_links": links})
+}
+
+func (h HTTP) setLimits(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	var own OwnLimits
+	if err := decode(r, &own); err != nil {
+		bodyError(w, r, err)
+		return
+	}
+	l, err := h.Service.SetLimits(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "link"), own)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
 }
 
 func (h HTTP) endLink(w http.ResponseWriter, r *http.Request) {

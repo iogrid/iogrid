@@ -135,6 +135,9 @@ func (s *session) loop() {
 			s.mu.Lock()
 			s.may(a)
 			s.sayWays()
+			if idle := s.hub.seconds(a.IdleSeconds); idle != s.idle {
+				s.idle, s.touched = idle, now // the maker of the link has set it: it counts from now
+			}
 			s.mu.Unlock()
 		}
 	}

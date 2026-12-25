@@ -49,6 +49,15 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
    | `starts` | how often the link can be started, 1 to 1000000 |
    | `expires_at` | its last day, such as `"2027-03-31T00:00:00Z"` |
 
+   You can also do that later, for a link that you have given away. This ends a phone that somebody has forgotten:
+
+   ```sh
+   curl -sS -X PUT -H "Authorization: Bearer $IOGRID_API_KEY" --data '{"idle_seconds": 900}' \
+     "https://build.iogrid.org/v1/builds/$BUILD_ID/demo-links/$LINK_ID"
+   ```
+
+   A phone of this link that runs now takes it over within ten seconds, and counts from then on.
+
 3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
    the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
    it, such as prices of a country, your visitor sees it too. And his browser learns that address when it is
@@ -61,6 +70,7 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 |---|---|
 | `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
 | `GET /v1/builds/{id}/demo-links` | the links of a build with the limits that you have set, without their `url`. `ended_why: "app_does_not_start"`: see below |
+| `PUT /v1/builds/{id}/demo-links/{link}` | gives a link other limits, all three at once: what you leave out has none any more. `200` with the link; `404` when it is over |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
 | `GET /v1/demos` | your phones that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
 | `DELETE /v1/demos/{id}` | ends one of them: `204`, also when it has ended already |
