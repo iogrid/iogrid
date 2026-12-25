@@ -201,8 +201,8 @@ describe("the page that opens the window", () => {
     };
   };
   /** What a page of this browser has left in its memory. */
-  const wasHere = (own?: string) =>
-    localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: REFERENCE, id: "d1", key: "k", own }]));
+  const wasHere = (own?: string, id = "d1") =>
+    localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: REFERENCE, id, key: "k", own }]));
   const states = (says: () => Response) => (answer = says);
   const lives = (more: object = {}) => () => new Response(JSON.stringify({ ...started, state: "running", ...more }), { status: 200 });
   const isClosed = async () => {
@@ -454,6 +454,18 @@ describe("the page that opens the window", () => {
       expect(stored()).toEqual({ reference: REFERENCE, id: "d1", key: "k", own: "iogrid-phone-3" });
     });
 
+    it("tells of the new demo of the other one, not of the one it knew", async () => {
+      await isOpen();
+      wasHere("iogrid-phone-2", "d2");
+      states(lives());
+      await isClosed();
+      await pass(1);
+      expect(heading()).toBe(CLOSED);
+      expect(fetched.mock.lastCall![0]).toBe("https://build.example/v1/demos/d2/state");
+      await press("Open it again");
+      expect(copied).toEqual({ reference: REFERENCE, id: "d2", key: "k" });
+    });
+
     it("still has the demo when its window did not have it any more", async () => {
       await isOpen();
       tell({ at: "open" }); // the phone is on another page now, and this window says so
@@ -461,6 +473,7 @@ describe("the page that opens the window", () => {
       states(lives());
       await isClosed();
       expect(heading()).toBe(CLOSED);
+      expect(screen.getByRole("button", { name: "End the demo" })).toBeVisible();
       await press("Open it again");
       expect(copied).toEqual({ reference: REFERENCE, id: "d1", key: "k" });
     });
