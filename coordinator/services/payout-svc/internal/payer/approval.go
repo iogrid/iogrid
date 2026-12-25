@@ -1,0 +1,130 @@
+package payer
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/iogrid/iogrid/coordinator/shared/payoutwallet"
+	"github.com/jackc/pgx/v5"
+)
+
+// The share of a build that its owner gets is never larger than this, in percent.
+const largestShare = 85
+
+// approval is a payout as the ledger approved it, with all that it stands on.
+type approval struct {
+	id      uuid.UUID
+	owner   uuid.UUID
+	wallet  string
+	amount  int64
+	network string
+	stopped bool // his payouts are
+	now     wallet
+	builds  []build
+}
+
+// wallet is the one that its owner signed for last.
+type wallet struct {
+	address, network, number, signature string
+	usable                              bool
+}
+
+type build struct {
+	id      string
+	amount  int64
+	owner   uuid.UUID
+	orderer uuid.UUID
+	charged int64
+	price   int64 // by the ledger's own count: the price of a minute times the minutes
+	share   int64
+	due     bool
+	back    bool // the customer has his money back
+}
+
+// verdict is what becomes of an approval before anything is signed. Both are empty when it
+// is right.
+type verdict struct {
+	back  string // the payout comes back to its owner, who reads this
+	wrong string // the books do not add up: a person has to look, and nothing is paid
+}
+
+// check goes through an approval once more. It believes neither the sum nor the wallet that
+// billing-svc wrote down: who can write to that table cannot make the owner's signature, nor
+// a closed build with its charge.
+func (a approval) check() verdict {
+	if a.stopped {
+		return verdict{back: "your payouts were stopped"}
+	}
+	if a.now.address != a.wallet || a.now.network != a.network || !a.now.usable {
+		return verdict{back: "you changed your wallet"}
+	}
+	if a.network != "devnet" {
+		return verdict{wrong: "it is not for the test network"}
+	}
+	if payoutwallet.Check(a.owner, a.wallet, a.network, a.now.number, a.now.signature) != nil {
+		return verdict{wrong: "its owner did not sign for the wallet"}
+	}
+	var sum int64
+	for _, b := range a.builds {
+		switch {
+		case b.owner != a.owner:
+			return verdict{wrong: "build " + b.id + " was not on his Mac"}
+		case b.orderer == uuid.Nil || b.orderer == a.owner:
+			return verdict{wrong: "build " + b.id + " was his own"}
+		case b.back:
+			return verdict{wrong: "build " + b.id + " was paid back to the customer"}
+		case !b.due:
+			return verdict{wrong: "build " + b.id + " is not payable yet"}
+		case b.charged <= 0 || b.charged != b.price:
+			return verdict{wrong: "build " + b.id + " was not charged like that"}
+		case b.share > largestShare || b.amount > b.charged/100*largestShare+b.charged%100*largestShare/100:
+			return verdict{wrong: "the share of build " + b.id + " is too large"}
+		}
+		sum += b.amount
+	}
+	if sum <= 0 || sum != a.amount {
+		return verdict{wrong: "its builds do not add up to it"}
+	}
+	return verdict{}
+}
+
+// approval reads a payout. It is nil when the payout is not open any more.
+func (t *turn) approval(ctx context.Context, id uuid.UUID) (*approval, error) {
+	a := approval{id: id}
+	rows, _ := t.db.Query(ctx, `
+		SELECT p.owner_user_id, p.wallet, p.amount, p.network,
+		       coalesce((SELECT s.stopped FROM owner_payout_stop s
+		                 WHERE s.owner_user_id = p.owner_user_id ORDER BY s.id DESC LIMIT 1), false),
+		       coalesce(w.wallet, ''), coalesce(w.network, ''), coalesce(w.number, ''),
+		       coalesce(w.signature, ''), coalesce(w.usable, false)
+		FROM owner_payout p
+		LEFT JOIN payout_wallet_now w ON w.owner_user_id = p.owner_user_id AND w.network = p.network
+		WHERE p.id = $1 AND p.paid_at IS NULL AND p.returned_at IS NULL`, id)
+	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (approval, error) {
+		err := r.Scan(&a.owner, &a.wallet, &a.amount, &a.network, &a.stopped,
+			&a.now.address, &a.now.network, &a.now.number, &a.now.signature, &a.now.usable)
+		return a, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read a payout: %w", err)
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	rows, _ = t.db.Query(ctx, `
+		SELECT i.build_id, i.amount, coalesce(e.owner_user_id, $2), coalesce(e.ordered_by, $2), e.charged,
+		       h.price * h.charged_minutes, e.share, e.payable_from <= now(), e.reversed_at IS NOT NULL
+		FROM owner_payout_item i
+		JOIN earning e ON e.build_id = i.build_id
+		JOIN credit_hold h ON h.build_id = i.build_id
+		WHERE i.payout_id = $1 AND i.held`, id, uuid.Nil)
+	a.builds, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (b build, err error) {
+		err = r.Scan(&b.id, &b.amount, &b.owner, &b.orderer, &b.charged, &b.price, &b.share, &b.due, &b.back)
+		return b, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the builds of a payout: %w", err)
+	}
+	return &a, nil
+}
