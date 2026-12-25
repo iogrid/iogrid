@@ -403,6 +403,36 @@ test("only with the keyboard: what he types after a choice in the menu is for th
   await browser.close();
 });
 
+test("the credit is used up: the window says it before, closed once more in the last minute, and at the end with the page", async () => {
+  const browser = await computer(LAPTOP);
+  const { phone, page, end } = await visitor(browser, "android");
+  const own = await openPhone(page);
+  await fills(own);
+  const line = own.getByText(/^This phone ends/);
+  phone.tell({ t: "warning", reason: "no_credit", seconds: 63 });
+  await expect(line).toHaveText("This phone ends in about 1 minute: the credit behind this link is used up.");
+  await keep(own, "window-ends-soon");
+  await accessible(own, "the phone ends soon");
+  await own.getByRole("button", { name: "Close this message" }).click();
+  await expect(line).toBeHidden();
+  await expect(glass(own), "his next key is for the app").toBeFocused();
+  await own.keyboard.press("a");
+  await expect.poll(() => phone.said.at(-1)).toMatchObject({ t: "text", text: "a" });
+  await expect(line, "the last minute").toHaveText("This phone ends in less than a minute: the credit behind this link is used up.", { timeout: 10_000 });
+  await expect(glass(own)).toBeFocused();
+
+  phone.tell({ ...phone.now, t: "demo", state: "ended", reason: "no_credit" });
+  for (const [where, name] of [[own, "window"], [page, "page"]] as const) {
+    await expect(where.getByRole("heading", { name: "This phone is not paid for any more." })).toBeVisible();
+    await expect(where.getByText(/Please tell the person who gave you the link\.$/)).toBeVisible();
+    await expect(where.getByRole("button", { name: "Start again" }), "it would end at once").toHaveCount(0);
+    await keep(where, `window-no-credit-${name}`);
+    await accessible(where, `without credit, the ${name}`);
+  }
+  await end();
+  await browser.close();
+});
+
 test("he ends the demo from the page, with the window open and with it closed", async () => {
   for (const closed of [false, true]) {
     const browser = await computer(LAPTOP);

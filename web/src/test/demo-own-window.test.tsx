@@ -186,6 +186,13 @@ describe("the page that opens the window", () => {
     expect(heading()).toBe(OPEN);
   });
 
+  it("has no other start where the phone says that it would end at once", async () => {
+    await isOpen();
+    tell({ at: "over", words: { title: "This phone is not paid for any more.", text: "Please tell the person who gave you the link.", again: false } });
+    expect(heading()).toBe("This phone is not paid for any more.");
+    expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  });
+
   it("leaves the window there when the demo ended by itself: he looks at that one", async () => {
     await isOpen();
     tell({ at: "over", words: { title: "The time is over.", text: "Three hours.", again: true } });
@@ -560,6 +567,14 @@ describe("the window", () => {
     expect(heard.at(-1)!.here).not.toHaveProperty("note");
     await pass(4);
     expect(heard.at(-1)!.here!.note).toMatch(/^The demo has not ended yet: /);
+  });
+
+  it("without credit the page behind says why too, and offers no other start", async () => {
+    begins();
+    come();
+    await pass(0);
+    say({ ...demo, state: "ended", reason: "no_credit" });
+    expect(heard.at(-1)!.here).toMatchObject({ at: "over", mine: false, words: { title: "This phone is not paid for any more.", again: false } });
   });
 
   it("does not say it was he when it was not", async () => {

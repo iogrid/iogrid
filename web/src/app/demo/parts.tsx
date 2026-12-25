@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Power } from "lucide-react";
+import { Power, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import type { Progress } from "@/lib/demo/progress";
 import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { LEAVE_IT_OPEN, clock, stayHere } from "@/lib/demo/words";
+import { ENDS_BECAUSE, LEAVE_IT_OPEN, clock, soon, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -58,6 +58,66 @@ export function Warning({ seconds, at, onStay }: { seconds: number; at: number; 
       <Button size="sm" className="mt-3" onClick={onStay}>
         I am still here
       </Button>
+    </div>
+  );
+}
+
+/** What the relay has said about an end that comes soon, and when. */
+export interface Warned {
+  reason: string;
+  seconds: number;
+  at: number;
+}
+
+/**
+ * The phone ends soon, and nothing that he does in it moves that. So it is one calm line, which he can close:
+ * then it comes back once, in the last minute.
+ */
+export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) {
+  const [now, setNow] = React.useState(0);
+  const [closed, setClosed] = React.useState<{ end: number; last: boolean }>();
+  const told = warned !== undefined;
+  React.useEffect(() => {
+    if (!told) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [told]);
+
+  const { reason, seconds, at } = warned ?? { reason: "", seconds: 0, at: 0 };
+  const end = at + seconds * 1000;
+  const left = (end - Math.max(now, at)) / 1000;
+  const last = left <= 60;
+  // A new connection says the same again. Only an end that is much later is another one: there was credit meanwhile.
+  const known = closed !== undefined && end < closed.end + 60_000 && (closed.last || !last);
+  const shown = told && !known;
+  const why = ENDS_BECAUSE[reason];
+  return (
+    <div className={shown ? "mt-3 flex items-start gap-2 rounded-lg border border-border bg-background py-1 pl-4 pr-1 text-sm" : "sr-only"}>
+      {/* It is there before it says something: only then a screen reader reads that out. Not each minute, because of the "timer". */}
+      <p role="status" className="min-w-0 flex-1 py-3">
+        {shown && (
+          <React.Fragment key={`${last}`}>
+            This phone ends <span role="timer">{soon(left)}</span>
+            {why && `: ${why}`}.
+          </React.Fragment>
+        )}
+      </p>
+      {shown && (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close this message"
+          className="h-11 w-11 shrink-0"
+          // He may be typing into the text field: the keyboard of his phone stays.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setClosed({ end, last });
+            if (!(document.activeElement instanceof HTMLInputElement)) toApp();
+          }}
+        >
+          <X aria-hidden="true" className="h-5 w-5" />
+        </Button>
+      )}
     </div>
   );
 }

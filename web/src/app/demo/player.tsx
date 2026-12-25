@@ -24,7 +24,7 @@ import {
 import { useTitle } from "@/lib/use-title";
 
 import { FullView } from "./full-view";
-import { Question } from "./parts";
+import { Question, type Warned } from "./parts";
 import { Phone } from "./phone";
 
 interface Props {
@@ -65,7 +65,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   /** He wants the app started again, and the device has not answered yet: it may be at something else. */
   const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
-  const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
+  const [warning, setWarning] = React.useState<Warned>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
   const [open, setOpen] = React.useState(false);

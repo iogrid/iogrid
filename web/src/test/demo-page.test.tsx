@@ -536,6 +536,20 @@ describe("on a phone the app has the whole screen", () => {
     expect(app).toHaveFocus();
   });
 
+  it("the phone ends soon while he types: neither the message nor closing it takes his keyboard away", async () => {
+    await begin();
+    await choose("Use your own keyboard");
+    const field = screen.getByRole("textbox");
+    say({ t: "warning", reason: "no_credit", seconds: 300 });
+    expect(screen.getByText(/^This phone ends/)).toBeVisible();
+    expect(field).toHaveFocus();
+    const close = screen.getByRole("button", { name: "Close this message" });
+    expect(fireEvent.mouseDown(close), "the press leaves the focus where it is").toBe(false);
+    fireEvent.click(close);
+    expect(screen.queryByText(/^This phone ends/)).toBeNull();
+    expect(field).toHaveFocus();
+  });
+
   it("the way back of an Android phone is the way back in the Android app, and does not leave the page", async () => {
     await begin({ platform: "android", device: "Android" });
     const menu = sheet();
@@ -1015,6 +1029,120 @@ describe("a demo", () => {
     await choose("End the demo");
     act(() => screen.getByRole<HTMLDialogElement>("dialog", { name: "End the demo?" }).close());
     expect(dot, "Escape").toHaveFocus();
+  });
+
+  describe("ends soon, and nothing that he does in the app moves that", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] }));
+    const pass = (seconds: number) => act(async () => void (await vi.advanceTimersByTimeAsync(seconds * 1000)));
+    const warn = (reason: string, seconds = 0) => say({ t: "warning", reason, seconds });
+    const line = () => screen.queryByText(/^This phone ends/);
+    const NO_CREDIT = ": the credit behind this link is used up.";
+
+    it("no credit: a line says when and why, counts down, and goes when there is credit again", async () => {
+      await picture();
+      // It is there before it speaks, or a screen reader says nothing.
+      const place = screen.getAllByRole("status").find((s) => s.id === "" && s.childNodes.length === 0)!;
+      warn("no_credit", 300);
+      expect(place).toHaveTextContent(`This phone ends in about 5 minutes${NO_CREDIT}`);
+      expect(screen.queryByRole("button", { name: "I am still here" }), "that would not help").toBeNull();
+      expect(within(place).getByRole("timer"), "not read out each minute").toHaveTextContent(/^in about 5 minutes$/);
+      await pass(180);
+      expect(place).toHaveTextContent(`This phone ends in about 2 minutes${NO_CREDIT}`);
+      await pass(40);
+      expect(place).toHaveTextContent(`This phone ends in about 1 minute${NO_CREDIT}`);
+      const before = line()!.firstChild;
+      await pass(21);
+      expect(place).toHaveTextContent(`This phone ends in less than a minute${NO_CREDIT}`);
+      expect(place.firstChild, "new text, so it is read out once more").not.toBe(before);
+      warn("none");
+      expect(place).toBeEmptyDOMElement();
+    });
+
+    it.each([
+      ["time_over", "This phone ends in less than a minute: the time that was set for it is nearly up."],
+      ["a_new_word", "This phone ends in less than a minute."],
+    ])("%s", async (reason, words) => {
+      await picture();
+      warn(reason, 60);
+      expect(line()).toHaveTextContent(words);
+    });
+
+    it("closed, it comes back once: in the last minute", async () => {
+      const canvas = await picture();
+      warn("no_credit", 300);
+      await press("Close this message");
+      expect(line()).toBeNull();
+      expect(canvas, "his next key is for the app").toHaveFocus();
+      await pass(239);
+      expect(line()).toBeNull();
+      await pass(2);
+      expect(line()).toHaveTextContent("in less than a minute");
+      await press("Close this message");
+      await pass(58);
+      expect(line()).toBeNull();
+    });
+
+    it("the same end told once more is no news, and a much later one is", async () => {
+      await picture();
+      warn("no_credit", 300);
+      await press("Close this message");
+      lose();
+      lose();
+      say({ t: "demo", ...demo, state: "running" });
+      await pass(10);
+      warn("no_credit", 295); // the balance is counted anew, and the end moves a little
+      expect(line()).toBeNull();
+      warn("none");
+      await pass(100);
+      warn("no_credit", 300);
+      expect(line()).toHaveTextContent("in about 5 minutes");
+    });
+
+    it("without a line to the phone it says nothing that nobody knows", async () => {
+      await picture();
+      warn("no_credit", 300);
+      lose();
+      lose();
+      expect(line()).toBeNull();
+    });
+
+    it("leaves him where he is: at the menu, and at the question", async () => {
+      await picture();
+      await press("Menu");
+      warn("no_credit", 300);
+      const turn = screen.getByRole("button", { name: "Turn" });
+      expect(turn.closest("dialog")).toHaveAttribute("open");
+      await press("End the demo");
+      warn("time_over", 60);
+      expect(screen.getByRole("button", { name: "End it" }).closest("dialog")).toHaveAttribute("open");
+    });
+
+    it("nobody touches it either: that has its button, and the line comes back after it", async () => {
+      await picture();
+      warn("no_credit", 300);
+      warn("idle", 30);
+      expect(line()).toBeNull();
+      await press("I am still here");
+      warn("no_credit", 290);
+      expect(line()).toHaveTextContent("in about 5 minutes");
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("the end without credit says why, and offers no start that ends at once", async () => {
+      await picture();
+      warn("no_credit", 60);
+      say({ t: "demo", ...demo, state: "ended", reason: "no_credit" });
+      expect(screen.getByRole("heading", { name: "This phone is not paid for any more." })).toBeVisible();
+      expect(screen.getByText("The app's maker pays for the phone, and there is no credit for it at the moment. Please tell the person who gave you the link.")).toBeVisible();
+      expect(line()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+    });
+
+    it("the time that was set for it is another matter: he may begin again", async () => {
+      await picture();
+      say({ t: "demo", ...demo, state: "ended", reason: "time_over" });
+      expect(screen.getByRole("button", { name: "Start again" })).toBeVisible();
+    });
   });
 
   it("ends when the server says so", async () => {
