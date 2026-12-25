@@ -387,7 +387,7 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", kind)
-	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+	req.Header.Set("X-Forwarded-For", "93.184.215.14") // a public one: providers-svc tells another without its database
 	bearer := a.runs["identity-svc"].value["IOGRID_SERVICE_TOKEN"]
 	switch provider := strings.Contains(c.path, "/providers/") || strings.HasSuffix(c.path, "/bind-provider"); {
 	case strings.HasPrefix(c.answer, "connect") && !daemon:
