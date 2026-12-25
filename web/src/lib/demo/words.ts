@@ -69,11 +69,14 @@ export const REFUSALS: Record<string, Words> = {
 /** The demo that this tab had is not known any more. */
 export const UNKNOWN = say("This demo no longer exists.", "It has ended, and its machine is deleted.");
 
-/** He pressed "End", and nobody has said yet that it is so: without him the machine is deleted as well. */
+/** He pressed "End", the connection is there, and nobody has said yet that it is so. */
 export const UNHEARD = say(
   "You have ended the demo.",
-  "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted in a few minutes, along with everything you typed.",
+  "We have not heard back yet. The machine will be deleted in a few minutes, along with everything you typed.",
 );
+
+/** He pressed "End" while his own connection is away. Without that word the phone runs on, and its maker pays. */
+export const NOT_ENDED = "The demo has not ended yet, because your connection was lost. Keep this page open: it ends as soon as the connection is back.";
 
 /** Until the service has said the name. */
 export const THE_APP = "The app";

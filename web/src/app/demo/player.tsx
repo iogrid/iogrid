@@ -13,6 +13,7 @@ import { isCut, type DemoState, type FromServer, type Hello, type ToServer } fro
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
+  NOT_ENDED,
   NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
   TAKES_LONGER,
@@ -183,12 +184,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   React.useEffect(() => {
     if (ending && lost === 0) tell({ t: "end" });
   }, [ending, lost, tell]);
-  // Without an answer it is over for the visitor all the same: a machine without him is deleted.
+  // Once it is said, it is over for him also without an answer. Before that it is not: a closed page ends no phone.
   React.useEffect(() => {
-    if (!ending) return;
+    if (!ending || lost > 0) return;
     const t = setTimeout(() => ends.current.onOver(UNHEARD), 3000);
     return () => clearTimeout(t);
-  }, [ending]);
+  }, [ending, lost]);
 
   // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
   const app = state?.app ?? THE_APP;
@@ -218,8 +219,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const offline =
-    lost < 2
+  const unsaid = ending && lost > 0;
+  const offline = unsaid
+    ? NOT_ENDED
+    : lost < 2
       ? undefined
       : blocked
         ? "Your network does not let this page keep a connection open. Another network may help."
@@ -231,11 +234,13 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
 
   const says = (
     <p role="status" className="sr-only">
-      {lost > 1
-        ? "The connection was lost. We are trying again."
-        : picture
-          ? (notThere ?? `${app} is running.`)
-          : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
+      {unsaid
+        ? NOT_ENDED
+        : lost > 1
+          ? "The connection was lost. We are trying again."
+          : picture
+            ? (notThere ?? `${app} is running.`)
+            : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
     </p>
   );
   const phone = (
@@ -312,7 +317,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           {offline && <Notice>{offline}</Notice>}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
           {/* On the picture, also where that has a column of its own. Without a line nobody knows, and the next one says it again. */}
-          {lost < 2 && notThere && (
+          {!offline && notThere && (
             <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">
               {notThere}
               {away && <EndIt onClick={() => question.current!.showModal()} />}

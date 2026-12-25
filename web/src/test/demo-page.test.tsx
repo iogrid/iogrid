@@ -1011,9 +1011,31 @@ describe("a demo", () => {
     expect(Socket.all[1]!.sent).toEqual([]);
     say({ t: "demo", ...demo });
     expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
     expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
     expect(screen.getByText(/not heard back yet.* deleted in a few minutes/)).toBeVisible();
+  });
+
+  it("an end that nobody can hear yet is no end, however long that takes", async () => {
+    vi.useFakeTimers();
+    act(() => Socket.all[0]!.onclose!({ code: 1006 }));
+    await press("Stop waiting");
+    await press("End it");
+    expect(screen.getAllByText(/^The demo has not ended yet, because your connection was lost\. Keep this page open/)).toHaveLength(2);
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+        if (Socket.all.at(-1)!.onclose) Socket.all.at(-1)!.onclose!({ code: 1006 });
+      });
+    }
+    expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
+    expect(sessionStorage.getItem("iogrid-demo"), "after a reload he can still end it").toContain('"key"');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    say({ t: "demo", ...demo });
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
+    expect(screen.queryByText(/has not ended yet/)).toBeNull();
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(screen.getByText("The machine is being deleted, along with everything you typed.")).toBeVisible();
   });
 
   it("open in another tab: here or there", async () => {
