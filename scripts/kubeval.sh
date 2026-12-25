@@ -15,7 +15,7 @@
 set -euo pipefail
 
 KUBERNETES=1.34.4
-SKIP=Cluster,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy,SealedSecret,IngressRoute,IngressRouteTCP,Middleware,ServersTransport
+SKIP=Cluster,ScheduledBackup,Certificate,ClusterIssuer,Gateway,HTTPRoute,TLSRoute,ReferenceGrant,GitRepository,Kustomization,PrometheusRule,ServiceMonitor,PodMonitor,CiliumNetworkPolicy,SealedSecret,IngressRoute,IngressRouteTCP,Middleware,ServersTransport
 # github.com/yannh/kubernetes-json-schema, a commit of 2026-12-17
 SOURCE=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936
 VERSION=0.16.1

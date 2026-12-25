@@ -1,0 +1,26 @@
+# A full backup of iogrid-pg every Sunday at 01:30 UTC, into the store that
+# `postgres.yaml` names under spec.backup.
+#
+# Without it the change logs (WAL) are never pruned. `retentionPolicy: 30d`
+# keeps every log that is needed from the newest full backup older than 30 days
+# onwards; with a single full backup from the day the store was set up, that was
+# every log ever written: 24,000 objects, 2 GB, and a restore that had to replay
+# all of them. With a weekly full backup about 37 days of logs stay.
+#
+# The six fields of `schedule` start with the seconds.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: iogrid-pg-weekly
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: iogrid-pg
+    app.kubernetes.io/part-of: iogrid
+spec:
+  schedule: "0 30 1 * * 0"
+  # The first one at once: until it exists there is no recent point to start from.
+  immediate: true
+  backupOwnerReference: self
+  method: barmanObjectStore
+  cluster:
+    name: iogrid-pg
