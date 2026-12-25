@@ -41,18 +41,56 @@ export type FromServer =
   | { t: "warning"; reason: string; seconds: number }
   | Hello
   | { t: "state"; state: string }
-  | { t: "keyboard"; shown: boolean };
+  | { t: "keyboard"; shown: boolean }
+  | Ways
+  | ({ t: "offer"; try: number } & End)
+  | Candidate
+  | Way;
+
+/** Whether the page may try to reach the device directly, and with which STUN servers (host:port). */
+export type Ways = { t: "ways"; direct: false } | { t: "ways"; direct: true; stun: string[] };
+
+/** What is new in the description of each connection. The rest of it each side writes itself. */
+export interface End {
+  ufrag: string;
+  pwd: string;
+  fingerprint: string;
+}
+
+/** Where one side may be reached. */
+export interface Candidate {
+  t: "candidate";
+  try: number;
+  ip: string;
+  port: number;
+}
+
+/** Which way is in use from now on. */
+export interface Way {
+  t: "way";
+  try: number;
+  way: "direct" | "relay";
+}
 
 export type Phase = "down" | "move" | "up";
 
-export type ToServer =
-  | { t: "view"; key: string }
+/** What the visitor does. `n` counts it while a direct way is tried or in use: it goes over both ways then. */
+export type Does = (
   | { t: "touch"; phase: Phase; x: number; y: number; id: 0 | 1 }
   | { t: "text"; text: string }
   | { t: "key"; key: string }
   | { t: "button"; name: "home" }
   | { t: "rotate"; to: "portrait" | "landscape" }
   | { t: "restart" }
+) & { n?: number };
+
+export type ToServer =
+  | { t: "view"; key: string }
+  | Does
+  | { t: "direct"; try: number }
+  | ({ t: "answer"; try: number } & End)
+  | Candidate
+  | Way
   | { t: "quality"; kbps: number }
   | { t: "codec"; want: "h264" | "jpeg" }
   | { t: "keyframe" }
@@ -69,6 +107,10 @@ const known: Record<string, (m: Fields) => boolean> = {
   hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device),
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
+  ways: (m) => m.direct === false || (m.direct === true && Array.isArray(m.stun) && m.stun.every(text)),
+  offer: (m) => number(m.try) && text(m.ufrag) && text(m.pwd) && text(m.fingerprint),
+  candidate: (m) => number(m.try) && text(m.ip) && number(m.port),
+  way: (m) => number(m.try) && (m.way === "direct" || m.way === "relay"),
 };
 
 export function isDemoState(m: Fields): boolean {

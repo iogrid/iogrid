@@ -81,6 +81,7 @@ func (e *env) pod() *Service {
 	s, err := New(Options{
 		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
 		Kit: kitOf(e.t, "run.sh", "echo run", "bin/device", "the program"), Limits: e.limits, Logger: slog.New(slog.DiscardHandler),
+		Direct: true, Stun: []string{"stun.example:3478"},
 	})
 	if err != nil {
 		e.t.Fatal(err)

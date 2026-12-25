@@ -1117,6 +1117,8 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_LINK_DAYS`, `_LINK_STARTS`, `_LINKS_PER_BUILD` | build-gateway | 7, 20, 5 | a link; the results of its build are kept as long |
 | `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
+| `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone (`DEMO_DIRECT=off`) |
+| `BUILD_GATEWAY_DEMO_STUN` | build-gateway | `stun.cloudflare.com:3478,stun.l.google.com:19302` | the servers that tell each side its outer address, up to four. They see both addresses, and nothing of the demo. When none answers all goes through `demo-gateway` |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
@@ -1135,7 +1137,7 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 
 **After an update of `demo-gateway`** the old pod stands in `Terminating` for up to 12 minutes. That is right: it still has demos. `kubectl delete pod --force` ends them with `interrupted`.
 
-**What to look at:** `/metrics` of `demo-gateway` has `demo_gateway_demos`, `demo_gateway_sockets`, `demo_gateway_strangers`, `demo_gateway_demos_ended_total` by reason and `demo_gateway_pictures_total` by result. Many `device_lost` or `start_failed`: read the log of the order, `GET /v1/builds/{id}/logs` with the id from the line `demo ordered` of `build-gateway`. Many dropped pictures: visitors with slow lines, no fault here. What the visitor did or typed is nowhere.
+**What to look at:** `/metrics` of `demo-gateway` has `demo_gateway_demos`, `demo_gateway_sockets`, `demo_gateway_strangers`, `demo_gateway_demos_ended_total` by reason and `demo_gateway_pictures_total` by result. The direct way has its own: `demo_gateway_direct_tries_total` with `begun`, `direct` (the visitor sees the picture), `failed` before that and `lost` after it, and `demo_gateway_direct_pictures_total` and `demo_gateway_direct_picture_bytes_total`. `direct` divided by `begun` says for how many visitors it works; nearly none for an hour: ask the STUN servers from another net. No address is in a metric or a log. Many `device_lost` or `start_failed`: read the log of the order, `GET /v1/builds/{id}/logs` with the id from the line `demo ordered` of `build-gateway`. Many dropped pictures: visitors with slow lines, no fault here. What the visitor did or typed is nowhere.
 
 ---
 

@@ -31,6 +31,8 @@ const KEPT_FOR = 60 * 60_000;
 /** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `remember`. */
 export interface Memory {
   reference?: string;
+  /** Everything goes through the relay, also in the next demo. */
+  apart?: true;
   /** The demo that this tab has started. */
   id?: string;
   key?: string;

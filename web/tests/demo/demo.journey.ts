@@ -19,7 +19,8 @@ let stage: Stage;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   // The end of the time comes with its warning soon enough to be seen here.
-  stage = await startStage({ BUILD_GATEWAY_DEMO_IDLE_SECONDS: "50" });
+  // The way through the relay. Both ways: both-ways.journey.ts.
+  stage = await startStage({ BUILD_GATEWAY_DEMO_IDLE_SECONDS: "50", BUILD_GATEWAY_DEMO_DIRECT: "off" });
 });
 test.afterAll(() => stage?.stop());
 // eslint-disable-next-line no-empty-pattern
@@ -372,7 +373,7 @@ test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   await screen(page).click();
   await hasColour(page, "tapped");
   // The machine is gone, and he is told so.
-  mac.kill();
+  mac.signal("SIGKILL");
   await expect(page.getByRole("heading", { name: "The machine stopped responding." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start again" })).toBeVisible();
   expect(wrong).toEqual([]);

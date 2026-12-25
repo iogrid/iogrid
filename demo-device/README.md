@@ -7,6 +7,7 @@ the phone. The other end is `demo-gateway`. The messages between them are in
 
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
+   |              <- - - - - - WebRTC, when the two reach each other - - - - - ->  |
    |  xcrun simctl: start the phone, install and open the app
    +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, turn -> the phone
    +- letters (Swift, runs inside the phone): the visitor's keyboard
@@ -17,7 +18,7 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
 order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
 frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
 always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
-the compiler said in `build/compile.txt`. No other dependency, no telemetry.
+the compiler said in `build/compile.txt`. The one other library is Pion, for the direct way. No telemetry.
 
 **Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
 Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
@@ -103,6 +104,18 @@ program of the phone (`closed.go`).
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
   a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again. While pictures go
   out, and for 5 s after, a ping of the relay has no other answer than them: one that does not get into a full line would end it.
+- **The direct way** (`internal/direct`, `ways.go`; [the contract](../docs/contracts/demo-v1/README.md#the-direct-way)). When the visitor
+  wants it, this machine and his browser look for each other with STUN, through what their routers let out anyway: no port is
+  opened, nobody else can come, and there is no server in between. From then on both get the same pictures, and when he sees the
+  direct ones the relay gets none. It counts what goes directly and says so to the relay.
+  - It ends when he leaves, when the relay says so or is lost, when nothing comes from him for 1.2 s, and when he sends what is
+    not in the contract. The pictures come through the relay again then, from a key frame on, and his finger is lifted.
+  - The rate follows what his browser says about each packet: less when they come late or not at all, 200 to 6000 kbit/s.
+  - The encoder makes Constrained Baseline since then, for both ways: High is not in every browser's WebRTC.
+  - **`DEMO_DIRECT=off`** in the environment switches it off, for an owner who does not want that a visitor's browser learns the
+    address of his line. Unset or `on` is on; any other word is off.
+  - `internal/visitor` is the other end for tests and trials. `internal/made-up-device` is a device without a phone: it plays a
+    recording, for the tests with a browser.
 - **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
   letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
@@ -129,4 +142,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, the same directly (seconds until the first picture, touch to picture beside the way through the relay, back, and whether the STUN servers tell the machine its outer address; both ends are on that Mac, so nothing about a line), a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. `PARTS="touch direct"` in front takes only these parts. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |

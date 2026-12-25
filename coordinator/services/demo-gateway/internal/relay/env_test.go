@@ -194,6 +194,7 @@ type end struct {
 	code     websocket.StatusCode
 	closed   chan struct{}
 	slow     atomic.Bool
+	deaf     atomic.Bool // reads one more message, and then none
 }
 
 func dial(p *pod, path string, h http.Header) (*websocket.Conn, *http.Response, error) {
@@ -234,6 +235,9 @@ func (c *end) read() {
 	for {
 		if c.slow.Load() {
 			time.Sleep(20 * time.Millisecond)
+		}
+		for c.deaf.Load() {
+			time.Sleep(time.Millisecond)
 		}
 		kind, raw, err := c.conn.Read(bg)
 		c.mu.Lock()

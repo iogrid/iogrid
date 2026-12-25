@@ -238,7 +238,7 @@ func TestDemo(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	first := w.next()
-	if !isHello(800, "avc1.640028")(first) {
+	if !isHello(800, "avc1.42e028")(first) {
 		t.Fatalf("the first message is no hello: %v", first)
 	}
 	begin := w.until("a picture", func(g got) bool { return g.picture != nil })
@@ -280,7 +280,7 @@ func TestDemo(t *testing.T) {
 		`{"t":"rotate","to":"landscape"}`)
 	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "letters: Hi", "key 40",
 		"letters: Grüße مرحبا", "key 80", "screen: touch down 1 0.75000 0.50000", "xcrun simctl launch SEVENTEEN "+safari, "letters: -", "key 43", "screen: turn landscape")
-	w.until("the wide picture", isHello(1744, "avc1.640028"))
+	w.until("the wide picture", isHello(1744, "avc1.42e028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)
 	}
@@ -564,13 +564,13 @@ func TestScreenStartsAgain(t *testing.T) {
 	w.connected()
 	w.until("a picture", isKeyFrame)
 	w.send(`{"t":"rotate","to":"landscape"}`)
-	w.until("the wide picture", isHello(1744, "avc1.640028"))
+	w.until("the wide picture", isHello(1744, "avc1.42e028"))
 	w.demo.mu.Lock()
 	process := w.demo.screen.cmd.Process
 	w.demo.mu.Unlock()
 	must(t, process.Kill())
 	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: connect", "screen: turn landscape", "screen: show")
-	w.until("hello of the new one", isHello(1744, "avc1.640028"))
+	w.until("hello of the new one", isHello(1744, "avc1.42e028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("no key frame after it: %v", g.message)
 	}
@@ -622,7 +622,7 @@ func TestConnectAgain(t *testing.T) {
 	w.until("a picture between key frames", func(g got) bool { return g.picture != nil && !isKeyFrame(g) })
 	go func(c *websocket.Conn) { _ = c.Close(websocket.StatusServiceRestart, "") }(w.conn)
 	w.connected()
-	if g := w.next(); !isHello(800, "avc1.640028")(g) {
+	if g := w.next(); !isHello(800, "avc1.42e028")(g) {
 		t.Fatalf("the second connection does not begin with hello: %v", g.message)
 	}
 	if g := w.next(); !isState(running)(g) {

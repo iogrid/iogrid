@@ -121,6 +121,20 @@ func TestNew_RefusesAddressesThatCannotBeRight(t *testing.T) {
 	}
 }
 
+func TestCheckStun(t *testing.T) {
+	for _, good := range [][]string{{"stun.example:3478"}, {"192.0.2.1:1", "[2001:db8::1]:65535", "a:3478", "b-c.example:19302"}} {
+		if err := checkStun(good); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+	for _, bad := range [][]string{nil, {""}, {"stun.example"}, {"stun:stun.example:3478"}, {"stun.example:0"}, {"stun.example:65536"}, {"stun.example:3478?transport=tcp"},
+		{"me@stun.example:3478"}, {"stun.example:3478", ""}, {"2001:db8::1:3478"}, {"a:1", "a:2", "a:3", "a:4", "a:5"}, {"stun.example:3478\n"}} {
+		if err := checkStun(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 // The program that the Dockerfile builds into the image is one that an order can be made of.
 func TestReadKit_OfTheRepository(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "kit.tar.gz")

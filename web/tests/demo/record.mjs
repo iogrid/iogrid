@@ -1,4 +1,4 @@
-// Makes the recording that the made-up device plays (coordinator/services/demo-gateway/internal/
+// Makes the recording that the made-up device plays (demo-device/internal/
 // made-up-device). There is no video program on our machines, but Chromium has an encoder:
 //
 //   cd web && node tests/demo/record.mjs > recording.b64

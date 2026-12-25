@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 // Stand-ins for Apple's programs and for the screen program, so that a whole demo runs without a Mac.
@@ -39,6 +41,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	toEnd, toSettle, toOpen = 0, 50*time.Millisecond, 0
+	wire.InnerToo = true // the visitor is on this machine, too
 	os.Exit(m.Run())
 }
 
@@ -491,7 +494,7 @@ func fakeScreen(args []string) error {
 			look()
 			if shown {
 				if form {
-					codec := map[byte]string{1: "avc1.640028", 2: "jpeg"}[kind]
+					codec := map[byte]string{1: "avc1.42e028", 2: "jpeg"}[kind]
 					raw, _ := json.Marshal(map[string]any{"width": width, "height": height, "codec": codec})
 					send(3, 0, raw)
 				}
