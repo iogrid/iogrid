@@ -62,11 +62,12 @@ type demo struct {
 	state  string
 	phone  *phone
 	pid    int
-	dark   bool      // nothing is on the glass but the clock
-	lit    time.Time // since when something is
-	looks  int       // how often that has changed
-	unseen bool      // the app runs, and for the visitor it has stopped: iOS does not show it
-	screen *screen   // nil as long as the visitor sees nothing
+	dark   bool       // nothing is on the glass but the clock
+	lit    time.Time  // since when something is
+	looks  int        // how often that has changed
+	glass  [2]onGlass // the fingers that iOS has; only act uses it
+	unseen bool       // the app runs, and for the visitor it has stopped: iOS does not show it
+	screen *screen    // nil as long as the visitor sees nothing
 	number uint32
 	did    int
 
@@ -562,6 +563,7 @@ func (d *demo) act(ctx context.Context) {
 			d.wide = m.To == "landscape"
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
+				d.glass = [2]onGlass{} // the screen program forgets them, too
 				d.fromOutside(ctx, "turn %s", m.To)
 			}
 		case "restart":
@@ -717,10 +719,14 @@ func (d *demo) open() bool { return !d.dark && time.Since(d.lit) >= toOpen }
 func (d *demo) appears(ctx context.Context, helps ...func(context.Context)) bool {
 	for n := 0; ; n++ {
 		dark := true
+		var lit time.Time // something was there after this start; what blinks on black does not begin anew each time
 		for end := time.Now().Add(toAppear); !dark || time.Now().Before(end); wait(ctx, 50*time.Millisecond) {
 			d.mu.Lock()
-			seen := d.open() || !alive(d.pid)
 			dark = d.dark
+			if !dark && lit.IsZero() {
+				lit = time.Now()
+			}
+			seen := d.open() || !alive(d.pid) || !dark && time.Since(lit) >= toOpen
 			d.mu.Unlock()
 			if seen || ctx.Err() != nil {
 				if n > 0 {

@@ -339,3 +339,34 @@ func TestOurOwnMessagesFromOutside(t *testing.T) {
 		t.Errorf("said %d times", n)
 	}
 }
+
+// For iOS both fingers of a hand begin when the second one comes down. The first one may be at a closed edge by then: from there a
+// pull would bring the messages or the switches of iOS.
+func TestSecondFingerWhileTheFirstIsAtAnEdge(t *testing.T) {
+	w := shown(t)
+	second := func(phase string, x, y float64) string {
+		return strings.Replace(finger(phase, x, y), `"id":0`, `"id":1`, 1)
+	}
+	const key = `{"t":"key","key":"tab"}`
+	for _, c := range []struct {
+		name string
+		does []string
+		want []string
+	}{
+		{"the first one is at the edge", []string{finger("down", 0.4, 0.5), finger("move", 0.4, 0.01), second("down", 0.6, 0.5), finger("move", 0.4, 0.5), key, second("move", 0.6, 0.9), finger("up", 0.4, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "move 0 0.40000 0.01000", "move 0 0.40000 0.06865", "down 1 0.60000 0.50000", "move 0 0.40000 0.50000", "move 1 0.60000 0.90000", "up 0 0.40000 0.50000"}},
+		{"the second one rests at the edge, and the first one is there", []string{second("down", 0.4, 0.5), second("move", 0.4, 0.02), finger("down", 0.6, 0.01), finger("move", 0.6, 0.5), second("up", 0.4, 0.02)},
+			[]string{"down 1 0.40000 0.50000", "move 1 0.40000 0.02000", "move 1 0.40000 0.06865", "down 0 0.60000 0.06865", "move 0 0.60000 0.50000", "up 1 0.40000 0.02000"}},
+		{"the first one is not at an edge", []string{finger("down", 0.4, 0.5), second("down", 0.6, 0.5), finger("up", 0.4, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "down 1 0.60000 0.50000", "up 0 0.40000 0.50000"}},
+		{"it was lifted before", []string{finger("down", 0.4, 0.5), finger("move", 0.4, 0.01), finger("up", 0.4, 0.01), second("down", 0.6, 0.5), second("up", 0.6, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "move 0 0.40000 0.01000", "up 0 0.40000 0.01000", "down 1 0.60000 0.50000", "up 1 0.60000 0.50000"}},
+	} {
+		if got := w.glass(c.does...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}

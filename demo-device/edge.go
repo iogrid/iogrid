@@ -134,7 +134,30 @@ func (d *demo) begin(ctx context.Context, f *first, id int) {
 	d.finger(ctx, "down", id, x, y)
 }
 
+// onGlass is a finger that iOS has, and where.
+type onGlass struct {
+	down bool
+	x, y float64
+}
+
+// finger gives a finger to iOS. A second one makes a new hand of both (screen.swift): for iOS the first one begins once more, where
+// it is by then. It may have gone to a closed edge in the meantime, so it goes further in before.
 func (d *demo) finger(ctx context.Context, phase string, id int, x, y float64) {
+	other := &d.glass[1-id]
+	switch {
+	case phase == "up":
+		d.glass = [2]onGlass{} // a hand is lifted as a whole
+	case phase == "down" && !d.glass[id].down && other.down:
+		if inX, inY, closed := d.furtherIn(&first{x: other.x, y: other.y}, other.x, other.y); closed {
+			other.x, other.y = inX, inY
+			d.fromOutside(ctx, "touch move %d %.5f %.5f", 1-id, inX, inY)
+		}
+		fallthrough
+	default:
+		if phase == "down" || d.glass[id].down {
+			d.glass[id] = onGlass{true, x, y}
+		}
+	}
 	d.fromOutside(ctx, "touch %s %d %.5f %.5f", phase, id, x, y)
 }
 

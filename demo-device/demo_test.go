@@ -923,3 +923,50 @@ func TestAppIsOpened(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A game can say "press start" on a black glass, half a second yes and half a second no, without the bar of iOS. It is there, and it
+// is not started again for that.
+func TestAppThatBlinksOnBlack(t *testing.T) {
+	const anew = "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toOpen
+	toOpen = 600 * time.Millisecond
+	defer func() { toOpen = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("it runs", isState(running))
+	black, done, blinks := filepath.Join(w.folder, "nothing on the glass"), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(blinks)
+		for n := 0; ; n++ {
+			select {
+			case <-done:
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			if n%2 == 0 {
+				_ = os.WriteFile(black, nil, 0o600)
+			} else {
+				_ = os.Remove(black)
+			}
+		}
+	}()
+	time.Sleep(600 * time.Millisecond)
+	n := len(w.calls())
+	w.send(`{"t":"restart"}`)
+	w.until("it starts again", isState(launching))
+	w.until("it runs", func(g got) bool {
+		if isState(appStopped)(g) {
+			t.Error("he hears that the app has stopped")
+		}
+		return isState(running)(g) || isState(appStopped)(g)
+	})
+	starts := slices.DeleteFunc(w.calls()[n:], func(call string) bool { return !strings.HasPrefix(call, "xcrun simctl launch ") })
+	if !slices.Equal(starts, []string{anew}) {
+		t.Errorf("the starts: %q", starts)
+	}
+	close(done)
+	<-blinks
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
