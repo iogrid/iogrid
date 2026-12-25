@@ -8,3 +8,10 @@ func SetIdleLimit(d time.Duration) func() {
 	idleLimit = d
 	return func() { idleLimit = old }
 }
+
+// SetPerSecret is the same for perSecret.
+func SetPerSecret(n int) func() {
+	old := perSecret
+	perSecret = n
+	return func() { perSecret = old }
+}

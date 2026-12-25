@@ -27,7 +27,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	keys.Add("customer-key", auth.Identity{WorkspaceID: "ws"})
 	r := chi.NewRouter()
 	server.New(server.Deps{
-		Validator: keys, DispatchToken: "dispatch", Logger: log, Callers: workload.NewReceiver(workload.BuildGateway, log),
+		Validator: keys, DispatchToken: "dispatch", ServiceToken: "s3cret", Logger: log, Callers: workload.NewReceiver(workload.BuildGateway, log),
 		Service: builds.NewService(builds.Options{Store: store.NewInMemory(nil), Dispatcher: workloadclient.NewInMemory(nil), Logger: log}),
 	})(r)
 	const id = "0123456789abcdef0123456789abcdef"
@@ -39,7 +39,14 @@ func TestWhoCallsIsCounted(t *testing.T) {
 			return req
 		}, "X-Iogrid-Dispatch-Token", workload.WorkloadsSvc)
 	}
-	for _, path := range []string{"/v1/builds", "/v1/builds/" + id, "/v1/xcode-versions"} {
+	for path, method := range map[string]string{"": "POST", "?file=App.ipa": "DELETE", "/" + id: "DELETE"} {
+		cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
+			req := httptest.NewRequest(method, "/internal/v1/workspaces/ws/builds/"+id+"/install-links"+path, nil)
+			req.Header.Set("Authorization", "Bearer s3cret")
+			return req
+		}, "Authorization", workload.GatewayBFF)
+	}
+	for _, path := range []string{"/v1/builds", "/v1/builds/" + id, "/v1/builds/" + id + "/install-links", "/v1/xcode-versions"} {
 		cluster.NoDoor(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest("GET", path, nil)
 			req.Header.Set("Authorization", "Bearer customer-key")

@@ -94,8 +94,9 @@ Authority* → Apple Developer Portal → Certificates → + → *Apple Distribu
 install it → export as above. Apple caps these certificates per team. When the
 cap is reached, a certificate has to be revoked by hand first. **Revoking one
 expires every TestFlight build signed with it, in every app of the team**
-(2026-06-18 incident), so revoke only one that nobody signs with. The
-`asc-cert-diagnostic` workflow (read-only) lists the live ones.
+(2026-06-18 incident), so revoke only one that nobody signs with. The same page
+of the portal lists the live ones, each with its last day. So does a look of
+[`adhoc-profiles`](../how-to/sign-ad-hoc.md#on-github), without a sign-in there.
 
 Refresh both secrets when the certificate expires (yearly) or is revoked. The
 release job checks this first and names the secret to refresh.
@@ -142,48 +143,37 @@ First build takes ~15 min cold. Subsequent: ~6 min (Pod cache warm).
 
 After Step 4's `altool` upload completes, the build appears in App Store
 Connect under TestFlight → iOS within 5-15 minutes (Apple's processing).
-Once it shows up, add it to a group of testers (TestFlight → the group → Builds →
-"+"), and for a group outside the team send it to the beta review
-([how](../operator/574-app-store-privacy-and-external-beta.md)). A tester with
-automatic updates then gets it in place of the installed one. Then invite:
+Once it shows up, give it to a group of testers. A tester with automatic updates
+then gets it in place of the installed one. Either in App Store Connect (TestFlight →
+the group → Builds → "+", and for a group outside the team also
+[the beta review](../operator/574-app-store-privacy-and-external-beta.md)), or with
+the workflow `testflight-build`:
 
-### Option A — via App Store Connect web UI (recommended for first invite)
+```bash
+gh workflow run testflight-build.yml --repo iogrid/iogrid                                  # only looks
+gh workflow run testflight-build.yml --repo iogrid/iogrid -f build=NUMBER -f group=vpn-beta
+```
+
+The first call shows the newest builds, their state at Apple and which of them each
+group has. Start the second one only when it shows the build as `VALID`. It cannot
+take a build away again. For
+`vpn-beta`, which is outside the team, it sends the build to the beta review, too.
+Tested against a stand-in for Apple only (25 December 2026): read the log of the first
+look before you give anything.
+
+Then invite the tester, in App Store Connect. No script or workflow does it:
 
 ```
-https://appstoreconnect.apple.com → TestFlight → iogrid → Internal Testing
-→ "+" → Add Tester
+https://appstoreconnect.apple.com → TestFlight → iogrid → External Testing
+→ vpn-beta → "+" next to Testers
   Email: <address of the tester's Apple ID>
-  First name: <first name>
-  Last name: <last name>
-→ "Add"
 ```
+
+Somebody of the team is not invited by an address: under Internal Testing, in the
+group, you tick people who are users of the team in App Store Connect already.
 
 Tester gets the TestFlight invite email; tap the link, install the
 TestFlight app, install iogrid.
-
-### Option B — via the App Store Connect API (scriptable)
-
-After Steps 1-2 leave you with the `.p8` + Key ID + Issuer ID, you can
-script the invite via the included helper:
-
-```bash
-cd ~/repos/iogrid/mobile/ios
-# Requires: $ASC_KEY_ID, $ASC_ISSUER_ID, and the .p8 file at ~/private_keys/
-./scripts/invite-testflight-tester.sh <tester's address> <first name> <last name>
-```
-
-### Option C — by a workflow that somebody starts
-
-`asc-fix-testflight-access.yml` gives a build to our two groups and puts one tester into them.
-`submit-existing-build-600.yml` sends a build to the beta review and names the same person to Apple
-as the contact. The repository is public, so both read who that is from three secrets. They are
-set since 24 December 2026. To name another person, set them again:
-
-```bash
-gh secret set TESTFLIGHT_TESTER_EMAIL      --repo iogrid/iogrid   # prompts for the value
-gh secret set TESTFLIGHT_TESTER_FIRST_NAME --repo iogrid/iogrid
-gh secret set TESTFLIGHT_TESTER_LAST_NAME  --repo iogrid/iogrid
-```
 
 ## Step 6 — The tester verifies on an iPhone
 

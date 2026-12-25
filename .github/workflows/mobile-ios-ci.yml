@@ -93,7 +93,8 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 -m pip install --target "$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: -r scripts/requirements.txt
+          export PYTHONPATH="$RUNNER_TEMP/py"
           python3 scripts/ios_signing.py verify-cert "$RUNNER_TEMP/dist.p12"
 
       - name: Import the distribution certificate into a temp keychain
@@ -143,6 +144,7 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/py" # installed when the certificate was verified
           python3 scripts/ios_signing.py check-groups io.iogrid.app
           INSTALLED="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$INSTALLED"
@@ -834,7 +836,8 @@ jobs:
         # Release-only code path, so prove it here before it reaches main.
         working-directory: mobile/ios/scripts
         run: |
-          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 -m pip install --target "$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: -r requirements.txt
+          export PYTHONPATH="$RUNNER_TEMP/py"
           python3 -m unittest test_ios_signing
 
       # Apple requires iOS 26 SDK (Xcode 26+); match the main job's Xcode.

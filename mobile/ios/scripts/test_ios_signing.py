@@ -6,6 +6,7 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -218,7 +219,8 @@ class VerifyCert(unittest.TestCase):
 
     def test_apple_outage_is_retried_and_blames_no_secret(self):
         err = urllib.error.HTTPError("u", 503, "Unavailable", None, None)
-        self.assertEqual(self.run_main([err, urllib.error.URLError("reset")])[0], 0)
+        self.assertEqual(self.run_main([err, urllib.error.URLError("reset"),
+                                        http.client.IncompleteRead(b"")])[0], 0)
         rc, out = self.run_main([err] * 4)
         self.assertEqual(rc, 1)
         self.assertIn("::error title=iOS signing::", out)
@@ -417,9 +419,19 @@ class OnlyTheUpload(unittest.TestCase):
                                     r"\b(?:DELETE|POST|PATCH|PUT)\b", code), [])
         self.assertEqual(re.findall(r"\baltool +(-\S+)", code), ["--upload-app"])
         self.assertEqual(set(re.findall(r"scripts/([\w.-]+)", code)),
-                         {"ios_signing.py", "add-network-extension-target.rb", "test-swift.sh"})
+                         {"ios_signing.py", "requirements.txt", "add-network-extension-target.rb", "test-swift.sh"})
         script = (SCRIPTS / "ios_signing.py").read_text()
         self.assertEqual(re.findall(r"method=|data=|\b(?:DELETE|POST|PATCH|PUT)\b", script), [])
+
+    def test_every_package_comes_by_its_hash_and_is_found(self):
+        steps = [step for step in WORKFLOW.read_text().split("\n      - ")
+                 if re.search("pip install|verify-cert|check-groups|unittest", step)]
+        self.assertEqual([step.count("pip install") for step in steps], [1, 0, 1])
+        for step in steps:
+            self.assertRegex(step, r'\n +export PYTHONPATH="\$RUNNER_TEMP/py".*\n +python3 (-m unittest|scripts/ios_sig)')
+        for line in re.findall(".*pip install.*", "\n".join(steps)):
+            self.assertRegex(line, r'--target "\$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: '
+                                   r"-r (scripts/)?requirements\.txt$")
 
     def test_build_on_our_own_mac(self):
         """It runs the Swift tests, and leaves the signature of the simulator app to Xcode."""
