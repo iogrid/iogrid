@@ -311,7 +311,14 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		return nil, nil, err
 	}
 
-	needed, begun := 0, 0 // MiB of all builds that it has, and of those that it has begun
+	// MiB of all builds that it has, of those that it has begun, and of the demos among them all.
+	needed, begun, ofDemos := 0, 0, 0
+	has := func(w *store.Workload) {
+		needed += w.BuildMemoryMiB()
+		if w.Demo() {
+			ofDemos += w.BuildMemoryMiB()
+		}
+	}
 	for _, a := range live {
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
 		if err != nil {
@@ -319,7 +326,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 		if a.LatestStatus != store.StatusDispatched {
 			active = append(active, a.ID)
-			needed += w.BuildMemoryMiB()
+			has(w)
 			begun += w.BuildMemoryMiB()
 			continue
 		}
@@ -335,7 +342,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			}
 		}
 		active = append(active, a.ID)
-		needed += w.BuildMemoryMiB()
+		has(w)
 	}
 
 	// whole is the Mac when nothing runs there, and free what is left of it in this answer. The
@@ -365,8 +372,12 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			}
 		}
 		// One goes past those only if it will also fit beside each of them. So nothing that
-		// comes later takes the memory for which a build waits.
-		inTheWay := func(b *store.Workload) bool { return !hasMemory(whole, w, b.BuildMemoryMiB()) }
+		// comes later takes the memory for which a build waits. But if that is with a demo, nobody
+		// knows when it is free, and until then a build takes nothing from the one that waits.
+		// Once the demo has ended, builds are in its way too: then none goes past any more.
+		inTheWay := func(b *store.Workload) bool {
+			return !hasMemory(whole, w, b.BuildMemoryMiB()) && (w.Demo() || hasMemory(whole, b, ofDemos))
+		}
 		if d.fits(free, w) != fits && hasMemory(whole, w, needed) {
 			// It waits only until the Mac has deleted a machine whose order is over. That memory
 			// is for it: in its next poll the Mac has it, so nothing from behind it goes now.
@@ -404,7 +415,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		active = append(active, a.ID)
 		handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
 		free.MemoryMiB -= w.BuildMemoryMiB()
-		needed += w.BuildMemoryMiB()
+		has(w)
 	}
 	return active, handovers, nil
 }
@@ -449,7 +460,8 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 }
 
 // othersFirst reports whether a build that came back waits for another Mac than m: as
-// long as one is connected that could run it and has not had it, also if it is busy.
+// long as one is connected that could run it and has not had it, also if it is busy with
+// builds. Nobody knows when a demo ends, so a Mac on which only demos are in the way is none.
 func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bool, error) {
 	attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
@@ -462,8 +474,10 @@ func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bo
 	if !had[m.ProviderID] {
 		return false, nil
 	}
-	macs, _, err := d.connected(ctx)
-	return slices.ContainsFunc(macs, func(o store.Mac) bool { return !had[o.ProviderID] && d.fits(o, w) == fits }), err
+	macs, loads, err := d.connected(ctx)
+	return slices.ContainsFunc(macs, func(o store.Mac) bool {
+		return !had[o.ProviderID] && d.fitsAfterBuilds(o, loads[o.ProviderID], w) == fits
+	}), err
 }
 
 // CheckTrust returns store.ErrInvalidState if the build is only for trusted Macs
@@ -572,8 +586,17 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 	return max(place, 1), waitingFor(w, f), nil
 }
 
-// inTheWay is what fits says about the Mac that comes closest to running w. It is phones where
-// each Mac that could run it has no place for it before a demo ends, whatever builds end there.
+// fitsAfterBuilds is what fits says about one of the connected Macs, or phones if that one could
+// run w but has no place for it before a demo ends, whatever builds end there.
+func (d *D) fitsAfterBuilds(m store.Mac, l load, w *store.Workload) fit {
+	f := d.fits(m, w)
+	if f == fits && (l.all-l.builds >= d.room(m) || !hasMemory(m, w, l.ofDemos)) {
+		return phones
+	}
+	return f
+}
+
+// inTheWay is what fitsAfterBuilds says about the Mac that comes closest to running w.
 func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
 	macs, loads, err := d.connected(ctx)
 	if err != nil {
@@ -581,11 +604,7 @@ func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
 	}
 	best := noMac
 	for _, m := range macs {
-		f, l := d.fits(m, w), loads[m.ProviderID]
-		if f == fits && (l.all-l.builds >= d.room(m) || !hasMemory(m, w, l.ofDemos)) {
-			f = phones
-		}
-		best = max(best, f)
+		best = max(best, d.fitsAfterBuilds(m, loads[m.ProviderID], w))
 	}
 	return best, nil
 }

@@ -155,14 +155,67 @@ func TestMemory_DemosFirst(t *testing.T) {
 	shown := e.gets(d, e.mac16("mac-1", 4096), try)[0]
 	e.report(d, shown, store.StatusRunning)
 	e.report(d, running, store.StatusSucceeded)
-	// The small one could run beside the demo, but not beside the big one, which was here first.
-	e.gets(d, e.mac16("mac-1", 8192))
-	iphone := e.submit(d)
-	e.gets(d, e.mac16("mac-1", 8192))
+	// The small one runs beside the demo. The big one, which was here first, could not begin anyway.
+	running = e.gets(d, e.mac16("mac-1", 8192), small)[0]
+	e.report(d, running, store.StatusRunning)
+	iphone, last := e.submit(d), e.android(d, 4096, nil)
+	e.gets(d, e.mac16("mac-1", 4096))
+	// Now it waits for the small one alone, and nothing more goes past it.
 	e.report(d, shown, store.StatusSucceeded)
+	e.gets(d, e.mac16("mac-1", 8192))
+	e.report(d, running, store.StatusSucceeded)
 	running = e.gets(d, e.mac16("mac-1", 12288), big)[0]
 	e.report(d, running, store.StatusSucceeded)
-	e.gets(d, e.mac16("mac-1", 12288), small, iphone)
+	e.gets(d, e.mac16("mac-1", 12288), iphone, last)
+}
+
+// Nobody knows when a phone in use ends. A big build that waits for its memory lets other builds
+// go past, but no further phone. Once the phone has ended nothing goes past it any more.
+func TestMemory_PastWhatWaitsForAPhone(t *testing.T) {
+	for _, c := range []struct {
+		wait   DemosWait
+		waited time.Duration // from then on no demo stands before the big one
+	}{
+		{DemosWaitNever, 0},
+		{DemosFirst, buildsFirstAfter + time.Minute},
+	} {
+		t.Run(string(c.wait), func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.twoPlaces(c.wait)
+			phone := e.android(d, 4096, demo)
+			e.report(d, e.gets(d, e.mac16("mac-1", 12288), phone)[0], store.StatusRunning)
+			big := e.android(d, 12288, nil)
+			e.elapsed += c.waited
+			another, iphone := e.android(d, 4096, demo), e.submit(d)
+			running := e.gets(d, e.mac16("mac-1", 8192), iphone)[0]
+			e.report(d, running, store.StatusRunning)
+			small := e.android(d, 4096, nil)
+
+			e.over(phone)
+			e.gets(d, e.mac16("mac-1", 0))
+			e.gets(d, e.mac16("mac-1", 4096))
+			e.report(d, running, store.StatusSucceeded)
+			running = e.gets(d, e.mac16("mac-1", 12288), big)[0]
+			e.report(d, running, store.StatusSucceeded)
+			e.gets(d, e.mac16("mac-1", 12288), another, small)
+		})
+	}
+}
+
+// A phone counts from the answer on in which its Mac gets it.
+func TestMemory_PastWhatWaitsForAPhoneThatHasNotBegun(t *testing.T) {
+	for _, sameAnswer := range []bool{true, false} {
+		e := newBuildEnv(t)
+		d := e.twoPlaces(DemosFirst)
+		e.android(d, 12288, nil)
+		phone := e.android(d, 4096, demo)
+		if sameAnswer {
+			e.gets(d, e.mac16("mac-1", 12288), phone, e.submit(d))
+			continue
+		}
+		e.gets(d, e.mac16("mac-1", 12288), phone)
+		e.gets(d, e.mac16("mac-1", 12288), e.submit(d))
+	}
 }
 
 // A build that comes back waits for another Mac. Until then it is in nobody's way.
@@ -177,6 +230,47 @@ func TestMemory_OneThatWaitsForAnotherMac(t *testing.T) {
 	e.poll(d, busy)
 	small := e.android(d, 4096, nil)
 	e.gets(d, e.mac16("mac-1", 12288), small)
+}
+
+// It goes back to the Mac that had it when on the other one only phones are in the way.
+func TestMemory_OneThatWaitsForAnotherMacWithPhones(t *testing.T) {
+	onIPhone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d, "demo=true") }
+	onAndroid := func(e *buildEnv, d *D) *store.Workload { return e.android(d, 4096, demo) }
+	build := func(e *buildEnv, d *D) *store.Workload { return e.submit(d) }
+	for _, c := range []struct {
+		name string
+		run  []func(e *buildEnv, d *D) *store.Workload // on the other Mac
+		back bool
+	}{
+		{"its memory is with a phone", []func(e *buildEnv, d *D) *store.Workload{onIPhone}, true},
+		{"its places are with phones", []func(e *buildEnv, d *D) *store.Workload{onAndroid, onAndroid}, true},
+		{"it has room beside the phone", []func(e *buildEnv, d *D) *store.Workload{onAndroid}, false},
+		{"a build ends there by itself", []func(e *buildEnv, d *D) *store.Workload{build, onAndroid}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.twoPlaces(DemosWaitNever)
+			other := e.mac16("mac-2", 12288)
+			var orders []*store.Workload
+			for _, one := range c.run {
+				orders = append(orders, one(e, d))
+			}
+			for i, a := range e.gets(d, other, orders...) {
+				e.report(d, a, store.StatusRunning)
+				other.MemoryMiB -= orders[i].BuildMemoryMiB()
+			}
+			e.gets(d, other)
+			w := e.submit(d)
+			e.giveBack(d, e.gets(d, e.mac16("mac-1", 12288), w)[0], true)
+			if c.back {
+				e.gets(d, other)
+				e.gets(d, e.mac16("mac-1", 12288), w)
+				return
+			}
+			e.gets(d, e.mac16("mac-1", 12288))
+			e.want(w, store.StatusQueued)
+		})
+	}
 }
 
 // The visitor of a demo waits for a build only if there is no memory for him beside it.

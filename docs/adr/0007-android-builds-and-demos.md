@@ -39,7 +39,7 @@ start is quick. It is never handed on, because redroid holds parts of others who
 same moment: with a new name for each recipe one side would wait for the other, and its providers would get no order. The version is known to the provider's program alone and stands in the record of its
 image. When it goes up, the program makes the image anew once no order runs, takes none for the minutes that this needs, and until then builds run in the older one.
 While it waits it keeps no order away, because a phone in the browser can run for days. The price: a provider that is never without an order keeps the older image, and
-`iogridd status` says what the new one waits for. *Rejected:* a new name with a service that
+`iogridd status` says what the new one waits for. A provider whose Android image works and that has no iPhone image (yet, or after an update) makes that one only when no Android phone is open any more, and until then it gets no iPhone order. *Rejected:* a new name with a service that
 knows both (every later recipe would need a service first, and the old name could never go).
 
 **What it has for apps in JavaScript** (since the second recipe):
@@ -98,6 +98,8 @@ a build and to the owner.
 behind it, unless that one would also fit beside it. So it begins at the latest when what ran and what stood before it is over, as on a provider with one place. Where an order is over and the
 provider only still deletes its machine, that memory is for the one that waits: until it is free the provider gets nothing from behind it. The service sees that by `machines_mib`. A program that
 does not say it (those of before) can still give the place to a smaller order that came later, once for each order that is cancelled, until it is updated.
+Where phones in use have so much memory that the one that waits could not begin beside them, builds do go past it: nobody knows when a phone ends, and until then they take nothing from it. Further
+phones do not. Once the phone has ended only builds are in the way, and nothing more goes past, so small builds cannot keep a big one away for ever.
 
 **With `WORKLOADS_SVC_DEMOS_WAIT=first` a build goes before the demos when it has waited for 30 minutes.** Else demos that keep coming would keep it away for ever. 30 minutes is what a visitor
 waits at most for his demo. After that the build waits only until what runs is over. With the other values nothing moves up: they keep the order of arrival, or put the builds first.
@@ -168,7 +170,7 @@ M1 runs no 32-bit code.
 | | an app takes the device's key, or another order's data | the key is used up before the app starts; the machine has one order in its life |
 | | the address of a file gets into a log or a history | ten minutes, one file, not in our logs. *Left over:* whoever reads it on the way in that time can have the app, as whoever has the link can |
 | | the customer's signing key | we never ask for it and refuse it where we see it |
-| **D** | Android orders push the iPhone's away | one queue in the order of arrival, the limits for each customer count both; whether a demo goes before or behind builds is a setting (`WORKLOADS_SVC_DEMOS_WAIT`), and with `first` a build goes before them after 30 minutes. What waits for memory is not overtaken (section 4) |
+| **D** | Android orders push the iPhone's away | one queue in the order of arrival, the limits for each customer count both; whether a demo goes before or behind builds is a setting (`WORKLOADS_SVC_DEMOS_WAIT`), and with `first` a build goes before them after 30 minutes. What waits for the memory of a build is not overtaken (section 4) |
 | | an app that never lets go of the machine | time limit from outside, as ever |
 | **E** | out of Android into the machine | expected. There is nothing more to get there |
 | | out of the machine into the Mac | Apple's virtual machine, and Softnet as a program of the system, as in ADR 0001. Security patches of redroid's Android 14 stand still since May 2024: one more reason that only the machine counts |

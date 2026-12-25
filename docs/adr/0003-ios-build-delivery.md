@@ -369,7 +369,8 @@ as many as its memory carries.
 The others wait in order of arrival, in one queue from which the Macs fetch them.
 A build that no free Mac can take does not hold up the ones behind it. Only where it waits
 for the memory of a machine that still runs, that Mac takes nothing from behind it that
-would be in its way (ADR 0007, section 4).
+would be in its way. Where a phone in use has that memory, builds do go past, and further
+phones do not (ADR 0007, section 4).
 
 While a build waits, its status is `queued`, with `queue_position` (1 is next) and
 `waiting_reason`. It names the first thing that is in the way on all connected
