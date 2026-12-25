@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -177,6 +179,20 @@ func TestLine_ComesBack(t *testing.T) {
 	}
 	if err := w.end(); err != nil {
 		t.Error(err)
+	}
+}
+
+// Only a no of the relay ends the program. What an entry on the way says, or nobody knows, is none.
+func TestLine_Codes(t *testing.T) {
+	for code, again := range map[websocket.StatusCode]bool{1000: false, 1001: true, 1002: true, 1006: true, 1008: true, 1009: false, 1011: true, 1012: true,
+		1013: true, 1014: true, 3000: true, 4400: false, 4401: false, 4408: true, 4409: false} {
+		got, err := line.Again(fmt.Errorf("the connection: %w", websocket.CloseError{Code: code}))
+		if got != again || (err == nil) != (again || code == websocket.StatusNormalClosure) {
+			t.Errorf("%d: %t, %v", code, got, err)
+		}
+	}
+	if again, err := line.Again(io.ErrUnexpectedEOF); !again || err != nil {
+		t.Errorf("a line that breaks: %t, %v", again, err)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	random "math/rand/v2"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -115,16 +116,20 @@ func (l *Line) Pause(ctx context.Context) {
 	}
 }
 
+// These the relay says of this side, and they are the same at the next try: a broken message, a wrong key, another
+// connection in the place of this one, a message that is too large.
+var no = []websocket.StatusCode{4400, 4401, 4409, websocket.StatusMessageTooBig}
+
 // Again says what the end of a connection means: another one, or the end of the demo, with an error when that is a fault.
+// Whatever is no word of the relay about this side means another one, also a word that nobody knows here.
 func Again(err error) (again bool, _ error) {
-	switch code := websocket.CloseStatus(err); code {
-	case websocket.StatusNormalClosure:
+	switch code := websocket.CloseStatus(err); {
+	case code == websocket.StatusNormalClosure:
 		return false, nil
-	case -1, websocket.StatusGoingAway, websocket.StatusServiceRestart, websocket.StatusTryAgainLater, websocket.StatusInternalError, websocket.StatusBadGateway:
-		return true, nil
-	default:
+	case slices.Contains(no, code):
 		return false, fmt.Errorf("the relay has ended the connection: code %d", code)
 	}
+	return true, nil
 }
 
 // Connect tries until the relay takes this side, or says no. A relay that never answered at all is given up, and see Alone.

@@ -82,7 +82,7 @@ func (o *Order) Gone() (now []Message) {
 			now = o.does(now, m)
 		}
 	}
-	o.Begin()
+	o.early = nil // but not the numbers: a copy of what is done already may still be on its way
 	return now
 }
 

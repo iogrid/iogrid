@@ -166,6 +166,12 @@ func TestOrder_Fingers(t *testing.T) {
 	if got := o.Gone(); got != nil {
 		t.Errorf("twice: %+v", got)
 	}
+	// A copy that was on its way for long does not put the finger down again.
+	for _, late := range []Message{touch("down", 0, 1), touch("down", 1, 3)} {
+		if got := append(o.Direct(late), o.Relay(late)...); len(got) != 0 {
+			t.Errorf("a late copy: %+v", got)
+		}
+	}
 	// The next visitor's page numbers nothing, or begins anew.
 	if got := o.Relay(touch("down", 0, 0)); len(got) != 1 {
 		t.Error("a touch without a number is lost")

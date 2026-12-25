@@ -431,8 +431,12 @@ func TestDirect_Lost(t *testing.T) {
 			}
 		})
 		d.ways.Lost()
+		_ = d.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0,"n":8}`)
+		d.phone.has(t, "his finger", func() bool { return strings.Contains(strings.Join(d.phone.did, " "), "down") })
 		d.him.Close()
 		d.back()
+		// Both ways to him are gone. A finger that stays down would hold on to what is under it until one of them is back.
+		d.phone.has(t, "the finger goes up", func() bool { return strings.Contains(d.phone.did[len(d.phone.did)-1], "up") })
 		d.phone.note(func() { d.phone.said = nil })
 		d.ways.Back()
 		d.ways.Back()

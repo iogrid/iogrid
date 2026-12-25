@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
@@ -314,7 +316,7 @@ func TestBack_NeverComes(t *testing.T) {
 func TestBack_Gaps(t *testing.T) {
 	e := newBack(t)
 	p := e.pod()
-	_, d := e.phone(p, p)
+	v, d := e.phone(p, p)
 	breaks := func(line int, away time.Duration) {
 		t.Helper()
 		_ = d.conn.CloseNow()
@@ -327,6 +329,9 @@ func TestBack_Gaps(t *testing.T) {
 	e.gate.do(func() { e.gate.away = true })
 	breaks(3, 20)
 	breaks(4, 30)
+	if n := v.count(isMissing); n != 3 {
+		t.Errorf("he is told %d times that it is away", n)
+	}
 	if times := e.nobodyCould(); !near(times, 10) {
 		t.Errorf("before build-gateway is back: %v", times)
 	}
@@ -357,6 +362,33 @@ func TestBack_Gaps(t *testing.T) {
 	if times := e.nobodyCould(); times[4] > 20 {
 		t.Errorf("a new connection in the place of the old one: %v", times)
 	}
+}
+
+// A line that dies without a word is noticed late. The time without the phone begins with the last sign of its machine.
+func TestGaps_FromTheLastSign(t *testing.T) {
+	t.Parallel()
+	e := newBack(t)
+	p := e.pod()
+	v := e.visitor(p)
+	e.eventually("the state", v.has(`"t":"demo"`))
+	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + deviceKey}}) // it reads nothing, so it answers no ping
+	d.send(helloOf(1))
+	d.send(isRunning)
+	if err := d.show(1, true, 100); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the first picture", v.saw(1))
+	e.eventually("nobody hears of it any more", v.has(isMissing))
+	noticed := time.Now()
+	e.back(p, 2)
+	if times := e.nobodyCould(); len(times) != 1 {
+		t.Fatalf("%v", times)
+	}
+	e.gate.do(func() {
+		if late := noticed.Sub(e.gate.gaps[0].From); late < pingEvery*second {
+			t.Errorf("it begins %d seconds before somebody noticed", late/second)
+		}
+	})
 }
 
 // A line that breaks without an end, while nobody takes that down.
@@ -420,11 +452,13 @@ func TestBack_WithoutBuildGateway(t *testing.T) {
 			t.Errorf("%s: %v", name, res)
 		}
 	}
-	// He is not the visitor of this phone.
-	other := e.dial(p, "view", nil)
-	go other.read()
-	other.send(`{"t":"view","key":"another"}`)
-	other.closes("somebody else", websocket.StatusServiceRestart)
+	// He is not the visitor of this phone, and neither is whoever has a key of the machine.
+	for _, key := range []string{"another", deviceKey, secondKey} {
+		other := e.dial(p, "view", nil)
+		go other.read()
+		other.send(`{"t":"view","key":"` + key + `"}`)
+		other.closes("somebody else", websocket.StatusServiceRestart)
+	}
 
 	// The line of the machine is broken for longer than two minutes, and nobody can let it in elsewhere.
 	_ = d.conn.CloseNow()
@@ -446,7 +480,69 @@ func TestBack_WithoutBuildGateway(t *testing.T) {
 	b := e.pod()
 	d, v = e.back(b, 4), e.visitor(b)
 	e.shows(v, d, 6)
+
+	// The machine has brought the phone to this pod, and the visitor came later. He gets in again too.
+	e.gate.do(func() { e.gate.away = true })
+	_ = v.conn.CloseNow()
+	v = e.visitor(b)
+	e.shows(v, d, 7)
+
+	// It stops, and build-gateway is away for longer than it may wait. Both hear that they shall come again, and not that it is over.
+	ctx, cancel := context.WithTimeout(bg, 30*second)
+	defer cancel()
+	b.Stop(ctx)
+	v.closes("the visitor", websocket.StatusServiceRestart)
+	d.closes("the machine", websocket.StatusServiceRestart)
+	e.gate.do(func() { e.gate.away = false })
+	time.Sleep(10 * second) // the lease
+	c := e.pod()
+	d, v = e.back(c, 5), e.visitor(c)
+	e.shows(v, d, 8)
 	e.notOver("after all that")
+}
+
+// He presses "End" while build-gateway is away, and the line of the machine too. He reads that it is over. The machine
+// knows nothing of that yet, and must not find its phone alive when it is back.
+func TestBack_EndThatNobodyHears(t *testing.T) {
+	e := newBack(t)
+	metrics := prometheus.NewRegistry()
+	p := e.pod(func(o *Options) { o.Registerer = metrics })
+	v, d := e.phone(p, p)
+	e.gate.do(func() { e.gate.away = true })
+	_ = d.conn.CloseNow()
+	e.eventually("he is told", v.has(isMissing))
+	v.send(`{"t":"end"}`)
+	v.closes("the end", websocket.StatusNormalClosure)
+	if got := v.last("demo"); !strings.Contains(got, control.EndedByVisitor) {
+		t.Errorf("he reads %s", got)
+	}
+	time.Sleep(30 * second)
+	device := func() int {
+		c, res, err := dial(p, "device", http.Header{"Authorization": {"Bearer " + secondKey}})
+		if err == nil {
+			_ = c.CloseNow()
+		}
+		if res == nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	if got := device(); got != http.StatusServiceUnavailable {
+		t.Errorf("the machine, while nobody can say anything: %d", got)
+	}
+	e.gate.do(func() { e.gate.away = false })
+	e.endsWith(control.EndedByVisitor)
+	if got := device(); got != http.StatusGone {
+		t.Errorf("the machine, after that: %d", got)
+	}
+	want := `
+# HELP demo_gateway_demos_ended_total Demos that ended in this pod, by reason.
+# TYPE demo_gateway_demos_ended_total counter
+demo_gateway_demos_ended_total{reason="ended_by_visitor"} 1
+`
+	if err := testutil.GatherAndCompare(metrics, strings.NewReader(want), "demo_gateway_demos_ended_total"); err != nil {
+		t.Error(err)
+	}
 }
 
 // More than ten minutes without build-gateway, or without its database: a phone notices nothing, neither then nor when
@@ -551,6 +647,27 @@ func TestBack_OlderOnes(t *testing.T) {
 	time.Sleep(12 * second)
 	_ = d.conn.CloseNow()
 	v.closes("a build-gateway of before", websocket.StatusNormalClosure)
+	e.endsWith(control.DeviceLost)
+	if v.has(isMissing)() || d.has("kept")() {
+		t.Errorf("%v %v", v.all(), d.all())
+	}
+
+	// The new build-gateway comes while the phone runs. The first key was spent without the hash of the second one, so
+	// this machine cannot come back. Nobody waits for it.
+	e = newEnv(t)
+	p = e.pod()
+	v = e.visitor(p)
+	e.eventually("the state", v.has("demo"))
+	d = e.device(p)
+	d.send(helloOf(1))
+	e.eventually("it is there", d.has("keyframe"))
+	_ = d.show(1, true, 10)
+	e.eventually("the picture", v.saw(1))
+	e.eventually("the key is spent", e.gate.wasSpent)
+	e.gate.do(func() { e.gate.answer.Returns = true })
+	time.Sleep(12 * second)
+	_ = d.conn.CloseNow()
+	v.closes("a build-gateway that is new since", websocket.StatusNormalClosure)
 	e.endsWith(control.DeviceLost)
 	if v.has(isMissing)() || d.has("kept")() {
 		t.Errorf("%v %v", v.all(), d.all())

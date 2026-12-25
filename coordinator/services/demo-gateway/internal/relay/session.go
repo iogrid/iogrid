@@ -130,8 +130,8 @@ func (s *session) loop() {
 			s.closeAll(websocket.StatusServiceRestart)
 			return
 		}
-		if now.After(s.heldTill) && s.endsAlone() {
-			return
+		if now.After(s.heldTill) {
+			s.endsAlone()
 		}
 		s.look(now)
 		if !kicked && now.Before(renew) {
@@ -157,6 +157,11 @@ func (s *session) loop() {
 		default:
 			s.mu.Lock()
 			s.told(req.Gaps)
+			if req.AgainSHA256 != "" && !a.Had {
+				// build-gateway was one of before when this device came, and takes no second key any more. So it
+				// cannot come back, and nobody shall wait for it.
+				s.key = ""
+			}
 			s.keeps(a)
 			s.may(a)
 			s.sayWays()
@@ -169,13 +174,16 @@ func (s *session) loop() {
 }
 
 // endsAlone: the demo has ended by itself, and nobody could be told that for as long as the lease
-// lasts. The visitor is told, and the device, whose order ends with it.
-func (s *session) endsAlone() bool {
+// lasts. The visitor is told, and the device, whose order ends with it. But the device may be away just now, and would
+// come back to a phone that nobody has ended. So the session stays, closed for everybody, until build-gateway knows.
+func (s *session) endsAlone() {
 	s.mu.Lock()
-	over := s.state
+	over, told := s.state, s.closed
 	over.State, over.Reason = control.Ended, s.reason
 	s.mu.Unlock()
-	return over.Reason != "" && s.tell(over)
+	if over.Reason != "" && !told {
+		s.tell(over)
+	}
 }
 
 // hears takes down whether build-gateway answers.
@@ -296,6 +304,7 @@ func (s *session) stop() {
 // demo is over; then everything is closed.
 func (s *session) tell(st control.State) (over bool) {
 	s.mu.Lock()
+	told := s.closed // by endsAlone
 	s.state = st
 	s.away = s.hub.seconds(st.Away) // none once a Mac works for him
 	if key := changes(st); key != s.shown {
@@ -305,6 +314,9 @@ func (s *session) tell(st control.State) (over bool) {
 	s.mu.Unlock()
 	if st.State != control.Ended {
 		return false
+	}
+	if told {
+		return true
 	}
 	s.hub.count.ended.WithLabelValues(known(st.Reason)).Inc()
 	s.log.Info("demo over", slog.String("reason", st.Reason))

@@ -90,10 +90,12 @@ key from the order works once, and what is in the app may read it. So the device
 - **No time ends the demo.** The relay waits for the device as long as its order stands. That ends when a person ends the demo, when the time without a touch is
   over that the maker of the link has set, when the machine ends, and when nothing was heard of its Mac for 15 minutes.
 - While `build-gateway` does not answer, the pod that has the demo lets in, without asking, the second key whose hash it knows
-  and the key of the visitor that opened the demo there.
+  and the key of the visitor that opened the demo there. Who ends the demo in that time reads that it is over. The device is not told until `build-gateway` knows it
+  too: before that it gets `503` and tries again, and then `410`.
 - **When nobody could use the phone** is written down with the demo, from the last sign of the device to its next `hello`. Not while a direct way goes on.
 - **The device tries for as long as it runs:** at once, then with pauses that grow to 5 s and are never quite the same. `410` and 1000 end it, and so does its
-  order. `401`, and `409` for the second key, are a no for good. Nothing else is, once it has been connected: an entry that has just started says `404`. A first connection that nobody answers at all is
+  order. A no for good are `401`, `409` for the second key, and at the end of a connection 1009, 4400, 4401 and 4409. Nothing else is, once it has been
+  connected: an entry that has just started says `404`, and 4408 says only that the line was too slow. A first connection that nobody answers at all is
   given up after 20 s. A device that has had no connection for 24 hours ends itself: its order ended long ago, or nobody can reach it any more.
 - **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken.
 - **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.

@@ -339,7 +339,7 @@ func TestAndroidNothingBesideTheApp(t *testing.T) {
 		`{"t":"text","text":"secret"}`, `{"t":"key","key":"enter"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"portrait"}`)
 	w.phone.Has("eye: touch up 0")
 	w.phone.Has("adb shell wm user-rotation lock 0") // it goes another way
-	time.Sleep(300 * time.Millisecond) // for what must not come
+	time.Sleep(300 * time.Millisecond)               // for what must not come
 	for _, call := range w.phone.Calls() {
 		if strings.HasPrefix(call, "eye: touch down 1") || strings.HasPrefix(call, "eye: touch up 1") || strings.HasPrefix(call, "eye: text") || strings.HasPrefix(call, "eye: key") {
 			t.Errorf("the visitor is in another program: %s", call)

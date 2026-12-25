@@ -180,6 +180,7 @@ func (w *Ways) end(why string, tell bool) {
 	}
 	if w.away {
 		w.untold = t.number
+		w.do(w.order.Gone()) // nobody is left who could lift his fingers
 	}
 	w.log("direct: over after %.1f s: %s; %d pictures, %d KB", time.Since(t.begun).Seconds(), why, pictures, bytes>>10)
 	w.turn(Relay)
