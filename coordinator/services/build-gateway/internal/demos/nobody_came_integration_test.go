@@ -201,3 +201,90 @@ func TestPhone_LongInTheLine(t *testing.T) {
 		t.Errorf("a day later: %s", got)
 	}
 }
+
+// inThisOrder lets both begin while the row of the demo is held, and then first is written down first.
+func (e *env) inThisOrder(d *Started, first, second func() error) {
+	e.t.Helper()
+	tx, err := e.pool.Begin(bg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(bg) }()
+	if _, err := tx.Exec(bg, `SELECT FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, d.ID); err != nil {
+		e.t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	for i, f := range []func() error{first, second} {
+		go func() { done <- f() }()
+		e.eventually("it waits for the row", func() bool {
+			return one[int](e, `SELECT count(*)::int FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) == i+1
+		})
+	}
+	if err := tx.Commit(bg); err != nil {
+		e.t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+// comes is his socket, on another pod than the one with his phone.
+func (e *env) comes(d *Started) func() error {
+	s := e.pod()
+	return func() error {
+		_, err := s.Hold(bg, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		return err
+	}
+}
+
+// The five minutes are over, and he comes after the round has read that and before it ends his demo.
+func TestPhone_ComesInTheLastMoment(t *testing.T) {
+	for name, late := range map[string]func(e *env, d *Started){
+		"for the first time, to a phone that runs": func(e *env, d *Started) {
+			e.begins(d)
+			epoch := e.shows(d)
+			e.ago(d.ID, 5*time.Minute+time.Second)
+			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+		},
+		"back to his place in the line": func(e *env, d *Started) {
+			e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			e.ago(d.ID, 5*time.Minute+31*time.Second)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			_, reference := e.link(maker)
+			d := e.start(reference)
+			late(e, d)
+			before, s := e.row(d), e.pod()
+			e.inThisOrder(d, e.comes(d), func() error { return s.expire(bg) })
+			if got := e.row(d); got != before {
+				t.Fatalf("he was there: %s, it was %s", got, before)
+			}
+			e.round()
+			if got := e.row(d); got != before {
+				t.Errorf("a round later: %s, it was %s", got, before)
+			}
+		})
+	}
+}
+
+// A page asks how it stands in the same moment in which its socket gets through. The question comes
+// second and knows less: the time of the socket stays, and with it his place in the line.
+func TestLine_AQuestionSetsNothingBack(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	e.ago(d.ID, 4*time.Minute)
+	s := e.pod()
+	e.inThisOrder(d, e.comes(d), func() error {
+		_, err := s.StateFor(bg, d.ID, d.ViewerKey)
+		return err
+	})
+	e.state(d) // and one more, afterwards
+	if !one[bool](e, `SELECT viewer_seen_at > now() - interval '1 minute' FROM build_gateway_demos WHERE id = $1`, d.ID) {
+		t.Error("he was there a moment ago, and the question has set his time back")
+	}
+}
