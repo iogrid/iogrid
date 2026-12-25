@@ -38,6 +38,9 @@ import (
 	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
+// ErrAppleNotConfigured means that this installation has no sign-in with Apple.
+var ErrAppleNotConfigured = errors.New("auth: apple sign-in not configured")
+
 // AppleSignInResult is what the handler returns up. Mirrors the proto
 // AppleSignInResponse but keeps store.User as the canonical user
 // reference (handler converts to JSON).
@@ -65,9 +68,12 @@ func hashAppleSub(rawSub string, salt []byte) []byte {
 // same user (the loser of the unique-violation race re-reads).
 func (s *Service) CompleteAppleSignIn(ctx context.Context, idToken, clientNonce, fullName string, req *http.Request) (*AppleSignInResult, error) {
 	if s.Apple == nil || s.AppleSubSalt == nil {
-		return nil, errors.New("auth: apple sign-in not configured")
+		return nil, ErrAppleNotConfigured
 	}
 	claims, err := s.Apple.Validate(ctx, idToken, clientNonce)
+	if errors.Is(err, ErrAppleTokenInvalid) {
+		return nil, Refusal{err}
+	}
 	if err != nil {
 		return nil, err
 	}

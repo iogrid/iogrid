@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,28 +35,53 @@ type screen struct {
 	in  io.WriteCloser
 }
 
-// compile makes a program with the Xcode of this machine: for the machine itself, or for the phone in it.
-// So no program that somebody else has built lies in the repository, and it always fits the simulator
-// beside it. All that the compiler says goes into the file report; the error has its first one.
-func compile(ctx context.Context, forPhone bool, source, to, report string) error {
-	args := []string{"--sdk", "macosx", "swiftc", "-O"}
-	if forPhone {
-		args = []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}
-	}
-	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(args, source, "-o", to)...)
+// source is one of our programs that are compiled on the machine. The trial takes the same list (mac_test.go).
+type source struct {
+	file    string
+	program string
+	report  string // what the compiler said
+	how     []string
+}
+
+var sources = []source{
+	{"screen.swift", "screen", "compile.txt", []string{"--sdk", "macosx", "swiftc", "-O"}},
+	{"sign.m", "sign", "compile-sign.txt", []string{"--sdk", "iphonesimulator", "clang", "-O2", "-fobjc-arc", "-target", "arm64-apple-ios17.0-simulator",
+		"-framework", "Foundation", "-framework", "UIKit", "-framework", "CoreGraphics"}},
+	{lettersSource, "letters", "compile-letters.txt", []string{"--sdk", "iphonesimulator", "swiftc", "-O", "-target", "arm64-apple-ios17.0-simulator"}},
+}
+
+const lettersSource = "letters.swift"
+
+// compile makes a program with the Xcode of this machine. So no program that somebody else has built lies in the
+// repository, and it always fits the simulator beside it. All that the compiler says goes into a report; the error has its
+// first one.
+func (s source) compile(ctx context.Context, from, to, reports string) error {
+	out, wrong, err := runAll(ctx, 10*time.Minute, "", "xcrun", append(slices.Clone(s.how), filepath.Join(from, s.file), "-o", filepath.Join(to, s.program))...)
 	whole := wrong + out
-	if kept := errors.Join(os.MkdirAll(filepath.Dir(report), 0o755), os.WriteFile(report, []byte(whole), 0o644)); kept != nil {
+	if kept := errors.Join(os.MkdirAll(reports, 0o755), os.WriteFile(filepath.Join(reports, s.report), []byte(whole), 0o644)); kept != nil {
 		log.Printf("what the compiler said could not be kept: %v", kept)
 	}
 	if err != nil {
-		return fmt.Errorf("%s does not compile: %w: %s", filepath.Base(source), err, firstError(whole))
+		return fmt.Errorf("%s does not compile: %w: %s", s.file, err, firstError(whole))
 	}
 	return nil
 }
 
-var compilerError = regexp.MustCompile(`(?m)^\S.*: error: .*$`)
+var (
+	missingSymbol = regexp.MustCompile(`(?m)^ +"(.+)", referenced from:`)
+	compilerError = regexp.MustCompile(`(?m)^\S.*: (?:fatal )?error: .*$`)
+)
 
+// firstError finds the first line that names a mistake. After the linker the compiler says only that it has failed.
 func firstError(said string) string {
+	if missing := missingSymbol.FindAllStringSubmatch(said, -1); len(missing) > 0 {
+		return fmt.Sprintf("the linker does not find %s (missing: %d)", missing[0][1], len(missing))
+	}
+	for line := range strings.Lines(said) {
+		if strings.HasPrefix(line, "ld: ") && !strings.HasPrefix(line, "ld: warning") {
+			return strings.TrimSpace(line)
+		}
+	}
 	all := compilerError.FindAllString(said, -1)
 	if len(all) == 0 {
 		return tail(said, 400)
@@ -62,15 +89,20 @@ func firstError(said string) string {
 	return fmt.Sprintf("%s (errors: %d)", all[0], len(all))
 }
 
-// heard is what the screen says beside its pictures: ready, or a new form.
+// heard is what the screen says beside its pictures: ready, that nothing is on the glass but the clock or that something is
+// again, or a new form.
 type heard struct {
-	Ready bool `json:"ready"`
+	Ready bool  `json:"ready"`
+	Dark  *bool `json:"dark"`
 	wire.Form
 }
 
+// screenTime is how long it may need until it is ready.
+var screenTime = 5 * time.Minute // another one in tests
+
 // startScreen starts it and returns when it knows the screen of the phone; iOS may still be starting then.
-// on gets each picture, and said each new form, one after the other.
-func startScreen(ctx context.Context, program, udid string, kbps int, said func(wire.Form), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
+// on gets each picture, and said what else it says, one after the other.
+func startScreen(ctx context.Context, program, udid string, kbps int, said func(heard), on func(kind byte, key bool, data []byte)) (*screen, <-chan error, error) {
 	cmd := exec.CommandContext(ctx, program, udid, strconv.Itoa(longestSide), strconv.Itoa(perSecond), strconv.Itoa(kbps))
 	cmd.Stderr = os.Stderr
 	cmd.WaitDelay = 2 * time.Second
@@ -93,7 +125,7 @@ func startScreen(ctx context.Context, program, udid string, kbps int, said func(
 			if h.Ready {
 				close(ready)
 			} else {
-				said(h.Form)
+				said(h)
 			}
 		}, on)
 		_ = in.Close()
@@ -107,9 +139,9 @@ func startScreen(ctx context.Context, program, udid string, kbps int, said func(
 		return s, ended, nil
 	case err := <-ended:
 		return nil, nil, err
-	case <-time.After(5 * time.Minute):
+	case <-time.After(screenTime):
 		_ = cmd.Process.Kill()
-		return nil, nil, fmt.Errorf("the screen program is not ready after five minutes: %w", <-ended)
+		return nil, nil, fmt.Errorf("the screen program is not ready after %v: %w", screenTime, <-ended)
 	}
 }
 

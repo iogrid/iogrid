@@ -14,7 +14,7 @@
 //   touch down|move|up <finger 0 or 1> <x> <y>    parts of the picture as it is shown, 0 to 1
 //   press <usage of the HID table 7> <shift, control...: bits>
 //   show    from now on pictures are sent; until then nobody sees the phone
-//   home | turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg
+//   turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg
 //   connect   iOS is ready: from now on it takes fingers, and keys from a cable
 // The end of standard input ends it. Standard error: what went wrong, never what was typed.
 
@@ -318,19 +318,34 @@ final class Maker {
 var keyWanted = true
 /// What is packed now is for nobody. On `work`; the encoder answers before `pack` is over.
 var rehearsing = false
+/// How often one after the other no picture came out. On `work`.
+var failures = 0
+
+/// The encoder is a program of its own that macOS can end, and then its session is of no use any more: the next picture gets
+/// a new one. When that does not help either this program ends, with one line, and the one beside it starts it again.
+func failed(_ why: String) {
+    failures += 1
+    if failures == 1 { note("\(why); another try") }
+    if failures == 30 { fail(why) }
+    encoder = nil
+    keyWanted = true
+}
 
 final class Encoder {
     let width: Int
     let height: Int
     private let session: VTCompressionSession
 
-    init(width: Int, height: Int, kbps: Int) {
+    init?(width: Int, height: Int, kbps: Int) {
         var made: VTCompressionSession?
         let status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
             encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: Encoder.packed, refcon: nil, compressionSessionOut: &made)
-        guard status == noErr, let session = made else { fail("no encoder for \(width)x\(height): \(status)") }
+        guard status == noErr, let session = made else {
+            note("no encoder for \(width)x\(height): \(status)")
+            return nil
+        }
         self.session = session
         self.width = width
         self.height = height
@@ -368,9 +383,11 @@ final class Encoder {
 
     private static let packed: VTCompressionOutputCallback = { _, _, status, _, sample in
         guard status == noErr, let sample = sample, CMSampleBufferDataIsReady(sample) else {
-            if status != noErr { work.async { keyWanted = true } }
+            // Without an error it has left one out. That may have been the key frame that somebody waits for.
+            work.async { if status == noErr { keyWanted = true } else { failed("the encoder packs no picture: \(status)") } }
             return
         }
+        failures = 0
         if rehearsing { return }
         var key = true
         if let all = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]],
@@ -459,8 +476,7 @@ func rehearse() {
     guard let picture = maker.picture(blank, width: width, height: height, landscape: false) else { return }
     rehearsing = true
     defer { rehearsing = false }
-    let first = Encoder(width: width, height: height, kbps: kbps)
-    if first.pack(picture, key: true) { encoder = first }
+    if let first = Encoder(width: width, height: height, kbps: kbps), first.pack(picture, key: true) { encoder = first }
 }
 work.async { rehearse() }
 
@@ -490,6 +506,38 @@ func findSurface() {
     surface = found.max { IOSurfaceGetWidth($0) * IOSurfaceGetHeight($0) < IOSurfaceGetWidth($1) * IOSurfaceGetHeight($1) }
 }
 
+/// Whether nothing is on the glass but the clock: iOS can start an app and not show it. A black app is not that, it has the
+/// bar of iOS at its lower edge (measured with iOS 26.5: every point is 0 then, and with an app the bar has 33 or more).
+func isDark(_ surface: IOSurface) -> Bool {
+    guard IOSurfaceGetPixelFormat(surface) == kCVPixelFormatType_32BGRA else { return false }
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    let from = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
+    let (width, height, step) = (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), IOSurfaceGetBytesPerRow(surface))
+    // The bar is 15 points of the picture high and 400 wide. The clock is in the uppermost part.
+    for y in stride(from: height - 5, to: height * 8 / 100, by: -11) {
+        for x in stride(from: 5, to: width, by: 11) {
+            let point = from + y * step + x * 4
+            if max(point[0], point[1], point[2]) > 12 { return false }
+        }
+    }
+    return true
+}
+
+/// What was said last about that, and the number of the drawing it was said of.
+var dark: Bool?
+var darkSeed: UInt32?
+
+func sayDark() {
+    guard let surface = surface, IOSurfaceGetSeed(surface) != darkSeed else { return }
+    darkSeed = IOSurfaceGetSeed(surface)
+    let now = isDark(surface)
+    if now != dark {
+        dark = now
+        send(3, 0, Data("{\"dark\":\(now)}".utf8))
+    }
+}
+
 let later = DispatchSource.makeTimerSource(flags: .strict, queue: work)
 
 /// Sends a picture when one is owed: something has changed, somebody has asked, or it can become sharper.
@@ -510,11 +558,11 @@ let look: () -> Void = {
     sentAt = now
     let (width, height) = Maker.size(surface, longest: asJPEG ? min(longest, 1312) : longest, landscape: landscape)
     guard let picture = maker.picture(surface, width: width, height: height, landscape: landscape) else {
-        note("no copy of the picture")
-        return
+        return failed("no copy of the picture")
     }
     if asJPEG {
-        guard let data = jpeg(picture) else { return }
+        guard let data = jpeg(picture) else { return failed("no JPEG of the picture") }
+        failures = 0
         show(2, true, data, Form(width: width, height: height, codec: "jpeg"))
         keyWanted = false
     } else {
@@ -524,10 +572,7 @@ let look: () -> Void = {
         }
         let key = keyWanted
         keyWanted = false
-        guard encoder?.pack(picture, key: key) == true else {
-            keyWanted = true
-            return
-        }
+        guard encoder?.pack(picture, key: key) == true else { return failed("the encoder takes no picture") }
     }
     sentSeed = maker.seed
     sharper = changed || keyWanted ? 3 : max(0, sharper - 1)
@@ -560,6 +605,7 @@ tick.setEventHandler {
         guard phoneRuns() else { fail("the phone does not run any more") }
         findSurface()
     }
+    sayDark()
     look()
 }
 
@@ -576,7 +622,6 @@ typealias MakeFinger = @convention(c) (OpaquePointer?, UInt64, UInt32, UInt32, U
 typealias Append = @convention(c) (OpaquePointer, OpaquePointer, UInt32) -> Void
 typealias FromEvent = @convention(c) (OpaquePointer) -> Message?
 typealias FromKey = @convention(c) (UInt32, UInt32) -> Message?
-typealias FromButton = @convention(c) (UInt32, UInt32, UInt32) -> Message?
 
 let ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW | RTLD_GLOBAL)
 let makeDigitizer: MakeDigitizer = symbol("IOHIDEventCreateDigitizerEvent", in: ioKit)
@@ -584,7 +629,6 @@ let makeFinger: MakeFinger = symbol("IOHIDEventCreateDigitizerFingerEvent", in: 
 let append: Append = symbol("IOHIDEventAppendEvent", in: ioKit)
 let fromEvent: FromEvent = symbol("IndigoHIDMessageForTrackpadEventFromHIDEventRef", in: simulatorKit)
 let fromKey: FromKey = symbol("IndigoHIDMessageForKeyboardArbitrary", in: simulatorKit)
-let fromButton: FromButton = symbol("IndigoHIDMessageForButton", in: simulatorKit)
 
 let makeInput: () -> NSObject = {
     guard let type = NSClassFromString("_TtC12SimulatorKit24SimDeviceLegacyHIDClient"), let meta = object_getClass(type),
@@ -629,9 +673,24 @@ let onGlass: UInt32 = 0x07
 let lifted: UInt32 = 0x06
 let cancelled: UInt32 = 0x83
 
+/// The bits with which a finger says that it came in over the left or the right side of the glass. They go into the event mask,
+/// beside the usual ones (idb, Indigo.h). iOS does not work this out from the place: without them an app's drawer at its edge
+/// stays shut. Ask once, when the finger goes down, and give the answer with each message of this finger until it is lifted.
+/// 0 is for all other fingers. At the top and at the bottom that is always so, also in the corners: there iOS would take the
+/// finger for itself, at the bottom for the home screen.
+/// The place is the one on the glass that stands upright, from 0 to 1; the glass is that of an iPhone 17, in points.
+func edge(_ place: Place, wide: Double = 402, high: Double = 874) -> UInt32 {
+    let rim = 10.0 // points: as far as a tap may slip (edge.go)
+    let across = place.x * wide, down = place.y * high
+    guard down > rim, high - down > rim else { return 0 }
+    if across <= rim { return 0x0804_0000 } // from the left side to the right
+    if wide - across <= rim { return 0x0404_0000 } // from the right side to the left
+    return 0
+}
+
 /// One finger, or two of one hand. Without the mark 0x32 in each part of the message the phone does not take
-/// it for its own glass. `edge`: the touch began at an edge of the glass, 1 = lower, 2 = left, 4 = right.
-func touch(_ places: [Place], _ mask: UInt32, edge: UInt8 = 0) {
+/// it for its own glass.
+func touch(_ places: [Place], _ mask: UInt32, from edge: UInt32 = 0) {
     let now = mach_absolute_time()
     let contact: UInt32 = mask == onGlass ? 1 : 0
     let middle = Place(x: places.map { $0.x }.reduce(0, +) / Double(places.count), y: places.map { $0.y }.reduce(0, +) / Double(places.count))
@@ -650,19 +709,18 @@ func touch(_ places: [Place], _ mask: UInt32, edge: UInt8 = 0) {
     let size = malloc_size(message)
     for part in 0...places.count {
         let at = 0xa0 * part
-        if size >= at + 0x70 { message.storeBytes(of: UInt32(0x32), toByteOffset: at + 0x6c, as: UInt32.self) }
-        if edge != 0, size >= at + 0x70 {
-            message.storeBytes(of: UInt8(4), toByteOffset: at + 0x3a, as: UInt8.self)
-            message.storeBytes(of: edge, toByteOffset: at + 0x3b, as: UInt8.self)
-        }
+        guard size >= at + 0x70 else { break }
+        message.storeBytes(of: UInt32(0x32), toByteOffset: at + 0x6c, as: UInt32.self)
+        if edge != 0 { message.storeBytes(of: mask | edge, toByteOffset: at + 0x38, as: UInt32.self) }
     }
     give(message)
 }
 
 /// Where the fingers are; the queue `hands` has them.
 var fingers: [Int: Place] = [:]
-var edge: UInt8 = 0
 var turnedWide = false
+/// The mark of the one finger that is down; two fingers have none.
+var cameFrom: UInt32 = 0
 
 func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
     let at = turnedWide ? Place(x: shown.y, y: 1 - shown.x) : shown
@@ -670,28 +728,26 @@ func finger(_ phase: Substring, _ id: Int, _ shown: Place) {
     case "down":
         guard fingers[id] == nil else { return }
         if fingers.isEmpty {
-            // Home is a finger that comes from the lower edge.
-            edge = shown.y > 0.985 ? (turnedWide ? 4 : 1) : 0
             fingers[id] = at
-            touch([at], onGlass, edge: edge)
+            cameFrom = edge(at)
+            touch([at], onGlass, from: cameFrom)
         } else {
             // A second one makes a hand of them. The app must not take the first one for a tap.
-            if let first = fingers.values.first { touch([first], cancelled, edge: edge) }
-            edge = 0
+            if let first = fingers.values.first { touch([first], cancelled, from: cameFrom) }
+            cameFrom = 0
             fingers[id] = at
             touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass)
         }
     case "move":
         guard fingers[id] != nil else { return }
         fingers[id] = at
-        touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass, edge: edge)
+        touch([fingers[0], fingers[1]].compactMap { $0 }, onGlass, from: cameFrom)
     default:
         guard fingers[id] != nil else { return }
         fingers[id] = at
         // A hand is lifted as a whole; the finger that stays is no new touch.
-        touch([fingers[0], fingers[1]].compactMap { $0 }, lifted, edge: edge)
+        touch([fingers[0], fingers[1]].compactMap { $0 }, lifted, from: cameFrom)
         fingers = [:]
-        edge = 0
     }
 }
 
@@ -701,12 +757,6 @@ func press(_ usage: UInt32, _ bits: UInt32) {
     give(fromKey(usage, 1))
     give(fromKey(usage, 2))
     for key in held.reversed() { give(fromKey(key, 2)) }
-}
-
-func home() {
-    give(fromButton(0, 1, 0x33))
-    Thread.sleep(forTimeInterval: 0.05)
-    give(fromButton(0, 2, 0x33))
 }
 
 /// Turns the phone: an old message of the window server, to a port of the phone.
@@ -765,8 +815,6 @@ func order(_ line: Substring) {
     case ("press", 3):
         guard let usage = UInt32(w[1]), let bits = UInt32(w[2]) else { break }
         return hands.async { press(usage, bits) }
-    case ("home", 1):
-        return hands.async { home() }
     case ("turn", 2):
         return hands.async { turn(w[1] == "landscape") }
     case ("connect", 1):
@@ -787,7 +835,8 @@ func order(_ line: Substring) {
 }
 
 step("screen and touches")
-work.sync { findSurface() }
+// Whoever hears "ready" knows already whether something is on the glass.
+work.sync { findSurface(); sayDark() }
 step("first picture tried")
 note("seconds until: " + steps.joined(separator: ", "))
 tick.resume()

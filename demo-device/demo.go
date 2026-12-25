@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -58,9 +62,19 @@ type demo struct {
 	state  string
 	phone  *phone
 	pid    int
-	screen *screen // nil as long as the visitor sees nothing
+	dark   bool       // nothing is on the glass but the clock
+	lit    time.Time  // since when something is
+	looks  int        // how often that has changed
+	glass  [2]onGlass // the fingers that iOS has; only act uses it
+	unseen bool       // the app runs, and for the visitor it has stopped: iOS does not show it
+	screen *screen    // nil as long as the visitor sees nothing
 	number uint32
 	did    int
+
+	spent     chan struct{} // closed when the relay has our hello
+	spentOnce sync.Once
+	sent      atomic.Int64 // when the last message to the relay was given to the system; in the time to come while it is not
+	sign      string       // the file that says: the visitor sees the sign, not the app
 
 	// Only act has these.
 	inside bool      // the last thing went in through the program inside the phone
@@ -69,9 +83,9 @@ type demo struct {
 }
 
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), device: "iPhone", state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), device: "iPhone", state: booting, codec: "h264",
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
-		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}}
+		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.640028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
 }
@@ -121,24 +135,26 @@ func (d *demo) show(ctx context.Context) (err error) {
 		stop(nil)
 		beside.Wait()
 	}()
-	// Beside what comes before the phone. Without the screen program nothing of that is of use any more.
-	screenProgram, lettersProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters")
+	// Beside what comes before the phone. Without the screen program and the sign nothing of that is of use any more.
+	screenProgram, lettersProgram, signProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters"), filepath.Join(d.work, "sign")
 	compiled := make(chan struct{})
 	beside.Go(func() {
 		defer close(compiled)
 		from := time.Now()
-		var both sync.WaitGroup
-		both.Go(func() {
-			if err := compile(ctx, false, filepath.Join(d.sources, "screen.swift"), screenProgram, filepath.Join(d.reports, "compile.txt")); err != nil {
-				stop(err)
-			}
-		})
-		both.Go(func() {
-			if err := compile(ctx, true, filepath.Join(d.sources, "letters.swift"), lettersProgram, filepath.Join(d.reports, "compile-letters.txt")); err != nil && ctx.Err() == nil {
-				d.log("what is typed will go in from outside: %v", err)
-			}
-		})
-		both.Wait()
+		var three sync.WaitGroup
+		for _, s := range sources {
+			three.Go(func() {
+				err := s.compile(ctx, d.sources, d.work, d.reports)
+				switch {
+				case err == nil || ctx.Err() != nil:
+				case s.file == lettersSource:
+					d.log("what is typed will go in from outside: %v", err)
+				default:
+					stop(err)
+				}
+			})
+		}
+		three.Wait()
 		if ctx.Err() == nil {
 			d.log("our programs are compiled: %.0f s", time.Since(from).Seconds())
 		}
@@ -148,18 +164,41 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
 		return err
 	}
+	if p.mayTurn {
+		d.log("the app names positions on its side, or none: the long sides of the glass are closed too")
+	} else {
+		d.log("the app names upright positions only: just the top of the glass is closed")
+	}
 	from := time.Now()
-	if err := makeCache(ctx); err != nil {
+	if err := makeCache(ctx); err != nil && ctx.Err() == nil {
 		// It costs time, not the demo.
 		d.log("no shared cache of the libraries: %v", err)
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	d.log("shared cache of the libraries: %.0f s", time.Since(from).Seconds())
+	if err := p.find(ctx); err != nil {
+		return err
+	}
 	// Alone the compiler needs 2 to 8 s. Beside a phone that starts it needed 49.
 	<-compiled
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 
+	if p.isNew {
+		from = time.Now()
+		if err := p.learn(ctx, d.log); err != nil {
+			return err
+		}
+		d.log("the first start of this phone, for its list of programs: %.0f s", time.Since(from).Seconds())
+	}
+	from = time.Now()
+	if err := d.close(ctx, p, signProgram); err != nil {
+		return err
+	}
+	d.log("the visitor can use the app and nothing else of the phone: %.1f s", time.Since(from).Seconds())
 	from = time.Now()
 	if err := p.begin(ctx); err != nil {
 		return err
@@ -211,12 +250,42 @@ func (d *demo) show(ctx context.Context) (err error) {
 	// iOS takes an app before it has finished its own start. That start keeps all processors busy for a
 	// minute, and an install behind it took 22 s of the visitor's time.
 	installed := make(chan error, 1)
-	beside.Go(func() { installed <- p.install(ctx, 2*time.Minute) })
+	beside.Go(func() {
+		// From here on iOS may start what is in the app, and that can read the key where this program began. By then
+		// the key has to be worth nothing.
+		select {
+		case <-d.spent:
+			installed <- p.install(ctx, 2*time.Minute)
+		case <-ctx.Done():
+			installed <- ctx.Err()
+		}
+	})
 	if err := p.ready(ctx); err != nil {
 		return err
 	}
+	said, err := p.names(ctx, soon)
+	d.keep(said)
+	if errors.Is(err, errForgot) && !p.isNew {
+		d.log("this phone ran before and names no Safari: it is erased, and has its first start once more")
+		if said, err = d.anew(ctx, p, signProgram, installed); err == nil {
+			beside.Go(func() { installed <- p.install(ctx, 5*time.Minute) })
+		}
+		d.keep(said)
+	}
+	if err != nil && (said == "" || errors.Is(err, errForgot)) {
+		return fmt.Errorf("%w: the phone does not say which programs it has: %w", errOpen, err)
+	}
 	close(up)
 	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
+	proved := make(chan error, 1)
+	beside.Go(func() {
+		from := time.Now()
+		err := p.proof(ctx, said, d.sign)
+		if err == nil {
+			d.log("the phone shows the sign for Safari: %.1f s", time.Since(from).Seconds())
+		}
+		proved <- err
+	})
 
 	d.say(installing)
 	if err := <-installed; err != nil {
@@ -229,6 +298,9 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	}
 	d.log("the app is installed: %.1f s", time.Since(from).Seconds())
+	if err := <-proved; err != nil {
+		return err
+	}
 	d.say(launching)
 	from = time.Now()
 	pid, err := p.launch(ctx)
@@ -236,6 +308,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.log("the app has started: %.1f s", time.Since(from).Seconds())
+	started := time.Now()
 	now := <-screens
 	if now.err != nil {
 		return now.err
@@ -245,16 +318,24 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.mu.Lock()
 	d.pid = pid
 	d.mu.Unlock()
+	_ = os.Remove(d.sign) // that was the proof
+	wait(ctx, toSettle-time.Since(started))
+	seen := d.appears(ctx, d.comeBack)
 	d.give(s)
-	d.say(running)
+	d.opened(seen)
 	d.log("the visitor has the phone")
 
 	var all sync.WaitGroup
 	defer all.Wait()
 	visit, cancel := context.WithCancel(ctx)
 	defer cancel()
-	all.Go(func() { d.watch(visit) })
+	all.Go(func() {
+		if err := d.watch(visit); err != nil {
+			stop(err)
+		}
+	})
 	all.Go(func() { d.act(visit) })
+	all.Go(func() { d.landings(visit) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():
@@ -276,8 +357,30 @@ func (d *demo) show(ctx context.Context) (err error) {
 	}
 }
 
+// keep puts iOS's list of its programs into the results of the order.
+func (d *demo) keep(list string) {
+	if list == "" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(d.reports, "listapps.txt"), []byte(list), 0o644); err != nil {
+		d.log("the list of the phone could not be kept: %v", err)
+	}
+}
+
+// close covers the other programs of the phone. The list of them is a result of the order.
+func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
+	if err := os.WriteFile(filepath.Join(d.reports, "closed.txt"), list(p), 0o644); err != nil {
+		d.log("the list of what is closed could not be kept: %v", err)
+	}
+	sign, err := os.ReadFile(signProgram)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errOpen, err)
+	}
+	return cover(ctx, p.others, sign, d.sign)
+}
+
 func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan error, error) {
-	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.newForm, d.picture)
+	return startScreen(ctx, program, d.phone.udid, d.pace.kbps(), d.said, d.picture)
 }
 
 // give lets the visitor see the phone and touch it.
@@ -311,10 +414,22 @@ func (d *demo) say(state string) {
 	d.out.message(wire.State(state))
 }
 
-func (d *demo) newForm(f wire.Form) {
+func (d *demo) said(h heard) {
 	d.mu.Lock()
-	d.form = f
-	hello := wire.Hello(f, scale, d.device)
+	if h.Dark != nil {
+		d.dark = *h.Dark
+		if !d.dark {
+			d.lit = time.Now()
+		}
+		d.looks++
+		if d.looks <= 10 {
+			d.log("on the glass is something: %t", !d.dark)
+		}
+		d.mu.Unlock()
+		return
+	}
+	d.form = h.Form
+	hello := wire.Hello(h.Form, scale, d.device)
 	d.mu.Unlock()
 	d.out.message(hello)
 }
@@ -330,60 +445,101 @@ func (d *demo) slower() {
 	}
 }
 
-// watch looks whether the app still runs, and whether the connection can carry more again.
-func (d *demo) watch(ctx context.Context) {
+// toRead is how long the visitor has for the words of the sign.
+const toRead = 3 * time.Second
+
+// back is a message of our own in the queue of the visitor's: the app comes to the front again.
+const back = "back"
+
+// watch looks whether the app still runs, whether the visitor sees the sign, and whether the connection can carry more again.
+// When the phone is not closed any more the demo is over.
+func (d *demo) watch(ctx context.Context) error {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	for n := 0; ; n++ {
+	var seen time.Time // the sign, for the first time
+	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-tick.C:
+		}
+		if err := d.phone.stillClosed(); err != nil {
+			return err
 		}
 		if kbps, changed := d.pace.again(time.Now()); changed {
 			d.tell("kbps %d", kbps)
 		}
 		d.mu.Lock()
 		ended := d.state == running && !alive(d.pid)
-		stopped := d.state == appStopped
 		if ended {
 			d.state = appStopped
 		}
+		late := d.unseen && d.open() && alive(d.pid)
 		d.mu.Unlock()
-		switch {
-		case ended:
+		if ended {
 			d.log("the app has stopped")
 			d.out.message(wire.State(appStopped))
-		case stopped && n%6 == 0:
-			// The visitor can open it from the home screen himself.
-			if pid := d.phone.find(ctx); pid != 0 {
-				d.back(pid)
-			}
+		}
+		if late {
+			d.log("the app is on the glass after all")
+			d.opened(true)
+		}
+		switch err := os.Remove(d.sign); {
+		case err == nil && seen.IsZero():
+			d.log("something led out of the app, to the sign")
+			seen = time.Now()
+		case !seen.IsZero() && time.Since(seen) >= toRead:
+			seen = time.Time{}
+			d.hands.put(wire.Message{T: back})
 		}
 	}
 }
 
-// back is when the app runs again. A restart may have been quicker.
-func (d *demo) back(pid int) {
+// inApp is false when the app has ended: then the home screen is there, and that is not for the visitor.
+func (d *demo) inApp() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.state == appStopped {
-		d.pid, d.state = pid, running
-		d.out.message(wire.State(running))
+	return d.state == running && alive(d.pid)
+}
+
+// comeBack brings the app to the front, as it was.
+func (d *demo) comeBack(ctx context.Context) {
+	for range 3 {
+		pid, err := d.phone.open(ctx, 30*time.Second, d.phone.udid, d.phone.bundle)
+		if err == nil {
+			d.mu.Lock()
+			d.pid = pid
+			d.mu.Unlock()
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		d.log("the app does not come back: %v", err)
 	}
 }
 
 // act does what the visitor wants, one thing after the other.
 func (d *demo) act(ctx context.Context) {
+	var down [2]bool // fingers
+	var at [len(down)]first
 	for {
 		m, err := d.hands.take(ctx)
 		if err != nil {
 			return
 		}
+		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
+			continue
+		}
+		// Behind the app is the home screen, and that is not for him. Only a finger that was in the app is still lifted.
+		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; m.T != "restart" && !lifts && !d.inApp() {
+			continue
+		}
 		switch m.T {
 		case "touch":
 			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
-				d.fromOutside(ctx, "touch %s %d %.5f %.5f", m.Phase, m.ID, m.X, m.Y)
+				down[m.ID] = m.Phase != "up"
+				d.touch(ctx, &at[m.ID], m)
 			}
 		case "text":
 			d.write(ctx, m.Text)
@@ -392,12 +548,22 @@ func (d *demo) act(ctx context.Context) {
 				d.press(ctx, key)
 			}
 		case "button":
-			d.fromOutside(ctx, "home")
+			// There is no home screen for him. He sees the sign, which says so, and then the app again.
+			if m.Name == "home" {
+				if _, err := d.phone.open(ctx, 30*time.Second, d.phone.udid, safari); err != nil && ctx.Err() == nil {
+					d.log("there is no sign: %v", err)
+				}
+			}
+		case held:
+			d.rests(ctx, &at[m.ID], m.ID)
+		case back:
+			d.comeBack(ctx)
 		case "rotate":
 			d.mu.Lock()
 			d.wide = m.To == "landscape"
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
+				d.glass = [2]onGlass{} // the screen program forgets them, too
 				d.fromOutside(ctx, "turn %s", m.To)
 			}
 		case "restart":
@@ -411,7 +577,7 @@ const (
 	betweenKeys = 12 * time.Millisecond
 	betweenWays = 40 * time.Millisecond
 	afterPaste  = 250 * time.Millisecond
-	// The program in the phone needs 4 ms for a letter and has 10 s for a line, also on a busy machine.
+	// The program in the phone needs 4 ms for a letter and has 30 s for a line (letters.go), also on a busy machine.
 	longestLine = 200
 )
 
@@ -429,17 +595,24 @@ func (d *demo) fromOutside(ctx context.Context, format string, args ...any) {
 	d.inside, d.last = false, time.Now()
 }
 
-// fromInside is false when the program does not run. Then it has to go in from outside.
+// fromInside is false when the program does not run. Then it has to go in from outside. A line that the program had must not:
+// it would be there twice.
 func (d *demo) fromInside(ctx context.Context, line string) bool {
 	d.way(ctx, true)
 	err := d.letters.do(ctx, line)
-	if err == nil {
-		d.inside, d.last = true, time.Now()
-	} else if ctx.Err() == nil && !d.pasted {
-		d.pasted = true
-		d.log("what is typed goes in from outside: %v", err)
+	switch {
+	case ctx.Err() != nil:
+	case errors.Is(err, errNoLetters):
+		if !d.pasted {
+			d.pasted = true
+			d.log("what is typed goes in from outside: %v", err)
+		}
+		return false
+	case err != nil:
+		d.log("something that was typed may not be there as a whole: %v", err)
 	}
-	return err == nil || ctx.Err() != nil
+	d.inside, d.last = true, time.Now()
+	return true
 }
 
 func (d *demo) press(ctx context.Context, key int) {
@@ -495,19 +668,93 @@ func (d *demo) writeLine(ctx context.Context, text string) {
 }
 
 func (d *demo) restart(ctx context.Context) {
+	d.mu.Lock()
+	d.unseen = false
+	d.mu.Unlock()
 	d.say(launching)
-	pid, err := d.phone.launch(ctx)
-	if err != nil {
+	if err := d.startAgain(ctx); err != nil {
 		if ctx.Err() == nil {
 			d.log("the app does not start again: %v", err)
 			d.say(appStopped)
 		}
 		return
 	}
+	d.opened(d.appears(ctx, func(ctx context.Context) { _ = d.startAgain(ctx) }, d.comeBack))
+}
+
+// startAgain ends the app and starts it from its beginning, in two steps. When the app ends while iOS has a page of another program
+// over it, as the photo picker's "Learn more", iOS takes the page away and starts the app again by itself. Only then it clears up
+// after the one that has ended, and with that takes away what the new one is shown in: that one runs, the glass is black but for
+// the clock, and no touch gets to it, for as long as nobody ends it (iOS 26.5, read in its log three times of three). iOS was
+// through with that 0.6 s after the end. The second step ends that one as well, and what it starts is shown.
+func (d *demo) startAgain(ctx context.Context) error {
+	d.phone.end(ctx)
+	wait(ctx, toEnd)
+	pid, err := d.phone.launch(ctx)
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
 	d.pid = pid
 	d.mu.Unlock()
-	d.say(running)
+	wait(ctx, toSettle)
+	return nil
+}
+
+// After toEnd iOS is through with the end of an app. For toSettle after a start the glass still shows what was there before. After
+// toAppear without the app something is done. From the first thing on a black glass iOS needs up to toOpen to open the app: before
+// that no touch gets to it.
+var (
+	toEnd    = 800 * time.Millisecond // others in tests
+	toSettle = 1500 * time.Millisecond
+	toAppear = 2 * time.Second
+	toOpen   = time.Second
+)
+
+// open says that something is on the glass, and not only since a moment ago; with the lock.
+func (d *demo) open() bool { return !d.dark && time.Since(d.lit) >= toOpen }
+
+// appears waits until something is on the glass. When it takes too long there are helps, the first one is that which has helped
+// before. An app that has ended has nothing to show; that is for watch.
+func (d *demo) appears(ctx context.Context, helps ...func(context.Context)) bool {
+	for n := 0; ; n++ {
+		dark := true
+		var lit time.Time // something was there after this start; what blinks on black does not begin anew each time
+		for end := time.Now().Add(toAppear); !dark || time.Now().Before(end); wait(ctx, 50*time.Millisecond) {
+			d.mu.Lock()
+			dark = d.dark
+			if !dark && lit.IsZero() {
+				lit = time.Now()
+			}
+			seen := d.open() || !alive(d.pid) || !dark && time.Since(lit) >= toOpen
+			d.mu.Unlock()
+			if seen || ctx.Err() != nil {
+				if n > 0 {
+					d.log("the app is on the glass, helps: %d", n)
+				}
+				return true
+			}
+		}
+		if n == len(helps) {
+			d.log("the app runs, and iOS does not show it")
+			return false
+		}
+		d.log("the app has started, and nothing is on the glass")
+		helps[n](ctx)
+	}
+}
+
+// opened says how a start has ended. The sentence that the visitor has for an app that has stopped is the right one for an app
+// that he does not see, too: start it again. When it comes all the same, watch says that it runs.
+func (d *demo) opened(seen bool) {
+	d.mu.Lock()
+	d.unseen = !seen
+	d.mu.Unlock()
+	if seen {
+		d.say(running)
+	} else {
+		d.say(appStopped)
+	}
 }
 
 func wait(ctx context.Context, long time.Duration) {
@@ -556,12 +803,13 @@ func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
 		return errors.Join(err, set)
 	}}
 	client := &http.Client{
-		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second},
+		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
+			ResponseHeaderTimeout: handshake},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key is for this address only
 	}
 	end := time.Now().Add(d.again)
 	for {
-		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol},
+		conn, res, err := websocket.Dial(ctx, d.url, &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Protocol}, OnPingReceived: d.answers,
 			HTTPHeader: http.Header{"Authorization": {"Bearer " + d.key}}})
 		if err == nil {
 			conn.SetReadLimit(wire.MaxMessage)
@@ -576,13 +824,37 @@ func (d *demo) connect(ctx context.Context) (*websocket.Conn, error) {
 			}
 		}
 		if time.Now().After(end) {
-			return nil, fmt.Errorf("no connection to the relay: %w", err)
+			return nil, fmt.Errorf("no connection to the relay: %s", why(err, res))
 		}
 		wait(ctx, time.Second)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// handshake is how long the relay may think about a connection.
+var handshake = 10 * time.Second // another one in tests
+
+// why is the reason without the addresses that an error of the network names: the maker of the app reads the log.
+func why(err error, res *http.Response) string {
+	var number syscall.Errno
+	var name *net.DNSError
+	var late net.Error
+	var trust *tls.CertificateVerificationError
+	switch {
+	case res != nil:
+		return res.Status
+	case errors.As(err, &trust):
+		return "its certificate is not good"
+	case errors.As(err, &name):
+		return "its name is not known"
+	case errors.As(err, &number):
+		return number.Error()
+	case errors.As(err, &late) && late.Timeout():
+		return "no answer in time"
+	}
+	return "it does not speak as it should"
 }
 
 // serve sends and reads until one of the two ends.
@@ -607,9 +879,10 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 			if p.picture {
 				kind = websocket.MessageBinary
 			}
-			if err := send(ctx, conn, kind, p.data); err != nil {
+			if err := d.send(ctx, conn, kind, p.data); err != nil {
 				return
 			}
+			d.spentOnce.Do(func() { close(d.spent) }) // the first one is our hello
 		}
 	}()
 	err := d.read(ctx, conn)
@@ -618,10 +891,32 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 	return err
 }
 
-func send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+// pictureTime is for one message. A relay that takes a picture so slowly shows the visitor nothing any more.
+var pictureTime = 20 * time.Second // another one in tests
+
+// send gives the relay one message, a picture in parts: then a short word of the library gets in between.
+func (d *demo) send(ctx context.Context, conn *websocket.Conn, kind websocket.MessageType, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, pictureTime)
 	defer cancel()
-	return conn.Write(ctx, kind, data)
+	d.sent.Store(math.MaxInt64)
+	defer func() { d.sent.Store(time.Now().UnixNano()) }()
+	w, err := conn.Writer(ctx, kind)
+	if err != nil {
+		return err
+	}
+	for part := range slices.Chunk(data, 16<<10) {
+		if _, err := w.Write(part); err != nil {
+			return err
+		}
+	}
+	return w.Close()
+}
+
+// answers says whether the relay gets an answer to its ping. The library ends the connection when the answer is not on its
+// way within 5 s, and on a slow line that is full of pictures it may not be. But for the relay a device that sends is there
+// (contract, "silence"). So as long as something goes out, that is the answer.
+func (d *demo) answers(context.Context, []byte) bool {
+	return time.Now().UnixNano()-d.sent.Load() > int64(5*time.Second)
 }
 
 func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
@@ -649,7 +944,8 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
 				d.mu.Unlock()
 				d.tell("codec %s", m.Want)
 			}
-		default:
+		// By name: the queue has messages of our own too, and nobody else may send them.
+		case "touch", "text", "key", "button", "rotate", "restart":
 			d.did++
 			d.mu.Lock()
 			has := d.screen != nil
@@ -657,6 +953,8 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
 			if has { // nobody can touch what he does not see
 				d.hands.put(m)
 			}
+		default:
+			d.log("a message that is none")
 		}
 	}
 }

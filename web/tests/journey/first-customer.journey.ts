@@ -76,12 +76,17 @@ function ask(page: Page, method: string, path: string, body?: unknown) {
   );
 }
 
+/** Another status than this one is an error with the answer's own words. */
+function hasStatus(status: number, answer: { status: number; body: unknown }, what = "") {
+  expect(answer.status, `${what} ${JSON.stringify(answer.body)}`.trim()).toBe(status);
+}
+
 const userId = async (page: Page): Promise<string> =>
   (await ask(page, "GET", "/api/auth/session")).body?.user?.id;
 
 const workspace = async (page: Page): Promise<string> => {
   const res = await ask(page, "POST", "/api/customer/workspaces/init");
-  expect(res.status).toBe(200);
+  hasStatus(200, res);
   return res.body.workspace_id;
 };
 
@@ -176,8 +181,8 @@ test("a new person signs in, gets a workspace and uses an API key", async () => 
   const key = await createKey(page, "the first key");
   first = { page, id, workspace: ws, key };
 
-  expect(curl(sessionsOf(ws), key)).toMatchObject({ status: 200 });
-  expect(curl(sessionsOf(ws), `${key}x`)).toMatchObject({ status: 401 });
+  hasStatus(200, curl(sessionsOf(ws), key));
+  hasStatus(401, curl(sessionsOf(ws), `${key}x`));
 });
 
 test("a second person in the same browser sees nothing of the first", async () => {
@@ -211,9 +216,9 @@ test("a second person in the same browser sees nothing of the first", async () =
     ["GET", `/api/v1/customer/usage?${theirs}`],
   ] as const) {
     const res = await ask(own, method, path, body);
-    expect(res.status, `${method} ${path}`).toBe(403);
+    hasStatus(403, res, `${method} ${path}`);
   }
-  expect(curl(sessionsOf(first.workspace), second.key).status).toBe(403);
+  hasStatus(403, curl(sessionsOf(first.workspace), second.key));
 });
 
 test("the first person comes back as the same user, whatever the capitals", async () => {
@@ -233,7 +238,7 @@ test("a person is the same user at the API and on the website", async () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      expect(res.ok, `${path}: ${res.status}`).toBe(true);
+      if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
       return res.json();
     };
     const before = grid.mail.mails.length;
@@ -252,7 +257,7 @@ test("a person is the same user at the API and on the website", async () => {
     `${grid.gateway.url}/api/v1/customer/api-keys?workspace_id=${first.workspace}`,
     known.access_token,
   );
-  expect(keys.status).toBe(200);
+  hasStatus(200, keys);
   expect(keys.body).toContain("the first key");
 
   const fresh = await signInAtTheApi(AT_THE_API);

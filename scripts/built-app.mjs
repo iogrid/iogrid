@@ -185,8 +185,7 @@ export async function startMailServer({ login, cert } = {}) {
             text.push(line.replace(/^\./, ""));
             continue;
           }
-          // Undoes the quoted-printable encoding of the links.
-          state.mails.push({ to, text: text.join("\n").replace(/=\n/g, "").replace(/=3D/g, "=") });
+          state.mails.push({ to, text: readable(text.join("\n")) });
           text = undefined;
           say("250 taken");
         } else if (/^EHLO/i.test(line)) {
@@ -219,4 +218,32 @@ export async function startMailServer({ login, cert } = {}) {
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
   state.port = /** @type {net.AddressInfo} */ (server.address()).port;
   return state;
+}
+
+/**
+ * A mail as a person reads it: its headers, and each part decoded as that part says.
+ * A part that names no encoding stays as it is: there, "token=3D" is not a code for
+ * "token=" but how a token begins.
+ * @param {string} mail
+ * @returns {string}
+ */
+function readable(mail) {
+  const empty = `\n${mail}`.indexOf("\n\n"); // the line between the headers and the text
+  if (empty < 0) return mail;
+  const [head, body] = [mail.slice(0, empty), mail.slice(empty + 1)];
+  /** @param {string} name */
+  const header = (name) => head.replace(/\n[ \t]+/g, " ").match(new RegExp(`^${name}:(.*)`, "im"))?.[1]?.trim() ?? "";
+  const boundary = header("content-type").match(/^multipart\/.*;\s*boundary="?([^";]+)/i)?.[1];
+  if (!boundary) return `${head}\n${decoded(body, header("content-transfer-encoding").toLowerCase())}`;
+  const parts = `\n${body}`.split(`\n--${boundary}`).slice(1).filter((part) => !part.startsWith("--"));
+  return [head, ...parts.map((part) => readable(part.slice(part.indexOf("\n") + 1)))].join("\n");
+}
+
+/** @param {string} text @param {string} encoding */
+function decoded(text, encoding) {
+  if (encoding === "base64") return Buffer.from(text, "base64").toString();
+  if (encoding !== "quoted-printable") return text;
+  return text
+    .replace(/=[ \t]*\n/g, "")
+    .replace(/(=[0-9a-f]{2})+/gi, (bytes) => Buffer.from(bytes.replaceAll("=", ""), "hex").toString());
 }
