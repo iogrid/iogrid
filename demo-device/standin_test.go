@@ -202,10 +202,13 @@ func learnt() error {
 	return errors.Join(err, os.WriteFile(theList(), []byte(list.String()), 0o600))
 }
 
-// ditto unpacks an app. STAND_IN_APP says what is wrong with it.
+// ditto unpacks an app. STAND_IN_APP says what is wrong with it, STAND_IN_INFO what else its Info.plist holds.
 func ditto(args []string) error {
 	app := filepath.Join(args[len(args)-1], "Shop.app")
 	if err := os.MkdirAll(filepath.Join(app, "Frameworks", "Inner.framework", "Frameworks", "Deep.framework"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(app, "Info.plist"), []byte("<plist><dict>"+os.Getenv("STAND_IN_INFO")+"</dict></plist>"), 0o600); err != nil {
 		return err
 	}
 	program := filepath.Join(app, "Shop")
@@ -259,14 +262,6 @@ func plutil(args []string) error {
 		raw, err := os.ReadFile(args[len(args)-1])
 		fmt.Print(string(raw))
 		return err
-	}
-	if list, ok := strings.CutPrefix(args[1], "UISupportedInterfaceOrientations"); ok {
-		said, there := os.LookupEnv("STAND_IN_POSITIONS" + strings.ReplaceAll(list, "~iphone", "_IPHONE"))
-		if !there {
-			return errors.New("no value at that key path")
-		}
-		fmt.Println(said)
-		return nil
 	}
 	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": "com.example.shop", "CFBundleExecutable": "Shop"}
 	if os.Getenv("STAND_IN_APP") == "outside" {

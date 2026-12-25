@@ -215,26 +215,27 @@ func (p *phone) unpack(ctx context.Context, zip, into string) error {
 	if err != nil {
 		return err
 	}
-	p.mayTurn = p.namesLandscape(ctx)
+	p.mayTurn = p.turnsItself(ctx)
 	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
 }
 
-// namesLandscape reads which positions the app says it has. For an iPhone the list with that name comes first. No list, an
-// empty one and one that cannot be read count as all positions.
-func (p *phone) namesLandscape(ctx context.Context) bool {
-	const list = "UISupportedInterfaceOrientations"
-	for _, key := range []string{list + "~iphone", list} {
-		said, err := run(ctx, time.Minute, "", "plutil", "-extract", key, "json", "-o", "-", filepath.Join(p.app, "Info.plist"))
-		if err != nil {
-			continue // it is not there
-		}
-		var names []string
-		if err := json.Unmarshal([]byte(said), &names); err != nil || len(names) == 0 {
-			return true
-		}
-		return slices.ContainsFunc(names, func(name string) bool { return strings.Contains(name, "Landscape") })
+// turnsItself reads which positions the app says it has: false when all of them are upright. For an iPhone the list with that
+// name comes first. No list, an empty one, and one with anything else in it count as all positions.
+func (p *phone) turnsItself(ctx context.Context) bool {
+	info, err := infoOf(ctx, p.app)
+	if err != nil {
+		return true
 	}
-	return true
+	const list = "UISupportedInterfaceOrientations"
+	said, there := info[list+"~iphone"]
+	if !there {
+		said = info[list]
+	}
+	names, _ := said.([]any)
+	return len(names) == 0 || slices.ContainsFunc(names, func(one any) bool {
+		name, _ := one.(string)
+		return !strings.HasPrefix(name, "UIInterfaceOrientationPortrait")
+	})
 }
 
 // theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to

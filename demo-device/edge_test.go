@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,15 @@ func finger(phase string, x, y float64) string {
 	return fmt.Sprintf(`{"t":"touch","phase":"%s","x":%v,"y":%v,"id":0}`, phase, x, y)
 }
 
+// positions is the app's list of them, as plutil writes it.
+func positions(device string, names ...string) string {
+	list := "<key>UISupportedInterfaceOrientations" + device + "</key><array>"
+	for _, name := range names {
+		list += "<string>UIInterfaceOrientation" + name + "</string>"
+	}
+	return list + "</array>"
+}
+
 // With a finger from the upper edge of the app iOS would lay its messages or its switches over it. When the app names no
 // position on its side, that is the top of the glass, which is on the right when he has turned the phone. All else is open.
 func TestEdges(t *testing.T) {
@@ -32,17 +42,17 @@ func TestEdges(t *testing.T) {
 		name, positions string
 		in              map[string]map[string][2]float64 // where such a finger begins; all others begin where they are
 	}{
-		{"an upright app", `["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown"]`, map[string]map[string][2]float64{
+		{"an upright app", positions("", "Portrait", "PortraitUpsideDown"), map[string]map[string][2]float64{
 			"portrait":  {"above": {0.4, 0.075}, "a corner": {0.999, 0.075}, "the last place that is closed": {0.4, 0.075}},
 			"landscape": {"right": {0.925, 0.4}, "a corner": {0.925, 0.001}},
 		}},
-		{"an app that may turn", `["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft"]`, map[string]map[string][2]float64{
+		{"an app that may turn", positions("", "Portrait", "LandscapeLeft"), map[string]map[string][2]float64{
 			"portrait":  {"above": {0.4, 0.075}, "a corner": {0.925, 0.075}, "the last place that is closed": {0.4, 0.075}, "left": {0.075, 0.4}, "right": {0.925, 0.4}},
 			"landscape": {"right": {0.925, 0.4}, "a corner": {0.925, 0.075}, "the last place that is closed": {0.4, 0.075}, "above": {0.4, 0.075}, "below": {0.4, 0.925}},
 		}},
 	} {
 		t.Run(app.name, func(t *testing.T) {
-			t.Setenv("STAND_IN_POSITIONS", app.positions)
+			t.Setenv("STAND_IN_INFO", app.positions)
 			w := shown(t)
 			for _, held := range []string{"portrait", "landscape", "portrait"} {
 				before := len(w.calls())
@@ -70,28 +80,33 @@ func TestEdges(t *testing.T) {
 
 // What the app says of its positions, and in doubt that it may turn.
 func TestPositionsOfTheApp(t *testing.T) {
-	const up, down, left = `["UIInterfaceOrientationPortrait"]`, `["UIInterfaceOrientationPortraitUpsideDown"]`, `["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft"]`
-	for _, c := range []struct {
-		name string
-		says map[string]string
+	const list, date = "<key>UISupportedInterfaceOrientations</key>", "<date>2026-12-25T00:00:00Z</date>"
+	up, left := positions("", "Portrait"), positions("", "Portrait", "LandscapeLeft")
+	for name, c := range map[string]struct {
+		says string
 		want bool
 	}{
-		{"upright", map[string]string{"": up}, false},
-		{"upright, both ways", map[string]string{"": down}, false},
-		{"on its side too", map[string]string{"": left}, true},
-		{"on its side on an iPhone", map[string]string{"": up, "_IPHONE": left}, true},
-		{"on its side, but not on an iPhone", map[string]string{"": left, "_IPHONE": up}, false},
-		{"nothing", nil, true},
-		{"an empty list", map[string]string{"": `[]`}, true},
-		{"no list", map[string]string{"": `"UIInterfaceOrientationPortrait"`}, true},
-		{"what nobody can read, for an iPhone", map[string]string{"": up, "_IPHONE": `[7]`}, true},
+		"upright":                           {up, false},
+		"upright, both ways":                {positions("", "Portrait", "PortraitUpsideDown"), false},
+		"on its side too":                   {left, true},
+		"on its side on an iPhone":          {up + positions("~iphone", "LandscapeRight"), true},
+		"on its side, but not on an iPhone": {left + positions("~iphone", "Portrait"), false},
+		"on its side on an iPad only":       {up + positions("~ipad", "LandscapeRight"), false},
+		"nothing":                           {"", true},
+		"for an iPad only":                  {positions("~ipad", "Portrait"), true},
+		"an empty list":                     {positions(""), true},
+		"an empty list for an iPhone":       {up + positions("~iphone"), true},
+		"no list":                           {list + "<string>UIInterfaceOrientationPortrait</string>", true},
+		"a date for an iPhone":              {up + "<key>UISupportedInterfaceOrientations~iphone</key>" + date, true},
+		"a date in it":                      {list + "<array><string>UIInterfaceOrientationPortrait</string>" + date + "</array>", true},
+		"a list in it":                      {list + "<array><array/></array>", true},
+		"a name that nobody knows":          {positions("", "Portrait", "Diagonal"), true},
+		"an Info.plist that cannot be read": {up + "<", true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			standInsFor(t)
-			for key, said := range c.says {
-				t.Setenv("STAND_IN_POSITIONS"+key, said)
-			}
-			if got := (&phone{app: "Shop.app"}).namesLandscape(t.Context()); got != c.want {
+		t.Run(name, func(t *testing.T) {
+			at := filepath.Join(standInsFor(t), "Shop.app")
+			must(t, errors.Join(os.Mkdir(at, 0o700), os.WriteFile(filepath.Join(at, "Info.plist"), []byte("<plist><dict>"+c.says+"</dict></plist>"), 0o600)))
+			if got := (&phone{app: at}).turnsItself(t.Context()); got != c.want {
 				t.Errorf("%v", got)
 			}
 		})
