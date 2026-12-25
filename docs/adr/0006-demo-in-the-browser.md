@@ -254,8 +254,8 @@ one sentence under its field for text.
 The visitor is a stranger, and the phone uses the internet from the line of the Mac's owner. So the page has no button Home,
 and in the machine every other program of the phone is covered by a sign before the phone starts; when that fails there is no demo
 (`demo-device/README.md`). A link that leads out shows the sign for three seconds, then the app again. The sign is a part of the
-picture, so the protocol has no word for it. What the app itself opens inside itself, a page of the web or the sample photos, stays.
-The covers have worked with stand-ins only, not on a Mac yet.
+picture, so the protocol has no word for it. What iOS shows inside of an app stays, as the choice of a photo, and so does a page of the
+web that the app opens inside itself.
 
 ## Not met yet
 
