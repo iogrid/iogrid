@@ -19,11 +19,12 @@ type Stream struct {
 }
 
 var (
-	// Audit holds what docs/LEGAL.md wants to be kept for 90 days. providers-svc
-	// takes iogrid.audit.proxy.abuse_flagged from it for the activity feed.
+	// Audit holds what docs/LEGAL.md wants to be kept for 90 days, and who has played
+	// in a dead letter again. providers-svc takes iogrid.audit.proxy.abuse_flagged from
+	// it for the activity feed.
 	Audit = Stream{
 		name:     "AUDIT",
-		subjects: []string{"iogrid.audit.antiabuse.>", "iogrid.audit.proxy.>"},
+		subjects: []string{"iogrid.audit.antiabuse.>", "iogrid.audit.proxy.>", replaySubject},
 		maxAge:   90 * day,
 	}
 	// Billing holds usage until billing-svc has stored it as usage_event rows:
@@ -34,7 +35,27 @@ var (
 		subjects: []string{"BILLING.metering.>"},
 		maxAge:   14 * day,
 	}
+	// DeadLetters holds the events that a consumer could not use (deadletter.go), of
+	// all streams. 30 days are enough to look at an alarm, and short enough that no
+	// address in an event of AUDIT outlives the 90 days of that stream by much: a
+	// letter is written within a day of its event while the consumer runs.
+	DeadLetters = Stream{
+		name:     "DEADLETTERS",
+		subjects: []string{deadLetterSubject + ">"},
+		maxAge:   30 * day,
+	}
 )
+
+// streamFor returns the first of these streams that takes the subject.
+func streamFor(subject string, streams ...Stream) (Stream, bool) {
+	i := slices.IndexFunc(streams, func(s Stream) bool {
+		return slices.ContainsFunc(s.subjects, func(have string) bool { return covers(have, subject) })
+	})
+	if i < 0 {
+		return Stream{}, false
+	}
+	return streams[i], true
+}
 
 // KeptFor is the stream for the one service whose setting says how long its
 // messages are kept: an existing stream gets this age too. The others leave the

@@ -51,6 +51,8 @@ kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 # path is missing or too many. A value set by hand survives an apply; then this
 # names the Deployment.
 kubectl -n iogrid get ingressroute,ingressroutetcp,ingress,middleware,deployment,statefulset,networkpolicy -o yaml > /dev/shm/live.yaml
+# Host names of your own are not in its list, so each counts as wrong. Put those of the list
+# in their place first: sed -i 's/api\.example\.org/api.iogrid.org/g' /dev/shm/live.yaml
 python3 scripts/check-public-routes.py /dev/shm/live.yaml
 
 # The routes.
@@ -937,6 +939,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
+| `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
 
 **To look at the count** of a service, for each pod by itself, since its start:
@@ -984,6 +987,8 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
 | `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | build-gateway | The host in the links that install an app on an iPhone (ADR 0005), `https://<host>` and nothing more. Default `https://iogrid.org`. |
+| `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
 | `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
 
@@ -1022,6 +1027,8 @@ The services can go first and the Macs days later. Until then nothing is built, 
 
 **The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
+**Links for iPhones** (ADR 0005) came later, and their order is the network policies of `build-gateway` and `gateway-bff` (section 6), then the two images, then the volume of `gateway-bff` once more ([6.1](#61-which-service-calls), step 5) where 6.1 is done, and last the edge, `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before. Until `gateway-bff` has the volume, `build-gateway` counts its calls as `missing`, and the day of 6.1, step 6, begins anew after it. Without the last step nothing of it is open to the outside. Only two rules of that file have changed, `build-iogrid-org` and `api-iogrid-org`: an installation whose other rules differ on purpose applies these two alone, and reads `kubectl diff` of each first. The file also closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
+
 ### 7.4 Mark a Mac as trusted
 
 Only for a Mac that ioGrid runs itself, or whose owner has signed for it: its owner could read customers' code and signing keys. With the login of an administrator:
@@ -1032,7 +1039,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
   --data '{"trusted": true, "reason": "our own machine"}'
 ```
 
-`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now.
 
 ### 7.5 Limits
 
@@ -1046,6 +1053,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
@@ -1054,9 +1062,13 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
-1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005). Rows with `bytes = 0` take no room.
 2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
+
+**`the object store takes nothing more, although there should be room`**: the quota of the bucket, or its disk, is reached before `BUILD_GATEWAY_MAX_STORED_MB` is. Everybody hears `507` then, also whoever has room for sure. Put the three in order as above.
+
+**`the makers use most of the room that each of them has for sure`** comes from 80 % of 1000 MB on, a fifth of the store: about 8 customers with 100 MB of apps on iPhones each. Beyond that nobody is refused, and the files take the room of the builds. So make the store larger before it comes to that (number 3 above).
 
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 
@@ -1084,6 +1096,8 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … has run, but no credit was held for it | It is not charged. Find it in the log of `build-gateway`. After a restore this is expected for the builds of the lost time |
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund |
+| … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
+| … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
@@ -1118,3 +1132,35 @@ kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SER
 ```
 
 **The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.
+
+---
+
+## 9. Dead letters
+
+An event that a service can never store: nobody can read it, or the database refuses it for good. The service puts it aside, in the stream `DEADLETTERS` for 30 days, and goes on with the next one. `billing-svc` then raises one alarm a day for each consumer that did so, however many letters there are, and raises it again when one comes after somebody closed it.
+
+| Consumer | Its events | When it gives one up |
+|---|---|---|
+| `billing-svc-metering` | Usage. What is not stored is not billed | Only when it can never be stored. While the database is away it tries every 10 seconds, for the 14 days that the stream keeps it |
+| `providers-svc-abuse-bridge` | Blocked connections, for the activity page of a provider. The stream `AUDIT` keeps the original for 90 days | The same, or after 8,640 tries, which take a day or more |
+
+```bash
+letters() { kubectl -n iogrid exec deploy/billing-svc -- /usr/local/bin/billing-svc dead-letters "$@"; }
+letters             # one line each: number, time, consumer, subject, size, reason
+letters show 7      # the event as it came. It can hold the address of a person: not into a ticket or a chat
+letters replay <your account> "<why>" 7 8 9    # sends them again and takes the letters away
+letters replays     # who did that, when, which letter and why
+```
+
+A replay is recorded in the stream `AUDIT` for 90 days before it is done. The record has the name of an account, for example that at GitHub, and no address of anybody: the command refuses one.
+
+1. Read the reason. It names the field or the rule of the database and never a value.
+2. Repair the cause: the service that sent the event, or the one that did not understand it.
+3. Play it in again. Not while a pod of a release without dead letters still takes events for that consumer: it drops the event, and the letter is gone. Otherwise too early does no harm, it comes back as a new letter with a new number. Twice does none either: usage counts once, and a block is once on the page.
+4. Close the alarm, then look at the list once more. A letter that came before that raises no alarm any more, each one after it does.
+
+- An event that is wrong in itself cannot be repaired here. Leave the letter: it goes after 30 days. For usage, the line on the usage page of the workspace and the provider's share of it stay missing, and no form books them by hand. Do not touch the credit ([section 8](#8-credit-for-ios-builds-and-alarms)) for it: an iOS build is charged there without this event.
+- A block that is played in again stands twice in `AUDIT`, which only ever grows, and stays there for another 90 days with the address of the customer. So play one in only when the provider has to see it.
+- **An event that waits.** What fails for a reason that passes is no letter: it is tried every 10 seconds, and the log of the service has each error. After an hour (`IOGRID_ALARM_EVENT_WAITS` at `billing-svc`) that is an alarm, one a day for each consumer. Repair what the error names, then the event is stored by itself. When the log has no error, the service does not run, or a release before this one gave the event up: then the alarm ends with the next event. Do it soon: when 1,000 events of one consumer wait, NATS delivers no new one to it.
+- **The number** is `iogrid_dead_letters_total{consumer="…"}` at `/metrics` of the two services: since the start of that process.
+- **The way back** is the image before: it knows no letters, writes such an event into its log and drops it. The stream stays.

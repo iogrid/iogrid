@@ -283,10 +283,10 @@ func TestCheck_Limits(t *testing.T) {
 		most limits
 		want string
 	}{
-		"just enough":    {limits{len(app), all, 1000}, ""},
-		"too many files": {limits{len(app) - 1, all, 1000}, TooLarge},
-		"too many bytes": {limits{len(app), all - 1, 1000}, TooLarge},
-		"too long names": {limits{len(app), all, 300}, TooLarge},
+		"just enough":    {limits{files: len(app), unpacked: all, list: 1000}, ""},
+		"too many files": {limits{files: len(app) - 1, unpacked: all, list: 1000}, TooLarge},
+		"too many bytes": {limits{files: len(app), unpacked: all - 1, list: 1000}, TooLarge},
+		"too long names": {limits{files: len(app), unpacked: all, list: 300}, TooLarge},
 	} {
 		if got := code(t, b, true, c.most); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

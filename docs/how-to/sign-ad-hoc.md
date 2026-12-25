@@ -34,7 +34,8 @@ The program refuses a plan and a folder for results inside of a Git work tree, o
 A distribution certificate signs all apps of a team. Whoever revokes it stops every app that is
 signed ad hoc with it, on every iPhone at once. Other tools can do that or make new ones:
 `fastlane match nuke` revokes them, `fastlane cert` and Xcode's automatic signing make one when
-they find none that they can use. This one can do neither. Everything that it sends goes through
+they find none that they can use. This one can do neither; for the rare day on which the team needs one more
+there is [a program of its own](#one-more-certificate). Everything that it sends goes through
 one place with a fixed list, [`gate.go`](../../cmd/adhoc/gate.go):
 
 | | certificates | devices | identifiers | capabilities | profiles |
@@ -333,6 +334,140 @@ profile in it, links, odd file names, two files that a Mac takes for one, more t
 are missing or that belong to no part, and those with a variable such as
 `$(AppIdentifierPrefix)`. A framework that its maker
 has signed is allowed and named: whoever signs the app replaces that signature.
+
+## One more certificate
+
+For when the team needs a second distribution certificate, for example because nobody has the private
+key of the first one any more. [`cmd/onecert`](../../cmd/onecert) orders **one** certificate of the kind
+Apple Distribution. It is a program of its own, so that `cmd/adhoc` keeps its promise never to make one.
+
+| It can | It cannot |
+|---|---|
+| read the list of certificates, and with `--make` send one order for one certificate | revoke, delete or change one. Nothing that is there changes, and what it has signed goes on |
+| read afterwards whether the certificate is there, if Apple's answer is not clear | send a second order in the same run, whatever Apple says. [`gate.go`](../../cmd/onecert/gate.go) lets the order out once |
+| read a signing request, which is public | read, make or ask for a private key. It refuses a file that holds one |
+
+**Is a place free?** Apple gives a team only a few, and says how many only when it refuses. Others report
+three, shared by the kinds for iPhone apps. After a look `apple-says.txt` has all certificates of the
+team, each with its kind and its last day. `DISTRIBUTION_MANAGED` is one that Apple keeps for the team,
+and seems to take a place, too. If no place is free, Apple refuses the order and nothing changes. Which one could
+go is a question for a person, never for a program: whoever revokes one stops every app that is
+signed ad hoc with it.
+
+**This is for one second certificate and no further one.** The program orders only if the team has exactly
+one for distribution. Apple Distribution, iOS Distribution and `DISTRIBUTION_MANAGED` count, also if they
+have ended and Apple still shows them. The number is fixed in [`order.go`](../../cmd/onecert/order.go) and no
+option, so that nobody takes a place by a second start.
+
+**1. The pair of keys**, on the machine of whoever will sign, and nowhere else. It asks for a password.
+Apple puts its own names into the certificate, so take no real one here.
+
+```bash
+umask 077 && mkdir -p ~/onecert && cd ~/onecert &&
+  if [ -s distribution.key ]; then echo "There is a key already, and it stays."; else
+    openssl req -new -newkey rsa:2048 -subj /CN=onecert -keyout distribution.key -out request.pem
+  fi
+```
+
+It asks whether there is a key because `openssl` does not: it writes a new one over the old one, and then
+the certificate of the old one is worth nothing. Never make a second pair because a run ended badly. If there
+is a key and no `request.pem`: `openssl req -new -key distribution.key -subj /CN=onecert -out request.pem`.
+
+`request.pem` is public. `distribution.key` never leaves that machine: without it the certificate is
+worth nothing, and with it anybody can sign in the name of the team.
+
+**The sum says which request it is.** A secret on GitHub cannot be read back, so look and order print the
+SHA-256 of the public key in the request. The first line computes the same 64 signs from the request, and
+the second one from the private key. If they are not the same, the two do not belong together.
+
+```bash
+openssl req -in request.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r
+openssl pkey -in distribution.key -pubout -outform DER | openssl dgst -sha256 -r
+```
+
+**2. The request goes where the program runs**, together with its sum, which its owner sends on another
+way. The steps are the same on a machine of your own and on GitHub. On GitHub it is the workflow
+[`one-certificate`](../../.github/workflows/one-certificate.yml). It runs only on main, takes the key for
+Apple from the secrets, and locks all that comes out for the receiver of [the other job](#on-github),
+whose variable `ADHOC_RECIPIENT` it uses. Its log has one line, such as `looked: exit 0`.
+
+```bash
+(cd cmd/onecert && go build -o ~/onecert/onecert .)                     # here, or
+gh secret set ONECERT_REQUEST --repo OWNER/REPOSITORY < request.pem     # on GitHub. Never distribution.key
+```
+
+**3. Look, and read what it says.** It makes nothing.
+
+```bash
+cd ~/onecert && ./onecert --request request.pem --out look              # here, or
+gh workflow run one-certificate --repo OWNER/REPOSITORY                 # on GitHub, and then
+gh run download RUN_ID --repo OWNER/REPOSITORY --name one-certificate
+openssl cms -decrypt -binary -inform DER -in one-certificate.cms -inkey ~/adhoc-key/key.pem | tar -xf -
+```
+
+Go on only if all of this is so:
+
+| | |
+|---|---|
+| `SHA-256 of its public key` | is the sum that the owner of the key has sent. Otherwise it is another request. The order needs it |
+| `Certificates of the team before this run`, in `apple-says.txt` | are the ones that you expect, of each kind |
+| `The team in them`, in `apple-says.txt` | is yours. The key for Apple decides at which team the order is |
+| `this program would refuse --make now` | `no`. It orders only for a team that has exactly one certificate for distribution |
+
+**4. Only then order, once**, with that sum in the place of `SUM`. Without it, or with another one, nothing is
+ordered: so an order is never for another request, also if somebody has changed the secret since the look.
+
+```bash
+./onecert --request request.pem --out made --make --sum SUM
+```
+
+or on GitHub, and never both:
+
+```bash
+gh workflow run one-certificate --repo OWNER/REPOSITORY -f make=true -f sum=SUM
+```
+
+| Exit code | |
+|---|---|
+| 0 | after a look: one more can be ordered, as far as can be seen. After an order: the certificate is in `certificate.cer` |
+| 1 | nothing was made. If Apple has refused, its words are in `apple-says.txt`. Also when a certificate with the key of this request is there already: then it is in `certificate.cer`, and if this request was ever ordered, the work is done |
+| 2 | the call, the request or the key for Apple is wrong, or the job has refused an order: its log says why. Apple was not asked |
+| 4 | the certificate is made, and a file could not be written. A look with the same request writes it down and ends with 1 |
+| 3; and also 2, one above 4 or none at all, if it has said `the order goes out now` (in the job in `output.txt`) or nobody can read what it has said | **nobody can say whether a certificate was made. Do not start it again**, and not with "Re-run jobs" either. Keep `request.pem` and its key. Look at Apple's website (Certificates) first. If there is a new one, a look with the same request finds it by its key, writes it down and ends with 1. If there is none, look again the next day, there and with the program. Only then a person decides about another order, with the same request and never with a new one |
+
+**The job sends no second order within a day.** Apple's list may not show at once what an order has made, and
+until then the program cannot see it. So before an order the job asks GitHub whether an earlier run has come
+that far within the last day. If one has, or if GitHub gives no clear answer, it sends none, also if the
+earlier one has made nothing. So start one run at a time: one that is cancelled before it begins, also by a
+newer start behind it, costs the day, too. To delete a run does not help: a gap in their numbers is no clear
+answer. "Re-run jobs" does nothing at all. A look is free at any time. On a machine of your own only the folder of the first order
+remembers it: the same line again stops, because `made` is not empty. Do not take another name for it.
+
+**After exit code 0, and with `certificate.cer` in your hand, take the request away from GitHub.** Nobody needs
+it there any more, and without it every later start stops before Apple is asked. Not after 3 or 4: the look that finds the certificate needs the same
+request.
+
+```bash
+gh secret delete ONECERT_REQUEST --repo OWNER/REPOSITORY
+```
+
+It orders nothing if a certificate with the key of the request is there already, of whatever kind, if the
+team has none or more than one for distribution, or if it cannot see all certificates.
+
+**5. In the same hour, write down** the serial number, the last day and where the private key lies, in the
+place where your team keeps that, and tell whoever watches the certificates. Otherwise somebody takes the
+new one for a stranger's and revokes it. The owner of the key checks that the certificate belongs to the key
+and that Apple has issued it.
+
+**6. Use it.** `apple-says.txt` has Apple's id and the serial number of the new certificate, one of which
+belongs into the plan for `adhoc profiles`. Profiles name their certificate, so those of the first one
+stay as they are, and the new one needs profiles of its own.
+
+**State on 25 December 2026: tested against a stand-in for Apple only.** Nobody has run it against Apple.
+Read in Apple's documentation: the address, the fields and the status codes. Read in answers that others
+have published: the words with which Apple refuses one more, and the kind `DISTRIBUTION_MANAGED`. Not
+known before the first look: whether Apple gives the content of every certificate in its list. If not,
+the program stops before it orders anything.
 
 ## Look at this in the first dry run
 

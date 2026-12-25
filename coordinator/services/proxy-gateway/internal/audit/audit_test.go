@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // TestEmitter_SlogFallback verifies the emitter is usable even when
@@ -65,5 +68,27 @@ func TestUsagePaysSmallRelaysTogether(t *testing.T) {
 	}
 	if want := int64(size * relays * providerShareCentsPerGiB / bytesPerGiB); n != relays || bytes != size*relays || cents != want {
 		t.Errorf("%d events, %d bytes, %d cents; want %d, %d, %d", n, bytes, cents, relays, size*relays, want)
+	}
+}
+
+// providers-svc shows a block to the provider under this id. It says nothing of the event,
+// which has the address of the customer, and it is another one each time.
+func TestAuditIDIsRandom(t *testing.T) {
+	got, seen := make(chan AuditEvent, 3), map[string]bool{}
+	e := New(Options{NATSURL: ""})
+	e.start(func(_ context.Context, _ string, data []byte) error {
+		var ev AuditEvent
+		err := json.Unmarshal(data, &ev)
+		got <- ev
+		return err
+	})
+	defer e.Close(context.Background())
+	for range cap(got) {
+		e.EmitAudit(context.Background(), AuditEvent{ID: "203.0.113.7", EventKind: "abuse_flagged", ClientAddr: "203.0.113.7:1", Timestamp: time.Unix(1, 0)})
+		id := (<-got).ID
+		if u, err := uuid.Parse(id); err != nil || u.Version() != 4 || seen[id] {
+			t.Errorf("the id is %q", id)
+		}
+		seen[id] = true
 	}
 }

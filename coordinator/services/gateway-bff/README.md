@@ -48,6 +48,10 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/customer/usage?workspace_id=&start=&end=`            | Metering aggregates from billing-svc.                            |
 | POST   | `/customer/workloads`                                  | Submits a workload to workloads-svc. iOS builds: 400, they go to `POST /v1/builds` of build-gateway. |
 | GET    | `/customer/workloads/{id}/events`                      | **SSE** — per-workload status updates.                           |
+| POST   | `/customer/builds/{id}/install-links`                  | A link that installs the app of a build on an iPhone, from build-gateway ([ADR 0005](../../../docs/adr/0005-install-links.md)). 202: ask again. |
+| GET    | `/customer/builds/{id}/install-links?workspace_id=`    | The links for a build and what became of them, without the links themselves. |
+| DELETE | `/customer/builds/{id}/install-links?workspace_id=&file=` | Takes back everything that a build, or one result of it, has on iPhones. |
+| DELETE | `/customer/builds/{id}/install-links/{link}?workspace_id=` | Takes one link back, or ends the installation from it.        |
 
 ### Admin (`/admin`) — `ADMIN` role required
 

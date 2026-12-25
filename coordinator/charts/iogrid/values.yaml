@@ -127,8 +127,8 @@ services:
       repository: gateway-bff
       tag: latest
     allowFrom: [ingress, web, admin, antiabuse-svc-transparency-report]
-    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc, kubernetes-api]
-    showsItselfTo: [identity-svc, billing-svc]
+    allowTo: [identity-svc, providers-svc, workloads-svc, vpn-svc, vpn-gateway, billing-svc, antiabuse-svc, telemetry-svc, build-gateway, kubernetes-api]
+    showsItselfTo: [identity-svc, billing-svc, build-gateway]
   proxy-gateway:
     image:
       repository: proxy-gateway
@@ -145,7 +145,7 @@ services:
     image:
       repository: build-gateway
       tag: latest
-    allowFrom: [ingress, workloads-svc]
+    allowFrom: [ingress, workloads-svc, gateway-bff]
     allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet, kubernetes-api]
     showsItselfTo: [workloads-svc, billing-svc]
 

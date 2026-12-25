@@ -1,13 +1,14 @@
 package metering
 
 import (
-	"context"
-	"fmt"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
 func TestEventToStoreEvent_Happy(t *testing.T) {
@@ -83,13 +84,42 @@ func TestEventToStoreEvent_NoProvider(t *testing.T) {
 	}
 }
 
-func TestUnusable(t *testing.T) {
-	for code, want := range map[string]bool{"22021": true, "23514": true, "40001": false, "53300": false, "57P01": false} {
-		if got := unusable(fmt.Errorf("insert: %w", &pgconn.PgError{Code: code})); got != want {
-			t.Errorf("%s: %v", code, got)
+// An event that can never be stored says why, and no value of it: the reason goes to
+// the operators.
+func TestReadSaysWhyAndNoValue(t *testing.T) {
+	const id, mark = "11111111-1111-4111-8111-111111111111", "someone@example.org"
+	event := func(field, value string) string {
+		fields := map[string]string{
+			"workload_id": `"` + id + `"`, "workspace_id": `"` + id + `"`, "provider_id": `"` + id + `"`,
+			"workload_type": `"DOCKER"`, "quantity": "1", "cost_cents": "1", "recorded_at": `"2026-12-25T00:00:00Z"`,
 		}
+		if field != "" {
+			fields[field] = value
+		}
+		list := []string{}
+		for k, v := range fields {
+			list = append(list, `"`+k+`":`+v)
+		}
+		return "{" + strings.Join(list, ",") + "}"
 	}
-	if unusable(context.DeadlineExceeded) {
-		t.Error("a slow database is no reason to drop an event")
+	if _, err := read([]byte(event("", ""))); err != nil {
+		t.Fatalf("a whole event: %v", err)
+	}
+	quoted := `"` + mark + `"`
+	for data, want := range map[string]string{
+		mark:                          "it is not JSON of the agreed form",
+		event("quantity", quoted):     `the field "quantity" has the wrong type`,
+		event("workload_id", quoted):  "workload_id is not a UUID",
+		event("workspace_id", quoted): "workspace_id is not a UUID",
+		event("provider_id", quoted):  "provider_id is not a UUID",
+		event("workload_type", `""`):  "workload_type is empty",
+		event("recorded_at", quoted):  "recorded_at is not a time of RFC 3339",
+		event("workspace_id", `""`):   "workspace_id is not a UUID",
+	} {
+		_, err := read([]byte(data))
+		var unusable natsconn.Unusable
+		if !errors.As(err, &unusable) || unusable.Reason != want {
+			t.Errorf("%s: %v, want %q", data, err, want)
+		}
 	}
 }

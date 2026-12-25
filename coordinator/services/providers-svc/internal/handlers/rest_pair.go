@@ -87,7 +87,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())
+		writeBodyError(w, err)
 		return
 	}
 	if in.PairingToken == "" {
@@ -203,6 +203,16 @@ func writePairingError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSONError(w, http.StatusInternalServerError, err.Error())
+}
+
+// writeBodyError answers a request whose body cannot be read. The daemon asks again after a
+// 408, and takes a 400 as the last word.
+func writeBodyError(w http.ResponseWriter, err error) {
+	if server.Late(err) {
+		writeJSONError(w, http.StatusRequestTimeout, err.Error())
+		return
+	}
+	writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

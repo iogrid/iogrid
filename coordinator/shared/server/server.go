@@ -7,6 +7,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,8 +50,11 @@ type Options struct {
 	// LongLivedStreams, when true, disables the request Timeout middleware
 	// and the WriteTimeout / ReadTimeout on the http.Server so that
 	// Connect bidi / server-stream RPCs can stay open for minutes-to-hours
-	// (heartbeats, dispatch, audit feeds).
+	// (heartbeats, dispatch, audit feeds). Bodies still have BodyWithin.
 	LongLivedStreams bool
+	// BodyWithin is what the body of a request has to arrive in a service with
+	// LongLivedStreams. 0: 20 s.
+	BodyWithin time.Duration
 	// StayFor is for how long Run still takes calls after it was told to stop.
 	// UntilStop does not wait for it: streams end at the signal. The edge learns
 	// up to 2 s late that a pod goes, and what it sends to one that is gone fails
@@ -103,8 +107,10 @@ func Run(ctx context.Context, opts Options) error {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
-	if !opts.LongLivedStreams {
-		r.Use(middleware.Timeout(60 * time.Second))
+	if opts.LongLivedStreams {
+		r.Use(BodyWithin(cmp.Or(opts.BodyWithin, bodyWithin)))
+	} else {
+		r.Use(middleware.Timeout(60*time.Second), plainLate)
 	}
 
 	r.Get("/healthz", hr.Healthz)
