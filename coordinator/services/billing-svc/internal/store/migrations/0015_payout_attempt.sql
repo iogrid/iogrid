@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS payout_known (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Up to where payout-svc has read the history of the paying wallet and found every transaction
+-- explained. The next look begins there. An operator enters the first one by hand where the
+-- node of the chain does not reach back to the first earning.
+CREATE TABLE IF NOT EXISTS payout_look (
+    id   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    slot BIGINT      NOT NULL CHECK (slot > 0),
+    at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    who  TEXT        NOT NULL DEFAULT 'payout-svc' CHECK (who <> '')
+);
+
 -- An attempt is written only for an open payout, and only when all that was approved still
 -- holds: the sum, each build, the wallet, and that nobody has stopped the payouts of this owner.
 -- payout-svc has checked the same with its own code before.
@@ -160,12 +170,17 @@ DROP TRIGGER IF EXISTS payout_no_truncate ON payout_attempt;
 CREATE TRIGGER payout_no_truncate BEFORE TRUNCATE ON payout_attempt FOR EACH STATEMENT EXECUTE FUNCTION payout_kept();
 DROP TRIGGER IF EXISTS payout_no_truncate ON payout_known;
 CREATE TRIGGER payout_no_truncate BEFORE TRUNCATE ON payout_known FOR EACH STATEMENT EXECUTE FUNCTION payout_kept();
+DROP TRIGGER IF EXISTS payout_kept ON payout_look;
+CREATE TRIGGER payout_kept BEFORE UPDATE OR DELETE ON payout_look FOR EACH ROW EXECUTE FUNCTION payout_kept();
+DROP TRIGGER IF EXISTS payout_no_truncate ON payout_look;
+CREATE TRIGGER payout_no_truncate BEFORE TRUNCATE ON payout_look FOR EACH STATEMENT EXECUTE FUNCTION payout_kept();
 
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 DROP TRIGGER IF EXISTS payout_return_guard ON owner_payout;
+DROP TABLE IF EXISTS payout_look;
 DROP TABLE IF EXISTS payout_known;
 DROP TABLE IF EXISTS payout_attempt;
 DROP FUNCTION IF EXISTS payout_seen(TEXT, UUID, TEXT);
