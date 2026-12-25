@@ -248,14 +248,20 @@ func TestGetWorkload_BuildCarriesOnlyItsOutcome(t *testing.T) {
 		return resp.Msg
 	}
 
+	// An older Mac says neither who failed nor what it has.
+	if got := get(store.StatusFailed, &store.Result{TerminalStatus: "failed", ExitCode: 65}).String(); strings.Contains(got, "result_failure") || strings.Contains(got, "result_measured") {
+		t.Errorf("labels that nobody has set: %s", got)
+	}
 	if got := get(store.StatusRunning, nil); strings.Contains(got.String(), mac) {
 		t.Errorf("names the provider of a running build: %s", got)
 	}
 	got := get(store.StatusFailed, &store.Result{
 		TerminalStatus: "failed", ExitCode: -1, Note: "lost contact", Abandoned: true, LogsS3Key: "secret-logs",
+		Failure: "machine", Measured: `{"xcode":"26.5"}`,
 	})
 	for k, want := range map[string]string{
 		"dispatched_provider_id": mac, "result_note": "lost contact", "result_abandoned": "true",
+		"result_failure": "machine", "result_measured": `{"xcode":"26.5"}`,
 	} {
 		if got := got.GetWorkload().GetLabels()[k]; got != want {
 			t.Errorf("label %s = %q, want %q", k, got, want)

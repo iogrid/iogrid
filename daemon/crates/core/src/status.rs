@@ -66,6 +66,9 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 let what = if only_android { "Android" } else { "iOS" };
                 words += &format!("\n{what} builds: {}", view.ios_builds);
             }
+            if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
+                words += &format!("\nkey under the results of builds: {key}");
+            }
             words
         }
         Health::NotPaired(why) => format!("iogridd runs, but {why}"),
@@ -236,6 +239,28 @@ mod tests {
         assert_eq!(check(&cfg).await.exit_code(), 3);
         IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
         assert_eq!(check(&cfg).await.exit_code(), 0);
+    }
+
+    /// Customers refuse the results when the key is another one than they know. The owner
+    /// sees here which one it is, and since when.
+    #[tokio::test]
+    async fn the_owner_sees_the_key_under_the_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let addr = serve(ID, None).await;
+        let cfg = machine(dir.path(), addr, true);
+        let (words, _) = report(&cfg).await;
+        assert!(!words.contains("key"), "nothing has asked for one: {words}");
+        assert!(!dir.path().join(iogrid_workload_ios::KEY_FILE).exists());
+
+        iogrid_workload_ios::public_key(dir.path()).unwrap();
+        let key = iogrid_workload_ios::key_in_use(dir.path()).unwrap();
+        assert!(
+            key.starts_with("SHA256:") && key.contains(", made 20"),
+            "{key}"
+        );
+        let (words, _) = report(&cfg).await;
+        let line = format!("\nkey under the results of builds: {key}");
+        assert!(words.ends_with(&line), "{words}");
     }
 
     #[tokio::test]

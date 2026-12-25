@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -134,6 +135,71 @@ func TestFiles_FromTheCustomerToTheMacAndBack(t *testing.T) {
 		!strings.Contains(b, `"sha256":"`+sumOf(app)) || !strings.Contains(b, `"expires_at"`) || strings.Contains(b, "results/") ||
 		!strings.Contains(b, `"build_id":"`+id+`","provider_id":"the-mac","attempt_id":"the-attempt"`) {
 		t.Fatalf("build = %s", b)
+	}
+}
+
+// The customer gets what the Mac has signed, and a word when it has signed nothing. The Mac
+// gets the number of the build and the random value of the order, which stand in it.
+func TestStatement_OfTheMac(t *testing.T) {
+	ts, _ := newTestServer(t)
+	order := func(nonce string) string { return strings.Replace(validBody(), "{", `{"nonce": "`+nonce+`",`, 1) }
+	for _, wrong := range []string{"too-short", strings.Repeat("a", 129), "with a space in it"} {
+		if b, _ := expect(t, ts, 400, "POST", "/v1/builds", "api-key-pro", order(wrong), nil); !strings.Contains(b, "nonce") {
+			t.Errorf("nonce %q: %s", wrong, b)
+		}
+	}
+	for _, signs := range []bool{true, false} {
+		id, _ := submitted(t, ts, order("Of-this_order-01"))["build_id"].(string)
+		in, app := "/internal/v1/builds/"+id, emptyZip()
+		from := internalHeaders("X-Iogrid-Sha256", sumOf(app), "X-Iogrid-Given-Back", "0", "X-Iogrid-Provider-Id", "m", "X-Iogrid-Attempt-Id", "a")
+		if b, _ := expect(t, ts, 200, "GET", in+"/job", "", "", internalHeaders()); !strings.Contains(b, `"build_id":"`+id+`"`) {
+			t.Fatalf("the Mac does not hear the number of the build: %s", b)
+		} else if !strings.Contains(b, `"nonce":"Of-this_order-01"`) {
+			t.Fatalf("the Mac does not hear the random value of the order: %s", b)
+		}
+		expect(t, ts, 201, "PUT", in+"/artifacts/App.ipa", "", app, from)
+		payload := fmt.Appendf(nil, `{"_type":"https://in-toto.io/Statement/v1","predicateType":"https://slsa.dev/provenance/v1",
+			"subject":[{"name":"App.ipa","digest":{"sha256":%q},"annotations":{"size":%d}}],
+			"predicate":{"buildDefinition":{"buildType":"https://github.com/iogrid/iogrid/blob/main/docs/adr/0003-ios-build-delivery.md#ios-build-v1"},"runDetails":{"metadata":{"invocationId":"%s/a"}}}}`, sumOf(app), len(app), id)
+		raw, err := json.Marshal(builds.Envelope{PayloadType: "application/vnd.in-toto+json", Payload: payload,
+			Signatures: []builds.Signature{{KeyID: "SHA256:" + strings.Repeat("a", 43), Sig: make([]byte, 64)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, ts, 401, "PUT", in+"/statement", "api-key-pro", string(raw), nil)
+		expect(t, ts, 400, "PUT", in+"/statement", "", "{", from)
+		if b, _ := expect(t, ts, 400, "PUT", in+"/statement", "", string(raw), internalHeaders("X-Iogrid-Attempt-Id", "b")); !strings.Contains(b, "another build or attempt") {
+			t.Fatalf("of another attempt: %s", b)
+		}
+		if signs {
+			expect(t, ts, 204, "PUT", in+"/statement", "", string(raw), from)
+		}
+		note := `"statement_note"`
+		if b, _ := expect(t, ts, 200, "GET", "/v1/builds/"+id, "api-key-pro", "", nil); strings.Contains(b, note) {
+			t.Fatalf("a note before the end: %s", b)
+		}
+		expect(t, ts, 200, "POST", in+"/status", "", `{"status":"running"}`, internalHeaders())
+		expect(t, ts, 200, "POST", in+"/status", "", `{"status":"succeeded"}`, internalHeaders())
+		expect(t, ts, 409, "PUT", in+"/statement", "", string(raw), from)
+		b, _ := expect(t, ts, 200, "GET", "/v1/builds/"+id, "api-key-pro", "", nil)
+		if strings.Contains(b, `"statement":`+string(raw)) != signs || strings.Contains(b, note) == signs {
+			t.Fatalf("signed: %v, build = %s", signs, b)
+		}
+		if b, _ := expect(t, ts, 200, "GET", "/v1/builds", "api-key-pro", "", nil); strings.Contains(b, `"statement`) {
+			t.Fatalf("list = %s", b)
+		}
+		expect(t, ts, 404, "GET", "/v1/builds/"+id, "api-key-pro-2", "", nil)
+	}
+	// Nothing came back, so there is nothing to sign.
+	id, _ := submitted(t, ts, validBody())["build_id"].(string)
+	in := "/internal/v1/builds/" + id
+	if b, _ := expect(t, ts, 200, "GET", in+"/job", "", "", internalHeaders()); strings.Contains(b, "nonce") {
+		t.Fatalf("a random value that nobody has sent: %s", b)
+	}
+	expect(t, ts, 200, "POST", in+"/status", "", `{"status":"running"}`, internalHeaders())
+	expect(t, ts, 200, "POST", in+"/status", "", `{"status":"succeeded"}`, internalHeaders())
+	if b, _ := expect(t, ts, 200, "GET", "/v1/builds/"+id, "api-key-pro", "", nil); strings.Contains(b, "statement") {
+		t.Fatalf("a note about no files: %s", b)
 	}
 }
 

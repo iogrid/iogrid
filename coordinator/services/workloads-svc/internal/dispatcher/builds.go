@@ -808,7 +808,7 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		giveUp(w, store.StatusTimedOut, now, fmt.Sprintf(
 			"the build ran out of time (%s), and its %s did not report the end", w.Timeout(), w.Host()))
 		// It had all its time, so it is charged like one that the Mac ended.
-		w.Result.ExitCode, w.Result.Abandoned = 124, false
+		w.Result.ExitCode, w.Result.Abandoned, w.Result.Failure = 124, false, "time_limit"
 	default:
 		return nil, ""
 	}

@@ -46,9 +46,11 @@ type Deps struct {
 
 // LargerBodies are the routes that take more than the usual size of a body.
 var LargerBodies = map[string]int64{
-	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/status":          maxJSON,
-	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/logs":            maxJSON,
-	"PUT /v1/providers/{providerID}/assigned-workloads/{attemptID}/artifacts/{name}": sharedserver.OwnSize, // build-gateway counts
+	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/status":                     maxJSON,
+	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/logs":                       maxJSON,
+	"PUT /v1/providers/{providerID}/assigned-workloads/{attemptID}/artifacts/{name}":            sharedserver.OwnSize, // build-gateway counts
+	"PUT /v1/providers/{providerID}/assigned-workloads/{attemptID}/artifacts-on-failure/{name}": sharedserver.OwnSize, // build-gateway counts
+	"PUT /v1/providers/{providerID}/assigned-workloads/{attemptID}/statement":                   maxJSON,
 	// These count each message themselves: see limit in Mount.
 	"POST /" + workloadsv1connect.WorkloadSubmissionServiceName + "/*": sharedserver.OwnSize,
 	"POST /" + workloadsv1connect.WorkloadDispatchServiceName + "/*":   sharedserver.OwnSize,
@@ -69,7 +71,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/{attemptID}/status", assignedWorkloadStatusHandler(deps))
 				r.Post("/{attemptID}/logs", assignedWorkloadLogsHandler(deps))
 				r.With(idle).Get("/{attemptID}/source", assignedWorkloadSourceHandler(deps))
-				r.With(idle).Put("/{attemptID}/artifacts/{name}", assignedWorkloadArtifactHandler(deps))
+				r.With(idle).Put("/{attemptID}/artifacts/{name}", assignedWorkloadArtifactHandler(deps, "artifacts"))
+				r.With(idle).Put("/{attemptID}/artifacts-on-failure/{name}", assignedWorkloadArtifactHandler(deps, "artifacts-on-failure"))
+				r.With(idle).Put("/{attemptID}/statement", assignedWorkloadStatementHandler(deps))
 			})
 		})
 

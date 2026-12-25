@@ -314,6 +314,7 @@ func TestRoutes_NoID(t *testing.T) {
 		"GET /v1/builds/%s/logs", "GET /v1/builds/%s/artifacts/App.ipa",
 		"POST /internal/v1/builds/%s/status", "POST /internal/v1/builds/%s/logs", "POST /internal/v1/builds/%s/heartbeat",
 		"GET /internal/v1/builds/%s/job", "GET /internal/v1/builds/%s/source", "PUT /internal/v1/builds/%s/artifacts/App.ipa",
+		"PUT /internal/v1/builds/%s/statement",
 	} {
 		method, path, _ := strings.Cut(call, " ")
 		sent := ""

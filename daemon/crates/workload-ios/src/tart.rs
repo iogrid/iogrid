@@ -64,6 +64,16 @@ pub(crate) struct Limits {
     pub(crate) look_into: Duration,
     /// A download that brings nothing for so long has broken off.
     pub(crate) stall: Duration,
+    /// How long the service may be away when it has all files of a build and only the
+    /// statement about them is missing.
+    pub(crate) statement: Duration,
+    /// How long the files of a build that has failed may take, also beyond the limit of the
+    /// build. The next one waits for this Mac meanwhile, and workloads-svc gives a build up
+    /// that is not reported 20 minutes after its limit.
+    pub(crate) files: Duration,
+    /// How long the programs of Apple may take to say which ones they are. The first call in
+    /// a new VM is slow, and the customer's command would wait for it otherwise.
+    pub(crate) measure: Duration,
 }
 
 impl Default for Limits {
@@ -86,6 +96,9 @@ impl Default for Limits {
             // Less than a minute is expected. The VM alone may take ten.
             look_into: Duration::from_secs(900),
             stall: Duration::from_secs(600),
+            statement: Duration::from_secs(120),
+            files: Duration::from_secs(300),
+            measure: Duration::from_secs(60),
         }
     }
 }

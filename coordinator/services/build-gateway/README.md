@@ -33,6 +33,7 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
 | `PUT` | `/v1/builds/{id}/signed/{result}` | Takes back an app for Android that its maker has signed, with `X-Iogrid-Sha256`. `{result}` is the name of the result without a signature. Anything else than that result with a signature is `422`. |
+| `GET` | `/v1/builds/{id}/artifacts-on-failure/{name}` | A file of a failed build, in the same way as a result. |
 | `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on a phone. `409 not_signed` for an app for Android that nobody has signed. |
 | `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
@@ -64,6 +65,8 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
 | `GET` | `/internal/v1/builds/{id}/job` | What the Mac gets beyond the workload: settings, secrets, patterns of the results. |
 | `GET` | `/internal/v1/builds/{id}/source` | The source. |
 | `PUT` | `/internal/v1/builds/{id}/artifacts/{name}` | Takes a result. |
+| `PUT` | `/internal/v1/builds/{id}/artifacts-on-failure/{name}` | Takes a file of a build whose command has failed. |
+| `PUT` | `/internal/v1/builds/{id}/statement` | Takes what the Mac has signed about the files of a build ([ADR 0003](../../../docs/adr/0003-ios-build-delivery.md)). It is not the signature in an app. |
 | `POST` | `/internal/v1/builds/{id}/status`, `/logs` | What the Mac reports. |
 
 `POST /internal/v1/demos/{id}/hold` is for `demo-gateway` alone, with `DEMO_GATEWAY_TOKEN`: who may connect, the lease of a demo, and how it ended. All of the demos is in `internal/demos`, their settings are at the top of `cmd/build-gateway/demos.go`.
@@ -84,8 +87,10 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
     "NPM_TOKEN":      "..."
   },
   "artifact_paths": ["build/**/*.ipa"],
+  "artifact_paths_on_failure": ["build/*.xcresult"],
   "timeout_secs":   3600,
   "lease_secs":     300,
+  "nonce":          "9Kf2_a-random-value",
   "webhook_url":    "https://customer.example.com/iogrid-webhook",
   "webhook_secret": "rotate-this-32-byte-secret"
 }
@@ -95,9 +100,13 @@ Notes:
 - `git_url` is for public repositories: `https://` without a login. Private code comes with `"source": "upload"` instead of `git_url` and `git_ref`.
 - `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
 - `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
+- `artifact_paths_on_failure` is optional: what comes back, in `artifacts_on_failure`, when the command fails or takes too long. A build for Android without it brings Gradle's reports and test results; `"artifact_paths": []` wants no files at all.
+- `nonce` is optional: a random value that the Mac signs together with the order and the results.
 - `lease_secs` is optional: the customer promises to ask for the build at least that often, and it is cancelled when they do not. Without it nobody has to ask.
 - Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values. Names in `env_vars` may NOT start with `DEMO_` either: by those a machine knows the order of a demo.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
+- The header `Idempotency-Key` makes it safe to send the order again: for 24 hours the same key of the same workspace gives the same build, and another order with it is refused with `422 idempotency_key_reused`.
+- A refusal has `error` (a code that does not change), `message`, and `field` if one field or header is wrong.
 
 ### Submit response (202 Accepted)
 

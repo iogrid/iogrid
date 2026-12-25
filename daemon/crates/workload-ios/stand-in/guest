@@ -45,6 +45,9 @@ case "$name" in
       finds || { echo "fatal: unable to access: Could not resolve host" >&2; exit 128; }
       mkdir "$last"
       echo "prompt=$GIT_TERMINAL_PROMPT protocol=$GIT_ALLOW_PROTOCOL" > "$last/how-it-was-cloned"
+      echo 0123456789abcdef0123456789abcdef01234567 > "$last/commit"
+    elif [ "$3" = rev-parse ]; then
+      cat "$2/commit"
     fi ;;
   networksetup)
     case "$1" in
@@ -170,6 +173,8 @@ case "$name" in
         if [ -e "$HOME/iphone-stays-on" ]; then exit; fi
         if [ "$(cat "$HOME/iphone")" = new ] || [ -e "$HOME/writes-nothing-down" ]; then echo cut > "$HOME/iphone"; fi
         rm "$HOME/iphone-runs" ;;
+      "--sdk iphoneos --show-sdk-version")
+        echo 26.5 ;;
       *) echo "Unrecognized subcommand" >&2; exit 64 ;;
     esac ;;
   top) # -l 2: the first look is of all the time since the start
@@ -231,7 +236,7 @@ case "$name" in
   node)
     echo v24.1.0 ;;
   sw_vers)
-    echo 26.5 ;;
+    if [ "$1" = -buildVersion ]; then echo 25F71; else echo 26.5; fi ;;
   shutdown)
     kill "$(cat "$HOME/../pid")"
     rm -f "$HOME/../pid" "$HOME/../ready" ;;

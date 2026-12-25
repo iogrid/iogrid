@@ -27,7 +27,15 @@ type InMemory struct {
 	logs    map[string][]builds.LogLine
 	logSize map[string]int64
 	files   map[string]storedFile
+	orders  map[orderKey]order
 	now     func() time.Time
+}
+
+type orderKey struct{ workspaceID, key string }
+
+type order struct {
+	builds.OrderedBefore
+	at time.Time
 }
 
 type storedFile struct {
@@ -49,6 +57,7 @@ func NewInMemory(now func() time.Time) *InMemory {
 		logs:    make(map[string][]builds.LogLine),
 		logSize: make(map[string]int64),
 		files:   make(map[string]storedFile),
+		orders:  make(map[orderKey]order),
 		now:     now,
 	}
 }
@@ -59,6 +68,8 @@ func clone(b *builds.Build) *builds.Build {
 	c.EnvVars = maps.Clone(b.EnvVars)
 	c.Artifacts = slices.Clone(b.Artifacts)
 	c.ArtifactPaths = slices.Clone(b.ArtifactPaths)
+	c.ArtifactsOnFailure = slices.Clone(b.ArtifactsOnFailure)
+	c.ArtifactPathsOnFailure = slices.Clone(b.ArtifactPathsOnFailure)
 	c.StoreFailed = maps.Clone(b.StoreFailed)
 	if b.Webhook != nil {
 		w := *b.Webhook
@@ -67,9 +78,10 @@ func clone(b *builds.Build) *builds.Build {
 	return &c
 }
 
-func withoutEnv(b *builds.Build) *builds.Build {
+// forList leaves out what can be large.
+func forList(b *builds.Build) *builds.Build {
 	c := clone(b)
-	c.EnvVars = nil
+	c.EnvVars, c.Statement, c.Measured = nil, nil, nil
 	return c
 }
 
@@ -85,6 +97,11 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 	defer s.mu.Unlock()
 	if _, exists := s.items[b.ID]; exists {
 		return errors.New("build: id collision")
+	}
+	if b.Order != nil {
+		if before := s.ordered(b.WorkspaceID, b.Order.Key); before != nil {
+			return before
+		}
 	}
 	open := 0
 	for _, o := range s.items {
@@ -102,11 +119,37 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 		b.Status = builds.StatusQueued
 	}
 	stored := clone(b)
-	stored.SealedSecrets = nil
+	stored.SealedSecrets, stored.Order = nil, nil
 	s.items[b.ID] = stored
+	if b.Order != nil {
+		s.orders[orderKey{b.WorkspaceID, b.Order.Key}] = order{builds.OrderedBefore{BuildID: b.ID, Fingerprint: b.Order.Fingerprint}, s.now()}
+	}
 	if b.HasSecrets {
 		s.secrets[b.ID] = b.SealedSecrets
 	}
+	return nil
+}
+
+func (s *InMemory) ordered(workspaceID, key string) *builds.OrderedBefore {
+	o, ok := s.orders[orderKey{workspaceID, key}]
+	if !ok || s.now().Sub(o.at) >= builds.KeyLife {
+		return nil
+	}
+	return &o.OrderedBefore
+}
+
+// Ordered implements Store.
+func (s *InMemory) Ordered(_ context.Context, workspaceID, key string) (*builds.OrderedBefore, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ordered(workspaceID, key), nil
+}
+
+// ForgetOrders implements Store.
+func (s *InMemory) ForgetOrders(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.orders, func(_ orderKey, o order) bool { return s.now().Sub(o.at) >= builds.KeyLife })
 	return nil
 }
 
@@ -115,7 +158,7 @@ func (s *InMemory) CountOpen(_ context.Context, workspaceID string) (n int, _ er
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, b := range s.items {
-		if b.WorkspaceID == workspaceID && !b.Status.Terminal() && len(b.ArtifactPaths) > 0 {
+		if b.WorkspaceID == workspaceID && !b.Status.Terminal() && b.Returns() {
 			n++
 		}
 	}
@@ -175,7 +218,7 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 		if status != "" && b.Status != status {
 			continue
 		}
-		out = append(out, withoutEnv(b))
+		out = append(out, forList(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.After(out[j].SubmittedAt)
@@ -196,7 +239,7 @@ func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {
 		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue && b.SourceKey == "" {
 			continue
 		}
-		out = append(out, withoutEnv(b))
+		out = append(out, forList(b))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].SubmittedAt.Before(out[j].SubmittedAt)
@@ -212,7 +255,7 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 	for _, b := range s.items {
 		kept := b.KeepUntil != nil && b.KeepUntil.After(s.now())
 		if b.Status.Terminal() && b.PurgedAt == nil && !kept && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
-			out = append(out, withoutEnv(b))
+			out = append(out, forList(b))
 		}
 	}
 	return out, nil
@@ -333,7 +376,8 @@ func (s *InMemory) Unclaimed(_ context.Context, before time.Time, limit int) (ke
 	defer s.mu.RUnlock()
 	for key, f := range s.files {
 		b := s.items[f.BuildID]
-		claimed := b != nil && (b.SourceKey == key || slices.ContainsFunc(b.Artifacts, func(a builds.Artifact) bool { return a.Key == key }))
+		claimed := b != nil && (b.SourceKey == key ||
+			slices.ContainsFunc(slices.Concat(b.Artifacts, b.ArtifactsOnFailure), func(a builds.Artifact) bool { return a.Key == key }))
 		if !claimed && f.at.Before(before) && len(keys) < limit {
 			keys = append(keys, key)
 		}

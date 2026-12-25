@@ -58,6 +58,7 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
 | `iogridd [options] configure` | keeps the options in `config.toml`. On a Mac with `sudo` |
+| `iogridd signing-key` | prints the public key with which this Mac signs what builds return, and its fingerprint |
 | `iogridd uninstall` | removes the service, the identity and the settings, from the state folder that the service uses. A Linux system service: with `sudo`. On a Mac it asks for the password, and removes the VMs, the images, the tools and the account too |
 
 The state folder is `~/.iogrid`, on Windows `%ProgramData%\iogrid`; `--state-dir` or
@@ -224,6 +225,24 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
   release has its address and checksum in `IOGRID_PHONE_URL` and `IOGRID_PHONE_SHA256`. Without
   them, and when a phone does not start, the image still builds, and `iogridd status` says why
   there is no phone.
+
+### The signature under the results
+
+The program signs what a build in a VM returns, for the iPhone and for Android, so that the
+customer need not believe the service. It is a signature under the list of the files, not one in
+an app, which its owner makes himself. The key is made at the first need and stays in the state folder as `signing.key`.
+**Give the public key to your customers yourself**: `iogridd signing-key` prints it with
+its fingerprint and the time when it was made. Tell them on the same way before you build
+with a new key. You get one after `iogridd uninstall` and after `iogridd pair
+--change-account` into another account; an update keeps the old one. If the file is gone,
+the program makes a new key too. Its log says so, and `iogridd status` shows which key it has
+and since when: is that later than you told your customers? If the Mac is lost, or others have read its disk or a backup of
+it, tell them at once. Content and limits:
+[ADR 0003](../docs/adr/0003-ios-build-delivery.md), addendum on signed results.
+
+A build without a VM (`ios_runner = "native"`) gets no signature, because its commands can
+read the key. So a Mac that goes from there to VMs needs a new one: delete `signing.key` as
+an administrator, and `iogridd signing-key` makes and prints the next.
 
 ### What only a real Mac can show
 

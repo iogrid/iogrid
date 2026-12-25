@@ -295,7 +295,7 @@ open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.st
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
-paths='/logs|/source|/artifacts/[^/]+|/signed/[^/]+|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'
+paths='/logs|/source|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'
 expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route "/lease|$paths" "$mark")"
 expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/11111111-1111-4111-8111-111111111111/lease" "$(build_route "$paths" "$mark")"
 expect fail "an HTTPRoute that forgets a call of an iPhone" "does not publish /v1/installs/current/rights" "$(build_route "/lease|$paths" "$mark" /v1/xcode-versions)"

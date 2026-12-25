@@ -598,7 +598,7 @@ for folder in to-later/iogrid to-later to-nothing circle; do
     same "$rc" 1 "the state folder is $folder"
     case "$folder" in
         */*) reason="Others than root can change $L/opt/mine" ;;
-        *) reason="$L/opt/$folder is a link, and what it leads to is not there. .*sudo rm '$L/opt/$folder'" ;;
+        *) reason="$L/opt/$folder is a link, and what it leads to is not there. .*connect that disk .*sudo rm '$L/opt/$folder'" ;;
     esac
     grep -q "$reason" "$work/out" || fail "$folder: it does not say what to do"
     for made in "$L/opt/mine/later" "$L/opt/later"; do

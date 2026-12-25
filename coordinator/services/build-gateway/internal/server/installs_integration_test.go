@@ -1204,3 +1204,32 @@ func TestInstalls_NobodyStopsTheOthers(t *testing.T) {
 	}
 	p.redeem(p.link("key-of-ada", build))
 }
+
+// A build whose command has failed can return its app too, for whoever looks for the mistake.
+// Nobody gets it onto an iPhone, whatever they call it.
+func TestInstalls_NotFromAFailedBuild(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	app := string(demoApp("org.example.demo", "1.0")["Demo.xcarchive.zip"])
+	for _, end := range []string{`"status":"failed","exit_code":65`, `"status":"timed_out","exit_code":124`} {
+		raw, _ := expect(t, p.pods[0], 202, "POST", "/v1/builds", "key-of-ada", `{"git_url":"https://example.org/app.git","git_ref":"main",
+			"build_command":"make","artifact_paths":["build/*"],"artifact_paths_on_failure":["build/*"]}`, nil)
+		var order struct {
+			ID string `json:"build_id"`
+		}
+		if err := json.Unmarshal([]byte(raw), &order); err != nil {
+			t.Fatal(err)
+		}
+		in := "/internal/v1/builds/" + order.ID
+		expect(t, p.pods[0], 200, "POST", in+"/status", "", `{"status":"running","provider_id":"`+mac+`"}`, internalHeaders())
+		expect(t, p.pods[0], 201, "PUT", in+"/artifacts-on-failure/Demo.xcarchive.zip", "", app, internalHeaders("X-Iogrid-Sha256", sumOf(app),
+			"X-Iogrid-Given-Back", "0", "X-Iogrid-Provider-Id", mac, "X-Iogrid-Attempt-Id", "attempt-1"))
+		expect(t, p.pods[0], 200, "POST", in+"/status", "", `{"provider_id":"`+mac+`",`+end+`}`, internalHeaders())
+		expect(t, p.pods[0], 200, "GET", "/v1/builds/"+order.ID+"/artifacts-on-failure/Demo.xcarchive.zip", "key-of-ada", "", nil)
+		for _, body := range []string{"", `{"file":"Demo.xcarchive.zip"}`, `{"file":"../artifacts-on-failure/Demo.xcarchive.zip"}`} {
+			p.wants(end, 409, "build_not_succeeded", "POST", "/v1/builds/"+order.ID+"/install-links", "key-of-ada", body)
+		}
+	}
+	if n := p.count("build_gateway_install_links") + p.count("build_gateway_install_files"); n != 0 {
+		t.Errorf("%d links and files", n)
+	}
+}
