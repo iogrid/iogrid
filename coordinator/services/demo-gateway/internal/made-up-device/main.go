@@ -1,5 +1,5 @@
-// made-up-device stands in for the program that shows an app (docs/contracts/demo-v1), on an
-// iPhone or an Android, so that everything around it can be tested without a Mac. It takes the same settings from
+// made-up-device stands in for the program that shows an iPhone app (docs/contracts/demo-v1),
+// so that everything around it can be tested without a Mac. It takes the same settings from
 // the order, plays a recording, and answers what a visitor does with another part of it:
 //
 //	start  the app, something moves
@@ -7,6 +7,8 @@
 //	typed  after a text or a key
 //	home   after the Home button
 //	wide   after a turn
+//
+// With an .apk for its app it is a phone with Android: Back leads to `start`, and Home does nothing.
 //
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
@@ -91,10 +93,12 @@ type device struct {
 	parts map[string]*part
 	name  string
 	kind  string
-	next  int
-	shown uint32
-	begun time.Time
-	did   int
+
+	android bool
+	next    int
+	shown   uint32
+	begun   time.Time
+	did     int
 }
 
 func main() {
@@ -132,7 +136,7 @@ func run() error {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	log.Print("made-up device: connected")
-	d := &device{conn: conn, parts: parts, name: "start", kind: "h264", begun: time.Now()}
+	d := &device{conn: conn, parts: parts, name: "start", kind: "h264", begun: time.Now(), android: filepath.Ext(app) == ".apk"}
 	if err := errors.Join(d.hello(ctx), d.state(ctx, "running")); err != nil {
 		return err
 	}
@@ -220,8 +224,8 @@ func (d *device) hello(ctx context.Context) error {
 		return fmt.Errorf("the recording has no part %q in %s", d.name, d.kind)
 	}
 	hello := map[string]any{"t": "hello", "width": p.Width, "height": p.Height, "scale": 1, "codec": p.Codec, "device": "Made-up iPhone"}
-	if platform := os.Getenv("IOGRID_PLATFORM"); platform == "android" { // each order has it from the machine
-		hello["device"], hello["platform"] = "Made-up Android", platform
+	if d.android {
+		hello["device"], hello["platform"] = "Made-up Android", "android"
 	}
 	return d.say(ctx, hello)
 }
@@ -286,7 +290,11 @@ func (d *device) answer(ctx context.Context, m map[string]any) error {
 	case "text", "key":
 		return d.to(ctx, "typed")
 	case "button":
-		return errors.Join(d.to(ctx, "home"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
+		to := map[bool]string{false: "home", true: "start"}[d.android]
+		if (m["name"] == "back") != d.android {
+			return nil // the button of the other kind of phone
+		}
+		return errors.Join(d.to(ctx, to), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "restart":
 		return errors.Join(d.state(ctx, "launching"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "rotate":
