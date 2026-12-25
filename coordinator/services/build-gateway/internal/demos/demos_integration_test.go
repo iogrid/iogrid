@@ -1792,9 +1792,9 @@ SELECT 'old' || $1::int, link_id, workspace_id, person, '', 'ended', TRUE, now()
 		{[]int{60, 60, 60}, 240}, // the image was prepared: too few to say so
 		{[]int{400}, 400},        // longer than we thought is true at once
 		{[]int{61, 62, 63, 64, 65}, 400},
-		{[]int{66}, 66},   // ten, and the 400 is the longest of them
-		{[]int{500}, 400}, // the 400 is in the last ten still
-		{slices.Repeat([]int{70}, 9), 70},
+		{[]int{66}, 66},                   // ten, and the 400 is the longest of them
+		{[]int{500, 450}, 450},            // and now it is not any more
+		{slices.Repeat([]int{70}, 9), 70}, // what was before the last ten is forgotten
 	} {
 		started(c.starts...)
 		if got := e.state(d).UpTo; got != c.want {

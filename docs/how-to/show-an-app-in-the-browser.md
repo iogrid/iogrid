@@ -71,8 +71,9 @@ a new link.
 
 A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
-first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes today. The page says less by itself when the last starts were faster. He taps and
-swipes with the mouse or a finger, types, turns the phone, and starts the app again. The page
+first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes
+today. The page says less by itself when the last starts were faster. He taps and swipes with
+the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
@@ -108,4 +109,5 @@ counts, also when the visitor only waited or the app did not start. The results 
   A page of the web that your app opens inside itself stays, and can lead on to any other page.
 - **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Every server
   that your app calls sees the address of that line, and so its region, and so does who sees your app, if your app shows it.
-  An app that asks the phone itself where it is hears a made-up place, the same for each demo. We ourselves tell a visitor nothing about where the Mac is.
+  An app that asks the phone itself where it is hears a made-up place, the same for each demo. We ourselves tell a visitor
+  nothing about where the Mac is.
