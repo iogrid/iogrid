@@ -52,7 +52,9 @@ export const authConfig = {
     jwt: ({ token }) => keepSession(token),
     async session({ session, token }) {
       if (token.uid && session.user) {
-        (session.user as { id?: string }).id = token.uid as string;
+        const person = session.user as { id?: string; signedInAt?: unknown };
+        person.id = token.uid as string;
+        person.signedInAt = token.signedInAt;
       }
       // NextAuth names the end of a session that it would renew now. This one
       // is not renewed (`src/middleware.ts`): it ends when its token does.

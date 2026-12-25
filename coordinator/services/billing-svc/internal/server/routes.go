@@ -95,10 +95,9 @@ func Mount(d Deps) func(chi.Router) {
 		path, hh := billingv1connect.NewApiKeyServiceHandler(apiKeys, faults)
 		r.Mount(path, countKeyCalls(d.Callers, hh))
 
-		// Connect-RPC: EarningsService — headline-card surface for
-		// /provide/earnings (#324). gateway-bff fans the three
-		// GET /api/v1/provide/earnings/summary, GET /payout-method,
-		// PUT /payout-method routes onto these RPCs.
+		// Connect-RPC: EarningsService — what one machine earned, for
+		// GET /api/v1/admin/providers/{id}/earnings, and the payout
+		// method. An owner's earnings are at /v1/earnings.
 		earnings := NewEarningsHandler(d.Store)
 		ePath, eh := billingv1connect.NewEarningsServiceHandler(earnings, faults)
 		r.Mount(ePath, eh)

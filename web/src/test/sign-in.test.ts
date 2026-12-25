@@ -76,6 +76,16 @@ describe("the session", () => {
     const now = { ...old, idp: "identity-svc" };
     expect(keepSession(now)).toBe(now);
   });
+
+  it("carries the time of the sign-in, which keeping a session does not renew", async () => {
+    const token = { uid: "u-1", idp: "identity-svc", signedInAt: "2026-12-20T10:00:00.000Z" };
+    expect(authConfig.callbacks.jwt({ token } as never)).toBe(token);
+    const session = await authConfig.callbacks.session({
+      session: { user: { email: "a@example.org" } },
+      token,
+    } as never);
+    expect(session.user).toMatchObject({ id: "u-1", signedInAt: "2026-12-20T10:00:00.000Z" });
+  });
 });
 
 describe("plainAddress", () => {

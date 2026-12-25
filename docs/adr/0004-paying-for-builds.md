@@ -1,5 +1,7 @@
 # ADR 0004 — Builds are paid in advance, from a balance per workspace
 
+**Superseded by:** [ADR 0009](./0009-providers-earn.md), only for "Before payouts are switched on: a record of its own".
+
 Date: 2026-12-24. Issue #868. Builds on [ADR 0001](./0001-ios-build-isolation.md) and
 [ADR 0003](./0003-ios-build-delivery.md) (what a build is). **One thing only:** a workspace pays for its iOS builds from a
 prepaid balance, first with test credit from an operator, then with test credit bought through Ping. Payouts to the

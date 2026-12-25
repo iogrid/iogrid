@@ -33,6 +33,12 @@ const (
 	UnknownAlarm       = "unknown_alarm"
 	GrantTooLarge      = "grant_too_large"
 	GrantsUsedUp       = "grants_used_up"
+	AlreadyPaidOut     = "already_paid_out"
+	BadWallet          = "bad_wallet"
+	BadSignature       = "bad_signature"
+	NumberExpired      = "number_expired"
+	WalletTaken        = "wallet_taken"
+	NothingToUndo      = "nothing_to_undo"
 )
 
 // What a customer waits for when the answer is TryAgainLater: it fits once the
@@ -69,9 +75,18 @@ type Limits struct {
 	WorkspaceOpenBuilds int
 	GrantMax            int64
 	GrantsPerDay        int64 // of all workspaces, in 24 hours
+
+	EarningAge time.Duration // from the close of a build until what it earned is payable
+	WalletWait time.Duration // from the day a wallet is set until it can be paid to
+
+	Payouts           bool // false: no payout is approved
+	PayoutMin         int64
+	PayoutOwnerPerDay int64
+	PayoutAllPerDay   int64 // of all owners together
 }
 
-// Ledger is the only writer of the tables of the migrations 0011 and 0016.
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016, but for
+// payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool
 	limits Limits
@@ -330,6 +345,8 @@ func (l *Ledger) Good(ctx context.Context, build string) (*Hold, string, error) 
 type Run struct {
 	Started, Finished time.Time
 	ProviderID        uuid.UUID
+	OwnerID           *uuid.UUID // of the Mac, when the build ended; nil when nobody knows
+	OrderedBy         *uuid.UUID // the user who ordered the build; nil when nobody knows
 }
 
 func (r *Run) minutes(reserved int) int {
@@ -346,7 +363,7 @@ func StartedMinutes(d time.Duration) int {
 }
 
 // Close ends the hold of a build: without a run the workspace gets everything
-// back, with one all but the charge.
+// back, with one all but the charge, and the owner of the Mac earns his share of it.
 func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, run *Run) (Hold, error) {
 	var out Hold
 	err := l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
@@ -390,6 +407,11 @@ func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, r
 					"Build %s was charged %d minutes when it was closed. A later call said something else (%d minutes) and changed nothing.",
 					build, h.ChargedMinutes, minutes))
 		}
+		if run != nil {
+			if no, err := l.earn(ctx, tx, *h, *run); no != nil || err != nil {
+				return no, err
+			}
+		}
 		out = *h
 		return nil, nil
 	})
@@ -415,8 +437,8 @@ func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, mac *uuid.UUID, wh
 	return find(ctx, tx, h.BuildID)
 }
 
-// Refund gives the whole charge of a build back. An open hold it closes with
-// nothing; for a build that cost nothing there is nothing to do.
+// Refund gives the whole charge of a build back and takes back what it earned. An open
+// hold it closes with nothing; for a build that cost nothing there is nothing to do.
 func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, error) {
 	h, err := find(ctx, l.pool, build)
 	if err != nil {
@@ -435,6 +457,9 @@ func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, erro
 		case h.ClosedAt == nil:
 			h, err = end(ctx, tx, *h, 0, nil, who, why)
 		case h.ChargedMinutes > 0 && !h.Refunded:
+			if no, err := reverse(ctx, tx, build); no != nil || err != nil {
+				return no, err
+			}
 			err = post(ctx, tx, entry{h.WorkspaceID, "refund", build, h.Charged(), 0, who, why})
 			h.Refunded = true
 		}

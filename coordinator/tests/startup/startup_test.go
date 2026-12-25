@@ -13,7 +13,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +55,7 @@ type world struct {
 type service struct {
 	name      string            // services/*/cmd/<name>
 	database  bool              // DATABASE_BINDING_DIR
-	table     string            // a table that exists when the migrations have run
+	table     string            // a table that exists when the migrations have run, "" = it has none
 	valkey    bool              // REDIS_URL with a database number, and REDIS_PASSWORD_FILE
 	nats      bool              // NATS_URL and NATS_CREDENTIALS_FILE
 	secrets   []string          // each as <name>_FILE
@@ -229,6 +231,13 @@ func table(t *testing.T) []service {
 			},
 		},
 		{
+			// No table: billing-svc makes them. Without them, and without a node, it pays nobody and runs on.
+			name: "payout-svc", database: true, secrets: []string{"SOLANA_RPC_URL"},
+			env: map[string]string{"IOGRID_PAYOUT_KEY_PATH": payingKey(t, tmp),
+				"IOGRID_PAYOUT_GENESIS":   "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+				"GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
+		},
+		{
 			name: "vpn-gateway", // reads no secret
 			// The address starts the weekly refresh, which has to end with the service.
 			env: map[string]string{"BLOCKLIST_URL": "http://127.0.0.1:1/"},
@@ -252,6 +261,24 @@ func demoKit(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return writeFile(t, dir, "demo-kit.tar.gz", b.String())
+}
+
+// payingKey writes a new key as the tools of Solana do: its 64 bytes as numbers.
+func payingKey(t *testing.T, dir string) string {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	numbers := make([]int, len(key))
+	for i, b := range key {
+		numbers[i] = int(b)
+	}
+	raw, err := json.Marshal(numbers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeFile(t, dir, "key.json", string(raw))
 }
 
 // entry returns one service of the table, with files that no other test has.
@@ -634,6 +661,9 @@ func opensLate(t *testing.T, to string) string {
 
 func (r *run) hasTable(t *testing.T, name string) {
 	t.Helper()
+	if name == "" {
+		return
+	}
 	cfg := r.w.pg.admin.Config().Copy()
 	cfg.Database = r.db.database
 	ctx := context.Background()

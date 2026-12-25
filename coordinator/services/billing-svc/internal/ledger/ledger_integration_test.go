@@ -114,6 +114,25 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 	if err := rows.Err(); err != nil {
 		t.Errorf("the sums were not compared: %v", err)
 	}
+	checkEarnings(t, pool)
+}
+
+// checkEarnings: every charge has one earning that fits it, and every payout its builds.
+func checkEarnings(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	l := New(pool, Limits{})
+	if err := l.checkBooks(context.Background()); err != nil {
+		t.Errorf("the books were not checked: %v", err)
+	}
+	alarms, err := l.OpenAlarms(context.Background())
+	if err != nil {
+		t.Errorf("the alarms were not read: %v", err)
+	}
+	for _, a := range alarms {
+		if a.Kind == "books_do_not_balance" {
+			t.Error(a.Text)
+		}
+	}
 }
 
 func build() string { return strings.ReplaceAll(uuid.NewString(), "-", "") }
@@ -302,7 +321,7 @@ func TestCloseTwice(t *testing.T) {
 		refused(t, err, "", "")
 	}
 	l.has(t, ws, 93, 0)
-	if n := l.count(t, `alarm`); n != 0 {
+	if n := l.count(t, `alarm WHERE kind <> 'earning_without_owner'`); n != 0 {
 		t.Errorf("%d alarms about a close that was only repeated", n)
 	}
 

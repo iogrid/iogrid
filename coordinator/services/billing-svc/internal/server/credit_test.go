@@ -40,7 +40,7 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	n := 0
 	if err := chi.Walk(routes, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		n++
-		path = strings.NewReplacer("{buildID}", aBuild, "{workspaceID}", aWorkspace, "{id}", "7").Replace(path)
+		path = strings.NewReplacer("{buildID}", aBuild, "{workspaceID}", aWorkspace, "{ownerID}", aWorkspace, "{id}", "7").Replace(path)
 		for name, c := range map[string]struct {
 			token  string // of billing-svc
 			header []string
@@ -59,8 +59,8 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 11 {
-		t.Errorf("%d routes were tried, want 11", n)
+	if n != 18 {
+		t.Errorf("%d routes were tried, want 18", n)
 	}
 }
 
@@ -77,6 +77,8 @@ func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
 		{aHold + "/refund", `{"by":"x","reason":"%s"}`, 2000},
 		{"/v1/credit/grants", `{"id":"` + aWorkspace + `",` + ws + `,"amount":"5","by":"x","reason":"%s"}`, 2000},
 		{"/v1/credit/accounts/" + aWorkspace + "/freeze", `{"frozen":true,"by":"x","reason":"%s"}`, 2000},
+		{"/v1/earnings/" + aWorkspace + "/stop", `{"stopped":true,"by":"%s","reason":"x"}`, 200},
+		{"/v1/earnings/" + aWorkspace + "/stop", `{"stopped":true,"by":"x","reason":"%s"}`, 2000},
 		{"/v1/alarms", `{"kind":"%s","reference":"x","text":"x"}`, 200},
 		{"/v1/alarms", `{"kind":"x","reference":"%s","text":"x"}`, 200},
 		{"/v1/alarms", `{"kind":"x","reference":"x","text":"%s"}`, 2000},
@@ -135,6 +137,11 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{"/v1/credit/accounts/" + aWorkspace + "/freeze", `{"by":"x","reason":"x"}`},
 		{"/v1/credit/accounts/" + aWorkspace + "/freeze", `{"frozen":true,"reason":"x"}`},
 		{"/v1/credit/accounts/x/freeze", `{"frozen":true,"by":"x","reason":"x"}`},
+		{"/v1/earnings/" + aWorkspace + "/stop", `{"by":"x","reason":"x"}`},
+		{"/v1/earnings/" + aWorkspace + "/stop", `{"stopped":true,"by":"x"}`},
+		{"/v1/earnings/x/stop", `{"stopped":true,"by":"x","reason":"x"}`},
+		{"/v1/earnings/00000000-0000-0000-0000-000000000000/stop", `{"stopped":true,"by":"x","reason":"x"}`},
+		{aHold + "/close", `{` + ws + `,` + run + `,"owner_user_id":"x"}`},
 		{"/v1/alarms", `{"kind":"x","reference":"x"}`},
 		{"/v1/alarms/x/close", `{"by":"x"}`},
 		{"/v1/alarms/7/close", `{}`},

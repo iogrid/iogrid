@@ -28,6 +28,7 @@ coordinator/
 │   ├── proxy-gateway/       SOCKS5 / HTTP-CONNECT customer entrypoint
 │   ├── build-gateway/       iOS-CI scheduling entrypoint (Mac providers + S3); links to demos
 │   ├── demo-gateway/        WebSockets of a demo in the browser, between the visitor and the Mac
+│   ├── payout-svc/          Sends the owners of Macs what they earned (test network); holds the paying key, nobody calls it
 │   ├── vpn-svc/             VPN session + peer config control plane (mobile consume-only)
 │   └── vpn-gateway/         VPN data-plane entrypoint
 └── charts/iogrid/                       # Helm chart for the coordinator services
