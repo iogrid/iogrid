@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -100,6 +101,9 @@ func shell(script string, root bool) error {
 			err = probeDoes(strings.Fields(way)[0], line)
 		case strings.HasPrefix(what, "am start"):
 			err = start(strings.Trim(last, "'"))
+		case strings.HasPrefix(line, "dumpsys window | grep ' StatusBar}'"), what == "true":
+		case what == "pidof com.android.systemui":
+			fmt.Println(face(time.Now()))
 		case what == "dumpsys window |":
 			fmt.Printf("  mCurrentFocus=Window{1 u0 %s}\n", asks("front"))
 		case what == "ip route show":
@@ -119,6 +123,9 @@ func shell(script string, root bool) error {
 			err = say("home", last)
 		case strings.HasPrefix(what, "pm disable-user"):
 			err = add("off", last)
+			if last == theirs[0].name && asks("face") != "stays" {
+				err = errors.Join(err, say("face", strconv.FormatInt(time.Now().Add(faceEnds).UnixMilli(), 10)))
+			}
 		case what == "cmd statusbar send-disable-flag":
 			err = bar(words[3:])
 		case what == "dumpsys statusbar":
@@ -134,6 +141,21 @@ func shell(script string, root bool) error {
 		}
 	}
 	return nil
+}
+
+// When the home app is off the interface of the real one ends too, a moment later, and is back after another one.
+const faceEnds, faceBack = 300 * time.Millisecond, 200 * time.Millisecond
+
+// face is the process of the interface at this time.
+func face(at time.Time) string {
+	ends, err := strconv.ParseInt(asks("face"), 10, 64)
+	switch since := at.Sub(time.UnixMilli(ends)); {
+	case err != nil || since < 0:
+		return "688"
+	case since < faceBack:
+		return ""
+	}
+	return "2186"
 }
 
 func start(activity string) error {
@@ -339,6 +361,7 @@ func eye() error {
 	}()
 	fmt.Println("ready")
 	var shown glass
+	with := face(time.Now()) // a mirror ends with the interface that was there when it was opened
 	front, runs := "", "?"
 	for {
 		select {
@@ -368,7 +391,7 @@ func eye() error {
 			fmt.Println("alive " + runs)
 		}
 		now.front, now.wide = front, asks("wide") != ""
-		if room && now != shown {
+		if room && now != shown && face(time.Now()) == with {
 			shown, room = now, false
 			width, height, stride, pixels := now.paint()
 			if _, err := file.WriteAt(pixels, 0); err != nil {

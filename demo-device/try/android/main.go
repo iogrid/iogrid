@@ -715,10 +715,16 @@ func (v *visitor) keyboard() error {
 	return nil
 }
 
-// inFront says what of Android has the glass.
+// inFront says what of Android has the glass. Our mirror is a display of its own, where nothing has it.
 func inFront() string {
-	said, _ := shell("dumpsys window | grep -m1 mCurrentFocus")
-	return strings.TrimSpace(said)
+	said, _ := shell("dumpsys window | grep mCurrentFocus=")
+	front := ""
+	for line := range strings.Lines(said) {
+		if front = strings.TrimSpace(line); !strings.HasSuffix(front, "=null") {
+			break
+		}
+	}
+	return front
 }
 
 // glass: nothing of Android comes from its edges, and home does nothing.
@@ -739,7 +745,9 @@ func (v *visitor) glass() error {
 	at := v.send(`{"t":"button","name":"home"}`)
 	_, away := hears(at, 1500*time.Millisecond, is("away"))
 	v.verdict(!away, "home does nothing")
-	at = v.send(`{"t":"button","name":"back"}`)
+	at = v.send(`{"t":"button","name":"back"}`) // closes the keyboard, which is open since the typing, and the app hears nothing of it
+	time.Sleep(time.Second)
+	v.send(`{"t":"button","name":"back"}`)
 	_, key := hears(at, 3*time.Second, func(e event) bool { return e.what == "key" && e.more == "4" })
 	v.verdict(key, "back arrives in the app")
 	time.Sleep(3 * time.Second)

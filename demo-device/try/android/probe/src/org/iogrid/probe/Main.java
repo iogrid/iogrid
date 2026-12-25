@@ -99,22 +99,53 @@ public final class Main extends Activity {
         }
         try {
             switch (way) {
-                case "link" -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")));
-                case "settings" -> startActivity(new Intent(Settings.ACTION_SETTINGS));
-                case "dial" -> startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550100")));
-                case "store" -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=org.example")));
-                case "share" -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "a text"), "Share"));
-                case "file" -> startActivity(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));
-                case "ask" -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-                case "home" -> startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
-                case "wide" -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-                case "upright" -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-                case "moves" -> board.moves(true);
-                case "rests" -> board.moves(false);
-                case "web" -> web();
-                case "net" -> new Thread(() -> net(intent.getStringExtra("places").split(","))).start();
-                case "crash" -> throw new IllegalStateException("as the trial asked");
-                default -> say("unknown " + way);
+                case "link":
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")));
+                    break;
+                case "settings":
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    break;
+                case "dial":
+                    startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550100")));
+                    break;
+                case "store":
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=org.example")));
+                    break;
+                case "share":
+                    startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "a text"), "Share"));
+                    break;
+                case "file":
+                    startActivity(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));
+                    break;
+                case "ask":
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+                    break;
+                case "home":
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+                    break;
+                case "wide":
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                    break;
+                case "upright":
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    break;
+                case "moves":
+                    board.moves(true);
+                    break;
+                case "rests":
+                    board.moves(false);
+                    break;
+                case "web":
+                    web();
+                    break;
+                case "net":
+                    new Thread(() -> net(intent.getStringExtra("places").split(","))).start();
+                    break;
+                case "crash":
+                    throw new IllegalStateException("as the trial asked");
+                default:
+                    say("unknown " + way);
+                    break;
             }
             say("did " + way);
         } catch (ActivityNotFoundException none) {

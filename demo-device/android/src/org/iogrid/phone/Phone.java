@@ -65,20 +65,14 @@ final class Phone {
         return top == null ? "-" : top.flattenToString();
     }
 
-    /** Whether a process of this package is there. */
-    static synchronized boolean runs(String name) throws Exception {
+    /** The programs that run. */
+    @SuppressWarnings("unchecked") // List<RunningAppProcessInfo>, IActivityManager.aidl
+    static synchronized List<ActivityManager.RunningAppProcessInfo> running() throws Exception {
         if (programs == null) {
             programs = ActivityManager.class.getMethod("getService").invoke(null);
         }
-        Object all = call(Class.forName("android.app.IActivityManager").getMethod("getRunningAppProcesses"), programs);
-        for (Object one : (List<?>) all) {
-            for (String p : ((ActivityManager.RunningAppProcessInfo) one).pkgList) {
-                if (p.equals(name)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return (List<ActivityManager.RunningAppProcessInfo>) call(
+                Class.forName("android.app.IActivityManager").getMethod("getRunningAppProcesses"), programs);
     }
 
     static final int AT_ONCE = 0;

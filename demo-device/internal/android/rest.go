@@ -102,6 +102,10 @@ func (p *Phone) Rest(ctx context.Context) error {
 			}
 		}
 	}
+	before, err := p.face(ctx)
+	if err != nil {
+		return err
+	}
 	script := "cmd package set-home-activity " + home + "\n"
 	for _, one := range off {
 		script += "pm disable-user --user 0 " + one + "\n"
@@ -112,11 +116,42 @@ func (p *Phone) Rest(ctx context.Context) error {
 	if _, err := p.Root(ctx, 2*time.Minute, script); err != nil {
 		return err
 	}
+	if err := p.anew(ctx, before); err != nil {
+		return err
+	}
 	if err := p.closed(ctx); err != nil {
 		return fmt.Errorf("the rest of the phone cannot be closed, so there is no demo: %w", err)
 	}
 	p.Log("the visitor can use the app and nothing else of the phone, %d programs are off: %.1f s", len(off), time.Since(from).Seconds())
 	return nil
+}
+
+// face is the process of Android's interface: the bars, and how one app goes over into another. It is empty as long as its bar is not
+// on the glass.
+func (p *Phone) face(ctx context.Context) (string, error) {
+	said, err := adb(ctx, time.Minute, "shell", "dumpsys window | grep ' StatusBar}' > /dev/null && pidof com.android.systemui; true")
+	return strings.TrimSpace(said), err
+}
+
+var faceTime = 5 * time.Second // another one in tests
+
+// anew waits until the interface of Android has begun once more. When it hears that the home app is off it looks for a part of that app,
+// finds nothing and ends (OverviewProxyService of Android 14, 0.5 s later); the new one does without. What asks the interface before
+// that asks one that is about to go, and a mirror of the glass goes with it. When it does not end there is nothing to wait for.
+func (p *Phone) anew(ctx context.Context, before string) error {
+	for end := time.Now().Add(faceTime); time.Now().Before(end) && ctx.Err() == nil; wait(ctx, 50*time.Millisecond) {
+		now, err := p.face(ctx)
+		if err != nil {
+			return err
+		}
+		if now != "" && now != before {
+			return nil
+		}
+	}
+	if ctx.Err() == nil {
+		p.Log("Android's interface has not begun anew within %v", faceTime)
+	}
+	return ctx.Err()
 }
 
 // The bits of Android 14 for what the bar at the top and the buttons may not do (View.java, STATUS_BAR_DISABLE_*).
