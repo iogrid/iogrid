@@ -282,6 +282,10 @@ func phoneWhileBillingIsAway(t *testing.T, w *world) {
 	page := w.visit(t, w.lastTwoMinutes(t, m))
 	page.until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
 	began := time.Now()
+	// Without this answer the phone would run on for a while, and rightly (TestQuota_AwayForAWhile).
+	page.until("the answer that nothing is left", func(_ bool, m map[string]any) bool {
+		return m["t"] == "warning" && m["reason"] == "no_credit"
+	})
 	w.billing.kill()
 	// The books of the cases after this one need the ledger, also when this
 	// one fails.
@@ -293,7 +297,7 @@ func phoneWhileBillingIsAway(t *testing.T, w *world) {
 		t.Errorf("the end: reason %q", reason)
 	}
 	if after := time.Since(began); after < 90*time.Second || after > 150*time.Second {
-		t.Errorf("ended %s after billing-svc went away, two minutes were paid", after.Round(time.Second))
+		t.Errorf("two minutes were paid, and it ran %s", after.Round(time.Second))
 	}
 	back()
 	w.twoMinutesPaid(t, m)
