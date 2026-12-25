@@ -2648,6 +2648,13 @@ async fn an_iphone_that_forgot_its_programs_gets_into_no_image() {
     let line = "the iPhone does not name Safari and Settings";
     assert!(why.contains(line), "{why}");
     assert_eq!(mac.images(), [first.name]);
+
+    // It never names them again, so the next try takes a new one.
+    let fault = mac.path(MAKING_HOME).join("writes-nothing-down");
+    std::fs::remove_file(fault).unwrap();
+    let image = images.run(&job, |_| {}).await.unwrap();
+    let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+    assert_eq!(iphone, "whole\n");
 }
 
 // The one for demos, by the same rule as the program that shows them.
