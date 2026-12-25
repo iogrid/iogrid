@@ -33,18 +33,19 @@ async function begin(settings: Record<string, string>) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
   const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
-  const program = (service: string, pkg: string, to: string) =>
-    execFileSync("go", ["build", "-o", to, pkg], {
-      cwd: path.join(services, service),
+  // With the tag the direct way takes the addresses of this machine.
+  const program = (folder: string, pkg: string, to: string) =>
+    execFileSync("go", ["build", "-tags", "demo_inner", "-o", to, pkg], {
+      cwd: path.join(root, folder),
       env: { ...process.env, GOWORK: "off", CGO_ENABLED: "0" },
       stdio: "inherit",
     });
-  program("build-gateway", "./cmd/build-gateway", path.join(tmp, "build-gateway"));
-  program("demo-gateway", "./cmd/demo-gateway", path.join(tmp, "demo-gateway"));
+  program("coordinator/services/build-gateway", "./cmd/build-gateway", path.join(tmp, "build-gateway"));
+  program("coordinator/services/demo-gateway", "./cmd/demo-gateway", path.join(tmp, "demo-gateway"));
 
   const kit = path.join(tmp, "kit");
   mkdirSync(kit);
-  program("demo-gateway", "./internal/made-up-device", path.join(kit, "made-up-device"));
+  program("demo-device", "./internal/made-up-device", path.join(kit, "made-up-device"));
   for (const f of ["run.sh", "recording.bin"]) copyFileSync(path.join(services, "demo-gateway/testdata", f), path.join(kit, f));
   execFileSync("tar", ["-czf", path.join(tmp, "kit.tar.gz"), "-C", kit, "."]);
 
@@ -85,6 +86,7 @@ async function begin(settings: Record<string, string>) {
       BUILD_GATEWAY_DEMO_PAGE_URL: `${site}/demo`,
       BUILD_GATEWAY_DEMO_DEVICE_URL: outside.replace("http", "ws"),
       BUILD_GATEWAY_DEMO_KIT: path.join(tmp, "kit.tar.gz"),
+      BUILD_GATEWAY_DEMO_STUN: "stun.invalid:3478", // nobody outside is asked
       ...settings,
     }),
     demos: run("demo-gateway", demos, {

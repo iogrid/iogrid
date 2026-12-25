@@ -113,7 +113,8 @@ program of the phone (`closed.go`).
   - The encoder makes Constrained Baseline since then, for both ways: High is not in every browser's WebRTC.
   - **`DEMO_DIRECT=off`** in the environment switches it off, for an owner who does not want that a visitor's browser learns the
     address of his line. Unset or `on` is on; any other word is off.
-  - `internal/visitor` is the other end for tests and trials.
+  - `internal/visitor` is the other end for tests and trials. `internal/made-up-device` is a device without a phone: it plays a
+    recording, for the tests with a browser.
 - **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
   letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows

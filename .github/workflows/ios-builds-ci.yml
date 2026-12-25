@@ -18,6 +18,8 @@ on:
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/services/demo-gateway/**'
       - 'coordinator/tests/builds/**'
+      - 'demo-device/go.*'
+      - 'demo-device/internal/**'
       - 'cmd/iogrid/**'
       - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
@@ -36,6 +38,8 @@ on:
       - 'coordinator/services/build-gateway/**'
       - 'coordinator/services/demo-gateway/**'
       - 'coordinator/tests/builds/**'
+      - 'demo-device/go.*'
+      - 'demo-device/internal/**'
       - 'cmd/iogrid/**'
       - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
@@ -85,6 +89,7 @@ jobs:
             coordinator/shared/go.sum
             coordinator/services/*/go.sum
             coordinator/tests/builds/go.sum
+            demo-device/go.sum
 
       - name: Cache cargo registry + target
         uses: actions/cache@v4
