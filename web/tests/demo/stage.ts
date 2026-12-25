@@ -29,6 +29,36 @@ export type Stage = Awaited<ReturnType<typeof startStage>>;
 
 export const startStage = (settings: Record<string, string> = {}) => onFreePorts(() => begin(settings));
 
+/** This website as in its image. It takes `outside` for the address of the two services. */
+function website(port: number, tmp: string, outside: string) {
+  const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
+  return new Service("web", port, { file: process.execPath, args, cwd }, {
+    PORT: String(port),
+    HOSTNAME: "127.0.0.1",
+    AUTH_URL: `http://localhost:${port}`,
+    AUTH_TRUST_HOST: "true",
+    AUTH_SECRET: randomBytes(24).toString("hex"),
+    IOGRID_BUILD_URL: outside,
+  }, "/healthz");
+}
+
+/** Only the website, for a test that stands in for all the rest. It needs `pnpm build`, and nothing else. */
+export const startWebsite = (outside: string) =>
+  onFreePorts(async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
+    const port = await freePort();
+    const web = website(port, tmp, outside);
+    const stop = async () => {
+      await web.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    };
+    await web.start().catch(async (err: unknown) => {
+      await stop();
+      throw err;
+    });
+    return { site: `http://localhost:${port}`, log: () => web.log(), stop };
+  });
+
 async function begin(settings: Record<string, string>) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
@@ -95,17 +125,7 @@ async function begin(settings: Record<string, string>) {
       BUILD_GATEWAY_URL: `http://127.0.0.1:${builds}`,
       DEMO_GATEWAY_ORIGINS: site,
     }),
-    web: (() => {
-      const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
-      return new Service("web", web, { file: process.execPath, args, cwd }, {
-        PORT: String(web),
-        HOSTNAME: "127.0.0.1",
-        AUTH_URL: site,
-        AUTH_TRUST_HOST: "true",
-        AUTH_SECRET: randomBytes(24).toString("hex"),
-        IOGRID_BUILD_URL: outside,
-      }, "/healthz");
-    })(),
+    web: website(web, tmp, outside),
   };
   const front = await startEdge(edge, { builds, demos });
 

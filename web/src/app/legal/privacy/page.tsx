@@ -51,10 +51,12 @@ export default function PrivacyPage() {
         Storage (artifact + audit log archive), Cloudflare (CDN), and the
         applicable on-chain primitives for $GRID settlement. A full
         subprocessor list will be published before paid launch. Public STUN
-        servers of Google and Cloudflare see your IP address when you run the
-        command <code>iogrid vpn doctor</code>, and while you run an earlier
-        version of the provider daemon. Newer versions ask only our own servers
-        for the address of your home.
+        servers of Google and Cloudflare see your IP address when you use a demo
+        of an app, unless you send everything through iogrid; when your Mac
+        runs such a demo; when you run the
+        command <code>iogrid vpn doctor</code>; and while you run an earlier
+        version of the provider daemon. For the VPN, newer versions ask only our
+        own servers for the address of your home.
       </p>
     </LegalPage>
   );
