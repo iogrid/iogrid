@@ -1,3 +1,5 @@
+import { REFERENCE, call, isObject } from "@/lib/visitor-call";
+
 import { isDemoState, type DemoState } from "./protocol";
 
 /** The calls of a visitor (docs/how-to/show-an-app-in-the-browser.md). */
@@ -5,37 +7,6 @@ import { isDemoState, type DemoState } from "./protocol";
 export interface Started extends DemoState {
   id: string;
   viewer_key: string;
-}
-
-/** `refused` is the word of the server, or one of ours: `offline`, `failed`. */
-export type Answer<T> = { ok: true; value: T } | { ok: false; refused: string };
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-
-async function call<T>(
-  url: string,
-  init: { body?: unknown; key?: string },
-  isRight: (v: Record<string, unknown>) => boolean,
-): Promise<Answer<T>> {
-  try {
-    const answer = await fetch(url, {
-      method: "POST",
-      headers: {
-        ...(init.body !== undefined && { "Content-Type": "application/json" }),
-        ...(init.key !== undefined && { Authorization: `Bearer ${init.key}` }),
-      },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      cache: "no-store",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(30_000),
-    });
-    const value: unknown = await answer.json().catch(() => null);
-    if (answer.ok) return isObject(value) && isRight(value) ? { ok: true, value: value as T } : { ok: false, refused: "failed" };
-    return { ok: false, refused: isObject(value) && typeof value.error === "string" ? value.error : "failed" };
-  } catch {
-    return { ok: false, refused: "offline" };
-  }
 }
 
 /** Starts a demo for the reference of a link. */
@@ -56,7 +27,6 @@ export const socketUrl = (base: string, id: string) =>
 const PLACE = "iogrid-demo";
 /** No demo lasts longer, with all the waiting before it. */
 const KEPT_FOR = 60 * 60_000;
-const REFERENCE = /^[A-Za-z0-9_-]{43}$/;
 
 /** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `remember`. */
 export interface Memory {

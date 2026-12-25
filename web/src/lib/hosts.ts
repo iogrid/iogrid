@@ -27,6 +27,39 @@ export function buildUrl(): string {
 }
 
 /**
+ * Where one gets the app that opens an install link (/install/b, /install/i). Empty: it is not
+ * out yet, and the page says so. Only an https address counts, because people press on it.
+ */
+export function installAppUrl(): string {
+  const value = process.env.IOGRID_INSTALL_APP_URL ?? "";
+  if (!value) return "";
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (url?.protocol === "https:" && !url.username && !url.password) return url.href;
+  notUsed("IOGRID_INSTALL_APP_URL", "an https address without a login");
+  return "";
+}
+
+/**
+ * The same app as Apple names it, <prefix>.<identifier>: iOS opens an install link in the app
+ * that /.well-known/apple-app-site-association names. Empty: in none.
+ */
+export function installAppId(): string {
+  const value = process.env.IOGRID_INSTALL_APP_ID ?? "";
+  if (!value || /^[A-Z0-9]{10}\.[A-Za-z0-9.-]{1,155}$/.test(value)) return value;
+  notUsed("IOGRID_INSTALL_APP_ID", "<prefix of ten characters>.<bundle identifier>");
+  return "";
+}
+
+const said = new Set<string>();
+
+/** Once in the log, and the page goes on without the setting. */
+function notUsed(name: string, what: string) {
+  if (said.has(name)) return;
+  said.add(name);
+  console.error(`${name} is not used: it is not ${what}`);
+}
+
+/**
  * Host and port of the proxy that customers connect to; empty when this
  * installation has none. gateway-bff has the same setting for the answer to a
  * new customer.

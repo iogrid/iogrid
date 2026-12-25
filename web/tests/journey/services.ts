@@ -36,13 +36,14 @@ export class Service {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  async start() {
+  /** `more` are settings for this start only. */
+  async start(more: Record<string, string> = {}) {
     // Else the answer below could be somebody else's.
     if (!(await isFree(this.port))) throw new Error(`${this.name}: address already in use: ${this.url}`);
     const { file, args, cwd } = this.command;
     const child = spawn(file, args, {
       cwd,
-      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env },
+      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env, ...more },
     });
     this.child = child;
     let ended = false;

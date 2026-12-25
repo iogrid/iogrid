@@ -3,12 +3,12 @@
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
+import { Message } from "@/components/visitor-message";
 import { Awake } from "@/lib/demo/awake";
 import { lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
 import { REFUSALS, type Words } from "@/lib/demo/words";
 
-import { FocusedHeading } from "./heading";
 import { Player } from "./player";
 
 type Stage =
@@ -143,19 +143,6 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
         <li>A simulated iPhone has no camera, no push messages, no VPN and no phone calls.</li>
         <li>The app is not ours. Do not type a real password or a card number into it.</li>
       </ul>
-    </div>
-  );
-}
-
-function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
-  React.useEffect(() => {
-    document.title = `${title} — iogrid`; // he may be in another tab
-  }, [title]);
-  return (
-    <div className="container-page max-w-3xl py-16 sm:py-24">
-      <FocusedHeading className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</FocusedHeading>
-      <p className="mt-4 text-lg text-muted-foreground">{text}</p>
-      <div className="mt-8">{children}</div>
     </div>
   );
 }

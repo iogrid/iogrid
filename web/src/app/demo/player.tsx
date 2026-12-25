@@ -5,6 +5,7 @@ import { Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FocusedHeading } from "@/components/visitor-message";
 import { demoState, isPhone, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Fingers, other, type Point } from "@/lib/demo/fingers";
@@ -26,8 +27,6 @@ import {
   type Words,
 } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
-
-import { FocusedHeading } from "./heading";
 
 interface Props {
   buildUrl: string;

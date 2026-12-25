@@ -108,8 +108,8 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Only /demo has it (src/middleware.ts): a page for strangers with a strict policy, on
-  // which nothing runs that it does not need. No statistics, no wallet, no toasts.
+  // Only the pages for whoever has a link have it (src/middleware.ts). Their policy is strict,
+  // and nothing runs there that they do not need: no statistics, no wallet, no toasts.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // `suppressHydrationWarning` is required by next-themes — the

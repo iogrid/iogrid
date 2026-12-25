@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { installAppId } from "@/lib/hosts";
+
 /**
  * GET /.well-known/apple-app-site-association — Apple App Site Association
  * (AASA) for iogrid Universal Links.
@@ -35,6 +37,16 @@ const APP_BUNDLE_ID = "io.iogrid.app";
 const APP_ID = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
 
 /**
+ * The app that opens an install link (docs/adr/0005-install-links.md, section 6), from a setting:
+ * it is not our app. Exactly the two addresses of such a link, without a pattern. Our own app must
+ * name nothing below /install/, or iOS could open the link there.
+ */
+function installLinks() {
+  const id = installAppId();
+  return id ? [{ appIDs: [id], components: [{ "/": "/install/b" }, { "/": "/install/i" }] }] : [];
+}
+
+/**
  * Build the AASA document. Paths cover the Direction-B entry (`/buy-vpn`)
  * and the VPN activation surface (`/vpn`), matching the scheme table in
  * docs/MULTI_TENANT_MATRIX.md.
@@ -55,6 +67,7 @@ function buildAasa() {
             { "/": "/vpn/*" },
           ],
         },
+        ...installLinks(),
       ],
     },
     webcredentials: {
@@ -63,8 +76,9 @@ function buildAasa() {
   };
 }
 
-// AASA content is deterministic per deploy; allow static optimisation.
-export const dynamic = "force-static";
+// Made for each request, not at build time: one image is built for all installations, and
+// each has its own setting. The cache below keeps the requests few.
+export const dynamic = "force-dynamic";
 
 export function GET() {
   return NextResponse.json(buildAasa(), {
