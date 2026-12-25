@@ -254,6 +254,22 @@ func TestInstall_TheWholeWay(t *testing.T) {
 		t.Errorf("%d and %d bytes are not the file with %d", len(first), len(rest), installed.Statement.Size)
 	}
 
+	// It is on the iPhone. A week later the helper asks before it renews, and then the app goes.
+	const current, events = "/v1/installs/current", "/v1/installs/events"
+	for i, event := range []string{"installed", "renewed"} {
+		got := pods[i].must(200, "GET", current, installed.Key, nil)
+		app, _ := got["installed"].(map[string]any)
+		if statement, _ := app["statement"].(map[string]any); got["kind"] != "own" || app["name"] != "My Demo" || statement["sha256"] != installed.Statement.SHA256 {
+			t.Errorf("what is installed: %v", got)
+		}
+		pods[i].must(204, "POST", events, installed.Key, []byte(`{"event":"`+event+`","sha256":"`+installed.Statement.SHA256+`"}`))
+	}
+	for _, p := range pods {
+		p.must(204, "DELETE", current, installed.Key, nil)
+	}
+	two.must(401, "GET", current, installed.Key, nil)
+	one.must(401, "GET", path, installed.Key, nil)
+
 	for _, p := range pods {
 		p.staysSmall(fmt.Sprintf("with an app of %d MB", size))
 	}
@@ -322,5 +338,7 @@ func TestInstall_ALotFromABuild(t *testing.T) {
 	at32(410, "POST", "/v1/installs", "", body)
 	at32(200, "GET", "/v1/installs/current/app", key, nil)
 	at32(200, "GET", "/v1/installs/current/rights", key, nil)
+	at32(200, "GET", "/v1/installs/current", key, nil)
+	at32(204, "DELETE", "/v1/installs/current", key, nil)
 	p.staysSmall("with 500 rights and 32 callers at once")
 }

@@ -131,7 +131,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+/state)?$"}}, {path: {type: Exact, value: /v1/install-links/lookup}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+/state)?$"}}, {path: {type: Exact, value: /v1/install-links/lookup}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -301,6 +301,7 @@ expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publis
 expect fail "an HTTPRoute that forgets a call of an iPhone" "does not publish /v1/installs/current/rights" "$(build_route "/lease|$paths" "$mark" /v1/xcode-versions)"
 expect fail "an HTTPRoute that forgets the links of demos" "does not publish /v1/builds/11111111-1111-4111-8111-111111111111/demo-links" "$(build_route "/lease|${paths%|/demo*}" "$mark")"
 for more in 'PathPrefix, value: /internal}=/internal' 'PathPrefix, value: /}=/' 'PathPrefix, value: /v1/install-links}=/v1/install-links' \
+  'PathPrefix, value: /v1/installs/current}=/v1/installs/current/' \
   'Exact, value: /healthz}=/healthz' 'Exact, value: /readyz}=/readyz' 'Exact, value: /metrics}=/metrics' 'PathPrefix, value: /debug}=/debug' \
   'RegularExpression, value: "^/internal/v1/builds/[0-9a-f]{32}/heartbeat$"}=/internal/v1/builds/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/heartbeat' \
   'RegularExpression, value: "^/v1/demos/[^/]+/hold$"}=/v1/demos/a/hold' \
