@@ -1,0 +1,357 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/rights"
+)
+
+// run starts one of Apple's programs with a limit: a simulator that hangs must not hold the demo.
+// What it said goes into the error only, and there only the end of it.
+func run(ctx context.Context, most time.Duration, stdin string, name string, args ...string) (string, error) {
+	out, wrong, err := runAll(ctx, most, stdin, name, args...)
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args[:min(2, len(args))], " "), err, tail(wrong+out, 400))
+	}
+	return out, nil
+}
+
+// runAll is run for the one who wants to read all of it.
+func runAll(ctx context.Context, most time.Duration, stdin string, name string, args ...string) (stdout, stderr string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, most)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.WaitDelay = 2 * time.Second
+	var out, wrong bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &wrong
+	if err = cmd.Run(); err != nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	return out.String(), wrong.String(), err
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[len(s)-n:], "")
+	}
+	return s
+}
+
+func simctl(ctx context.Context, most time.Duration, args ...string) (string, error) {
+	return run(ctx, most, "", "xcrun", append([]string{"simctl"}, args...)...)
+}
+
+// phone is the simulated iPhone with the app.
+type phone struct {
+	udid, name string
+	runs       bool      // before we have switched it on
+	isNew      bool      // it never ran
+	root       string    // where the files of its iOS are
+	others     []program // the programs of iOS beside the app
+	app        string    // its folder
+	bundle     string    // its name for iOS
+	mayTurn    bool      // it names a position on its side
+}
+
+// makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
+// machine should have it. Without it each program of the phone reads hundreds of them from a disk
+// image: a first start took 422 s. Making it takes 80 s, and then the start takes 53 s.
+func makeCache(ctx context.Context) error {
+	_, err := simctl(ctx, 20*time.Minute, "runtime", "dyld_shared_cache", "update", "--all")
+	return err
+}
+
+type simulated struct {
+	UDID  string `json:"udid"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Last  string `json:"lastBootedAt"` // empty: it never ran
+	iOS   string // the identifier of its runtime
+}
+
+var number = regexp.MustCompile(`\d+`)
+
+// choose takes a phone from the list of simctl: the newest iOS, there the plain iPhone with the
+// highest number, else any iPhone. A Pro has no other screen for an app, and it is larger to draw.
+func choose(list string) (simulated, error) {
+	var all struct {
+		Devices map[string][]simulated `json:"devices"`
+	}
+	if err := json.Unmarshal([]byte(list), &all); err != nil {
+		return simulated{}, fmt.Errorf("the list of phones: %w", err)
+	}
+	version := func(runtime string) int {
+		v := 0
+		n := number.FindAllString(runtime[strings.LastIndex(runtime, ".")+1:], 3)
+		for i := range 3 {
+			v *= 1000
+			if i < len(n) {
+				k, _ := strconv.Atoi(n[i])
+				v += k
+			}
+		}
+		return v
+	}
+	var best simulated
+	most := [3]int{-1}
+	for runtime, phones := range all.Devices {
+		if !strings.Contains(runtime, "SimRuntime.iOS-") {
+			continue
+		}
+		for _, p := range phones {
+			rest, is := strings.CutPrefix(p.Name, "iPhone ")
+			if !is {
+				continue
+			}
+			rank := [3]int{version(runtime)}
+			if n, err := strconv.Atoi(rest); err == nil {
+				rank[1], rank[2] = 1, n
+			}
+			if slices.Compare(rank[:], most[:]) > 0 || rank == most && p.UDID < best.UDID {
+				best, most = p, rank
+				best.iOS = runtime
+			}
+		}
+	}
+	if best.UDID == "" {
+		return best, errors.New("this Xcode has no simulated iPhone")
+	}
+	return best, nil
+}
+
+// find chooses the phone, and looks which programs iOS has for it.
+func (p *phone) find(ctx context.Context) error {
+	list, err := simctl(ctx, 5*time.Minute, "list", "devices", "available", "--json")
+	if err != nil {
+		return err
+	}
+	chosen, err := choose(list)
+	if err != nil {
+		return err
+	}
+	p.udid, p.name, p.runs = chosen.UDID, chosen.Name, chosen.State != "Shutdown"
+	p.isNew = !p.runs && chosen.Last == ""
+	if list, err = simctl(ctx, time.Minute, "list", "runtimes", "--json"); err != nil {
+		return err
+	}
+	if p.root, err = rootOf(list, chosen.iOS); err != nil {
+		return err
+	}
+	p.others, err = p.programs(ctx)
+	return err
+}
+
+// begin switches it on. One that runs already may have a program open that was covered later, so it starts again.
+func (p *phone) begin(ctx context.Context) error {
+	if p.runs {
+		if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
+			return err
+		}
+	}
+	p.runs = true
+	if err := quieten(services(p.udid)); err != nil {
+		return err
+	}
+	_, err := simctl(ctx, 5*time.Minute, "boot", p.udid)
+	return err
+}
+
+// ready waits until iOS is ready for apps.
+func (p *phone) ready(ctx context.Context) error {
+	if _, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b"); err != nil {
+		return err
+	}
+	return p.place(ctx)
+}
+
+// Errors that the maker of the app can do something about. They stand in the log of the order.
+var (
+	errNoApp      = errors.New("the zip of the app has not exactly one .app at its top")
+	errRealIPhone = errors.New("this app was built for a real iPhone. A demo needs the build for the simulator: -sdk iphonesimulator")
+	errIntel      = errors.New("this app was built for Macs with Intel processors only. Build it with ARCHS=arm64")
+	errBroken     = errors.New("the program of this app is missing or broken")
+)
+
+// unpack opens the zip and looks at the app in it.
+func (p *phone) unpack(ctx context.Context, zip, into string) error {
+	if _, err := run(ctx, 5*time.Minute, "", "ditto", "-x", "-k", zip, into); err != nil {
+		return err
+	}
+	found, err := filepath.Glob(filepath.Join(into, "*.app"))
+	if err != nil {
+		return err
+	}
+	if len(found) != 1 {
+		return errNoApp
+	}
+	p.app = found[0]
+	info := func(key string) (string, error) {
+		said, err := run(ctx, time.Minute, "", "plutil", "-extract", key, "raw", "-o", "-", filepath.Join(p.app, "Info.plist"))
+		return strings.TrimSpace(said), err
+	}
+	if platform, err := info("CFBundleSupportedPlatforms.0"); err == nil && platform == "iPhoneOS" {
+		return errRealIPhone
+	}
+	if p.bundle, err = info("CFBundleIdentifier"); err != nil {
+		return err
+	}
+	program, err := info("CFBundleExecutable")
+	if err != nil {
+		return err
+	}
+	p.mayTurn = p.turnsItself(ctx)
+	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
+}
+
+// turnsItself reads which positions the app says it has: false when all of them are upright. For an iPhone the list with that
+// name comes first. No list, an empty one, and one with anything else in it count as all positions.
+func (p *phone) turnsItself(ctx context.Context) bool {
+	info, err := infoOf(ctx, p.app)
+	if err != nil {
+		return true
+	}
+	const list = "UISupportedInterfaceOrientations"
+	said, there := info[list+"~iphone"]
+	if !there {
+		said = info[list]
+	}
+	names, _ := said.([]any)
+	return len(names) == 0 || slices.ContainsFunc(names, func(one any) bool {
+		name, _ := one.(string)
+		return !strings.HasPrefix(name, "UIInterfaceOrientationPortrait")
+	})
+}
+
+// theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to
+// a file without an end.
+func theProgram(path string) ([]byte, error) {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<30 {
+		return nil, errBroken
+	}
+	return os.ReadFile(path)
+}
+
+// giveRights repairs an app that was built without a signature: its keychain would refuse every call.
+// No certificate and no account has to do with it. An app that has its rights stays as it is.
+func (p *phone) giveRights(ctx context.Context, program string) error {
+	file, err := theProgram(program)
+	if err != nil {
+		return err
+	}
+	// For more than one processor, in one of its two forms.
+	if bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbe}) || bytes.HasPrefix(file, []byte{0xca, 0xfe, 0xba, 0xbf}) {
+		if _, err := run(ctx, time.Minute, "", "lipo", program, "-thin", "arm64", "-output", program); err != nil {
+			return errIntel
+		}
+		if file, err = theProgram(program); err != nil {
+			return err
+		}
+	}
+	made, err := rights.Add(file, rights.Section{Name: rights.XML, Data: rights.For(p.bundle)})
+	switch {
+	case errors.Is(err, rights.ErrHasRights):
+		return nil
+	case errors.Is(err, rights.ErrNoRoom):
+		// The app runs without them, and most apps never ask the keychain.
+		log.Printf("the app was built unsigned, so its keychain will not work: %v", err)
+		return nil
+	case errors.Is(err, rights.ErrIntel):
+		return errIntel
+	case err != nil:
+		return fmt.Errorf("%w: %w", errBroken, err)
+	}
+	if err := os.WriteFile(program, made, 0o755); err != nil {
+		return err
+	}
+	return p.sign(ctx)
+}
+
+// sign gives the app the local signature that needs no certificate. What is inside comes first.
+func (p *phone) sign(ctx context.Context) error {
+	var inner []string
+	err := filepath.WalkDir(p.app, func(path string, _ os.DirEntry, err error) error {
+		if err == nil && path != p.app && slices.Contains([]string{".framework", ".dylib", ".appex", ".app"}, filepath.Ext(path)) {
+			inner = append(inner, path)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	slices.Reverse(inner) // the deepest first
+	for _, path := range append(inner, p.app) {
+		if _, err := run(ctx, 2*time.Minute, "", "codesign", "--force", "--sign", "-", "--timestamp=none", path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// madeUp is where the phone is, for every app that asks: at Apple's head office, the place that Xcode itself offers. Nobody
+// learns from the phone where the Mac stands.
+const madeUp = "37.334606,-122.009102"
+
+// place is asked for in each start: whether iOS keeps a place that was made up nobody has written down.
+func (p *phone) place(ctx context.Context) error {
+	var err error
+	for range 5 {
+		if _, err = simctl(ctx, time.Minute, "location", p.udid, "set", madeUp); err == nil {
+			return nil
+		}
+		wait(ctx, time.Second)
+	}
+	return fmt.Errorf("the phone does not take a made-up place, so there is no demo: %w", err)
+}
+
+func (p *phone) install(ctx context.Context, most time.Duration) error {
+	_, err := simctl(ctx, most, "install", p.udid, p.app)
+	return err
+}
+
+// launch opens the app, a second time from its beginning.
+func (p *phone) launch(ctx context.Context) (pid int, err error) {
+	return p.open(ctx, 5*time.Minute, "--terminate-running-process", p.udid, p.bundle)
+}
+
+// end ends the app. When it does not run there is nothing to do.
+func (p *phone) end(ctx context.Context) {
+	_, _ = simctl(ctx, 30*time.Second, "terminate", p.udid, p.bundle)
+}
+
+// open brings a program to the front, as it was when it runs already. simctl answers "<bundle>: <pid>".
+func (p *phone) open(ctx context.Context, most time.Duration, args ...string) (pid int, err error) {
+	said, err := simctl(ctx, most, append([]string{"launch"}, args...)...)
+	if err != nil {
+		return 0, err
+	}
+	pid, err = strconv.Atoi(strings.TrimSpace(said[strings.LastIndex(said, ":")+1:]))
+	if err != nil {
+		return 0, fmt.Errorf("simctl launch: no process number in its answer: %w", err)
+	}
+	return pid, nil
+}
+
+// alive says whether a program is there. A program of the phone is one of this machine.
+func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
+
+// paste puts text into the phone's clipboard. It goes through standard input: command lines can be seen.
+func (p *phone) paste(ctx context.Context, text string) error {
+	_, err := run(ctx, 20*time.Second, text, "xcrun", "simctl", "pbcopy", p.udid)
+	return err
+}
