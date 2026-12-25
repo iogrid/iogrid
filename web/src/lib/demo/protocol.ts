@@ -17,6 +17,8 @@ export interface DemoState {
   /** For which phone the app is. Read it with `platformOf`. */
   platform?: string;
   reason?: string;
+  /** So long without a touch, and a demo ends. Once it is his turn. */
+  idle_seconds?: number;
   /** His place among the visitors. */
   place?: number;
   /** It is his turn, and he waits for a Mac. */

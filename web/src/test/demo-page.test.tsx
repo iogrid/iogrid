@@ -258,6 +258,292 @@ describe("the screen of a phone", () => {
   });
 });
 
+describe("on a phone the app has the whole screen", () => {
+  const full = () => document.querySelector("[data-full]")?.getAttribute("data-full");
+  const buttons = () => screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim());
+  const sheet = () => screen.getByRole("button", { hidden: true, name: "Close the menu" }).closest("dialog")!;
+  const sent = () => Socket.all.at(-1)!.sent;
+  const later = (ms = 30) => act(() => new Promise((done) => setTimeout(done, ms)));
+  const back = async () => {
+    window.history.back();
+    await later();
+  };
+  const ask = vi.fn(async () => {});
+  const leave = vi.fn(async () => {});
+  let whole: Element | null;
+  beforeEach(() => {
+    isPhone();
+    whole = null;
+    ask.mockReset().mockImplementation(async () => {
+      whole = document.documentElement;
+    });
+    leave.mockReset().mockImplementation(async () => {
+      whole = null;
+    });
+    Object.defineProperties(document, {
+      fullscreenEnabled: { configurable: true, value: true },
+      fullscreenElement: { configurable: true, get: () => whole },
+      exitFullscreen: { configurable: true, value: leave },
+    });
+    Object.assign(document.documentElement, { requestFullscreen: ask });
+  });
+  afterEach(async () => {
+    cleanup();
+    await later(); // the entry in the history goes too
+    for (const name of ["fullscreenEnabled", "fullscreenElement", "exitFullscreen"]) Reflect.deleteProperty(document, name);
+    Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+  });
+  const begin = async (more: object = {}) => {
+    open(`#${REFERENCE}`);
+    await press("Start");
+    return picture(more);
+  };
+
+  it("one tap, and from there on nothing of a website: first the bar, then the app and one button", async () => {
+    open(`#${REFERENCE}`);
+    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(full()).toBeUndefined();
+    let given = (_: Response) => {};
+    answer = () => new Promise((done) => (given = done));
+    let asked = 0;
+    fetched.mockImplementationOnce(() => {
+      asked = ask.mock.calls.length; // a browser gives it only in the tap
+      return Promise.resolve(answer());
+    });
+    await press("Start");
+    expect([asked, full()]).toEqual([1, "wait"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("The app is starting");
+    expect(screen.getByRole("progressbar")).toBeVisible();
+    await act(async () => given(json(201, started)));
+    expect(full()).toBe("wait");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Waiting to start Shop");
+    expect(buttons()).toEqual(["Stop waiting"]);
+
+    expect(await picture()).toHaveFocus();
+    expect(full()).toBe("app");
+    expect(buttons()).toEqual(["Menu"]);
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(document.title).toContain("Shop");
+  });
+
+  it("a full screen that is refused, or never answered, holds up no start", async () => {
+    ask.mockRejectedValue(new TypeError("no"));
+    await begin();
+    expect(full()).toBe("app");
+    cleanup();
+    sessionStorage.clear();
+    localStorage.clear();
+    ask.mockReturnValue(new Promise(() => {}));
+    await begin();
+    expect(full()).toBe("app");
+  });
+
+  it("an iPhone or iPad is not asked, and is told of the Home Screen before the start", async () => {
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { standalone: false }));
+    open(`#${REFERENCE}`);
+    const tip = (await screen.findByText("Without the bars of Safari")).closest("details")!;
+    const turn = async (on: boolean) => {
+      tip.open = on;
+      await later();
+    };
+    // Only while he reads it the address is a whole link again: that is what the Home Screen keeps.
+    await turn(true);
+    expect(window.location.hash).toBe(`#${REFERENCE}`);
+    await turn(false);
+    expect(window.location.hash).toBe("");
+    await turn(true);
+    await press("Start");
+    expect(window.location.hash).toBe("");
+    await picture();
+    fireEvent.touchEnd(window);
+    expect(ask).not.toHaveBeenCalled();
+    cleanup();
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { standalone: true }));
+    open(`#${REFERENCE}`);
+    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.queryByText("Without the bars of Safari"), "he is there").toBeNull();
+  });
+
+  it("after a reload the next touch asks for the full screen, once", async () => {
+    sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
+    open("");
+    await picture();
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.touchEnd(window);
+    expect(ask).toHaveBeenCalledOnce();
+    whole = null; // he does not want it
+    fireEvent.touchEnd(window);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it("the menu has all the rest, and what is chosen closes it", async () => {
+    const app = await begin();
+    const menu = sheet();
+    await press("Menu");
+    expect(menu.open).toBe(true);
+    expect(menu).toHaveTextContent("10:00 left");
+    expect(buttons()).toEqual([
+      "Menu", "Close the menu", "Turn", "Use your own keyboard", "Start the app again", "Move the menu button",
+      "Two fingers", "Tap with keys", "End the demo",
+    ]);
+    const more = screen.getByText("Without a touch screen").closest("details")!;
+    expect([more.open, more.querySelectorAll("button").length], "what a finger does not need stays folded").toEqual([false, 2]);
+    await press("Turn");
+    expect([menu.open, sent().at(-1)]).toEqual([false, { t: "rotate", to: "landscape" }]);
+    expect(app).toHaveFocus();
+    await press("Menu");
+    await press("Start the app again");
+    expect(sent().at(-1)).toEqual({ t: "restart" });
+    expect(screen.getAllByText("The app is opening."), "over the picture, and for a screen reader").toHaveLength(2);
+    say({ t: "state", state: "running" });
+    whole = null;
+    act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+    await press("Menu");
+    await press("Full screen");
+    expect(ask).toHaveBeenCalledTimes(2);
+    await press("Menu");
+    await press("End the demo");
+    expect(menu.open).toBe(false);
+    await press("End it");
+    expect(sent().at(-1)).toEqual({ t: "end" });
+  });
+
+  it("his own keyboard, only when he asks for it", async () => {
+    const app = await begin();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await press("Menu");
+    await press("Use your own keyboard");
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveFocus();
+    fireEvent.input(field, { target: { value: "é" } });
+    expect(sent().at(-1)).toEqual({ t: "text", text: "é" });
+    await press("Close the text field");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(app).toHaveFocus();
+  });
+
+  it("the way back of an Android phone is the way back in the Android app, and does not leave the page", async () => {
+    await begin({ platform: "android", device: "Android" });
+    const menu = sheet();
+    await back();
+    await back();
+    expect(sent().filter((m) => m.t === "button")).toHaveLength(2);
+    await press("Menu");
+    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
+    await back();
+    expect([menu.open, sent().filter((m) => m.t === "button").length]).toEqual([false, 2]);
+    expect(full()).toBe("app");
+  });
+
+  it("an iPhone has no such way: the menu opens. While he waits it asks whether to stop", async () => {
+    open(`#${REFERENCE}`);
+    await press("Start");
+    await back();
+    expect(screen.getByRole("button", { name: "End it" })).toBeVisible();
+    await back();
+    expect(screen.queryByRole("button", { name: "End it" })).toBeNull();
+    await picture();
+    await back();
+    expect(sheet().open).toBe(true);
+    expect(sent()).not.toContainEqual({ t: "end" });
+  });
+
+  it("he turns his phone, and the simulated one turns once", async () => {
+    let type = "portrait-primary";
+    const turns = new EventTarget();
+    Object.defineProperty(turns, "type", { get: () => type });
+    vi.stubGlobal("screen", { orientation: turns });
+    await begin();
+    const turned = () => sent().filter((m) => m.t === "rotate");
+    expect(turned()).toEqual([]);
+    type = "landscape-primary";
+    act(() => void turns.dispatchEvent(new Event("change")));
+    expect(turned()).toEqual([{ t: "rotate", to: "landscape" }]);
+    say({ t: "hello", width: 400, height: 200, codec: "jpeg", device: "iPhone" });
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(turned()).toHaveLength(1);
+    type = "portrait-primary";
+    act(() => void turns.dispatchEvent(new Event("change")));
+    expect(turned()).toHaveLength(2);
+  });
+
+  it("the time shows in the last minute only", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    await begin();
+    say({ t: "demo", ...demo, state: "running", left_seconds: 62 });
+    expect(buttons()).toEqual(["Menu"]);
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(buttons()).toEqual(["0:59 left. Menu"]);
+    expect(screen.getByRole("button", { name: "0:59 left. Menu" })).toHaveTextContent("0:59");
+    say({ t: "warning", reason: "time_over", seconds: 30 });
+    expect(screen.getByRole("alert")).toHaveTextContent("Time is almost up. The demo ends in 30 seconds.");
+    vi.useRealTimers();
+  });
+
+  it("nobody touches it: it says so over the picture, and one tap keeps it", async () => {
+    const app = await begin();
+    say({ t: "warning", reason: "idle", seconds: 30 });
+    await press("I am still here");
+    expect(sent().at(-1)).toEqual({ t: "stay" });
+    expect(app).toHaveFocus();
+    say({ t: "demo", ...demo, state: "ended", reason: "idle", idle_seconds: 300 });
+    expect(screen.getByText(/nobody touched it for 5 minutes/)).toBeVisible();
+    expect([full(), leave.mock.calls.length], "the website is back").toEqual([undefined, 1]);
+    // Another start is a tap too.
+    answer = () => json(201, { ...started, id: "d2" });
+    await press("Start again");
+    expect([full(), ask.mock.calls.length]).toEqual(["wait", 2]);
+  });
+
+  it("an app that has stopped says how it starts again", async () => {
+    await begin();
+    say({ t: "state", state: "app_stopped" });
+    await press("Start the app again");
+    expect(sent().at(-1)).toEqual({ t: "restart" });
+  });
+
+  it("two fingers are two fingers, wherever they are on the screen", async () => {
+    const app = await begin();
+    const surface = app.parentElement!.parentElement!;
+    Object.assign(surface, { setPointerCapture() {} });
+    const down = (pointerId: number, clientX: number, clientY: number) =>
+      fireEvent(surface, Object.assign(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX, clientY }), { pointerId }));
+    down(1, 50, 100);
+    down(2, 150, 300);
+    expect(touches()).toEqual(["down 0.25 0.25", "down 0.75 0.75"]);
+    const touch = new Event("touchstart", { bubbles: true, cancelable: true });
+    app.dispatchEvent(touch);
+    expect(touch.defaultPrevented, "no zoom, no loading anew, no menu of the browser").toBe(true);
+  });
+
+  it("the menu button goes where it is pulled, and that is no press", async () => {
+    await begin();
+    const dot = screen.getByRole("button", { name: "Menu" });
+    Object.assign(dot, { setPointerCapture() {} });
+    const pointer = (type: string, clientX: number, clientY: number) => fireEvent(dot, new MouseEvent(type, { bubbles: true, clientX, clientY }));
+    const menu = sheet();
+    const rest = dot.style.left;
+    pointer("pointerdown", 900, 700);
+    pointer("pointermove", 903, 702); // a finger is never quite still
+    pointer("pointerup", 903, 702);
+    fireEvent.click(dot);
+    expect([menu.open, dot.style.left]).toEqual([true, rest]);
+    menu.close();
+    pointer("pointerdown", 900, 700);
+    pointer("pointermove", 100, 300);
+    expect([dot.style.left, dot.style.top]).toEqual(["100px", "300px"]);
+    pointer("pointerup", 100, 300);
+    fireEvent.click(dot);
+    expect([menu.open, dot.style.left, dot.style.top]).toEqual([false, "20px", "300px"]);
+    await press("Menu");
+    await press("Move the menu button");
+    expect(dot.style.left).toBe(`${window.innerWidth - 20}px`);
+  });
+});
+
 describe("a phone that was away", () => {
   const kept = () => localStorage.getItem("iogrid-demo");
   const thrownAway = () => {
@@ -619,7 +905,7 @@ describe("a demo", () => {
     expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
     await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
     expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
-    expect(screen.getByText(/not heard back yet.* deleted within two minutes/)).toBeVisible();
+    expect(screen.getByText(/not heard back yet.* deleted within five minutes/)).toBeVisible();
   });
 
   it("open in another tab: here or there", async () => {

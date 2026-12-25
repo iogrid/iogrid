@@ -150,6 +150,48 @@ describe("fingers", () => {
     ]);
   });
 
+  it("a finger that stops is still told where it stopped", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { f, sent } = setup();
+      const ys = () => sent.map((m) => m.t === "touch" && `${m.phase} ${m.y}`);
+      f.press(at(200, 50));
+      for (const y of [90, 130, 170]) f.move(at(200, y));
+      expect(ys()).toEqual(["down 0"]);
+      vi.advanceTimersByTime(16);
+      expect(ys()).toEqual(["down 0", "move 0.3"]); // one message, and the newest place
+      f.move(at(200, 250));
+      f.lift(at(200, 250));
+      vi.advanceTimersByTime(100);
+      expect(ys()).toEqual(["down 0", "move 0.3", "up 0.5"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("beside the picture a tap is nothing, and a pull begins at the edge", () => {
+    const { f, sent } = setup();
+    f.press(at(20, 250));
+    f.move(at(25, 252));
+    f.lift(at(25, 252));
+    expect(sent).toEqual([]);
+    f.press(at(95, 250)); // a finger is wide: this one means the edge
+    f.lift(at(95, 250));
+    expect(sent.map((m) => m.t === "touch" && `${m.phase} ${m.x}`)).toEqual(["down 0", "up 0"]);
+    sent.length = 0;
+    f.press(at(20, 250));
+    f.move(at(150, 250));
+    f.lift(at(150, 250));
+    expect(sent).toEqual([
+      { t: "touch", phase: "down", x: 0, y: 0.5, id: 0 },
+      { t: "touch", phase: "up", x: 0.25, y: 0.5, id: 0 },
+    ]);
+    f.press(at(20, 250));
+    f.liftAll();
+    f.move(at(150, 250));
+    expect(sent).toHaveLength(2);
+  });
+
   it("a second finger, and no third one", () => {
     const { f, sent } = setup();
     [1, 2, 3].forEach((pointerId) => f.press(at(200, 250, { pointerId })));

@@ -1,34 +1,26 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-react";
+import { ArrowLeft, Hand, Keyboard, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { FocusedHeading } from "@/components/visitor-message";
 import { demoState, isPhone, keepStart, recall, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
-import { Fingers, other, type Point } from "@/lib/demo/fingers";
-import { KeyFinger } from "@/lib/demo/key-finger";
-import { goOn, isLate, type Progress } from "@/lib/demo/progress";
-import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
+import { Edges } from "@/lib/demo/edges";
+import { goOn, isLate } from "@/lib/demo/progress";
+import type { DemoState, FromServer, Hello, ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
-  A_WAIT_ENDS,
   NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
-  REASONS,
-  REFUSALS,
   TAKES_LONGER,
   UNHEARD,
   UNKNOWN,
-  WHAT_A_BUILD_IS,
-  clock,
+  ended,
   isKept,
   phoneOf,
-  startTakes,
-  stayHere,
   waitingFor,
   type Words,
 } from "@/lib/demo/words";
@@ -36,7 +28,9 @@ import { platformOf } from "@/lib/platform";
 import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
-import { StartBar } from "./start-bar";
+import { FullView, THE_APP } from "./full-view";
+import { Countdown, End, Notice, Question, Switch, TypeField, Waiting, Warning } from "./parts";
+import { Phone } from "./phone";
 
 interface Props {
   buildUrl: string;
@@ -62,7 +56,10 @@ const BACK_FOR = 30_000;
 export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, onElsewhere }: Props) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const video = React.useRef<HTMLVideoElement>(null);
+  const glass = React.useRef<HTMLCanvasElement>(null);
   const question = React.useRef<HTMLDialogElement>(null);
+  /** On a phone the app has the whole screen. */
+  const [full] = React.useState(isPhone);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
@@ -85,18 +82,20 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   ends.current = { onOver, onElsewhere };
 
   React.useEffect(() => {
-    const over = (reason?: string) => ends.current.onOver(REASONS[reason ?? ""] ?? REFUSALS.failed!);
-    const screen = new Screen(canvas.current!, video.current!, tell, () => {
+    const over = (m: Pick<DemoState, "reason" | "idle_seconds">) => ends.current.onOver(ended(m));
+    const edges = glass.current ? new Edges(glass.current, glass.current.parentElement!) : undefined;
+    const seen = () => {
       setPicture(true);
       ways.picture();
-    });
+    };
+    const screen = new Screen(canvas.current!, video.current!, tell, seen, edges);
     let opened = false;
     let gone = false;
     let back = 0;
     const message = (m: FromServer) => {
       switch (m.t) {
         case "demo":
-          if (m.state === "ended") over(m.reason);
+          if (m.state === "ended") over(m);
           else setState({ ...m, at: Date.now() });
           return;
         case "hello":
@@ -129,7 +128,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         if (tries === 0 || tries % ASK_AFTER !== 0) return;
         void demoState(buildUrl, id, viewerKey).then((a) => {
           if (gone) return;
-          if (a.ok && a.value.state === "ended") over(a.value.reason);
+          if (a.ok && a.value.state === "ended") over(a.value);
           else if (a.ok) setBlocked(!opened); // the service is there, and only the socket is not
           else if (a.refused === "not_found") ends.current.onOver(UNKNOWN);
         });
@@ -139,7 +138,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         if (why === "unknown") return ends.current.onOver(UNKNOWN);
         // The state came before, unless it was lost on the way.
         void demoState(buildUrl, id, viewerKey).then((a) => {
-          if (!gone) over(a.ok ? a.value.reason : "interrupted");
+          if (!gone) over(a.ok ? a.value : { reason: "interrupted" });
         });
       },
     });
@@ -163,6 +162,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       ways.close();
       connection.stop();
       screen.close();
+      edges?.close();
     };
   }, [buildUrl, id, viewerKey, apart, tell]);
 
@@ -189,7 +189,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   }, [ending]);
 
   // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
-  const app = state?.app ?? "The app";
+  const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   useTitle(idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
@@ -211,6 +211,78 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
 
+  const title = picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
+  const offline =
+    lost < 2
+      ? undefined
+      : blocked
+        ? "Your network does not let this page keep a connection open. Another network may help."
+        : `The connection was lost. We are trying again.${state ? isKept(state) : ""}`;
+  const restart = () => {
+    tell({ t: "restart" });
+    setAgain(true); // until the next state, which a new line begins with too
+  };
+
+  const says = (
+    <p role="status" className="sr-only">
+      {lost > 1
+        ? "The connection was lost. We are trying again."
+        : picture
+          ? (notThere ?? `${app} is running.`)
+          : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
+    </p>
+  );
+  const phone = (
+    <Phone
+      ref={canvas}
+      video={video}
+      edges={full ? glass : undefined}
+      app={app}
+      tell={tell}
+      opens={picture && now === "launching"}
+      two={two}
+      keys={keys}
+      keysHelp={keysHelp}
+    />
+  );
+  // Here, so that it stays open when the picture comes. The button that opened it may be gone then.
+  const asks = <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />;
+
+  if (full) {
+    return (
+      <>
+        {says}
+        <FullView
+          app={app}
+          title={title}
+          state={state}
+          progress={progress}
+          happens={happens}
+          held={held}
+          hello={hello}
+          route={route}
+          picture={picture}
+          notThere={notThere}
+          stopped={now === "app_stopped"}
+          lost={offline}
+          warning={warning}
+          question={question}
+          two={two}
+          onTwo={setTwo}
+          keys={keys}
+          onKeys={setKeys}
+          keysHelp={keysHelp}
+          wanted={keyboard}
+          tell={tell}
+          onRestart={restart}
+          toApp={() => canvas.current?.focus({ preventScroll: true })}
+        >
+          {phone}
+        </FullView>
+        {asks}
+      </>
+    );
+  }
   return (
     <div
       className={cn(
@@ -218,18 +290,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         picture ? "grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr]" : "max-w-3xl",
       )}
     >
-      <p role="status" className="sr-only">
-        {lost > 1
-          ? "The connection was lost. We are trying again."
-          : picture
-            ? (notThere ?? `${app} is running.`)
-            : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
-      </p>
+      {says}
 
       <div className="lg:col-start-2">
         <div className="flex items-baseline justify-between gap-4">
           <FocusedHeading className="min-w-0 truncate text-xl font-semibold tracking-tight">
-            {picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`}
+            {title}
           </FocusedHeading>
           {picture && state?.left_seconds !== undefined && (
             <p className="shrink-0 text-sm text-muted-foreground">
@@ -240,13 +306,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           )}
         </div>
         <Notices onTop={picture}>
-          {lost > 1 && (
-            <Notice>
-              {blocked
-                ? "Your network does not let this page keep a connection open. Another network may help."
-                : `The connection was lost. We are trying again.${state ? isKept(state) : ""}`}
-            </Notice>
-          )}
+          {offline && <Notice>{offline}</Notice>}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
           {/* On the picture, also where that has a column of its own. Without a line nobody knows, and the next one says it again. */}
           {lost < 2 && notThere && <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">{notThere}</Notice>}
@@ -256,7 +316,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       {!picture && <Waiting state={state} progress={progress} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        <Phone ref={canvas} video={video} app={app} tell={tell} opens={picture && now === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
+        {phone}
       </div>
 
       {picture ? (
@@ -271,10 +331,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           keys={keys}
           keysHelp={keysHelp}
           onKeys={setKeys}
-          onRestart={() => {
-            tell({ t: "restart" });
-            setAgain(true); // until the next state, which a new line begins with too
-          }}
+          onRestart={restart}
           onEnd={() => question.current!.showModal()}
         />
       ) : (
@@ -282,25 +339,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           <End text="Stop waiting" className="w-full sm:w-auto" onEnd={() => question.current!.showModal()} />
         </div>
       )}
-      {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
-      <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />
+      {asks}
     </div>
-  );
-}
-
-/** Seconds that go down or up by themselves. A screen reader does not read each of them. */
-function Countdown({ from, at, up = false }: { from: number; at: number; up?: boolean }) {
-  const [now, setNow] = React.useState(at);
-  React.useEffect(() => {
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [at]);
-  const gone = (now - at) / 1000;
-  return (
-    <span role="timer" className="tabular-nums">
-      {clock(up ? from + gone : from - gone)}
-    </span>
   );
 }
 
@@ -329,173 +369,6 @@ function Notices({ onTop, children }: { onTop: boolean; children: React.ReactNod
     <div ref={own} className={cn(onTop && "pointer-events-none fixed left-0 top-0 z-10 w-full px-4 [&>*]:pointer-events-auto [&>*]:mx-auto [&>*]:max-w-md")}>
       {children}
     </div>
-  );
-}
-
-function Notice({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <p className={cn("mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm", className)}>{children}</p>;
-}
-
-function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: number; at: number; onStay(): void }) {
-  const idle = reason === "idle";
-  return (
-    <div role="alert" className="mt-3 rounded-md border-2 border-warning bg-background px-4 py-3 text-sm">
-      <p>
-        <strong className="font-semibold">{idle ? "Are you still there?" : "Time is almost up."}</strong>{" "}
-        <span className="sr-only">The demo ends in {seconds} seconds.</span>
-        <span aria-hidden="true">
-          The demo ends in <Countdown from={seconds} at={at} />.
-        </span>
-      </p>
-      {idle && (
-        <Button size="sm" className="mt-3" onClick={onStay}>
-          I am still here
-        </Button>
-      )}
-    </div>
-  );
-}
-
-interface WaitingProps {
-  state?: DemoState & { at: number };
-  progress?: Progress;
-  happens: string;
-  held: boolean;
-}
-
-function Waiting({ state, progress, happens, held }: WaitingProps) {
-  const inLine = state?.state === "waiting";
-  return (
-    <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
-      <p className="text-lg font-medium">{happens}</p>
-      {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
-      <StartBar progress={progress} />
-      {inLine && (
-        <p className="mt-4 text-sm text-muted-foreground">
-          {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
-        </p>
-      )}
-      {state && <p className="mt-4 text-sm">{stayHere(state, isPhone(), held)}</p>}
-      {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}
-    </div>
-  );
-}
-
-interface PhoneProps {
-  /** On the canvas while the pictures come directly (screen.ts). */
-  video: React.Ref<HTMLVideoElement>;
-  app: string;
-  tell(m: ToServer): void;
-  /** The app is not there yet, and the picture is the old one. */
-  opens: boolean;
-  /** One pointer is two fingers. */
-  two: boolean;
-  /** The arrow keys and Enter are a finger. */
-  keys: boolean;
-  /** The id of the text that says so. */
-  keysHelp: string;
-}
-
-/** So often the relay hears that the point of the keys moves: that is no touch, but he is there. */
-const STAY_EVERY = 10_000;
-
-/** The screen of the phone. */
-const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ video, app, tell, opens, two, keys, keysHelp }, ref) {
-  const own = React.useRef<HTMLCanvasElement>(null);
-  React.useImperativeHandle(ref, () => own.current!);
-  const help = React.useId();
-  const [pair, setPair] = React.useState<Point[]>([]);
-  const [point, setPoint] = React.useState<Point>({ x: 0.5, y: 0.5 });
-  const { fingers, keyFinger } = React.useMemo(() => {
-    const place = () => own.current!.getBoundingClientRect();
-    const fingers = new Fingers(place, tell, setPair);
-    let told = 0;
-    const moved = (at: Point) => {
-      setPoint(at);
-      if (Date.now() - told < STAY_EVERY) return;
-      told = Date.now();
-      tell({ t: "stay" });
-    };
-    return { fingers, keyFinger: new KeyFinger(place, fingers, moved) };
-  }, [tell]);
-  fingers.two = two;
-  fingers.off = opens;
-
-  React.useEffect(() => {
-    const leave = () => fingers.liftAll();
-    window.addEventListener("blur", leave);
-    return () => {
-      window.removeEventListener("blur", leave);
-      keyFinger.stop();
-    };
-  }, [fingers, keyFinger]);
-  React.useEffect(() => {
-    if (opens) fingers.liftAll();
-  }, [opens, fingers]);
-
-  const marks = pair.length > 0 ? pair : keys ? (two ? [point, other(point)] : [point]) : [];
-
-  return (
-    <div className="relative rounded-[2.25rem] border border-border bg-neutral-900 p-2.5">
-      <canvas
-        ref={own}
-        tabIndex={0}
-        role="application"
-        aria-label={`Screen of ${app}`}
-        aria-describedby={`${help} ${keysHelp}`}
-        className="block h-auto max-h-[max(16rem,calc(100dvh-17rem))] w-auto max-w-full cursor-pointer touch-none select-none rounded-[1.75rem] outline-none focus-visible:ring-4 focus-visible:ring-ring lg:max-h-[max(20rem,calc(100dvh-11rem))]"
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          fingers.press(e);
-        }}
-        onPointerMove={(e) => fingers.move(e)}
-        onPointerUp={(e) => fingers.lift(e)}
-        onPointerCancel={(e) => fingers.lift(e)}
-        onLostPointerCapture={(e) => fingers.lift(e)}
-        onContextMenu={(e) => e.preventDefault()}
-        onKeyDown={(e) => {
-          // Alone it would open the menu of some browsers. Here it is for two fingers.
-          if (e.key === "Alt") return e.preventDefault();
-          const m = keyMessage(e.nativeEvent);
-          if (!m) return;
-          e.preventDefault();
-          if (!(keys && m.t === "key" && keyFinger.press(m.key, e))) tell(m);
-        }}
-        onKeyUp={(e) => {
-          if (e.key === "Enter") keyFinger.lift();
-        }}
-        onBlur={() => keyFinger.stop()}
-        onPaste={(e) => textMessages(e.clipboardData.getData("text")).forEach(tell)}
-      />
-      {/* Never quite unseen: browsers do not start such a video, and do not say when its first picture is there. */}
-      <video
-        ref={video}
-        muted
-        playsInline
-        aria-hidden="true"
-        className="pointer-events-none absolute left-2.5 top-2.5 h-[calc(100%-1.25rem)] w-[calc(100%-1.25rem)] rounded-[1.75rem] object-fill opacity-[0.01]"
-      />
-      {marks.map((p, i) => (
-        <Finger key={i} at={p} />
-      ))}
-      <p id={help} className="sr-only">
-        A live picture of the app. A screen reader cannot read what is in it. Press Tab to leave the screen.
-        {!keys && " Keys you press go to the app. To tap and swipe with keys, press the “Tap with keys” button after the screen."}
-      </p>
-    </div>
-  );
-});
-
-/** Shows where a finger is while one pointer is two, or where the point of the keys is. */
-function Finger({ at }: { at: Point }) {
-  const place = (part: number) => `calc(0.625rem + ${part} * (100% - 1.25rem))`; // inside the frame
-  return (
-    <span
-      aria-hidden="true"
-      style={{ left: place(at.x), top: place(at.y) }}
-      className="pointer-events-none absolute -ml-4 -mt-4 h-8 w-8 rounded-full border-2 border-white bg-neutral-900/50"
-    />
   );
 }
 
@@ -557,114 +430,3 @@ function Tools(props: {
     </div>
   );
 }
-
-/** A button that stays pressed. */
-function Switch({ on, onChange, children }: { on: boolean; onChange(on: boolean): void; children: React.ReactNode }) {
-  return (
-    <Button
-      variant="secondary"
-      size="lg"
-      aria-pressed={on}
-      className="px-2 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-      onClick={() => onChange(!on)}
-    >
-      {children}
-    </Button>
-  );
-}
-
-/** Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it. */
-function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean }) {
-  const field = React.useRef<HTMLInputElement>(null);
-  const before = React.useRef("");
-  const id = React.useId();
-  const enter = () => {
-    tell({ t: "key", key: "enter" });
-    field.current!.value = before.current = "";
-  };
-  return (
-    <div>
-      <label htmlFor={id} className="text-sm font-medium">
-        Type into the app
-      </label>
-      <div className="mt-1.5 flex gap-2">
-        <Input
-          id={id}
-          ref={field}
-          className={cn("h-11 min-w-0 text-base", wanted && "border-primary")}
-          aria-describedby={`${id}-hint`}
-          autoComplete="off"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="enter"
-          onInput={(e) => {
-            const { value } = e.currentTarget;
-            typed(before.current, value).forEach(tell);
-            before.current = value;
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") enter();
-            else if (e.key === "Escape") tell({ t: "key", key: "escape" });
-            else if (e.key === "Backspace" && e.currentTarget.value === "") tell({ t: "key", key: "delete" });
-          }}
-        />
-        <Button variant="secondary" size="lg" className="px-3" onClick={() => tell({ t: "key", key: "delete" })}>
-          Delete
-        </Button>
-        <Button variant="secondary" size="lg" className="px-3" onClick={enter}>
-          Enter
-        </Button>
-      </div>
-      <p id={`${id}-hint`} role="status" className="mt-1.5 min-h-5 text-sm text-muted-foreground">
-        {wanted ? "The app is waiting for text." : ""}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        After Delete or Enter, the keyboard in the picture may disappear. It comes back with the next letter you type, or
-        when you tap the field in the app.
-      </p>
-    </div>
-  );
-}
-
-function End({ text, className, onEnd }: { text: string; className?: string; onEnd(): void }) {
-  return (
-    <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
-      <Power aria-hidden="true" className="h-4 w-4" /> {text}
-    </Button>
-  );
-}
-
-/** Before the end: the next demo has to wait for a machine again. */
-const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose(): void }>(function Question({ onEnd, onClose }, ref) {
-  const dialog = React.useRef<HTMLDialogElement>(null);
-  React.useImperativeHandle(ref, () => dialog.current!);
-  const title = React.useId();
-  return (
-    <dialog
-      ref={dialog}
-      onClose={onClose}
-      aria-labelledby={title}
-      className="m-auto max-w-sm rounded-lg border border-border bg-background p-6 text-foreground backdrop:bg-neutral-900/60"
-    >
-      <h2 id={title} className="text-lg font-semibold">
-        End the demo?
-      </h2>
-      <p className="mt-2 text-muted-foreground">The machine will be deleted, with everything in it. Starting again will take time.</p>
-      <div className="mt-6 flex gap-2">
-        <Button
-          onClick={() => {
-            dialog.current!.close();
-            onEnd();
-          }}
-        >
-          End it
-        </Button>
-        <Button variant="secondary" onClick={() => dialog.current!.close()}>
-          Keep going
-        </Button>
-      </div>
-    </dialog>
-  );
-});

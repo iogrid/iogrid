@@ -1,3 +1,4 @@
+import type { Edges } from "./edges";
 import type { Hello, Picture, ToServer } from "./protocol";
 import type { Route } from "./ways";
 
@@ -75,6 +76,8 @@ export class Screen {
     private readonly ask: (m: ToServer) => void,
     /** A picture is there. The browser draws only in a tab that is seen, so this does not wait for that. */
     private readonly ready: () => void,
+    /** What lies around the glass, where it fills a screen of another shape. */
+    private readonly edges?: Edges,
   ) {
     // The phone was turned: the frame around the canvas turns with it.
     video.addEventListener("resize", this.fit);
@@ -98,6 +101,7 @@ export class Screen {
       this.fit();
       this.reset(); // a phone has few decoders
       this.asleep = true;
+      this.direct();
     } else if (before === "direct") {
       // What he saw last stays until the relay has brought something newer.
       this.draw(video, this.canvas.width, this.canvas.height);
@@ -155,16 +159,26 @@ export class Screen {
     if (route === "direct" && video.videoWidth > video.videoHeight !== canvas.width > canvas.height) this.size(canvas.height, canvas.width);
   };
 
+  /** The browser says when the video has a new picture. */
+  private readonly direct = () => {
+    const { edges, video } = this;
+    if (!edges || this.closed || this.route !== "direct") return;
+    edges.changed(video);
+    video.requestVideoFrameCallback?.(this.direct);
+  };
+
   private size(width: number, height: number): void {
     const { canvas } = this;
     if (canvas.width === width && canvas.height === height) return;
     canvas.width = width;
     canvas.height = height;
+    this.edges?.shape(width, height);
   }
 
   private draw(from: CanvasImageSource, width: number, height: number): void {
     this.size(width, height);
     this.canvas.getContext("2d")?.drawImage(from, 0, 0, width, height);
+    this.edges?.changed(this.canvas);
   }
 
   private reset(): void {

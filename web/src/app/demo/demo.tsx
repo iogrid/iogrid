@@ -5,10 +5,12 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Message } from "@/components/visitor-message";
 import { Awake } from "@/lib/demo/awake";
-import { lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import { isPhone, lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import { fromHomeScreen, goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import type { DemoState } from "@/lib/demo/protocol";
 import { REFUSALS, type Words } from "@/lib/demo/words";
 
+import { FullWait, Stage as FullStage, THE_APP } from "./full-view";
 import { Player } from "./player";
 
 type Stage =
@@ -56,13 +58,21 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
     return () => awake.off();
   }, [live, awake]);
 
+  // There the website is back.
+  const website = stage?.at === "message" || stage?.at === "elsewhere";
+  React.useEffect(() => {
+    if (website) void leaveFull();
+  }, [website]);
+
   const start = async () => {
     const { reference } = recall();
     if (!reference) {
       setStage({ at: "message", words: REFUSALS.link_incomplete! });
       return;
     }
-    awake.on(); // still in the click
+    // Both still in the click: later no browser allows them.
+    awake.on();
+    if (isPhone() && !isApple()) void goFull();
     setStage({ at: "intro", asking: true });
     const answer = await startDemo(buildUrl, reference);
     if (recall().reference !== reference) return; // another link was opened meanwhile
@@ -91,7 +101,13 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
     case "elsewhere":
       return (
         <Message title="This demo is open in another tab." text="Only one tab at a time can show it.">
-          <Button size="lg" onClick={() => setStage({ at: "demo", id: stage.id, viewerKey: stage.viewerKey })}>
+          <Button
+            size="lg"
+            onClick={() => {
+              if (isPhone() && !isApple()) void goFull();
+              setStage({ at: "demo", id: stage.id, viewerKey: stage.viewerKey });
+            }}
+          >
             Use it here
           </Button>
         </Message>
@@ -111,6 +127,13 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
         />
       );
     default:
+      if (stage?.asking && isPhone()) {
+        return (
+          <FullStage of="wait">
+            <FullWait app={THE_APP} title={`${THE_APP} is starting`} happens="One moment. We are asking for a machine." held={held} />
+          </FullStage>
+        );
+      }
       return (
         <Intro
           ready={stage !== null}
@@ -161,6 +184,8 @@ function Intro({ ready, asking, onStart, apart, onApart }: IntroProps) {
         Send everything through iogrid instead
       </label>
 
+      {ready && isPhone() && isApple() && !fromHomeScreen() && <HomeScreen />}
+
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
         <li>You press Start. Nothing happens before that.</li>
@@ -175,5 +200,24 @@ function Intro({ ready, asking, onStart, apart, onApart }: IntroProps) {
         <li>The app is not ours. Do not type a real password or card number into it.</li>
       </ul>
     </div>
+  );
+}
+
+/**
+ * Safari on an iPhone gives no page the whole screen, only one that is opened from the Home Screen.
+ * That one begins with the address it was put there with, and shares nothing with this tab. So the
+ * link stands in the address again for as long as he reads this, behind the # as it came.
+ */
+function HomeScreen() {
+  const address = (hash: string) => window.history.replaceState(window.history.state, "", window.location.pathname + hash);
+  React.useEffect(() => () => address(""), []);
+  return (
+    <details className="mt-6" onToggle={(e) => address(e.currentTarget.open ? `#${recall().reference}` : "")}>
+      <summary className="min-h-11 cursor-pointer py-2.5 font-medium">Without the bars of Safari</summary>
+      <p className="text-muted-foreground">
+        Now tap Share in Safari, then “Add to Home Screen”, and open the app demo from there. It then has the whole
+        screen. The link works there for as long as it works here.
+      </p>
+    </details>
   );
 }
