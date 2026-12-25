@@ -146,7 +146,9 @@ without a touch, and stops the page.
   without. On a computer it is not: that one can belong to several people, and the next one would find the app with what was typed.
 
 *Rejected:* a hidden video that keeps the screen on where the lock is refused. It works against what the owner of the phone has set.
-Not tried on a real iPhone yet: that Safari behaves so is INFERRED from Apple's documents.
+Not tried on a real iPhone yet: that Safari behaves so is INFERRED from Apple's documents. In Safari 26.5 of a simulated
+iPhone Start, the picture, a tap inside the app and the phone on its side work with a finger (MEASURED, 25 December 2026). The lock of the screen and a
+tab that iOS throws away were not tried there.
 
 ### 7. Limits, so that builds do not suffer
 
@@ -348,7 +350,7 @@ in a log or a metric.
 |---|---|
 | each browser must take Constrained Baseline and `packetization-mode=1`; parameter sets in the stream | RFC 7742, 6.2 |
 | Firefox takes `42e01f` and `42001f` only; it knows the header for the delay of the picture and gives feedback for the whole line | `dom/media/webrtc/jsep/JsepCodecDescription.h`, `jsapi/PeerConnectionImpl.cpp`, on its `main` |
-| Chrome compares the profile, not the level; Safari is built from the same library (INFERRED: it does the same) | libwebrtc, `api/video_codecs/h264_profile_level_id.cc` |
+| Chrome compares the profile, not the level; Safari takes it too (MEASURED, 26.6 on a Mac: it answers `recvonly` with 102 and shows the picture) | libwebrtc, `api/video_codecs/h264_profile_level_id.cc` |
 | after 3 s without a picture Chrome asks for a key frame, as long as a packet came in the last 5 s | libwebrtc, `video/video_receive_stream2.cc`. MEASURED: on a glass where nothing moves it asked every 3 s for as long as we looked, because each answer is a packet |
 | header `playout-delay` with 0 and 0: show it at once, "gaming, remote desktop" | libwebrtc, `docs/native-code/rtp-hdrext/playout-delay` |
 | `jitterBufferTarget`: Chrome 124, Firefox 115, Safari 27; `requestVideoFrameCallback`: Chrome 83, Safari 15.4, Firefox 132 | MDN's browser-compat-data |
@@ -359,7 +361,7 @@ in a log or a metric.
 MEASURED with these descriptions, pion and headless Chromium 151 on one machine, pictures of 402 x 874: Chromium takes the offer and pion the answer; the
 device was reached with none of the page's candidates. From sending a picture to seeing it, half of them took at most **5 ms** with the header
 and `jitterBufferTarget` 0, and 33 ms without both. A first version also promised the MID header without sending it: Chromium dropped every
-picture. Safari and Firefox are not tried: no build host has them.
+picture. Firefox is not tried: no build host has it. Safari: below.
 
 **How the device paces itself** (`demo-device/internal/direct`). Pion's own estimate of the line is not used: this is one stream of pictures from one
 encoder, and what counts is that none waits. So the rate goes down when even the quickest packet of half a second came 60 ms later than the
@@ -383,10 +385,18 @@ the ways wait behind them too: with 138 a second and more for half a minute a ne
 
 A network that lets no such packet through, the operator's switch in the middle, the owner's switch and a machine that hangs are tried there as well.
 
+**Safari, between two networks.** MEASURED on 25 December 2026 on the live system: Safari 26.6 in a machine on one Mac, the demo on a Mac in
+another network. The direct picture was there 0.9 s after the first one of the relay for an app for iPhone, 0.7 s for one for Android. Taps and the end worked.
+
+**Safari of a simulated iPhone never gets a direct way, and that is the simulator.** It asks each STUN server from another port than the
+one that it names (MEASURED with `tcpdump`: it named one and sent from two others). That it asks the device in the same way is INFERRED: more than 80 asks, no answer. Safari on the same
+Mac sends all from the port that it names. That a real iPhone does what the Mac does is INFERRED. So a trial of the direct way in a simulator proves nothing;
+the demo stays on the relay there and works.
+
 **Not met yet.**
 
 - Two homes with real routers between them, and what is gained from a touch to its picture on a real line.
-- Safari and Firefox: no build host has them.
+- Firefox: no build host has it. Safari on a real iPhone: only the simulated one was there.
 - The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
   environment of the order). That program is released later; until then the direct way is on for each Mac.
 
