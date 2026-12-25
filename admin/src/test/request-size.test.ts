@@ -412,6 +412,37 @@ describe("the server", () => {
     expect(stdout).toBe("HTTP/1.1 413\n");
   });
 
+  it("holds no body of callers who have left, also while a request of theirs still works", () => {
+    const { stdout, stderr } = run(`
+      require("v8").setFlagsFromString("--expose-gc");
+      const gc = require("vm").runInNewContext("gc");
+      const CALLERS = 40;
+      const text = "GET / HTTP/1.1\\r\\nhost: x\\r\\n\\r\\nPOST / HTTP/1.1\\r\\nhost: x\\r\\ncontent-length: ${SIZE}\\r\\n\\r\\n" + "a".repeat(60_000);
+      const held = () => (gc(), process.memoryUsage().arrayBuffers);
+      const working = [];
+      const server = require("http").createServer((req, res) => working.push([req, res]));
+      const there = [];
+      let left = 0;
+      server.on("connection", (c) => there.push(c.on("close", () => left++)));
+      server.listen(0, "127.0.0.1", () => {
+        const before = held();
+        const callers = Array.from({ length: CALLERS }, () => require("net").connect(server.address().port, "127.0.0.1"));
+        for (const c of callers) c.write(text);
+        let gone;
+        setInterval(() => {
+          if (there.filter((c) => c.bytesRead === text.length).length === CALLERS) for (const c of callers) c.destroy();
+          if (left < CALLERS) return;
+          gone ??= Date.now();
+          const free = (held() - before) / CALLERS < 10_000;
+          if (!free && Date.now() - gone < 2_000) return; // Node counts it out a moment later
+          console.log(working.length, free);
+          process.exit();
+        }, 20);
+      });`);
+    expect(stderr).toBe("");
+    expect(stdout).toBe("40 true\n");
+  });
+
   it("does not start without its listener", () => {
     const { status, stderr } = run(`require("http").createServer()`);
     expect(status).not.toBe(0);

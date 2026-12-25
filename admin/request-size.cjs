@@ -62,6 +62,7 @@ function whole(listener, { routes = larger, within = WITHIN, rest = REST } = {})
     const over = () => {
       clearTimeout(late);
       clearTimeout(end);
+      held = undefined; // a request in front of it may work on, and keeps hold of the connection
       if (counted) largerNow--;
       counted = false; // both can tell of the same end
       res.off("close", over);
