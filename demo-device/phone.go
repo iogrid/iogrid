@@ -173,8 +173,10 @@ func (p *phone) begin(ctx context.Context) error {
 
 // ready waits until iOS is ready for apps.
 func (p *phone) ready(ctx context.Context) error {
-	_, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
-	return err
+	if _, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b"); err != nil {
+		return err
+	}
+	return p.place(ctx)
 }
 
 // Errors that the maker of the app can do something about. They stand in the log of the order.
@@ -278,6 +280,22 @@ func (p *phone) sign(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// madeUp is where the phone is, for every app that asks: at Apple's head office, the place that Xcode itself offers. Nobody
+// learns from the phone where the Mac stands.
+const madeUp = "37.334606,-122.009102"
+
+// place is asked for in each start: whether iOS keeps a place that was made up nobody has written down.
+func (p *phone) place(ctx context.Context) error {
+	var err error
+	for range 5 {
+		if _, err = simctl(ctx, time.Minute, "location", p.udid, "set", madeUp); err == nil {
+			return nil
+		}
+		wait(ctx, time.Second)
+	}
+	return fmt.Errorf("the phone does not take a made-up place, so there is no demo: %w", err)
 }
 
 func (p *phone) install(ctx context.Context, most time.Duration) error {

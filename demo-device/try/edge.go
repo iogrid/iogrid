@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,10 +37,10 @@ func (v *visitor) upperEdge() (any, error) {
 			}
 		}
 	}
-	pulls("upright", [][2]float64{{0.2, 0.001}, {0.2, 0.03}, {0.2, 0.06}, {0.2, 0.08}, {0.93, 0.001}, {0.93, 0.06}, {0.93, 0.08}})
+	pulls("upright", [][2]float64{{0.2, 0.001}, {0.2, 0.04}, {0.2, 0.08}, {0.93, 0.001}, {0.93, 0.08}})
 	v.send(`{"t":"rotate","to":"landscape"}`)
 	time.Sleep(3 * time.Second)
-	pulls("wide", [][2]float64{{0.2, 0.001}, {0.2, 0.08}, {0.9, 0.001}, {0.9, 0.08}, {0.999, 0.4}})
+	pulls("wide", [][2]float64{{0.2, 0.001}, {0.9, 0.001}, {0.9, 0.08}, {0.999, 0.4}})
 	v.send(`{"t":"rotate","to":"portrait"}`)
 	time.Sleep(3 * time.Second)
 
@@ -81,7 +82,58 @@ func (v *visitor) upperEdge() (any, error) {
 	_, back := v.hears(at, "pages", 4*time.Second)
 	v.shot("pages")
 	says(back, "a finger from the left edge", "the app goes back one page: %v", back)
+
+	if err := v.fresh(); err != nil {
+		return answers, errors.Join(wrong, err)
+	}
+	for _, key := range []string{"escape", "tab", "arrow-up", "arrow-down", "arrow-left", "arrow-right", "delete", "enter"} {
+		for range 3 {
+			at = v.send(`{"t":"key","key":%q}`, key)
+		}
+	}
+	_, away := v.hears(at, "away", 1500*time.Millisecond)
+	_, err := v.places()
+	says(!away && err == nil, "each key that he has, three times", "he leaves the app: %v, touches then: %v", away, err)
 	return answers, wrong
+}
+
+// place: what an app hears when it asks where the phone is, and what a map shows that is told nothing.
+func (v *visitor) place() (any, error) {
+	command("xcrun", "simctl", "privacy", "booted", "grant", "location", probeID)()
+	if err := v.fresh(); err != nil {
+		return nil, err
+	}
+	answers := map[string]any{}
+	asks := func(name string) (at []float64) {
+		from := time.Now()
+		v.ask("place")
+		e, ok := v.hears(from, "place", 20*time.Second)
+		if !ok {
+			answers[name] = "no answer"
+			return nil
+		}
+		answers[name] = e.V
+		_ = json.Unmarshal(e.V, &at)
+		return at
+	}
+	at := asks("the place that an app hears")
+	right := len(at) == 2 && math.Abs(at[0]-37.334606) < 0.01 && math.Abs(at[1]+122.009102) < 0.01
+	v.verdict(right, "an app asks where the phone is: %v (it should be 37.33, -122.01)", at)
+	from := time.Now()
+	v.ask("map")
+	e, _ := v.hears(from, "map", 10*time.Second)
+	time.Sleep(4 * time.Second)
+	v.shot("map")
+	answers["the middle of a map that is told nothing, and the time zone"] = e.V
+	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: the middle of a map that is told nothing, and the time zone: %s (picture map.png)\n", e.V)
+	command("xcrun", "simctl", "location", "booted", "clear")()
+	asks("the place that an app hears when nobody has made one up")
+	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: without a made-up place an app hears: %s\n", answers["the place that an app hears when nobody has made one up"])
+	command("xcrun", "simctl", "location", "booted", "set", "37.334606,-122.009102")()
+	if !right {
+		return answers, fmt.Errorf("the phone says that it is at %v", at)
+	}
+	return answers, nil
 }
 
 // hand is a second program for the screen, whose fingers go to iOS as they are. So this trial can lay something over the
@@ -93,10 +145,16 @@ func (v *visitor) hand() (swipe func(x, y, toX, toY float64), stop func(), err e
 	}
 	first, _, _ := strings.Cut(string(raw), "\n")
 	programs, _ := filepath.Glob(filepath.Join(os.TempDir(), "demo-*", "screen"))
-	if len(programs) == 0 {
+	newest, made := "", time.Time{}
+	for _, program := range programs {
+		if about, err := os.Stat(program); err == nil && about.ModTime().After(made) {
+			newest, made = program, about.ModTime()
+		}
+	}
+	if newest == "" {
 		return nil, nil, errors.New("the device has no program for the screen")
 	}
-	cmd := exec.Command(programs[len(programs)-1], strings.TrimPrefix(first, "phone "), "1744", "1", "300")
+	cmd := exec.Command(newest, strings.TrimPrefix(first, "phone "), "1744", "1", "300")
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

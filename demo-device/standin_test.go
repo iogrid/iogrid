@@ -80,6 +80,10 @@ func xcrun(args []string) error {
 		if os.Getenv("STAND_IN_SHUTDOWN") == "no" {
 			return errors.New("it does not go off")
 		}
+	case "location":
+		if os.Getenv("STAND_IN_PLACE") == "no" {
+			return errors.New("no location today")
+		}
 	case "erase":
 		return errors.Join(os.Remove(theList()), os.WriteFile(theList()+" erased", nil, 0o600))
 	case "bootstatus":

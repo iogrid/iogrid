@@ -6,6 +6,8 @@
 // Safari's own view, a picker, a menu, or the home screen.
 import AuthenticationServices
 import ContactsUI
+import CoreLocation
+import MapKit
 import PhotosUI
 import SafariServices
 import Security
@@ -105,7 +107,7 @@ final class Pad: UIView {
 }
 
 /// A list that says how far it is, and two pages that say when a finger leads back to the first one.
-final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINavigationControllerDelegate {
+final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINavigationControllerDelegate, CLLocationManagerDelegate {
     func tableView(_ list: UITableView, numberOfRowsInSection section: Int) -> Int { return 200 }
 
     func tableView(_ list: UITableView, cellForRowAt at: IndexPath) -> UITableViewCell {
@@ -120,6 +122,21 @@ final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINaviga
     func navigationController(_ pages: UINavigationController, didShow page: UIViewController, animated: Bool) {
         Heard.tell("pages", pages.viewControllers.count)
     }
+
+    private let places = CLLocationManager()
+
+    func askWhere() {
+        places.delegate = self
+        places.requestWhenInUseAuthorization()
+        places.requestLocation()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations all: [CLLocation]) {
+        guard let place = all.last?.coordinate else { return }
+        Heard.tell("place", [place.latitude, place.longitude])
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { Heard.tell("place", "\(error)") }
 }
 
 final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
@@ -209,6 +226,14 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             words.text = "\n\nexample example example example"
             view.addSubview(words)
             Heard.tell("sheet", way)
+        case "place":
+            rows.askWhere()
+        case "map":
+            let map = MKMapView(frame: view.bounds)
+            view.addSubview(map)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                Heard.tell("map", [map.region.center.latitude, map.region.center.longitude, TimeZone.current.identifier] as [Any])
+            }
         case "list":
             let list = UITableView(frame: view.bounds)
             list.dataSource = rows

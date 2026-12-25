@@ -44,6 +44,8 @@ program of the phone (`closed.go`).
 - **What he sees:** the button Home, a link that leads out of the app, "open in Safari" show a dark page: "This leads out of the
   app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
   as he left it. The page can leave the button Home away.
+- **The phone is at Apple's head office,** the place that Xcode itself offers. An app that asks where it is hears that, and no demo
+  begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can.
 - **A finger from the upper edge** would bring the messages of iOS or its switches over the app, and nothing would lead back. So no
   finger that moves begins in the status bar (`edge.go`): it begins just below, and pulls what the app has there. A tap in the
   status bar goes where it is, and a list goes to its top.
@@ -52,8 +54,8 @@ program of the phone (`closed.go`).
   read of it.
 - **When the app has ended** the home screen is there. Nothing of the visitor goes to it, only `restart`.
 - **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
-  draws the background; the hidden programs that no link opens (one that takes links and is not named in `closed.go` is covered
-  too); what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
+  draws the background; the hidden programs whose links do not lead out of the app (one that takes links and is not named in
+  `closed.go` is covered too); what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
   also to sign in, which has no field for an address. The list of a demo is in `build/closed.txt`.
 - **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac: every server that the
   app or a page in it calls sees the address of that line, and a page of the web inside the app can lead on to any other page.
@@ -67,10 +69,12 @@ program of the phone (`closed.go`).
 2. It covers the phone's other programs, starts the newest plain iPhone, installs the app and opens it once. iOS keeps all
    processors busy for a minute after its start, so nothing waits that need not: the screen program opens and the app is
    installed while iOS still starts.
-   The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
-   phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
-   4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
-   one 13 to 31 s. From the order to the first picture: 149 s on a new machine, 39 and 43 s when the phone was started once.
+   **How long the visitor waits** from the order to the first picture (Xcode 26.5, macOS 26, 4 processors, with the shared
+   cache of iOS): 60 s with a phone that was started once; 219 s on a new machine, where the unseen first start takes 168 s of
+   it; 125 s with a new phone on a machine that has started another one before (87 s). Making the cache takes 75 s more, and
+   without it the first start takes 422 s.
+   So the image of the machine should hold the shared cache (`simctl runtime dyld_shared_cache update --all`) and the plain
+   iPhone of the newest iOS, started once without covers, left alone until the machine rests, and shut down.
    The screen program sends one blank picture through GPU and encoder at its start and throws it away, because the first
    one takes some seconds.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after

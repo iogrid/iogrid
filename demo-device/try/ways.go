@@ -251,15 +251,29 @@ func (v *visitor) sheets() (any, error) {
 	return answers, wrong
 }
 
-// hiddenLinks: programs that iOS hides stay, and some of them take links. An app can ask iOS to open each of them.
+// hiddenLinks: an app can ask iOS to open each of the hidden programs that take links. Some are covered: he sees the sign. The
+// others stay, and none of them may come. What iOS lays over the app he can take away.
 func (v *visitor) hiddenLinks() (any, error) {
 	raw, err := os.ReadFile(filepath.Join(v.reports, "closed.txt"))
 	if err != nil {
 		return nil, err
 	}
 	answers := map[string]string{}
-	var opened []string
+	var wrong []string
+	for _, link := range []string{"carplaysettings", "peopleMessage", "people", "tvremote"} {
+		w := v.goes("covered-"+link, func() { v.ask(link + "://example") })
+		answers[link] = fmt.Sprintf("the sign: %v, back after %.1f s", w.Sign, w.Back/1000)
+		right := w.Away && w.Sign && w.Back > 0
+		v.verdict(right, "the link %s of a hidden program: %s (picture %s)", link, answers[link], w.Shot)
+		if !right {
+			wrong = append(wrong, link)
+			if err := v.fresh(); err != nil {
+				return answers, err
+			}
+		}
+	}
 	tried, left, from := 0, 0, time.Now()
+	var sheets []string
 	for line := range strings.Lines(string(raw)) {
 		id := strings.Fields(line + " .")[0]
 		_, links, there := strings.Cut(line, ", links: ")
@@ -268,7 +282,7 @@ func (v *visitor) hiddenLinks() (any, error) {
 		}
 		links, _, _ = strings.Cut(links, "  ")
 		for _, link := range strings.Fields(links) {
-			if time.Since(from) > 3*time.Minute {
+			if time.Since(from) > 4*time.Minute {
 				left++
 				continue
 			}
@@ -282,29 +296,48 @@ func (v *visitor) hiddenLinks() (any, error) {
 				answers[link] = "iOS refuses it"
 				continue
 			}
-			away, is := v.hears(at, "away", 1500*time.Millisecond)
-			time.Sleep(1200 * time.Millisecond) // it moves
+			_, away := v.hears(at, "away", 5*time.Second)
+			time.Sleep(time.Second) // it moves
 			shot := fmt.Sprintf("hidden-%d", tried)
 			v.shot(shot)
-			sign := v.isSign(shot)
-			answers[link] = fmt.Sprintf("%s: another program: %v, the sign: %v, picture %s.png", id, is, sign, shot)
-			if is && sign {
-				if _, back := v.hears(away.time(), "front", 25*time.Second); back {
-					continue
-				}
-			} else if is {
-				opened = append(opened, link+" ("+id+", "+shot+".png)")
+			sheet, closed := false, false
+			if !away {
+				_, err := v.places()
+				sheet = err != nil
+				closed = sheet && v.closes(shot)
+			}
+			answers[link] = fmt.Sprintf("%s: another program: %v, something over the app: %v, gone with its X: %v, picture %s.png", id, away, sheet, closed, shot)
+			if !away && !sheet {
+				continue
+			}
+			if closed {
+				sheets = append(sheets, link)
+			} else {
+				wrong = append(wrong, link+" ("+id+", "+shot+".png)")
 			}
 			if err := v.fresh(); err != nil {
 				return answers, err
 			}
 		}
 	}
-	v.verdict(len(opened) == 0, "links of the programs that stay: %d tried, %d not for want of time, another program after %d of them: %s", tried, left, len(opened), strings.Join(opened, ", "))
-	if len(opened) > 0 {
-		return answers, fmt.Errorf("links open programs that nobody has covered: %s", strings.Join(opened, ", "))
+	v.verdict(len(wrong) == 0, "links of the programs that stay: %d tried, %d not for want of time; a sheet over the app that goes with its X: %s; wrong: %s", tried, left, strings.Join(sheets, ", "), strings.Join(wrong, ", "))
+	if len(wrong) > 0 {
+		return answers, fmt.Errorf("links lead to a program that nobody has covered, or do not lead to the sign: %s", strings.Join(wrong, ", "))
 	}
 	return answers, nil
+}
+
+// closes touches the X of a sheet, where iOS 26 has it: above on the left, or on the right of a low one.
+func (v *visitor) closes(shot string) bool {
+	for _, x := range [][2]float64{{0.094, 0.115}, {0.905, 0.552}} {
+		v.tap(x[0], x[1])
+		time.Sleep(1500 * time.Millisecond)
+		v.shot(shot + "-x")
+		if _, err := v.places(); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // homeScreen is the worst case: an app that goes to the home screen by itself. The first touch there leads back to the app.

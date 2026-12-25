@@ -193,11 +193,14 @@ func (v *visitor) run(app string, command []string) error {
 		v.results["own_app"] = answer
 		return v.over(ended)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
+	}
+	if only := strings.Fields(os.Getenv("PARTS")); len(only) > 0 {
+		parts = slices.DeleteFunc(parts, func(p part) bool { return !slices.Contains(only, p.name) })
 	}
 	frozen := map[string][]float64{}
 	for _, part := range parts {

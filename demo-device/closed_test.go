@@ -400,7 +400,7 @@ func TestCoversOfAnotherPhone(t *testing.T) {
 	if !p.isNew {
 		t.Error("this phone never ran")
 	}
-	must(t, p.learn(t.Context()))
+	must(t, p.learn(t.Context(), t.Logf))
 	if p.runs { // simctl calls it an error to shut down a phone that is off
 		t.Error("it is off, and nobody knows")
 	}
@@ -490,9 +490,9 @@ func TestRealProgramsOfIOS(t *testing.T) {
 		}
 	}
 	slices.Sort(special)
-	// A link opened the first three in front of the visitor, on a Mac.
-	if len(p.others) != 245 || covered != 34 || names != 86 ||
-		!slices.Equal(special, []string{"com.apple.CarPlaySettings", "com.apple.PeopleMessageService", "com.apple.PeopleViewService", "com.apple.mobileslideshow"}) {
+	// A link opened the first four in front of the visitor, on a Mac.
+	if len(p.others) != 245 || covered != 35 || names != 86 ||
+		!slices.Equal(special, []string{"com.apple.CarPlaySettings", "com.apple.PeopleMessageService", "com.apple.PeopleViewService", "com.apple.TVRemoteUIService", "com.apple.mobileslideshow"}) {
 		t.Errorf("%d folders, %d to cover, with %v, %d only a name", len(p.others), covered, special, names)
 	}
 	if len(lists) != 3 {
@@ -528,6 +528,32 @@ func quickly(t *testing.T) {
 	write, learn, start := toWrite, toLearn, soon
 	toWrite, toLearn, soon = 0, 0, 0
 	t.Cleanup(func() { toWrite, toLearn, soon = write, learn, start })
+}
+
+// No app, and nobody who sees the phone, learns where the Mac is: before the app comes the phone has another place.
+func TestMadeUpPlace(t *testing.T) {
+	quickly(t)
+	const set = "xcrun simctl location SEVENTEEN set 37.334606,-122.009102"
+	t.Run("in each start", func(t *testing.T) {
+		t.Setenv("STAND_IN_PHONE", "new")
+		w := newWorld(t)
+		w.connected()
+		w.until("running", isState(running))
+		w.has("iOS is ready", set, "xcrun simctl shutdown SEVENTEEN", "iOS is ready", set, "xcrun simctl launch")
+		if err := w.end(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("it is not taken", func(t *testing.T) {
+		t.Setenv("STAND_IN_PLACE", "no")
+		w := newWorld(t)
+		if err := w.wait(); err == nil || !strings.Contains(err.Error(), "the phone does not take a made-up place") {
+			t.Errorf("%v", err)
+		}
+		if slices.ContainsFunc(w.calls(), func(call string) bool { return strings.HasSuffix(call, "com.example.shop") }) {
+			t.Error("the app was started")
+		}
+	})
 }
 
 // A phone whose first start was cut short ran before, and never names its programs. It is put right, once.

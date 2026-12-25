@@ -44,11 +44,12 @@ var kept = map[string]string{
 	"com.apple.SafariViewService": "apps show a page of the web in it, also to sign in. It has no field for an address",
 	"com.apple.springboard":       "the home screen itself",
 
-	// These are hidden and take links. iOS 26.5 opens none of them by a link: it refuses, or nothing is to be seen
-	// (measured). It shows them inside of an app: a purchase, a passkey, a pass.
-	"com.apple.AMSEngagementViewService":          noWay,
+	// These are hidden and take links. With iOS 26.5 none of their links leads out of the app (measured): iOS refuses it,
+	// or nothing is to be seen, or a sheet comes over the app and goes away with its X. iOS shows them inside of an app: a
+	// purchase, a passkey, a pass.
+	"com.apple.AMSEngagementViewService":          "hidden, and a link opens a sheet over the app, with an X",
+	"com.apple.AuthenticationServicesUI":          "hidden, and a link opens a sheet over the app, with an X",
 	"com.apple.accessibility.AccessibilityReader": noWay,
-	"com.apple.AuthenticationServicesUI":          noWay,
 	"com.apple.CredentialSharingService":          noWay,
 	"com.apple.FaceTimeLinkTrampoline":            noWay,
 	"com.apple.family":                            noWay,
@@ -57,7 +58,6 @@ var kept = map[string]string{
 	"com.apple.ios.StoreKitUIService":             noWay,
 	"com.apple.SubcredentialUIService":            noWay,
 	"com.apple.SupportFlow":                       noWay,
-	"com.apple.TVRemoteUIService":                 noWay,
 }
 
 const noWay = "hidden, and no link opens it"
@@ -356,7 +356,8 @@ func (p *phone) names(ctx context.Context, most time.Duration) (said string, err
 // learn is for a phone that never ran: it runs once without covers, before anybody can see it. iOS makes the list of its
 // programs in its first start, and leaves out a folder that something lies over. Then no link would lead to the sign, and
 // nothing would tell the visitor why. The list stays for each start that follows. A prepared machine has done that already.
-func (p *phone) learn(ctx context.Context) error {
+func (p *phone) learn(ctx context.Context, log func(format string, args ...any)) error {
+	from := time.Now()
 	for _, o := range p.others {
 		if o.info[signFile] == nil && o.there == nil {
 			continue // else a demo with another phone has covered it, or this one just now
@@ -374,6 +375,7 @@ func (p *phone) learn(ctx context.Context) error {
 	if _, err := p.names(ctx, toLearn); err != nil {
 		return fmt.Errorf("%w: iOS does not name its programs after its first start: %w", errOpen, err)
 	}
+	log("iOS has started for the first time, unseen, and names its programs: %.0f s", time.Since(from).Seconds())
 	wait(ctx, toWrite)
 	if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
 		return err
@@ -399,7 +401,7 @@ func (d *demo) anew(ctx context.Context, p *phone, signProgram string, installed
 	if _, err := simctl(ctx, 2*time.Minute, "erase", p.udid); err != nil {
 		return "", err
 	}
-	if err := p.learn(ctx); err != nil {
+	if err := p.learn(ctx, d.log); err != nil {
 		return "", err
 	}
 	if err := d.close(ctx, p, signProgram); err != nil {
