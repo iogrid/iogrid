@@ -67,12 +67,12 @@ const (
 	Idle           Reason = "idle"           // no touch and no key for as long as the maker of the link says
 	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
 	TimeOver       Reason = "time_over"      // of old: a demo had ten minutes. Nothing gives it any more
-	DeviceLost     Reason = "device_lost"    // the machine is gone
+	DeviceLost     Reason = "device_lost"    // the machine is gone, or its Mac
 	StartFailed    Reason = "start_failed"   // no picture came
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
-	Interrupted    Reason = "interrupted"    // no pod has the session any more
+	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -138,8 +138,6 @@ type Limits struct {
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
-	ReturnWithin    time.Duration // for a device whose line broke, while a pod of demo-gateway has the session
-	Unheard         time.Duration // for a device that can come back, while no pod has it, see expire
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
 	step            time.Duration // of a round
@@ -152,7 +150,6 @@ func (l Limits) orDefaults() Limits {
 		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
-		ReturnWithin: cmp.Or(l.ReturnWithin, 2*time.Minute), Unheard: cmp.Or(l.Unheard, time.Hour),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
 		step: cmp.Or(l.step, 30*time.Second), settle: cmp.Or(l.settle, 2*time.Minute),
@@ -330,6 +327,13 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     epoch              BIGINT NOT NULL DEFAULT 0,
     lease_until        TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
 );
+-- When nobody could use a phone, because the line of its machine was broken: see Gap.
+CREATE TABLE IF NOT EXISTS build_gateway_demo_gaps (
+    demo_id            TEXT NOT NULL REFERENCES build_gateway_demos (id) ON DELETE CASCADE,
+    lost_at            TIMESTAMPTZ NOT NULL,
+    back_at            TIMESTAMPTZ, -- NULL: it is away
+    PRIMARY KEY (demo_id, lost_at)
+);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_open ON build_gateway_demos (created_at) WHERE status <> 'ended' OR NOT order_done;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_link ON build_gateway_demos (link_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_created ON build_gateway_demos (created_at);
@@ -423,6 +427,9 @@ RETURNING link_id, picture_at IS NOT NULL, begun_at IS NOT NULL OR device_at IS 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_gaps SET back_at = GREATEST(lost_at, now()) WHERE demo_id = $1 AND back_at IS NULL`, id)
+	}
 	if err != nil {
 		return err
 	}
@@ -444,7 +451,12 @@ UPDATE build_gateway_demo_links
 
 // End ends a demo that this service itself has to end.
 func (s *Service) end(ctx context.Context, id string, why Reason) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return end(ctx, tx, id, why) })
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.away(ctx, tx, id); err != nil {
+			return err
+		}
+		return end(ctx, tx, id, why)
+	})
 	if err == nil {
 		s.log.Info("demo ended", slog.String("demo_id", id), slog.String("reason", string(why)))
 	}

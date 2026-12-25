@@ -57,22 +57,26 @@ func (s *Service) Run(ctx context.Context) {
 // Android nobody waits for such a phone any more, but whoever has one keeps it.
 //
 // Each of these times goes on while this service or its database is away, and then nobody could say
-// that he is still there. So for a while after that nothing ends because of them. A device that can
-// come back tries for as long as its machine runs, and when that ends its order does (see follow). So
-// it has far longer than the lease.
+// that he is still there. So for a while after that nothing ends because of them.
+//
+// A device that can come back tries for as long as its machine runs, and when that or its Mac is gone
+// its order says so (see follow). So a phone that no pod has at the moment waits for it, and only the time
+// that its maker has set for one that nobody touches goes on.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
     WHEN NOT $1 OR NOT $5 AND ordered_at IS NULL
          AND (SELECT platform FROM build_gateway_demo_links l WHERE l.id = link_id) = 'android' THEN 'switched_off'
     WHEN NOT $6 THEN NULL
-    WHEN device_at IS NOT NULL AND lease_until + CASE WHEN again_key_sha256 IS NULL THEN interval '0' ELSE $7::interval END < now() THEN 'interrupted'
+    WHEN device_at IS NOT NULL AND again_key_sha256 IS NULL AND lease_until < now() THEN 'interrupted'
+    WHEN picture_at IS NOT NULL AND GREATEST(picture_at, lease_until)
+         + (SELECT idle_seconds FROM build_gateway_demo_links l WHERE l.id = link_id) * interval '1 second' < now() THEN 'idle'
     WHEN order_id IS NULL AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
   END AS why
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil, s.awake(time.Now()) >= s.limits.settle, s.limits.Unheard)
+		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil, s.awake(time.Now()) >= s.limits.settle)
 	if err != nil {
 		s.sleeps()
 		return err
@@ -117,7 +121,7 @@ func (s *Service) sleeps() {
 // and whether one runs on after it.
 func (s *Service) follow(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
+SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, begun_at IS NOT NULL AND device_at IS NOT NULL
   FROM build_gateway_demos WHERE order_id IS NOT NULL AND NOT order_done`)
 	if err != nil {
 		return err
@@ -126,6 +130,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 		ID, Workspace, Order string
 		Status               Status
 		Pictured             bool
+		Used                 bool // its machine was there and has shown its key
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
 	if err != nil {
@@ -159,6 +164,10 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 					return nil // it is recorded as ended in a moment
 				}
 				return err
+			case d.Used && b.GivenBack > 0 && b.StartedAt == nil:
+				// Its Mac is gone, or has lost the machine, and the order waits for another one. A build begins
+				// anew there. A phone was in its machine, and a new one is not this phone.
+				return s.end(ctx, d.ID, DeviceLost)
 			case b.Status == builds.StatusAwaitingSource:
 				return nil
 			}

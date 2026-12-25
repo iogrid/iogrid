@@ -44,7 +44,7 @@ func TestHold_DeviceComesBack(t *testing.T) {
 		refused(t, "its key at another phone", ask(foreign.ID, HoldRequest{Relay: "a:1", As: AsDevice, KeySHA256: hexHash(again)}), ErrNoDemo)
 		refused(t, "its key as that of a visitor", ask(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(again)}), ErrNoDemo)
 		refused(t, "the hash instead of the key", ask(d.ID, HoldRequest{Relay: "a:1", As: AsDevice, KeySHA256: hexHash(hexHash(again))}), ErrNoDemo)
-		if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsDevice, KeySHA256: hexHash(again)}); a.Mine || !a.Again || !a.Had || a.Holder != "a:1" || a.ReturnSeconds != 120 {
+		if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsDevice, KeySHA256: hexHash(again)}); a.Mine || !a.Again || !a.Had || a.Holder != "a:1" || !a.Returns {
 			t.Fatalf("%+v", a)
 		}
 		mine, _ := newKey()
@@ -95,13 +95,13 @@ func TestHold_StopsAtTheHello(t *testing.T) {
 	}
 }
 
-// No pod of demo-gateway could say anything for 59 minutes. The phone runs, and its pod may go on.
+// No pod of demo-gateway could say anything for a day, and then for a year. The phone runs, and its pod may go on.
 func TestExpire_DeviceMayComeBack(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
 	d := e.start(reference)
 	epoch, again := e.phone(d)
-	e.ago(d.ID, 59*time.Minute)
+	e.ago(d.ID, 24*time.Hour)
 	e.round()
 	if st := e.state(d); st.State != Running {
 		t.Fatalf("%+v", st)
@@ -109,13 +109,15 @@ func TestExpire_DeviceMayComeBack(t *testing.T) {
 	if a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true}); !a.Mine || a.State.State != Running {
 		t.Fatalf("%+v", a)
 	}
-	e.ago(d.ID, 59*time.Minute)
+	e.ago(d.ID, 366*24*time.Hour)
+	e.round()
 	if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsDevice, KeySHA256: hexHash(again)}); !a.Mine || a.State.State != Running {
 		t.Fatalf("%+v", a)
 	}
-	e.ago(d.ID, 61*time.Minute)
+	// Its machine or its Mac is gone: then its order ends.
+	e.mac(e.order(d.ID), builds.StatusFailed)
 	e.round()
-	e.ended(d, Interrupted)
+	e.ended(d, DeviceLost)
 }
 
 // This service or its database was away for ten minutes. What was open then is still there, however old
@@ -164,7 +166,7 @@ func TestExpire_AfterAnOutage(t *testing.T) {
 	e.ended(program, Interrupted)
 	e.ended(begins, StartFailed)
 	e.ended(waits, Left)
-	if d := (Limits{}).orDefaults(); d.settle != 2*time.Minute || d.Unheard != time.Hour || d.ReturnWithin != 2*time.Minute {
+	if d := (Limits{}).orDefaults(); d.settle != 2*time.Minute {
 		t.Errorf("%+v", d)
 	}
 }

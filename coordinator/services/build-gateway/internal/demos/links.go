@@ -337,6 +337,9 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_
 			return ErrNoLink
 		}
 		for _, demo := range open {
+			if err := s.away(ctx, tx, demo); err != nil {
+				return err
+			}
 			if err := end(ctx, tx, demo, LinkEnded); err != nil {
 				return err
 			}

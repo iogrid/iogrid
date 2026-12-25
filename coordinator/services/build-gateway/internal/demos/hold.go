@@ -39,6 +39,8 @@ type HoldRequest struct {
 	// made that itself, and sends it with its first hello. It counts from the moment in which its
 	// first key is spent, and no other one takes its place. Without it a device cannot come back.
 	AgainSHA256 string `json:"again_sha256,omitempty"`
+	// Gaps are when the line of the device was broken, as far as the pod has not told it yet.
+	Gaps []Gap `json:"gaps,omitempty"`
 }
 
 // HoldAnswer says who has the demo.
@@ -57,16 +59,17 @@ type HoldAnswer struct {
 	// LeaseSeconds is how long the pod may go on without another answer.
 	LeaseSeconds int `json:"lease_seconds"`
 
-	// ReturnSeconds is how long a device whose line broke may take to come back. A pod may send
-	// AgainSHA256 only when it has got this: the build-gateway of before takes no field that it
-	// does not know.
-	ReturnSeconds int `json:"return_seconds"`
+	// Returns: a device whose line broke may come back, whenever that is. A pod may send AgainSHA256
+	// and Gaps only when it has got this: the build-gateway of before takes no field that it does not know.
+	Returns bool `json:"returns"`
 	// Again: the key was the one to come back with. Had: the demo has its device already, and the
 	// hash of its second key is taken down, so it can come back. Before: the pod that had the demo
 	// until now, when that is another one. It may not know that yet.
 	Again  bool   `json:"again,omitempty"`
 	Had    bool   `json:"had,omitempty"`
 	Before string `json:"before,omitempty"`
+	// AwaySince goes to the pod that has just got the demo: from when on its device is on the way.
+	AwaySince *time.Time `json:"away_since,omitempty"`
 
 	// Direct: the two may look for a direct way to each other, with these STUN servers (host:port).
 	// It comes with each renewal, so switching it off counts for the demos that run, too.
@@ -84,7 +87,7 @@ type HoldAnswer struct {
 func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAnswer, error) {
 	answer := &HoldAnswer{
 		IdleSeconds: builds.NoTimeLimit, RunSeconds: builds.NoTimeLimit,
-		LeaseSeconds: seconds(s.limits.Lease), ReturnSeconds: seconds(s.limits.ReturnWithin),
+		LeaseSeconds: seconds(s.limits.Lease), Returns: true,
 		Direct: s.direct, Stun: s.stun,
 	}
 	if req.Relay == "" || req.End != "" && !ofRelay[req.End] {
@@ -151,6 +154,12 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 				}
 				return s.answer(ctx, tx, id, answer)
 			}
+			if err := s.away(ctx, tx, id); err != nil {
+				return err
+			}
+			if answer.AwaySince, err = gapSince(ctx, tx, id); err != nil {
+				return err
+			}
 			epoch++
 			if holder != req.Relay {
 				answer.Before = holder
@@ -177,6 +186,16 @@ UPDATE build_gateway_demos
        status = CASE WHEN $7 OR picture_at IS NOT NULL THEN 'running' WHEN $6 THEN 'starting' ELSE status END
  WHERE id = $1`, id, req.Relay, epoch, lease, req.Viewer || req.As == AsViewer, req.Device, req.Picture, fresh); err != nil {
 			return err
+		}
+		if answer.Had {
+			if err := writeGaps(ctx, tx, id, req.Gaps); err != nil {
+				return err
+			}
+		}
+		if req.Release {
+			if err := released(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		if req.End != "" {
 			if err := end(ctx, tx, id, req.End); err != nil {
