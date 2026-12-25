@@ -248,6 +248,19 @@ func TestAndroidOpen(t *testing.T) {
 	}
 }
 
+// An interface of Android that does not begin anew when the home app is off holds up no demo.
+func TestAndroidFaceStays(t *testing.T) {
+	phone := madeup.New(t)
+	phone.Say("face", "stays")
+	w := greenWith(t, phone, theApp)
+	w.inJPEG()
+	w.until("a picture", isJPEG)
+	if !strings.Contains(w.log.String(), "has not begun anew") {
+		t.Error("the log does not say that it waited for nothing")
+	}
+	must(t, w.end())
+}
+
 // The maker reads in the log of his order what is wrong with his app.
 func TestAndroidApps(t *testing.T) {
 	unsigned := theApp

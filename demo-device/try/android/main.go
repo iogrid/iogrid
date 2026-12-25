@@ -715,10 +715,16 @@ func (v *visitor) keyboard() error {
 	return nil
 }
 
-// inFront says what of Android has the glass.
+// inFront says what of Android has the glass. Our mirror is a display of its own, where nothing has it.
 func inFront() string {
-	said, _ := shell("dumpsys window | grep -m1 mCurrentFocus")
-	return strings.TrimSpace(said)
+	said, _ := shell("dumpsys window | grep mCurrentFocus=")
+	front := ""
+	for line := range strings.Lines(said) {
+		if front = strings.TrimSpace(line); !strings.HasSuffix(front, "=null") {
+			break
+		}
+	}
+	return front
 }
 
 // glass: nothing of Android comes from its edges, and home does nothing.

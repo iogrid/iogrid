@@ -1,5 +1,6 @@
 package org.iogrid.phone;
 
+import android.app.ActivityManager;
 import android.graphics.PixelFormat;
 import android.media.Image;
 import android.media.ImageReader;
@@ -17,6 +18,8 @@ import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * The eye and the hand of the program outside (internal/android). It runs as the user "shell", who may look at the glass
@@ -43,6 +46,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class Eye {
     private static final long LOOKS_EVERY = 150; // ms
+    private static final String INTERFACE = "com.android.systemui"; // the bars, and how one app goes over into another
 
     private final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false);
     private final MappedByteBuffer file;
@@ -54,6 +58,7 @@ public final class Eye {
     private AutoCloseable mirror;
     private int width;
     private int height;
+    private int with; // the process of the interface that was there when the mirror was opened
     private boolean waits; // a picture that has no room yet
     private boolean room = true;
 
@@ -134,9 +139,20 @@ public final class Eye {
 
     /** Looks at the phone again and again: its size, who is in front, whether the app runs. */
     private void look() {
+        painter.postDelayed(this::look, LOOKS_EVERY);
+        List<ActivityManager.RunningAppProcessInfo> running;
+        try {
+            running = Phone.running();
+        } catch (Throwable e) {
+            say("fault what runs: " + words(e));
+            return;
+        }
         try {
             int[] size = Phone.size();
-            if (size[0] != width || size[1] != height) {
+            int there = running.stream().filter(p -> p.processName.equals(INTERFACE)).mapToInt(p -> p.pid).findFirst().orElse(with);
+            // When the interface ends, Android goes on with a new one, but not with a mirror of before: no picture comes any more.
+            if (size[0] != width || size[1] != height || there != with) {
+                with = there; // when it does not work it is said once, not each time
                 open(size[0], size[1]);
             }
         } catch (Throwable e) {
@@ -149,7 +165,7 @@ public final class Eye {
                 say("front " + now);
             }
             String name = app;
-            int runs = name.isEmpty() ? -1 : Phone.runs(name) ? 1 : 0;
+            int runs = name.isEmpty() ? -1 : running.stream().anyMatch(p -> Arrays.asList(p.pkgList).contains(name)) ? 1 : 0;
             if (runs != alive) {
                 alive = runs;
                 if (runs >= 0) {
@@ -159,13 +175,12 @@ public final class Eye {
         } catch (Throwable e) {
             say("fault who is in front: " + words(e));
         }
-        painter.postDelayed(this::look, LOOKS_EVERY);
     }
 
     /** Begins to look at a glass of this size: at the start, and when the phone has turned. */
     private void open(int wide, int high) throws Exception {
         boolean first = width == 0;
-        width = wide; // when it does not work it is said once, not each time
+        width = wide;
         height = high;
         if (mirror != null) {
             mirror.close();
