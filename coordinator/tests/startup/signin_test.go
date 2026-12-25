@@ -4,6 +4,7 @@ package startup
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -266,4 +268,84 @@ func TestMailsWithASignInLink(t *testing.T) {
 	if n := arrived(100 * time.Millisecond); n != 1 {
 		t.Errorf("%d mails after the end of the service, want the one that was on its way:\n%s", n, &identity.out)
 	}
+}
+
+// The operator's command writes the list, and the service that is closed goes by it: a
+// person comes in, and her session ends when she is taken off the list.
+func TestInvitedOnly(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	identity := find(t, w, "identity-svc", "invited", "127.0.0.1:1")
+	identity.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
+	host, port, mails := mailbox(t)
+	maps.Copy(identity.env, map[string]string{
+		"SMTP_HOST": host, "SMTP_PORT": port, "SMTP_STARTTLS": "false", "IOGRID_PRIVATE_BETA": "true",
+	})
+	for _, name := range []string{"SMTP_USERNAME_FILE", "SMTP_PASSWORD_FILE"} {
+		delete(identity.env, name)
+	}
+	identity.start(t, "identity-svc")
+	identity.ready(t)
+
+	const open = "lets in everybody"
+	invited := func(closed, line string, wantCode int, wantOut, wantErrs string) {
+		t.Helper()
+		cmd := exec.Command(identity.cmd.Path, strings.Fields(line)...)
+		cmd.Env = append(identity.cmd.Env, "IOGRID_PRIVATE_BETA="+closed)
+		var out, errs bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errs
+		_ = cmd.Run()
+		_, _ = identity.out.Write(errs.Bytes()) // silent looks at it, too
+		if code := cmd.ProcessState.ExitCode(); code != wantCode || out.String() != wantOut {
+			t.Errorf("%s: %d\n%s%s", line, code, &out, &errs)
+		}
+		if !strings.Contains(errs.String(), wantErrs) || wantErrs == "" && errs.Len() > 0 {
+			t.Errorf("%s says %q, want %q", line, &errs, wantErrs)
+		}
+	}
+	invited("true", "invited list", 0, "", "")
+	invited("true", "invited add Ann@Example.org ben@xn--bcher-kva.example", 0, "ann@example.org is invited\nben@bücher.example is invited\n", "")
+	invited("true", "invited add ann@example.org", 0, "ann@example.org was invited before\n", "")
+	invited("true", "invited list", 0, "ann@example.org\nben@bücher.example\n", "")
+	invited("true", "invited add nobody kate@example.org", 1, "kate@example.org is invited\n", "not one bare e-mail address")
+	invited("true", "invited remove KATE@example.org", 0, "kate@example.org is not invited any more\n", "")
+	invited("true", "invited remove kate@example.org", 0, "kate@example.org was not invited\n", "")
+	invited("false", "invited remove ben@bücher.example", 0, "ben@bücher.example is not invited any more\n", open)
+	invited("perhaps", "invited list", 1, "", "InvitedOnly")
+	for _, line := range []string{"invited", "invited add", "invited remove", "invited list all", "invited drop ann@example.org", "serve now", "serve"} {
+		invited("true", line, 2, "", "usage")
+	}
+
+	signIn(t, identity, mails, "ann@example.org")
+	identity.post(t, "/v1/auth/magic-link/request", "Accept", "*/*", `{"email":"ann@example.org"}`)
+	link := regexp.MustCompile(`token=([\w-]+)`).FindStringSubmatch(<-mails)
+	var session struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(identity.post(t, "/v1/auth/magic-link/complete", "Accept", "*/*", fmt.Sprintf(`{"token":%q}`, link[1])), &session); err != nil {
+		t.Fatal(err)
+	}
+	identity.post(t, "/v1/auth/magic-link/request", "Accept", "*/*", `{"email":"stranger@example.org"}`)
+	select {
+	case m := <-mails:
+		t.Errorf("a stranger gets a mail:\n%s", m)
+	case <-time.After(2 * time.Second):
+	}
+
+	asWebsite := func(path, body string) int {
+		return identity.call(t, "POST", path, "Authorization", "Bearer "+identity.value["IOGRID_SERVICE_TOKEN"], body)
+	}
+	const ann, person = `{"email":"ann@example.org"}`, `{"kind":"magic_link","email_verified":true,"email":"ann@example.org"}`
+	refresh := func() int {
+		return identity.call(t, "POST", "/v1/auth/refresh", "", "", fmt.Sprintf(`{"refresh_token":%q}`, session.RefreshToken))
+	}
+	if got := []int{asWebsite("/internal/v1/invited", ann), asWebsite("/internal/v1/users/sign-in", person)}; got[0] != 204 || got[1] != 200 {
+		t.Errorf("the website asks about her: %v, want 204 and 200", got)
+	}
+	invited("true", "invited remove ann@example.org", 0, "ann@example.org is not invited any more\n", "")
+	if got := []int{asWebsite("/internal/v1/invited", ann), asWebsite("/internal/v1/users/sign-in", person), refresh()}; got[0] != 403 || got[1] != 403 || got[2] != 401 {
+		t.Errorf("off the list: %v, want 403, 403 and 401", got)
+	}
+	identity.stop(t)
+	identity.silent(t)
 }

@@ -42,6 +42,22 @@ func TestInternalSignInIsGuarded(t *testing.T) {
 	}
 }
 
+// Who may sign in is for the website alone.
+func TestInternalInvitedIsGuarded(t *testing.T) {
+	const token = "the-service-token"
+	for authorization, want := range map[string]int{"": 401, "Bearer other": 401, "Bearer " + token: 400} {
+		r := chi.NewRouter()
+		MountFunc(MountConfig{API: handlers.New(nil, nil, nil), ServiceToken: token})(r)
+		req := httptest.NewRequest("POST", "/internal/v1/invited", strings.NewReader(""))
+		req.Header.Set("Authorization", authorization)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("%q: %d %s, want %d", authorization, w.Code, w.Body, want)
+		}
+	}
+}
+
 // The website and the admin console ask before each link. The service token guards
 // that, and each of the two has its own count for a mailbox.
 func TestInternalSignInMail(t *testing.T) {

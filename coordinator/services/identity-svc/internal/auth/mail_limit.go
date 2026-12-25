@@ -45,8 +45,8 @@ func (s *Service) CountMail(ctx context.Context, door Door, email, sourceIP stri
 	if err != nil {
 		return false, err
 	}
-	if door == DoorConsole {
-		return false, nil // it mails only to its administrators, and nobody is to see to whom
+	if door == DoorConsole || s.InvitedOnly {
+		return false, nil // it mails only to its administrators, or to the invited, and nobody is to see to whom
 	}
 	limits := s.beforeTheAnswer(door, email, sourceIP)
 	switch s.reached(ctx, limits...) {
@@ -59,10 +59,11 @@ func (s *Service) CountMail(ctx context.Context, door Door, email, sourceIP stri
 }
 
 // MailLeaves decides about a mail that CountMail has not counted, once the person
-// has the answer. It leaves only to an address with an account, or from the
-// console, which asks only for its administrators: they get a link however many
-// others somebody has asked for. A count of its own for this very address limits
-// these. The person is not told when a mail stays here.
+// has the answer. It leaves only to an address with an account (while the
+// installation is closed, to one that is invited), or from the console, which asks
+// only for its administrators: they get a link however many others somebody has
+// asked for. A count of its own for this very address limits these. The person is
+// not told when a mail stays here.
 func (s *Service) MailLeaves(ctx context.Context, door Door, email string) (bool, error) {
 	email, err := plainAddress(email)
 	if err != nil {
@@ -70,14 +71,18 @@ func (s *Service) MailLeaves(ctx context.Context, door Door, email string) (bool
 	}
 	known := door == DoorConsole
 	if !known {
-		if known, err = s.Store.HasAccount(ctx, nil, email); err != nil {
+		hasOne := s.Store.HasAccount
+		if s.InvitedOnly {
+			hasOne = s.Store.Invited
+		}
+		if known, err = hasOne(ctx, nil, email); err != nil {
 			return false, err
 		}
 	}
 	if known && s.reached(ctx, s.afterTheAnswer(door, email)) == "" {
 		return true, nil
 	}
-	s.Logger.Warn("a sign-in link stays here: a limit is reached", slog.String("door", string(door)))
+	s.Logger.Warn("a sign-in link stays here: a limit is reached, or the address is not known", slog.String("door", string(door)))
 	return false, nil
 }
 

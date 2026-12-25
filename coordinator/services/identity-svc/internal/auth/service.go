@@ -45,6 +45,9 @@ type Service struct {
 
 	BaseURL            string
 	AllowedReturnHosts map[string]struct{}
+	// InvitedOnly closes the installation: only an address on the list of the
+	// invited signs in (invited.go).
+	InvitedOnly bool
 
 	MagicLinkTTL              time.Duration
 	RefreshTokenTTL           time.Duration
@@ -83,6 +86,7 @@ type Options struct {
 	Logger             *slog.Logger
 	BaseURL            string
 	AllowedReturnHosts []string
+	InvitedOnly        bool
 
 	MagicLinkTTL              time.Duration
 	RefreshTokenTTL           time.Duration
@@ -135,6 +139,7 @@ func New(o Options) *Service {
 		Logger:                    o.Logger,
 		BaseURL:                   o.BaseURL,
 		AllowedReturnHosts:        hosts,
+		InvitedOnly:               o.InvitedOnly,
 		MagicLinkTTL:              o.MagicLinkTTL,
 		RefreshTokenTTL:           o.RefreshTokenTTL,
 		StepUpTTL:                 o.StepUpTTL,
@@ -206,7 +211,7 @@ func (s *Service) signInWithGoogle(ctx context.Context, id *google.Identity, req
 		if err != nil {
 			return err
 		}
-		bundle, err = s.issueBundleTx(ctx, tx, found.user, req, found.created, found.joinedBy != "")
+		bundle, err = s.issueBundleTx(ctx, tx, found.user, id.Email, req, found.created, found.joinedBy != "")
 		return err
 	})
 	if err != nil {
@@ -324,7 +329,7 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 		if found, err = s.userForSignIn(ctx, tx, SignIn{Kind: store.KindMagicLink, Email: email}); err != nil {
 			return err
 		}
-		bundle, err = s.issueBundleTx(ctx, tx, found.user, req, found.created, found.joinedBy != "")
+		bundle, err = s.issueBundleTx(ctx, tx, found.user, email, req, found.created, found.joinedBy != "")
 		return err
 	})
 	if err != nil {
@@ -351,6 +356,9 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, req *http.Re
 		}
 		if err != nil {
 			return fmt.Errorf("auth: find the session: %w", err)
+		}
+		if err := s.mayEnter(ctx, tx, sess.Address); err != nil {
+			return err
 		}
 		user, err := s.Store.GetUser(ctx, tx, sess.UserID)
 		if err != nil {
@@ -463,8 +471,12 @@ func (s *Service) completeStepUpTx(ctx context.Context, tx pgx.Tx, m *store.Magi
 
 // issueBundleTx creates a session row, signs an access token, and returns
 // the bundle. Must be called inside the same tx as the user/identifier
-// inserts so partial sign-ins never leak.
-func (s *Service) issueBundleTx(ctx context.Context, tx pgx.Tx, user *store.User, req *http.Request, newUser, merged bool) (*Bundle, error) {
+// inserts so partial sign-ins never leak. `address` is what this very sign-in has
+// proven, empty when it proves none: it decides whether the person may come in.
+func (s *Service) issueBundleTx(ctx context.Context, tx pgx.Tx, user *store.User, address string, req *http.Request, newUser, merged bool) (*Bundle, error) {
+	if err := s.mayEnter(ctx, tx, address); err != nil {
+		return nil, err
+	}
 	if err := s.Store.UpdateLastLogin(ctx, tx, user.ID); err != nil {
 		return nil, err
 	}
@@ -481,6 +493,7 @@ func (s *Service) issueBundleTx(ctx context.Context, tx pgx.Tx, user *store.User
 		IP:               ip,
 		UserAgent:        ua,
 		ExpiresAt:        refreshExpiry,
+		Address:          address,
 	}
 	if err := s.Store.CreateSession(ctx, tx, sess); err != nil {
 		return nil, err
