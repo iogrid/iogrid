@@ -362,7 +362,7 @@ func (h *handlers) installEvent(w http.ResponseWriter, r *http.Request) {
 		Event  string `json:"event"`
 		SHA256 string `json:"sha256"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); sharedserver.Late(err) {
+	if err := json.NewDecoder(r.Body).Decode(&body); sharedserver.Late(err) {
 		bodyError(w, err)
 		return
 	} else if err != nil {

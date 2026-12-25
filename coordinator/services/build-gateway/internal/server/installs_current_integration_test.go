@@ -248,13 +248,13 @@ func TestInstalls_Events(t *testing.T) {
 	}
 	p.wants("no event", 400, "invalid_event", "POST", events, in.Key, `{"sha256":"`+sum+`"}`)
 	for what, body := range map[string]string{"nothing": "", "no JSON": "installed", "half of it": `{"event":"installed","sha256":"` + sum, "a list": `["installed"]`, "a text": `"installed"`,
-		"a number as event": `{"event":1,"sha256":"` + sum + `"}`, "a list as file": `{"event":"installed","sha256":["` + sum + `"]}`,
-		"very long": `{"note":"` + strings.Repeat("x", 5<<10) + `","event":"installed","sha256":"` + sum + `"}`} {
+		"a number as event": `{"event":1,"sha256":"` + sum + `"}`, "a list as file": `{"event":"installed","sha256":["` + sum + `"]}`} {
 		raw := string(p.wants(what, 400, "invalid_body", "POST", events, in.Key, body))
 		if strings.Contains(raw, sum) || strings.Contains(raw, "Go ") {
 			t.Errorf("%s: the answer says %s", what, raw)
 		}
 	}
+	p.wants("too large", 413, "too_large", "POST", events, in.Key, eventBody("installed", sum)+strings.Repeat(" ", 64<<10))
 	if after := record(); after != before {
 		t.Errorf("something was written down:\n%s\n%s", after, before)
 	}
