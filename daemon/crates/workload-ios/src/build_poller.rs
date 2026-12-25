@@ -250,7 +250,7 @@ impl Poller {
             Err(why) => (Offer::default(), Some(why)),
         };
         self.android = if self.runner.platforms().contains(&Platform::Android) {
-            Some(self.runner.tart.images.can_do_android().await)
+            Some(self.runner.tart.images.android_now().await)
         } else {
             None
         };
@@ -479,8 +479,12 @@ impl Poller {
                 if let Some(job) = self.runner.tart.images.job() {
                     ready += &format!("; {job}");
                 }
-                if let Some(Err(why)) = &self.android {
-                    ready += &format!("; no Android builds: {why}");
+                match &self.android {
+                    Some(Err(why)) => ready += &format!("; no Android builds: {why}"),
+                    Some(Ok(())) if self.runner.tart.images.has_android() => {
+                        ready += "; also for Android";
+                    }
+                    _ => {}
                 }
                 for slow in &self.offer.slow {
                     ready += &format!("; {slow}");

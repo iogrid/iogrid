@@ -11,7 +11,7 @@
 set -uo pipefail
 
 kit="${ANDROID_HOME:-/opt/android-kit}"
-work="$(mktemp -d)" || exit 1
+work="$(mktemp -d "$HOME/.iogrid-kit-XXXXXX")" || exit 1
 trap 'rm -rf "$work"' EXIT
 
 fetch() { # <address> <file>

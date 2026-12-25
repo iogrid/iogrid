@@ -45,6 +45,17 @@ const DISK_KB: &str = "50000000";
 /// Apple's Rosetta, as Tart lends it to a Linux machine under this name.
 pub(crate) const ROSETTA: &str = "--rosetta=rosetta";
 
+/// Where the image has the program of the phone, with the files beside it.
+const PHONE_PROGRAM: &str = "/opt/iogrid-phone";
+/// Our own archive with that program (`demo-device/kit-android.sh --phone`). A release puts it
+/// beside itself and is built with these two; every other build has a phone that says so.
+const PHONE_URL: Option<&str> = option_env!("IOGRID_PHONE_URL");
+const PHONE_SHA256: Option<&str> = option_env!("IOGRID_PHONE_SHA256");
+const _: () = assert!(
+    PHONE_URL.is_some() == PHONE_SHA256.is_some(),
+    "IOGRID_PHONE_URL and IOGRID_PHONE_SHA256 belong together"
+);
+
 /// How long Google's kit may take, about 140 MB. The customer does not pay for it.
 const KIT_LIMIT: Duration = Duration::from_secs(20 * 60);
 
@@ -88,7 +99,7 @@ pub(crate) struct Linux {
     /// Tools that Debian 13 does not have in the version that Android builds want.
     pub(crate) tools: Vec<Archive>,
     pub(crate) kit: Kit,
-    /// The program `iogrid-phone`.
+    /// The program `iogrid-phone` of an image that has none.
     pub(crate) phone: String,
 }
 
@@ -96,7 +107,9 @@ impl Default for Linux {
     fn default() -> Self {
         // The stand-in for a Linux machine has its system in its home folder.
         let stand_in = cfg!(feature = "stand-in-mac");
-        Self {
+        let phone = PHONE_URL.zip(PHONE_SHA256);
+        let phone = phone.map(|(address, sha256)| archive(PHONE_PROGRAM, sha256, address));
+        let mut linux = Self {
             root: if stand_in { "$HOME/root" } else { "" }.into(),
             // The sums are those of the makers, read on 25 December 2026: the file
             // `.sha256.txt` beside the first and SHASUMS256.txt beside the second.
@@ -115,7 +128,9 @@ impl Default for Linux {
             ],
             kit: Kit::default(),
             phone: include_str!("../android/iogrid-phone").into(),
-        }
+        };
+        linux.tools.extend(phone);
+        linux
     }
 }
 
@@ -185,7 +200,8 @@ impl Linux {
     pub(crate) fn set_up(&self) -> String {
         let program = |name: &str, text: &str| {
             format!(
-                "printf '%s' {} | put /usr/local/bin/{name}\n\
+                "sudo -n rm -f \"$root/usr/local/bin/{name}\" # it may be a link\n\
+                 printf '%s' {} | put /usr/local/bin/{name}\n\
                  sudo -n chmod 755 \"$root/usr/local/bin/{name}\"\n",
                 sh_quote(text)
             )
@@ -195,6 +211,7 @@ impl Linux {
             SET_UP,
             &program("iogrid-kit", &self.kit_program()),
             &program("iogrid-phone", &self.phone),
+            &phone_link(),
         ]
         .concat()
     }
@@ -216,6 +233,8 @@ impl Linux {
         let tools = TOOLS.replace("{tools}", &sh_quote(&lines(&self.tools)));
         let places = PLACES.replace("{root}", &self.root);
         let disk = DISK_GROWS.replace("{kb}", DISK_KB);
+        // This machine started before the program was in it.
+        let first_start = [&phone_link(), FIRST_START].concat();
         let phone = PHONE_IMAGE
             .replace("{from}", PHONE_FROM)
             .replace("{digest}", PHONE)
@@ -223,14 +242,19 @@ impl Linux {
         vec![
             step("packages", "the packages of Debian", true, PACKAGES),
             step("disk", "the larger disk", false, &disk),
-            step("tools", "Java 17 and Node 22", true, &tools),
+            step(
+                "tools",
+                "Java 17, Node 22 and what else has a sum",
+                true,
+                &tools,
+            ),
             step("places", "the places for a build", false, &places),
             step("phone", "Android from its open sources", true, &phone),
             step(
                 PHONE_STEP,
                 "the first start of the phone",
                 false,
-                FIRST_START,
+                &first_start,
             ),
             step("tidy", "tidying up", false, TIDY),
         ]
@@ -256,6 +280,15 @@ if ! [ -e "$kernel/rosetta" ]; then
     sudo -n tee "$kernel/register" > /dev/null || { echo "Linux does not take Rosetta" >&2; exit 1; }
 fi
 "#;
+
+/// The phone of the image, when it has one, in the place of the text that says there is none. It
+/// finds its files beside itself.
+fn phone_link() -> String {
+    format!(
+        "phone=\"$root{PHONE_PROGRAM}/iogrid-phone\"\n\
+         [ ! -x \"$phone\" ] || sudo -n ln -sfn \"$phone\" \"$root/usr/local/bin/iogrid-phone\"\n"
+    )
+}
 
 /// Before a step that loads something, or the owner would read what a program makes of an
 /// empty answer.
@@ -306,8 +339,17 @@ while read -r folder sum address; do
 done < <(printf '%s' {tools})
 "#;
 
-/// Every shell of a build reads this file. The kit itself comes later, into the empty folder.
+/// Every shell of a build reads the first file. The kit itself comes later, into the empty
+/// folder.
+///
+/// Nobody signs in here: the base has a password that everybody knows, and an app in the phone
+/// could try it. What a build has in /tmp lies on the disk, and not in the memory that its order
+/// has asked for. When a program of a build takes too much of that, Linux ends the program; by
+/// itself systemd would then end the whole service through which we speak to the machine.
 const PLACES: &str = r#"
+sudo -n systemctl mask --now ssh.service ssh.socket
+sudo -n systemctl mask tmp.mount
+printf '[Service]\nOOMPolicy=continue\n' | put /etc/systemd/system/tart-guest-agent.service.d/iogrid.conf
 put /etc/profile.d/iogrid.sh << 'END'
 export IOGRID_PLATFORM=android JAVA_HOME="{root}/opt/java-17"
 export ANDROID_HOME="{root}/opt/android-kit" ANDROID_SDK_ROOT="{root}/opt/android-kit"
@@ -607,6 +649,8 @@ mod tests {
             assert!(sum.len() == 64 && hexadecimal(sum), "{pinned}");
         }
         assert_eq!(linux.kit.licence.len(), 40);
+        let phone = linux.tools.iter().any(|t| t.folder == PHONE_PROGRAM);
+        assert_eq!(phone, PHONE_URL.is_some());
     }
 
     #[test]

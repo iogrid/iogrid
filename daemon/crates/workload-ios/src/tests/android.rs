@@ -23,6 +23,7 @@ def zip(name, path, text):
         z.writestr(i, program(text))
 tar("java.tar.gz", "jdk-17/bin/java", "echo 'openjdk version \"17.0.21\"' >&2")
 tar("node.tar.gz", "node-v22/bin/node", "echo v22.24.0")
+tar("phone.tar.gz", "iogrid-phone/iogrid-phone", sys.argv[2])
 zip("tools.zip", "platform-tools/adb", "echo adb")
 zip("platform.zip", "platform-36/android.jar", "echo jar")
 zip("build-tools.zip", "android-16/aapt2", "echo 'Android Asset Packaging Tool'")
@@ -32,7 +33,7 @@ const LICENCE: &str = "Terms &amp; conditions\n   of   a kit\n\n  1. No &lt;copi
 const LICENCE_READ: &str = "Terms & conditions of a kit\n\n1. No <copies>";
 
 /// A phone as the contract wants it. What it was asked is in its log.
-const PHONE: &str = r#"#!/bin/bash
+const PHONE: &str = r#"
 echo "$*" >> "$HOME/phone-calls"
 [ "$1" != start ] || [ ! -e "$HOME/broken-phone" ] || exit "$(cat "$HOME/broken-phone")"
 [ "$1" != picture ] || echo a-picture > "$2"
@@ -41,7 +42,7 @@ echo "$*" >> "$HOME/phone-calls"
 fn internet(mac: &Mac) -> Linux {
     let folder = mac.path("internet");
     std::fs::create_dir_all(&folder).unwrap();
-    let python = ["-I", "-c", INTERNET, folder.to_str().unwrap()];
+    let python = ["-I", "-c", INTERNET, folder.to_str().unwrap(), PHONE];
     assert!(Command::new("python3")
         .args(python)
         .status()
@@ -61,6 +62,7 @@ fn internet(mac: &Mac) -> Linux {
         tools: vec![
             archive("/opt/java-17", "java.tar.gz"),
             archive("/opt/node-22", "node.tar.gz"),
+            archive("/opt/iogrid-phone", "phone.tar.gz"),
         ],
         kit: Kit {
             list: "https://example.org/list.xml".into(),
@@ -71,7 +73,7 @@ fn internet(mac: &Mac) -> Linux {
                 archive("build-tools/36.0.0", "build-tools.zip"),
             ],
         },
-        phone: PHONE.into(),
+        phone: Linux::default().phone,
     }
 }
 
@@ -210,6 +212,7 @@ async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
         "apt-get ",
         "resize2fs /dev/vda1",
         "curl ",
+        "systemctl mask --now ssh.service ssh.socket",
         "docker pull -q docker.io/redroid/redroid@sha256:46478a567194",
         "docker tag ",
         "modprobe binder_linux devices=binder,hwbinder,vndbinder",
@@ -219,10 +222,17 @@ async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
         let at = at.unwrap_or_else(|| panic!("{step} in {done}"));
         rest = &rest[at..];
     }
+    let agent = "root/etc/systemd/system/tart-guest-agent.service.d/iogrid.conf";
+    assert_eq!(read(agent), "[Service]\nOOMPolicy=continue\n");
     // The phone has shown a picture, and it has ended.
     let phone = read("phone-calls");
     assert!(phone.starts_with("start\npicture "), "{phone}");
     assert!(phone.ends_with("stop\n"), "{phone}");
+    // The phone is the program that the image has, and not the text of this version.
+    let phone = home.join("root/usr/local/bin/iogrid-phone");
+    let to = std::fs::read_link(phone).unwrap();
+    assert!(to.ends_with("opt/iogrid-phone/iogrid-phone"), "{to:?}");
+    assert!(read("root/opt/iogrid-phone/iogrid-phone").contains("phone-calls"));
     // Google's kit was tried in a copy, and the image has nothing of it.
     let kit = std::fs::read_dir(home.join("root/opt/android-kit")).unwrap();
     assert_eq!(kit.count(), 0);
@@ -497,6 +507,7 @@ async fn a_build_can_be_cancelled_while_its_kit_comes() {
 async fn a_demo_needs_no_kit() {
     let (mac, settings) = a_mac_for_both().await;
     std::fs::remove_file(mac.path("internet/list.xml")).unwrap();
+    // This is the second start with its phone, and nothing has written over that program.
     let mut demo = order(ONE, r#"ls "$ANDROID_HOME" | wc -l; iogrid-phone start"#);
     demo["memory_mib"] = 4096.into();
     demo["env"] = json!({ "DEMO_ID": "d-1" });
@@ -532,6 +543,7 @@ async fn without_rosetta_a_mac_takes_no_builds_for_android() {
     assert_eq!(mac.count("pull"), 0);
     // A macOS without programs for Intel can have it all the same.
     mac.write("rosetta-for-linux", "");
+    program.says("; also for Android").await;
     let both = "platforms=ios%2Candroid&";
     wait_for("both", || service.last_poll().contains(both)).await;
     let image = "iogrid-android%3A1";
@@ -555,10 +567,37 @@ async fn without_rosetta_a_mac_takes_no_builds_for_android() {
 }
 
 #[tokio::test]
+async fn an_owner_reads_why_there_is_no_image_for_android() {
+    for (fault, why) in [
+        ("disk", "no Android builds: too little space"),
+        ("base", "no Android builds: "),
+    ] {
+        let mac = Mac::new();
+        if fault == "disk" {
+            // Enough for a build, and not for one more image.
+            mac.write("free-gb", "45");
+        } else {
+            mac.write("fail-pull", "the registry says no");
+        }
+        let mut settings = settings_for(&mac, &[Ios, Android]);
+        settings.limits.check = Duration::from_millis(100);
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        assert_eq!(service.end_of(ONE).await["status"], "succeeded", "{fault}");
+        program.says(why).await;
+        wait_for("the poll", || {
+            service.last_poll().contains("platforms=ios&")
+        })
+        .await;
+        program.end().await;
+    }
+}
+
+#[tokio::test]
 async fn an_image_whose_phone_does_not_start_is_good_for_builds() {
     for (fault, why) in [
         (("broken-phone", "1"), "it does not start: exit 1"),
-        (("broken-phone", "3"), "this version of iogridd brings none"),
+        (("no-phone", ""), "this version of iogridd brings none"),
         (
             ("broken-phone", "5"),
             "an app could reach the machine through it",
@@ -570,13 +609,16 @@ async fn an_image_whose_phone_does_not_start_is_good_for_builds() {
         mac.write(&format!("faults/{}", fault.0), fault.1);
         let mut settings = settings_for(&mac, &[Android]);
         settings.limits.check = Duration::from_millis(100);
+        if fault.0 == "no-phone" {
+            settings.linux.tools.pop();
+        }
         let image = make(&settings).await.unwrap();
         assert_eq!(image.record.slow, why);
         let words = format!("Android builds have no phone here: {why}");
         assert_eq!(image.record.slow_words(), Some(words));
         let asked = std::fs::read_to_string(mac.image_for_android().join("home/phone-calls"));
         let ends = asked.unwrap_or_default().ends_with("stop\n");
-        assert_eq!(ends, fault.0 == "broken-phone" && fault.1 != "3", "{why}");
+        assert_eq!(ends, fault.0 == "broken-phone", "{why}");
     }
 }
 
