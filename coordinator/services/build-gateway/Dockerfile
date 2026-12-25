@@ -41,6 +41,19 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     mkdir -p /out && bash /src/demo-device/kit.sh /out/demo-kit.tar.gz
 
+# The same for a phone with Android, in a Linux machine. It has a small app of our own, which
+# is made here with a JDK and Google's kit; nothing of that kit gets into the file or into this
+# image. That kit's programs are for Intel, so this stage is too, wherever the image is built.
+FROM --platform=linux/amd64 golang:1.26-bookworm AS demo-kit-android
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openjdk-17-jdk-headless && \
+    rm -rf /var/lib/apt/lists/*
+COPY demo-device /src/demo-device
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    mkdir -p /out && bash /src/demo-device/kit-android.sh /out/demo-kit-android.tar.gz
+
 # ---- runtime ----------------------------------------------------------------
 # distroless/static-debian12:nonroot — no shell, no package manager, runs as
 # uid 65532. Smallest practical attack surface for a static Go binary.
@@ -48,7 +61,9 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /out/build-gateway /usr/local/bin/build-gateway
 COPY --from=demo-kit /out/demo-kit.tar.gz /usr/local/share/iogrid/demo-kit.tar.gz
-ENV BUILD_GATEWAY_DEMO_KIT=/usr/local/share/iogrid/demo-kit.tar.gz
+COPY --from=demo-kit-android /out/demo-kit-android.tar.gz /usr/local/share/iogrid/demo-kit-android.tar.gz
+ENV BUILD_GATEWAY_DEMO_KIT=/usr/local/share/iogrid/demo-kit.tar.gz \
+    BUILD_GATEWAY_DEMO_KIT_ANDROID=/usr/local/share/iogrid/demo-kit-android.tar.gz
 
 USER nonroot:nonroot
 EXPOSE 8080
