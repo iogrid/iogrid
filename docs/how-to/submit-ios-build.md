@@ -82,8 +82,8 @@ that ioGrid refused. And 123 says that the results are not signed as you
   tests with its pictures. These files lie in `iogrid-results-on-failure/` and never among
   the results. If one is missing, the tool says so in one line, and the exit code stays the one
   of your command. Your own logs and pictures come back as they are, so write no secret into them.
-  For the iPhone nothing comes that you do not name; for Android [the reports of the
-  tests](./build-an-android-app.md#1-build) come by themselves.
+  For the iPhone nothing comes that you do not name; for Android the tool names [the reports
+  of the tests](./build-an-android-app.md#1-build) for you.
   - **After the time limit** a file that your command was still writing is not complete, and a
     report that Xcode had not closed yet may not open. For a report of slow tests give them a
     limit of their own that ends before `--timeout`.
@@ -499,7 +499,7 @@ Fields of `POST /v1/builds`:
 | `xcode_version` | one of the list; without it the one that `resolves_to` names there |
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`, and those in `env_vars` not with `DEMO_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
-| `artifact_paths_on_failure` | patterns of the same kind for the case that the command ends with something else than 0 or the time is over, for example `["build/*.xcresult", "logs/**"]`. Left out: none; for Android the reports and results of tests, unless `artifact_paths` is `[]` |
+| `artifact_paths_on_failure` | patterns of the same kind for the case that the command ends with something else than 0 or the time is over, for example `["build/*.xcresult", "logs/**"]`. Left out: none, for Android too; the reports of its tests are `["**/build/reports/**", "**/build/test-results/**/*.xml"]` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
 | `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not, one and a half times that long after your last request. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |
 | `nonce` | a random value of yours, 16 to 128 letters, digits, `-` or `_`. The Mac [signs it](#check-who-made-the-files) with the rest. The tool sends one with `--signed-by` |

@@ -58,7 +58,8 @@ Options:
                         repeated. * matches in one folder, ** any number of folders
                         (default: .ipa, .xcarchive and simulator .app under build/; for
                         Android .apk, .aab, mapping.txt and test reports where Gradle puts them)
-  --no-results          bring nothing back
+  --no-results          bring nothing back, also not the test reports of a failed build for
+                        Android
   --result-on-failure PATTERN
                         what to bring back when the command ends with something else than
                         0 or runs out of time, for example a report of the tests; can be
@@ -303,15 +304,16 @@ func parseBuild(args []string) (*buildOptions, error) {
 			"  Name a result that comes then, for example a log")
 	case o.noResults:
 		o.results = listFlag{}
-	case o.platform == android && len(o.signedBy) == 0: // without patterns the service has its own
 	case o.platform == android:
-		// The Mac signs the patterns that it was given, and only what the tool has named can be
-		// compared with them.
-		if len(o.results) == 0 {
-			o.results = slices.Clone(androidResults)
-		}
+		// Whoever orders has to ask for the files of a failed build, for the time that they take is
+		// paid. Without them nobody sees the film of a test that failed, so the tool asks.
 		if len(o.onFailure) == 0 {
 			o.onFailure = slices.Clone(androidOnFailure)
+		}
+		// Without patterns of results the service has its own. The Mac signs those that it was
+		// given, and only what the tool has named can be compared with them.
+		if len(o.results) == 0 && len(o.signedBy) > 0 {
+			o.results = slices.Clone(androidResults)
 		}
 	case len(o.results) == 0:
 		o.results = listFlag{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}
@@ -372,8 +374,9 @@ func parseBuild(args []string) (*buildOptions, error) {
 
 const android = "android"
 
-// What comes back of a build for Android whose order names no patterns: the service has the same
-// (docs/contracts/builds-v1/vectors.json, "results").
+// What comes back of a build for Android when the customer names no patterns
+// (docs/contracts/builds-v1/vectors.json, "results"). The service has the same for the results of
+// an order without any, and nothing for a build that fails.
 var (
 	androidResults = listFlag{"**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab",
 		"**/build/outputs/mapping/**/mapping.txt", "**/build/reports/**", "**/build/test-results/**/*.xml"}

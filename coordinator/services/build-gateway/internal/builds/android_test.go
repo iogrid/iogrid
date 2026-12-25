@@ -243,26 +243,31 @@ func TestAndroid_KeysOfTheContract(t *testing.T) {
 				t.Errorf("%s in an order for %s: %v", k.Name, platform, err)
 			case platform == builds.PlatformAndroid && !slices.Equal(b.ArtifactPaths, c.Results.Patterns):
 				t.Errorf("an order without patterns has %q", b.ArtifactPaths)
-			case platform == builds.PlatformAndroid && !slices.Equal(b.ArtifactPathsOnFailure, c.Results.PatternsOnFailure):
-				t.Errorf("when it fails, an order without patterns has %q", b.ArtifactPathsOnFailure)
-			case platform == builds.PlatformIOS && b.ArtifactPathsOnFailure != nil:
-				t.Errorf("an order for iOS has %q", b.ArtifactPathsOnFailure)
+			case b.ArtifactPathsOnFailure != nil:
+				t.Errorf("an order for %s that names no files of a failed build has %q", platform, b.ArtifactPathsOnFailure)
 			}
 		}
 	}
+	// What the order tool names for a failed build is an order that the service takes as it is.
+	req := androidRequest()
+	req.ArtifactPathsOnFailure = c.Results.PatternsOnFailure
+	if b := e.submitted(t, req); !slices.Equal(b.ArtifactPathsOnFailure, c.Results.PatternsOnFailure) {
+		t.Errorf("the patterns of the tool have become %q", b.ArtifactPathsOnFailure)
+	}
 }
 
-// Who names no patterns gets what the tests wrote, and who says "nothing" gets nothing.
+// The customer pays for the time that these files take. So only who names them gets them, and an
+// order from before there were any ends as it always has: with nothing kept, and no word about it.
 func TestAndroid_FilesOfAFailedBuild(t *testing.T) {
 	failed := workloadclient.State{Status: "failed", ExitCode: 1, Failure: "command"}
 	none, own := []string{}, []string{"logs/**"}
 	for name, c := range map[string]struct{ paths, onFailure, want []string }{
-		"nothing is said":           {want: []string{"**/build/reports/**", "**/build/test-results/**/*.xml"}},
-		"other results":             {paths: own, want: []string{"**/build/reports/**", "**/build/test-results/**/*.xml"}},
-		"no results":                {paths: none},
-		"no results, but these":     {paths: none, onFailure: own, want: own},
-		"nothing of a failed build": {onFailure: none},
-		"others of a failed build":  {onFailure: own, want: own},
+		"nothing is said, as v0.1.5-cli": {},
+		"other results":                  {paths: own},
+		"no results":                     {paths: none},
+		"no results, but these":          {paths: none, onFailure: own, want: own},
+		"nothing of a failed build":      {onFailure: none},
+		"these of a failed build":        {onFailure: own, want: own},
 	} {
 		e := newRestartEnv(t)
 		e.android = true
@@ -273,10 +278,22 @@ func TestAndroid_FilesOfAFailedBuild(t *testing.T) {
 		if err != nil || !slices.Equal(job.ArtifactPathsOnFailure, c.want) {
 			t.Fatalf("%s: the program hears %q, %v", name, job.ArtifactPathsOnFailure, err)
 		}
+		if raw, err := json.Marshal(job); err != nil || strings.Contains(string(raw), "on_failure") != (len(c.want) > 0) {
+			t.Errorf("%s: the program reads %s, %v", name, raw, err)
+		}
 		e.report(t, b.ID, builds.StatusRunning, 0)
+		if len(c.want) == 0 {
+			var ve *builds.ErrValidation
+			if err := e.onFailure(b.ID, "tests.zip", "the film", 0); !errors.As(err, &ve) || ve.Field != "artifact_paths_on_failure" {
+				t.Errorf("%s: a file that nobody asked for: %v", name, err)
+			}
+		}
 		got := e.ends(t, b.ID, failed)
 		if note := "if the machine has reported the end"; strings.Contains(got.ResultsNote, note) != (len(c.want) > 0) || strings.Contains(got.ResultsNote, "Mac") {
 			t.Errorf("%s: the customer reads %q", name, got.ResultsNote)
+		}
+		if len(c.want) == 0 && (len(got.ArtifactsOnFailure) != 0 || got.ResultsNote != "" || len(e.files.Keys("")) != 0) {
+			t.Errorf("%s: left are %+v with %q, stored %v", name, got.ArtifactsOnFailure, got.ResultsNote, e.files.Keys(""))
 		}
 	}
 }

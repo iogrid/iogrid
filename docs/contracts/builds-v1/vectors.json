@@ -8,7 +8,8 @@
       {"name": "an empty platform", "on": false, "body": {"platform": "", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa"}, "status": 202, "platform": "ios"},
       {"name": "ios by name", "on": false, "body": {"platform": "ios", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa"}, "status": 202, "platform": "ios"},
       {"name": "android, from public code", "on": true, "body": {"platform": "android", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "./gradlew assembleRelease"}, "status": 202, "platform": "android"},
-      {"name": "android, with the source of the customer", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew bundleRelease", "secrets": {"MAPS_API_KEY": "made-up"}, "artifact_paths": ["app/build/outputs/bundle/**/*.aab"], "timeout_secs": 3600}, "status": 202, "platform": "android"},
+      {"name": "android, with the source of the customer", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew bundleRelease", "secrets": {"MAPS_API_KEY": "made-up"}, "artifact_paths": ["app/build/outputs/bundle/**/*.aab"], "artifact_paths_on_failure": ["**/build/reports/**", "**/build/test-results/**/*.xml"], "timeout_secs": 3600}, "status": 202, "platform": "android"},
+      {"name": "android, as v0.1.5-cli of the order tool sends it", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease", "artifact_paths": null}, "status": 202, "platform": "android"},
       {"name": "android, switched off", "on": false, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease"}, "status": 503, "error": "platform_off"},
       {"name": "another word", "on": true, "body": {"platform": "windows", "source": "upload", "build_command": "make"}, "status": 400, "error": "validation_failed"},
       {"name": "the word is exact", "on": true, "body": {"platform": "Android", "source": "upload", "build_command": "make"}, "status": 400, "error": "validation_failed"},
@@ -86,7 +87,7 @@
   },
 
   "results": {
-    "about": "The patterns of an Android order that names none (build-gateway), and what they find in a project folder (the program of the provider, with its own matcher): patterns and found when the command ends with 0, patterns_on_failure and found_on_failure when it fails.",
+    "about": "The patterns of a build for Android, and what they find in a project folder (the program of the provider, with its own matcher). patterns and found, when the command ends with 0: build-gateway gives them to an order that names none. patterns_on_failure and found_on_failure, when it fails: the order tool names them in its order, and build-gateway adds none.",
     "patterns": ["**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab", "**/build/outputs/mapping/**/mapping.txt", "**/build/reports/**", "**/build/test-results/**/*.xml"],
     "patterns_on_failure": ["**/build/reports/**", "**/build/test-results/**/*.xml"],
     "cases": [

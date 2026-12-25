@@ -130,7 +130,8 @@ type SubmitRequest struct {
 	// ArtifactPaths are the patterns of the results. nil means that the customer
 	// said nothing about them, an empty list that they want none.
 	ArtifactPaths []string `json:",omitzero"`
-	// ArtifactPathsOnFailure, see Job. nil and an empty list are as above.
+	// ArtifactPathsOnFailure, see Job. Without them nothing comes back of a failed build, on
+	// either platform: the customer pays for the time that it takes and has to have asked for it.
 	ArtifactPathsOnFailure []string `json:",omitzero"`
 	// TimeoutSecs limits the build, see Job; 0 for DefaultTimeoutSecs.
 	TimeoutSecs int `json:",omitzero"`
@@ -321,9 +322,6 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
-	if req.ArtifactPathsOnFailure == nil && s.storage != nil && (req.ArtifactPaths == nil || len(req.ArtifactPaths) > 0) {
-		b.ArtifactPathsOnFailure = defaultPathsOnFailure[platform]
-	}
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]
@@ -1264,13 +1262,6 @@ var defaultArtifactPaths = map[string][]string{
 	PlatformIOS: {"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"},
 	PlatformAndroid: {"**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab", "**/build/outputs/mapping/**/mapping.txt",
 		"**/build/reports/**", "**/build/test-results/**/*.xml"},
-}
-
-// defaultPathsOnFailure is the same for a command that fails: without them nobody sees the film
-// of a test that did. Gradle writes them always at these places; for the iPhone there is no such
-// place. An order that wants no results gets none of these either, unless it names some.
-var defaultPathsOnFailure = map[string][]string{
-	PlatformAndroid: {"**/build/reports/**", "**/build/test-results/**/*.xml"},
 }
 
 // envName is what a shell can export.

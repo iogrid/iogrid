@@ -502,6 +502,21 @@ func TestSubmit_OneKeyForOneOrder(t *testing.T) {
 		}
 		before = s.keys
 	}
+	// The service compares the whole order with the first one, also the patterns that the tool names
+	// for Android without a word of the customer: every try has to have them.
+	s, c, said := startService(t, buildView{})
+	dir := t.TempDir()
+	write(t, dir, "a.kt", "x")
+	o, err := parseBuild([]string{"--command", "make", "--platform", android, "--dir", dir, "--detach"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := runBuild(context.Background(), c, o, io.Discard); code != 0 {
+		t.Fatalf("exit code %d\n%s", code, said)
+	}
+	if len(s.keys) != 2 || s.keys[0] != s.keys[1] || s.orders[0] != s.orders[1] || !slices.Equal(s.got.ArtifactPathsOnFailure, androidOnFailure) {
+		t.Errorf("the tries %q with the keys %q", s.orders, s.keys)
+	}
 }
 
 func TestParseBuild_OnFailure(t *testing.T) {

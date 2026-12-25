@@ -271,8 +271,10 @@ build ran on.
 
 `artifact_paths_on_failure` are patterns for the case that the command ends with something
 else than 0 or the build runs into its time limit, for example `build/*.xcresult`. Left out:
-nothing; for Android ([ADR 0007](./0007-android-builds-and-demos.md)) the reports and results of tests
-where Gradle writes them, unless `artifact_paths` is `[]`. What they match lies in `artifacts_on_failure`, never in `artifacts`, and is fetched
+nothing, on both platforms. The service adds no pattern of its own, because these files cost the
+customer minutes and lie with us for three days: he gets them when his order names them. For
+Android the order tool names the reports of the tests, from `v0.1.6-cli` on
+([ADR 0007](./0007-android-builds-and-demos.md)). What they match lies in `artifacts_on_failure`, never in `artifacts`, and is fetched
 from `GET /v1/builds/{id}/artifacts-on-failure/{name}`. So whoever installs or passes on what
 is in `artifacts` cannot take the app of a failed build for a good one.
 

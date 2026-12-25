@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,8 +192,9 @@ func androidApp(t *testing.T, w *world) {
 	}
 }
 
-// When the tests of an Android app fail, their reports come back without a word about them in
-// the order, and never the app. The Mac signs what it returns as that of a build for Android.
+// When the tests of an Android app fail, their reports come back without a word of the customer,
+// for the tool names them, and never the app. The Mac signs what it returns as that of a build
+// for Android. An order of the tool from before names no reports and gets none.
 func androidTestsFail(t *testing.T, w *world) {
 	m := w.androidMac(t, 1)
 	m.trust(t)
@@ -225,6 +227,49 @@ echo '<testsuite/>' > app/build/test-results/debug/TEST-Shop.xml
 	}
 	if _, err := os.Stat(filepath.Join(p.dir, "iogrid-results", "app-debug.apk")); !os.IsNotExist(err) {
 		t.Errorf("the app of a failed build is a result: %v", err)
+	}
+
+	const onFailure = "iogrid-results-on-failure"
+	plain := t.TempDir()
+	write(t, plain, "a", "a")
+	w.tool(t, plain, nil, "--platform", "android", "--command", tests+"exit 1").exits(t, 1)
+	for _, name := range []string{"TEST-Shop.xml", "tests.zip"} {
+		if _, err := os.Stat(filepath.Join(plain, onFailure, name)); err != nil {
+			t.Errorf("without --signed-by: %v", err)
+		}
+	}
+
+	// What v0.1.5-cli sends for the same command, and the way it brings the source.
+	source, err := exec.Command("tar", "-cz", "-C", plain, "a").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := w.submit(t, fmt.Sprintf(`{"platform":"android","source":"upload","build_command":%q,"artifact_paths":null}`, tests+"exit 1"))
+	req, err := http.NewRequest("PUT", w.front.build+"/v1/builds/"+old+"/source", bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+w.apiKey)
+	req.Header.Set("X-Iogrid-Sha256", fmt.Sprintf("%x", sha256.Sum256(source)))
+	resp, err := w.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("the source: %s", resp.Status)
+	}
+	before := t.TempDir()
+	attached := w.tool(t, before, nil, "--attach", old)
+	attached.exits(t, 1)
+	if v := w.build(t, old); v.Status != "failed" || v.Failure != "command" || len(v.Artifacts)+len(v.OnFailure) != 0 || v.ResultsNote != "" {
+		t.Errorf("an order of v0.1.5-cli: %+v", v)
+	}
+	if strings.Contains(attached.log.String(), "TEST-Shop.xml") {
+		t.Errorf("an order of v0.1.5-cli has files in its log: %q", &attached.log)
+	}
+	if _, err := os.Stat(filepath.Join(before, onFailure)); !os.IsNotExist(err) {
+		t.Errorf("an order of v0.1.5-cli brought files: %v", err)
 	}
 
 	green := w.tool(t, p.dir, nil, "--platform", "android", "--signed-by", by, "--command", builds)

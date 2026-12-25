@@ -149,7 +149,9 @@ The prod Postgres is a CloudNativePG `Cluster` (`base/data/postgres.yaml`).
 It does **continuous WAL archiving + PITR** to an **in-cluster MinIO**
 (`base/data/minio-backup.yaml`), via the `barmanObjectStore` stanza pointed
 at `s3://iogrid-backups/cnpg/iogrid-pg` on `minio.iogrid.svc.cluster.local:9000`
-(creds in the `iogrid-pg-backup-s3` SealedSecret). A logical `pg_dump` CronJob
+(creds in the `iogrid-pg-backup-s3` SealedSecret). A full backup is made every
+Sunday (`base/data/postgres-backup-schedule.yaml`); the change logs older than
+the newest full backup of more than 30 days ago are then pruned. A logical `pg_dump` CronJob
 (`base/data/pg-dump-backup.yaml`) runs as a belt-and-braces stop-gap (#642).
 
 ## No public UDP, no node ports
