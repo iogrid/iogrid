@@ -328,6 +328,46 @@ async fn builds_for_both_run_one_after_the_other() {
 }
 
 #[tokio::test]
+async fn a_build_waits_until_there_is_memory_for_its_machine() {
+    let (mac, mut settings) = a_mac_for_both().await;
+    settings.max_builds = 2;
+    let wait = "echo begins; while [ ! -e go ]; do sleep 0.05; done";
+    let mut orders = vec![order(ONE, wait), order(TWO, "echo second-one")];
+    for a in &mut orders {
+        a["memory_mib"] = 16384.into();
+    }
+    let service = Service::new(orders).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "begins").await;
+    let nothing_left = "max_builds=2&platforms=ios%2Candroid&memory_mib=0&";
+    wait_for("the poll", || service.last_poll().contains(nothing_left)).await;
+    service.more_polls(5).await;
+    assert_eq!(mac.left(), [format!("iogridd-android-{ONE}")]);
+    mac.write(
+        &format!("state/tart/vms/iogridd-android-{ONE}/home/build/repo/go"),
+        "",
+    );
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    // Two that fit run side by side.
+    std::fs::create_dir_all(mac.path("both")).unwrap();
+    let meet = |mine: &str, other: &str| {
+        let both = mac.path("both").display().to_string();
+        format!("touch {both}/{mine}; while [ ! -e {both}/{other} ]; do sleep 0.05; done")
+    };
+    let mut iphone = build(ONE, &meet("a", "b"));
+    iphone["attempt_id"] = "44444444-4444-4444-8444-444444444444".into();
+    let mut android = order(THREE, &meet("b", "a"));
+    android["memory_mib"] = 20480.into();
+    service.give(vec![iphone, android]);
+    let four = "44444444-4444-4444-8444-444444444444";
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    assert_eq!(service.end_of(four).await["status"], "succeeded");
+    program.end().await;
+}
+
+#[tokio::test]
 async fn an_order_that_this_mac_cannot_take_goes_back() {
     let (mac, mut settings) = a_mac_for_both().await;
     settings.host.memory_gb = 16;
@@ -490,7 +530,8 @@ async fn without_rosetta_a_mac_takes_no_builds_for_android() {
     // It is no trouble for the others.
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     assert_eq!(mac.count("pull"), 0);
-    std::fs::remove_file(mac.path("no-rosetta")).unwrap();
+    // A macOS without programs for Intel can have it all the same.
+    mac.write("rosetta-for-linux", "");
     let both = "platforms=ios%2Candroid&";
     wait_for("both", || service.last_poll().contains(both)).await;
     let image = "iogrid-android%3A1";

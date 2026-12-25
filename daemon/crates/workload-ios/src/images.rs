@@ -847,10 +847,11 @@ impl Images {
         if let Some(why) = self.other_kit() {
             return Err(format!("{why}; it waits for a new version of iogridd"));
         }
-        // The usual question whether Rosetta is there: a program of macOS, as the one for
-        // Intel that is in it too.
+        // The file is what the machine gets. Should another macOS have it elsewhere, one that
+        // runs programs for Intel has it too.
         let mut intel = tokio::process::Command::new(&self.tools.arch);
-        if !mac::succeeds(intel.args(["-x86_64", "/usr/bin/true"]), mac::ASK).await {
+        let intel = intel.args(["-x86_64", "/usr/bin/true"]);
+        if !self.tools.rosetta.exists() && !mac::succeeds(intel, mac::ASK).await {
             return Err(
                 "Apple's Rosetta is not on this Mac; `softwareupdate --install-rosetta` brings it"
                     .into(),

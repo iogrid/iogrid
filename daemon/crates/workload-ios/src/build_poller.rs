@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, Semaphore, SemaphorePermit};
 use tokio::task::{self, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -69,7 +69,7 @@ struct Poller {
     http: reqwest::Client,
     url: String,
     runner: Arc<Runner>,
-    free: Arc<Semaphore>,
+    room: Arc<Room>,
     /// The service has answered a poll of this program.
     answered: bool,
     /// Attempts that this program has taken. The service lists one until it has
@@ -101,6 +101,36 @@ struct Poller {
     check_at: Instant,
 }
 
+/// The room for builds on this Mac: so many at a time, and so much memory for their machines.
+struct Room {
+    places: Semaphore,
+    memory: Semaphore,
+    /// All of the memory, in MiB.
+    most: u32,
+}
+
+impl Room {
+    fn new(runner: &Runner) -> Self {
+        let most = match runner.kind {
+            RunnerKind::Tart => u32::try_from(runner.host.memory_beside(0)).unwrap_or(u32::MAX),
+            // No machine, and nothing that says what a build needs.
+            RunnerKind::Native => 0,
+        };
+        Self {
+            places: Semaphore::new(runner.max_builds),
+            memory: Semaphore::new(most as usize),
+            most,
+        }
+    }
+
+    /// Wait for both. They are free again when what this returns is dropped.
+    async fn enter(&self, mib: u64) -> [Option<SemaphorePermit<'_>>; 2] {
+        let place = self.places.acquire().await.ok();
+        let mib = u32::try_from(mib).unwrap_or(u32::MAX).min(self.most);
+        [place, self.memory.acquire_many(mib).await.ok()]
+    }
+}
+
 /// What a task does.
 enum Work {
     Build(Uuid),
@@ -113,7 +143,7 @@ impl Poller {
         Self {
             http,
             url,
-            free: Arc::new(Semaphore::new(runner.max_builds)),
+            room: Arc::new(Room::new(&runner)),
             runner: Arc::new(runner),
             answered: false,
             begun: HashSet::new(),
@@ -244,9 +274,9 @@ impl Poller {
             if let Some(image) = self.runner.tart.trial() {
                 let stop = Stop::default();
                 self.trial = Some(stop.clone());
-                let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
+                let (runner, room) = (Arc::clone(&self.runner), Arc::clone(&self.room));
                 self.spawn(Work::Trial, async move {
-                    let _place = free.acquire().await;
+                    let _place = room.enter(image.record.platform.memory_of_a_trial()).await;
                     runner.trial(&image, &stop).await;
                     None
                 });
@@ -356,10 +386,10 @@ impl Poller {
                     if let Some(trial) = &self.trial {
                         trial.now(StopReason::Over);
                     }
-                    let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
+                    let (runner, room) = (Arc::clone(&self.runner), Arc::clone(&self.room));
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
-                        let end = build_it(&runner, &a, &attempt, &masker, &stop, &free).await;
+                        let end = build_it(&runner, &a, &attempt, &masker, &stop, &room).await;
                         tracing::info!(attempt_id = %build, "the build is over");
                         let body = end.report(&masker)?;
                         report_final(&attempt, &body, &stop).await;
@@ -394,11 +424,12 @@ impl Poller {
     /// Why this Mac gives a build back before anything of it has begun.
     fn refusal(&self, a: &Assignment) -> Option<String> {
         let refusal = a.refusal(self.runner.platforms());
-        let (needed, free) = (a.memory(), self.free_memory());
-        // As ever, how many builds for the iPhone fit is a matter of their number alone.
-        let much = a.platform == Platform::Android && needed > free;
+        // One that fits only when another build is over waits for that, as for a place: the
+        // service knows of that end a moment before this program does.
+        let (needed, most) = (a.memory(), self.runner.host.memory_beside(0));
+        let much = a.platform == Platform::Android && needed > most;
         let much = much.then(|| {
-            format!("the build needs {needed} MiB of memory, and this Mac has {free} for it")
+            format!("the build needs {needed} MiB of memory, and this Mac has {most} for it")
         });
         refusal.or(much)
     }
@@ -500,12 +531,12 @@ async fn build_it(
     attempt: &Attempt,
     masker: &Arc<Masker>,
     stop: &Stop,
-    free: &Semaphore,
+    room: &Room,
 ) -> End {
     let _place = tokio::select! {
         biased;
         why = stop.wait() => return End::Stopped(why),
-        place = free.acquire() => place,
+        place = room.enter(a.memory()) => place,
     };
     let (logs, mut sending) = Logs::start(attempt.clone(), Arc::clone(masker), stop.clone());
     let end = runner.build(a, attempt, &logs, stop).await;
