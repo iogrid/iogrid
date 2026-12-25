@@ -21,7 +21,7 @@ func TestDemo_Android(t *testing.T) {
 	e.android = true
 	l, reference := e.linkAndroid()
 	if l.App != "Shop" || l.Platform != builds.PlatformAndroid || l.Artifact != "app-release-unsigned.apk" ||
-		strings.Contains(l.Note, "Mac") || !strings.Contains(l.Note, "every server that the app calls") && !strings.Contains(l.Note, "Every server that the app calls") {
+		strings.Contains(l.Note, "Mac") || !strings.Contains(l.Note, "Every server that the app calls") || !strings.Contains(l.Note, "connected straight to") {
 		t.Fatalf("%+v", l)
 	}
 	d := e.start(reference)
