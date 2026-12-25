@@ -423,11 +423,12 @@ none of them touched the App Info side.
    transition; APPROVED requires human review and lands hours
    later.
 
-`.github/workflows/submit-existing-build-600.yml` does all four for
-the build that a person names. No upload does it by itself.
-`.github/workflows/diagnose-beta-review.yml` prints Apple's full
-answers, but it also tries to submit: start neither without the
-decision to send a build to review.
+Steps 1 to 3 are done once, in App Store Connect
+(`docs/operator/574-app-store-privacy-and-external-beta.md`, step 2b).
+`.github/workflows/testflight-build.yml` does step 4 for the build
+that a person names, and says so in Apple's words when one of the
+others is missing. No upload does it by itself: start it with a build
+only after the decision to send that build to review.
 
 ### 28. Apple validator rejects `+447700900000` (UK Ofcom test range) as `INVALID_PHONE_NUMBER`
 

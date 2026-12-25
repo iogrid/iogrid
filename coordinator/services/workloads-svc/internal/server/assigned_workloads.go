@@ -15,13 +15,24 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // The calls of a Mac about its iOS builds. The contract is in
 // docs/adr/0003-ios-build-delivery.md.
 
-// maxJSON limits the body of a status report or of a batch of log lines.
+// maxJSON limits the body of a status report or of a batch of log lines. The program on a Mac
+// sends up to 320 KB of lines at once, some of them escaped, and a note as long as it is.
 const maxJSON = 4 << 20
+
+// bodyError answers a request whose body cannot be read.
+func bodyError(w http.ResponseWriter, err error) {
+	status, text := sharedserver.BodyStatus(err), "invalid body"
+	if status != http.StatusBadRequest {
+		text = err.Error()
+	}
+	http.Error(w, text, status)
+}
 
 // macFromQuery reads what the Mac says about itself in its poll. A program from
 // before protocol 2 says nothing. All of it must fit into the database.
@@ -161,8 +172,8 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in statusReq
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON)).Decode(&in); err != nil {
-			http.Error(w, "invalid body", http.StatusBadRequest)
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			bodyError(w, err)
 			return
 		}
 		st := store.Status(in.Status)
@@ -233,8 +244,8 @@ func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in logReq
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON)).Decode(&in); err != nil {
-			http.Error(w, "invalid body", http.StatusBadRequest)
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			bodyError(w, err)
 			return
 		}
 		// Coalesce text + lines into one ordered batch.

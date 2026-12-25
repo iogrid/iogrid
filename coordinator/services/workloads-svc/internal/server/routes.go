@@ -43,6 +43,16 @@ type Deps struct {
 	Callers *workload.Receiver
 }
 
+// LargerBodies are the routes that take more than the usual size of a body.
+var LargerBodies = map[string]int64{
+	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/status":          maxJSON,
+	"POST /v1/providers/{providerID}/assigned-workloads/{attemptID}/logs":            maxJSON,
+	"PUT /v1/providers/{providerID}/assigned-workloads/{attemptID}/artifacts/{name}": sharedserver.OwnSize, // build-gateway counts
+	// These count each message themselves: see limit in Mount.
+	"POST /" + workloadsv1connect.WorkloadSubmissionServiceName + "/*": sharedserver.OwnSize,
+	"POST /" + workloadsv1connect.WorkloadDispatchServiceName + "/*":   sharedserver.OwnSize,
+}
+
 // Mount attaches the workloads-svc routes onto the shared chi router. Called by main()
 // after /healthz, /readyz, /metrics are already wired up by the shared
 // bootstrap.

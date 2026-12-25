@@ -11,6 +11,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // MoonPay webhooks send their signature in the `Moonpay-Signature-V2`
@@ -130,9 +131,9 @@ func (h *handlers) offRampWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	providerName := chi.URLParam(r, "providerName")
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "read body")
+		writeErr(w, sharedserver.BodyStatus(err), err.Error())
 		return
 	}
 	sig := signatureForProvider(providerName, r.Header)

@@ -105,6 +105,15 @@ type handlers struct {
 	often *secretLimit
 }
 
+// LargerBodies are the routes that take more than the usual size of a body.
+var LargerBodies = map[string]int64{
+	"POST /v1/builds":                               maxJSON,
+	"POST /internal/v1/builds/{id}/status":          maxInternalJSON,
+	"POST /internal/v1/builds/{id}/logs":            maxInternalJSON,
+	"PUT /v1/builds/{id}/source":                    sharedserver.OwnSize, // builds.Limits
+	"PUT /internal/v1/builds/{id}/artifacts/{name}": sharedserver.OwnSize, // builds.Limits
+}
+
 func (h *handlers) mount(r chi.Router) {
 	r.Get("/v1/xcode-versions", h.listXcodeVersions)
 	idle := sharedserver.IdleLimit(idleLimit)
@@ -179,7 +188,7 @@ type internalStatusBody struct {
 func (h *handlers) internalUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalStatusBody
-	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
+	if err := decodeJSON(r, &body); err != nil {
 		bodyError(w, err)
 		return
 	}
@@ -210,7 +219,7 @@ type internalLogBody struct {
 func (h *handlers) internalAppendLog(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalLogBody
-	if err := decodeJSON(r, &body, maxInternalJSON); err != nil {
+	if err := decodeJSON(r, &body); err != nil {
 		bodyError(w, err)
 		return
 	}
@@ -282,7 +291,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body submitBody
-	if err := decodeJSON(r, &body, maxJSON); err != nil {
+	if err := decodeJSON(r, &body); err != nil {
 		bodyError(w, err)
 		return
 	}
@@ -467,11 +476,14 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 // bodyError answers a request whose body cannot be read. The command asks again after a 408,
 // and takes a 400 as the last word.
 func bodyError(w http.ResponseWriter, err error) {
-	if sharedserver.Late(err) {
-		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
-		return
+	status, code := sharedserver.BodyStatus(err), "invalid_body"
+	switch status {
+	case http.StatusRequestTimeout:
+		code = "late_body"
+	case http.StatusRequestEntityTooLarge:
+		code = "too_large"
 	}
-	writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+	writeError(w, status, code, err.Error())
 }
 
 func notFound(w http.ResponseWriter) {
@@ -543,15 +555,15 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 }
 
 const (
-	// maxJSON is the most that a customer's request may have.
+	// maxJSON is for an order: 256 KB of variables and secrets, which are longer in JSON.
 	maxJSON = 1 << 20
 	// maxInternalJSON is what workloads-svc takes from a Mac. JSON written by Go is longer
 	// than what came: it has six bytes for each <, > and &.
 	maxInternalJSON = 4 << 20
 )
 
-func decodeJSON(r *http.Request, into any, limit int64) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
+func decodeJSON(r *http.Request, into any) error {
+	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	return dec.Decode(into)
 }

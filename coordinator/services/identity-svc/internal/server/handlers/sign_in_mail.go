@@ -93,7 +93,7 @@ func aboutMail(serviceToken string, callers *workload.Receiver, answer func(*htt
 		}
 		callers.Count(r, workload.Web, workload.Admin)
 		var about signInMail
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&about); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&about); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid JSON body")
 			return
 		}

@@ -65,6 +65,7 @@ func done(t *testing.T, js jetstream.JetStream, stream, consumer string) {
 
 // What Client.Consume makes of each answer of a handler.
 func TestDeadLetters(t *testing.T) {
+	t.Parallel()
 	const mark = "someone@example.org"
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
@@ -131,6 +132,7 @@ func TestDeadLetters(t *testing.T) {
 // The letter is stored first. While it cannot be, the event waits, and nothing is lost
 // or there twice.
 func TestDeadLetterThatCannotBeStored(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
@@ -208,8 +210,9 @@ func TestDeadLetterThatCannotBeStored(t *testing.T) {
 // The numbers begin at 1 again in a stream that somebody removed, while the other stream
 // remembers for two minutes what it got under them.
 func TestStreamMadeAnewLosesNoEvent(t *testing.T) {
+	t.Parallel()
 	for _, gone := range []string{"DEADLETTERS", "BILLING"} {
-		t.Run(gone, func(t *testing.T) { streamMadeAnew(t, gone) })
+		t.Run(gone, func(t *testing.T) { t.Parallel(); streamMadeAnew(t, gone) })
 	}
 }
 
@@ -253,6 +256,7 @@ func streamMadeAnew(t *testing.T, gone string) {
 
 // A handler that hangs is cut off, and the events behind it go on.
 func TestHandlerThatHangs(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -280,6 +284,7 @@ func TestHandlerThatHangs(t *testing.T) {
 
 // The letter is the only record of the event until the event is in its stream again.
 func TestReplayThatIsNotTakenKeepsTheLetter(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
@@ -321,6 +326,7 @@ func TestReplayThatIsNotTakenKeepsTheLetter(t *testing.T) {
 
 // Two replays of one letter, as when the first could not take it away: one event.
 func TestReplayTwiceIsSentOnce(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
@@ -430,6 +436,7 @@ func (r *run) alarmsOf(t *testing.T, kind string) (texts []string) {
 // Usage that billing-svc cannot store is put aside with an alarm, comes back when
 // somebody plays it in, and counts once. Usage that it cannot store now waits.
 func TestUsageThatCannotBeStored(t *testing.T) {
+	t.Parallel()
 	const mark = "someone@example.org"
 	w := newWorld(t)
 	addr := freeport.Addr(t)
@@ -599,6 +606,7 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 // stored, and a stream without a consumer, raises none, also when the service itself was
 // away for longer.
 func TestUsageThatWaitsTooLong(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
@@ -652,6 +660,7 @@ func TestUsageThatWaitsTooLong(t *testing.T) {
 // billing-svc watches the blocks of providers-svc as well. The rest of the stream AUDIT is
 // for nobody and waits for nobody.
 func TestBlockThatWaitsTooLong(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
@@ -683,6 +692,7 @@ func TestBlockThatWaitsTooLong(t *testing.T) {
 // A block comes twice into the feed of a provider when the stream delivers it twice, unless
 // it is known. One that nobody can read is put aside, and billing-svc raises the alarm.
 func TestBlockThatCannotBeShown(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	addr := freeport.Addr(t)
 	openNATS(t, addr)

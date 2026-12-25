@@ -125,8 +125,7 @@ func (a *API) PublishTransparencyReport(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "transparency_store_unavailable", "transparency store not configured")
 		return
 	}
-	// Read the body up to 1MiB. Reports are small (<10KiB typical).
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "read_body", err.Error())
 		return
