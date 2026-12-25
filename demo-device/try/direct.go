@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,7 +15,11 @@ import (
 )
 
 // The direct way of the real program, with the pictures of the real encoder. Both ends are on this Mac, so it says
-// what our programs need for it, and nothing about a line between two homes.
+// what our programs need for it, and nothing about a line between two homes. But whether the machine learns its outer
+// address is seen here: without one nobody outside can reach it.
+
+// servers are those that build-gateway names when nobody has set others.
+var servers = []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"} // none in a test
 
 // direct: the same touches through the relay and directly, how the pictures come, and the way back when he is silent.
 func (v *visitor) direct() (any, error) {
@@ -32,7 +37,7 @@ func (v *visitor) direct() (any, error) {
 	}
 
 	from := time.Now()
-	him, err := browser.Meet(1, nil, func(m []byte) { v.send("%s", m) })
+	him, err := browser.Meet(1, servers, func(m []byte) { v.send("%s", m) })
 	if err != nil {
 		return answer, err
 	}
@@ -120,6 +125,9 @@ func (v *visitor) direct() (any, error) {
 	late := v.first(since, func(picture) bool { return true })
 	v.mu.Unlock()
 
+	outer, after := v.outer(from)
+	answer["outer_addresses"], answer["until_the_first_one_ms"] = outer, after
+
 	// He is silent, as when his line is cut. The page still moves.
 	at := time.Now()
 	him.Quiet()
@@ -131,6 +139,8 @@ func (v *visitor) direct() (any, error) {
 	switch s := of(directly); {
 	case len(kind) != 3 || kind[0] != 0x42 || kind[1]&0x40 == 0:
 		return answer, fmt.Errorf("the encoder makes %x and not Constrained Baseline", kind)
+	case outer == 0 && len(servers) > 0:
+		return answer, errors.New("no STUN server has told the machine its outer address")
 	case s.N < tries:
 		return answer, fmt.Errorf("%d of %d touches changed nothing", tries-s.N, tries)
 	case s.P50 > 150 || s.P95 > 300:
@@ -143,6 +153,23 @@ func (v *visitor) direct() (any, error) {
 		return answer, errors.New("no way back to the relay within 2 s, from a key frame on")
 	}
 	return answer, nil
+}
+
+// outer is how many addresses of the open internet the machine has named, and how long the first one took. It writes none down.
+func (v *visitor) outer(from time.Time) (n int, after float64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, s := range v.messages {
+		text, _ := s.m["ip"].(string)
+		ip, err := netip.ParseAddr(text)
+		if s.m["t"] != "candidate" || s.at.Before(from) || err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+			continue
+		}
+		if n++; n == 1 {
+			after = ms(s.at.Sub(from))
+		}
+	}
+	return n, after
 }
 
 // hands gives him what the machine says for him, as the relay does.

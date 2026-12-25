@@ -82,7 +82,7 @@ func (q *quick) run(ctx context.Context) {
 }
 
 func TestDirect(t *testing.T) {
-	wire.InnerToo = true
+	wire.InnerToo, servers = true, nil
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	v := &visitor{folder: t.TempDir(), from: time.Now(), conns: make(chan *websocket.Conn, 1), dark: true}
