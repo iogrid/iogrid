@@ -97,6 +97,7 @@ function watch(page: Page, wrong: string[]) {
 
 /** Runs in the page: which locks on the screen it has, for as long as this document lives. */
 function countsTheLocks() {
+  if (!isSecureContext) return; // the empty page that each new tab has first
   const all: WakeLockSentinel[] = [];
   const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
   navigator.wakeLock.request = async (what) => {
@@ -391,7 +392,6 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     let { page } = visit;
     await page.goto(await stage.link("android"));
     await expect(starts(page), "seen without scrolling").toBeInViewport();
-    const lacks = page.getByText("This Android phone has no Google services:");
     if (options.isMobile) {
       await page.getByRole("button", { name: "How this works" }).tap();
       await expect(page.getByText("A simulated Android phone has no Google services:"), "he can know it before he tries").toBeVisible();
@@ -399,6 +399,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     }
     const first = page;
     page = await openPhone(first);
+    const lacks = page.getByText("This Android phone has no Google services:");
     await expect(page.getByRole("progressbar")).toBeVisible();
     await accessible(page, "while an Android phone is waited for");
     await keep(page, `${name}-20-android-waiting`);
@@ -565,7 +566,7 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
     await expect(goal).toBeFocused();
     // In the menu the whole line has the ring.
     const ring = await goal.evaluate((e) =>
-      [e, e.closest("div")!].map((x) => getComputedStyle(x)).some((s) => (s.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*(, )?)+$/.test(s.boxShadow)) || s.outlineStyle !== "none"),
+      [e, e.closest("[class*=focus-visible]") ?? e].map((x) => getComputedStyle(x)).some((s) => (s.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*(, )?)+$/.test(s.boxShadow)) || s.outlineStyle !== "none"),
     );
     expect(ring, "it shows that it has the focus").toBe(true);
     await page.keyboard.press(key);
