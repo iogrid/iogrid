@@ -838,6 +838,7 @@ async fn each_platform_has_pauses_of_its_own() {
     ] {
         assert_eq!(list.matches(words).count(), 1, "{list}");
     }
+    assert_eq!(list.matches("\nthe last try").count(), 2, "{list}");
     let why = images.android_now().await.unwrap_err();
     assert!(why.contains("the registry says no"), "{why}");
     std::fs::remove_file(mac.path("fail-pull")).unwrap();
