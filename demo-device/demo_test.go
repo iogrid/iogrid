@@ -906,7 +906,12 @@ func TestAppIsOpened(t *testing.T) {
 		lit <- time.Now()
 	}()
 	w.connected()
-	w.until("it runs", isState(running))
+	w.until("it runs", func(g got) bool {
+		if isState(appStopped)(g) {
+			t.Error("he hears that the app has stopped while iOS opens it")
+		}
+		return isState(running)(g)
+	})
 	if took := time.Since(<-lit); took < toOpen-100*time.Millisecond {
 		t.Errorf("he hears that it runs %v after the first thing on the glass", took)
 	}
