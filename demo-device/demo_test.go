@@ -566,7 +566,7 @@ func TestScreenStartsAgain(t *testing.T) {
 	w.send(`{"t":"rotate","to":"landscape"}`)
 	w.until("the wide picture", isHello(1744, "avc1.42e028"))
 	w.demo.mu.Lock()
-	process := w.demo.screen.cmd.Process
+	process := w.demo.screen.(*screen).cmd.Process
 	w.demo.mu.Unlock()
 	must(t, process.Kill())
 	w.has("screen SEVENTEEN", "screen: turn landscape", "screen SEVENTEEN", "screen: connect", "screen: turn landscape", "screen: show")

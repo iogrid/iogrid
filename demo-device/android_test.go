@@ -1,0 +1,294 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"log"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/android"
+	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
+)
+
+// green is a world with a phone with Android.
+type green struct {
+	*world
+	phone *madeup.Phone
+}
+
+const shop = "com.example.shop"
+
+var theApp = madeup.APK{Package: shop, Start: ".Main", Signed: true}
+
+// newGreen starts a demo with the made-up phone and returns when the relay has its connection. The page wants JPEG or H.264.
+func newGreen(t *testing.T, app madeup.APK) *green {
+	phone := madeup.New(t)
+	return greenWith(t, phone, app)
+}
+
+func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
+	g := &green{&world{t: t, relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}, phone}
+	log.SetFlags(0)
+	log.SetOutput(g.log)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("log:\n%s", g.log)
+		}
+	})
+	g.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(g.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
+		work: t.TempDir(), reports: t.TempDir(), again: 2 * time.Second})
+	must(t, g.demo.forAndroid())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	go func() { g.ended <- g.demo.run(ctx) }()
+	return g
+}
+
+// seen decodes a JPEG and says which colour is at a place, as parts of the picture.
+func seen(t *testing.T, g got, x, y float64) string {
+	t.Helper()
+	picture, err := jpeg.Decode(bytes.NewReader(g.picture[16:]))
+	must(t, err)
+	return colour(picture, x, y)
+}
+
+func colour(picture image.Image, x, y float64) string {
+	size := picture.Bounds().Size()
+	r, g, b, _ := picture.At(int(x*float64(size.X)), int(y*float64(size.Y))).RGBA()
+	switch r, g, b := r>>8, g>>8, b>>8; {
+	case r > 230 && g > 230 && b > 230:
+		return "white"
+	case r < 30 && g > 140 && g < 180 && b < 100:
+		return "green"
+	case r < 40 && g < 45 && b < 60:
+		return "dark"
+	}
+	return "another colour"
+}
+
+func isJPEG(g got) bool { return g.picture != nil && g.picture[0] == wire.JPEG }
+
+func TestAndroidDemo(t *testing.T) {
+	w := newGreen(t, theApp)
+	w.connected()
+	w.send(`{"t":"codec","want":"jpeg"}`)
+	first := w.next()
+	if m := first.message; m["t"] != "hello" || m["platform"] != "android" || m["device"] != "Android 14" || m["scale"] != 2.0 ||
+		m["width"] != 720.0 || m["height"] != 1280.0 {
+		t.Errorf("the first message: %v", m)
+	}
+	begin := w.until("a picture", isJPEG)
+	var states []string
+	for _, g := range begin {
+		if s, ok := g.message["state"].(string); ok && !slices.Contains(states, s) {
+			states = append(states, s)
+		}
+	}
+	if !slices.Equal(states, []string{booting, installing, launching, running}) && !slices.Equal(states, []string{booting, installing, launching}) {
+		t.Errorf("states: %v", states)
+	}
+	picture := begin[len(begin)-1]
+	if at := seen(t, picture, 0.5, 0.5); at != "green" {
+		t.Errorf("the app is not on the first picture: %s", at)
+	}
+	w.phone.Has("docker image inspect", "sudo -n modprobe binder_linux", "docker run", "sudo -n iptables-restore", "sudo -n nsenter --target 4242 --net iptables-restore",
+		"docker exec iogrid-phone /system/bin/getprop", "docker exec --user 19999:19999", "adb install -r -t", "docker exec iogrid-phone /system/bin/sh -c cmd package set-home-activity",
+		"adb shell cmd package query-activities", "adb install -r -t", "adb shell am force-stop com.example.shop && am start")
+
+	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	w.until("the finger on the picture", func(g got) bool { return isJPEG(g) && seen(t, g, 0.51, 0.26) == "white" })
+	w.send(`{"t":"touch","phase":"up","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"Hi\nGrüße\tمرحبا"}`, `{"t":"key","key":"delete"}`,
+		`{"t":"touch","phase":"down","x":0.75,"y":0.5,"id":1}`, `{"t":"touch","phase":"move","x":0.8,"y":0.5,"id":1}`, `{"t":"touch","phase":"down","x":0.8,"y":0.5,"id":2}`,
+		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"key","key":"escape"}`)
+	w.phone.Has("eye: touch down 0 0.50000 0.25000", "eye: touch up 0", "eye: text Hi", "eye: key 66", "eye: text Grüße", "eye: key 61", "eye: text مرحبا", "eye: key 67",
+		"eye: touch down 1 0.75000 0.50000", "eye: touch move 1 0.80000 0.50000", "eye: key 111")
+
+	w.send(`{"t":"rotate","to":"landscape"}`)
+	w.until("the wide form", isHello(1280, "jpeg"))
+	w.send(`{"t":"rotate","to":"portrait"}`)
+	w.until("the upright form", isHello(720, "jpeg"))
+
+	// Back leads out of the app, and the app comes back by itself.
+	w.send(`{"t":"button","name":"back"}`)
+	w.phone.Has("eye: key 4", "adb shell am start -W")
+	w.until("the app again", func(g got) bool { return isJPEG(g) && seen(t, g, 0.5, 0.9) == "green" })
+	w.send(`{"t":"restart"}`)
+	w.until("the app starts again", isState(launching))
+	w.until("the app runs again", isState(running))
+	w.phone.Crash()
+	w.until("the app has stopped", isState(appStopped))
+	w.send(`{"t":"restart"}`)
+	w.until("the app runs once more", isState(running))
+
+	if err := w.end(); err != nil {
+		t.Errorf("the end: %v", err)
+	}
+	w.phone.Has("docker run", "docker stop", "docker rm --force iogrid-phone")
+	for _, secret := range []string{key, "Grüße", "Hi", "0.25"} {
+		if strings.Contains(w.log.String(), secret) {
+			t.Errorf("the log has %q", secret)
+		}
+	}
+	for _, call := range w.phone.Calls() {
+		if strings.Contains(call, "THE KEY") || strings.Contains(call, key) {
+			t.Errorf("another program got the key: %s", call)
+		}
+		if strings.HasPrefix(call, "eye: ") {
+			continue
+		}
+		if strings.Contains(call, "Grüße") || strings.Contains(call, "Hi") {
+			t.Errorf("the text stands on a command line: %s", call)
+		}
+	}
+	if n := strings.Count(strings.Join(w.phone.Calls(), "\n"), "key 3\n"); n > 0 || slices.ContainsFunc(w.phone.Calls(), func(c string) bool { return strings.Contains(c, " 2 0.8") }) {
+		t.Error("something went into the phone that a visitor does not have")
+	}
+}
+
+// Nothing of the app gets into the phone before the relay has taken the key.
+func TestAndroidWaitsForHello(t *testing.T) {
+	phone := madeup.New(t)
+	w := &green{&world{t: t, relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}, phone}
+	w.relay.say(503)
+	log.SetOutput(w.log)
+	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: phone.File(theApp), sources: phone.Programs(),
+		work: t.TempDir(), reports: t.TempDir(), again: 20 * time.Second})
+	must(t, w.demo.forAndroid())
+	go func() { w.ended <- w.demo.run(t.Context()) }()
+	phone.Has("adb shell dumpsys statusbar")
+	time.Sleep(300 * time.Millisecond)
+	if n := strings.Count(phone.Asks("calls"), "adb install"); n != 1 {
+		t.Errorf("%d installs, and only ours may be one", n)
+	}
+	w.relay.say(0)
+	w.connected()
+	phone.Has("adb install", "adb install")
+	must(t, w.end())
+}
+
+// Without a phone that is closed there is no demo, and the app does not come into it.
+func TestAndroidOpen(t *testing.T) {
+	for _, one := range []struct{ name, say, value, want string }{
+		{"no rule in the phone", "no rules", "rules in the phone", "cannot be closed"},
+		{"root for everybody", "root", "yes", "an app reaches root"},
+		{"a proof that proves nothing", "proof", "broken", "the proof itself did not work"},
+		{"programs that stay on", "rest", "stays", "the rest of the phone cannot be closed"},
+		{"no image", "image", "no", "no phone with Android"},
+		{"no binder", "binder", "no", "no binder"},
+		{"it dies", "dies", "init: no /dev/binder", "init: no /dev/binder"},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			phone := madeup.New(t)
+			phone.Say(one.say, one.value)
+			w := greenWith(t, phone, theApp)
+			w.connected()
+			err := w.wait()
+			if err == nil || !strings.Contains(err.Error(), one.want) {
+				t.Errorf("it ends with: %v", err)
+			}
+			if slices.ContainsFunc(phone.Calls(), func(c string) bool { return strings.Contains(c, "am start") }) {
+				t.Error("the app was opened")
+			}
+			if phone.Asks("container") != "" {
+				t.Error("the phone runs on")
+			}
+		})
+	}
+}
+
+// The maker reads in the log of his order what is wrong with his app.
+func TestAndroidApps(t *testing.T) {
+	unsigned := theApp
+	unsigned.Signed = false
+	w := newGreen(t, unsigned)
+	w.connected()
+	w.until("the app that nobody had signed", isState(running))
+	w.phone.Has("keytool -genkeypair", "apksigner sign", "adb install")
+	must(t, w.end())
+
+	for name, one := range map[string]struct {
+		app  madeup.APK
+		want string
+	}{
+		"wrong processor": {madeup.APK{Package: shop, Refused: "INSTALL_FAILED_NO_MATCHING_ABIS"}, "arm64-v8a"},
+		"newer Android":   {madeup.APK{Package: shop, Refused: "INSTALL_FAILED_OLDER_SDK"}, "newer Android than 14"},
+		"no icon":         {madeup.APK{Package: shop, Signed: true}, "no screen that an icon opens"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newGreen(t, one.app)
+			w.connected()
+			if err := w.wait(); err == nil || !strings.Contains(err.Error(), one.want) {
+				t.Errorf("it ends with: %v", err)
+			}
+		})
+	}
+}
+
+// An app that does not stay on the glass is one that has stopped, and not a fight without an end.
+func TestAndroidLeaves(t *testing.T) {
+	w := newGreen(t, theApp)
+	w.connected()
+	w.until("the app runs", isState(running))
+	stay := make(chan struct{})
+	go func() {
+		defer close(stay)
+		for w.demo.isIn(running) {
+			_ = os.WriteFile(w.phone.Folder+"/front", []byte(android.HomeInFront), 0o600)
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	w.until("the end of it", isState(appStopped))
+	<-stay
+	must(t, w.end())
+}
+
+func (d *demo) isIn(state string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.state == state
+}
+
+// The messages of the contract for a phone of either kind.
+func TestPlatformVectors(t *testing.T) {
+	raw, err := os.ReadFile("../docs/contracts/demo-v1/vectors-platform.json")
+	must(t, err)
+	var file struct {
+		Vectors []struct{ Name, From, Text, Does string } `json:"vectors"`
+	}
+	must(t, json.Unmarshal(raw, &file))
+	hellos := map[string][]byte{
+		"hello of an Android phone":                                       wire.Hello(wire.Form{Width: 720, Height: 1280, Codec: "avc1.42e01f"}, wire.Device{Name: "Android 14", Scale: 2, Platform: wire.Android}),
+		"hello of an Android phone with JPEG":                             wire.Hello(wire.Form{Width: 720, Height: 1280, Codec: "jpeg"}, wire.Device{Name: "Android 14", Scale: 2, Platform: wire.Android}),
+		"hello of an iPhone that says so":                                 wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "avc1.640032"}, wire.Device{Name: "iPhone 17", Scale: 3, Platform: "ios"}),
+		"hello without the word is an iPhone, and the relay adds nothing": wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "avc1.640032"}, wire.Device{Name: "iPhone 17", Scale: 3}),
+	}
+	read := 0
+	for _, v := range file.Vectors {
+		switch {
+		case v.From == "device" && v.Does == "pass":
+			if string(hellos[v.Name]) != v.Text {
+				t.Errorf("%s: this program says %s", v.Name, hellos[v.Name])
+			}
+			read++
+		case v.From == "visitor":
+			_, ok, err := wire.ReadDirect([]byte(strings.Replace(v.Text, "}", `,"n":1}`, 1)))
+			if want := v.Does == "pass"; ok != want || err != nil && want {
+				t.Errorf("%s: %t, %v", v.Name, ok, err)
+			}
+			read++
+		}
+	}
+	if read != len(hellos)+2 {
+		t.Errorf("%d examples of the contract are for this side, and %d were read", len(hellos)+2, read)
+	}
+}

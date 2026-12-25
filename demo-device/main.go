@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -47,7 +48,13 @@ func start() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+grace)
 	defer cancel()
-	return newDemo(s).run(ctx)
+	d := newDemo(s)
+	if strings.HasSuffix(s.app, ".apk") {
+		if err := d.forAndroid(); err != nil {
+			return err
+		}
+	}
+	return d.run(ctx)
 }
 
 func fromEnvironment() (settings, int, error) {

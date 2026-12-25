@@ -55,8 +55,11 @@ type demo struct {
 	// letters types what has no key.
 	letters *letters
 
+	// visit prepares the phone and gives it to the visitor: show for an iPhone, or the one for Android (android.go).
+	visit func(context.Context) error
+
 	mu      sync.Mutex
-	device  string
+	device  wire.Device
 	form    wire.Form
 	codec   string
 	wide    bool
@@ -68,7 +71,7 @@ type demo struct {
 	looks   int        // how often that has changed
 	glass   [2]onGlass // the fingers that iOS has; only act uses it
 	unseen  bool       // the app runs, and for the visitor it has stopped: iOS does not show it
-	screen  *screen    // nil as long as the visitor sees nothing
+	screen  eye        // nil as long as the visitor sees nothing
 	number  uint32
 	did     int
 	ways    *direct.Ways // of this connection to the relay (ways.go)
@@ -88,10 +91,17 @@ type demo struct {
 	pasted bool      // it is in the log that this program does not run
 }
 
+// eye makes the pictures. The orders for it: show, keyframe, kbps, codec, and those that only the iPhone's has.
+type eye interface {
+	tell(format string, args ...any)
+}
+
 func newDemo(s settings) *demo {
-	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), device: "iPhone", state: booting, codec: "h264",
+	d := &demo{settings: s, begun: time.Now(), pace: newPace(), hands: newHands(), letters: newLetters(), spent: make(chan struct{}), state: booting, codec: "h264",
+		device: wire.Device{Name: "iPhone", Scale: scale, Direct: direct.Allowed()},
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
+	d.visit = d.show
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
 }
@@ -109,7 +119,7 @@ func (d *demo) run(ctx context.Context) error {
 	failed := make(chan error, 1)
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := d.show(ctx); err != nil {
+		if err := d.visit(ctx); err != nil {
 			failed <- err
 			cancel(err)
 		}
@@ -210,7 +220,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.mu.Lock()
-	d.device, d.phone = p.name, p
+	d.device.Name, d.phone = p.name, p
 	d.mu.Unlock()
 	d.log("%s is on: %.1f s", p.name, time.Since(from).Seconds())
 
@@ -390,7 +400,7 @@ func (d *demo) openScreen(ctx context.Context, program string) (*screen, <-chan 
 }
 
 // give lets the visitor see the phone and touch it.
-func (d *demo) give(s *screen) {
+func (d *demo) give(s eye) {
 	d.mu.Lock()
 	d.screen = s
 	wide := d.wide
@@ -435,7 +445,7 @@ func (d *demo) said(h heard) {
 		return
 	}
 	d.form = h.Form
-	hello := wire.Hello(h.Form, scale, d.device, direct.Allowed())
+	hello := wire.Hello(h.Form, d.device)
 	d.mu.Unlock()
 	d.out.message(hello)
 }
@@ -870,7 +880,7 @@ func why(err error, res *http.Response) string {
 func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 	defer func() { _ = conn.CloseNow() }()
 	d.mu.Lock()
-	d.out.restart(wire.Hello(d.form, scale, d.device, direct.Allowed()), wire.State(d.state))
+	d.out.restart(wire.Hello(d.form, d.device), wire.State(d.state))
 	d.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(ctx)

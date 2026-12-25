@@ -174,7 +174,7 @@ func ReadDirect(raw []byte) (m Message, ok bool, err error) {
 	case "key":
 		ok, err = word("key", &m.Key, "enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right")
 	case "button":
-		ok, err = word("name", &m.Name, "home")
+		ok, err = word("name", &m.Name, "home", "back")
 	case "rotate":
 		ok, err = word("to", &m.To, "portrait", "landscape")
 	default:

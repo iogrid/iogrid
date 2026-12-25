@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -33,6 +34,7 @@ var standIns = map[string]func(args []string) error{
 }
 
 func TestMain(m *testing.M) {
+	madeup.Main()
 	if act := standIns[filepath.Base(os.Args[0])]; act != nil {
 		if err := act(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
