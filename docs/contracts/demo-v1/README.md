@@ -155,7 +155,8 @@ missing field) ends the connection.
 | 4409 | the visitor has the demo open somewhere else |
 
 Before a connection stands, HTTP tells the same: `400` without the sub-protocol, `401` wrong key, `403` wrong `Origin`,
-`409` the demo has its device, `410` over, `429` and `503` too many connections.
+`409` the demo has its device, `410` over, `429` and `503` too many connections. `500`, and `503` with the code `unavailable`:
+a fault of ours. Its sentence has a number, and the log of `demo-gateway` the rest.
 
 ## What the order gives the program of the device
 

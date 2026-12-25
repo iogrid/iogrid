@@ -15,6 +15,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"time"
@@ -53,7 +55,7 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	if err == nil {
 		return ws, cust, tier, nil
 	}
-	if !consumerNumberRe.MatchString(apiKey) {
+	if !errors.Is(err, errInvalidKey) || !consumerNumberRe.MatchString(apiKey) {
 		return "", "", "", err
 	}
 	// Register-on-first-use (idempotent server-side; a lost race still
@@ -61,9 +63,8 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	if _, rerr := v.client.RegisterConsumerAccount(ctx, connect.NewRequest(&billingv1.RegisterConsumerAccountRequest{
 		AccountNumber: apiKey,
 	})); rerr != nil {
-		// Registration unavailable/declined → the original auth error
-		// stands (fail closed; no partial trust).
-		return "", "", "", err
+		// Fail closed, but say that nobody knows: the number may be good.
+		return "", "", "", fmt.Errorf("register an account number at billing-svc: %w", rerr)
 	}
 	return v.inner.Validate(ctx, apiKey)
 }

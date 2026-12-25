@@ -447,7 +447,11 @@ func (s *Server) handleHTTPConnect(ctx context.Context, conn net.Conn, br *bufio
 	}
 	customer, err := s.validate(ctx, req.APIKey)
 	if err != nil {
-		_ = httpconnect.WriteError(conn, 407, "Proxy Authentication Required")
+		if errors.Is(err, auth.ErrInvalidKey) || errors.Is(err, auth.ErrSuspended) {
+			_ = httpconnect.WriteError(conn, 407, "Proxy Authentication Required")
+		} else {
+			_ = httpconnect.WriteError(conn, 503, "Service Unavailable") // nobody knows whether the key is good
+		}
 		logger.Info("http_connect auth rejected", slog.String("error", err.Error()))
 		s.emitAudit(ctx, audit.AuditEvent{
 			EventKind:   "rejected",

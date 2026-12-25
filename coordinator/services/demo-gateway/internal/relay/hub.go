@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -317,6 +319,9 @@ func (h *Hub) view(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(wire.CloseUnknown, "")
 		return
 	case err != nil:
+		if !notNow(err) {
+			h.log.Error("cannot ask who has a demo", slog.String("demo_id", id), slog.String("error", err.Error()))
+		}
 		_ = conn.Close(websocket.StatusServiceRestart, "")
 		return
 	}
@@ -365,8 +370,12 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, control.ErrSpent):
 		refuse(w, http.StatusConflict, "key_spent", "the demo has its device already")
 		return
+	case notNow(err):
+		refuse(w, http.StatusServiceUnavailable, "busy", "try again")
+		return
 	case err != nil:
-		refuse(w, http.StatusServiceUnavailable, "unavailable", "try again")
+		no := fault.New(r, fmt.Errorf("who has the demo %s: %w", id, err), fault.TryAgain)
+		refuse(w, no.Status, no.Code, no.Message)
 		return
 	case s == nil && holder == "":
 		refuse(w, http.StatusGone, "over", "the demo is over")
@@ -448,6 +457,14 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// These are no faults: the next try finds a place, or another pod.
+var (
+	errFull  = errors.New("too many keys to check")
+	errStops = errors.New("this pod stops")
+)
+
+func notNow(err error) bool { return errors.Is(err, errFull) || errors.Is(err, errStops) }
+
 // find checks the key of a socket and says who has its demo: a session of this pod, or the
 // address of another one. Neither: the demo is over.
 func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder string, a *control.Answer, err error) {
@@ -460,16 +477,13 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 	select {
 	case checks <- struct{}{}:
 	case <-limit.Done():
-		return nil, "", nil, errors.New("too many keys to check")
+		return nil, "", nil, errFull
 	}
 	asked := time.Now()
 	// Not cut off when he has to go: the lease may be ours by then, and nobody would have it.
 	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: control.Hash(key)})
 	<-checks
 	if err != nil {
-		if !errors.Is(err, control.ErrUnknown) && !errors.Is(err, control.ErrSpent) {
-			h.log.Error("cannot ask who has a demo", slog.String("demo_id", id), slog.String("error", err.Error()))
-		}
 		return nil, "", nil, err
 	}
 	if a.State.State == control.Ended {
@@ -486,7 +500,7 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 				return s, "", a, nil
 			}
 		}
-		return nil, "", nil, errors.New("this pod has a lease without a session")
+		return nil, "", nil, fault.Away("this pod has a lease without a session")
 	}
 	s = newSession(h, id, a, asked)
 	h.mu.Lock()
@@ -500,7 +514,7 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 	}
 	if stopping {
 		_, _ = s.hold(control.Request{Release: true})
-		return nil, "", nil, errors.New("this pod stops")
+		return nil, "", nil, errStops
 	}
 	s.log.Info("demo taken", slog.Int64("epoch", a.Epoch))
 	go s.loop()

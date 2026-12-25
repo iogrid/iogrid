@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"slices"
 	"time"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -60,7 +60,7 @@ func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {
 		Artifact string `json:"artifact"`
 	}
 	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) { // the body may be left out
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	l, err := h.Service.CreateLink(r.Context(), id.WorkspaceID, id.UserID, chi.URLParam(r, "id"), body.Artifact)
@@ -116,7 +116,7 @@ func (h HTTP) start(w http.ResponseWriter, r *http.Request) {
 		Reference string `json:"reference"`
 	}
 	if err := decode(r, &body); err != nil {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	d, err := h.Service.Start(r.Context(), body.Reference)
@@ -148,7 +148,7 @@ func (h HTTP) hold(w http.ResponseWriter, r *http.Request) {
 	}
 	var req HoldRequest
 	if err := decode(r, &req); err != nil {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	a, err := h.Service.Hold(r.Context(), chi.URLParam(r, "id"), req)
@@ -185,8 +185,13 @@ func (h HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "build not found")
 	default:
-		h.Service.log.Error("request failed", slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.String("error", err.Error()))
-		writeError(w, http.StatusInternalServerError, "internal_error", "the request failed on our side, try again")
+		a := fault.New(r, err, fault.TryAgain)
+		code := "internal_error" // as the other routes of this service say it
+		if a.Code == fault.Unavailable {
+			code = a.Code
+			w.Header().Set("Retry-After", "10")
+		}
+		writeError(w, a.Status, code, a.Message)
 	}
 }
 
@@ -197,9 +202,10 @@ func decode(r *http.Request, into any) error {
 }
 
 // bodyError answers a call whose body cannot be read. After a 408 the same call can be tried again.
-func bodyError(w http.ResponseWriter, err error) {
+func bodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if sharedserver.Late(err) {
-		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
+		a := fault.Of(r, http.StatusRequestTimeout, "late_body", err)
+		writeError(w, a.Status, a.Code, a.Message)
 		return
 	}
 	writeError(w, http.StatusBadRequest, "invalid_body", "the body is not the expected JSON")

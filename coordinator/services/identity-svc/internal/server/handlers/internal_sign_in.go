@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -55,12 +54,11 @@ func (a *API) InternalSignIn(serviceToken string, callers *workload.Receiver) ht
 		})
 		switch {
 		case errors.Is(err, auth.ErrInvalidSignIn):
-			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+			writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		case errors.Is(err, auth.ErrAddressTaken):
-			writeError(w, http.StatusConflict, "already_exists", err.Error())
+			writeFailure(w, r, http.StatusConflict, "already_exists", err)
 		case err != nil:
-			a.Logger.Error("sign-in from the website failed", slog.String("error", err.Error()))
-			writeError(w, http.StatusInternalServerError, "internal", "the user could not be found or created")
+			writeFault(w, r, err)
 		default:
 			writeJSON(w, http.StatusOK, map[string]any{"id": user.ID, "created": created})
 		}

@@ -1,9 +1,7 @@
 package server
 
 import (
-	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -17,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -26,7 +25,6 @@ type CreditDeps struct {
 	Ledger *ledger.Ledger
 	// ServiceToken is what a caller has to show. Without one every call is refused.
 	ServiceToken string
-	Logger       *slog.Logger
 }
 
 // mountCredit attaches the ledger: the holds for build-gateway, and what an
@@ -114,7 +112,7 @@ type refusalJSON struct {
 }
 
 // answer writes the body, or what stands against it.
-func (d *CreditDeps) answer(w http.ResponseWriter, body any, err error) {
+func (d *CreditDeps) answer(w http.ResponseWriter, r *http.Request, body any, err error) {
 	var no *ledger.Refusal
 	switch {
 	case err == nil:
@@ -129,11 +127,9 @@ func (d *CreditDeps) answer(w http.ResponseWriter, body any, err error) {
 		}
 		writeJSON(w, statusOf[no.Code], out)
 	default:
-		if !errors.Is(err, context.Canceled) {
-			d.Logger.Error("the ledger gave no answer", slog.String("error", err.Error()))
-		}
+		// ADR 0004: whoever asks for a build waits for this code, whatever is wrong.
 		w.Header().Set("Retry-After", "10")
-		svcauth.Error(w, http.StatusServiceUnavailable, "billing_unavailable", "the ledger gives no answer, try again")
+		svcauth.Error(w, http.StatusServiceUnavailable, "billing_unavailable", fault.New(r, err, fault.TryAgain).Message)
 	}
 }
 
@@ -162,7 +158,8 @@ const plainly = ": no control characters, a name of at most 200 and a text of at
 // name of an optional one is not taken for "nothing".
 func read(w http.ResponseWriter, r *http.Request, into any) bool {
 	if err := decodeJSON(r.Body, into); err != nil {
-		badRequest(w, err.Error())
+		a := fault.Of(r, http.StatusBadRequest, "bad_request", err)
+		svcauth.Error(w, a.Status, a.Code, a.Message)
 		return false
 	}
 	return true
@@ -198,7 +195,7 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		BuildID: id, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
 		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second),
 	})
-	d.answer(w, toJSON(h), err)
+	d.answer(w, r, toJSON(h), err)
 }
 
 // good says whether the build may still be handed to a Mac. "No" is a 200 too: the
@@ -218,7 +215,7 @@ func (d *CreditDeps) good(w http.ResponseWriter, r *http.Request) {
 		hold := toJSON(*h)
 		out.Hold = &hold
 	}
-	d.answer(w, out, err)
+	d.answer(w, r, out, err)
 }
 
 // longestRun is more than any build may take: a longer one has a start that was never set.
@@ -250,7 +247,7 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID}
 	}
 	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
-	d.answer(w, toJSON(h), err)
+	d.answer(w, r, toJSON(h), err)
 }
 
 // said is what an operator gives with everything he changes.
@@ -274,7 +271,7 @@ func (d *CreditDeps) refund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, err := d.Ledger.Refund(r.Context(), id, in.By, in.Reason)
-	d.answer(w, toJSON(h), err)
+	d.answer(w, r, toJSON(h), err)
 }
 
 func (d *CreditDeps) grant(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +288,7 @@ func (d *CreditDeps) grant(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "id, workspace_id and an amount above 0 are needed")
 		return
 	}
-	d.answer(w, struct{}{}, d.Ledger.Grant(r.Context(), in.ID, in.WorkspaceID, in.Amount, in.By, in.Reason))
+	d.answer(w, r, struct{}{}, d.Ledger.Grant(r.Context(), in.ID, in.WorkspaceID, in.Amount, in.By, in.Reason))
 }
 
 func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
@@ -311,7 +308,7 @@ func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, `"frozen" is needed: true or false`)
 		return
 	}
-	d.answer(w, struct{}{}, d.Ledger.Freeze(r.Context(), workspace, *in.Frozen, in.By, in.Reason))
+	d.answer(w, r, struct{}{}, d.Ledger.Freeze(r.Context(), workspace, *in.Frozen, in.By, in.Reason))
 }
 
 type accountJSON struct {
@@ -327,7 +324,7 @@ type accountJSON struct {
 func (d *CreditDeps) overview(w http.ResponseWriter, r *http.Request) {
 	accounts, err := d.Ledger.Accounts(r.Context())
 	if err != nil {
-		d.answer(w, nil, err)
+		d.answer(w, r, nil, err)
 		return
 	}
 	holds, err := d.Ledger.OpenHolds(r.Context())
@@ -341,7 +338,7 @@ func (d *CreditDeps) overview(w http.ResponseWriter, r *http.Request) {
 	for _, h := range holds {
 		out.OpenHolds = append(out.OpenHolds, toJSON(h))
 	}
-	d.answer(w, out, err)
+	d.answer(w, r, out, err)
 }
 
 // raise takes an alarm of another service. The same kind and reference is one alarm.
@@ -358,7 +355,7 @@ func (d *CreditDeps) raise(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "kind, reference and text are needed"+plainly)
 		return
 	}
-	d.answer(w, struct{}{}, d.Ledger.Raise(r.Context(), in.Kind, in.Reference, in.Text))
+	d.answer(w, r, struct{}{}, d.Ledger.Raise(r.Context(), in.Kind, in.Reference, in.Text))
 }
 
 type alarmJSON struct {
@@ -376,7 +373,7 @@ func (d *CreditDeps) alarms(w http.ResponseWriter, r *http.Request) {
 	for _, a := range list {
 		out = append(out, alarmJSON(a))
 	}
-	d.answer(w, map[string]any{"alarms": out}, err)
+	d.answer(w, r, map[string]any{"alarms": out}, err)
 }
 
 func (d *CreditDeps) closeAlarm(w http.ResponseWriter, r *http.Request) {
@@ -395,5 +392,5 @@ func (d *CreditDeps) closeAlarm(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, `"by" is needed`+plainly)
 		return
 	}
-	d.answer(w, struct{}{}, d.Ledger.CloseAlarm(r.Context(), id, in.By))
+	d.answer(w, r, struct{}{}, d.Ledger.CloseAlarm(r.Context(), id, in.By))
 }

@@ -43,7 +43,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-25T06:07:12Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-25T07:37:08Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -59,7 +59,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vpn-gateway
-          image: harbor.openova.io/iogrid/vpn-gateway@sha256:b5e675f80de717a981ed6fd5cd9cefcf9d6e6ba1ea9f3406efcb28ce42d109c9
+          image: harbor.openova.io/iogrid/vpn-gateway@sha256:f201aca4e75942b5f6b08abf14a9034ef2a12adabc30b17a4f49ef5ebf932e99
           imagePullPolicy: Always
           ports:
             - name: http

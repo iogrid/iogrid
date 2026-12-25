@@ -45,7 +45,7 @@ func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 		TtlSeconds:  uint32((pairingStartTime + pairingInstallTime) / time.Second),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	expires := resp.GetExpiresAt().AsTime().Add(-pairingInstallTime)
@@ -79,7 +79,7 @@ func (a *API) PairingState(w http.ResponseWriter, r *http.Request) {
 		PairingId:   chi.URLParam(r, "id"),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	p := resp.GetProvider()

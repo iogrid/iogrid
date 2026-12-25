@@ -101,20 +101,20 @@ func aboutMail(serviceToken string, callers *workload.Receiver, answer func(*htt
 		switch {
 		case err == nil:
 			w.WriteHeader(status)
-		case writeTooManyMails(w, err):
+		case writeTooManyMails(w, r, err):
 		case errors.Is(err, mail.ErrNotOneAddress):
-			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+			writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		default:
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeFault(w, r, err)
 		}
 	}
 }
 
 // writeTooManyMails answers 429 when that is what the error says.
-func writeTooManyMails(w http.ResponseWriter, err error) bool {
+func writeTooManyMails(w http.ResponseWriter, r *http.Request, err error) bool {
 	if !errors.Is(err, auth.ErrTooManyMails) {
 		return false
 	}
-	writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
+	writeFailure(w, r, http.StatusTooManyRequests, "rate_limited", err)
 	return true
 }

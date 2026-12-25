@@ -11,7 +11,7 @@
 # It fails when a Swift test fails, or when the screen does not say what each state of the
 # tunnel needs.
 #
-# Leaves in build/: ioGrid.app.tar.gz, and pictures of
+# Leaves in build/: the app as a folder, iogrid.app (a demo in the browser needs it so), and pictures of
 #   screenshot.png      the first start
 #   vpn-off.png         the main screen, with what the live server says about homes
 #   vpn-connected.png, vpn-no-connection.png, vpn-connected-again.png
@@ -50,7 +50,7 @@ part "Xcode"
 app="$(find "$out" -maxdepth 1 -name '*.app' | head -n 1)"
 [ -d "$app" ] || { echo "Xcode left no app in $out"; exit 1; }
 [ -d "$app/PlugIns/PacketTunnelProvider.appex" ] || { echo "the app has no VPN extension"; exit 1; }
-tar -czf build/ioGrid.app.tar.gz -C "$out" "$(basename "$app")"
+cp -R "$app" "build/$(basename "$app")"
 
 phone="$(xcrun simctl list devices available --json | python3 -c '
 import json, sys
