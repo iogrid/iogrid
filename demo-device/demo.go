@@ -429,7 +429,7 @@ func (d *demo) said(h heard) {
 		return
 	}
 	d.form = h.Form
-	hello := wire.Hello(h.Form, scale, d.device)
+	hello := wire.Hello(h.Form, scale, d.device, false)
 	d.mu.Unlock()
 	d.out.message(hello)
 }
@@ -861,7 +861,7 @@ func why(err error, res *http.Response) string {
 func (d *demo) serve(ctx context.Context, conn *websocket.Conn) error {
 	defer func() { _ = conn.CloseNow() }()
 	d.mu.Lock()
-	d.out.restart(wire.Hello(d.form, scale, d.device), wire.State(d.state))
+	d.out.restart(wire.Hello(d.form, scale, d.device, false), wire.State(d.state))
 	d.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(ctx)
