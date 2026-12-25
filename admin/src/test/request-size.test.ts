@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import net, { type AddressInfo } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // web/ and admin/ have the same copy of this test, too. How the built server keeps
 // to the size, with all its routes, is in scripts/test-request-size.mjs.
@@ -32,6 +32,7 @@ afterEach(() => {
 /** A server that answers with the length of the body, and what it was asked. */
 async function start(options?: Options, listener?: RequestListener) {
   const asked: { url: string; size: number; complete: boolean }[] = [];
+  const connections: net.Socket[] = [];
   const server = new http.Server(
     whole(
       listener ??
@@ -45,8 +46,15 @@ async function start(options?: Options, listener?: RequestListener) {
     ),
   );
   servers.push(server);
+  server.on("connection", (c) => connections.push(c));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  return { port: (server.address() as AddressInfo).port, asked };
+  /** Waits until the server has read all that these callers have written. */
+  const heard = (callers: { socket: net.Socket }[]) =>
+    vi.waitFor(() => {
+      const read = (s: net.Socket) => connections.find((c) => c.remotePort === s.localPort)?.bytesRead;
+      expect(callers.map((c) => read(c.socket))).toEqual(callers.map((c) => c.socket.bytesWritten));
+    }, 4_000);
+  return { port: (server.address() as AddressInfo).port, asked, heard, connections };
 }
 
 type Sent = {
@@ -145,7 +153,7 @@ describe("the size", () => {
     const body = Array.from({ length: 20_000 }, (_, i) => Buffer.from(String.fromCharCode(97 + (i % 26))));
     expect((await ask(port, { pieces: body, headers: { "content-encoding": "gzip" } })).status).toBe(200);
     expect(Buffer.concat(pieces).equals(Buffer.concat(body))).toBe(true);
-    const more = Array.from({ length: SIZE + 1 }, () => Buffer.from("a"));
+    const more = Array.from({ length: SIZE / 16 + 1 }, () => Buffer.alloc(16, "a"));
     expect((await ask(port, { pieces: more })).status).toBe(413);
   });
 
@@ -166,6 +174,10 @@ describe("the size", () => {
     const { body } = await answer;
     expect(body.match(/HTTP\/1\.1 200/g)).toHaveLength(2);
     expect(asked.map((a) => [a.url, a.size])).toEqual([["/first", 2], ["/4", 4], ["/3", 3]]);
+
+    const refused = await ask(port, { ...both(SIZE + 1)[0], headers: { connection: "keep-alive" } });
+    expect(refused.status).toBe(413);
+    expect(refused.headers).toContain("connection: close");
   });
 });
 
@@ -184,11 +196,12 @@ describe("the answer to a refused request", () => {
     const { status, ms } = await answer;
     clearInterval(more);
     expect(status).toBe(413);
+    expect(ms).toBeGreaterThanOrEqual(190); // he can go on for so long, and reads the answer
     expect(ms).toBeLessThan(2_000);
   });
 
   it("is plain words for a browser and for a server action", async () => {
-    const { port } = await start();
+    const { port } = await start({ rest: 100 });
     for (const headers of [
       { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
       { accept: "text/x-component", "next-action": "4".repeat(42) },
@@ -200,8 +213,11 @@ describe("the answer to a refused request", () => {
   });
 
   it("has no body after a HEAD", async () => {
-    const { port } = await start({ rest: 100 });
-    expect(await ask(port, { method: "HEAD", stated: SIZE + 1 })).toMatchObject({ status: 413, body: "" });
+    const { port } = await start({ rest: 60_000 });
+    const { socket, answer, text } = send(port, { method: "HEAD", stated: SIZE + 1 });
+    await vi.waitFor(() => expect(text()).toContain("\r\n\r\n"), 4_000); // at once, not when the rest is over
+    socket.destroy();
+    expect(await answer).toMatchObject({ status: 413, body: "" });
   });
 });
 
@@ -229,12 +245,14 @@ describe("the time", () => {
     expect(asked).toEqual([]);
   });
 
-  it("is over with the last byte: the app may take longer for its answer", async () => {
-    const { port } = await start({ within: 200 }, async (_req, res) => {
+  it.each([3, SIZE + 1])("is over with the last byte of %i: the app may take longer for its answer", async (size) => {
+    const { port } = await start({ within: 200, routes: { "POST /": MB } }, async (_req, res) => {
       await sleep(500);
       res.end("done");
     });
-    expect(await ask(port, { stated: 3, pieces: ["all"] })).toMatchObject({ status: 200, body: "done" });
+    for (const sent of both(size)) {
+      expect(await ask(port, sent)).toMatchObject({ status: 200, body: "done" });
+    }
   });
 
   it("ends for a caller who leaves, and the app does not hear of him", async () => {
@@ -277,10 +295,10 @@ describe("a route that takes more", () => {
   });
 
   it("takes a few of them at a time, and all others as before", async () => {
-    const { port } = await start({ routes });
+    const { port, heard } = await start({ routes, rest: 100 });
     const large = { url: "/long/list", stated: MB, pieces: [Buffer.alloc(SIZE + 1)] };
     const waiting = Array.from({ length: LARGER_AT_ONCE }, () => send(port, large));
-    await sleep(200);
+    await heard(waiting);
     const { status, body } = await ask(port, large);
     expect([status, JSON.parse(body).code]).toEqual([503, "busy"]);
     expect((await ask(port, { url: "/long/list", stated: SIZE, pieces: [Buffer.alloc(SIZE)] })).status).toBe(200);
@@ -294,6 +312,55 @@ describe("a route that takes more", () => {
       expect((await ask(port, { url: "/long/list", ...both(MB)[i] })).status).toBe(200);
     }
     for (const w of waiting) w.socket.destroy();
+  });
+
+  it("gets its places back from callers who leave behind a slower request of theirs", async () => {
+    const { port, heard } = await start({ routes }, (req, res) => {
+      if (req.url !== "/slow") res.end("done"); // the slow one waits for longer than its caller
+    });
+    const large = `POST /long/list HTTP/1.1\r\nhost: x\r\ncontent-length: ${MB}\r\n\r\n${"a".repeat(SIZE + 1)}`;
+    const waiting = Array.from({ length: LARGER_AT_ONCE }, () => {
+      const one = send(port, { url: "/slow", method: "GET", stated: 0, headers: { connection: "keep-alive" } });
+      one.socket.write(large);
+      return one;
+    });
+    await heard(waiting);
+    const last = { url: "/long/list", ...both(MB)[0] };
+    expect((await ask(port, last)).status).toBe(503);
+    for (const w of waiting) w.socket.destroy();
+    await vi.waitFor(async () => expect((await ask(port, last)).status).toBe(200), 4_000);
+  });
+
+  it("has no more places than before after callers have left", async () => {
+    const { port, heard } = await start({ routes, rest: 100 });
+    const large = { url: "/long/list", stated: MB, pieces: [Buffer.alloc(SIZE + 1)] };
+    for (let round = 0; round < 2; round++) {
+      const waiting = Array.from({ length: LARGER_AT_ONCE }, () => send(port, large));
+      await heard(waiting);
+      expect((await ask(port, large)).status).toBe(503);
+      for (const w of waiting) w.socket.destroy();
+      await vi.waitFor(async () => expect((await ask(port, { url: "/long/list", ...both(MB)[0] })).status).toBe(200), 4_000);
+    }
+  });
+
+  it("leaves nothing behind on a connection that stays open", async () => {
+    const listeners: number[] = [];
+    const { port, connections } = await start({ routes }, (req, res) => {
+      listeners.push(req.socket.listenerCount("close"));
+      res.end();
+    });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    for (const size of [0, 1, SIZE + 1, 1, SIZE + 1, 0]) {
+      await new Promise((done, failed) => {
+        const req = http.request({ port, agent, method: "POST", path: "/long/list" }, (res) => res.resume().on("end", done));
+        req.on("error", failed).end(Buffer.alloc(size));
+      });
+    }
+    agent.destroy();
+    expect(connections).toHaveLength(1);
+    // Only the ones that have a place are waited for.
+    const [none = 0] = listeners;
+    expect(listeners).toEqual([none, none, none + 1, none, none + 1, none]);
   });
 
   it("is a route of this app", () => {
@@ -328,6 +395,21 @@ describe("the server", () => {
       }`);
     expect(stderr).toBe("");
     expect(stdout).toBe("413\n413\n");
+  });
+
+  it("sees the length of a body behind any number of headers", () => {
+    const { stdout } = run(`
+      const server = require("http").createServer((req, res) => res.end("the app"));
+      server.listen(0, "127.0.0.1", () => {
+        const s = require("net").connect(server.address().port, "127.0.0.1");
+        s.write("POST / HTTP/1.1\\r\\nhost: x\\r\\n" + "a:\\r\\n".repeat(2000));
+        s.write("content-length: ${SIZE + 1}\\r\\n\\r\\n");
+        s.once("data", (d) => {
+          console.log(String(d).slice(0, 12));
+          process.exit();
+        });
+      });`);
+    expect(stdout).toBe("HTTP/1.1 413\n");
   });
 
   it("does not start without its listener", () => {

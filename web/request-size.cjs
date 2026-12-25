@@ -56,12 +56,19 @@ function whole(listener, { routes = larger, within = WITHIN, rest = REST } = {})
       () => refuse(408, "late_body", "the body of the request did not arrive in time"),
       within,
     );
-    // Also when the caller has left.
-    res.once("close", () => {
+    // Also when the caller has left. An answer that waits behind another one of its
+    // connection does not hear of that by itself, so the connection is asked, too.
+    const { socket } = req;
+    const over = () => {
       clearTimeout(late);
       clearTimeout(end);
       if (counted) largerNow--;
-    });
+      counted = false; // both can tell of the same end
+      res.off("close", over);
+      socket.off("close", over);
+    };
+    res.on("close", over);
+    socket.on("close", over);
 
     // Node hands each piece of a body to `push`, and null after the last one.
     req.push = (piece) => {
@@ -70,6 +77,7 @@ function whole(listener, { routes = larger, within = WITHIN, rest = REST } = {})
         delete req.push;
         if (used > 0 && !refused) req.push(held.subarray(0, used));
         req.push(null);
+        if (!counted) over(); // a small one holds nothing any more
         if (refused) res.end();
         else listener.call(this, req, res);
         return false;
@@ -121,7 +129,11 @@ http.createServer = (...args) => {
   if (typeof listener !== "function") {
     throw new Error("request-size.cjs: a server is made together with the listener for its requests");
   }
-  return createServer(...args, whole(listener));
+  const server = createServer(...args, whole(listener));
+  // Node leaves out the headers above a count, and the length of a body could be one
+  // of them. All of them together have at most 16 KB.
+  server.maxHeadersCount = 0;
+  return server;
 };
 
 module.exports = { whole, SIZE, WITHIN, LARGER_AT_ONCE };
