@@ -85,6 +85,8 @@ type Hub struct {
 	checks, checksOfOurs chan struct{}
 	devices              chan struct{} // of demos that are not here, while their key is not checked yet
 
+	stops chan struct{} // closed when this pod stops
+
 	mu        sync.Mutex
 	sessions  map[string]*session
 	stopping  bool
@@ -94,7 +96,7 @@ type Hub struct {
 }
 
 type counters struct {
-	ended, pictures, tries             *prometheus.CounterVec
+	ended, pictures, tries, lines      *prometheus.CounterVec
 	bytes, directPictures, directBytes prometheus.Counter
 }
 
@@ -105,7 +107,7 @@ func New(o Options) (*Hub, error) {
 	}
 	o.Sockets, o.PerDemo, o.Strangers, o.Checks = cmp.Or(o.Sockets, 400), cmp.Or(o.PerDemo, 8), cmp.Or(o.Strangers, 100), cmp.Or(o.Checks, 10)
 	o.Second = cmp.Or(o.Second, time.Second)
-	h := &Hub{Options: o, log: cmp.Or(o.Logger, slog.Default()), checks: make(chan struct{}, o.Checks), checksOfOurs: make(chan struct{}, o.Checks),
+	h := &Hub{Options: o, stops: make(chan struct{}), log: cmp.Or(o.Logger, slog.Default()), checks: make(chan struct{}, o.Checks), checksOfOurs: make(chan struct{}, o.Checks),
 		devices:  make(chan struct{}, o.Strangers),
 		sessions: map[string]*session{}, perDemo: map[string]int{}, count: counters{
 			ended:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_demos_ended_total", Help: "Demos that ended in this pod, by reason."}, []string{"reason"}),
@@ -113,6 +115,8 @@ func New(o Options) (*Hub, error) {
 			bytes:    prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_picture_bytes_total", Help: "Bytes of the pictures that were sent."}),
 			tries: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_direct_tries_total",
 				Help: "Tries of a direct way: begun, direct (the visitor sees the picture), failed before that, or lost after it. One that ends with its visitor is neither."}, []string{"result"}),
+			lines: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_device_lines_total",
+				Help: "Lines of devices that broke, and those that came back. The rest ends as device_lost."}, []string{"result"}),
 			directPictures: prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_direct_pictures_total", Help: "Pictures that went directly, as the devices say."}),
 			directBytes:    prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_direct_picture_bytes_total", Help: "Bytes of the pictures that went directly, as the devices say."}),
 		}}
@@ -124,7 +128,7 @@ func New(o Options) (*Hub, error) {
 				return float64(v())
 			})
 		}
-		for _, c := range []prometheus.Collector{h.count.ended, h.count.pictures, h.count.bytes, h.count.tries, h.count.directPictures, h.count.directBytes,
+		for _, c := range []prometheus.Collector{h.count.ended, h.count.pictures, h.count.bytes, h.count.tries, h.count.lines, h.count.directPictures, h.count.directBytes,
 			gauge("demo_gateway_demos", "Demos that this pod has.", func() int { return len(h.sessions) }),
 			gauge("demo_gateway_sockets", "Sockets of visitors and devices, those passed on included.", func() int { return h.sockets }),
 			gauge("demo_gateway_strangers", "Visitors who have not shown a key yet.", func() int { return len(h.strangers) }),
@@ -166,6 +170,7 @@ func (h *Hub) Internal() http.Handler {
 	// BodySize itself reads a body that does not say its length.
 	r.Use(sharedserver.BodyWithin(h.seconds(firstWithin)), sharedserver.BodySize(nil))
 	r.Get("/internal/v1/demos/{id}/{as}", h.passedOn)
+	r.Post("/internal/v1/demos/{id}/moved", h.moved)
 	return r
 }
 
@@ -388,15 +393,21 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer free()
+	if s != nil && s.takesBack() {
+		w.Header().Set(saysKept, "yes")
+	}
 	conn, err := accept(w, r, wire.MaxPicture)
 	if err != nil {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
 	go h.alive(ctx, conn)
-	if s != nil {
-		s.serveDevice(ctx, conn)
-	} else {
+	switch {
+	case s != nil:
+		s.serveDevice(ctx, conn, a.Again)
+	case a.Again:
+		h.passOn(ctx, conn, holder, a, id, control.AsReturning)
+	default:
 		h.passOn(ctx, conn, holder, a, id, control.AsDevice)
 	}
 }
@@ -429,7 +440,7 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := h.here(id)
-	if s == nil || as != control.AsViewer && as != control.AsDevice {
+	if s == nil || !slices.Contains([]string{control.AsViewer, control.AsDevice, control.AsReturning}, as) {
 		refuse(w, http.StatusConflict, "not_here", "this pod does not have the demo")
 		return
 	}
@@ -439,9 +450,9 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer free()
-	limit := int64(wire.MaxShort)
-	if as == control.AsDevice {
-		limit = wire.MaxPicture
+	limit := int64(wire.MaxPicture)
+	if as == control.AsViewer {
+		limit = wire.MaxShort
 	}
 	conn, err := accept(w, r, limit)
 	if err != nil {
@@ -454,7 +465,7 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 	if as == control.AsViewer {
 		s.serveViewer(ctx, conn)
 	} else {
-		s.serveDevice(ctx, conn)
+		s.serveDevice(ctx, conn, as == control.AsReturning)
 	}
 }
 
@@ -467,7 +478,8 @@ var (
 func notNow(err error) bool { return errors.Is(err, errFull) || errors.Is(err, errStops) }
 
 // find checks the key of a socket and says who has its demo: a session of this pod, or the
-// address of another one. Neither: the demo is over.
+// address of another one. Neither: the demo is over. While build-gateway does not answer, a demo
+// that is here opens for the keys that have opened it before.
 func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder string, a *control.Answer, err error) {
 	limit, cancel := context.WithTimeout(ctx, h.seconds(firstWithin))
 	defer cancel()
@@ -480,11 +492,14 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 	case <-limit.Done():
 		return nil, "", nil, errFull
 	}
-	asked := time.Now()
+	asked, hash := time.Now(), control.Hash(key)
 	// Not cut off when he has to go: the lease may be ours by then, and nobody would have it.
-	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: control.Hash(key)})
+	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: hash})
 	<-checks
 	if err != nil {
+		if s := h.here(id); s != nil && !errors.Is(err, control.ErrUnknown) && !errors.Is(err, control.ErrSpent) && s.knows(as, hash) {
+			return s, "", &control.Answer{Again: as == control.AsDevice}, nil
+		}
 		return nil, "", nil, err
 	}
 	if a.State.State == control.Ended {
@@ -498,12 +513,14 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 		// anew at the same address. Then there is nothing here until the old lease is over.
 		for end := time.Now().Add(h.Second); time.Now().Before(end); time.Sleep(h.Second / 50) {
 			if s := h.session(id, a.Epoch); s != nil {
+				s.learns(as, hash)
 				return s, "", a, nil
 			}
 		}
 		return nil, "", nil, fault.Away("this pod has a lease without a session")
 	}
 	s = newSession(h, id, a, asked)
+	s.learns(as, hash)
 	h.mu.Lock()
 	old, stopping := h.sessions[id], h.stopping
 	if !stopping {
@@ -518,6 +535,9 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 		return nil, "", nil, errStops
 	}
 	s.log.Info("demo taken", slog.Int64("epoch", a.Epoch))
+	if a.Before != "" {
+		go h.tellMoved(a.Before, id, a.Epoch)
+	}
 	go s.loop()
 	return s, "", a, nil
 }
@@ -546,10 +566,14 @@ func (h *Hub) forget(s *session) {
 	}
 }
 
-// Stop lets go of every demo that has no device yet, and waits for the others to end, as
-// long as ctx allows.
+// Stop gives every demo away. Both ends connect again, and another pod has it. Only a device that
+// cannot come back keeps its demo here until that ends, as long as ctx allows. So does each while
+// build-gateway does not answer: nobody else could have it.
 func (h *Hub) Stop(ctx context.Context) {
 	h.mu.Lock()
+	if !h.stopping {
+		close(h.stops)
+	}
 	h.stopping = true
 	all := make([]*session, 0, len(h.sessions))
 	for _, s := range h.sessions {

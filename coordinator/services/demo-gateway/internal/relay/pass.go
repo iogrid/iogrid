@@ -49,7 +49,13 @@ func (h *Hub) passOn(ctx context.Context, conn *socket, holder string, a *contro
 	ended := make(chan struct{}, 2)
 	go func() { h.copy(ctx, far, conn); ended <- struct{}{} }()
 	go func() { h.copy(ctx, conn, far); ended <- struct{}{} }()
-	<-ended
+	select {
+	case <-ended:
+	case <-h.stops:
+		// Both come again, through a pod that stays.
+		go func() { _ = far.Close(websocket.StatusServiceRestart, "") }()
+		_ = conn.Close(websocket.StatusServiceRestart, "")
+	}
 	select { // the other direction ends with the answer to the close message
 	case <-ended:
 	case <-time.After(5 * h.Second):

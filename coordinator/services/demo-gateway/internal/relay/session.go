@@ -55,6 +55,8 @@ type session struct {
 	warned   string    // the warning that he sees
 	heldTill time.Time // the lease, on our side
 	closed   bool
+	silent   bool // build-gateway does not answer; only loop writes it
+	comeback      // back.go
 
 	knocking atomic.Int64 // devices of this demo whose key is not checked yet
 }
@@ -65,15 +67,18 @@ type viewer struct {
 	number int  // each comes after the ones before
 	bye    bool // his browser has closed the connection itself
 
-	may     bool // he was told that he may try the direct way
-	try     try
-	fingers map[int]*wire.Short // that are down; under the lock of the device
+	may    bool // he was told that he may try the direct way
+	try    try
+	misses bool // he was told that the line to the device broke
 }
 
 type device struct {
 	conn *socket
 	ask  chan struct{}        // for a key frame
 	why  websocket.StatusCode // it broke the rules, and has to hear this code, whoever closes
+	bye  bool                 // it has ended the connection itself: it does not come back
+
+	again bool // it has shown the key to come back with
 	listener
 }
 
@@ -85,11 +90,20 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
+	s.returns, s.had, s.kept = h.seconds(a.ReturnSeconds), a.Had, a.Had
+	if a.Had { // it is on its way, from the pod that had the demo before
+		s.missing = now
+	}
 	s.may(a)
 	return s
 }
 
 // loop looks at the time and keeps the lease, until the demo is over or another pod has it.
+//
+// No answer is no reason to let go. The lease says from when on build-gateway may give the demo to
+// another pod, and it can do that only when it answers: then this pod hears of it too, from
+// build-gateway or from the other pod (moved). So a demo outlives every outage of build-gateway and
+// its database.
 func (s *session) loop() {
 	defer close(s.done)
 	defer s.hub.forget(s)
@@ -104,15 +118,12 @@ func (s *session) loop() {
 			kicked = true
 		}
 		now := time.Now()
-		if s.leaves() {
-			// Only now, so that nobody can take the demo while it is still here.
-			_, _ = s.hold(control.Request{Release: true})
+		if s.hasMoved() {
+			s.log.Warn("demo dropped: another pod has it, and says so")
 			s.closeAll(websocket.StatusServiceRestart)
-			s.log.Info("demo released, the pod stops")
 			return
 		}
-		if now.After(s.heldTill) {
-			s.dropped() // no answer in time: another pod may have the demo from now on
+		if now.After(s.heldTill) && s.endsAlone() {
 			return
 		}
 		s.look(now)
@@ -120,19 +131,25 @@ func (s *session) loop() {
 			continue
 		}
 		renew = now.Add(s.hub.seconds(renewEvery))
-		a, err := s.hold(s.seenNow())
+		req := s.seenNow()
+		a, err := s.hold(req)
+		s.hears(err)
 		switch {
 		case errors.Is(err, control.ErrLost) || errors.Is(err, control.ErrUnknown):
 			s.log.Warn("demo dropped: another pod has it")
 			s.closeAll(websocket.StatusServiceRestart)
 			return
 		case err != nil:
-			s.log.Warn("cannot renew the lease of a demo", slog.String("error", err.Error()))
 			renew = now.Add(s.hub.Second)
 		case s.tell(a.State):
 			return
+		case req.Release:
+			s.closeAll(websocket.StatusServiceRestart)
+			s.log.Info("demo released, the pod stops")
+			return
 		default:
 			s.mu.Lock()
+			s.keeps(a)
 			s.may(a)
 			s.sayWays()
 			if idle := s.hub.seconds(a.IdleSeconds); idle != s.idle {
@@ -143,29 +160,40 @@ func (s *session) loop() {
 	}
 }
 
-// dropped: nobody could be asked for as long as the lease lasts. If the demo had ended by
-// itself, the visitor is told so; else both ends may look for it in another pod.
-func (s *session) dropped() {
+// endsAlone: the demo has ended by itself, and nobody could be told that for as long as the lease
+// lasts. The visitor is told, and the device, whose order ends with it.
+func (s *session) endsAlone() bool {
 	s.mu.Lock()
 	over := s.state
 	over.State, over.Reason = control.Ended, s.reason
 	s.mu.Unlock()
-	if over.Reason != "" {
-		s.tell(over)
+	return over.Reason != "" && s.tell(over)
+}
+
+// hears takes down whether build-gateway answers. While it does not, no device can be let in that comes
+// through another pod. So that time does not count for one that is missing.
+func (s *session) hears(err error) {
+	silent := err != nil && !errors.Is(err, control.ErrLost) && !errors.Is(err, control.ErrUnknown)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if silent == s.silent {
 		return
 	}
-	s.log.Error("demo dropped: the lease could not be renewed")
-	s.closeAll(websocket.StatusServiceRestart)
+	s.silent = silent
+	if silent {
+		s.log.Warn("cannot renew the lease of a demo, it goes on without that", slog.String("error", err.Error()))
+		return
+	}
+	if !s.missing.IsZero() {
+		s.missing = time.Now()
+	}
+	s.log.Info("the lease of a demo can be renewed again")
 }
 
 func (s *session) hold(req control.Request) (*control.Answer, error) {
 	req.Relay, req.Epoch = s.hub.Self, s.epoch
 	asked := time.Now()
-	till := asked.Add(s.hub.seconds(renewEvery))
-	if s.heldTill.Before(till) {
-		till = s.heldTill // a call that hangs must not outlive the lease
-	}
-	ctx, cancel := context.WithDeadline(context.Background(), till)
+	ctx, cancel := context.WithTimeout(context.Background(), s.hub.seconds(renewEvery))
 	defer cancel()
 	a, err := s.hub.Control.Hold(ctx, s.id, req)
 	if err == nil {
@@ -174,16 +202,20 @@ func (s *session) hold(req control.Request) (*control.Answer, error) {
 	return a, err
 }
 
-// ours is how long the demo is ours after a call that began at asked: counted from before
-// the call, and a second less than build-gateway counts, because the loop looks at the time
-// only every half second. So we are never the later one.
+// ours is how long the demo is surely ours after a call that began at asked: counted from before
+// the call, and a second less than build-gateway counts.
 func (s *session) ours(asked time.Time) time.Time { return asked.Add(s.lease - s.hub.Second) }
 
 // seenNow is what build-gateway learns with the next renewal.
 func (s *session) seenNow() control.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.device != nil, Picture: !s.picture.IsZero(), End: s.reason}
+	r := control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.had, Picture: !s.picture.IsZero(), End: s.reason,
+		Release: s.leave && s.reason == ""}
+	if s.returns > 0 && !s.kept {
+		r.AgainSHA256 = s.key
+	}
+	return r
 }
 
 // look ends a demo that nobody waits for any more, and one that nobody touches where the maker of
@@ -192,6 +224,10 @@ func (s *session) look(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reason != "" {
+		return
+	}
+	if !s.missing.IsZero() && !s.silent && now.Sub(s.missing) >= s.returns {
+		s.endLocked(control.DeviceLost)
 		return
 	}
 	if s.viewer != nil {
@@ -245,20 +281,14 @@ func (s *session) wake() {
 	}
 }
 
-// stop: the pod stops. A demo that has its device goes on, every other one can move.
+// stop: the pod stops. A demo whose device cannot come back goes on, every other one can move.
 func (s *session) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.device == nil {
+	if s.device == nil || s.mayReturn() {
 		s.leave = true
 		s.wake()
 	}
-}
-
-func (s *session) leaves() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.leave && s.reason == ""
 }
 
 // tell passes the state on to the visitor when it is a new one. It reports whether the
@@ -335,7 +365,7 @@ func (s *session) askKey() {
 func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	v := &viewer{conn: conn, line: newLine(s.hub.Second), fingers: map[int]*wire.Short{}}
+	v := &viewer{conn: conn, line: newLine(s.hub.Second)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -352,6 +382,7 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 			s.toViewer(m, false)
 		}
 	}
+	s.sayMissing()
 	s.sayWays()
 	s.askKey()
 	s.wake()
@@ -486,6 +517,8 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			if m.Out = s.fromHim(v, m); m.Out == nil {
 				d = nil
 			}
+			s.sayWays()
+			s.sayMissing()
 		default:
 			s.touched = time.Now()
 		}
@@ -501,16 +534,16 @@ func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
 	to, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.hub.seconds(deviceTakes))
 	defer cancel()
 	if err := d.conn.Write(to, websocket.MessageText, data); err != nil {
-		_ = d.conn.CloseNow() // and serveDevice ends the demo
+		_ = d.conn.CloseNow() // and serveDevice sees that
 	}
 }
 
 // serveDevice passes the messages of a device on until its connection ends. The first one
-// that says hello is the device of the demo.
-func (s *session) serveDevice(ctx context.Context, conn *socket) {
+// that says hello is the device of the demo. again: it has shown the key to come back with.
+func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d := &device{conn: conn, ask: make(chan struct{}, 1)}
+	d := &device{conn: conn, ask: make(chan struct{}, 1), again: again}
 	late := time.AfterFunc(s.hub.seconds(helloWithin), func() { _ = conn.Close(wire.CloseNoFirst, "") })
 	defer late.Stop()
 	// Before the hello nobody else knows of this connection, so it has to watch the session itself.
@@ -530,7 +563,7 @@ func (s *session) serveDevice(ctx context.Context, conn *socket) {
 
 	code := s.readDevice(ctx, d, late)
 	s.mu.Lock()
-	if s.device == d {
+	if s.device == d && (code != 0 || d.bye || !s.breaks()) {
 		d.why = code
 		s.endLocked(control.DeviceLost)
 	}
@@ -546,6 +579,7 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 	for hello := false; ; {
 		kind, raw, err := d.conn.Read(ctx)
 		if err != nil {
+			d.bye = websocket.CloseStatus(err) == websocket.StatusNormalClosure
 			return 0
 		}
 		if pace.WaitN(ctx, len(raw)+100) != nil { // so that empty messages count too
@@ -578,20 +612,14 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 			continue
 		}
 		if !hello {
-			if s.closed || s.leave {
+			if code := s.enters(ctx, d, m); code != 0 {
 				s.mu.Unlock()
-				return websocket.StatusServiceRestart
-			}
-			if s.device != nil {
-				s.mu.Unlock()
-				return wire.CloseReplaced
+				return code
 			}
 			hello = true
 			late.Stop()
-			s.device = d
 			s.askKey()
 			s.wake() // build-gateway takes down that the key is spent
-			s.log.Info("the device of a demo is there")
 		}
 		switch m.Kind {
 		case wire.Hello:

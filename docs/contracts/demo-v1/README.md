@@ -9,7 +9,7 @@ what the relay does with each. Its own tests, those of the page and those of the
 | Who | Socket | Shows |
 |---|---|---|
 | visitor | `/v1/demos/{id}/view` | nothing with the connection. His first message, within 5 s: `{"t":"view","key":"<viewer key>"}` |
-| device | `/v1/demos/{id}/device` | `Authorization: Bearer <device key>`. A request with an `Origin` is refused |
+| device | `/v1/demos/{id}/device` | `Authorization: Bearer <device key>`, and after a break [its own key](#a-line-that-breaks). A request with an `Origin` is refused |
 
 The sub-protocol of both is `iogrid-demo.v1`. There is no compression.
 
@@ -30,7 +30,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 | Message | |
 |---|---|
-| `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in. `"direct":true` in it: this device can be reached directly. The relay keeps that for itself |
+| `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in. `"direct":true` in it: this device can be reached directly. `"again"` and `"line"`: it [can come back](#a-line-that-breaks). The relay keeps all three for itself |
 | `{"t":"state","state":"launching"}` | `booting`, `installing`, `launching`, `running` or `app_stopped`. After `restart` it is `launching` at once, and the old picture stays until `running` or `app_stopped`. An app that shows up late is `running` after `app_stopped`, by itself |
 | `{"t":"keyboard","shown":true}` | the app wants text, or no more |
 
@@ -64,8 +64,37 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, because nobody has touched it for as long as the maker of the link has
   set. Without such a setting the message never comes. `none`: it does not end any more.
 
+- `{"t":"state","state":"reconnecting"}`: the line between the device and the relay [is broken](#a-line-that-breaks). What the visitor does
+  now is dropped, so the page says that and takes no touch. The device's next `state` ends it. No device says this word: it is dropped.
+  Whoever sees the picture directly never gets it: nothing has changed for him.
+
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
-`{"t":"end"}`, the demo is over. The device cannot send any of these four, and never gets one.
+`{"t":"end"}`, the demo is over. The device cannot send any of these, and never gets one.
+
+## A line that breaks
+
+The phone is in its machine, with everything in it, and nowhere else. So a line that breaks ends no demo: the device connects again. Its
+key from the order works once, and what is in the app may read it. So the device makes a second one, only in its memory.
+
+| Step | Who | |
+|---|---|---|
+| 1 | device | makes 32 random bytes when it starts. Each connection begins with a `hello` that has `"again"`, the SHA-256 (64 small hexadecimal digits) of the text of that key, and `"line"`, the number of this connection: 1, 2, 3. The other `hello`s of a connection have neither |
+| 2 | relay | gives the hash to `build-gateway` in the call that spends the first key. That one keeps the first hash that it gets, and no later one |
+| 3 | relay to device | `{"t":"kept"}`: `build-gateway` has the hash. From here on the first key is worth nothing, and only now the app may come into the phone. A relay that will say this has the header `Iogrid-Demo-Kept: yes` in its answer to the connection. Without that header the device does not wait |
+| 4 | device | after a break: connects with the second key as the Bearer. When it never read `kept`, with the first one, and with the second when that gets `409` |
+
+- **Exactly one connection counts.** One with the second key and a higher `line` takes the place of the one before, which gets 4409. The same number
+  or a lower one gets 4409 itself. The first key never takes a place: while a device has been there it gets `409`, or 1012.
+- **Two minutes.** So long the relay waits. Then the demo ends with `device_lost`. The time in which `build-gateway` does not answer does not
+  count, because nobody can be let in then who comes to another pod. The pod that has the demo lets in, without asking, the second key whose hash it knows
+  and the key of the visitor that opened the demo there.
+- **The device tries for as long as it runs:** at once, then with pauses that grow to 5 s and are never quite the same. `410` and 1000 end it, and so does its
+  order. `401`, and `409` for the second key, are a no for good; `429` and `5xx` never are. Only a first connection that nobody answers at all is
+  given up, after 20 s.
+- **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken.
+- **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.
+- **Fingers.** When the line breaks the device lifts all of them. After it is back the relay drops the rest of a touch whose `down` was before the break.
+- A device without `again`, or a `build-gateway` that knows nothing of it: the demo ends with the line, as before.
 
 ## The direct way
 
@@ -123,6 +152,7 @@ somebody is there. `order` in the vectors has examples.
 | | |
 |---|---|
 | the demo | the same limits as ever, and the relay's: it closes the socket of the device, and the device closes both ways. So does a device that has heard nothing from the relay for 40 s, not even a ping |
+| the device's line to the relay | when it breaks, whoever sees the picture directly goes on for up to 40 s, and longer when the line is back by then. In that time nobody brings what the channel has lost: after 0.2 to 0.4 s the device goes on without it. When the way ends meanwhile, the device says `way` `relay` with its next connection. A try that is not that far is over |
 | the visitor's socket | when it ends the direct way ends with it (`gone`). The next one begins with `direct`, as a new try |
 | from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked or that ended in a tab that was not seen, else after 60 s |
 | tries | 10 in one connection of the visitor; the relay drops more |
@@ -148,17 +178,17 @@ missing field) ends the connection.
 
 | Code | |
 |---|---|
-| 1000 | the demo is over. The device ends itself, with exit code 0 |
+| 1000 | the demo is over. The device ends itself, with exit code 0. From the device: it ends, and does not come back |
 | 1009 | a message was too large |
-| 1012 | connect again: another pod takes over |
+| 1012 | connect again: another pod takes over. Both ends get it |
 | 1013 | too many connections, try again later |
 | 4400 | a broken message |
 | 4401 | no such demo, or the wrong key |
 | 4408 | the first message did not come in time, or many others came in the meantime |
-| 4409 | the visitor has the demo open somewhere else |
+| 4409 | the visitor has the demo open somewhere else; a newer connection of the device is there |
 
 Before a connection stands, HTTP tells the same: `400` without the sub-protocol, `401` wrong key, `403` wrong `Origin`,
-`409` the demo has its device, `410` over, `429` and `503` too many connections. `500`, and `503` with the code `unavailable`:
+`409` the demo has its device and this is its first key, `410` over, `429` and `503` too many connections. `500`, and `503` with the code `unavailable`:
 a fault of ours. Its sentence has a number, and the log of `demo-gateway` the rest.
 
 ## Which phone

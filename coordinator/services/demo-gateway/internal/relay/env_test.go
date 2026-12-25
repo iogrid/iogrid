@@ -27,6 +27,7 @@ const (
 	demoID    = "0123456789abcdef0123456789abcdef"
 	viewerKey = "the-key-of-the-visitor"
 	deviceKey = "the-key-of-the-device"
+	secondKey = "the-key-with-which-it-comes-back"
 	site      = "https://site.example"
 	// All times of the package are this much shorter. It is long enough for the race detector.
 	second = 60 * time.Millisecond
@@ -42,6 +43,7 @@ type gateway struct {
 	epoch  int64
 	till   time.Time
 	spent  bool
+	again  string          // the hash of the key to come back with
 	said   control.Request // everything that was true once
 	answer control.Answer
 	away   bool // it does not answer
@@ -65,10 +67,11 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	}
 	if r.Epoch == 0 {
 		key := map[string]string{control.AsViewer: viewerKey, control.AsDevice: deviceKey}[r.As]
-		if id != demoID || r.KeySHA256 != control.Hash(key) {
+		a.Again, a.Had = r.As == control.AsDevice && g.again != "" && r.KeySHA256 == g.again, g.again != ""
+		if id != demoID || r.KeySHA256 != control.Hash(key) && !a.Again {
 			return nil, control.ErrUnknown
 		}
-		if r.As == control.AsDevice && g.spent {
+		if r.As == control.AsDevice && g.spent && !a.Again {
 			return nil, control.ErrSpent
 		}
 		if a.State.State == control.Ended {
@@ -79,6 +82,9 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			return &a, nil
 		}
 		g.epoch++
+		if g.holder != r.Relay {
+			a.Before = g.holder
+		}
 		g.holder = r.Relay
 	} else if r.Epoch != g.epoch || r.Relay != g.holder {
 		return nil, control.ErrLost
@@ -87,6 +93,9 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	if r.Release {
 		g.till = time.Now()
 		g.said.Release = true
+	}
+	if r.Device && !g.spent {
+		g.again = r.AgainSHA256
 	}
 	g.spent = g.spent || r.Device
 	g.viewer = r.Viewer
@@ -99,8 +108,8 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			g.answer.State.State, g.answer.State.Reason = control.Ended, r.End
 		}
 	}
-	a = g.answer
-	a.Mine, a.Epoch = true, g.epoch
+	a.State, a.IdleSeconds = g.answer.State, g.answer.IdleSeconds
+	a.Mine, a.Epoch, a.Had = true, g.epoch, g.again != ""
 	return &a, nil
 }
 
@@ -220,9 +229,11 @@ func (e *env) visitor(p *pod) *end {
 	return v
 }
 
-func (e *env) device(p *pod) *end {
+func (e *env) device(p *pod) *end { return e.deviceWith(p, deviceKey) }
+
+func (e *env) deviceWith(p *pod, key string) *end {
 	e.t.Helper()
-	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + deviceKey}})
+	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + key}})
 	go d.read()
 	return d
 }

@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+// What a hello says of the way back is for the relay.
+func TestHello_WayBack(t *testing.T) {
+	const front = `{"t":"hello","width":402,"height":874,"scale":1,"codec":"jpeg","device":"iPhone 17"`
+	hash := strings.Repeat("0a", 32)
+	for text, line := range map[string]int{`}`: 0, `,"again":"` + hash + `","line":3}`: 3,
+		`,"again":"` + hash + `"}`: -1, `,"again":"` + hash + `","line":0}`: -1, `,"again":"` + hash + `","line":"3"}`: -1,
+		`,"again":"` + strings.ToUpper(hash) + `","line":3}`: -1, `,"again":"","line":3}`: -1, `,"again":7,"line":3}`: -1} {
+		m, err := FromDevice([]byte(front + text))
+		if line < 0 {
+			if err == nil {
+				t.Errorf("%s: %+v", text, m)
+			}
+			continue
+		}
+		if err != nil || m.Line != line || (m.Again == hash) != (line > 0) || string(m.Out) != front+"}" {
+			t.Errorf("%s: %+v, %v", text, m, err)
+		}
+	}
+}
+
 // The examples of the contract, which the page and the program of the device use too.
 func TestVectors(t *testing.T) {
 	vectors(t, "vectors.json", 40)
@@ -30,7 +50,8 @@ func vectors(t *testing.T, name string, atLeast int) {
 	}
 	if name == "vectors.json" { // what the relay itself says is the same for both kinds of phone
 		stun := []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
-		ours := map[string][]byte{"ways": MayTry(true, stun), "ways, no more": MayTry(false, stun), "direct": Try(1, stun), "way": ByRelay(1), "gone": Simple(Gone).Out}
+		ours := map[string][]byte{"ways": MayTry(true, stun), "ways, no more": MayTry(false, stun), "direct": Try(1, stun), "way": ByRelay(1), "gone": Simple(Gone).Out,
+			"kept": Simple(Kept).Out, "state, while the line of the device is broken": Reconnecting}
 		for _, m := range file.Relay {
 			if string(ours[m.Name]) != m.Text {
 				t.Errorf("the relay says %s, want %s", ours[m.Name], m.Text)

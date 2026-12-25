@@ -101,6 +101,8 @@
     {"name": "alive goes over the direct way only", "from": "visitor", "text": "{\"t\":\"alive\",\"n\":1}", "does": "drop"},
 
     {"name": "hello of a device that can be reached directly", "from": "device", "text": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\",\"direct\":true}", "does": "pass", "out": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\"}"},
+    {"name": "hello of a device that can come back", "from": "device", "text": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\",\"direct\":true,\"again\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"line\":2}", "does": "pass", "out": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\"}"},
+    {"name": "hello with a key where its hash belongs", "from": "device", "text": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\",\"direct\":true,\"again\":\"my key\",\"line\":2}", "does": "close"},
     {"name": "hello with a word where yes or no belongs", "from": "device", "text": "{\"t\":\"hello\",\"width\":800,\"height\":1744,\"scale\":2,\"codec\":\"avc1.42e028\",\"device\":\"iPhone 17\",\"direct\":\"yes\"}", "does": "close"},
     {"name": "offer", "from": "device", "text": "{\"t\":\"offer\",\"try\":1,\"ufrag\":\"dEv1\",\"pwd\":\"deviceDeviceDevice1234\",\"fingerprint\":\"0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\"}", "does": "pass"},
     {"name": "an offer with small letters in its fingerprint", "from": "device", "text": "{\"t\":\"offer\",\"try\":1,\"ufrag\":\"dEv1\",\"pwd\":\"deviceDeviceDevice1234\",\"fingerprint\":\"0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a:0a\"}", "does": "pass", "out": "{\"t\":\"offer\",\"try\":1,\"ufrag\":\"dEv1\",\"pwd\":\"deviceDeviceDevice1234\",\"fingerprint\":\"0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A\"}"},
@@ -117,7 +119,9 @@
     {"name": "ways, no more", "to": "visitor", "text": "{\"t\":\"ways\",\"direct\":false}"},
     {"name": "direct", "to": "device", "text": "{\"t\":\"direct\",\"try\":1,\"stun\":[\"stun.cloudflare.com:3478\",\"stun.l.google.com:19302\"]}"},
     {"name": "way", "to": "device", "text": "{\"t\":\"way\",\"try\":1,\"way\":\"relay\"}"},
-    {"name": "gone", "to": "device", "text": "{\"t\":\"gone\"}"}
+    {"name": "gone", "to": "device", "text": "{\"t\":\"gone\"}"},
+    {"name": "kept", "to": "device", "text": "{\"t\":\"kept\"}"},
+    {"name": "state, while the line of the device is broken", "to": "visitor", "text": "{\"t\":\"state\",\"state\":\"reconnecting\"}"}
   ],
   "order": [
     {"name": "only the relay", "arrives": ["relay 1", "relay 2", "relay 3"], "does": [1, 2, 3]},

@@ -61,9 +61,9 @@ type HoldAnswer struct {
 	// AgainSHA256 only when it has got this: the build-gateway of before takes no field that it
 	// does not know.
 	ReturnSeconds int `json:"return_seconds"`
-	// Again: the key was the one to come back with. Had: the demo has its device already, which
-	// can come back. Before: the pod that had the demo until now, when that is another one. It may
-	// not know that yet.
+	// Again: the key was the one to come back with. Had: the demo has its device already, and the
+	// hash of its second key is taken down, so it can come back. Before: the pod that had the demo
+	// until now, when that is another one. It may not know that yet.
 	Again  bool   `json:"again,omitempty"`
 	Had    bool   `json:"had,omitempty"`
 	Before string `json:"before,omitempty"`
@@ -137,12 +137,11 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 			case req.As == AsDevice && spent:
 				return ErrSpent
 			}
-			answer.Had = again != nil
 			if status == Ended {
 				return s.answer(ctx, tx, id, answer)
 			}
 			if held {
-				answer.Epoch, answer.Holder = epoch, holder
+				answer.Epoch, answer.Holder, answer.Had = epoch, holder, again != nil
 				return s.answer(ctx, tx, id, answer)
 			}
 			if spent && again == nil {
@@ -160,6 +159,7 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 			return ErrLost
 		}
 		answer.Mine, answer.Epoch = true, epoch
+		answer.Had = again != nil || fresh != nil && req.Device && !spent
 		if status == Ended {
 			return s.answer(ctx, tx, id, answer)
 		}

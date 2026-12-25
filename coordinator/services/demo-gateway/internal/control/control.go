@@ -29,6 +29,8 @@ const (
 const (
 	AsViewer = "viewer"
 	AsDevice = "device"
+	// AsReturning is said between the pods alone: a device with the key to come back with.
+	AsReturning = "device-again"
 )
 
 var (
@@ -51,6 +53,8 @@ type Request struct {
 	Picture   bool   `json:"picture,omitempty"`
 	End       string `json:"end,omitempty"`
 	Release   bool   `json:"release,omitempty"`
+	// AgainSHA256 only goes to a build-gateway whose Answer has ReturnSeconds.
+	AgainSHA256 string `json:"again_sha256,omitempty"`
 }
 
 // State is where the demo stands, as the visitor reads it.
@@ -79,6 +83,13 @@ type Answer struct {
 	State        State  `json:"state"`
 	IdleSeconds  int    `json:"idle_seconds"` // 0: nobody has to touch it
 	LeaseSeconds int    `json:"lease_seconds"`
+
+	// About a device whose line broke. An older build-gateway says none of it, and then it cannot
+	// come back.
+	ReturnSeconds int    `json:"return_seconds"` // for so long it may
+	Had           bool   `json:"had"`            // the demo has one, and build-gateway knows its second key
+	Again         bool   `json:"again"`          // this key was that one
+	Before        string `json:"before"`         // the pod that had the demo until now
 
 	Direct bool     `json:"direct"` // visitor and device may look for a direct way
 	Stun   []string `json:"stun"`   // with these servers, host:port
