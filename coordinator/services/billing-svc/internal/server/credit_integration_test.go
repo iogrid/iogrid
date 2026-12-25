@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -59,6 +60,10 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	renewable := `{"workspace_id":"` + ws + `","api_key":"ci","timeout_secs":600,"renewable":true}`
 	more := func(slice, minutes string) string {
 		return `{"workspace_id":"` + ws + `","slice":` + slice + `,"minutes":` + minutes + `}`
+	}
+	charged := func(slice, minutes, used string) string {
+		return strings.TrimSuffix(more(slice, minutes), "}") + `,"used_minutes":` + used + `,"provider_id":"` + mac +
+			`","owner_user_id":"` + mac + `","ordered_by":"` + ws + `"}`
 	}
 	run := func(end string) string {
 		return `{"workspace_id":"` + ws + `","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T` + end + `Z","provider_id":"` + mac +
@@ -119,6 +124,19 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"a slice after the end", "POST", hold("a") + "/extend", more("3", "50"), 409, map[string]any{"code": "hold_closed"}},
 		{"a slice for nobody", "POST", hold("9") + "/extend", more("1", "20"), 404, map[string]any{"code": "unknown_build"}},
 		{"it was our fault", "POST", hold("a") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{"refunded": true}},
+
+		{"a phone that pays while it runs", "POST", hold("b"), renewable, 200, map[string]any{"state": "open"}},
+		{"what it used is charged", "POST", hold("b") + "/extend", charged("1", "20", "7"), 200, map[string]any{
+			"state": "open", "slice": 1.0, "reserved_minutes": 20.0, "earned_minutes": 7.0}},
+		{"charged once", "POST", hold("b") + "/extend", charged("1", "20", "9"), 200, map[string]any{"slice": 1.0, "earned_minutes": 7.0}},
+		{"and not without who earns it", "POST", hold("b") + "/extend", strings.TrimSuffix(more("2", "30"), "}") + `,"used_minutes":9}`, 400, nil},
+		{"nor without how much", "POST", hold("b") + "/extend", strings.Replace(charged("2", "30", "9"), `"used_minutes":9,`, "", 1), 400, nil},
+		{"nor less than nothing", "POST", hold("b") + "/extend", charged("2", "30", "-1"), 400, nil},
+		{"nor more than any build runs", "POST", hold("b") + "/extend", charged("2", "30", "99999999"), 400, nil},
+		{"nor for nobody", "POST", hold("b") + "/extend", strings.Replace(charged("2", "30", "9"), mac, uuid.Nil.String(), 1), 400, nil},
+		{"its end", "POST", hold("b") + "/close", run("10:12:00"), 200, map[string]any{"charged_minutes": 12.0, "charged": "6000000000", "refunded_amount": "0"}},
+		{"all of it comes back", "POST", hold("b") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{
+			"charged": "6000000000", "refunded": true, "refunded_amount": "6000000000"}},
 
 		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
 		{"alarm with the longest texts", "POST", "/v1/alarms", `{"kind":"` + wide(200) + `","reference":"` + wide(200) + `","text":"` + wide(2000) + `"}`, 200, nil},

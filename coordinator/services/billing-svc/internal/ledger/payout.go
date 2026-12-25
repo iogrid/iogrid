@@ -61,8 +61,8 @@ func (l *Ledger) makePayouts(ctx context.Context) error {
 }
 
 // lookForTooLarge raises an alarm for each build whose share alone is more than an owner gets
-// in a day: a payout takes whole builds, so no day would ever have room for it. The payouts
-// leave it out, and the builds after it are paid.
+// in a day: a payout takes a build, or a part of a phone, whole, so no day would ever have room
+// for it. The payouts leave it out, and the builds after it are paid.
 func (l *Ledger) lookForTooLarge(ctx context.Context) error {
 	_, err := l.pool.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text)
@@ -112,14 +112,16 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 
 		ownRoom, allRoom := l.limits.PayoutOwnerPerDay-own, l.limits.PayoutAllPerDay-all
 		var builds []string
+		var parts []int
 		var amount, sum int64
 		if err := tx.QueryRow(ctx, `
-			SELECT coalesce(array_agg(build_id) FILTER (WHERE upto <= $3), '{}'),
+			SELECT coalesce(array_agg(build_id ORDER BY upto) FILTER (WHERE upto <= $3), '{}'),
+			       coalesce(array_agg(part ORDER BY upto) FILTER (WHERE upto <= $3), '{}'),
 			       coalesce(sum(amount) FILTER (WHERE upto <= $3), 0)::bigint, coalesce(sum(amount), 0)::bigint
-			  FROM (SELECT build_id, amount, sum(amount) OVER (ORDER BY closed_at, build_id) AS upto
+			  FROM (SELECT build_id, part, amount, sum(amount) OVER (ORDER BY closed_at, build_id, part) AS upto
 			          FROM earning_now
 			         WHERE owner_user_id = $1 AND state = 'payable' AND network = $2 AND amount BETWEEN 1 AND $4) e`,
-			owner, Network, min(ownRoom, allRoom), l.limits.PayoutOwnerPerDay).Scan(&builds, &amount, &sum); err != nil {
+			owner, Network, min(ownRoom, allRoom), l.limits.PayoutOwnerPerDay).Scan(&builds, &parts, &amount, &sum); err != nil {
 			return err
 		}
 		if allRoom < ownRoom && sum > allRoom {
@@ -143,8 +145,10 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			INSERT INTO owner_payout_item (payout_id, build_id, amount)
-			SELECT $1, build_id, amount FROM earning WHERE build_id = ANY($2) ORDER BY build_id`, id, builds)
+			INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+			SELECT $1, build_id, part, amount
+			  FROM earning JOIN unnest($2::text[], $3::int[]) AS taken (build_id, part) USING (build_id, part)
+			 ORDER BY build_id, part`, id, builds, parts)
 		return err
 	})
 }

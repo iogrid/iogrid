@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -46,19 +47,29 @@ var wide = Limits{
 // balance must be the sum of its entries, and what the holds say.
 func fresh(t *testing.T, limits Limits) *Ledger {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
+	return migrated(t, limits, store.Migrations)
+}
+
+// migrated is fresh with these migrations only.
+func migrated(t *testing.T, limits Limits, files fs.FS) *Ledger {
+	t.Helper()
+	if os.Getenv("DATABASE_URL") == "" {
 		t.Skip("DATABASE_URL is not set")
 	}
 	pool := connect(t, nil)
 	if _, err := pool.Exec(t.Context(), `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MigrateUpFS(t.Context(), dsn, store.Migrations, "migrations"); err != nil {
-		t.Fatal(err)
-	}
+	migrate(t, files)
 	t.Cleanup(func() { checkSums(t, pool) })
 	return New(pool, limits)
+}
+
+func migrate(t *testing.T, files fs.FS) {
+	t.Helper()
+	if err := db.MigrateUpFS(t.Context(), os.Getenv("DATABASE_URL"), files, "migrations"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func connect(t *testing.T, dial func(context.Context, string, string) (net.Conn, error)) *pgxpool.Pool {
@@ -90,8 +101,8 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
 		       coalesce((SELECT sum(h.price * h.reserved_minutes) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
-		       coalesce((SELECT sum(h.price * h.charged_minutes) FROM credit_hold h WHERE h.workspace_id = a.workspace_id
-		                    AND NOT EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id)), 0)::bigint
+		       coalesce((SELECT sum(h.price * h.charged_minutes) FROM credit_hold h WHERE h.workspace_id = a.workspace_id), 0)::bigint
+		       - coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'refund'), 0)::bigint
 		  FROM credit_account a`)
 	if err != nil {
 		t.Errorf("the sums were not compared: %v", err)
@@ -773,7 +784,7 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 				_, err = l.Refund(context.Background(), b.id, who, "x")
 				step = 3
 			case step < 12:
-				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20))
+				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20), nil)
 				step = 5
 			default:
 				err = l.Grant(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(5)*minutePrice+1, who, "x")

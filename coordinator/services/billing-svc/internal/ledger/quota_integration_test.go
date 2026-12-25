@@ -29,7 +29,7 @@ func (l *Ledger) phone(t *testing.T, ws uuid.UUID) string {
 // extend asks for a slice and wants a hold of so many minutes.
 func (l *Ledger) extend(t *testing.T, b string, ws uuid.UUID, slice, minutes, want int) {
 	t.Helper()
-	h, err := l.Extend(t.Context(), b, ws, slice, minutes)
+	h, err := l.Extend(t.Context(), b, ws, slice, minutes, nil)
 	if err != nil || h.ReservedMinutes != want {
 		t.Errorf("slice %d: a hold of %d minutes, %v, want %d", slice, h.ReservedMinutes, err, want)
 	}
@@ -90,7 +90,7 @@ func TestAPhoneUsesTheCreditToTheLastMinute(t *testing.T) {
 	b := l.phone(t, ws)
 	l.extend(t, b, ws, 1, 20, 13)
 	l.has(t, ws, 0, 13)
-	_, err := l.Extend(t.Context(), b, ws, 2, 23)
+	_, err := l.Extend(t.Context(), b, ws, 2, 23, nil)
 	if no := refused(t, err, InsufficientCredit, ""); no.Needed != 10*minutePrice || no.Available != 0 {
 		t.Errorf("needed %d, available %d", no.Needed, no.Available)
 	}
@@ -122,7 +122,7 @@ func TestWhoGetsNoFurtherSlice(t *testing.T) {
 	no := func(what, b string, ws uuid.UUID, slice int, code string) {
 		t.Helper()
 		t.Log(what)
-		_, err := l.Extend(t.Context(), b, ws, slice, 20)
+		_, err := l.Extend(t.Context(), b, ws, slice, 20, nil)
 		refused(t, err, code, "")
 	}
 	b := l.phone(t, ws)
@@ -164,7 +164,7 @@ func TestTheSameSliceFromManyCallers(t *testing.T) {
 	ws := l.funded(t, 100)
 	b := l.phone(t, ws)
 	for _, err := range l.atOnce(t, 30, func(int) error {
-		_, err := l.Extend(context.Background(), b, ws, 1, 20)
+		_, err := l.Extend(context.Background(), b, ws, 1, 20, nil)
 		return err
 	}) {
 		if err != nil {
@@ -241,7 +241,7 @@ func TestExtendKilledAroundTheCommitThenRepeated(t *testing.T) {
 			b := l.phone(t, ws)
 			where.Store(at)
 			var no *Refusal
-			if _, err := dying.Extend(t.Context(), b, ws, 1, 20); err == nil || errors.As(err, &no) {
+			if _, err := dying.Extend(t.Context(), b, ws, 1, 20, nil); err == nil || errors.As(err, &no) {
 				t.Fatalf("the connection was cut and the answer is %v", err)
 			}
 			if at == before {
@@ -249,7 +249,7 @@ func TestExtendKilledAroundTheCommitThenRepeated(t *testing.T) {
 			} else {
 				l.has(t, ws, 80, 20)
 			}
-			h, err := dying.Extend(t.Context(), b, ws, 1, 20)
+			h, err := dying.Extend(t.Context(), b, ws, 1, 20, nil)
 			if err != nil || h.ReservedMinutes != 20 || h.Slice != 1 {
 				t.Errorf("repeated: %+v, %v", h, err)
 			}
