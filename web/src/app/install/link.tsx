@@ -66,6 +66,12 @@ export function InstallLink(props: Props) {
   return <Invitation key={link.opened} {...props} reference={link.reference} onOver={end} />;
 }
 
+/**
+ * A link does not stay good. A page that stays open asks again, by the clock of the server: that
+ * of a device can be wrong.
+ */
+const GOOD_FOR = 60 * 60 * 1000;
+
 /** Looks at the link until there is an answer, and again when somebody comes back to the page. */
 function useLook(buildUrl: string, reference: string | undefined, onOver: (why: string, was?: At) => void) {
   const [found, setFound] = React.useState<Found>();
@@ -100,6 +106,7 @@ function useLook(buildUrl: string, reference: string | undefined, onOver: (why: 
         was = whose(answer.value);
         setFound(answer.value);
         setNews("good");
+        next = setTimeout(ask, GOOD_FOR);
       } else if (answer.ok || ENDS.has(answer.refused)) {
         onOver(answer.ok ? "link_used" : answer.refused, answer.ok ? whose(answer.value) : was);
       } else {
@@ -152,7 +159,7 @@ function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { refer
         </dl>
         <Kept role="status" className="mt-4 text-sm text-muted-foreground" longest={NEWS.offline}>
           {found?.maker ? claims(found.maker) : NEWS[news]}
-          <noscript>Without JavaScript this page cannot show the app and cannot copy the link. The link itself works.</noscript>
+          <noscript>Without JavaScript this page cannot show the app and cannot copy the link. To open it here does not use it up.</noscript>
         </Kept>
       </div>
       <p className="mt-4">{CAUTION[kind]}</p>

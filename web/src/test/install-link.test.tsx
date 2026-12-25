@@ -114,7 +114,7 @@ describe("a link that can be used", () => {
     answer = () => json(200, { ...app, kind: "invitation" });
     await open(`#${REFERENCE}`);
     expect(heading()).toHaveTextContent("Somebody shares an app with you");
-    expect(text()).toContain("Install it only if you know who sent it to you. We have not checked who that is.");
+    expect(text()).toContain("Install it only if you know who sent it to you. We have checked neither who that is nor the app, even if its name says so.");
     answer = refuse(410, "link_used");
     await visible(true);
     await settle();
@@ -137,6 +137,14 @@ describe("a link that can be used", () => {
     answer = refuse(410, "link_used");
     await visible(true);
     await settle();
+    expect(text()).toBe(OVER + FROM_MY_APP);
+  });
+
+  it("does not call a link good for ever on a page that stays open", async () => {
+    await open(`#${REFERENCE}`);
+    answer = refuse(410, "link_expired");
+    await settle(3_600_000);
+    expect(fetched).toHaveBeenCalledTimes(2);
     expect(text()).toBe(OVER + FROM_MY_APP);
   });
 

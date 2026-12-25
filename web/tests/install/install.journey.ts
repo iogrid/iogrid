@@ -164,7 +164,7 @@ test("an app of somebody else has its own address and its own words", async ({ b
   const { context, page, wrong } = await visitor(browser);
   await page.goto(url);
   await expect(page.getByText("Their Demo")).toBeVisible();
-  expect(await text(page)).toMatch(/^Somebody shares an app with you This link brings an app of somebody else .* Install it only if you know who sent it to you\. We have not checked who that is\./);
+  expect(await text(page)).toMatch(/^Somebody shares an app with you This link brings an app of somebody else .* Install it only if you know who sent it to you\. We have checked neither who that is nor the app, even if its name says so\./);
   expect(await moved(page)).toEqual([]);
   await looksRight(page, "good-shared");
 
@@ -261,7 +261,7 @@ test("without the script it says what this is and what to do", async ({ browser 
     const said = await text(page);
     for (const part of [
       "Your app is ready for your iPhone",
-      "Without JavaScript this page cannot show the app and cannot copy the link. The link itself works.",
+      "Without JavaScript this page cannot show the app and cannot copy the link. To open it here does not use it up.",
       "The app that installs it is not out yet. Keep this link: it is good for 24 hours after it was made.",
     ]) expect(said, name).toContain(part);
     expect(said, `${name}: nothing that needs the script`).not.toMatch(/camera|Copy the link/);
