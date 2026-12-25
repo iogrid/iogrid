@@ -15,6 +15,7 @@ const say = (title: string, text: string, again = true): Words => ({ title, text
 /** For each reason with which a demo ends (ADR 0006). */
 export const REASONS: Record<string, Words> = {
   ended_by_visitor: say("You have ended the demo.", "The machine is being deleted, along with everything you typed."),
+  ended_by_maker: say("This demo has been ended.", "The app's maker has ended it. The machine is being deleted, along with everything you typed."),
   left: say("The demo has ended.", "You were away for too long, or your connection was lost. Please start again, and stay on this page until the app is ready."),
   idle: say("The demo has ended.", "Nobody used the app for a while, so we ended the demo to free the machine for the next person."),
   time_over: say("Time is up.", "All demos are the same length. The machine is being deleted, along with everything you typed."),
