@@ -226,6 +226,9 @@ func (v *visitor) run(app string, command []string) error {
 		v.results[part.name] = answer
 		raw, _ := json.Marshal(answer)
 		fmt.Fprintf(os.Stderr, "try: %s, %.0f s: %s\n", part.name, time.Since(from).Seconds(), raw)
+		if part.name == "touch" || part.name == "moving" {
+			fmt.Fprintf(os.Stderr, "VERDICT: LOOK: numbers, %s: %s\n", part.name, raw)
+		}
 		v.save()
 		v.mu.Lock()
 		lost := v.lost

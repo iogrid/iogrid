@@ -287,6 +287,7 @@ func (v *visitor) edges() (any, error) {
 func (v *visitor) turnsInCode() (any, error) {
 	answers := map[string]any{}
 	var wrong error
+	times := 0 // iOS came
 	for _, p := range []position{{"portrait", "landscape-right"}, {"portrait", "landscape-left"}} {
 		for _, at := range [][2]float64{{0.001, 0.15}, {0.001, 0.85}, {0.999, 0.15}, {0.999, 0.85}} {
 			if err := v.lies(p); err != nil {
@@ -300,14 +301,15 @@ func (v *visitor) turnsInCode() (any, error) {
 				answers[name] = "nothing of iOS"
 				continue
 			}
+			times++
 			shot := fmt.Sprintf("code-%s-%.0f-%.0f", p.app, at[0], at[1]*100)
 			v.shot(shot)
 			touched := v.tap(0.5, 0.55)
-			front, back := v.hears(touched, "front", 5*time.Second)
+			front, back := v.hears(from, "front", 5*time.Second)
 			time.Sleep(700 * time.Millisecond)
 			v.shot(shot + "-after")
 			sign, answersIt := v.isSign(shot+"-after"), v.arrives()
-			what := fmt.Sprintf("%s: iOS came; after one touch the app is back: %v, after %.1f s; it answers: %v; the sign: %v (pictures %s.png, %s-after.png)",
+			what := fmt.Sprintf("%s: iOS came; with one touch the app is back: %v, %.1f s after it (less than 0: while his finger still pulled); it answers: %v; the sign: %v (pictures %s.png, %s-after.png)",
 				name, back, ms(front.time().Sub(touched))/1000, answersIt, sign, shot, shot)
 			answers[name] = what
 			right := back && answersIt && !sign
@@ -317,7 +319,10 @@ func (v *visitor) turnsInCode() (any, error) {
 			}
 		}
 	}
-	v.verdict(wrong == nil, "an app that turns itself and does not name it: %d fingers from its long sides, see above", len(answers))
+	if times == 0 {
+		wrong = errors.Join(wrong, errors.New("NOT TRIED: iOS came after none of the fingers"))
+	}
+	v.verdict(wrong == nil, "an app that turns itself and does not name it: %d fingers from its long sides, iOS came after %d of them", len(answers), times)
 	return answers, wrong
 }
 
