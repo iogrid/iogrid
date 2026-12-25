@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/ebitengine/purego v0.11.3
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/logging v0.2.4

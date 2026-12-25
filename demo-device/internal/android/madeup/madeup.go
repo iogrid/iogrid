@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
+	"github.com/iogrid/iogrid/demo-device/internal/h264"
 )
 
 const folderName = "MADE_UP_PHONE"
@@ -148,6 +149,9 @@ func (p *Phone) Programs() string {
 	must(p.t, err)
 	folder := filepath.Join(p.Folder, "programs")
 	must(p.t, errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(filepath.Join(folder, "phone.apk"), raw, 0o600)))
+	if library := os.Getenv("OPENH264"); library != "" { // check.sh fetches it
+		must(p.t, os.Symlink(library, filepath.Join(folder, h264.Library)))
+	}
 	return folder
 }
 

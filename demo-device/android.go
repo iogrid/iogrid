@@ -4,8 +4,7 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
+	"github.com/iogrid/iogrid/demo-device/internal/h264"
 	"github.com/iogrid/iogrid/demo-device/internal/paint"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
@@ -44,7 +44,7 @@ func (d *demo) forAndroid() error {
 	r.paint.Start(d.pace.kbps())
 	d.device = wire.Device{Name: "Android 14", Scale: float64(form.DPI) / 160, Direct: direct.Allowed(), Platform: wire.Android}
 	d.form = wire.Form{Width: form.Width, Height: form.Height, Codec: "avc1.42c01f"} // the first picture brings the real one
-	d.visit, d.codec = r.show, "jpeg"
+	d.visit = r.show
 	return nil
 }
 
@@ -301,6 +301,10 @@ func (r *robot) restart(ctx context.Context) {
 
 func encoder(folder string) func(width, height, fps, kbps int) (paint.Encoder, error) {
 	return func(width, height, fps, kbps int) (paint.Encoder, error) {
-		return nil, fmt.Errorf("not yet: %w", errors.ErrUnsupported)
+		e, err := h264.Open(filepath.Join(folder, h264.Library), width, height, fps, kbps)
+		if err != nil {
+			return nil, err // not an Encoder that is nil
+		}
+		return e, nil
 	}
 }

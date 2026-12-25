@@ -78,10 +78,49 @@ func colour(picture image.Image, x, y float64) string {
 
 func isJPEG(g got) bool { return g.picture != nil && g.picture[0] == wire.JPEG }
 
+// withVideo is for a test that needs H.264.
+func withVideo(t *testing.T) {
+	if os.Getenv("OPENH264") == "" {
+		t.Skip("NOT RUN: OPENH264 names no library (check.sh does)")
+	}
+}
+
+// inJPEG makes the visitor's page ask for JPEG before there is a phone, as one does that has no decoder.
+func (g *green) inJPEG() {
+	g.t.Helper()
+	g.connected()
+	g.send(`{"t":"codec","want":"jpeg"}`)
+}
+
+// The usual page: H.264 through the relay, then directly.
+func TestAndroidVideo(t *testing.T) {
+	withVideo(t)
+	w := newGreen(t, theApp)
+	h := visitedAt(w.world, "h264")
+	first := h.picture()
+	if !first.Key {
+		t.Error("the first picture of the direct way is no key frame")
+	}
+	must(t, h.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0,"n":1}`))
+	w.phone.Has("eye: touch down 0 0.50000 0.50000")
+	must(t, h.him.Hand(`{"t":"button","name":"back","n":2}`))
+	w.phone.Has("eye: key 4", "adb shell am start -W")
+	h.him.Sees()
+	h.send(`{"t":"rotate","to":"landscape","n":3}`)
+	n := h.sees("the wide form", 0, isHello(1280, "avc1.42c01f"))
+	h.him.GivesUp()
+	n = h.sees("a picture of the relay", n, isPicture)
+	if last := h.since(n - 1)[0]; !isKeyFrame(last) || last.picture[0] != wire.H264 {
+		t.Error("the relay's pictures begin without a key frame")
+	}
+	if err := w.end(); err != nil {
+		t.Errorf("the end: %v", err)
+	}
+}
+
 func TestAndroidDemo(t *testing.T) {
 	w := newGreen(t, theApp)
-	w.connected()
-	w.send(`{"t":"codec","want":"jpeg"}`)
+	w.inJPEG()
 	first := w.next()
 	if m := first.message; m["t"] != "hello" || m["platform"] != "android" || m["device"] != "Android 14" || m["scale"] != 2.0 ||
 		m["width"] != 720.0 || m["height"] != 1280.0 {
@@ -211,7 +250,7 @@ func TestAndroidApps(t *testing.T) {
 	unsigned := theApp
 	unsigned.Signed = false
 	w := newGreen(t, unsigned)
-	w.connected()
+	w.inJPEG()
 	w.until("the app that nobody had signed", isState(running))
 	w.phone.Has("keytool -genkeypair", "apksigner sign", "adb install")
 	must(t, w.end())
@@ -237,7 +276,7 @@ func TestAndroidApps(t *testing.T) {
 // An app that does not stay on the glass is one that has stopped, and not a fight without an end.
 func TestAndroidLeaves(t *testing.T) {
 	w := newGreen(t, theApp)
-	w.connected()
+	w.inJPEG()
 	w.until("the app runs", isState(running))
 	stay := make(chan struct{})
 	go func() {
