@@ -70,6 +70,9 @@
 //	BUILD_GATEWAY_INSTALL_BASE_URL  the site with the page behind a link to install
 //	                                an app, default https://iogrid.org. That page
 //	                                may read what such a link is for.
+//	BUILD_GATEWAY_PUBLIC_BASE_URL   this service as a phone reaches it, default
+//	                                https://build.iogrid.org. An Android phone
+//	                                fetches its app from there.
 //	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
 //	                                default 3.
 //	BUILD_GATEWAY_ANDROID           on or off (default): whether builds for Android are
@@ -224,6 +227,7 @@ func main() {
 		Logger:        logger,
 		Installs:      installs,
 		InstallBase:   installBase(logger),
+		PublicBase:    publicBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
 	mountDemos := buildDemos(ctx, logger, pool, svc, validator)
@@ -237,6 +241,7 @@ func main() {
 		// internal/server sets its own.
 		LongLivedStreams: true,
 		LargerBodies:     server.LargerBodies,
+		SecretPaths:      server.SecretPaths,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
 	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).

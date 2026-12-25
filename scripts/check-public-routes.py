@@ -102,6 +102,8 @@ PUBLISHED = {
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/installs/current", "/v1/installs/events",
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
+        "/v1/builds/{id}/signed/{name}", "/v1/install-links/download",
+        "/v1/install-files/{name}/{name}", # for Android: the first part is a secret for ten minutes
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
         "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}/state",

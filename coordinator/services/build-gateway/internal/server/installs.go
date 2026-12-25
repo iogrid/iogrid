@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
@@ -22,9 +23,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
-// The routes that bring a finished app to an iPhone (ADR 0005). A link, a key and a mark stand
+// The routes that bring a finished app to a phone (ADR 0005). A link, a key and a mark stand
 // only in bodies and in the header Authorization, never in an address: addresses are written
-// down by everything on the way.
+// down by everything on the way. One thing is different: the browser of an Android phone fetches
+// an app from an address and sends no key with it. That address is for one file and ten minutes,
+// and SecretPaths keeps it out of our traces.
 
 const (
 	// makerWaits is how long the maker of a link waits for the file with one request.
@@ -34,6 +37,12 @@ const (
 	// askAgain is what a client should wait before the next try.
 	askAgain = 5 * time.Second
 )
+
+// filesPath is in front of the addresses of the files for Android.
+const filesPath = "/v1/install-files/"
+
+// SecretPaths are the beginnings of the paths that have a secret in them.
+var SecretPaths = []string{filesPath}
 
 // perSecret is how many requests in a minute may come with the same link or the same key. A
 // file of 500 MB in pieces of 2 MB stays below it.
@@ -50,6 +59,12 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 	r.Route("/v1/install-links", func(r chi.Router) {
 		r.Use(noStore, h.forLinkPage, h.needInstalls)
 		r.With(limit).Post("/lookup", h.lookupLink)
+		r.With(limit).Post("/download", h.downloadLink)
+	})
+	r.Route(filesPath, func(r chi.Router) {
+		r.Use(noStore, h.needInstalls)
+		r.With(idle).Get("/{address}/{name}", h.addressedFile)
+		r.With(idle).Head("/{address}/{name}", h.addressedFile)
 	})
 	r.Route("/v1/installs", func(r chi.Router) {
 		r.Use(noStore, h.needInstalls)
@@ -144,7 +159,7 @@ func (h *handlers) forLinkPage(next http.Handler) http.Handler {
 func (h *handlers) needInstalls(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.deps.Installs == nil {
-			writeError(w, http.StatusServiceUnavailable, "no_installs", "this installation cannot bring apps to an iPhone: it has no database or no object store")
+			writeError(w, http.StatusServiceUnavailable, "no_installs", "this installation cannot bring apps to a phone: it has no database or no object store")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -164,7 +179,9 @@ func (h *handlers) serviceTokenMiddleware(next http.Handler) http.Handler {
 
 // --- /v1/builds/{id}/install-links -------------------------------------------
 
+// appJSON is an app as its maker sees it. For Android bundle_id is the package.
 type appJSON struct {
+	Platform   string `json:"platform"`
 	Name       string `json:"name"`
 	BundleID   string `json:"bundle_id"`
 	Version    string `json:"version"`
@@ -172,6 +189,33 @@ type appJSON struct {
 	MinimumIOS string `json:"minimum_ios"`
 	Size       int64  `json:"size"`
 	SHA256     string `json:"sha256"`
+	*androidJSON
+}
+
+// androidJSON are the fields that only an app for Android has.
+type androidJSON struct {
+	MinimumAndroid    string `json:"minimum_android"`
+	PackageName       string `json:"package_name"`
+	CertificateSHA256 string `json:"certificate_sha256"`
+	// Registered is whether Google knows the maker of the app. We cannot ask yet.
+	Registered  string   `json:"registered"`
+	Permissions []string `json:"permissions"`
+	Warnings    []string `json:"warnings"`
+}
+
+func androidOf(f *install.File) *androidJSON {
+	a := f.Facts.Android
+	if a == nil {
+		return nil
+	}
+	return &androidJSON{MinimumAndroid: a.Minimum, PackageName: f.Facts.App.BundleID, CertificateSHA256: a.Certificate,
+		Registered: "unknown", Permissions: append([]string{}, a.Permissions...), Warnings: append([]string{}, a.Warnings...)}
+}
+
+func appOf(f *install.File) appJSON {
+	app := f.Facts.App
+	return appJSON{Platform: f.Platform(), Name: app.Name, BundleID: app.BundleID, Version: app.Version, Build: app.Build, MinimumIOS: app.MinimumOS,
+		Size: f.Bytes, SHA256: f.SHA256, androidJSON: androidOf(f)}
 }
 
 type linkAnswer struct {
@@ -209,13 +253,21 @@ func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID s
 		h.installError(w, r, err)
 		return
 	}
-	app := offer.File.Facts.App
 	writeJSON(w, http.StatusCreated, linkAnswer{
 		Status: "ready", ID: offer.ID, Link: h.deps.InstallBase + "/install/b#" + offer.Reference.Reveal(), Kind: offer.Kind, ExpiresAt: offer.ExpiresAt.UTC(),
-		App: appJSON{Name: app.Name, BundleID: app.BundleID, Version: app.Version, Build: app.Build, MinimumIOS: app.MinimumOS,
-			Size: offer.File.Bytes, SHA256: offer.File.SHA256},
-		Rights: offer.Rights,
+		App: appOf(offer.File), Rights: offer.Rights,
 	})
+}
+
+// putSigned takes back an app for Android that its maker has signed (docs/contracts/builds-v1).
+func (h *handlers) putSigned(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	f, err := h.deps.Installs.TakeSigned(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "result"), checksum(r), r.ContentLength, r.Body)
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]appJSON{"app": appOf(f)})
 }
 
 type linkState struct {
@@ -248,7 +300,7 @@ func (h *handlers) done(w http.ResponseWriter, r *http.Request, err error) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- POST /v1/install-links/lookup and POST /v1/installs ---------------------
+// --- POST /v1/install-links/lookup and /download, and POST /v1/installs --------
 
 // linkRequest is what a request says about a link.
 type linkRequest struct {
@@ -281,8 +333,9 @@ func aboutLink(w http.ResponseWriter, r *http.Request) (b linkRequest, ok bool) 
 }
 
 type lookupAnswer struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	Kind     string `json:"kind"`
+	Platform string `json:"platform"`
+	Name     string `json:"name"`
 	// Maker is empty: nobody has checked a name yet, and one that is only claimed would help
 	// whoever claims to be somebody else.
 	Maker      string    `json:"maker"`
@@ -290,6 +343,13 @@ type lookupAnswer struct {
 	MinimumIOS string    `json:"minimum_ios"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	Usable     bool      `json:"usable"`
+	*androidJSON
+}
+
+func lookupOf(l *install.Link) lookupAnswer {
+	app := l.File.Facts.App
+	return lookupAnswer{Kind: l.Kind, Platform: l.File.Platform(), Name: app.Name, Size: l.File.Bytes, MinimumIOS: app.MinimumOS,
+		ExpiresAt: l.ExpiresAt.UTC(), Usable: true, androidJSON: androidOf(l.File)}
 }
 
 func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
@@ -302,8 +362,51 @@ func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
 		h.installError(w, r, err)
 		return
 	}
-	app := l.File.Facts.App
-	writeJSON(w, http.StatusOK, lookupAnswer{Kind: l.Kind, Name: app.Name, Size: l.File.Bytes, MinimumIOS: app.MinimumOS, ExpiresAt: l.ExpiresAt.UTC(), Usable: true})
+	writeJSON(w, http.StatusOK, lookupOf(l))
+}
+
+type downloadAnswer struct {
+	// URL is an address of the file. Whoever has it has the right to fetch it, for ten minutes.
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Size      int64     `json:"size"`
+	SHA256    string    `json:"sha256"`
+}
+
+func (h *handlers) downloadOf(d *install.Download) downloadAnswer {
+	return downloadAnswer{URL: h.deps.PublicBase + filesPath + d.Address.Reveal() + "/" + d.Name, ExpiresAt: d.ExpiresAt.UTC(),
+		Size: d.File.Bytes, SHA256: d.File.SHA256}
+}
+
+func (h *handlers) downloadLink(w http.ResponseWriter, r *http.Request) {
+	link, ok := aboutLink(w, r)
+	if !ok || h.tooOften(w, link.Reference) {
+		return
+	}
+	d, err := h.deps.Installs.Download(r.Context(), link.Reference)
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, h.downloadOf(d))
+}
+
+// addressedFile answers a browser that has got an address from downloadLink.
+func (h *handlers) addressedFile(w http.ResponseWriter, r *http.Request) {
+	address := chi.URLParam(r, "address")
+	// From here on nobody can write the address down by accident.
+	r = r.WithContext(r.Context())
+	r.URL, r.RequestURI = &url.URL{Path: filesPath}, filesPath
+	if h.tooOften(w, address) {
+		return
+	}
+	file, name, f, err := h.deps.Installs.OpenAddress(r.Context(), address)
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	serveAs(w, r, f, "application/vnd.android.package-archive", name, file.SHA256)
 }
 
 type statementJSON struct {
@@ -457,6 +560,8 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrNoResult, http.StatusBadRequest, "unknown_result", 0},
 		{install.ErrNotFinished, http.StatusConflict, "build_not_succeeded", 0},
 		{install.ErrSeveralApps, http.StatusConflict, "several_apps", 0},
+		{install.ErrNotSigned, http.StatusConflict, "not_signed", 0},
+		{install.ErrOtherPlatform, http.StatusConflict, "other_platform", 0},
 		{install.ErrNoApp, http.StatusUnprocessableEntity, "no_app", 0},
 		{install.ErrNotTrusted, http.StatusUnprocessableEntity, "mac_not_trusted", 0},
 		{install.ErrTooMuchStored, http.StatusRequestEntityTooLarge, "too_much_stored", 0},

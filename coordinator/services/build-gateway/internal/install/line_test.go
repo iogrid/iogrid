@@ -51,6 +51,14 @@ func (s *slowQuestions) Installation(ctx context.Context, _ Hash, _ time.Time) (
 
 func (s *slowQuestions) Remove(ctx context.Context, _ Hash) error { return s.ask(ctx) }
 
+func (s *slowQuestions) AddAddress(ctx context.Context, _, _ Hash, _, _ time.Time, _ int) error {
+	return s.ask(ctx)
+}
+
+func (s *slowQuestions) Address(ctx context.Context, _ Hash, _ time.Time) (*File, error) {
+	return s.file, s.ask(ctx)
+}
+
 func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 	return Rights{}, s.ask(ctx)
 }
@@ -58,7 +66,7 @@ func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 func newSlow() (*Service, *slowQuestions) {
 	began := time.Now()
 	store := &slowQuestions{takes: time.Second, file: &File{State: Ready, ProviderID: "mac", Facts: Facts{StartedAt: began}}}
-	return New(Options{Store: store, TrustedSince: func(context.Context, string) (time.Time, error) { return began.Add(-time.Hour), nil }}), store
+	return New(Options{Store: store, Storage: s3artifact.NewInMemory(), TrustedSince: func(context.Context, string) (time.Time, error) { return began.Add(-time.Hour), nil }}), store
 }
 
 // ofStrangers are the calls without an account that ask the database, and how often each does.
@@ -80,6 +88,18 @@ var ofStrangers = map[string]struct {
 		return s.Report(ctx, NewSecret().Reveal(), "installed", "")
 	}},
 	"remove": {1, func(s *Service, ctx context.Context) error { return s.Remove(ctx, NewSecret().Reveal()) }},
+	"address": {2, func(s *Service, ctx context.Context) error {
+		s.Store.(*slowQuestions).file.Facts.Platform = "android"
+		_, err := s.Download(ctx, NewSecret().Reveal())
+		return err
+	}},
+	"file for Android": {1, func(s *Service, ctx context.Context) error {
+		_, _, _, err := s.OpenAddress(ctx, NewSecret().Reveal())
+		if errors.Is(err, ErrLinkExpired) { // the store has none
+			return nil
+		}
+		return err
+	}},
 	"file": {1, func(s *Service, ctx context.Context) error {
 		_, _, err := s.Open(ctx, NewSecret().Reveal(), "another")
 		if errors.Is(err, ErrOtherFile) {

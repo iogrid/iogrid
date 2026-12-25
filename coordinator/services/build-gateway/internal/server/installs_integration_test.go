@@ -33,6 +33,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk/apktest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive/apptest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
@@ -108,7 +109,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 	if err := st.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p.builds = builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Storage: p.files, Logger: logger})
+	p.builds = builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Storage: p.files, Logger: logger, Android: true})
 	v := auth.NewStaticValidator()
 	v.Add("key-of-ada", auth.Identity{WorkspaceID: "ada", Plan: "free"})
 	v.Add("key-of-bob", auth.Identity{WorkspaceID: "bob", Plan: "free"})
@@ -126,7 +127,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 
 func (p *phones) deps(pod int, v auth.Validator, logger *slog.Logger) server.Deps {
 	return server.Deps{Service: p.builds, Validator: v, DispatchToken: dispatchToken, Logger: logger,
-		Installs: p.installs[pod], InstallBase: "https://example.org", ServiceToken: serviceToken}
+		Installs: p.installs[pod], InstallBase: "https://example.org", PublicBase: publicBase, ServiceToken: serviceToken}
 }
 
 // build is one that a trusted Mac has finished, with these results.
@@ -137,7 +138,14 @@ func (p *phones) build(key string, results map[string][]byte) string {
 
 func (p *phones) buildOn(provider, key string, results map[string][]byte) string {
 	p.Helper()
-	id, _ := submitted2(p.T, p.pods[0], key)["build_id"].(string)
+	return p.finished(provider, key, iPhoneOrder, results)
+}
+
+const iPhoneOrder = `{"git_url":"https://example.org/app.git","git_ref":"0123456789012345678901234567890123456789","build_command":"make","artifact_paths":["build/*"]}`
+
+func (p *phones) finished(provider, key, order string, results map[string][]byte) string {
+	p.Helper()
+	id, _ := submitted2(p.T, p.pods[0], key, order)["build_id"].(string)
 	in := "/internal/v1/builds/" + id
 	expect(p.T, p.pods[0], 200, "POST", in+"/status", "", `{"status":"running","provider_id":"`+provider+`"}`, internalHeaders())
 	for name, content := range results {
@@ -148,10 +156,9 @@ func (p *phones) buildOn(provider, key string, results map[string][]byte) string
 	return id
 }
 
-func submitted2(t *testing.T, ts *httptest.Server, key string) map[string]any {
+func submitted2(t *testing.T, ts *httptest.Server, key, order string) map[string]any {
 	t.Helper()
-	body, _ := expect(t, ts, 202, "POST", "/v1/builds", key,
-		`{"git_url":"https://example.org/app.git","git_ref":"0123456789012345678901234567890123456789","build_command":"make","artifact_paths":["build/*"]}`, nil)
+	body, _ := expect(t, ts, 202, "POST", "/v1/builds", key, order, nil)
 	var out map[string]any
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
 		t.Fatal(err)
@@ -325,7 +332,7 @@ func TestLookingDoesNotUseTheLink(t *testing.T) {
 		if err := json.Unmarshal(p.wants("look", 200, "", "POST", "/v1/install-links/lookup", "", refBody(ref)), &got); err != nil {
 			t.Fatal(err)
 		}
-		if size, _ := got["size"].(float64); got["kind"] != "own" || got["name"] != "My Demo" || got["maker"] != "" || got["usable"] != true || size < 400 || got["minimum_ios"] != "17.0" || len(got) != 7 {
+		if size, _ := got["size"].(float64); got["kind"] != "own" || got["name"] != "My Demo" || got["maker"] != "" || got["usable"] != true || size < 400 || got["minimum_ios"] != "17.0" || got["platform"] != "ios" || len(got) != 8 {
 			t.Fatalf("answer: %v", got)
 		}
 		if end, err := time.Parse(time.RFC3339, fmt.Sprint(got["expires_at"])); err != nil || end.Sub(l.ExpiresAt).Abs() > time.Second {
@@ -547,7 +554,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	var router chi.Router
 	mounted := make(chan struct{})
 	go func() {
-		ended <- sharedserver.Run(ctx, sharedserver.Options{ServiceName: "build-gateway", ListenAddr: address, Logger: logger, LongLivedStreams: true, LargerBodies: server.LargerBodies,
+		ended <- sharedserver.Run(ctx, sharedserver.Options{ServiceName: "build-gateway", ListenAddr: address, Logger: logger, LongLivedStreams: true, LargerBodies: server.LargerBodies, SecretPaths: server.SecretPaths,
 			Mount: func(r chi.Router) { server.New(p.deps(0, v, logger))(r); router = r; close(mounted) }})
 	}()
 	<-mounted
@@ -588,6 +595,12 @@ func TestNoSecretInARecord(t *testing.T) {
 	gone := p.redeem(p.link(apiKey, p.build(apiKey, demoApp("org.example.gone", "1.0"))))
 	p.wants("remove", 204, "", "DELETE", current, gone.Key, "")
 	p.wants("a reference as a key", 401, "key_unknown", "GET", "/v1/installs/current/app", unused, "")
+	forAndroid := p.link(apiKey, p.androidBuild(apiKey, map[string][]byte{"app.apk": apktest.NewKey("Ada").Sign(apktest.Shop.Unsigned())}))
+	file := p.address(forAndroid)
+	p.wants("the file for Android", 200, "", "GET", file, "", "")
+	if status, _, _, _ := p.ask(0, "HEAD", file, "", ""); status != 200 {
+		t.Errorf("HEAD: %d", status)
+	}
 	for prefix, key := range map[string]string{"/v1/builds/": apiKey, "/internal/v1/workspaces/ada/builds/": serviceToken} {
 		links := prefix + build + "/install-links"
 		p.wants("the links", 200, "", "GET", links, key, "")
@@ -600,13 +613,19 @@ func TestNoSecretInARecord(t *testing.T) {
 	p.askingFails(nil)
 	p.files.Fail(errors.New("the store is away"))
 	p.wants("no store", 503, "store_unavailable", "GET", "/v1/installs/current/app", in.Key, "")
+	p.wants("no store for Android", 503, "store_unavailable", "GET", file, "", "")
 	p.files.Fail(nil)
 	p.trust(mac, time.Time{})
 	p.wants("no trust", 410, "link_expired", "POST", "/v1/install-links/lookup", "", refBody(unused))
 	p.trust(mac, time.Now().Add(-time.Hour))
-	for _, table := range []string{"build_gateway_installations", "build_gateway_install_links"} {
+	for _, table := range []string{"build_gateway_install_addresses", "build_gateway_installations", "build_gateway_install_links"} {
 		if _, err := p.pool.Exec(context.Background(), "ALTER TABLE "+table+" RENAME TO "+table+"_away"); err != nil {
 			t.Fatal(err)
+		}
+		if strings.HasSuffix(table, "addresses") {
+			p.wants("the database fails", 500, "internal_error", "GET", file, "", "")
+			p.wants("the database fails", 500, "internal_error", "POST", "/v1/install-links/download", "", refBody(forAndroid))
+			continue
 		}
 		p.wants("the database fails", 500, "internal_error", "POST", "/v1/installs", "", tryBody(unused, attempt))
 		for _, call := range [][2]string{{"GET", app}, {"GET", current}, {"POST", events}, {"DELETE", current}} {
@@ -628,7 +647,8 @@ func TestNoSecretInARecord(t *testing.T) {
 	if !strings.Contains(string(traces), "/v1/installs") || !strings.Contains(log.String(), "the database") && !strings.Contains(log.String(), "request failed") {
 		t.Fatalf("nothing was recorded: %d bytes of traces, log: %s", len(traces), log.String())
 	}
-	for what, secret := range map[string]string{"a used reference": ref, "a reference": unused, "the attempt": attempt, "the key": in.Key, "a key that was removed": gone.Key, "the mark": in.Mark,
+	inTheAddress := strings.Split(file, "/")[3]
+	for what, secret := range map[string]string{"an address": inTheAddress, "a reference for Android": forAndroid, "a used reference": ref, "a reference": unused, "the attempt": attempt, "the key": in.Key, "a key that was removed": gone.Key, "the mark": in.Mark,
 		"the API key": apiKey, "the service token": serviceToken} {
 		if len(secret) < 10 {
 			t.Fatalf("%s is empty", what)
@@ -647,20 +667,20 @@ func TestNoSecretInARecord(t *testing.T) {
 		}
 	}
 	// The only variable parts of the paths are the build, the workspace and what the maker calls
-	// a link by.
+	// a link by, and the address of a file for Android, which SecretPaths keeps out of the traces.
 	seen := 0
 	_ = chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if !strings.Contains(route, "install") {
 			return nil
 		}
 		seen++
-		if strings.ContainsAny(strings.NewReplacer("builds/{id}", "", "workspaces/{workspace}", "", "install-links/{link}", "", "/*/", "/").Replace(route), "{*") {
+		if strings.ContainsAny(strings.NewReplacer("builds/{id}", "", "workspaces/{workspace}", "", "install-links/{link}", "", "install-files/{address}/{name}", "", "/*/", "/").Replace(route), "{*") {
 			t.Errorf("%s %s has a place for something else", method, route)
 		}
 		return nil
 	})
-	if seen != 15 {
-		t.Errorf("%d routes, not 15: does each of them have its request above?", seen)
+	if seen != 18 {
+		t.Errorf("%d routes, not 18: does each of them have its request above?", seen)
 	}
 }
 
@@ -686,7 +706,7 @@ func TestInstalls_Answers(t *testing.T) {
 	l := p.linkAnswer("key-of-ada", build, "")
 	sum, _ := l.App["sha256"].(string)
 	size, _ := l.App["size"].(float64)
-	if want := map[string]any{"name": "My Demo", "bundle_id": "org.example.demo", "version": "1.0", "build": "57", "minimum_ios": "17.0", "sha256": sum, "size": size}; fmt.Sprint(l.App) != fmt.Sprint(want) {
+	if want := map[string]any{"platform": "ios", "name": "My Demo", "bundle_id": "org.example.demo", "version": "1.0", "build": "57", "minimum_ios": "17.0", "sha256": sum, "size": size}; fmt.Sprint(l.App) != fmt.Sprint(want) {
 		t.Errorf("app: %v", l.App)
 	}
 	rights := install.Rights{Known: true, Programs: []install.ProgramRights{{BundleID: "org.example.demo",
@@ -771,7 +791,7 @@ func TestInstalls_WhatGetsNoLink(t *testing.T) {
 	app := demoApp("org.example.demo", "1.0")
 	p.trust(late, time.Now().Add(time.Hour))
 	signed := map[string][]byte{"Demo.app.zip": apptest.Archive("Demo", "org.example.demo", "1", map[string][]byte{"embedded.mobileprovision": []byte("x")})}
-	open, _ := submitted2(t, p.pods[0], "key-of-ada")["build_id"].(string)
+	open, _ := submitted2(t, p.pods[0], "key-of-ada", iPhoneOrder)["build_id"].(string)
 	two := p.build("key-of-ada", map[string][]byte{"A.ipa": app["Demo.xcarchive.zip"], "B.ipa": app["Demo.xcarchive.zip"]})
 	for what, c := range map[string]struct {
 		build, body string

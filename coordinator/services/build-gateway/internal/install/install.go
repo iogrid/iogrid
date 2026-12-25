@@ -1,9 +1,11 @@
-// Package install hands a finished app to the iPhone of the person who made it (ADR 0005).
+// Package install hands a finished app to the phone of the person who made it (ADR 0005).
 //
 // It makes the one file for the iPhone out of a result of a build, a link to it that works
 // once and for a day, and, for that link, a key with which the iPhone fetches the file. The
 // link and the key are the whole right: whoever has them needs no account. So they stand in
 // no address, no log and no trace, and here only their hashes are kept.
+//
+// For Android the link gives addresses of the file instead of a key: see android.go.
 package install
 
 import (
@@ -92,24 +94,24 @@ var (
 	ErrEvent = errors.New(`"event" has to be "installed" or "renewed"`)
 
 	// ErrMaking: the file is not ready yet.
-	ErrMaking = errors.New("the file for the iPhone is being made; ask again in a few seconds")
+	ErrMaking = errors.New("the file for the phone is being made; ask again in a few seconds")
 	// ErrBusy: the maker has another file that is being made, or waits for its turn.
-	ErrBusy = errors.New("another app of yours is being made ready for an iPhone, or was taken back just now; ask again when that is done")
+	ErrBusy = errors.New("another app of yours is being made ready for a phone, or was taken back just now; ask again when that is done")
 	// ErrNotFinished: only a build that succeeded has an app.
 	ErrNotFinished = errors.New("only a build that has succeeded can be installed")
 	// ErrNoApp: nothing that the build returned has an app in it.
-	ErrNoApp = errors.New(`the build returned no app: its results need an .xcarchive, an .ipa or an .app, for example "artifact_paths": ["build/*.xcarchive"]`)
+	ErrNoApp = errors.New(`the build returned no app: its results need an .xcarchive, an .ipa or an .app, and for Android an .apk, for example "artifact_paths": ["build/*.xcarchive"]`)
 	// ErrSeveralApps: the maker has to say which one.
 	ErrSeveralApps = errors.New(`the build returned several apps; name the result in "file"`)
-	// ErrNotTrusted: an app goes to an iPhone only from a Mac that we trust.
-	ErrNotTrusted = errors.New("this build did not run on a Mac that is trusted, so its app gets no link for an iPhone; " +
-		"a build with an uploaded source, or with secrets, runs on trusted Macs only")
-	// ErrTrustUnknown: whether we trust the Mac cannot be found out now.
-	ErrTrustUnknown = errors.New("it cannot be checked at the moment whether the Mac of this build is trusted; try again shortly")
+	// ErrNotTrusted: an app goes to a phone only from a Mac, or another machine, that we trust.
+	ErrNotTrusted = errors.New("this build did not run on a machine that is trusted, so its app gets no link for a phone; " +
+		"a build with an uploaded source, or with secrets, runs on trusted machines only")
+	// ErrTrustUnknown: whether we trust the machine cannot be found out now.
+	ErrTrustUnknown = errors.New("it cannot be checked at the moment whether the machine of this build is trusted; try again shortly")
 	// ErrTooManyLinks: the maker has made very many today.
 	ErrTooManyLinks = errors.New("too many links were made in the last 24 hours")
 	// ErrTooMuchStored: the maker has no room left.
-	ErrTooMuchStored = errors.New("too much is kept already for the iPhones of your apps; withdraw what is not needed any more")
+	ErrTooMuchStored = errors.New("too much is kept already for the phones of your apps; withdraw what is not needed any more")
 	// ErrStoreFull: there is no more room for those who have used up what every maker has.
 	ErrStoreFull = errors.New("our store for apps is full at the moment; try again later")
 	// ErrStoreAway: the store did not do what it should.
@@ -137,7 +139,7 @@ const (
 	Gone     State = "gone"    // it is deleted, or only waits for that, and a new one can be made
 )
 
-// File is the file for the iPhone, made out of one result of a build. It is a copy of its
+// File is the file for the phone, made out of one result of a build. It is a copy of its
 // own: the results of a build go after some days, this one stays while somebody needs it.
 type File struct {
 	ID          string
@@ -155,6 +157,8 @@ type File struct {
 	// not there: one of the words below, and nil if it was our fault.
 	Refusal *archive.Problem
 	MadeAt  time.Time
+	// KeepUntil is until when it stays although no link needs it. Zero: the usual hour.
+	KeepUntil time.Time
 }
 
 const (
@@ -167,7 +171,11 @@ const (
 // Facts is what we know about the app in a file. It is read for every look at a link and for
 // every piece of a download, so nothing belongs here that a build can make long.
 type Facts struct {
-	App archive.App `json:"app"`
+	// Platform is empty for an iPhone.
+	Platform string      `json:"platform,omitempty"`
+	App      archive.App `json:"app"`
+	// Android is there for an app for Android. Its App has the package as BundleID.
+	Android *Android `json:"android,omitempty"`
 	// Commit is set if the build was ordered for one commit, and not for a branch.
 	Commit       string    `json:"commit,omitempty"`
 	SourceSHA256 string    `json:"source_sha256,omitempty"`
@@ -179,7 +187,12 @@ type Facts struct {
 
 func prefix(id string) string { return "installs/" + id + "/" }
 
-func (f *File) key() string { return prefix(f.ID) + "app.ipa" }
+func (f *File) key() string {
+	if f.isAndroid() {
+		return prefix(f.ID) + "app.apk"
+	}
+	return prefix(f.ID) + "app.ipa"
+}
 
 // Secret is a reference, a key or a mark: 32 random bytes as 43 characters. It is a type of
 // its own so that no log, error or trace can show it by accident.
@@ -295,18 +308,29 @@ type Store interface {
 	// has another file that somebody is at work on, also if it was taken back. Such a file that
 	// was not touched since silentSince is taken for gone.
 	Begin(ctx context.Context, f *File, silentSince time.Time) (stored *File, created bool, err error)
-	// KeepRoom keeps bytes for a file that is being made, of the app with this identifier, if
+	// KeepRoom keeps bytes for a file that is being made, of the app with this AppKey, if
 	// may agrees with what is kept then, this file included. ErrNoFile if it is not being made
 	// any more.
-	KeepRoom(ctx context.Context, id, bundleID string, bytes int64, may func(Usage) error) error
+	KeepRoom(ctx context.Context, id, app string, bytes int64, may func(Usage) error) error
 	// TouchFile says that f is still being made. It returns false if the store does not think
 	// so.
 	TouchFile(ctx context.Context, id string) (bool, error)
 	// Finish stores what became of a file that was being made. It returns false, and changes
 	// nothing, if it is not being made any more. When it is ready it takes the place of the
-	// others of the same app of the same maker: links to those end, and those that no
-	// installation needs are gone. Their ids are returned: their objects can be deleted.
+	// others of the same app of the same maker, and of those of the same result: links to those
+	// end, and those that no installation needs are gone. Their ids are returned: their objects
+	// can be deleted.
 	Finish(ctx context.Context, f *File, r Rights) (kept bool, gone []string, err error)
+	// Certificate is the one that the newest file of this app of this maker is signed with, also
+	// if that file is gone. It is empty if there was none in the last year.
+	Certificate(ctx context.Context, makerID, app string) (string, error)
+	// AddAddress stores the hash of an address of the file of a link, good until then. It is one
+	// of `most` that the link gives, and with the last one the link is used. One of the errors
+	// ErrLink… if it cannot be used.
+	AddAddress(ctx context.Context, link, address Hash, at, until time.Time, most int) error
+	// Address returns the file for an address. ErrLinkUnknown if there is none, and another of the
+	// errors ErrLink… if the address or its link has ended.
+	Address(ctx context.Context, address Hash, at time.Time) (*File, error)
 	// File returns ErrNoFile if there is none.
 	File(ctx context.Context, id string) (*File, error)
 	// Rights returns those of a file.
@@ -373,6 +397,9 @@ type Limits struct {
 	StoredBytes int64
 	// DailyLinks is how many links one maker can make in 24 hours, default 100.
 	DailyLinks int
+	// KeepSigned is how long an app stays that its maker has signed and sent back, if no link needs
+	// it longer. Default builds.DefaultRetention, as for the results of a build.
+	KeepSigned time.Duration
 	// Patience is how long after its start a call without an account still gets a turn at the
 	// database, default 45 seconds. A request has a minute.
 	Patience time.Duration
@@ -394,13 +421,14 @@ type Options struct {
 // Service is safe for concurrent use, also by several replicas on one Store.
 type Service struct {
 	Options
-	places  *semaphore.Weighted
-	line    *semaphore.Weighted // of the strangers
-	stops   sync.Map            // by the id of each file that is being made here, what ends the work
-	running context.Context
-	stop    context.CancelFunc
-	making  sync.WaitGroup
-	said    atomic.Int64 // when the log last heard that the database stands, in seconds
+	places   *semaphore.Weighted
+	arrivals *semaphore.Weighted // of signed apps
+	line     *semaphore.Weighted // of the strangers
+	stops    sync.Map            // by the id of each file that is being made here, what ends the work
+	running  context.Context
+	stop     context.CancelFunc
+	making   sync.WaitGroup
+	said     atomic.Int64 // when the log last heard that the database stands, in seconds
 }
 
 // New returns a Service. Call Close at the end of the program.
@@ -408,6 +436,7 @@ func New(o Options) *Service {
 	o.Limits.CustomerBytes = cmp.Or(o.Limits.CustomerBytes, 1000<<20)
 	o.Limits.StoredBytes = cmp.Or(o.Limits.StoredBytes, builds.DefaultLimits.StoredBytes)
 	o.Limits.DailyLinks = cmp.Or(o.Limits.DailyLinks, 100)
+	o.Limits.KeepSigned = cmp.Or(o.Limits.KeepSigned, builds.DefaultRetention)
 	o.Limits.Patience = cmp.Or(o.Limits.Patience, 45*time.Second)
 	if o.Now == nil {
 		o.Now = time.Now
@@ -415,7 +444,8 @@ func New(o Options) *Service {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &Service{Options: o, places: semaphore.NewWeighted(parallel), line: semaphore.NewWeighted(strangers)}
+	s := &Service{Options: o, places: semaphore.NewWeighted(parallel), arrivals: semaphore.NewWeighted(arriving),
+		line: semaphore.NewWeighted(strangers)}
 	s.running, s.stop = context.WithCancel(context.Background())
 	return s
 }
@@ -430,7 +460,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("files for iPhones are still being made: %w", ctx.Err())
+		return fmt.Errorf("files for phones are still being made: %w", ctx.Err())
 	}
 }
 
@@ -558,13 +588,13 @@ func (s *Service) Lookup(ctx context.Context, reference string) (*Link, error) {
 	case l.RedeemedAt != nil:
 		return nil, ErrLinkUsed
 	case l.End != "":
-		return nil, l.End.link()
+		return nil, l.End.Link()
 	case !l.ExpiresAt.After(s.Now()) || l.File == nil || l.File.State != Ready:
 		return nil, ErrLinkExpired
 	}
 	// Asked each time: a Mac may have lost our trust since the link was made.
 	if _, err := s.trusted(ctx, l.File.ProviderID, l.File.Facts.StartedAt); errors.Is(err, ErrNotTrusted) {
-		s.Logger.Warn("a link is of no use any more, the Mac that built its app is not trusted",
+		s.Logger.Warn("a link is of no use any more, the machine that built its app is not trusted",
 			slog.String("build_id", l.File.BuildID), slog.String("provider_id", l.File.ProviderID))
 		return nil, ErrLinkExpired
 	} else if err != nil {
@@ -601,8 +631,10 @@ func (s *Service) Redeem(caller context.Context, reference string, attempt *stri
 	ctx, cancel := s.patient(caller)
 	defer cancel()
 	// A used link goes on to the store, which knows for which key it was used.
-	if _, err := s.Lookup(ctx, reference); err != nil && !errors.Is(err, ErrLinkUsed) {
+	if l, err := s.Lookup(ctx, reference); err != nil && !errors.Is(err, ErrLinkUsed) {
 		return nil, err
+	} else if err == nil && l.File.isAndroid() {
+		return nil, ErrOtherPlatform
 	}
 	var l *Link
 	var mark Secret
@@ -735,7 +767,8 @@ func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeek
 	return in.File, f, nil
 }
 
-func (e End) link() error {
+// Link is what whoever opens a link with this end hears.
+func (e End) Link() error {
 	if e == Withdrawn {
 		return ErrLinkWithdrawn
 	}
@@ -751,7 +784,8 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 }
 
 // WithdrawLink takes a link back or, if it was used, ends the installation from it. Nothing
-// happens on the iPhone: the helper there hears it when it asks for the app the next time.
+// happens on the phone: on an iPhone the helper hears it when it asks for the app the next time.
+// Addresses from the link end at once.
 func (s *Service) WithdrawLink(ctx context.Context, workspaceID, buildID, id string) error {
 	return s.Store.WithdrawLink(ctx, workspaceID, buildID, id, s.Now())
 }
