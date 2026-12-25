@@ -6,6 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -79,6 +84,154 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 		if !wantTypes[s] {
 			t.Fatalf("unexpected supported type %q in %v", s, got.Capabilities.SupportedTypes)
 		}
+	}
+}
+
+// facts is what a Mac reports, in the words of the daemon's HostFacts.
+func facts() map[string]any {
+	return map[string]any{
+		"supported_types":    []string{"BANDWIDTH", "IOS_BUILD"},
+		"gpu_enabled":        false,
+		"ios_build_enabled":  true,
+		"host_macos_version": 26,
+		"platform":           "macos",
+		"architecture":       "arm64",
+		"os_version":         "macOS 26.5.1 Tahoe",
+		"daemon_version":     "0.1.4",
+		"total_memory_mib":   16384,
+		"cpu_model":          "Apple M1",
+		"cpu_logical_cores":  8,
+	}
+}
+
+func machine(t *testing.T, h *RegistrationHandler) *store.Provider {
+	t.Helper()
+	p := &store.Provider{
+		OwnerUserID: "11111111-1111-1111-1111-111111111111",
+		HostInfo:    store.HostInfo{GPUModels: []string{"a GPU"}, TartAvailable: true},
+	}
+	if err := h.Store.CreateProvider(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCapabilityReportREST_TellsWhatTheMachineIs(t *testing.T) {
+	h := newTestHandler(t)
+	id := machine(t, h).ID
+	host := func() store.HostInfo {
+		t.Helper()
+		p, err := h.Store.GetProvider(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.HostInfo
+	}
+	want := store.HostInfo{
+		Platform: store.PlatformMacOS, Architecture: "arm64", OSVersion: "macOS 26.5.1 Tahoe",
+		DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
+		// The report does not speak of these.
+		GPUModels: []string{"a GPU"}, TartAvailable: true,
+	}
+	report := func(change map[string]any) {
+		t.Helper()
+		body := facts()
+		for name, value := range change {
+			body[name] = value
+		}
+		if rr := postCapabilities(t, h, id, body); rr.Code != http.StatusOK {
+			t.Fatalf("status %d, %s", rr.Code, rr.Body)
+		}
+	}
+
+	report(map[string]any{"cpu_model": " Apple M1 "})
+	if got := host(); !reflect.DeepEqual(got, want) {
+		t.Errorf("stored %+v\nwant   %+v", got, want)
+	}
+
+	// A program before 0.1.4 says nothing of this. The machine is still the same.
+	old := facts()
+	for _, name := range factNames() {
+		delete(old, name)
+	}
+	if rr := postCapabilities(t, h, id, old); rr.Code != http.StatusOK {
+		t.Fatalf("an older program: %d, %s", rr.Code, rr.Body)
+	}
+	want.DaemonVersion = ""
+	if got := host(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after an older program %+v\nwant %+v", got, want)
+	}
+
+	report(map[string]any{"platform": "plan9", "architecture": "riscv64"})
+	if got := host(); got.Platform != "" || got.Architecture != "" || got.CPUModel != "Apple M1" {
+		t.Errorf("a system that nobody knows here: %+v", got)
+	}
+}
+
+func TestCapabilityReportREST_RefusesWhatNoMachineIs(t *testing.T) {
+	h := newTestHandler(t)
+	id := machine(t, h).ID
+	for name, values := range map[string][]any{
+		"platform":           {strings.Repeat("m", 129)},
+		"architecture":       {"arm64\n"},
+		"os_version":         {strings.Repeat("ö", 129), "macOS\u0000 26", 26},
+		"daemon_version":     {"0.1.4\u202e4.1.0"},
+		"cpu_model":          {strings.Repeat("M", 129), "Apple\tM1"},
+		"total_memory_mib":   {64<<20 + 1, uint64(1) << 63, -1},
+		"cpu_logical_cores":  {4097, uint64(1) << 31, -1},
+		"host_macos_version": {1000, uint64(1) << 31},
+	} {
+		for _, value := range values {
+			body := facts()
+			body[name] = value
+			rr := postCapabilities(t, h, id, body)
+			if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), name) {
+				t.Errorf("%s = %v: %d %s, want 400 and the name of the field", name, value, rr.Code, rr.Body)
+			}
+		}
+	}
+	p, err := h.Store.GetProvider(context.Background(), id)
+	if err != nil || p.HostInfo.CPUModel != "" || p.Capabilities.IOSBuildEnabled {
+		t.Errorf("something of a refused report was stored: %+v, %v", p, err)
+	}
+
+	// The most that is taken.
+	body := facts()
+	body["os_version"] = strings.Repeat("ö", 128)
+	body["total_memory_mib"], body["cpu_logical_cores"] = 64<<20, 4096
+	body["supported_types"] = []string{"IOS_BUILD", "ios_build", "IOS_BUILD", "a new one"}
+	if rr := postCapabilities(t, h, id, body); rr.Code != http.StatusOK {
+		t.Fatalf("status %d, %s", rr.Code, rr.Body)
+	}
+	p, _ = h.Store.GetProvider(context.Background(), id)
+	if !slices.Equal(p.Capabilities.SupportedTypes, []string{"ios_build"}) {
+		t.Errorf("kinds of work: %v, want each one once", p.Capabilities.SupportedTypes)
+	}
+}
+
+func factNames() []string {
+	var names []string
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[HostFacts]()) {
+		names = append(names, f.Tag.Get("json"))
+	}
+	return names
+}
+
+// One name that only the daemon knows, and the service refuses the whole report. So it
+// was with all seven.
+func TestHostFactsAreThoseOfTheDaemon(t *testing.T) {
+	source, err := os.ReadFile("../../../../../daemon/crates/core/src/host.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(source), "pub struct HostFacts {")
+	fields, _, _ := strings.Cut(after, "\n}")
+	var daemon []string
+	for _, m := range regexp.MustCompile(`(?m)^    pub (\w+):`).FindAllStringSubmatch(fields, -1) {
+		daemon = append(daemon, m[1])
+	}
+	if ours := factNames(); len(daemon) == 0 || !slices.Equal(daemon, ours) {
+		t.Errorf("the daemon sends %v, this service knows %v", daemon, ours)
 	}
 }
 

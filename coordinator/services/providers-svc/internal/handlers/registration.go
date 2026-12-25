@@ -315,16 +315,27 @@ func (h *RegistrationHandler) UpdateCapabilityInventory(
 	if id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id required"))
 	}
+	p, err := h.report(ctx, id, capabilityFromProto(req.Msg.GetCapabilities()), func(*store.HostInfo) {})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&providersv1.UpdateCapabilityInventoryResponse{Provider: providerToProto(p)}), nil
+}
+
+// report stores what a machine can do and changes with host what is known of the
+// machine itself.
+func (h *RegistrationHandler) report(ctx context.Context, id string, can store.Capability, host func(*store.HostInfo)) (*store.Provider, error) {
 	p, err := h.Store.GetProvider(ctx, id)
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
-	p.Capabilities = capabilityFromProto(req.Msg.GetCapabilities())
+	p.Capabilities = can
+	host(&p.HostInfo)
 	p.LastSeenAt = time.Now().UTC()
 	if err := h.Store.UpdateProvider(ctx, p); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&providersv1.UpdateCapabilityInventoryResponse{Provider: providerToProto(p)}), nil
+	return p, nil
 }
 
 func (h *RegistrationHandler) GetProvider(

@@ -18,7 +18,8 @@ The same command without the token updates a paired machine.
 Everybody runs it as themselves. The script calls `sudo` for the steps that need root
 (Windows asks for permission), and the token gets on no command line and not into the
 environment of root: other people on the machine can read the first, and `sudo` writes
-it into its log. A Linux server without `sudo` runs the same command as root.
+it into its log. A Linux server without `sudo` runs the same command as root. On a Mac
+the person has to be an administrator.
 
 ## What an installer does
 
@@ -26,9 +27,8 @@ it into its log. A Linux server without `sudo` runs the same command as root.
    is used. It stops here, changes nothing and says what to do when there is neither a
    token nor an identity, when a running program has another identity than the state
    folder, when a VPN exit was started by hand and the command does not say whether it
-   stays one, when a paired Mac built iOS apps without isolation until now and the
-   command does not say whether it goes on with that, and when another program holds the
-   port.
+   stays one, and when another program holds the port. On a Mac that can build iOS apps
+   it asks its owner once whether it may, if somebody can answer.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
 3. It asks the server whether it would take the token (`iogridd pair --check`). This
    uses nothing up. If not, the person reads the reason of the server.
@@ -54,28 +54,83 @@ it a token of another account is refused before anything changes. The server say
 that it is another account, not whose: a token does not entitle anybody to learn that.
 
 An existing state folder is used as it is; the identity of a program that was started by
-hand with another state folder is taken over. The options (`IOGRID_KEEP_AWAKE`,
+hand with another state folder is taken over while that program runs. It is read with the
+rights of the account that has used it. If the person cannot read all of it, because the
+program was once started with `sudo`, the installer changes nothing and names the command
+that gives the files back. A folder that `IOGRID_STATE_DIR` names must
+be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
+itself, so one with other things in it is refused. For a service of the system only root
+may be able to change the folders above it, and the folder itself is root's, the service's
+or not there yet. The options (`IOGRID_KEEP_AWAKE`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchAgent `org.iogrid.daemon` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | the person | the person | account `iogrid`, may manage the network | LocalService |
-| State folder | `~/.iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `~/Library/Logs/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password | the person | account `iogrid`, may manage the network | LocalService |
+| State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
+| Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
 Good to know:
 
-- **macOS over ssh, nobody logged in on the screen:** launchd starts such a service
-  only in a desktop session. The installer says so and starts the program without
-  launchd until the person logs in.
-- **Building iOS apps for others:** `auto` and `tart` use Tart virtual machines;
-  `native` builds straight on the Mac, without isolation, and is never chosen by
-  itself ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). Older programs built
-  natively without a word when a Mac had Xcode and no Tart. The update stops on such a
-  Mac and asks its owner.
+- **Which account does what.** Root works only in folders of root and in the state folder of
+  a service of the system. What belongs to the person, the person's own account does, also
+  when the installer runs with `sudo`: on Linux that is the whole of the user service. What
+  the installer needs to go back to the old version (the service files, identity and
+  settings) lies meanwhile in a folder of root, for a user service in one of the person. What
+  ran before, it keeps in its own memory. A program counts as that of the account that has
+  started it, and as one of root only if its file is an iogridd. Going back, root starts it
+  again if nobody else can change that file; otherwise the installer says how it ran.
+- **macOS: a service of the system.** It runs with the screen locked and with nobody signed
+  in. After a restart it comes back by itself, but on a Mac with FileVault only when
+  somebody has typed the password of an account at the Mac: before that the disk is closed
+  and nothing runs. Its account is not in the group of the persons (`staff`), so it cannot
+  read their files. If a home folder is open to every account of the Mac, the installer
+  names it, with the command that closes it. The installer
+  makes the account `_iogrid` the way macOS makes its own ones, with a number from 450 to
+  499 and a group of its own, and refuses one of that name that is something else.
+  `iogridd status`, `pause` and `resume` work without `sudo`: they ask the service through a
+  socket. Everybody may ask how it is; only an administrator, or the person who installed
+  it, may pause it. `sudo iogridd ... configure` changes the settings.
+- **A Mac with an older version** had an agent in the account of the person. The update
+  moves its identity and settings out of `~/.iogrid` and removes them there when the new
+  service runs. Other files in that folder stay. If the new program does not come up, the
+  agent runs again and nothing has moved.
+- **The log of a Mac** is cut by the program itself when it has more than 20 MB. An update
+  leaves a log that an older version kept in another place, and says where it is.
+- **`IOGRID_BIN_DIR` on a Mac** must be a folder that only root can change, and so must those
+  above it, without a link on the way: a service of the system starts what is in there.
+- **Building iOS apps for others** is off until the owner says yes: with `y` to the
+  question of the installer or with `IOGRID_IOS_RUNNER=tart`. The question names what it
+  means: strangers' programs in a closed virtual machine, space, download, memory, and
+  administrator rights for one tool. The numbers in it are those of this Mac: with an own
+  Xcode it makes a small image, otherwise it fetches a large one. It is asked once, on a Mac
+  that can build and where somebody can answer, and an update never switches builds on.
+  `native` builds the owner's
+  own apps straight on the Mac, without isolation
+  ([ADR 0001](../docs/adr/0001-ios-build-isolation.md)). The account of the service has none of
+  the certificates in the owner's keychain, and the installer says so.
+- **The tools for that,** Tart and Softnet, come from the releases of their maker, after
+  the token was accepted and before the old program stops. Version and SHA-256 are fixed in
+  `install.sh`; root checks its own copies again and puts them into
+  `/usr/local/libexec/iogrid`, which only root can change. Homebrew is not used, and a Tart
+  of the owner is not touched. The installer and the service run only programs of macOS and
+  these two, none from a folder that a person can change. Without them, or when a check fails, only the iOS builds
+  stay off. To change a version: read its release notes, licence and source, then change
+  the numbers in `install.sh` and Addendum 14 of the ADR.
+- `iogridd status` says whether the Mac builds, and if not, why: too little space or
+  memory, no protection of the network, or an image that is still being made.
+- **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
+  VMs and the images and all else that iogridd has in its state folder, the two tools, the
+  log, the account and its group. If something that is not iogridd's lies in the state
+  folder, that and the folder stay. It says what stays, and what it could not delete with the
+  command for it. In a folder of a person it removes with the rights of that person, never
+  as root; so does Linux. If `~/.iogrid` is a link to a folder of another account, the link
+  goes and what is in that folder stays.
+- **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
+  `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
 - **VPN exit:** the internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Docker** is not installed: container work is switched off in the program.
@@ -84,9 +139,9 @@ Good to know:
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
-settings. It finds the state folder in the service that is installed; with a system
-service (VPN exit) it is `sudo iogridd uninstall`. A folder that the installer took the
-identity from goes too.
+settings. It finds the state folder in the service that is installed; for a VPN exit on
+Linux it is `sudo iogridd uninstall`. On Linux these folders go with all that is in them,
+and so does the one that the installer took the identity from.
 
 ## Files
 
@@ -97,7 +152,7 @@ identity from goes too.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, and `vm-tools.sh`, what it sets up for iOS builds |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -131,5 +186,7 @@ providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments
 that matter, programs started by hand, the service of an older installer, a VPN exit,
 a token of another account, a suspended machine, that the token is on no command line,
-and the removal. The scripts install and remove the program for real: run them only on
+and the removal. `e2e.sh` also updates a machine from release 0.1.3, which it downloads
+from GitHub: on macOS that Mac then gets the real Tart and Softnet, and the uninstall has to
+remove them. The scripts install and remove the program for real: run them only on
 a machine that can be thrown away.

@@ -67,6 +67,18 @@ jobs:
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
             installer/macos/scripts/postinstall installer/test/*.sh
 
+      - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
+        run: installer/test/old-shell.sh
+
+      - name: The protection of the home network from iOS builds is set up
+        run: installer/test/vm-tools.sh
+
+      - name: What install.sh does on Linux, and in which account, with stand-ins
+        run: installer/test/linux-service.sh
+
+      - name: What install.sh does on a Mac, with stand-ins
+        run: installer/test/mac-service.sh
+
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |
@@ -220,8 +232,10 @@ jobs:
       - name: Install, restart, update, go back, uninstall
         if: runner.os != 'Windows'
         run: |
-          chmod +x "${{ matrix.file }}"
-          installer/test/e2e.sh "${{ matrix.file }}" providers-svc
+          curl -fsSL --retry 3 -o older "https://github.com/iogrid/iogrid/releases/download/provider-v0.1.3/${{ matrix.file }}"
+          curl -fsSL --retry 3 -o older.sh https://raw.githubusercontent.com/iogrid/iogrid/provider-v0.1.3/installer/install.sh
+          chmod +x "${{ matrix.file }}" older
+          installer/test/e2e.sh "${{ matrix.file }}" providers-svc older older.sh
       - name: Install, restart, update, go back, uninstall
         if: runner.os == 'Windows'
         shell: pwsh

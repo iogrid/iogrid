@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -118,8 +119,13 @@ const (
 	cannotBuild
 	noRoom
 	noMemory
+	preparing
 	fits
 )
+
+// preparingWord begins the cannot_build of a Mac that is getting ready by itself, for
+// example while it makes its image.
+const preparingWord = "preparing: "
 
 // waitingFor is what the customer reads about a build that waits.
 func waitingFor(w *store.Workload, f fit) string {
@@ -138,6 +144,7 @@ var waitingForIOS = map[fit]string{
 	noVM:        "the connected Macs build without a virtual machine, which is only for builds of their owners without a signing certificate",
 	cannotBuild: "the Macs that could run it have a problem at the moment",
 	noRoom:      "the Macs that could run it cannot load the image of this Xcode version at the moment",
+	preparing:   "a Mac is being prepared for builds; it waits until that is done",
 	fits:        "it waits for a free Mac",
 }
 
@@ -150,6 +157,7 @@ var waitingForAndroid = map[fit]string{
 	cannotBuild: "the machines that could run it have a problem at the moment",
 	noRoom:      "the machines that could run it do not have the image for Android yet",
 	noMemory:    "the connected machines have too little memory for it",
+	preparing:   "a machine is being prepared for builds; it waits until that is done",
 	fits:        "it waits for a free machine",
 }
 
@@ -186,7 +194,13 @@ func (d *D) fits(m store.Mac, w *store.Workload) fit {
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
-	if m.CannotBuild != "" || slices.Contains(m.CannotStart, w.BuildImage()) {
+	if slices.Contains(m.CannotStart, w.BuildImage()) {
+		return cannotBuild
+	}
+	if strings.HasPrefix(m.CannotBuild, preparingWord) {
+		return preparing
+	}
+	if m.CannotBuild != "" {
 		return cannotBuild
 	}
 	// The image for Android is only there or not: no Mac loads it because of an order.

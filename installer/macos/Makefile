@@ -1,5 +1,5 @@
 # The macOS package (.pkg): the program, the menu bar app and the script that
-# starts both in the account of the person at the screen.
+# makes a service of the first and starts the second for the person at the screen.
 #
 #   make ARCH=arm64|amd64 DAEMON_BIN=<iogridd file>
 #

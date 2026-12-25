@@ -1,0 +1,44 @@
+name: installer on ioGrid
+
+# The Mac part of installer-ci, ordered like a customer orders a build: a Mac of the
+# network builds iogridd in a virtual machine of its own, installs it there, updates it
+# from the last release, goes back and uninstalls it.
+#
+# By hand, and never for a pull request: the key would be in reach of its code. Who may
+# write to this repository can also start it for a branch, with the code of that branch.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-on-iogrid-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    name: install.sh on a Mac of ioGrid
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-build
+        with:
+          api-key: ${{ secrets.IOGRID_API_KEY }}
+          command: bash installer/test/on-a-mac.sh ${{ github.sha }}
+          results: build/iogridd-darwin-arm64
+          # Made for tests, public in this repository, used nowhere else.
+          allow-key-files: |
+            coordinator/services/identity-svc/internal/auth/fixtures/jwt_test.key
+            infra/k8s/overlays/dev/certs/wildcard-tls.yaml
+          xcode-version: '26.5'
+          timeout: 1h30m
+          max-wait: 90m
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iogridd-darwin-arm64
+          path: iogrid-results
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 package xcode
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,19 +21,29 @@ func number(t *testing.T, version string) int {
 	return n
 }
 
+// No tag: it could lead to another image tomorrow. The name of the macOS stays in it,
+// workloads-svc reads from it which Macs can run the image.
+var pinned = regexp.MustCompile(`^ghcr\.io/cirruslabs/macos-(sonoma|sequoia|tahoe|golden-gate)-xcode@sha256:[0-9a-f]{64}$`)
+
 // The list was sorted as text, so that a version 9 would have come before 16. Each image
-// has a name that every Mac can fetch.
+// has a name that every Mac can fetch, and one of its own.
 func TestApproved_NewestFirst(t *testing.T) {
 	last := 1 << 30
+	seen := map[string]string{}
 	for _, v := range Approved() {
 		n := number(t, v)
 		if n >= last {
 			t.Errorf("%s comes after an older version", v)
 		}
 		last = n
-		if _, image, ok := Resolve(v); !ok || !strings.HasPrefix(image, "ghcr.io/") || !strings.HasSuffix(image, ":"+v) {
+		_, image, ok := Resolve(v)
+		if !ok || !pinned.MatchString(image) {
 			t.Errorf("%s has the image %q", v, image)
 		}
+		if other, twice := seen[image]; twice {
+			t.Errorf("%s has the image of %s", v, other)
+		}
+		seen[image] = v
 	}
 }
 

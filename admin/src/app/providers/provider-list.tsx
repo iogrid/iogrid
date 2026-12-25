@@ -3,6 +3,8 @@
 import * as React from "react";
 
 import { formatMoney } from "@/lib/format";
+import { hostInfoLines } from "@/lib/host-info";
+import type { HostInfo } from "@/lib/types";
 
 type Provider = {
   id?: { value: string };
@@ -11,7 +13,7 @@ type Provider = {
   status?: string;
   registeredAt?: string;
   lastSeenAt?: string;
-  hostInfo?: { os?: string; arch?: string; hostname?: string };
+  hostInfo?: HostInfo;
 };
 
 type ListResp = { providers?: Provider[] };
@@ -153,6 +155,7 @@ export function ProviderList() {
         <thead className="bg-muted/50">
           <tr>
             <th className="px-3 py-2 text-left font-medium">Provider</th>
+            <th className="px-3 py-2 text-left font-medium">Machine</th>
             <th className="px-3 py-2 text-left font-medium">Owner</th>
             <th className="px-3 py-2 text-left font-medium">Status</th>
             <th className="px-3 py-2 text-right font-medium">Settled $GRID</th>
@@ -171,6 +174,11 @@ export function ProviderList() {
                 <td className="px-3 py-2 font-mono text-xs">
                   {p.displayName ?? id.slice(0, 8)}
                   <div className="text-[10px] text-muted-foreground">{id}</div>
+                </td>
+                <td className="px-3 py-2 text-xs" data-testid="machine">
+                  {hostInfoLines(p.hostInfo).map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
                 </td>
                 <td className="px-3 py-2 font-mono text-xs">
                   {owner.slice(0, 8)}…

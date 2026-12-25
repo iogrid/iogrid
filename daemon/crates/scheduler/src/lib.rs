@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -235,6 +236,8 @@ struct Shared {
     billing_window_start: Option<DateTime<Utc>>,
     /// Manual operator pause.
     manual_pause: bool,
+    /// This file is there as long as the owner has paused the machine.
+    manual_pause_file: Option<PathBuf>,
     /// Coordinator-pushed pause.
     operations_pause: bool,
 }
@@ -269,9 +272,33 @@ impl SchedulerHandle {
         self.inner.read().cfg.clone()
     }
 
+    /// Keep the owner's pause in `file`, and begin with what it says: a pause must not
+    /// end because the machine or this program was started again.
+    pub fn keep_manual_pause_in(&self, file: PathBuf) {
+        let mut g = self.inner.write();
+        // An error means that something is there which cannot be read.
+        g.manual_pause = file.try_exists().unwrap_or(true);
+        g.manual_pause_file = Some(file);
+    }
+
     /// Pause / resume by operator.
     pub fn set_manual_pause(&self, paused: bool) {
-        self.inner.write().manual_pause = paused;
+        let mut g = self.inner.write();
+        g.manual_pause = paused;
+        let Some(file) = &g.manual_pause_file else {
+            return;
+        };
+        let kept = if paused {
+            std::fs::write(file, "")
+        } else {
+            match std::fs::remove_file(file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                done => done,
+            }
+        };
+        if let Err(e) = kept {
+            tracing::error!(file = %file.display(), error = %e, paused, "a restart will forget this");
+        }
     }
 
     /// Pause / resume from coordinator.
