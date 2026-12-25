@@ -278,7 +278,7 @@ func TestGuard_AddressIsOpenAndTheCallersOwn(t *testing.T) {
 // How many there are is counted every ten seconds.
 func TestAddressOfManyHomesIsNotTold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const proxy, home, carrier, inside = "93.184.216.9", "93.184.215.14", "93.184.217.3", "10.42.0.1"
+		const proxy, home, carrier, inside = "93.184.216.34", "93.184.215.14", "8.8.8.8", "10.42.0.1"
 		ctx := context.Background()
 		st := store.NewInMemory()
 		known, err := homeaddr.ParseKnown(carrier)
