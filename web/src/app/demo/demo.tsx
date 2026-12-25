@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Message } from "@/components/visitor-message";
 import { Awake } from "@/lib/demo/awake";
 import { isPhone, lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
-import { fromHomeScreen, goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
+import { goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import type { DemoState } from "@/lib/demo/protocol";
-import { REFUSALS, type Words } from "@/lib/demo/words";
+import { REFUSALS, THE_APP, type Words } from "@/lib/demo/words";
 
-import { FullWait, Stage as FullStage, THE_APP } from "./full-view";
+import { Before } from "./before";
+import { FullWait, Stage as FullStage } from "./full-view";
 import { Player } from "./player";
 
 type Stage =
@@ -20,7 +21,7 @@ type Stage =
   | { at: "demo"; id: string; viewerKey: string; first?: DemoState };
 
 /**
- * The page of a visitor. It asks our service nothing before he presses "Start": a program
+ * The page of a visitor. It asks our service nothing before he presses "Start" or "Open": a program
  * that only looks at links, as many chats and mail filters do, must not start a machine. Only
  * whoever has a demo already goes straight back to it.
  */
@@ -135,7 +136,7 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
         );
       }
       return (
-        <Intro
+        <Before
           ready={stage !== null}
           asking={stage?.asking ?? false}
           onStart={start}
@@ -147,77 +148,4 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
         />
       );
   }
-}
-
-interface IntroProps {
-  ready: boolean;
-  asking: boolean;
-  onStart(): void;
-  apart: boolean;
-  onApart(on: boolean): void;
-}
-
-function Intro({ ready, asking, onStart, apart, onApart }: IntroProps) {
-  return (
-    <div className="container-page max-w-3xl py-10 sm:py-16">
-      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an app in your browser</h1>
-      <p className="mt-4 text-lg text-muted-foreground">
-        This link opens an app for iPhone or Android. It runs on a simulated phone, on one of our Macs. You see its
-        screen here and use it with your finger, your mouse or your keyboard. You do not need such a phone, or an account.
-      </p>
-
-      <div className="mt-8">
-        {/* Not `disabled`: the focus would be lost while it asks. */}
-        <Button size="lg" className="min-w-40 aria-disabled:opacity-60" disabled={!ready} aria-disabled={asking} onClick={asking ? undefined : onStart}>
-          {asking ? "One moment …" : "Start"}
-        </Button>
-      </div>
-      <p role="status" className="sr-only">
-        {asking ? "One moment. We are asking for a machine." : ""}
-      </p>
-      <p className="mt-6">
-        Where your network allows it, the picture comes straight from the machine, because that is faster. The machine,
-        and with it the app, can then see your internet address (IP address).
-      </p>
-      <label className="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-3">
-        <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={apart} disabled={!ready} onChange={(e) => onApart(e.target.checked)} />
-        Send everything through iogrid instead
-      </label>
-
-      {ready && isPhone() && isApple() && !fromHomeScreen() && <HomeScreen />}
-
-      <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
-      <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
-        <li>You press Start. Nothing happens before that.</li>
-        <li>You wait for a free Mac, and see how many people and other jobs are ahead of you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
-        <li>You use the app. When you are done, press “End the demo”.</li>
-        <li>The machine is deleted, along with everything you typed. We do not store the picture or your touches.</li>
-      </ol>
-
-      <h2 className="mt-8 text-xl font-semibold tracking-tight">Good to know</h2>
-      <ul className="mt-3 list-disc space-y-2 pl-6 marker:text-muted-foreground">
-        <li>A simulated phone has no camera, no push notifications, no VPN and no phone calls.</li>
-        <li>The app is not ours. Do not type a real password or card number into it.</li>
-      </ul>
-    </div>
-  );
-}
-
-/**
- * Safari on an iPhone gives no page the whole screen, only one that is opened from the Home Screen.
- * That one begins with the address it was put there with, and shares nothing with this tab. So the
- * link stands in the address again for as long as he reads this, behind the # as it came.
- */
-function HomeScreen() {
-  const address = (hash: string) => window.history.replaceState(window.history.state, "", window.location.pathname + hash);
-  React.useEffect(() => () => address(""), []);
-  return (
-    <details className="mt-6" onToggle={(e) => address(e.currentTarget.open ? `#${recall().reference}` : "")}>
-      <summary className="min-h-11 cursor-pointer py-2.5 font-medium">Without the bars of Safari</summary>
-      <p className="text-muted-foreground">
-        Now tap Share in Safari, then “Add to Home Screen”, and open the app demo from there. It then has the whole
-        screen. The link works there for as long as it works here.
-      </p>
-    </details>
-  );
 }

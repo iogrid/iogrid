@@ -16,6 +16,7 @@ import {
   NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
   TAKES_LONGER,
+  THE_APP,
   UNHEARD,
   UNKNOWN,
   ended,
@@ -29,7 +30,7 @@ import { platformOf } from "@/lib/platform";
 import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
-import { FullView, THE_APP } from "./full-view";
+import { FullView } from "./full-view";
 import { End, Notice, Question, Status, Switch, TypeField, Waiting, Warning } from "./parts";
 import { Phone } from "./phone";
 

@@ -170,6 +170,8 @@ describe("a link to a demo", () => {
   });
 });
 
+const HE_KEEPS_IT_ON = "Stay on this page, and touch it now and then to keep your screen on.";
+
 describe("the screen of a phone", () => {
   class Lock extends EventTarget {
     released = false;
@@ -190,7 +192,7 @@ describe("the screen of a phone", () => {
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { wakeLock: { request } }));
   });
 
-  it("stays on from the click on Start to the end", async () => {
+  it("stays on from the tap on Open to the end", async () => {
     open(`#${REFERENCE}`);
     expect(request).not.toHaveBeenCalled();
     let asked = 0;
@@ -198,13 +200,13 @@ describe("the screen of a phone", () => {
       asked = request.mock.calls.length; // Safari gives it only in the click
       return Promise.resolve(answer());
     });
-    await press("Start");
+    await press("Open");
     expect([asked, locks.length]).toEqual([1, 1]);
     say({ t: "demo", ...demo, away_seconds: 300 });
-    expect(screen.getByText(/^Stay on this page: it keeps your screen on\. .* come back within 5 minutes, or the demo ends\.$/)).toBeVisible();
+    expect(screen.getByText("Stay on this page: it keeps your screen on.")).toBeVisible();
     // He looks at a message: the browser takes the lock away.
     await act(() => locks[0]!.release());
-    expect(screen.getByText(/^Touch this page now and then/)).toBeVisible();
+    expect(screen.getByText(HE_KEEPS_IT_ON)).toBeVisible();
     await visible(false);
     expect(locks).toHaveLength(1);
     await visible(true);
@@ -221,9 +223,9 @@ describe("the screen of a phone", () => {
     open("");
     await act(async () => {});
     expect([request.mock.calls.length, locks.length]).toEqual([1, 0]);
-    // It says so, and what he has to do. With a Mac he may be away for less long.
+    // It says so, and what he has to do.
     say({ t: "demo", ...demo, state: "starting", away_seconds: 120 });
-    expect(screen.getByText(/^Touch this page now and then: .* If the screen turns off, come back within 2 minutes, or the demo ends\.$/)).toBeVisible();
+    expect(screen.getByText(HE_KEEPS_IT_ON)).toBeVisible();
     await act(async () => void fireEvent.click(document.body));
     expect(locks).toHaveLength(1);
     expect(screen.getByText(/^Stay on this page/)).toBeVisible();
@@ -232,7 +234,7 @@ describe("the screen of a phone", () => {
 
     answer = () => json(503, { error: "busy" });
     open(`#${"o".repeat(43)}`);
-    await press("Start");
+    await press("Open");
     expect(locks.at(-1)!.released).toBe(true);
   });
 
@@ -241,7 +243,7 @@ describe("the screen of a phone", () => {
     const late = new Lock();
     request.mockReturnValueOnce(new Promise((done) => (give = () => done(late))));
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     say({ t: "demo", ...demo, state: "ended", reason: "left" });
     await act(async () => give());
     expect(late.released).toBe(true);
@@ -250,10 +252,14 @@ describe("the screen of a phone", () => {
   it("a browser without such a lock says the same, and a computer needs none", async () => {
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { wakeLock: undefined }));
     open(`#${REFERENCE}`);
-    await press("Start");
-    expect(screen.getByText(/^Touch this page now and then: .* come back soon\.$/)).toBeVisible();
+    await press("Open");
+    expect(screen.getByText(HE_KEEPS_IT_ON)).toBeVisible();
+    cleanup();
+    sessionStorage.clear();
+    localStorage.clear();
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
-    say({ t: "demo", ...demo, place: 1 });
+    open(`#${REFERENCE}`);
+    await press("Start");
     expect(screen.getByText(/^Leave this page open\. You can switch to another tab/)).toBeVisible();
   });
 });
@@ -295,14 +301,16 @@ describe("on a phone the app has the whole screen", () => {
   });
   const begin = async (more: object = {}) => {
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     return picture(more);
   };
 
   it("one tap, and from there on nothing of a website: first the bar, then the app and one button", async () => {
     open(`#${REFERENCE}`);
-    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
-    expect(full()).toBeUndefined();
+    expect(await screen.findByRole("button", { name: "Open" })).toBeEnabled();
+    expect(full(), "no website from the first moment").toBe("wait");
+    expect(buttons()).toEqual(["Open", "How this works"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Try an app");
     let given = (_: Response) => {};
     answer = () => new Promise((done) => (given = done));
     let asked = 0;
@@ -310,7 +318,7 @@ describe("on a phone the app has the whole screen", () => {
       asked = ask.mock.calls.length; // a browser gives it only in the tap
       return Promise.resolve(answer());
     });
-    await press("Start");
+    await press("Open");
     expect([asked, full()]).toEqual([1, "wait"]);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("The app is starting");
     expect(screen.getByRole("progressbar")).toBeVisible();
@@ -325,6 +333,35 @@ describe("on a phone the app has the whole screen", () => {
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(document.title).toContain("Shop");
+  });
+
+  it("before the start he can read what he has a right to know, and send everything through iogrid", async () => {
+    open(`#${REFERENCE}`);
+    const start = screen.getByRole("button", { name: "Open" });
+    expect(start).toHaveAccessibleDescription(/that machine and the app can see your internet address \(IP address\)\.$/);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await press("How this works");
+    const how = within(screen.getByRole("dialog", { name: "How this works" }));
+    expect(how.getByText(/^You tap Open\. Nothing happens before that\.$/)).toBeVisible();
+    expect(how.getByText(/^A simulated Android phone has no Google services/)).toBeVisible();
+    expect(how.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/", "/privacy", "/terms"]);
+    fireEvent.click(how.getByRole("checkbox", { name: "Send everything through iogrid instead" }));
+    await press("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(start, "the sentence stays true").toHaveAccessibleDescription(/does not see your internet address/);
+    expect(JSON.parse(sessionStorage.getItem("iogrid-demo")!)).toMatchObject({ apart: true });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("while he waits there is one line below the steps, and no time that nobody has said", async () => {
+    open(`#${REFERENCE}`);
+    await press("Open");
+    say({ t: "demo", ...demo, platform: "android", state: "starting", start_up_to_seconds: 240 });
+    const steps = screen.getAllByRole("listitem").at(-1)!.closest("ol")!;
+    const wait = steps.closest("[data-full]")!;
+    const after = wait.textContent!.slice(wait.textContent!.indexOf(steps.textContent!) + steps.textContent!.length);
+    expect(after).toMatch(/^(Stay on this page: it keeps your screen on\.|Stay on this page, and touch it now and then to keep your screen on\.) ?Stop waiting/);
+    expect(wait).not.toHaveTextContent(/Google|come back within/);
   });
 
   it("a full screen that is refused, or never answered, holds up no start", async () => {
@@ -342,7 +379,9 @@ describe("on a phone the app has the whole screen", () => {
   it("an iPhone or iPad is not asked, and is told of the Home Screen before the start", async () => {
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { standalone: false }));
     open(`#${REFERENCE}`);
-    const tip = (await screen.findByText("Without the bars of Safari")).closest("details")!;
+    expect(screen.queryByText("Without the bars of Safari"), "not before he asks").toBeNull();
+    await press("How this works");
+    const tip = screen.getByText("Without the bars of Safari").closest("details")!;
     const turn = async (on: boolean) => {
       tip.open = on;
       await later();
@@ -353,8 +392,9 @@ describe("on a phone the app has the whole screen", () => {
     await turn(false);
     expect(window.location.hash).toBe("");
     await turn(true);
-    await press("Start");
+    await press("Close");
     expect(window.location.hash).toBe("");
+    await press("Open");
     await picture();
     fireEvent.touchEnd(window);
     expect(ask).not.toHaveBeenCalled();
@@ -363,7 +403,8 @@ describe("on a phone the app has the whole screen", () => {
     localStorage.clear();
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { standalone: true }));
     open(`#${REFERENCE}`);
-    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Open" })).toBeEnabled();
+    await press("How this works");
     expect(screen.queryByText("Without the bars of Safari"), "he is there").toBeNull();
   });
 
@@ -440,7 +481,7 @@ describe("on a phone the app has the whole screen", () => {
 
   it("an iPhone has no such way: the menu opens. While he waits it asks whether to stop", async () => {
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     await back();
     expect(screen.getByRole("button", { name: "End it" })).toBeVisible();
     await back();
@@ -559,7 +600,7 @@ describe("a phone that was away", () => {
   it("finds its demo again when the browser had to close, with the link or without it", async () => {
     isPhone();
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     for (const hash of ["", `#${REFERENCE}`]) {
       thrownAway();
       open(hash);
@@ -570,7 +611,7 @@ describe("a phone that was away", () => {
     // Another link is another app, and the demo of the first tab stays where it is.
     thrownAway();
     open(`#${"o".repeat(43)}`);
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
     expect(kept()).toContain(started.viewer_key);
     // It is forgotten with the end of the demo.
     thrownAway();
@@ -583,7 +624,7 @@ describe("a phone that was away", () => {
   it("finds one that lasts an hour after a long wait, but does not look for one that is long over", async () => {
     isPhone();
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     thrownAway();
     vi.useFakeTimers({ now: Date.now() + 110 * 60_000 });
     open("");
@@ -591,7 +632,7 @@ describe("a phone that was away", () => {
     thrownAway();
     vi.setSystemTime(Date.now() + 5 * 60 * 60_000);
     open(`#${REFERENCE}`);
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
     expect(kept()).toBeNull();
   });
 
@@ -999,10 +1040,11 @@ describe("the direct way", () => {
   it("what he has chosen in this tab counts, also for a demo that the phone finds again", async () => {
     isPhone();
     open(`#${REFERENCE}`);
-    await press("Start");
+    await press("Open");
     cleanup();
     sessionStorage.clear();
     open(`#${"o".repeat(43)}`);
+    await press("How this works");
     fireEvent.click(apart());
     follow(REFERENCE);
     await allowed();

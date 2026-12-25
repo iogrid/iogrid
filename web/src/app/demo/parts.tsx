@@ -5,11 +5,10 @@ import { Power } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isPhone } from "@/lib/demo/calls";
 import type { Progress } from "@/lib/demo/progress";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { A_WAIT_ENDS, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
+import { A_WAIT_ENDS, LEAVE_IT_OPEN, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -102,14 +101,28 @@ export interface WaitingProps {
   progress?: Progress;
   happens: string;
   held: boolean;
-  /** Without a frame of its own. */
+  /** On the whole screen of a phone: without a frame, and only what he needs to know now. */
   plain?: boolean;
 }
 
 export function Waiting({ state, progress, happens, held, plain }: WaitingProps) {
   const inLine = state?.state === "waiting";
+  if (plain) {
+    return (
+      <div>
+        <p className="text-lg font-medium">{happens}</p>
+        <StartBar progress={progress} />
+        {inLine && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
+          </p>
+        )}
+        <p className="mt-4 text-sm">{stayHere(held)}</p>
+      </div>
+    );
+  }
   return (
-    <div className={plain ? undefined : "mt-6 rounded-lg border border-border p-4 sm:p-6"}>
+    <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
       <p className="text-lg font-medium">{happens}</p>
       {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
       <StartBar progress={progress} />
@@ -118,7 +131,7 @@ export function Waiting({ state, progress, happens, held, plain }: WaitingProps)
           {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
         </p>
       )}
-      {state && <p className="mt-4 text-sm">{stayHere(state, isPhone(), held)}</p>}
+      {state && <p className="mt-4 text-sm">{LEAVE_IT_OPEN}</p>}
       {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}
     </div>
   );
@@ -185,7 +198,7 @@ export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): v
           Enter
         </Button>
       </div>
-      <p id={`${id}-hint`} role="status" className="mt-1.5 min-h-5 text-sm text-muted-foreground">
+      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || !full) && "mt-1.5 min-h-5")}>
         {wanted ? "The app is waiting for text." : ""}
       </p>
       {!full && (

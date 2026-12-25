@@ -37,12 +37,11 @@ export function ended({ reason, idle_seconds: idle }: Pick<DemoState, "reason" |
 }
 
 /**
- * Beside "End the demo". Only a demo without a set end goes on until he ends it, and only a service
- * that says how long his page may be away ends it when the page is closed.
+ * Beside "End the demo". Only a service that says how long his page may be away ends the demo when
+ * the page is closed.
  */
-export function untilWhen({ left_seconds: left, away_seconds: away }: Partial<DemoState> = {}): string {
-  const on = left === undefined ? "The phone goes on until you end it." : "That deletes the phone, with everything in it.";
-  return away ? `${on} If you close this page, the demo ends soon after.` : on;
+export function untilWhen({ away_seconds: away }: Partial<DemoState> = {}): string {
+  return `That deletes the phone, with everything in it.${away ? " If you close this page, the demo ends soon after." : ""}`;
 }
 
 /** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
@@ -74,6 +73,9 @@ export const UNHEARD = say(
   "You have ended the demo.",
   "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted in a few minutes, along with everything you typed.",
 );
+
+/** Until the service has said the name. */
+export const THE_APP = "The app";
 
 /** What the phone is called. */
 const PHONES: Record<Platform, string> = { ios: "iPhone", android: "Android phone" };
@@ -123,14 +125,12 @@ export const A_WAIT_ENDS = "If no Mac becomes free for a long time, the demo end
 /** "2 minutes", "40 seconds" */
 const long = (seconds: number) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`);
 
-/** What the visitor has to do while he waits. `held`: this page keeps the screen on. */
-export function stayHere({ away_seconds: away }: DemoState, phone: boolean, held: boolean): string {
-  if (!phone) return "Leave this page open. You can switch to another tab: the title of this one changes when the app is ready.";
-  const back = away ? `come back within ${long(away)}, or the demo ends` : "come back soon";
-  return held
-    ? `Stay on this page: it keeps your screen on. If you have to leave, ${back}.`
-    : `Touch this page now and then: your phone will not let it keep the screen on, perhaps to save power. If the screen turns off, ${back}.`;
-}
+/** What a visitor at a computer has to do while he waits. */
+export const LEAVE_IT_OPEN = "Leave this page open. You can switch to another tab: the title of this one changes when the app is ready.";
+
+/** And one with a phone. `held`: this page keeps the screen on. */
+export const stayHere = (held: boolean): string =>
+  held ? "Stay on this page: it keeps your screen on." : "Stay on this page, and touch it now and then to keep your screen on.";
 
 /** While there is no connection. */
 export function isKept({ state, away_seconds: away }: DemoState): string {

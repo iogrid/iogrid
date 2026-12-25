@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { X } from "lucide-react";
+import { Smartphone, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { FocusedHeading } from "@/components/visitor-message";
@@ -11,6 +11,7 @@ import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { fromHomeScreen, goFull, hold, isApple, mayBeFull, useFull, useSideways } from "@/lib/demo/full-screen";
 import type { DemoState, Hello, ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
+import { THE_APP } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -18,8 +19,11 @@ import { Dot } from "./dot";
 import { Menu } from "./menu";
 import { End, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } from "./parts";
 
-/** The whole screen, and nothing of a website (globals.css, visitor-page.tsx). */
-export function Stage({ of, children }: { of: "app" | "wait"; children: React.ReactNode }) {
+/**
+ * The whole screen, and nothing of a website (globals.css, visitor-page.tsx). Without `of` it only
+ * lies on top of the website, for a browser that may still turn out to show that.
+ */
+export function Stage({ of, children }: { of?: "app" | "wait"; children: React.ReactNode }) {
   return (
     <div
       data-full={of}
@@ -33,29 +37,45 @@ export function Stage({ of, children }: { of: "app" | "wait"; children: React.Re
   );
 }
 
-/** The start of the demo, on the whole screen: the name of the app, how far it is, and how long it still takes. */
-export function FullWait({ app, title, onStop, ...waiting }: WaitingProps & { app: string; title: string; onStop?(): void }) {
+/** The name in the middle. */
+export const NAME = "mt-4 text-balance text-2xl font-bold tracking-tight";
+
+/**
+ * The screen until the app is there: its tile, its name, and what there is to do or to know. The
+ * first two keep their place from the page before the start to the end of the wait, so that the one
+ * goes over into the other.
+ */
+export function Cover({ app, title, children }: { app: string; title: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="absolute inset-0 overflow-y-auto overscroll-contain bg-background pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1.5rem,env(safe-area-inset-left))] pr-[max(1.5rem,env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))]">
-      <div className="mx-auto flex min-h-full w-full max-w-sm flex-col justify-center gap-6 landscape:max-w-3xl landscape:flex-row landscape:items-center landscape:gap-12">
+      <div className="mx-auto flex min-h-full w-full max-w-sm flex-col gap-6 portrait:pt-[max(0px,calc(50cqh-17rem))] landscape:max-w-3xl landscape:flex-row landscape:items-center landscape:gap-12">
         <div className="flex flex-col items-center text-center landscape:w-56 landscape:shrink-0">
           {/* Our service knows the name of the app, and not its picture. */}
           <span aria-hidden="true" className="flex h-20 w-20 items-center justify-center rounded-[1.375rem] bg-primary text-4xl font-bold text-primary-foreground shadow-lg">
-            {app === THE_APP ? "" : [...app][0]!.toUpperCase()}
+            {app === THE_APP ? <Smartphone className="h-10 w-10" strokeWidth={1.75} /> : [...app][0]!.toUpperCase()}
           </span>
-          <FocusedHeading className="mt-4 text-balance text-2xl font-bold tracking-tight">{title}</FocusedHeading>
+          {title}
         </div>
-        <div className="min-w-0 landscape:flex-1">
-          <Waiting {...waiting} plain />
-          {onStop && <End text="Stop waiting" className="mt-6 w-full" onEnd={onStop} />}
-        </div>
+        <div className="flex min-w-0 flex-1 flex-col">{children}</div>
       </div>
     </div>
   );
 }
 
-/** Until the service has said the name. */
-export const THE_APP = "The app";
+/** The start of the demo: how far it is, and how long it still takes. */
+export function FullWait({ app, title, onStop, ...waiting }: WaitingProps & { app: string; title: string; onStop?(): void }) {
+  return (
+    <Cover app={app} title={<FocusedHeading className={NAME}>{title}</FocusedHeading>}>
+      <Waiting {...waiting} plain />
+      {/* Not where "Open" was: a second tap on that must not stop what it has begun. */}
+      {onStop && (
+        <div className="mt-auto pt-6">
+          <End text="Stop waiting" className="w-full" onEnd={onStop} />
+        </div>
+      )}
+    </Cover>
+  );
+}
 
 interface Props extends WaitingProps {
   app: string;

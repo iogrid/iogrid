@@ -323,13 +323,14 @@ describe("words", () => {
     expect(Object.keys(REFUSALS).filter((c) => !["link_incomplete", "offline", "failed"].includes(c)).sort()).toEqual(start.sort());
   });
 
-  it("the phone goes on until its visitor ends it, unless the service has named an end", () => {
-    const [on, closes] = [/goes on until you end it/, /If you close this page, the demo ends soon after/];
-    expect(untilWhen({ away_seconds: 300 })).toMatch(on);
+  it("beside the end stands what it does, and what a closed page does where the service has said so", () => {
+    const closes = /If you close this page, the demo ends soon after/;
     expect(untilWhen({ away_seconds: 300 })).toMatch(closes);
-    expect(untilWhen({ away_seconds: 300, left_seconds: 90 }), "a promise that is not true").not.toMatch(on);
-    expect(untilWhen({ away_seconds: 300, left_seconds: 90 })).toMatch(closes);
     expect(untilWhen({}), "a service that does not end it says nothing").not.toMatch(closes);
+    for (const s of [undefined, {}, { away_seconds: 300 }]) {
+      expect(untilWhen(s)).toMatch(/^That deletes the phone, with everything in it\./);
+      expect(untilWhen(s), "a promise that is not true yet").not.toMatch(/goes on/);
+    }
   });
 
   it("the state while waiting says only what was measured", () => {
