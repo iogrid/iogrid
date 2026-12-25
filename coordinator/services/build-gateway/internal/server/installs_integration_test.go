@@ -317,19 +317,70 @@ func TestOwnLinkWorksOnce(t *testing.T) {
 
 func TestLookingDoesNotUseTheLink(t *testing.T) {
 	p := newPhones(t, install.Limits{}, nil)
-	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
+	l := p.linkAnswer("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")), "")
+	ref := l.reference(t)
 	for range 20 {
 		var got map[string]any
 		if err := json.Unmarshal(p.wants("look", 200, "", "POST", "/v1/install-links/lookup", "", refBody(ref)), &got); err != nil {
 			t.Fatal(err)
 		}
-		if size, _ := got["size"].(float64); got["kind"] != "own" || got["name"] != "My Demo" || got["maker"] != "" || got["usable"] != true || size < 400 || len(got) != 5 {
+		if size, _ := got["size"].(float64); got["kind"] != "own" || got["name"] != "My Demo" || got["maker"] != "" || got["usable"] != true || size < 400 || got["minimum_ios"] != "17.0" || len(got) != 7 {
 			t.Fatalf("answer: %v", got)
+		}
+		if end, err := time.Parse(time.RFC3339, fmt.Sprint(got["expires_at"])); err != nil || end.Sub(l.ExpiresAt).Abs() > time.Second {
+			t.Fatalf("it ends at %v, and its maker heard %v", got["expires_at"], l.ExpiresAt)
 		}
 	}
 	if in := p.redeem(ref); len(in.Key) != 43 {
 		t.Errorf("no key: %+v", in)
 	}
+}
+
+// The page behind the link is on another host than this service. Its browser asks first, and
+// hides every answer that does not name the page's website, a refusal and its Retry-After too.
+func TestInstalls_ThePageBehindTheLink(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
+	const look, page = "/v1/install-links/lookup", "https://example.org"
+	from := func(origin, method, path, body string) (int, http.Header) {
+		t.Helper()
+		status, _, _, h := p.ask(0, method, path, "", body, "Origin", origin, "Content-Type", "application/json")
+		if h.Get("Cache-Control") != "no-store" || h.Get("Access-Control-Allow-Credentials") != "" {
+			t.Errorf("%s %s from %s: %v", method, path, origin, h)
+		}
+		return status, h
+	}
+	status, h := from(page, "OPTIONS", look, "")
+	if status != 204 || h.Get("Access-Control-Allow-Origin") != page || h.Get("Access-Control-Allow-Methods") != "POST" ||
+		h.Get("Access-Control-Allow-Headers") != "Content-Type" || h.Get("Vary") != "Origin" {
+		t.Errorf("the browser asks: %d, %v", status, h)
+	}
+	reads := func(what string, want int, ref string) {
+		t.Helper()
+		if status, h := from(page, "POST", look, refBody(ref)); status != want || h.Get("Access-Control-Allow-Origin") != page ||
+			h.Get("Access-Control-Expose-Headers") != "Retry-After" || (want == 503) != (h.Get("Retry-After") != "") {
+			t.Errorf("%s: %d, %v", what, status, h)
+		}
+	}
+	reads("a good link", 200, ref)
+	reads("an unknown one", 404, install.NewSecret().Reveal())
+	p.askingFails(errors.New("away"))
+	reads("nobody knows the Mac", 503, ref)
+	p.askingFails(nil)
+
+	// Another website, and the call that uses a link up.
+	for _, c := range []struct{ origin, path string }{
+		{"https://evil.example", look}, {"http://example.org", look}, {"https://example.org.evil.example", look}, {"null", look}, {page, "/v1/installs"},
+	} {
+		if status, h := from(c.origin, "OPTIONS", c.path, ""); status != 405 || h.Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s asks for %s: %d, %v", c.origin, c.path, status, h)
+		}
+		if _, h := from(c.origin, "POST", c.path, refBody("")); h.Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s may read %s: %v", c.origin, c.path, h)
+		}
+	}
+	p.redeem(ref)
+	reads("a used one", 410, ref)
 }
 
 func TestUnknownIsNotUsed(t *testing.T) {

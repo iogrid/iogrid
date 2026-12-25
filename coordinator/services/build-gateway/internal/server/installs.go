@@ -48,7 +48,7 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 	h.often = &secretLimit{most: perSecret, now: time.Now}
 	// Each path has a router of its own, so that noStore also sees what no route takes.
 	r.Route("/v1/install-links", func(r chi.Router) {
-		r.Use(noStore, h.needInstalls)
+		r.Use(noStore, h.forLinkPage, h.needInstalls)
 		r.With(limit).Post("/lookup", h.lookupLink)
 	})
 	r.Route("/v1/installs", func(r chi.Router) {
@@ -112,6 +112,28 @@ func noStoreForLinks(next http.Handler) http.Handler {
 func noStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// forLinkPage lets the page behind a link read the answers, the refusals too: it is on another
+// host, and a browser gives a page such an answer only if the answer names its website. That is
+// no protection. Everybody else gets the same answers as before, and the reference alone is the
+// right. A page never uses a link up, so /v1/installs has none of this.
+func (h *handlers) forLinkPage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); origin != "" && origin == h.deps.InstallBase {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
+			if r.Method == http.MethodOptions { // the browser asks before it sends JSON
+				w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -262,9 +284,11 @@ type lookupAnswer struct {
 	Name string `json:"name"`
 	// Maker is empty: nobody has checked a name yet, and one that is only claimed would help
 	// whoever claims to be somebody else.
-	Maker  string `json:"maker"`
-	Size   int64  `json:"size"`
-	Usable bool   `json:"usable"`
+	Maker      string    `json:"maker"`
+	Size       int64     `json:"size"`
+	MinimumIOS string    `json:"minimum_ios"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	Usable     bool      `json:"usable"`
 }
 
 func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +301,8 @@ func (h *handlers) lookupLink(w http.ResponseWriter, r *http.Request) {
 		h.installError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, lookupAnswer{Kind: l.Kind, Name: l.File.Facts.App.Name, Size: l.File.Bytes, Usable: true})
+	app := l.File.Facts.App
+	writeJSON(w, http.StatusOK, lookupAnswer{Kind: l.Kind, Name: app.Name, Size: l.File.Bytes, MinimumIOS: app.MinimumOS, ExpiresAt: l.ExpiresAt.UTC(), Usable: true})
 }
 
 type statementJSON struct {
