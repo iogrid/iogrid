@@ -113,5 +113,6 @@ with tempfile.TemporaryFile() as f:
   shutdown)
     kill "$(cat "$HOME/../pid")"
     rm -f "$HOME/../pid" "$HOME/../ready" "$root/mounted" "$root/proc/sys/fs/binfmt_misc/register" ;;
-  # These have nothing to do here: adb apksigner chown dpkg resize2fs sync systemctl udevadm usermod
+  # These have nothing to do here: adb apksigner chown dpkg g++ make resize2fs sync systemctl
+  # udevadm usermod
 esac

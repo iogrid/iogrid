@@ -76,7 +76,7 @@ pub use mac::TOOLS;
 use measured::Measured;
 use native::Native;
 use place::Place;
-use platform::Platform;
+use platform::{Platform, IPHONE_MIB};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -188,8 +188,8 @@ pub struct Host {
     pub cpus: usize,
 }
 
-/// Memory that a Mac needs for one VM of 8 GB beside macOS and the owner's programs, and
-/// for two, in GB. Two run only if the owner asks for two.
+/// Memory that a Mac needs for one VM with macOS, of 8 GB, beside macOS itself and the
+/// owner's programs, and for two, in GB. Two run only if the owner asks for two.
 const MEMORY_FOR_ONE: u64 = 16;
 const MEMORY_FOR_TWO: u64 = 24;
 /// What of the memory stays for macOS and the owner's programs, in MiB (the contract
@@ -199,7 +199,7 @@ const MEMORY_FOR_THE_OWNER: u64 = 4096;
 const CPUS_FOR_THE_OWNER: usize = 2;
 
 impl Host {
-    /// How many VMs this Mac can carry. Apple allows two at a time.
+    /// How many VMs with macOS this Mac can carry. Apple allows two at a time.
     fn most_vms(self) -> Result<usize, String> {
         if self.memory_gb < MEMORY_FOR_ONE {
             return Err(format!(
@@ -217,11 +217,6 @@ impl Host {
         }
         let two = self.memory_gb >= MEMORY_FOR_TWO && for_vms >= 2 * FEWEST_CPUS;
         Ok(if two { 2 } else { 1 })
-    }
-
-    /// The most memory that one more VM can have, in MiB, while others have `taken`.
-    fn memory_beside(self, taken: u64) -> u64 {
-        (self.memory_gb * 1024).saturating_sub(MEMORY_FOR_THE_OWNER + taken)
     }
 }
 
@@ -338,9 +333,10 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// `max_builds` is 1 or 2, and 1 on a Mac that cannot carry two VMs. `keep_images` is
-    /// how many images stay when there is a new one. No build starts with less than
-    /// `min_free_gb` of free space.
+    /// `max_builds` is 1 or 2. On a Mac that cannot carry two VMs with macOS, 2 are at most
+    /// one for the iPhone and one for Android beside it. `keep_images` is how many images
+    /// stay when there is a new one. No build starts with less than `min_free_gb` of free
+    /// space.
     pub fn new(
         state_dir: PathBuf,
         max_builds: usize,
@@ -412,14 +408,51 @@ impl Settings {
         self
     }
 
-    /// How many VMs run at the same time.
-    fn vms(&self) -> usize {
+    /// How many VMs with macOS run at the same time.
+    fn iphones(&self) -> usize {
         self.host.most_vms().unwrap_or(1).min(self.max_builds)
     }
 
+    /// How many VMs run at the same time. Where Android builds are allowed, [`Self::memory`]
+    /// says which ones fit beside each other. Each needs [`FEWEST_CPUS`], and all together
+    /// never have more than this Mac.
+    fn vms(&self) -> usize {
+        if self.platforms.contains(&Platform::Android) {
+            self.max_builds.min((self.host.cpus / FEWEST_CPUS).max(1))
+        } else {
+            self.iphones()
+        }
+    }
+
+    /// What all VMs together can have of the memory, in MiB.
+    fn memory(&self) -> u64 {
+        let all = (self.host.memory_gb * 1024).saturating_sub(MEMORY_FOR_THE_OWNER);
+        if self.vms() > self.iphones() {
+            // Never two for the iPhone, also where only the processors are too few for them.
+            all.min(2 * IPHONE_MIB - 1)
+        } else {
+            all
+        }
+    }
+
+    /// The most that one VM gets. Those that may run at the same time never have more than
+    /// this Mac, also when one of them is a demo that mostly waits for its visitor: how many
+    /// a VM has is fixed when it starts, and nobody knows then what comes beside it.
     fn cpus_of_a_vm(&self) -> usize {
         let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
         (for_vms / self.vms()).max(FEWEST_CPUS)
+    }
+
+    /// For an owner who wants two builds at a time on a Mac that does not carry any two.
+    fn fewer_than_wanted(&self) -> Option<&'static str> {
+        if self.vms() < self.max_builds {
+            return Some("this Mac carries only one build at a time");
+        }
+        let iphone = self.platforms.contains(&Platform::Ios);
+        (iphone && self.iphones() < self.max_builds).then_some(
+            "this Mac carries only one build for the iPhone at a time, and beside it one for \
+             Android that fits into the memory",
+        )
     }
 }
 
@@ -443,8 +476,9 @@ type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
 /// Runs the builds of this Mac.
 pub struct Runner {
     kind: RunnerKind,
-    host: Host,
     max_builds: usize,
+    /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
+    memory: u64,
     limits: Limits,
     df: String,
     /// The state folder: builds take space there, and the key for their results is in it.
@@ -468,14 +502,9 @@ pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, S
         }
         Ok(plan)
     });
-    match plan.as_ref().map(|plan| plan.0) {
-        Ok(RunnerKind::Tart) => {
-            let (vms, wanted) = (settings.vms(), settings.max_builds);
-            if vms < wanted {
-                tracing::warn!(host = ?settings.host, "this Mac carries only one build at a time");
-            }
-        }
-        Ok(RunnerKind::Native) => tracing::warn!(
+    match &plan {
+        Ok((RunnerKind::Tart, _)) => {}
+        Ok((RunnerKind::Native, _)) => tracing::warn!(
             "iOS builds run straight on this Mac without isolation, \
              because its owner set ios_runner = \"native\""
         ),
@@ -488,6 +517,11 @@ pub fn runner_for(choice: RunnerChoice, settings: &Settings) -> Result<Runner, S
     let (kind, platforms) = plan?;
     let mut settings = settings.clone();
     settings.platforms = platforms;
+    if kind == RunnerKind::Tart {
+        if let Some(fewer) = settings.fewer_than_wanted() {
+            tracing::warn!(host = ?settings.host, "{fewer}");
+        }
+    }
     Ok(Runner::new(kind, &settings))
 }
 
@@ -500,13 +534,14 @@ pub async fn sweep(settings: &Settings) {
 
 impl Runner {
     fn new(kind: RunnerKind, settings: &Settings) -> Self {
+        let (max_builds, memory) = match kind {
+            RunnerKind::Tart => (settings.vms(), settings.memory()),
+            RunnerKind::Native => (settings.max_builds, 0),
+        };
         Self {
             kind,
-            host: settings.host,
-            max_builds: match kind {
-                RunnerKind::Tart => settings.vms(),
-                RunnerKind::Native => settings.max_builds,
-            },
+            max_builds,
+            memory,
             limits: settings.limits,
             df: settings.tools.df.clone(),
             disk: settings.state_dir.clone(),

@@ -52,14 +52,20 @@ in events and in the daemon, and `android_build` in the table of `workloads-svc`
 | Parameter | |
 |---|---|
 | `platforms` | `ios,android`: what the owner allows and the provider can do. Missing: `ios`. Words that are not known are left out. Without `ios` in it no iPhone order comes |
-| `memory_mib` | the most memory that this provider can give to one more machine now: without what its running machines have, what the orders need that it has not begun yet, and 4096 for itself. Missing or no number: 0 |
+| `memory_mib` | the most memory that this provider can give to one more machine now: without what its running machines have, what the orders need that it has not begun yet, and 4096 for itself. No number: 0. Missing: 0 for an Android order; the program is one for the iPhone alone, and memory is no question for it, as ever |
+| `machines_mib` | the most memory that all its machines can have together. With it the service sees which orders `memory_mib` is already without, and takes none off twice. Missing: the next order that needs memory waits until the ones before it have begun |
 | `images` | is sent with every poll that has `android`, and names every image that is ready there. Until now it came only with `cannot_fetch`; what it means for the iPhone is unchanged |
 
 `max_builds`, `cannot_build`, `cannot_start`, `cannot_fetch`, `protocol` stay, and count for both platforms together.
 
 An Android order goes to a provider only when **all** of these hold (section `choices`): `android` is in `platforms`; `runner` is not `native`; the
 provider is trusted, or the order has `any_owner`; `images` has its image and `cannot_start` has not; `cannot_build` is empty; its `memory_mib`
-is not more than the poll's; there is room in `max_builds`. Of the Android orders in one answer the memory is added up; an iPhone order counts 8192.
+is not more than the poll's; there is room in `max_builds`. An iPhone order needs 8192, and a poll with `memory_mib` that says less gets none. The memory of
+all orders in one answer is added up.
+
+An order that waits only because the memory is taken holds back those behind it in the line: such a one goes to this provider only if it would also fit beside the
+one that waits. So smaller orders never take the memory for which a bigger one waits. Only builds do go past where the one that waits could not begin beside the demos that run there, as nobody knows when a demo ends. Where that memory is only still taken by a machine whose order is over,
+the poll brings nothing from behind the one that waits: the next poll finds the memory free. That needs `machines_mib`; without it a smaller one may still go first.
 
 What the customer reads while he waits says "machine", not "Mac", for an Android order.
 
@@ -70,7 +76,7 @@ Section `assignments`. As in ADR 0003, section 3, and:
 | Field | For the iPhone | For Android |
 |---|---|---|
 | `platform` | `ios`; missing from an older service | `android` |
-| `image` | the same as `tart_image` | the image, for example `iogrid-android:1` |
+| `image` | the same as `tart_image` | `iogrid-android:1`, the machine of section 5. It is a name and no version: a provider renews its image and says the same name |
 | `tart_image`, `xcode_version` | as ever | not there |
 | `memory_mib` | not there: 8192, as ever | what the machine gets |
 | `native_allowed` | as ever | always `false` |
@@ -93,7 +99,8 @@ An arm64 Debian 13 in a virtual machine of its own, for one order. It can run x8
 | | |
 |---|---|
 | user | `admin`, with `sudo` and Docker. The shell is `bash -lc`, in the project folder `$HOME/build/repo` |
-| there | JDK 17 (`JAVA_HOME`), Node 22, `git`, `adb`, `apksigner` (both from Debian) |
+| there | JDK 17 (`JAVA_HOME`), Node 22, `git`, `adb`, `apksigner` (both from Debian). From 0.1.6 of the provider's program on also `make`, `g++` and `python3`, for npm packages with a part in C or C++ |
+| React Native | from 0.1.6 on `~/.gradle/init.d/iogrid.gradle` names Hermes' compiler to its Gradle plugin, which knows none for Linux on arm64. An app that names one itself (`hermesCommand`) keeps it |
 | Google's kit | `ANDROID_HOME` and `ANDROID_SDK_ROOT`: `/opt/android-kit`, writable, with `platform-tools`, one platform, one version of the build tools, and `licenses/`. What else a project names Gradle fetches there by itself |
 | in the environment | `IOGRID_PLATFORM=android` (from now on also `ios` in the machine for the iPhone), and what the order sets |
 | `ANDROID_SERIAL` | `127.0.0.1:5555`: the phone of this machine, once it is started |

@@ -337,14 +337,14 @@ export class IosBuildRequest extends Message<IosBuildRequest> {
   artifactGuestPath = "";
 
   /**
-   * VM CPU cores (daemon clamps to >=1).
+   * VM CPU cores. 0 = not said: as many as the provider gives to one VM.
    *
    * @generated from field: uint32 cpu = 11;
    */
   cpu = 0;
 
   /**
-   * VM memory in MiB (daemon clamps to >=2048).
+   * VM memory in MiB. The daemon does not read it: every such VM has 8192.
    *
    * @generated from field: uint32 memory_mib = 12;
    */

@@ -190,8 +190,13 @@ type Mac struct {
 	// Platforms are those that it takes; nil if it did not say, which is iOS alone.
 	Platforms []string
 	// MemoryMiB is the most memory that it can give to one more machine now; 0 if it did
-	// not say. Only an Android build asks for it.
-	MemoryMiB int
+	// not say. A program that takes no Android builds never does (SaysMemory is false), and
+	// only an Android build needs that it does.
+	MemoryMiB  int
+	SaysMemory bool
+	// MachinesMiB is the memory that all its machines can have together; 0 if it did not say.
+	// It is for the answer to this poll, and nobody keeps it.
+	MachinesMiB int
 	// Protocol is what its program understands: 2 is ADR 0003, below that it knows
 	// only the fields from before.
 	Protocol int
