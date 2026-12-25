@@ -45,7 +45,7 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
 
 - `grant` (once per id, which the operator's form makes when it opens) and `topup` (once per receipt of Ping) add to
   `available`. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge, `refund`
-  gives the whole charge back; on an open hold, `refund` is a `close` with nothing. An id with other content: `409`. `freeze`
+  gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md)); on an open hold, `refund` is a `close` with nothing. An id with other content: `409`. `freeze`
   and `unfreeze` move nothing and keep who and why.
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".

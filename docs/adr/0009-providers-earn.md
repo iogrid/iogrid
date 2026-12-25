@@ -24,7 +24,8 @@ lists what is missing for that.
 
 ### 1. The fact: a charged build is closed
 
-An earning is written **in the same transaction as the close of a hold** with at least one charged minute, one row for one build (`earning`, its key is the build). Whoever cannot charge
+An earning is written **in the same transaction as the close of a hold** with at least one charged minute, one row for one build (`earning`, its key is the build). A phone that stays open is charged slice by slice, and
+each slice is a part of the build with a row of its own: [section 10](#10-a-phone-that-runs-for-days-an-earning-for-every-slice). Whoever cannot charge
 cannot earn: no route and no function writes an earning alone. A Mac's own report never makes one; the minutes are those that `build-gateway` measured and the customer paid for.
 
 `close` gets two facts more from `build-gateway`: **who owns the Mac at the end of the build**, and **who ordered the build**. The row keeps both, the Mac, the minutes, the charge, the share
@@ -43,7 +44,7 @@ A new share is a new decision and counts for builds closed after it. The 98 % an
 
 Amounts are GRID of one network (`network`, today only `devnet`). They are never added to dollars or to GRID of another network, and nothing earned on a test network ever becomes real money.
 
-*Rejected:* a stored balance per owner (a second truth to keep in step; a payout names whole builds, so the sum over the builds is the balance).
+*Rejected:* a stored balance per owner (a second truth to keep in step; a payout names whole builds, or whole parts of them, so the sum over these is the balance).
 
 ### 3. Which builds earn
 
@@ -65,7 +66,7 @@ changed setting never moves an earning that exists. It is there for a refund and
 
 | What happens | Before the payout | In a payout or paid |
 |---|---|---|
-| **Refund** of the build | the exact reverse: the customer gets his credit, the earning is taken back whole, both in one transaction. The database takes it back as part of the entry of the refund, so a version of `billing-svc` that knows no earnings, during a roll-out or after a return to it, does the same | **refused** (`already_paid_out`), by the database for every version. An operator who still wants to help the customer gives him credit; that costs us, not the owner |
+| **Refund** of the build | the exact reverse: the customer gets his credit, the earning is taken back whole, both in one transaction. The database takes it back as part of the entry of the refund, so a version of `billing-svc` that knows no earnings, during a roll-out or after a return to it, does the same | **refused** (`already_paid_out`), by the database for every version. An operator who still wants to help the customer gives him credit; that costs us, not the owner. A phone of which only some parts are in a payout: the other parts are taken back ([section 10](#10-a-phone-that-runs-for-days-an-earning-for-every-slice)) |
 | **Freeze** of the customer's workspace | its earnings stay earned but are not payable until the freeze ends | nothing is taken back |
 | **Stop** of the owner by an operator (with a reason, kept for ever) | he goes on earning, nothing is payable, no payout is made | a payout that was not signed yet is withdrawn and its builds are earned again; a signed one runs to its end |
 
@@ -96,16 +97,17 @@ changed setting never moves an earning that exists. It is there for a refund and
 |---|---|
 | Rhythm | by itself, `IOGRID_PAYOUT_EVERY` after the last one of the same owner: 24 hours, on the test network 10 minutes. Never two open ones of an owner at a time: a rule of the database. No button and no route: what does not exist cannot be called |
 | What keeps a build from being paid twice | not the rhythm: a build is in one payout at a time (a unique index), and a payout has one signed transfer at a time (section 8) |
-| What is in it | whole builds of one owner, the oldest first |
+| What is in it | whole builds, or whole parts of a phone, of one owner, the oldest first |
 | Smallest payout | 10 GRID, about 24 paid minutes; on the test network 1 GRID, 3 paid minutes. Less waits. One exception: when the next build would not fit into the limit of a whole day together with the little that is there, the little goes out alone, else both would wait for ever |
 | After one that came back | the wait doubles with each one to the same wallet, up to a day: a wallet that cannot take the token must not eat the fees |
-| Limit | 1,000 GRID for an owner and a day, 10,000 GRID for all together and a day (ASSUMED). The rest waits for the next day; the limit for all raises an alarm. A build whose share alone is above the limit of an owner is left out, holds up no other, and raises an alarm: somebody refunds it or raises the limit |
+| Limit | **5,000 GRID for an owner and a day, 50,000 GRID for all together and a day** (ASSUMED). It must never hold back what one Mac honestly earns: with two machines that work all day it earns 2 × 1,440 minutes × 0.5 GRID × 85 % = 1,224 GRID, so the limit is about four such Macs of one owner. The rest waits for the next day; the limit for all raises an alarm. A build or a part whose share alone is above the limit of an owner is left out, holds up no other, and raises an alarm: somebody refunds it or raises the limit |
+| Which day | the one on which the transfer is **signed**, for both services: a payout that was approved before midnight and goes out after it counts on the new day, and one that is approved and not signed counts on each day until it is |
 | An owner who gets nothing | once a day an alarm, when an owner had enough to be paid and a wallet that could be paid to for longer than the rhythm and a day, and got no payout |
 | Kept by | the ledger when it makes a payout, **and again by the paying service from its own settings** before it signs. The lower one counts |
 
 A payout is a row `owner_payout` with its builds in `owner_payout_item`, written in one transaction. That row is the approval and the queue in one (transactional outbox, read by its only consumer). A build is in at most one payout that has not come back: a unique index.
 
-*Rejected:* a payout for every build (a fee and an account to open for 4 GRID). A button "Pay me now" (a route that moves money, for nothing that a short rhythm does not give). A fixed hour or day for payouts, and one payout for an owner and a day as the rule against paying twice (it held up who tries it, and the build and the signed transfer hold without it).
+*Rejected:* a count of `payout-svc` by the day of the approval (that day is written by the ledger: whoever took it over could spread forged payouts over days, and this limit is there against him). A payout for every build (a fee and an account to open for 4 GRID). A button "Pay me now" (a route that moves money, for nothing that a short rhythm does not give). A fixed hour or day for payouts, and one payout for an owner and a day as the rule against paying twice (it held up who tries it, and the build and the signed transfer hold without it).
 
 ### 7. The paying service: `payout-svc`
 
@@ -147,13 +149,35 @@ The chain knows no "once". So: **at least once, with a message that the chain it
 ### 9. After a restore of the database
 
 The ledger goes back, the chain does not. A payout that was sent after the copy is gone from the ledger, and its builds look payable. So the service keeps the wallet's own history against its attempts: **every transfer out of the wallet that no attempt names stops all payouts** and raises an alarm, before anything is signed.
-It looks before every round that signs and at least every hour, from its last look on, with the hour before read twice, and it signs nothing when the node does not reach back so far. An operator enters what the chain shows as paid; then it goes on ([RUNBOOKS, section 10](../RUNBOOKS.md#10-paying-the-owners-of-macs)).
+It looks before every round that signs and at least every hour, from its last look on, with the hour before read twice, and it signs nothing when the node does not reach back so far. The time of a look is the time of the last final block that it saw, never the clock of our own: a clock that was ahead for a while would hide what the wallet did in that time. An operator enters what the chain shows as paid; then it goes on ([RUNBOOKS, section 10](../RUNBOOKS.md#10-paying-the-owners-of-macs)).
 
 A restore while the service works is the worse case: between two of its rounds a payout that it has just signed is open again. So it keeps its newest attempt in its memory, outside of the database, and looks for it at the start of each round and in the very statement that writes the next attempt. Not there: nothing goes out until a person starts it again. Started again it knows nothing, waits for the 300 blocks of section 8, and finds what is missing in the wallet's history.
 
 **A transaction that nobody can read.** Anyone can send something to the wallet, also in a form that our node does not give out. The service cannot tell whether our key signed it, so it signs nothing, and the alarm names the transaction. A person looks it up in the explorer and enters it with one line; the payouts go on. *Rejected:* to pass over it (a payout that the books lost could hide there), and to trust the list of names that some nodes give in its place (they are not signed for).
 
 *Rejected:* a counter of our own in a file or in the cluster. It is one more store to keep and to restore, and after a start the history of the wallet says the same and nobody can take it back.
+
+### 10. A phone that runs for days: an earning for every slice
+
+A simulator or emulator that a customer keeps open is charged while it runs: every slice of 10 minutes is taken from his credit when the next one is reserved ([ADR 0004](./0004-paying-for-builds.md)). A phone may stay for weeks, or for good.
+An owner who is paid at its end would wait for weeks, or for ever. So:
+
+**Each charged slice is a part of the build, and each part is an earning of its own**, written in the same transaction as the renewal of the hold. Part 1, 2, 3 … are the slices, part 0 is what the close charges: the whole of a build, or the rest of a phone after its last slice. Everything
+that this record says of a build holds for a part: its own minutes and charge, 85 %, the moment from which it can be paid, one payout at a time (the unique index is now on build **and** part). A phone of 40 days is paid out like many small builds, on the test network every few minutes.
+
+- **What is charged** is what `build-gateway` measured since the start, less what was charged before. The number only grows: a renewal that is repeated, comes late or says less charges nothing and earns nothing. Never more than what was reserved, so the customer's credit covers every part, and a payout is always covered by a charge.
+- **Time without a connection** to the Mac is not charged, and so not earned. `build-gateway` leaves it out of the minutes that it sends; the ledger needs to know nothing of it.
+- **Whose Mac:** the first charged slice fixes the Mac. A slice or a close that names another one charges nothing more and raises an alarm. When the Mac changes hands while the phone runs, each part belongs to him who owned it then.
+- **The close** charges the rest. One that says less than the slices did takes nothing back, and one that says nothing keeps what they charged.
+- **A refund treats every part like a small build of its own.** Parts that are in no payout come back: the customer gets their charge as credit, the owner loses them. A part that is in a payout or paid stays with the owner and stays charged; if an operator wants to give the customer that as well, he gives him credit, **and we bear it**.
+  On the test network that is everything older than about 20 minutes, with the settings of real money everything older than a week. When every part is in a payout, the refund is refused, as for a build. A phone that still runs is closed first, with what its slices charged. One refund for a build, as before.
+- **His page shows one line for a phone**, "Still running", that grows, and says how much of it is paid. The payouts name the phone once with the minutes that are in each.
+
+*Patterns:* a prepaid quota that is renewed (RFC 8506); settlement by the piece; idempotency by a natural key (build, part) and by a count that only grows; still one local transaction and one bounded context.
+*Rejected:* **one row that grows** (an earning that is in a payout must never change, and a row can be in one payout only). **A hold for every slice** (one phone would be a thousand builds for the customer, for the limits and for the refund). **Paying from the clock of the Mac or from its reports** (section 1).
+**All or nothing for a refund** (after 20 minutes nobody could give back the last hour of a phone that hung). **Taking paid parts back from later ones** (section 4: a provider must not owe because a customer complains).
+
+A Mac with two phones that never stop writes about 105,000 rows in a year. They are added up for the page; nothing is thrown away.
 
 ## STRIDE for what is new
 
@@ -164,6 +188,8 @@ A restore while the service works is the worse case: between two of its rounds a
 | | Another site lets an owner sign our text | the text names the site on which it may be signed, and tells him so |
 | **T** | A row in `owner_payout` is forged by whoever takes over `billing-svc` | what it can take is limited: the paying service checks builds, wallet signature and its own limits. Whole false builds it can still invent, up to the limit of a day: "Before real money" |
 | | An earning is raised or moved to another owner | immutable by trigger, the share is a check of the database |
+| | A slice is sent twice, late, or with more minutes than were reserved | the minutes only grow and end at what was reserved; build and part are the key |
+| | A clock that is wrong writes a look or a payout into the future | the look has the time of the chain; a payout of the future holds up no other and no alarm |
 | **R** | "I never got it" | every payout shows its builds and the signature that anyone can look up |
 | | "I did not stop him" | a stop, a refund and a freeze keep who and why for ever |
 | **I** | A provider learns who his customers are | his page shows the build's number, minutes and amount; no workspace, no name, no app |
@@ -176,12 +202,12 @@ A restore while the service works is the worse case: between two of its rounds a
 
 ## What the provider sees
 
-His page says earned, payable (with the moment), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. For the page is the only place where he can be sure to see it:
+His page says earned, payable (with the moment), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. A phone that still runs is one line that grows, not one for every slice. For the page is the only place where he can be sure to see it:
 a wallet app may receive the test token and neither list it nor send it on, and the page says so in one sentence.
 
 ## Books, checked every day
 
-`billing-svc` compares and raises an alarm: every charged and not refunded hold has one earning and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout.
+`billing-svc` compares and raises an alarm: the earnings of every charged and not refunded hold, one for a build and one for every slice of a phone, make its charge and its minutes, and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout.
 
 ## Before real money
 
@@ -197,13 +223,15 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | a | Table `earning`; written by `close`, taken back by `refund`; `owner_payout` and `owner_payout_item` as tables; reading calls; the page with earned, payable, paid and the builds of each; old figures out | one build once; repeated and different close; **F** refund against payout at the same time; own Mac; unknown owner |
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
-| d | From others: `build-gateway` sends owner and orderer with `close` | |
+| d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
+| e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
 
 ## Consequences
 
 - For the first time a provider sees what he earned, from builds that somebody paid for, and why a build earned nothing.
 - One service and one database login more. The old figures of trials disappear from the page; the rows stay as a record.
 - With the strict settings of real money a provider with little work waits long for his first 10 GRID. On the test network the GRID arrives within about half an hour.
-- A refund after the payout costs us.
+- A refund after the payout costs us. For a phone that is the greater part of it, because its owner is paid while it runs.
+- `billing-svc` with migration 0019 goes in first, then `payout-svc`, then `build-gateway` with the new fields. Until the last one a phone earns at its end, as before.
 
 **Status:** Accepted
