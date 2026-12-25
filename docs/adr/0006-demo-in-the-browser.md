@@ -107,12 +107,13 @@ for. Until then a demo ended 10 minutes after the first picture, after 2 minutes
 closed; a link lived for 7 days and 20 starts, and a workspace had 100 starts a day. All of that is gone as a default. Three kinds of
 limits stay, and nothing else ends a phone that shows its picture:
 
-- what the maker of a link sets for this link, and nobody for him: an end after so many seconds without a touch, a number of starts, a last day;
+- what the maker of a link sets for this link, and nobody for him: an end after so many seconds without a touch, a number of minutes for one phone, a number of starts, a last day;
 - what protects the machines: a start that never shows a picture, a Mac or a session that is lost, the size of an app, and section 7;
 - his own end: `GET /v1/demos` lists the phones that run at his cost, `DELETE /v1/demos/{id}` ends one.
 
 A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
-leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field.
+leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field. A
+stranger can go around that one, his page only has to say "I am still here": what a phone may cost at most is `max_minutes`.
 
 An order needs a number for its time. "No limit" is 63072000 seconds there, two years, in `timeout_secs`, `DEMO_SECONDS` and the lease: programs
 that are on the Macs today take any number, and 0 means a limit of their own to them. *Rejected:* a word of its own for it. Every Mac would have
@@ -129,7 +130,9 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |
-| `interrupted` | the pod with the session is gone |
+| `no_credit` | the one who pays has no credit for more: his balance is used up, his workspace is frozen or his key revoked ([ADR 0004](./0004-paying-for-builds.md), section 4). The page is told about 5 minutes ahead |
+| `time_over` | only when the maker has set it for this link: so many minutes for one phone. The page is told a minute ahead |
+| `interrupted` | the pod with the session is gone, or nobody could say for 15 minutes whether there is credit |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when
@@ -259,7 +262,7 @@ another day would be dead; `DELETE` ends it instead, or the last day and the num
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
 | D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up: section 7 |
-| D | a link is spread and burns the maker's minutes | one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once; a number of starts, a last day and an end without a touch, when the maker sets them |
+| D | a link is spread and burns the maker's minutes | one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once; a number of minutes for a phone, a number of starts, a last day and an end without a touch, when the maker sets them. Without them his balance is the limit |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
 

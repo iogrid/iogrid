@@ -942,7 +942,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
-| `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
+| `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
 | `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
 
@@ -1005,7 +1005,7 @@ The access key needs read, write, list and delete in this one bucket, nothing el
 
 The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
 
-**A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `user` is the customer's user id; without it nobody can be charged. The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
+**A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `workspace` is the UUID of his workspace, which pays: any other text gets no order, and the log says so at the start. `user` is the customer's user id. The workspace needs credit before its first build ([section 8](#8-credit-for-ios-builds-and-alarms)). The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
 
 ### 7.2 The edge
 
@@ -1116,13 +1116,13 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 6. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running. Proof: the first call of step 4 answers `link_unknown`. The log of the new pod names workspace and user of each key, never the key: `kubectl -n iogrid logs deployment/build-gateway | grep 'static api key registered'`. Keys with the same user share 2 places and one turn, so each customer needs a user of his own there (7.1).
 7. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
 
-**Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then a phone that runs goes on until its owner ends it: `GET /v1/demos` and `DELETE /v1/demos/{id}` with his key). An older image of `build-gateway` only after that, when no demo is open any more: it knows none of this, so a demo's build would go on to its end, and it deletes results after 3 days also when a link still needs them.
+**Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then a phone that runs goes on until its owner ends it: `GET /v1/demos` and `DELETE /v1/demos/{id}` with his key). One phone whose owner cannot do that any more: `UPDATE build_gateway_demos SET status = 'ended', reason = 'switched_off', ended_at = now() WHERE id = '…' AND status <> 'ended';`, and its machine is taken away. All phones of a workspace, for example one that was deleted: freeze it ([section 8](#8-credit-for-ios-builds-and-alarms)), and they end within about 5 minutes, charged. An older image of `build-gateway` only after that, when no demo is open any more: it knows none of this, so a demo's build would go on to its end, and it deletes results after 3 days also when a link still needs them.
 
 **While they are on, two values are not those of `main`:** `replicas: 1` of `demo-gateway` and `BUILD_GATEWAY_DEMOS: "on"`. Whoever applies one of the two files again switches the demos off; `kubectl diff` shows it before.
 
 | Setting | Service | Default | What it is |
 |---|---|---|---|
-| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. A phone has no time limit: one that runs has its place until its owner ends it, and with 1 everybody else hears after `_WAIT_MINUTES` that there was no Mac. With more than 1 raise `_PER_WORKSPACE` too |
+| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. A phone has no time limit: one that runs has its place until its owner ends it or has no credit left, and with 1 everybody else hears after `_WAIT_MINUTES` that there was no Mac. With more than 1 raise `_PER_WORKSPACE` too |
 | `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never`; `first` = a demo gets the next free Mac |
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE` | build-gateway | 2 | of one workspace at a time, and of one person in all his workspaces: `429 too_many_for_workspace` |
@@ -1176,13 +1176,13 @@ For demos of such apps also 7.6, and the program for their phone in the image of
 
 ## 8. Credit for iOS builds, and alarms
 
-A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work on the page `/credit` of `admin`. Until `build-gateway` asks for a hold, no build draws from it.
+A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/0004-paying-for-builds.md)). `billing-svc` keeps it, and operators work on the page `/credit` of `admin`. `build-gateway` asks for a hold with every order; a phone in the browser is an order too, and renews its hold every 10 minutes.
 
 | To do | How |
 |---|---|
 | Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
 | Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
-| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. One that runs goes on and is charged. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
+| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. A build that runs goes on and is charged; a phone in the browser ends within about 5 minutes and is charged for what it ran. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
 | See what waits | The open holds, the oldest first |
 
 Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
@@ -1193,13 +1193,24 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 |---|---|
 | Build … has run, but no credit was held for it | It is not charged. Find it in the log of `build-gateway`. After a restore this is expected for the builds of the lost time |
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
-| Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund |
+| Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund. A phone may run that long: when `GET /v1/demos` of its owner has it, leave it |
+| The build ended at …, but its hold could not be closed | From `build-gateway`, an hour after the end. It goes on trying every minute. The log says why; when it cannot work, end the hold with a refund |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
-**On a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
+**Switching the charging on.** The release of `build-gateway` is the switch, there is no setting. From its first pod on a workspace without credit gets `402 insufficient_credit` for each order. So, in this order:
+
+1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
+2. The workspace of each key for builds is a UUID: `BUILD_GATEWAY_STATIC_WORKSPACE` in `build-gateway-config`, and each line of `BUILD_GATEWAY_STATIC_API_KEYS`.
+3. Credit for each of these workspaces, on `/credit`. 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start.
+4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say of any key that its workspace cannot be charged.
+5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
+
+Builds and phones that were ordered before are not charged. **The way back:** the image of `build-gateway` before. It asks for no hold and charges nothing. What is reserved for builds that were on their way stays so, until the new version is back and closes it, or an operator ends it with a refund.
+
+**The ledger on a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
 
 Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), where the address of the mail server stands already:
 
