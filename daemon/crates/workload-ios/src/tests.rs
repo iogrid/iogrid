@@ -87,6 +87,7 @@ fn tools_in(mac: &Path) -> mac::Tools {
         tmutil: program("tmutil"),
         caffeinate: program("caffeinate"),
         arch: program("arch"),
+        rosetta: mac.join("rosetta-for-linux"),
         xcode: mac.join("Xcode.app"),
         owner: Some(std::fs::metadata(mac.join("tools")).unwrap().uid()),
     }
