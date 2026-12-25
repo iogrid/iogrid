@@ -112,6 +112,7 @@ interface Taken {
 /**
  * Films the page as a person sees it, and says afterwards by which way the picture on the
  * glass had come, all the time. "nowhere": the glass was black, or empty, or not there.
+ * It begins when the menu, which darkens the glass, is closed and gone from the film too.
  */
 async function film(page: Page) {
   const cdp = await page.context().newCDPSession(page);
@@ -123,7 +124,13 @@ async function film(page: Page) {
   const box = (await glass(page).boundingBox())!;
   const seen = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const place = { x: (box.x + 0.1 * box.width) / seen.width, y: (box.y + 0.08 * box.height) / seen.height };
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 640, maxHeight: 640 });
+  await expect.poll(() => taken.length).toBeGreaterThan(0);
+  // The film is a little behind the page. So its first pictures may be older than what the page shows now.
+  // Nothing is lost with them: what the film is about begins only when this has come back.
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  taken.length = 0;
   await expect.poll(() => taken.length).toBeGreaterThan(0);
   return async (): Promise<Taken[]> => {
     // The film is a little behind the page: what is there now has to be in it.
