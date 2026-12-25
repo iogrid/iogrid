@@ -33,6 +33,10 @@ const (
 	nothing = 0xffffffff
 )
 
+// mostText is how many bytes of text we take out of one manifest, or one table. The chunks can name one long
+// text again and again, so a small file can ask for any amount of memory. That of a large app is below 1 MB.
+const mostText = 8 << 20
+
 var errBinary = errors.New("it cannot be read")
 
 var (
@@ -80,13 +84,14 @@ func pieces(b []byte, see func(piece) bool) error {
 type texts struct {
 	places, all []byte
 	utf8        bool
+	left        int // of mostText. Below 0 there is no more, and the file cannot be read
 }
 
 func textsOf(p piece) (texts, error) {
 	if len(p.head) < 28 {
 		return texts{}, errBinary
 	}
-	t := texts{places: at(p.all, uint64(len(p.head)), 4*uint64(u32(p.head[8:]))), utf8: u32(p.head[16:])&(1<<8) != 0}
+	t := texts{left: mostText, places: at(p.all, uint64(len(p.head)), 4*uint64(u32(p.head[8:]))), utf8: u32(p.head[16:])&(1<<8) != 0}
 	start := uint64(u32(p.head[20:]))
 	if t.places == nil || start > uint64(len(p.all)) {
 		return texts{}, errBinary
@@ -95,10 +100,16 @@ func textsOf(p piece) (texts, error) {
 	return t, nil
 }
 
+// take says whether that much text may still be read.
+func (t *texts) take(bytes int) bool {
+	t.left -= bytes
+	return t.left >= 0
+}
+
 // get returns nothing for a number that is not there.
-func (t texts) get(n uint32) string {
+func (t *texts) get(n uint32) string {
 	p := at(t.places, 4*uint64(n), 4)
-	if p == nil {
+	if p == nil || t.left < 0 {
 		return ""
 	}
 	place := uint64(u32(p))
@@ -118,7 +129,7 @@ func (t texts) get(n uint32) string {
 			n, ok = (n&0x7fff)<<16|low, more
 		}
 		b := at(t.all, place, 2*n)
-		if !ok || b == nil {
+		if !ok || b == nil || !t.take(len(b)) {
 			return ""
 		}
 		units := make([]uint16, n)
@@ -144,7 +155,11 @@ func (t texts) get(n uint32) string {
 			place++
 		}
 	}
-	return strings.ToValidUTF8(string(at(t.all, place, length)), "\ufffd")
+	b := at(t.all, place, length)
+	if !t.take(len(b)) {
+		return ""
+	}
+	return strings.ToValidUTF8(string(b), "\ufffd")
 }
 
 // value is what an attribute or a resource is.
@@ -154,7 +169,7 @@ type value struct {
 	text string // for a valueString
 }
 
-func valueOf(b []byte, t texts) value {
+func valueOf(b []byte, t *texts) value {
 	v := value{kind: b[3], data: u32(b[4:])}
 	if v.kind == valueString {
 		v.text = t.get(v.data)
@@ -208,16 +223,19 @@ func elements(b []byte, see func(in []string, name string, a attributes)) error 
 			first, each, count := uint64(u16(e[8:])), uint64(u16(e[10:])), uint64(u16(e[12:]))
 			for i := range count {
 				one := at(p.body(), first+i*each, 20)
-				if one == nil {
+				if one == nil || each < 20 || t.left < 0 {
 					wrong = true
 					break
 				}
-				n, v := u32(one[4:]), valueOf(one[12:], t)
+				n, v := u32(one[4:]), valueOf(one[12:], &t)
 				if id := at(ids, 4*uint64(n), 4); id != nil && u32(id) != 0 {
 					a.byID[u32(id)] = v
 				} else {
 					a.byName[t.get(n)] = v
 				}
+			}
+			if wrong = wrong || t.left < 0; wrong {
+				break
 			}
 			see(in, name, a)
 			in = append(slices.Clone(in), name)
@@ -270,7 +288,7 @@ func resource(table []byte, id uint32) (best value, found bool) {
 					return true
 				}
 				if fit := howGeneral(p.head[20:]); fit > fits {
-					if v, ok := entryOf(p, id&0xffff, t); ok {
+					if v, ok := entryOf(p, id&0xffff, &t); ok {
 						best, found, fits = v, true, fit
 					}
 				}
@@ -300,7 +318,7 @@ func howGeneral(config []byte) int {
 
 // entryOf finds the resource with this number in a chunk of one type. There are three ways to
 // say where it lies, and two in which it is written.
-func entryOf(p piece, n uint32, t texts) (value, bool) {
+func entryOf(p piece, n uint32, t *texts) (value, bool) {
 	const (
 		sparse = 1 << 0
 		short  = 1 << 1

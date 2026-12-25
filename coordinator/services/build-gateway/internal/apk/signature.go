@@ -28,6 +28,7 @@ const (
 	schemeV31 = 0x1b93ad61 // V3 with another key for Android 13 and later
 
 	longestBlock = 4 << 20
+	longestKey   = 16384   // bits of RSA. The time to check grows with the square, and phones take no longer one
 	chunk        = 1 << 20 // the file is hashed in pieces of this size
 	endLen       = 22
 )
@@ -219,6 +220,9 @@ func verifySigner(signer *cursor, perVersion bool, all *sums) (cert *x509.Certif
 	}
 	if !bytes.Equal(cert.RawSubjectPublicKeyInfo, key.b) {
 		return nil, 0, errors.New("the certificate in its signature is for another key")
+	}
+	if k, ok := cert.PublicKey.(*rsa.PublicKey); ok && k.N.BitLen() > longestKey {
+		return nil, 0, fmt.Errorf("the key in its signature is longer than %d bits", longestKey)
 	}
 
 	known := 0
