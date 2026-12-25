@@ -211,9 +211,12 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
   Android until it has a newer iogridd. A VM that shows a demo gets no kit.
 - An order says how much memory it needs, and it gets no more than is left beside the builds
   that run and 4 GB for the owner.
-- The phone is a container in the VM (`android/iogrid-phone`). The VM is the border for a
-  stranger's app, the container is none. An image whose phone does not start still builds, and
-  `iogridd status` says why there is none.
+- The phone is a container in the VM. The VM is the border for a stranger's app, the container
+  is none; nobody can sign in to the VM over ssh. The program `iogrid-phone` comes from
+  `demo-device/kit-android.sh --phone` as an archive beside the release, and the build of the
+  release has its address and checksum in `IOGRID_PHONE_URL` and `IOGRID_PHONE_SHA256`. Without
+  them, and when a phone does not start, the image still builds, and `iogridd status` says why
+  there is no phone.
 
 ### What only a real Mac can show
 

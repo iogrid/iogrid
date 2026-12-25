@@ -860,6 +860,20 @@ impl Images {
         Ok(())
     }
 
+    pub(crate) fn has_android(&self) -> bool {
+        let here = self.here();
+        here.iter().any(|i| i.record.platform == Platform::Android)
+    }
+
+    /// The same, and why there is no image for them and none is coming.
+    pub(crate) async fn android_now(&self) -> Result<(), String> {
+        self.wanted(Platform::Android).await?;
+        match self.pausing(Platform::Android) {
+            Some(why) if !self.has_android() => Err(why),
+            _ => Ok(()),
+        }
+    }
+
     /// Google gives another kit than the one that this program knows, or another licence
     /// than the one that we have accepted. Until there is another program every build here
     /// would end the same way, so this Mac takes none.
