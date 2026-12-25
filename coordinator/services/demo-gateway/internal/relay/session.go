@@ -31,7 +31,7 @@ type session struct {
 	kick  chan struct{} // run has something to do
 	done  chan struct{}
 
-	idle, run, away, lease time.Duration
+	idle, away, lease time.Duration
 
 	mu       sync.Mutex
 	viewer   *viewer

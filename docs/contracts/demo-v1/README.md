@@ -53,14 +53,16 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 ## From the relay to the visitor
 
 - `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"start_up_to_seconds":240,"away_seconds":300}`:
-  where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `left_seconds` while it
-  runs; `reason` at the end. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
+  where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `reason`
+  at the end. No field says how much time is left, because a demo has no time limit: a page shows no clock. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
   for a Mac; `builds_before` = how many builds have to end before a Mac is his: the one that it has now included, and of
   several Macs that all have one only the first that ends. When a Mac has his order the state is `starting`. Without that field nobody
   knows. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
-  last ten took no longer, and until there are ten it is at least 240. `away_seconds`: so long his page may be away, and he does not
-  lose his place or his demo; 30 s when it closes the connection itself with 1000 or 1001. The same comes from `POST /v1/demos/{id}/state`.
-- `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
+  last ten took no longer, and until there are ten it is at least 240. `away_seconds`, only while he waits in the line: so long his page
+  may be away, and he does not lose his place; 30 s when it closes the connection itself with 1000 or 1001. Without that field a closed
+  page ends nothing: a Mac works for him, and the demo runs until somebody ends it. The same comes from `POST /v1/demos/{id}/state`.
+- `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, because nobody has touched it for as long as the maker of the link has
+  set. Without such a setting the message never comes. `none`: it does not end any more.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
 `{"t":"end"}`, the demo is over. The device cannot send any of these four, and never gets one.
@@ -179,7 +181,7 @@ A page or a relay from before this section sees a picture and fingers that work,
 
 The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`
 at its top. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `DEMO_URL` (the whole address of its socket),
-`DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long a demo can last from the begin of the order) and the secret
+`DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long the order may last at most: 63072000, two years, which stands for "no time limit") and the secret
 `DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there, and no
 address of the direct way.
 

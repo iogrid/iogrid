@@ -33,12 +33,21 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 
    ```json
    {"id": "5c0e…", "url": "https://iogrid.org/demo#wq3…", "build_id": "f7a3…", "artifact": "App.app.zip",
-    "app": "App", "created_at": "…", "expires_at": "…", "starts_left": 20,
+    "app": "App", "created_at": "…",
     "note": "The phone says that it is at a made-up place. But every server that the app calls …"}
    ```
 
    When the build has more than one app for the simulator, name one:
    `--data '{"artifact": "App.app.zip"}'`.
+
+   A link has no last day and no number of starts, and a phone runs until you end it. When you want a limit, set it here, in
+   the same object; each one is for this link only:
+
+   | Field | |
+   |---|---|
+   | `idle_seconds` | ends a phone that nobody has touched for so long, 60 to 604800. The visitor is warned 30 seconds before |
+   | `starts` | how often the link can be started, 1 to 1000000 |
+   | `expires_at` | its last day, such as `"2027-03-31T00:00:00Z"` |
 
 3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
    the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
@@ -51,12 +60,15 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 | Request | What it does |
 |---|---|
 | `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
-| `GET /v1/builds/{id}/demo-links` | the links of a build with the starts that are left, without their `url`. `ended_why: "app_does_not_start"`: see below |
+| `GET /v1/builds/{id}/demo-links` | the links of a build with the limits that you have set, without their `url`. `ended_why: "app_does_not_start"`: see below |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
+| `GET /v1/demos` | your phones that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
+| `DELETE /v1/demos/{id}` | ends one of them: `204`, also when it has ended already |
 
 | Answer | Why |
 |---|---|
 | `404 not_found` | the build is not one of yours |
+| `400 wrong_limit` | a limit of yours is outside of the numbers above, or the last day is over |
 | `409 build_not_ready` | it has not succeeded |
 | `409 too_many_links` | it has five links; end one |
 | `429 one_at_a_time` | another link of yours is being made; try again when it is there |
@@ -67,7 +79,7 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 **When your app does not start,** three times in a row and on a Mac, its link ends by itself, because you pay for those
 minutes. The list of the links says so, and the next visitor reads that he should tell you. Each start is one of your builds,
 and `iogrid build --attach BUILD_ID` shows its log. Two reasons are common: the app is not built for `arm64`, or it needs a
-newer iOS than that of the default Xcode. Your app is kept until the link would have ended: when it was not the app, just make
+newer iOS than that of the default Xcode. Your app is kept for another week: when it was not the app, just make
 a new link.
 
 ## What your visitor sees
@@ -86,7 +98,7 @@ not see.
 
 The picture begins through our service. Meanwhile his browser and the machine on the Mac look for a direct way to each other
 (WebRTC), and when there is one, picture and fingers take it: nothing makes a detour through our servers any more, so the app
-answers sooner. He has to do nothing for it, and neither do you. Beside the time that is left the page says which way it is:
+answers sooner. He has to do nothing for it, and neither do you. The page says which way it is:
 `direct` or `through iogrid`. Where his network does not allow it, everything stays as it is, and when the direct way breaks in
 the middle, the picture goes on through our service within two seconds. The limits of a demo are the same on both ways.
 
@@ -94,25 +106,28 @@ the middle, the picture goes on through our service within two seconds. The limi
 and he can see the one of the line at which the Mac stands. The page tells him so before he starts. Whoever does not want it
 ticks **Send everything through iogrid instead**. The owner of a Mac can switch the direct way off for his machine.
 
-On a phone the page keeps the screen on. Whoever leaves it finds his place in the line again for 5 minutes, and his app for 2.
+On a phone the page keeps the screen on. Whoever leaves the page while he waits finds his place in the line again for 5 minutes.
 
-A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
-no VPN and no phone calls.
+**A demo has no time limit.** It runs until the visitor presses **End**, or you end it. **A closed page does not end it:** the phone runs on,
+and so do your minutes. `GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. Now and
+then a phone ends by a fault: its Mac is switched off or loses the internet, or it still runs seven days after an update of our service.
+
+A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 
 ## Limits and cost
 
 | | At most |
 |---|---|
-| a link | 7 days, 20 starts, one visitor at a time |
+| a link | one visitor at a time |
 | links of one build | 5 |
-| your demos at a time | 2, and 100 starts a day: in all your workspaces together, and in one workspace for all its people together |
+| your demos at a time | 2: in all your workspaces together, and in one workspace for all its people together |
 | the app, packed | 250 MB |
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
 those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
-A start is given back to the link when no Mac was free or our service was interrupted before the first picture. Any other start
-counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it works, and count into
-[what we keep for you](./submit-ios-build.md#limits) until then.
+When you have set a number of starts, one is given back when no Mac was free or our service was interrupted before the first picture. Any
+other start counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it
+works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more.
 
 ## What is kept, and what your app can see
 
