@@ -78,11 +78,16 @@ func adb(ctx context.Context, most time.Duration, args ...string) (string, error
 }
 
 // Start starts the phone, closes it, and returns when an app can be installed. One that runs already stays as it is,
-// when it looks as this one should.
-func (p *Phone) Start(ctx context.Context) error {
+// when it looks as this one should. After an error there is no phone.
+func (p *Phone) Start(ctx context.Context) (err error) {
 	if err := p.has(ctx); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			_ = p.Stop(context.WithoutCancel(ctx), false)
+		}
+	}()
 	form, running := p.running(ctx)
 	if !running || form != p.String() {
 		if err := p.run(ctx); err != nil {
@@ -100,11 +105,10 @@ func (p *Phone) Start(ctx context.Context) error {
 		return err
 	}
 	if err := p.proof(ctx); err != nil {
-		_ = p.Stop(context.WithoutCancel(ctx), false)
 		return fmt.Errorf("%w: %w", ErrOpen, err)
 	}
 	// So that nothing of the phone lies over an app: no lock, no sleep.
-	_, err := adb(ctx, time.Minute, "shell", "svc power stayon true; locksettings set-disabled true; wm dismiss-keyguard; "+
+	_, err = adb(ctx, time.Minute, "shell", "svc power stayon true; locksettings set-disabled true; wm dismiss-keyguard; "+
 		"settings put system screen_off_timeout 2147483647; settings put secure immersive_mode_confirmations confirmed")
 	return err
 }
@@ -180,6 +184,23 @@ func (p *Phone) run(ctx context.Context) error {
 	if _, is := p.running(ctx); !is {
 		return p.over(ctx)
 	}
+	return nil
+}
+
+// Runs is for whoever wants something of a phone that somebody has started. The form is then that of this phone.
+func (p *Phone) Runs(ctx context.Context) error {
+	said, running := p.running(ctx)
+	if !running {
+		if err := p.has(ctx); err != nil {
+			return err
+		}
+		return errors.New("the phone is not started")
+	}
+	var f Form
+	if _, err := fmt.Sscanf(said, "%dx%dx%dx%d", &f.Width, &f.Height, &f.DPI, &f.FPS); err != nil {
+		return fmt.Errorf("a phone that this program has not started: %q", said)
+	}
+	p.Form = f
 	return nil
 }
 

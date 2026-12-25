@@ -213,7 +213,7 @@ func docker(args []string) error {
 		}
 		fmt.Printf("true 4242 %s %s\n", asks("container"), address)
 	case "rm", "stop":
-		return errors.Join(say("container", ""), say("runs", ""))
+		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""))
 	case "run":
 		if why := asks("dies"); why != "" {
 			return nil

@@ -26,11 +26,16 @@ var theirs = []struct {
 }
 
 func adb(args []string) error {
-	if args[0] != "-s" { // connect, disconnect
+	if args[0] != "-s" {
+		if asks("container") != "" && args[0] == "connect" {
+			if err := say("cable", "in"); err != nil {
+				return err
+			}
+		}
 		return note("adb %s", strings.Join(args, " "))
 	}
 	args = args[2:]
-	if asks("container") == "" {
+	if asks("container") == "" || asks("cable") == "" {
 		return errors.New("adb: device '127.0.0.1:5555' not found")
 	}
 	if !strings.Contains(strings.Join(args, " "), "app_process") {
