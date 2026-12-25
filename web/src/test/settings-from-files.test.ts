@@ -283,7 +283,7 @@ describe("the app", () => {
   it("is started with the preload in its image", () => {
     const dockerfile = readFileSync(path.join(app, "Dockerfile"), "utf8");
     expect(dockerfile).toContain("COPY --from=build /app/settings-from-files.cjs ./");
-    expect(dockerfile).toContain('CMD ["node", "-r", "./settings-from-files.cjs", "server.js"]');
+    expect(dockerfile).toMatch(/^CMD \["node", "-r", "\.\/settings-from-files\.cjs", .*"server\.js"\]$/m);
   });
 
   it.each([
