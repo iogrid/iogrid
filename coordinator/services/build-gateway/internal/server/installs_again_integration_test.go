@@ -215,19 +215,6 @@ func TestInstalls_AYearOfSilence(t *testing.T) {
 	p.wants("its link", 404, "link_unknown", "POST", use, "", tryBody(ref, attempt))
 }
 
-// What the contract names and we do not have yet: no route takes it, so none does half of it.
-func TestInstalls_NotThereYet(t *testing.T) {
-	p := newPhones(t, install.Limits{}, nil)
-	key := p.redeem(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))).Key
-	for _, c := range [][2]string{{"GET", "/v1/installs/current"}, {"DELETE", "/v1/installs/current"}, {"POST", "/v1/installs/events"}} {
-		status, _, raw, h := p.ask(0, c[0], c[1], key, `{"event":"installed"}`)
-		if status != 404 || h.Get("Cache-Control") != "no-store" {
-			t.Errorf("%s %s: %d %s", c[0], c[1], status, raw)
-		}
-	}
-	p.wants("the key goes on", 200, "", "GET", app, key, "")
-}
-
 // inTwoParts sends a body with a pause in the middle, and says how long it is or not.
 func (p *phones) inTwoParts(url, key, body string, pause time.Duration, chunked bool) (int, string, http.Header) {
 	p.Helper()
@@ -263,6 +250,7 @@ func TestInstalls_TheBodyIsLate(t *testing.T) {
 	const limit = 400 * time.Millisecond
 	p := newPhones(t, install.Limits{}, nil)
 	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	in := p.redeem(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.other", "1.0"))))
 	ref, attempt := p.link("key-of-ada", build), install.NewSecret().Reveal()
 	ts := httptest.NewServer(sharedserver.BodyWithin(limit)(p.pods[0].Config.Handler))
 	defer ts.Close()
@@ -271,6 +259,7 @@ func TestInstalls_TheBodyIsLate(t *testing.T) {
 	for _, c := range [][3]string{
 		{look, "", refBody(ref)},
 		{use, "", tryBody(ref, attempt)},
+		{events, in.Key, eventBody("installed", in.Statement.SHA256)},
 		{linksOf(build), "key-of-ada", `{"file":"Demo.xcarchive.zip"}`},
 		{"/internal/v1/workspaces/ada/builds/" + build + "/install-links", serviceToken, `{"file":"Demo.xcarchive.zip"}`},
 	} {

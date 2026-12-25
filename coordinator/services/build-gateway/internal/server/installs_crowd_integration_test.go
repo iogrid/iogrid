@@ -229,6 +229,9 @@ func TestInstalls_StrangersStandInLine(t *testing.T) {
 		ask("an unknown link", 404, "POST", look, "", refBody(install.NewSecret().Reveal()))
 		ask("an unknown link", 404, "POST", use, "", refBody(install.NewSecret().Reveal()))
 		ask("an unknown key", 401, "GET", app, install.NewSecret().Reveal(), "")
+		ask("an unknown key", 401, "GET", current, install.NewSecret().Reveal(), "")
+		ask("a report with an unknown key", 401, "POST", events, install.NewSecret().Reveal(), eventBody("renewed", ""))
+		ask("a key that nobody had", 204, "DELETE", current, install.NewSecret().Reveal(), "")
 	}
 	ask("a real link", 200, "POST", look, "", refBody(good))
 	ask("a real key", 200, "GET", app, key, "")
@@ -283,7 +286,8 @@ func TestInstalls_TheLineIsTooLong(t *testing.T) {
 		})
 	}
 	p.soon("four are at the database", func() bool { return p.pool.Stat().AcquiredConns() >= 5 })
-	for _, c := range [][4]string{{"POST", look, "", refBody(ref)}, {"POST", use, "", refBody(ref)}, {"GET", app, key, ""}, {"GET", "/v1/installs/current/rights", key, ""}} {
+	for _, c := range [][4]string{{"POST", look, "", refBody(ref)}, {"POST", use, "", refBody(ref)}, {"GET", app, key, ""}, {"GET", "/v1/installs/current/rights", key, ""},
+		{"GET", current, key, ""}, {"POST", events, key, eventBody("renewed", "")}, {"DELETE", current, key, ""}} {
 		status, why, raw, h := p.ask(0, c[0], c[1], c[2], c[3])
 		if status != 503 || why != "busy" || h.Get("Retry-After") != "5" {
 			t.Errorf("%s: %d %s, again after %q", c[1], status, raw, h.Get("Retry-After"))
@@ -307,9 +311,11 @@ func TestInstalls_TheDatabaseStands(t *testing.T) {
 	ref := p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.demo", "1.0")))
 	key := p.redeem(p.link("key-of-ada", p.build("key-of-ada", demoApp("org.example.other", "1.0")))).Key
 	ctx := context.Background()
-	calls := map[string][4]string{"look": {"POST", look, "", refBody(ref)}, "use": {"POST", use, "", refBody(ref)}, "file": {"GET", app, key, ""}, "rights": {"GET", "/v1/installs/current/rights", key, ""}}
+	calls := map[string][4]string{"look": {"POST", look, "", refBody(ref)}, "use": {"POST", use, "", refBody(ref)}, "file": {"GET", app, key, ""}, "rights": {"GET", "/v1/installs/current/rights", key, ""},
+		"current": {"GET", current, key, ""}, "report": {"POST", events, key, eventBody("renewed", "")}, "remove": {"DELETE", current, key, ""}}
 	for held, asks := range map[string][]string{
 		`LOCK TABLE build_gateway_install_links, build_gateway_installations IN ACCESS EXCLUSIVE MODE`: {"look", "use", "file", "rights"},
+		`LOCK TABLE build_gateway_installations IN ACCESS EXCLUSIVE MODE`:                              {"current", "report", "remove"},
 		`SELECT 1 FROM build_gateway_makers FOR UPDATE`:                                                {"use"}, // which has marked the link as used by then
 	} {
 		tx, err := p.pool.Begin(ctx)

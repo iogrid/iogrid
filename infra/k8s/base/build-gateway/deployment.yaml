@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-25T01:04:54Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-25T02:56:41Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: build-gateway
-          image: harbor.openova.io/iogrid/build-gateway@sha256:97b7ebd6a028ddfef70b2608cd31464dea587ab4384ed6d19dcf8a8ef0408822
+          image: harbor.openova.io/iogrid/build-gateway@sha256:459e24b7ca2124e158e793f6e14805d6000f89fa5939ae224191ebf06155c4fd
           imagePullPolicy: Always
           ports:
             - name: http
