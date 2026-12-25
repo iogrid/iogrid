@@ -1117,6 +1117,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_LINK_DAYS`, `_LINK_STARTS`, `_LINKS_PER_BUILD` | build-gateway | 7, 20, 5 | a link; the results of its build are kept as long |
 | `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
+| `BUILD_GATEWAY_DEMO_KIT_ANDROID` | build-gateway | | the program for the machines that show Android apps (7.7). Without it there are no demos of those |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
@@ -1136,6 +1137,23 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 **After an update of `demo-gateway`** the old pod stands in `Terminating` for up to 12 minutes. That is right: it still has demos. `kubectl delete pod --force` ends them with `interrupted`.
 
 **What to look at:** `/metrics` of `demo-gateway` has `demo_gateway_demos`, `demo_gateway_sockets`, `demo_gateway_strangers`, `demo_gateway_demos_ended_total` by reason and `demo_gateway_pictures_total` by result. Many `device_lost` or `start_failed`: read the log of the order, `GET /v1/builds/{id}/logs` with the id from the line `demo ordered` of `build-gateway`. Many dropped pictures: visitors with slow lines, no fault here. What the visitor did or typed is nowhere.
+
+### 7.7 Builds and demos of Android apps
+
+What they are and why: [`adr/0007-android-builds-and-demos.md`](./adr/0007-android-builds-and-demos.md). They are off, by one setting: `BUILD_GATEWAY_ANDROID` in `build-gateway-config`. Off, an order for Android is refused with `503 platform_off`, a link to a demo of such an app with `switched_off`, and everything for the iPhone is as it was.
+
+**On**, in this order. Nothing of it shows as long as the switch is off, so the steps can be days apart:
+
+1. `workloads-svc`, then `providers-svc` and `billing-svc`. Their migrations only add. Proof, in the database of `billing-svc`: `SELECT amount FROM price WHERE item = 'android_build_minute';` has a row.
+2. `gateway-bff`, the website and `demo-gateway`.
+3. `build-gateway`, with its `configmap.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/builds -H "Authorization: Bearer $KEY" -d '{"platform":"android","source":"upload","build_command":"true"}'` answers `platform_off`. An old one answers `invalid_body`.
+4. Only when every pod of `build-gateway` and `workloads-svc` is the new version: `BUILD_GATEWAY_ANDROID: "on"`, then a restart of `build-gateway`. An older pod would send such an order to a Mac as one for the iPhone. Proof: the call of step 3 answers with a `build_id`; cancel that build with `DELETE /v1/builds/{id}`.
+5. The program of the providers that knows Android, and the owner's own yes to it. A yes to iOS builds is none to these. Until a trusted provider has both, the builds wait and say so.
+6. A release of the `iogrid` tool that knows `--platform`. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`: both actions, `ios-build` and `build`, take the tool from there. An older tool stays good for the iPhone.
+
+For demos of such apps also 7.6, and the program for their phone in the image of `build-gateway` (`BUILD_GATEWAY_DEMO_KIT_ANDROID`). The log of a new pod says `demos in the browser` with `android=true` when it has both.
+
+**Off:** `BUILD_GATEWAY_ANDROID: "off"` and a restart of `build-gateway`. Nothing new comes in. What was taken goes on and is charged, a visitor who has his phone keeps it, and whoever waits for one is told `switched_off`. An older image of `build-gateway` or `workloads-svc` only when no order for Android is open any more.
 
 ---
 

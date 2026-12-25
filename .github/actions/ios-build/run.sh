@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches the released iogrid tool, compares its checksum, and starts the build. The
-# settings are the environment variables in action.yml.
+# settings are the environment variables in action.yml, here and in ../build.
 set -euo pipefail
 
 # Only the tool gets them, none of the programs that are started before it.
@@ -50,6 +50,8 @@ fi
 chmod +x "$tool"
 
 args=(--dir "${PROJECT_DIR:-.}" --out "${OUTPUT_DIR:-iogrid-results}")
+# A tool from before Android takes every order that does not name a platform.
+[ -z "${PLATFORM:-}" ] || [ "$PLATFORM" = ios ] || args+=(--platform "$PLATFORM")
 [ -z "${XCODE_VERSION:-}" ] || args+=(--xcode "$XCODE_VERSION")
 [ -z "${TIMEOUT:-}" ] || args+=(--timeout "$TIMEOUT")
 [ -z "${MAX_WAIT:-}" ] || args+=(--max-wait "$MAX_WAIT")

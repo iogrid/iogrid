@@ -22,6 +22,7 @@ on:
       - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
       - '.github/actions/ios-build/**'
+      - '.github/actions/build/**'
       - '.github/actions/install-protoc/**'
       - '.github/workflows/ios-builds-ci.yml'
   pull_request:
@@ -40,6 +41,7 @@ on:
       - 'infra/k8s/traefik/*.yaml'
       - 'scripts/with-s3.sh'
       - '.github/actions/ios-build/**'
+      - '.github/actions/build/**'
       - '.github/actions/install-protoc/**'
       - '.github/workflows/ios-builds-ci.yml'
 
