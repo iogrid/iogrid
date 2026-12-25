@@ -5444,7 +5444,12 @@ fn a_mac_carries_one_for_android_beside_the_iphone() {
 // there is for one machine.
 #[tokio::test]
 async fn two_processors_stay_free_for_the_owner() {
-    for (asked, given) in [(64, "--cpu 8"), (5, "--cpu 5"), (1, "--cpu 4"), (0, "--cpu 8")] {
+    for (asked, given) in [
+        (64, "--cpu 8"),
+        (5, "--cpu 5"),
+        (1, "--cpu 4"),
+        (0, "--cpu 8"),
+    ] {
         let mac = Mac::new();
         let mut a = build(ONE, "true");
         a["cpu"] = asked.into();
