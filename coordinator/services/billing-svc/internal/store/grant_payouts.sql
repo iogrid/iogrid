@@ -13,7 +13,7 @@ DO $$ BEGIN
     GRANT INSERT ON payout_attempt TO payout_user;
     GRANT UPDATE (sent_at, missed_at, ended_at, outcome, why) ON payout_attempt TO payout_user;
     GRANT INSERT (signature) ON payout_known TO payout_user;
-    GRANT INSERT (slot) ON payout_look TO payout_user;
+    GRANT INSERT (slot, at) ON payout_look TO payout_user;
     GRANT EXECUTE ON FUNCTION payout_return(UUID, TEXT) TO payout_user;
     GRANT SELECT (kind, reference, closed_at), INSERT (kind, reference, text) ON alarm TO payout_user;
 END $$;

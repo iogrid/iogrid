@@ -37,7 +37,8 @@ func (l *Ledger) day(t *testing.T) {
 // tomorrow moves all payouts and attempts one day back.
 func (l *Ledger) tomorrow(t *testing.T) {
 	t.Helper()
-	l.around(t, `UPDATE owner_payout SET day = day - 1, created_at = created_at - interval '1 day'`)
+	l.around(t, `WITH a AS (UPDATE payout_attempt SET day = day - 1, created_at = created_at - interval '1 day')
+		UPDATE owner_payout SET day = day - 1, created_at = created_at - interval '1 day'`)
 }
 
 // later moves all payouts back by a time, within the same day.
@@ -233,7 +234,7 @@ func TestTheRhythm(t *testing.T) {
 	l.hours(t, ws, owner, 1) // 76.5 GRID are more than the 60 of a day
 	l.later(t, time.Hour)
 	is(2, "over the limit of the day")
-	l.around(t, `UPDATE owner_payout SET day = day - 1`)
+	l.tomorrow(t)
 	is(3, "on the next day")
 	if n := l.count(t, `alarm`); n != 0 {
 		t.Errorf("%d alarms", n)
@@ -823,7 +824,7 @@ func TestWhatPayoutSvcMayDo(t *testing.T) {
 		`TRUNCATE payout_attempt`,
 		`INSERT INTO payout_known (signature, what, who) VALUES ('s', 'paid', 'an operator')`,
 		`SELECT payout_seen('s', NULL, 'an operator')`,
-		`INSERT INTO payout_look (slot, at) VALUES (1, now() - interval '1 year')`,
+		`INSERT INTO payout_look (slot, who) VALUES (1, 'somebody else')`,
 		`INSERT INTO payout_look (slot, who) VALUES (1, 'an operator')`,
 		`UPDATE payout_look SET slot = 1`,
 		`DELETE FROM payout_look`,
@@ -850,7 +851,7 @@ func TestWhatPayoutSvcMayDo(t *testing.T) {
 		`SELECT p.id, p.wallet, i.amount, e.share, h.price * h.charged_minutes FROM owner_payout p
 		   JOIN owner_payout_item i ON i.payout_id = p.id JOIN earning e USING (build_id) JOIN credit_hold h USING (build_id)`,
 		`SELECT wallet, network, number, signature, usable FROM payout_wallet_now`,
-		`INSERT INTO payout_look (slot) VALUES (1)`,
+		`INSERT INTO payout_look (slot, at) VALUES (1, now())`,
 		`SELECT max(at) FROM payout_look`,
 		`SELECT stopped FROM owner_payout_stop`,
 		`INSERT INTO payout_known (signature) VALUES ('came in')`,
@@ -902,4 +903,73 @@ func asPayoutUser(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
 		t.Fatal(fmt.Errorf("signed in as %q: %w", user, err))
 	}
 	return svc
+}
+
+// payout-svc counts a payout on the day on which it signs it. One that was approved before
+// midnight and is signed after it takes its room on both days here, else the next one would be
+// approved and then wait at payout-svc for the midnight after, and nobody would say why.
+func TestAPayoutOverMidnightCountsOnTheDayItGoesOut(t *testing.T) {
+	hour := int64(255) // tenths of a GRID
+	l := paying(t, 1, 100, 10_000)
+	l.limits.PayoutEvery = 10 * time.Minute
+	ws, owner, other := l.funded(t, 100_000), uuid.New(), uuid.New()
+	l.hours(t, ws, owner, 3)
+	l.setUsable(t, owner, newWallet())
+	l.setUsable(t, other, newWallet())
+	l.day(t)
+	l.tomorrow(t)
+	first := l.one(t, owner)
+
+	// It is still open, so it goes out today or later: the limit for all has less room.
+	l.limits.PayoutAllPerDay = 100 * Grid
+	l.hours(t, ws, other, 2)
+	l.day(t)
+	if got := l.payouts(t, other); len(got) != 0 {
+		t.Errorf("76.5 GRID go out today, 51 more were approved, and all get 100: %+v", got)
+	}
+
+	l.pay(t, first) // signed today
+	l.limits.PayoutAllPerDay = 10_000 * Grid
+	l.hours(t, ws, owner, 3)
+	l.day(t)
+	if got := l.payouts(t, owner); len(got) != 1 {
+		t.Errorf("76.5 GRID were signed today, and more than 100 in a day were approved: %+v", got[1:])
+	}
+	l.tomorrow(t)
+	l.day(t)
+	if got := l.payouts(t, owner); len(got) != 2 || got[1].Amount != 3*hour*Grid/10 {
+		t.Errorf("the day after: %+v", got)
+	}
+}
+
+// The clock of the database was ahead when a payout was made, and is right again.
+func TestAPayoutFromTheFutureHoldsNothingUp(t *testing.T) {
+	l := paying(t, 1, 1000, 10_000)
+	l.limits.PayoutEvery = 10 * time.Minute
+	ws, owner := l.funded(t, 100_000), uuid.New()
+	l.hours(t, ws, owner, 1)
+	l.setUsable(t, owner, newWallet())
+	l.day(t)
+	l.pay(t, l.one(t, owner))
+	l.around(t, `UPDATE owner_payout SET created_at = created_at + interval '30 days', day = day + 30`)
+	l.hours(t, ws, owner, 2)
+	l.around(t, `UPDATE earning SET closed_at = closed_at - interval '3 days', payable_from = payable_from - interval '3 days'`)
+	l.around(t, `UPDATE payout_wallet SET set_at = now() - interval '9 days', usable_at = now() - interval '8 days'`)
+	if err := l.lookAtPayouts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := l.count(t, `alarm WHERE kind = 'owner_waits'`); n != 1 {
+		t.Errorf("%d alarms that an owner waits, want one", n)
+	}
+	l.day(t)
+	if got := l.payouts(t, owner); len(got) != 2 {
+		t.Errorf("%d payouts, want the one from the future and a new one", len(got))
+	}
+	// The one of today is one like others: the rhythm holds.
+	l.pay(t, l.payouts(t, owner)[0])
+	l.hours(t, ws, owner, 1)
+	l.day(t)
+	if got := l.payouts(t, owner); len(got) != 2 {
+		t.Errorf("%d payouts within the rhythm", len(got))
+	}
 }
