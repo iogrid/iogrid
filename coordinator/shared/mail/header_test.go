@@ -75,6 +75,16 @@ func TestSend_EveryHeaderIsOneLine(t *testing.T) {
 		t.Fatal("the mail did not arrive")
 	}
 
+	// A mail server that knows no SMTPUTF8 gets the domain as DNS has it.
+	for _, to := range []string{"kate@bücher.example", "kate@xn--bcher-kva.example"} {
+		if err := send(from, name, to, subject); err != nil {
+			t.Fatal(err)
+		}
+		if mail := <-mails; !strings.HasPrefix(mail, "<kate@xn--bcher-kva.example>\n") || !strings.Contains(mail, "\nTo: kate@xn--bcher-kva.example\n") {
+			t.Errorf("the mail to %s begins with\n%s", to, mail[:min(len(mail), 150)])
+		}
+	}
+
 	for what, breaks := range map[string]string{
 		"CR LF": "\r\n", "LF": "\n", "CR": "\r", "a zero byte": "\x00", "a tab": "\t",
 		"DEL": "\x7f", "NEL": "\u0085", "LS": "\u2028", "PS": "\u2029",

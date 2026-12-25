@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // --- workspaces ----------------------------------------------------------
@@ -395,11 +397,12 @@ func (s *Store) ConsumeInvitesForEmail(ctx context.Context, q Querier, email str
 	if q == nil {
 		q = s.Pool
 	}
+	letters, ascii := mail.Forms(email)
 	rows, err := q.Query(ctx, `
 		UPDATE workspace_invites
 		   SET consumed_at = now()
-		 WHERE invitee_email = $1 AND consumed_at IS NULL
-		RETURNING workspace_id, role`, email)
+		 WHERE invitee_email IN ($1, $2) AND consumed_at IS NULL
+		RETURNING workspace_id, role`, letters, ascii)
 	if err != nil {
 		return nil, err
 	}

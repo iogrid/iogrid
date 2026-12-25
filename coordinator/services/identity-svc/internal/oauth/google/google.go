@@ -74,8 +74,10 @@ type stateStore interface {
 // Google sign-in.
 var ErrNotConfigured = errors.New("google: sign-in with Google is not configured")
 
-// ErrUnavailable means that Google's addresses could not be read just now.
-var ErrUnavailable = errors.New("google: accounts.google.com cannot be reached, try again")
+// ErrUnavailable means that Google, or our own store of the sign-ins that have
+// begun, did not answer just now. Every other error of Complete is about the code
+// and the state that the caller has sent.
+var ErrUnavailable = errors.New("google: a sign-in cannot be checked just now")
 
 const (
 	discoveryTries   = 3
@@ -143,7 +145,7 @@ func (c *Client) idTokenVerifier(ctx context.Context) (*oidc.IDTokenVerifier, er
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
 			case <-time.After(time.Duration(try) * 300 * time.Millisecond):
 			}
 		}
@@ -258,14 +260,20 @@ func (c *Client) Complete(ctx context.Context, code, state string) (*Identity, e
 		return nil, err
 	}
 	pending, err := c.store.pop(ctx, state)
+	if errors.Is(err, errNoState) {
+		return nil, fmt.Errorf("google: %w", err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("google: unknown or expired state: %w", err)
+		return nil, fmt.Errorf("%w: read the state: %w", ErrUnavailable, err)
 	}
 	tok, err := c.oauthConfig.Exchange(ctx, code,
 		oauth2.SetAuthURLParam("code_verifier", pending.CodeVerifier),
 	)
-	if err != nil {
+	if no, ok := errors.AsType[*oauth2.RetrieveError](err); ok && no.Response.StatusCode < http.StatusInternalServerError {
 		return nil, fmt.Errorf("google: token exchange: %w", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: token exchange: %w", ErrUnavailable, err)
 	}
 	rawIDToken, ok := tok.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {

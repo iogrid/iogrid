@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import Link from "next/link";
 import type { Route } from "next";
 import { redirect } from "next/navigation";
@@ -85,13 +87,14 @@ export default async function AdminAccountPage({
       <h1 className="mt-6 text-3xl font-bold">Sign in to iogrid admin</h1>
       <p className="mt-2 text-sm text-foreground dark:text-muted-foreground">
         Staff console — provider pool and abuse rules. Your email must be on the{" "}
-        <code>IOGRID_ADMIN_EMAILS</code> allowlist.
+        <code>IOGRID_ADMIN_EMAILS</code> allowlist; no other address gets a link.
       </p>
 
       {message ? (
         <p
+          key={randomUUID()} // a new element each time, or a screen reader is silent when it says the same again
           role="alert"
-          className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          className="mt-6 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-foreground"
         >
           {message}
         </p>

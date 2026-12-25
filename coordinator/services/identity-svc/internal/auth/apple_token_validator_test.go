@@ -226,6 +226,21 @@ func TestApple_Validate_UnknownKid(t *testing.T) {
 	}
 }
 
+// Without Apple's keys nobody knows whether a token is good, so it is not refused.
+func TestApple_Validate_AppleIsAway(t *testing.T) {
+	f := newFakeJWKSServer(t)
+	f.respond = func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }
+	v := newTestValidator(t, f)
+	tok := f.sign(t, "", freshClaims("apple-sub-9", AppleAudience, AppleIssuer, "", time.Now().Add(5*time.Minute)))
+	if _, err := v.Validate(context.Background(), tok, ""); !errors.Is(err, ErrAppleUnavailable) || errors.Is(err, ErrAppleTokenInvalid) {
+		t.Errorf("Apple is away: %v", err)
+	}
+	f.respond = nil
+	if _, err := v.Validate(context.Background(), tok, ""); err != nil {
+		t.Errorf("the same token when Apple is back: %v", err)
+	}
+}
+
 func TestJWKSCache_CachesAcrossCalls(t *testing.T) {
 	f := newFakeJWKSServer(t)
 	cache := NewJWKSCache(f.url(), 24*time.Hour, http.DefaultClient)

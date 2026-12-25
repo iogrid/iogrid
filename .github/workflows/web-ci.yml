@@ -6,10 +6,12 @@ on:
     paths:
       - "web/**"
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/test-free-port.mjs"
+      - "scripts/test-mail-server.mjs"
       - ".github/workflows/web-ci.yml"
     # Avoid an infinite CI loop: the `deploy` job below pushes a commit that
     # rewrites `infra/k8s/base/web/deployment.yaml`. We do NOT want that
@@ -23,10 +25,12 @@ on:
       - "web/**"
       - "README.md" # what-we-sell.test.tsx reads it
       - "scripts/test-web-from-files.mjs"
+      - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/test-free-port.mjs"
+      - "scripts/test-mail-server.mjs"
       - ".github/workflows/web-ci.yml"
 
 concurrency:
@@ -90,8 +94,14 @@ jobs:
       - name: Test how the tests below get their ports
         run: node ../scripts/test-free-port.mjs
 
+      - name: Test how they read a mail
+        run: node ../scripts/test-mail-server.mjs
+
       - name: Start the built server with its secrets in files
         run: node ../scripts/test-web-from-files.mjs web
+
+      - name: Send every route and page of it a large request
+        run: node ../scripts/test-request-size.mjs web
 
       - name: Sign in at an issuer of the installation's own
         run: node ../scripts/test-organization-sign-in.mjs web

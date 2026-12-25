@@ -48,6 +48,9 @@ const hasColour = (page: Page, part: keyof typeof COLOURS) =>
     }, `the picture of "${part}"`)
     .toBe(true);
 
+/** The notice over the old picture. A screen reader has the same words in a place of its own. */
+const opens = (page: Page) => page.locator("p:not([role])", { hasText: /^The app is opening\.$/ });
+
 const isLive = async (page: Page) => {
   const { sum } = await shows(page);
   await expect.poll(async () => (await shows(page)).sum !== sum, "the picture moves").toBe(true);
@@ -77,8 +80,10 @@ async function watch(page: Page) {
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
     // The first is about this test, which looks into the canvas. The second is what Chromium
-    // says when it stops a tab: it ends its connections too.
-    if (["willReadFrequently", "Page entered Back-Forward Cache"].some((known) => m.text().includes(known))) return;
+    // says when it stops a tab: it ends its connections too. The third: a phone is awake again,
+    // and the page does not wait for a connection that was not open yet (connection.ts).
+    const all = ["willReadFrequently", "Page entered Back-Forward Cache", "WebSocket is closed before the connection is established"];
+    if (all.some((known) => m.text().includes(known))) return;
     if (["error", "warning"].includes(m.type())) wrong.push(`${m.type()}: ${m.text()}`);
   });
   page.on("request", (r) => {
@@ -141,9 +146,9 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await keep(page, `${name}-1-start`);
 
     await start.click();
-    await expect(page.getByRole("status").first()).toHaveText(/next one in the line|free Mac/);
-    await expect(page.getByText(/You have waited 0:0[2-9]/)).toBeVisible();
-    await expect(page.getByText(/^(Once a Mac works for you, the|The) start can take up to 4 minutes\./)).toBeVisible();
+    await expect(page.getByRole("status").first()).toHaveText(/next in line|free Mac/);
+    await expect(page.getByText(/You have been waiting for 0:0[2-9]/)).toBeVisible();
+    await expect(page.getByText(/^(Once a Mac is working for you, it|It) can take up to 4 minutes to start\./)).toBeVisible();
     await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
     await expect(page.getByText(options.isMobile ? /^Stay on this page: it keeps your screen on\. .* or the demo ends\.$/ : /^Leave this page open\./)).toBeVisible();
     await accessible(page, "while it waits");
@@ -174,7 +179,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
     // Typing. A phone has only the field.
     await tap(0.5, 0.8);
-    await expect(page.getByText("The app waits for a text.")).toBeVisible();
+    await expect(page.getByText("The app is waiting for text.")).toBeVisible();
     if (options.hasTouch) await page.getByLabel("Type into the app").pressSequentially("hi");
     else await screen(page).press("h");
     await hasColour(page, "typed");
@@ -197,9 +202,35 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await expect(marks).toHaveCount(0);
     }
 
+    // The app starts again. Until it is there the old picture stays where it is, and a finger on it does nothing.
+    const place = () =>
+      screen(page).evaluate((c) => {
+        const { x, y, width, height } = c.getBoundingClientRect();
+        return [x + window.scrollX, y + window.scrollY, width, height, document.documentElement.scrollHeight];
+      });
+    const stood = await place();
     await page.getByRole("button", { name: "Start the app again" }).click();
+    await expect(opens(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("status").first()).toHaveText("The app is opening.");
+    await (options.hasTouch ? screen(page).tap() : screen(page).click());
+    await hasColour(page, options.hasTouch ? "typed" : "tapped"); // the two fingers were the last
+    expect(await place()).toEqual(stood);
+    const [on, under] = [(await opens(page).boundingBox())!, (await screen(page).boundingBox())!];
+    expect(Math.abs(on.x + on.width / 2 - under.x - under.width / 2), "in the middle of the picture").toBeLessThan(2);
+    expect(on.y + on.height, "on the picture").toBeGreaterThan(under.y + 10);
+    await keep(page, `${name}-16-opens`);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(300); // the colours change slowly
+    await keep(page, `${name}-17-opens-in-the-dark`);
+    await page.emulateMedia({ colorScheme: "light" });
+    await sleep(300);
+    await accessible(page, "while the app opens");
+    await expect(opens(page)).toHaveCount(0);
+    await expect(page.getByRole("status").first()).toHaveText("Shop is running.");
     await hasColour(page, "start");
-    await expect(page.getByText("The app waits for a text.")).toBeHidden();
+    await isLive(page);
+    await hasColour(page, "start"); // the tap did not come after all
+    await expect(page.getByText("The app is waiting for text.")).toBeHidden();
     await page.getByRole("button", { name: "Turn" }).click();
     await hasColour(page, "wide");
     expect((await shows(page)).size).toBe("874x402");
@@ -226,7 +257,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const other = await visitor(browser);
     await other.page.goto(link);
     await other.page.getByRole("button", { name: "Start" }).click();
-    await expect(other.page.getByRole("heading", { name: "Somebody is using this link now." })).toBeVisible();
+    await expect(other.page.getByRole("heading", { name: "Someone is using this link right now." })).toBeVisible();
     await other.context.close();
 
     await page.getByRole("button", { name: "End", exact: true }).click();
@@ -270,7 +301,7 @@ test("a phone that locks itself finds its place and its demo again", async () =>
   const link = await stage.link();
   await page.goto(link);
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByText(/^Touch this page now and then: your phone does not let it keep the screen on/)).toBeVisible();
+  await expect(page.getByText(/^Touch this page now and then: your phone will not let it keep the screen on/)).toBeVisible();
   await accessible(page, "without a lock on the screen");
   await keep(page, "phone-14-no-lock");
   const says = page.getByRole("status").first();
@@ -342,7 +373,7 @@ test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   await hasColour(page, "tapped");
   // The machine is gone, and he is told so.
   mac.kill();
-  await expect(page.getByRole("heading", { name: "The machine is gone." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The machine stopped responding." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start again" })).toBeVisible();
   expect(wrong).toEqual([]);
   await context.close();
@@ -364,18 +395,18 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
   await page.goto(await stage.link());
   await page.getByRole("button", { name: "Start" }).click();
   const says = page.getByRole("status").first();
-  await expect(says).toHaveText("3 builds are before you.");
+  await expect(says).toHaveText("3 builds are ahead of you.");
   await expect(page).toHaveTitle(/^Waiting for a Mac/);
   const dot = page.locator(".animate-pulse");
   await expect(dot, "nothing is done for him yet").toHaveCount(0);
   await accessible(page, "with builds before him");
   await keep(page, "phone-13-builds-before");
   tell({ machine: true, builds_before: 1 });
-  await expect(says).toHaveText("1 build is before you.");
+  await expect(says).toHaveText("1 build is ahead of you.");
   tell({ machine: true, builds_before: 0 });
-  await expect(says).toHaveText("It is your turn. We wait for a free Mac.");
+  await expect(says).toHaveText("It is your turn. We are waiting for a free Mac.");
   tell({ state: "starting", place: undefined });
-  await expect(says).toHaveText("A Mac prepares a fresh machine for you.");
+  await expect(says).toHaveText("A Mac is preparing a fresh machine for you.");
   expect(await dot.evaluate((e) => getComputedStyle(e).animationName), "he wants no movement").toBe("none");
   const mac = await stage.mac();
   await expect(screen(page)).toBeVisible({ timeout: 30_000 });
@@ -408,12 +439,14 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await page.keyboard.type("x");
   await hasColour(page, "typed");
   await press("Start the app again", "Space"); // Tab leaves the screen
+  await expect(opens(page)).toBeInViewport({ ratio: 1 });
+  await accessible(page, "while the app opens, in the dark");
   await hasColour(page, "start");
 
   // A tap and a swipe, without a mouse: the picture changes only when a finger went up.
   await press("Tap with keys");
   await expect(screen(page)).toBeFocused();
-  await expect(page.getByRole("status").filter({ hasText: "You tap with keys." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "You are tapping with keys." })).toBeVisible();
   await expect(screen(page)).toHaveAccessibleDescription(/arrow keys move the point\. Enter taps/);
   const point = screen(page).locator("xpath=following-sibling::span");
   const where = () =>
@@ -428,7 +461,7 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-11-keys");
   await page.keyboard.press("Enter");
   await hasColour(page, "tapped");
-  await expect(page.getByText("The app waits for a text."), "the tap was where the point is").toBeVisible();
+  await expect(page.getByText("The app is waiting for text."), "the tap was where the point is").toBeVisible();
   await press("Start the app again", "Space");
   await hasColour(page, "start");
   for (let i = 0; i < 20 && !(await screen(page).evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
@@ -462,7 +495,7 @@ test("with the few colours of the browser a button is still one", async ({ brows
 test("a link that cannot work", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser);
   await page.goto(`${stage.site}/demo`);
-  await expect(page.getByRole("heading", { name: "This link is not complete." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This link is incomplete." })).toBeVisible();
   await page.goto(`${stage.site}/demo#${"x".repeat(43)}`);
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("heading", { name: "This link does not work." })).toBeVisible();

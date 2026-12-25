@@ -8,50 +8,111 @@ the phone. The other end is `demo-gateway`. The messages between them are in
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
    |  xcrun simctl: start the phone, install and open the app
-   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, home, turn -> the phone
+   +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, turn -> the phone
    +- letters (Swift, runs inside the phone): the visitor's keyboard
+   +- sign (Objective-C, runs inside the phone): stands in the place of every other program of the phone
 ```
 
-**Why two languages.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the order
-of what a visitor does and the back-pressure are tested without a Mac. Swift is only what needs Apple's frameworks. It is
-compiled in the machine by the Xcode that is there, so no built program lies in the repository and it always fits its
-simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+**Why more than one language.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the
+order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
+frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
+always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
 the compiler said in `build/compile.txt`. No other dependency, no telemetry.
 
 **Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
 Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
 A built program could only be kept on a machine that has run the app of a stranger, or in the image, where it is old with the next
-change here. Neither is worth 2.5 s. One compile of both files while the image is made fills the caches.
+change here. Neither is worth 2.5 s. One compile of all files while the image is made fills the caches.
+
+## The rest of the phone is closed
+
+A visitor is a stranger, and the phone uses the internet with the address of the Mac's owner. So he gets the app and no other
+program of the phone (`closed.go`).
+
+- **Before the phone starts,** an empty file system in the memory of the machine is laid over the folder of each program that a
+  person can open: Safari, Settings, Messages, Files, all of them. In it stands our sign (`sign/sign.m`) under the same name
+  and with the same links. It is done from outside and once, so nothing that the visitor does can undo it.
+- **When one of them cannot be covered there is no demo,** and the phone does not start: "the rest of the phone cannot be
+  closed, so there is no demo". So it is when Safari and Settings are not where we look for them, as in an iOS to come.
+- **A phone that never ran starts once without covers,** before anybody can see it. iOS makes the list of its programs in its first
+  start and leaves out a covered folder: no link would lead to the sign then, and the visitor would not learn why nothing happens.
+  An image of the machine whose phone was started once has that behind it.
+  A phone that ran before and yet names no Safari, because its first start was cut short, is erased and begins anew.
+- **Then iOS itself has to show it.** Before the visitor gets the phone, iOS's own list of its programs (`simctl listapps`, kept in
+  `build/listapps.txt`) is compared with what was covered, and Safari is opened once: the sign has to come. A list that is not as
+  we know it ends the demo too, with its words in the log. When a cover is gone later, the demo is over within half a second.
+- **What he sees:** the button Home, a link that leads out of the app, "open in Safari" show a dark page: "This leads out of the
+  app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
+  as he left it. The page can leave the button Home away.
+- **The phone is at Apple's head office,** the place that Xcode itself offers. An app that asks where it is hears that, and no demo
+  begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can: a map that is told
+  no place begins with the country of that line.
+- **A finger from the upper edge of the app** would bring the messages of iOS or its switches over it, and nothing would lead back.
+  So no finger that moves or rests begins there (`edge.go`): it begins a little further in, and pulls what the app has there. A tap
+  goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the
+  app's `UISupportedInterfaceOrientations` (on an iPhone first the list with `~iphone`):
+  - When all in it are upright, only the top of the glass is closed in this way. A finger that begins in the
+    outermost 10 points of its left or right side says so in iOS's own way, so a drawer opens and the page before comes back as on
+    an iPhone.
+  - Else the two long sides too, also when there is no list or something in it that we do not know: 35 points of each, and 60 in
+    the last 175 before the corner where iOS has its switches when the app lies on that side. A drawer of the app that hears only
+    a finger from the very edge (`UIScreenEdgePanGestureRecognizer`) does not open then, and a small thing in that strip cannot be
+    dragged, only tapped. An app that is always upright should say so in its list.
+- **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
+  that it gets. iOS writes into its log which of its windows gets a touch; that line, without a place or a letter, is all that is
+  read of it. Only a question of iOS to the visitor and a page that iOS opens for the app may stay (`mayStay` in `edge.go`); every
+  other window brings the app back.
+- **When the app has ended** the home screen is there. Nothing of the visitor goes to it, only `restart`.
+- **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
+  draws the background; the hidden programs whose links do not lead out of the app (one that takes links and is not named in
+  `closed.go` is covered too); what iOS shows inside of an app, as the photo picker; and the page of the web that an app can open inside itself,
+  also to sign in, which has no field for an address. The list of a demo is in `build/closed.txt`.
+- **What the app itself may reach** is not limited here. It speaks to the internet from the line of the Mac: every server that the
+  app or a page in it calls sees the address of that line, and a page of the web inside the app can lead on to any other page.
+- **It needs `sudo` without a password** for `mount_tmpfs`, as the machine of an order has it. On a Mac of your own the covers stay
+  until the Mac starts again, or until `sudo umount` takes them away.
 
 ## What it does
 
 1. It connects and says `hello` at once. The visitor sees how far it is, and the key is used up before the app, which is not
    ours, runs on this machine.
-2. It starts the newest plain iPhone, installs the app and opens it once. iOS keeps all processors busy for a minute after
-   its start, so nothing waits that need not: the screen program opens and the app is installed while iOS still starts.
-   The image of the machine should have the shared cache of iOS (`simctl runtime dyld_shared_cache update --all`) and a
-   phone that was started once; where the cache is missing it is made here. Measured with Xcode 26.5 on macOS 26,
-   4 processors: making the cache takes 75 s; without it the first start of iOS takes 422 s, with it 50 s, and every later
-   one 13 to 31 s. From the order to the first picture: 149 s on a new machine, 39 and 43 s when the phone was started once.
+2. It covers the phone's other programs, starts the newest plain iPhone, installs the app and opens it once. iOS keeps all
+   processors busy for a minute after its start, so nothing waits that need not: the screen program opens and the app is
+   installed while iOS still starts.
+   **How long the visitor waits** from the order to the first picture (Xcode 26.5, macOS 26, 4 processors, with the shared
+   cache of iOS): 60 s with a phone that was started once; 219 s on a new machine, where the unseen first start takes 168 s of
+   it; 125 s with a new phone on a machine that has started another one before (87 s). Making the cache takes 75 s more, and
+   without it the first start takes 422 s.
+   So the image of the machine should hold the shared cache (`simctl runtime dyld_shared_cache update --all`) and the plain
+   iPhone of the newest iOS, started once without covers, left alone until the machine rests, and shut down.
    The screen program sends one blank picture through GPU and encoder at its start and throws it away, because the first
    one takes some seconds.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
    a start: that takes 90 s and more, and touches were as quick before it was over.
+   Open means that something is on the glass. iOS can start an app and not show it: when the app ends under a page that iOS
+   has laid over it (the photo picker's "Learn more"), iOS starts it again by itself and then takes away what it is shown in. The
+   glass stays black, and no touch gets to the app until it is ended once more. So `restart` ends the app, gives iOS 0.8 s, and
+   starts it. After a start and after each `restart` the state stays `launching` until something has been there for a second. After
+   2 s of black the app is started once again (at the first start it is only brought to the front: an app may need that long), after
+   2 more it is brought to the front, and after the last 2 he hears `app_stopped`, for which the page says how to start it again.
+   When it comes later, he hears `running`.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
-  a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again.
+  a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again. While pictures go
+  out, and for 5 s after, a ping of the relay has no other answer than them: one that does not get into a full line would end it.
 - **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
   letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
   are real keys. Not by the clipboard: iOS puts blanks around what is pasted beside a word, so "straße" became "stra ß e".
-  When that program does not run, keys go in from outside and the rest is pasted.
+  When that program never ran, keys go in from outside and the rest is pasted. When it does not answer for 30 s it is ended and
+  started again for what comes next: the text that it had is not typed a second time, because nobody knows how much of it is there.
 - **The keyboard of glass** comes with a tap on a field and stays while letters are typed. The phone also has a
   keyboard at a cable, and with its enter or delete iOS takes the one of glass away, as an iPhone does. The next letter
   brings it back.
-- **The phone's own work:** the one service that looks for faces in the sample photos is switched off before the phone starts
-  (`services.go`): it took three of the four processors. All others stay on.
+- **The phone's own work:** the service that looks for faces in the sample photos is switched off before the phone starts
+  (`services.go`): it took three of the four processors. So are the two that ask the net for the phone's search. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for
   (error -34018). `internal/rights` writes them into the program and signs it with the local signature. No certificate
   and no account is involved. An app that Xcode has signed has them already and stays as it is.
@@ -67,4 +128,4 @@ both), and we do neither. No sound.
 |---|---|
 | `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, JPEG, restart, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Before that the types of all Swift files (`build/types.txt`), and when the visitor cannot get the phone, the steps that need no screen program (`mac_test.go`). Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |

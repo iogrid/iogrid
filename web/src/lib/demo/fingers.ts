@@ -22,6 +22,8 @@ const EVERY = 20;
 export class Fingers {
   /** Two fingers with one pointer, without a key. */
   two = false;
+  /** The picture is an old one, and what is touched there would happen in the next one. So no finger goes down. */
+  off = false;
   private down = new Map<number, { ids: (0 | 1)[]; at: Point; sent: number }>();
 
   constructor(
@@ -32,7 +34,7 @@ export class Fingers {
   ) {}
 
   press(e: Pointer): void {
-    if (this.down.has(e.pointerId)) return;
+    if (this.off || this.down.has(e.pointerId)) return;
     const used = [...this.down.values()].flatMap((f) => f.ids);
     const both = (e.altKey || this.two) && used.length === 0;
     const free = ([0, 1] as const).filter((id) => !used.includes(id));

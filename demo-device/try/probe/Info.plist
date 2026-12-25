@@ -22,6 +22,8 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>17.0</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>To hear which place the phone gives</string>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -61,8 +60,13 @@ func simctl(ctx context.Context, most time.Duration, args ...string) (string, er
 // phone is the simulated iPhone with the app.
 type phone struct {
 	udid, name string
-	app        string // its folder
-	bundle     string // its name for iOS
+	runs       bool      // before we have switched it on
+	isNew      bool      // it never ran
+	root       string    // where the files of its iOS are
+	others     []program // the programs of iOS beside the app
+	app        string    // its folder
+	bundle     string    // its name for iOS
+	mayTurn    bool      // it names a position on its side
 }
 
 // makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
@@ -77,6 +81,8 @@ type simulated struct {
 	UDID  string `json:"udid"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	Last  string `json:"lastBootedAt"` // empty: it never ran
+	iOS   string // the identifier of its runtime
 }
 
 var number = regexp.MustCompile(`\d+`)
@@ -119,6 +125,7 @@ func choose(list string) (simulated, error) {
 			}
 			if slices.Compare(rank[:], most[:]) > 0 || rank == most && p.UDID < best.UDID {
 				best, most = p, rank
+				best.iOS = runtime
 			}
 		}
 	}
@@ -128,8 +135,8 @@ func choose(list string) (simulated, error) {
 	return best, nil
 }
 
-// begin chooses the phone and switches it on.
-func (p *phone) begin(ctx context.Context) error {
+// find chooses the phone, and looks which programs iOS has for it.
+func (p *phone) find(ctx context.Context) error {
 	list, err := simctl(ctx, 5*time.Minute, "list", "devices", "available", "--json")
 	if err != nil {
 		return err
@@ -138,21 +145,39 @@ func (p *phone) begin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.udid, p.name = chosen.UDID, chosen.Name
-	if chosen.State != "Shutdown" {
-		return nil
+	p.udid, p.name, p.runs = chosen.UDID, chosen.Name, chosen.State != "Shutdown"
+	p.isNew = !p.runs && chosen.Last == ""
+	if list, err = simctl(ctx, time.Minute, "list", "runtimes", "--json"); err != nil {
+		return err
 	}
+	if p.root, err = rootOf(list, chosen.iOS); err != nil {
+		return err
+	}
+	p.others, err = p.programs(ctx)
+	return err
+}
+
+// begin switches it on. One that runs already may have a program open that was covered later, so it starts again.
+func (p *phone) begin(ctx context.Context) error {
+	if p.runs {
+		if _, err := simctl(ctx, 2*time.Minute, "shutdown", p.udid); err != nil {
+			return err
+		}
+	}
+	p.runs = true
 	if err := quieten(services(p.udid)); err != nil {
-		log.Printf("the phone looks through its photos: %v", err)
+		return err
 	}
-	_, err = simctl(ctx, 5*time.Minute, "boot", p.udid)
+	_, err := simctl(ctx, 5*time.Minute, "boot", p.udid)
 	return err
 }
 
 // ready waits until iOS is ready for apps.
 func (p *phone) ready(ctx context.Context) error {
-	_, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b")
-	return err
+	if _, err := simctl(ctx, 15*time.Minute, "bootstatus", p.udid, "-b"); err != nil {
+		return err
+	}
+	return p.place(ctx)
 }
 
 // Errors that the maker of the app can do something about. They stand in the log of the order.
@@ -190,7 +215,27 @@ func (p *phone) unpack(ctx context.Context, zip, into string) error {
 	if err != nil {
 		return err
 	}
+	p.mayTurn = p.turnsItself(ctx)
 	return p.giveRights(ctx, filepath.Join(p.app, filepath.Base(program)))
+}
+
+// turnsItself reads which positions the app says it has: false when all of them are upright. For an iPhone the list with that
+// name comes first. No list, an empty one, and one with anything else in it count as all positions.
+func (p *phone) turnsItself(ctx context.Context) bool {
+	info, err := infoOf(ctx, p.app)
+	if err != nil {
+		return true
+	}
+	const list = "UISupportedInterfaceOrientations"
+	said, there := info[list+"~iphone"]
+	if !there {
+		said = info[list]
+	}
+	names, _ := said.([]any)
+	return len(names) == 0 || slices.ContainsFunc(names, func(one any) bool {
+		name, _ := one.(string)
+		return !strings.HasPrefix(name, "UIInterfaceOrientationPortrait")
+	})
 }
 
 // theProgram reads the app's program. A stranger has made it, so it can be a link to anything, also to
@@ -258,14 +303,40 @@ func (p *phone) sign(ctx context.Context) error {
 	return nil
 }
 
+// madeUp is where the phone is, for every app that asks: at Apple's head office, the place that Xcode itself offers. Nobody
+// learns from the phone where the Mac stands.
+const madeUp = "37.334606,-122.009102"
+
+// place is asked for in each start: whether iOS keeps a place that was made up nobody has written down.
+func (p *phone) place(ctx context.Context) error {
+	var err error
+	for range 5 {
+		if _, err = simctl(ctx, time.Minute, "location", p.udid, "set", madeUp); err == nil {
+			return nil
+		}
+		wait(ctx, time.Second)
+	}
+	return fmt.Errorf("the phone does not take a made-up place, so there is no demo: %w", err)
+}
+
 func (p *phone) install(ctx context.Context, most time.Duration) error {
 	_, err := simctl(ctx, most, "install", p.udid, p.app)
 	return err
 }
 
-// launch opens the app, a second time from its beginning. simctl answers "<bundle>: <pid>".
+// launch opens the app, a second time from its beginning.
 func (p *phone) launch(ctx context.Context) (pid int, err error) {
-	said, err := simctl(ctx, 5*time.Minute, "launch", "--terminate-running-process", p.udid, p.bundle)
+	return p.open(ctx, 5*time.Minute, "--terminate-running-process", p.udid, p.bundle)
+}
+
+// end ends the app. When it does not run there is nothing to do.
+func (p *phone) end(ctx context.Context) {
+	_, _ = simctl(ctx, 30*time.Second, "terminate", p.udid, p.bundle)
+}
+
+// open brings a program to the front, as it was when it runs already. simctl answers "<bundle>: <pid>".
+func (p *phone) open(ctx context.Context, most time.Duration, args ...string) (pid int, err error) {
+	said, err := simctl(ctx, most, append([]string{"launch"}, args...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -278,22 +349,6 @@ func (p *phone) launch(ctx context.Context) (pid int, err error) {
 
 // alive says whether a program is there. A program of the phone is one of this machine.
 func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
-
-// find looks for the app after it had ended: a visitor can open it from the home screen himself.
-func (p *phone) find(ctx context.Context) (pid int) {
-	said, err := simctl(ctx, 20*time.Second, "spawn", p.udid, "launchctl", "list")
-	if err != nil {
-		return 0
-	}
-	for lines := bufio.NewScanner(strings.NewReader(said)); lines.Scan(); {
-		words := strings.Fields(lines.Text())
-		if len(words) == 3 && strings.HasPrefix(words[2], "UIKitApplication:"+p.bundle+"[") {
-			pid, _ = strconv.Atoi(words[0]) // "-" when it does not run
-			return pid
-		}
-	}
-	return 0
-}
 
 // paste puts text into the phone's clipboard. It goes through standard input: command lines can be seen.
 func (p *phone) paste(ctx context.Context, text string) error {

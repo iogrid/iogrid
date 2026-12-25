@@ -118,6 +118,7 @@ key on user-id rather than IP:
 
 - Authenticated: `AUTHED_RATE_PER_SEC` (60/s default), burst `AUTHED_BURST` (120 default), keyed on user UUID.
 - Anonymous: `ANONYMOUS_RATE_PER_SEC` (10/s default), burst `ANONYMOUS_BURST` (20 default), keyed on the address of the client: the last entry of `X-Forwarded-For`, which the edge adds (`TRUSTED_PROXY_HOPS`, 1 by default). `X-Real-IP` is not read.
+- Anonymous, and the edge does not pass the address of the client on: `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC` (100/s default), burst `ANONYMOUS_UNKNOWN_IP_BURST` (200 default), one bucket for all of them ([when that is so](../../../infra/k8s/traefik/README.md#what-the-services-believe-of-x-forwarded-for)). The log says once that it began.
 - Exceeded → HTTP 429 with `Retry-After` header and a JSON envelope
   `{code:"rate_limited", message, retry_after_s}`.
 
@@ -161,6 +162,8 @@ bounded under churn.
 | `AUTHED_BURST`            | `120`                                                         | Per-user burst.                                        |
 | `ANONYMOUS_RATE_PER_SEC`  | `10`                                                          | Per-IP rate budget for unauth requests.                |
 | `ANONYMOUS_BURST`         | `20`                                                          | Per-IP burst.                                          |
+| `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC` | `100`                                               | Rate budget of all unauth requests without a known IP together. |
+| `ANONYMOUS_UNKNOWN_IP_BURST` | `200`                                                      | Their burst.                                           |
 | `SSE_KEEPALIVE_INTERVAL`  | `15s`                                                         | Keep-alive comment interval on SSE streams.            |
 
 The shared bootstrap layer additionally consumes the standard

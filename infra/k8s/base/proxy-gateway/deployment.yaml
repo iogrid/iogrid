@@ -36,7 +36,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-25T02:55:20Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-25T04:37:19Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: proxy-gateway
-          image: harbor.openova.io/iogrid/proxy-gateway@sha256:311bded488f416855820d111e633c87c033600e13fb3171e4f4f2d2811281b58
+          image: harbor.openova.io/iogrid/proxy-gateway@sha256:be2481c24b45b3bc4ed62c2ef5e760c5a2d1c8b8c07b5d555dbe6f9bdacb50bd
           imagePullPolicy: Always
           ports:
             - name: tls
@@ -108,17 +108,13 @@ spec:
               value: http://antiabuse-svc.iogrid.svc.cluster.local:8080
             - name: WORKLOADS_SVC_URL
               value: http://workloads-svc.iogrid.svc.cluster.local:8080
-            # Wire billing-svc for live API key validation. DEV_API_KEYS
-            # env var is retired; keys are validated against billing.api_keys
-            # in real-time (LRU cache 60s). Refs #484.
+            # billing-svc says for each API key whether it is good; the answer is kept
+            # for a minute. There is no list of keys here.
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
           envFrom:
             - configMapRef:
                 name: proxy-gateway-config
-                optional: true
-            - secretRef:
-                name: proxy-gateway-secrets
                 optional: true
           resources:
             requests:

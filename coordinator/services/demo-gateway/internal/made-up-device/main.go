@@ -8,6 +8,9 @@
 //	home   after the Home button
 //	wide   after a turn
 //
+// A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
+// what the visitor does meanwhile is done after it.
+//
 // The recording was made by web/tests/demo/record.mjs. It has each part in H.264 and JPEG.
 // What the visitor does is printed as a number of events, never as itself: the maker of an
 // app can read the log.
@@ -35,6 +38,9 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+// opensFor is how long the app needs to start again. A Mac was measured with 3 to 11 s.
+const opensFor = 5 * time.Second
 
 type part struct {
 	Name   string `json:"name"`
@@ -127,7 +133,7 @@ func run() error {
 	defer func() { _ = conn.CloseNow() }()
 	log.Print("made-up device: connected")
 	d := &device{conn: conn, parts: parts, name: "start", kind: "h264", begun: time.Now()}
-	if err := errors.Join(d.hello(ctx), d.say(ctx, map[string]any{"t": "state", "state": "running"})); err != nil {
+	if err := errors.Join(d.hello(ctx), d.state(ctx, "running")); err != nil {
 		return err
 	}
 	in := make(chan map[string]any)
@@ -152,7 +158,12 @@ func run() error {
 		}
 	}()
 	tick := time.NewTimer(0)
+	var opened <-chan time.Time
 	for {
+		wishes := in
+		if opened != nil {
+			wishes = nil // one thing after the other
+		}
 		select {
 		case err := <-ended:
 			log.Printf("made-up device: over after %d pictures and %d events", d.shown, d.did)
@@ -160,8 +171,16 @@ func run() error {
 				return nil
 			}
 			return err
-		case m := <-in:
+		case m := <-wishes:
 			if err := d.answer(ctx, m); err != nil {
+				return err
+			}
+			if m["t"] == "restart" {
+				opened = time.After(opensFor)
+			}
+		case <-opened:
+			opened = nil
+			if err := errors.Join(d.to(ctx, "start"), d.state(ctx, "running")); err != nil {
 				return err
 			}
 		case <-tick.C:
@@ -209,6 +228,10 @@ func (d *device) say(ctx context.Context, m map[string]any) error {
 		return err
 	}
 	return d.conn.Write(ctx, websocket.MessageText, raw)
+}
+
+func (d *device) state(ctx context.Context, now string) error {
+	return d.say(ctx, map[string]any{"t": "state", "state": now})
 }
 
 // show sends the next picture. Each part begins with a key frame and goes round.
@@ -261,7 +284,7 @@ func (d *device) answer(ctx context.Context, m map[string]any) error {
 	case "button":
 		return errors.Join(d.to(ctx, "home"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "restart":
-		return errors.Join(d.to(ctx, "start"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
+		return errors.Join(d.state(ctx, "launching"), d.say(ctx, map[string]any{"t": "keyboard", "shown": false}))
 	case "rotate":
 		if m["to"] == "landscape" {
 			return d.to(ctx, "wide")

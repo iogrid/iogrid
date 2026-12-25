@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -192,6 +193,25 @@ func TestHands(t *testing.T) {
 	}
 }
 
+// Whoever sends without an end only fills his own line, and that has one.
+func TestHandsHaveAnEnd(t *testing.T) {
+	h := newHands()
+	for range 100 {
+		h.put(wire.Message{T: "text", Text: strings.Repeat("好", 1000)})
+	}
+	for _, m := range h.waiting {
+		if len(m.Text) > 13_000 {
+			t.Errorf("a text of %d bytes", len(m.Text))
+		}
+	}
+	for range 3000 {
+		h.put(wire.Message{T: "key", Key: "enter"})
+	}
+	if len(h.waiting) > 1000 {
+		t.Errorf("%d wait", len(h.waiting))
+	}
+}
+
 func TestStrokes(t *testing.T) {
 	for text, want := range map[string][]stroke{
 		"aZ 1!":        {{4, 0}, {29, shift}, {44, 0}, {30, 0}, {30, shift}},
@@ -217,7 +237,7 @@ func TestStrokes(t *testing.T) {
 
 func TestQuieten(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "device", "disabled.plist")
-	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n"
+	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n\t<key>com.apple.parsecd</key>\n\t<true/>\n\t<key>com.apple.parsec-fbf</key>\n\t<true/>\n"
 	must(t, quieten(file))
 	first, err := os.ReadFile(file)
 	must(t, err)
@@ -225,11 +245,12 @@ func TestQuieten(t *testing.T) {
 		t.Errorf("a new file: %s", first)
 	}
 	for before, after := range map[string]string{
-		// What the phone has written itself stays, also when it says something else.
 		string(first): string(first),
+		// The phone has switched one of them on, and another one off. Only the first is ours.
 		"<dict>\n\t<key>com.example</key>\n\t<true/>\n</dict>\n</plist>": "<dict>\n\t<key>com.example</key>\n\t<true/>\n" + off + "</dict>\n</plist>",
-		"<dict><key>com.apple.mediaanalysisd</key><false/></dict>":       "<dict><key>com.apple.mediaanalysisd</key><false/></dict>",
-		"<plist version=\"1.0\">\n<dict/>\n</plist>\n":                   "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
+		strings.Replace(string(first), "parsecd</key>\n\t<true/>", "parsecd</key><false/>\n\t<key>com.example</key>\n\t<false/>", 1): strings.Replace(string(first),
+			"parsecd</key>\n\t<true/>", "parsecd</key>\n\t<true/>\n\t<key>com.example</key>\n\t<false/>", 1),
+		"<plist version=\"1.0\">\n<dict/>\n</plist>\n": "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
 	} {
 		must(t, os.WriteFile(file, []byte(before), 0o600))
 		must(t, quieten(file))
@@ -252,5 +273,33 @@ func TestChoose(t *testing.T) {
 	}
 	if _, err := choose(`{"devices":{}}`); err == nil {
 		t.Fatal("no phone, no error")
+	}
+}
+
+// What Xcode 26.5 said when the sign did not link, and what else a linker says.
+func TestFirstError(t *testing.T) {
+	for said, want := range map[string]string{
+		"Undefined symbols for architecture arm64:\n  \"_CGRectInset\", referenced from:\n      -[Sign scene:willConnectToSession:options:] in sign-403bc3.o\n" +
+			"ld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n": "the linker does not find _CGRectInset (missing: 1)",
+		"ld: warning: an old file\nld: framework 'UIKitt' not found\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n": "ld: framework 'UIKitt' not found",
+		"a.swift:1:2: warning: no\na.swift:3:4: error: first\n  | `- error: first\nb.m:5:6: fatal error: second\n":                                      "a.swift:3:4: error: first (errors: 2)",
+		"xcrun: error: SDK \"x\" cannot be located": "xcrun: error: SDK \"x\" cannot be located (errors: 1)",
+		"something else\n":                          "something else",
+	} {
+		if got := firstError(said); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// The linker of a Mac is not here. But the sign calls functions of CoreGraphics, and its flags have to name that.
+func TestFrameworksOfTheSign(t *testing.T) {
+	raw, err := os.ReadFile("sign/sign.m")
+	must(t, err)
+	i := slices.IndexFunc(sources, func(s source) bool { return s.file == "sign.m" })
+	for prefix, framework := range map[string]string{"UI": "UIKit", "NS": "Foundation", "CG": "CoreGraphics"} {
+		if regexp.MustCompile(`\b`+prefix+`[A-Z]\w*\(`).Match(raw) && !slices.Contains(sources[i].how, framework) {
+			t.Errorf("sign.m calls %s", framework)
+		}
 	}
 }

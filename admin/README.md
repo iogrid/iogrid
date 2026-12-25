@@ -47,10 +47,11 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 
 | Var | Purpose |
 |---|---|
-| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required: without it nobody gets in. Checked by the middleware and again by every route that sends a request on. |
+| `IOGRID_ADMIN_EMAILS` | Comma-separated allowlist of admin email addresses. Required: without it nobody gets in. An address whose domain has letters outside ASCII stands there in both forms, `kate@bücher.example` and `kate@xn--bcher-kva.example`, because browsers send one or the other. Checked by the middleware and again by every route that sends a request on. |
 | `IOGRID_ADMIN_HOST` | The host this app is served from. Used for cookie-domain pinning. Default `admin.iogrid.org`. |
 | `IOGRID_GATEWAY_BFF_URL` | Internal URL for gateway-bff. Default `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SERVICE_TOKEN` | Shared bearer token for the BFF identity-shim. |
+| `IOGRID_IDENTITY_SVC_URL` | identity-svc, which counts each mail with a sign-in link before it goes out ([limits](../coordinator/services/identity-svc/README.md)). When it does not answer, no mail goes out and the sign-in page says to try again. The sign-in with Google and with the organization's own issuer does not need it. Default `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_PROVIDERS_RPC_URL` | providers-svc RPC URL for the provider list. Default `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | `IOGRID_SITE_URL` | Address of the public website, linked from the sign-in page. Default `https://iogrid.org`. |
 | `AUTH_SECRET` | NextAuth JWT signing secret. |
@@ -60,6 +61,8 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `EMAIL_SERVER_HOST` / `EMAIL_SERVER_PORT` / `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD` / `EMAIL_FROM` | The mail server for sign-in links. Without a user no login is sent; with one the server must offer STARTTLS (or listen with TLS on port 465). |
 | `DATABASE_URL` | Postgres DSN for the tables of NextAuth (users, linked accounts, sign-in links). Missing tables are created at start. May be the database of web/. |
 | `PGSSLMODE` / `PGSSLROOTCERT` | As in libpq, when the address has no `sslmode` / `sslrootcert`: `disable`, `prefer` (default), `require`, `verify-ca`, `verify-full`. |
+
+A request has a size and a time to arrive: [`web/README.md`](../web/README.md#the-size-of-a-request).
 
 Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`): [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#secrets-as-files).
 

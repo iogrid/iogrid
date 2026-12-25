@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-25T02:56:41Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-25T04:38:17Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: build-gateway
-          image: harbor.openova.io/iogrid/build-gateway@sha256:459e24b7ca2124e158e793f6e14805d6000f89fa5939ae224191ebf06155c4fd
+          image: harbor.openova.io/iogrid/build-gateway@sha256:9a29d320d02bb9f5b14f624c69bf0f23f7521f51d3a987bc3b67b58a57bff298
           imagePullPolicy: Always
           ports:
             - name: http
@@ -89,6 +89,22 @@ spec:
                 secretKeyRef:
                   name: demo-gateway-secrets
                   key: DEMO_GATEWAY_TOKEN
+                  optional: true
+            # The token that build-gateway shows to identity-svc when it asks for the wallet of
+            # a workspace. Both take it from this one Secret, which the installation makes
+            # (docs/RUNBOOKS.md, section 5). Without it identity-svc refuses that call.
+            - name: IDENTITY_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-internal-token
+                  key: IDENTITY_INTERNAL_TOKEN
+                  optional: true
+            # Where the builds are kept. Without it they are kept in memory, and the log says so.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: iogrid-build-gateway-db
+                  key: DATABASE_URL
                   optional: true
           envFrom:
             - configMapRef:

@@ -70,7 +70,7 @@ func TestApple_ExistingUser_ReturnsSameUser(t *testing.T) {
 	defer cleanup()
 
 	claims := freshClaims("apple-sub-int-2", AppleAudience, AppleIssuer, "", time.Now().Add(5*time.Minute))
-	claims.Email = "bob.apple@example.com"
+	claims.Email = "bob.apple@xn--bcher-kva.example"
 
 	tok1 := f.sign(t, "", claims)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
@@ -80,6 +80,9 @@ func TestApple_ExistingUser_ReturnsSameUser(t *testing.T) {
 	}
 	if !res1.NewUser {
 		t.Errorf("first sign-in should be NewUser=true")
+	}
+	if email := res1.Bundle.User.PrimaryEmail; email != "bob.apple@bücher.example" {
+		t.Errorf("the address was written down as %s", email)
 	}
 
 	// Second sign-in with a brand-new token (different jti but same sub).

@@ -120,6 +120,7 @@ func standInsFor(t *testing.T) string {
 		t.Setenv("STAND_IN_PLATFORM", "iPhoneSimulator")
 	}
 	launchdFolder = folder
+	systemApps(t, folder)
 	return folder
 }
 
@@ -263,7 +264,7 @@ func TestDemo(t *testing.T) {
 	w.has("xcrun simctl boot SEVENTEEN", "screen SEVENTEEN 1744 30 2500", "screen: connect", "screen: show")
 	w.has("xcrun simctl bootstatus SEVENTEEN -b", "xcrun simctl spawn SEVENTEEN "+filepath.Join(w.demo.work, "letters"))
 	inner := "codesign --force --sign - --timestamp=none " + filepath.Join(w.demo.work, "app", "Shop.app", "Frameworks", "Inner.framework")
-	w.has(inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
+	w.has(inner+"/Frameworks/Deep.framework", inner, strings.TrimSuffix(inner, "/Frameworks/Inner.framework"), "xcrun simctl bootstatus SEVENTEEN -b")
 	w.has("xcrun --sdk macosx swiftc -O swift/screen.swift", "compiled swift/screen.swift", "xcrun simctl boot SEVENTEEN")
 	w.has("xcrun --sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator swift/letters.swift", "compiled swift/letters.swift",
 		"xcrun simctl boot SEVENTEEN")
@@ -278,7 +279,7 @@ func TestDemo(t *testing.T) {
 		`{"t":"run","command":"id"}`, `{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`, `{"t":"key","key":"tab"}`,
 		`{"t":"rotate","to":"landscape"}`)
 	w.has("screen: touch down 0 0.50000 0.25000", "screen: touch up 0 0.50000 0.25000", "letters: Hi", "key 40",
-		"letters: Grüße مرحبا", "key 80", "screen: touch down 1 0.75000 0.50000", "screen: home", "letters: -", "key 43", "screen: turn landscape")
+		"letters: Grüße مرحبا", "key 80", "screen: touch down 1 0.75000 0.50000", "xcrun simctl launch SEVENTEEN "+safari, "letters: -", "key 43", "screen: turn landscape")
 	w.until("the wide picture", isHello(1744, "avc1.640028"))
 	if g := w.next(); !isKeyFrame(g) {
 		t.Errorf("after hello comes no key frame: %v", g.message)
@@ -440,23 +441,105 @@ func TestInstallTooEarly(t *testing.T) {
 	}
 }
 
-// Without the program inside the phone the texts are pasted, also when it ends in the middle.
+// Without the program inside the phone the texts are pasted.
 func TestWithoutLetters(t *testing.T) {
-	for _, how := range []string{"no", "one", "wrong"} {
+	t.Setenv("STAND_IN_LETTERS", "no")
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"text","text":"für"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"é"}`, `{"t":"key","key":"tab"}`)
+	w.has("xcrun simctl pbcopy SEVENTEEN", "clipboard für", "screen: press 25 8", "screen: press 43 0", "clipboard é", "screen: press 25 8", "screen: press 43 0")
+	if n := strings.Count(strings.Join(w.calls(), "\n"), "xcrun simctl spawn SEVENTEEN "+w.demo.work); n != 1 {
+		t.Errorf("a program that never ran was started %d times", n)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// It ends in the middle, or says that it cannot. What it had goes in by no other way, and for the next line it is started
+// again; after some times that is enough.
+func TestLettersEnd(t *testing.T) {
+	for _, how := range []string{"one", "wrong"} {
 		t.Run(how, func(t *testing.T) {
 			t.Setenv("STAND_IN_LETTERS", how)
 			w := newWorld(t)
 			w.connected()
 			w.until("a picture", isKeyFrame)
-			w.send(`{"t":"text","text":"für"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"é"}`, `{"t":"key","key":"tab"}`)
-			w.has("xcrun simctl pbcopy SEVENTEEN", "clipboard für", "screen: press 25 8", "screen: press 43 0", "clipboard é", "screen: press 25 8", "screen: press 43 0")
-			if strings.Contains(strings.Join(w.calls(), "\n"), "letters: é") {
-				t.Error("a program that has failed was asked again")
+			want := ""
+			for _, letter := range []string{"ä", "ö", "ü"} {
+				w.send(`{"t":"text","text":"`+letter+`"}`, `{"t":"key","key":"tab"}`)
+				want += letter + "<43>"
+			}
+			w.send(`{"t":"key","key":"enter"}`, `{"t":"key","key":"tab"}`)
+			w.has("screen: press 40 0", "screen: press 43 0")
+			if got := typed(w); got != want+"<FROM OUTSIDE><FROM OUTSIDE>" {
+				t.Errorf("it went in as %q", got)
 			}
 			if err := w.end(); err != nil {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// A program that is only late has the line and types it, so the line goes in by no other way. That program is ended before the
+// next line goes in, else the two would mix.
+func TestLateLettersAreTypedOnce(t *testing.T) {
+	before := patience
+	patience = 2 * time.Second // the one after it has to answer in this time, also on a full machine
+	t.Cleanup(func() { patience = before })
+	t.Setenv("STAND_IN_LETTERS", "late")
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"text","text":"abc"}`, `{"t":"key","key":"tab"}`)
+	w.has("letters: abc", "xcrun simctl spawn SEVENTEEN "+w.demo.work, "key 43")
+	if got := typed(w); got != "abc<43>" {
+		t.Errorf("it went in as %q", got)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if strings.Contains(strings.Join(w.calls(), "\n"), "still there") {
+		t.Error("the late program goes on beside the new one")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The relay lets only known words through. If it ever does not, a word is still no way to another order for the phone.
+func TestAWordIsNoOrder(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	before := len(w.calls()) // the proof opens Safari's sign once
+	w.send(`{"t":"touch","phase":"down\nhome","x":0.5,"y":0.5,"id":0}`, `{"t":"rotate","to":"landscape\nhome"}`,
+		`{"t":"codec","want":"jpeg\nhome"}`, `{"t":"button","name":"power"}`, `{"t":"key","key":"tab\nhome"}`, `{"t":"text","text":"x\u0000home"}`, `{"t":"key","key":"tab"}`)
+	w.has("key 43")
+	if slices.ContainsFunc(w.calls()[before:], func(call string) bool {
+		return strings.HasPrefix(call, "screen: home") || strings.Contains(call, safari)
+	}) {
+		t.Error("a word of the visitor became an order")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// When a text cannot be pasted, the log says so once and does not have the text.
+func TestFailedPasteIsNotInTheLog(t *testing.T) {
+	t.Setenv("STAND_IN_LETTERS", "no")
+	t.Setenv("STAND_IN_PASTE", "fails")
+	w := newWorld(t)
+	w.connected()
+	w.until("a picture", isKeyFrame)
+	w.send(`{"t":"text","text":"Grüße"}`, `{"t":"key","key":"tab"}`, `{"t":"text","text":"Öl"}`, `{"t":"key","key":"enter"}`)
+	w.has("screen: press 43 0", "screen: press 40 0")
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+	if said := w.log.String(); strings.Contains(said, "Grüße") || strings.Contains(said, "Öl") || strings.Count(said, "what is typed goes in from outside") != 1 {
+		t.Errorf("the log: %s", said)
 	}
 }
 
@@ -535,6 +618,8 @@ func TestConnectAgain(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	w.until("running", isState(running))
+	// Else the first key frame of all may come only with the second connection, and nothing is seen.
+	w.until("a picture between key frames", func(g got) bool { return g.picture != nil && !isKeyFrame(g) })
 	go func(c *websocket.Conn) { _ = c.Close(websocket.StatusServiceRestart, "") }(w.conn)
 	w.connected()
 	if g := w.next(); !isHello(800, "avc1.640028")(g) {
@@ -582,7 +667,7 @@ func TestTheRelaySaysNo(t *testing.T) {
 // What a stranger has built wrong ends the demo with an error that says it, before the phone starts.
 func TestWrongApp(t *testing.T) {
 	for app, want := range map[string]error{"for a real one": errRealIPhone, "no program": errBroken, "no end": errBroken, "text": errBroken,
-		"broken": errBroken, "Intel": errIntel, "outside": errBroken} {
+		"broken": errBroken, "Intel": errIntel, "outside": errBroken, "link": errBroken, "two": errNoApp} {
 		t.Run(app, func(t *testing.T) {
 			t.Setenv("STAND_IN_APP", app)
 			if app == "for a real one" {
@@ -670,9 +755,218 @@ func TestEnvironment(t *testing.T) {
 			if err == nil && (s.key != key || seconds != 600) {
 				t.Errorf("%+v, %d", s, seconds)
 			}
+			if err == nil && os.Getenv("LC_ALL") != "en_US.UTF-8" {
+				t.Error("no language, so pbcopy takes an ü for two letters")
+			}
 			if os.Getenv("DEMO_DEVICE_KEY") != "" {
 				t.Error("the key is still in the environment")
 			}
 		})
+	}
+}
+
+// iOS can start an app and not show it: the glass stays black. Nobody says that the app runs before it is seen, and what helps is
+// done for the visitor. When nothing helps he gets the sentence that says what he can do.
+func TestAppThatIsNotSeen(t *testing.T) {
+	const front, anew = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toAppear
+	toAppear = 300 * time.Millisecond
+	defer func() { toAppear = before }()
+	for name, c := range map[string]struct {
+		dark   string // after which starts of the app nothing is on the glass
+		first  string // the state with which the visitor gets the phone
+		starts []string
+		last   string // the state after his restart
+	}{
+		"it is started once more":      {"2", running, []string{anew, anew, anew}, running},
+		"it is brought to the front":   {"2 3", running, []string{anew, anew, anew, front}, running},
+		"nothing helps":                {"2 3 4", running, []string{anew, anew, anew, front}, appStopped},
+		"at the first start":           {"1", running, []string{anew, front, anew}, running},
+		"at the first start, no help":  {"1 2", appStopped, []string{anew, front, anew}, running},
+		"it is seen as it always is":   {"", running, []string{anew, anew}, running},
+		"after a restart that is good": {"3", running, []string{anew, anew}, running},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("STAND_IN_DARK", c.dark)
+			w := newWorld(t)
+			w.connected()
+			w.until("the visitor has the phone", func(g got) bool { return isState(running)(g) || isState(appStopped)(g) })
+			w.demo.mu.Lock()
+			first := w.demo.state
+			w.demo.mu.Unlock()
+			if first != c.first {
+				t.Errorf("he has it with the state %q", first)
+			}
+			w.until("a picture", isKeyFrame)
+			w.send(`{"t":"restart"}`, finger("down", 0.5, 0.5), finger("up", 0.5, 0.5))
+			w.until("it starts again", isState(launching))
+			// What the relay hears is what the visitor sees: he is not told that it runs while the glass is black.
+			w.until("how it went", func(g got) bool {
+				if !isState(running)(g) && !isState(appStopped)(g) {
+					return false
+				}
+				if _, err := os.Stat(filepath.Join(w.folder, "nothing on the glass")); (err == nil) != isState(appStopped)(g) {
+					t.Errorf("black: %t, and he hears %v", err == nil, g.message)
+				}
+				if !isState(c.last)(g) {
+					t.Errorf("he hears %v", g.message)
+				}
+				return true
+			})
+			w.send(`{"t":"key","key":"tab"}`)
+			var starts []string
+			heard := func() (all []string) {
+				starts = nil
+				for _, call := range w.calls() {
+					if call == front || call == anew {
+						starts = append(starts, call)
+					}
+					if strings.HasPrefix(call, "screen: touch down") {
+						all = append(all, call)
+					}
+				}
+				return all
+			}
+			if c.last == running {
+				w.has("key 43")
+				if len(heard()) != 1 {
+					t.Errorf("the finger that waited: %q", heard())
+				}
+			} else {
+				time.Sleep(200 * time.Millisecond)
+				if len(heard()) != 0 {
+					t.Errorf("a finger went to an app that is not seen: %q", heard())
+				}
+				must(t, os.Remove(filepath.Join(w.folder, "nothing on the glass")))
+				w.until("it is there after all", isState(running))
+				w.send(finger("down", 0.5, 0.5))
+				w.has("screen: touch down 0 0.50000 0.50000")
+			}
+			if !slices.Equal(starts, c.starts) {
+				t.Errorf("the starts: %q", starts)
+			}
+			if err := w.end(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// When he starts the app again out of a page that iOS has laid over it, the glass is not black for a moment: the app ends first, and
+// it starts when iOS has cleared up after that.
+func TestRestartOutOfAPageOverTheApp(t *testing.T) {
+	const end, anew = "xcrun simctl terminate SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toEnd
+	toEnd = clearsUp + 100*time.Millisecond
+	defer func() { toEnd = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("the visitor has the phone", isState(running))
+	must(t, os.WriteFile(filepath.Join(w.folder, "a page over the app"), nil, 0o600))
+	n := len(w.calls())
+	w.send(`{"t":"restart"}`)
+	w.until("it starts again", isState(launching))
+	w.until("it runs", isState(running))
+	var did []string
+	for _, call := range w.calls()[n:] {
+		if strings.HasPrefix(call, "xcrun simctl terminate ") || strings.HasPrefix(call, "xcrun simctl launch ") {
+			did = append(did, call)
+		}
+	}
+	if !slices.Equal(did, []string{end, anew}) {
+		t.Errorf("what was done: %q", did)
+	}
+	if _, err := os.Stat(filepath.Join(w.folder, "nothing on the glass")); err == nil {
+		t.Error("he hears that it runs, and the glass is black")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The first thing on a black glass is iOS opening the app: no touch gets to the app yet, so nobody says that it runs, and nobody
+// starts it once more because of that.
+func TestAppIsOpened(t *testing.T) {
+	const front, anew = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before, beforeThat := toAppear, toOpen
+	toAppear, toOpen = 300*time.Millisecond, 900*time.Millisecond
+	defer func() { toAppear, toOpen = before, beforeThat }()
+	t.Setenv("STAND_IN_DARK", "1")
+	w := newWorld(t)
+	black := filepath.Join(w.folder, "nothing on the glass")
+	lit := make(chan time.Time, 1)
+	go func() {
+		for was, end := false, time.Now().Add(20*time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			_, err := os.Stat(black)
+			if was && err != nil {
+				break
+			}
+			was = was || err == nil
+		}
+		lit <- time.Now()
+	}()
+	w.connected()
+	w.until("it runs", func(g got) bool {
+		if isState(appStopped)(g) {
+			t.Error("he hears that the app has stopped while iOS opens it")
+		}
+		return isState(running)(g)
+	})
+	if took := time.Since(<-lit); took < toOpen-100*time.Millisecond {
+		t.Errorf("he hears that it runs %v after the first thing on the glass", took)
+	}
+	starts := slices.DeleteFunc(w.calls(), func(call string) bool { return call != front && call != anew })
+	if !slices.Equal(starts, []string{anew, front}) {
+		t.Errorf("the starts: %q", starts)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A game can say "press start" on a black glass, half a second yes and half a second no, without the bar of iOS. It is there, and it
+// is not started again for that.
+func TestAppThatBlinksOnBlack(t *testing.T) {
+	const anew = "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toOpen
+	toOpen = 600 * time.Millisecond
+	defer func() { toOpen = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("it runs", isState(running))
+	black, done, blinks := filepath.Join(w.folder, "nothing on the glass"), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(blinks)
+		for n := 0; ; n++ {
+			select {
+			case <-done:
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			if n%2 == 0 {
+				_ = os.WriteFile(black, nil, 0o600)
+			} else {
+				_ = os.Remove(black)
+			}
+		}
+	}()
+	time.Sleep(600 * time.Millisecond)
+	n := len(w.calls())
+	w.send(`{"t":"restart"}`)
+	w.until("it starts again", isState(launching))
+	w.until("it runs", func(g got) bool {
+		if isState(appStopped)(g) {
+			t.Error("he hears that the app has stopped")
+		}
+		return isState(running)(g) || isState(appStopped)(g)
+	})
+	starts := slices.DeleteFunc(w.calls()[n:], func(call string) bool { return !strings.HasPrefix(call, "xcrun simctl launch ") })
+	if !slices.Equal(starts, []string{anew}) {
+		t.Errorf("the starts: %q", starts)
+	}
+	close(done)
+	<-blinks
+	if err := w.end(); err != nil {
+		t.Error(err)
 	}
 }

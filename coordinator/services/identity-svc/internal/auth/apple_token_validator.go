@@ -98,9 +98,13 @@ func NewAppleValidator(jwks *JWKSCache) *AppleValidator {
 	}
 }
 
-// ErrAppleTokenInvalid is the sentinel returned by Validate on every
-// failure mode; callers use errors.Is to detect.
+// ErrAppleTokenInvalid is the sentinel returned by Validate for every token
+// that is not good; callers use errors.Is to detect.
 var ErrAppleTokenInvalid = errors.New("apple identity token invalid")
+
+// ErrAppleUnavailable is returned by Validate when Apple's keys could not be
+// read, so that nobody knows whether the token is good.
+var ErrAppleUnavailable = errors.New("apple: its keys cannot be read just now")
 
 // Validate parses + verifies the supplied identity token and returns
 // the structured claims when it passes. The nonce parameter is the
@@ -128,11 +132,17 @@ func (v *AppleValidator) Validate(ctx context.Context, idToken, clientNonce stri
 			return nil, fmt.Errorf("%w: missing kid header", ErrAppleTokenInvalid)
 		}
 		key, err := v.JWKS.GetKey(ctx, kid)
+		if errors.Is(err, ErrAppleUnavailable) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrAppleTokenInvalid, err)
 		}
 		return key, nil
 	}, jwt.WithLeeway(30*time.Second))
+	if errors.Is(err, ErrAppleUnavailable) {
+		return nil, err
+	}
 	if err != nil {
 		// Surface expired / signature errors uniformly. The wrapped
 		// jwt.Error variants (ErrTokenExpired, ErrTokenSignatureInvalid)

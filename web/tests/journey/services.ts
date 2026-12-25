@@ -36,14 +36,14 @@ export class Service {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  /** `more` are settings for this start only. */
-  async start(more: Record<string, string> = {}) {
+  /** `changed` settings hold until the next start. */
+  async start(changed: Record<string, string> = {}) {
     // Else the answer below could be somebody else's.
     if (!(await isFree(this.port))) throw new Error(`${this.name}: address already in use: ${this.url}`);
     const { file, args, cwd } = this.command;
     const child = spawn(file, args, {
       cwd,
-      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env, ...more },
+      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env, ...changed },
     });
     this.child = child;
     let ended = false;
@@ -74,7 +74,10 @@ export class Service {
 
 export type Installation = Awaited<ReturnType<typeof startInstallation>>;
 
-export async function startInstallation(administrator: string) {
+/** How many mails with a sign-in link one address gets in an hour here. */
+export const LINKS_AN_HOUR = 8;
+
+export async function startInstallation(administrators: string[]) {
   const tmp = mkdtempSync(path.join(tmpdir(), "journey-"));
   const bin = path.join(tmp, "bin");
   const go = ["identity", "providers", "billing", "workloads", "vpn", "antiabuse"].map((s) => `${s}-svc`);
@@ -112,11 +115,14 @@ export async function startInstallation(administrator: string) {
   const mail = await startMailServer();
   const token = randomBytes(24).toString("hex");
 
+  // The website has two replicas; only the first is at its public address.
   const built = {
     web: layOut(path.join(root, "web"), path.join(tmp, "web")),
+    "web-2": layOut(path.join(root, "web"), path.join(tmp, "web-2")),
     admin: layOut(path.join(root, "admin"), path.join(tmp, "admin")),
   };
-  const names = [...go, "gateway-bff", "web", "admin"] as const;
+  const secrets = { web: randomBytes(24).toString("hex"), admin: randomBytes(24).toString("hex") };
+  const names = [...go, "gateway-bff", "web", "web-2", "admin"] as const;
   const begin = async () => {
     const ports: Record<string, number> = {};
     for (const name of names) ports[name] = await freePort();
@@ -131,24 +137,25 @@ export async function startInstallation(administrator: string) {
         { LISTEN_ADDR: `127.0.0.1:${ports[name]}`, IOGRID_SERVICE_TOKEN: token, ...env },
         "/readyz",
       );
-    const app = (name: "web" | "admin", env: Record<string, string>) => {
-      const { site: cwd, args } = built[name];
+    const app = (name: "web" | "admin", env: Record<string, string>, replica: keyof typeof built = name) => {
+      const { site: cwd, args } = built[replica];
       return new Service(
-        name,
-        ports[name]!,
+        replica,
+        ports[replica]!,
         { file: process.execPath, args, cwd },
         {
-          PORT: String(ports[name]),
+          PORT: String(ports[replica]),
           HOSTNAME: "127.0.0.1",
           AUTH_URL: site(name),
           AUTH_TRUST_HOST: "true",
-          AUTH_SECRET: randomBytes(24).toString("hex"),
+          AUTH_SECRET: secrets[name],
           DATABASE_URL: db(name),
           EMAIL_SERVER_HOST: "127.0.0.1",
           EMAIL_SERVER_PORT: String(mail.port),
           EMAIL_FROM: "no-reply@example.org",
           IOGRID_SERVICE_TOKEN: token,
           IOGRID_GATEWAY_BFF_URL: at("gateway-bff"),
+          IOGRID_IDENTITY_SVC_URL: at("identity-svc"),
           ...env,
         },
         "/healthz",
@@ -168,6 +175,7 @@ export async function startInstallation(administrator: string) {
         GOOGLE_CLIENT_ID: "not-used",
         GOOGLE_CLIENT_SECRET: "not-used",
         ALLOWED_RETURN_HOSTS: "localhost",
+        MAGIC_LINK_PER_EMAIL_PER_HOUR: String(LINKS_AN_HOUR),
       }),
       providers: service("providers-svc", { DATABASE_URL: db("providers") }),
       billing: service("billing-svc", {
@@ -200,10 +208,11 @@ export async function startInstallation(administrator: string) {
         VPN_SVC_URL: at("vpn-svc"),
         JWKS_URL: `${at("identity-svc")}/v1/.well-known/jwks.json`,
       }),
-      web: app("web", { IOGRID_IDENTITY_SVC_URL: at("identity-svc") }),
+      web: app("web", {}),
+      web2: app("web", {}, "web-2"),
       admin: app("admin", {
         IOGRID_ADMIN_HOST: "localhost",
-        IOGRID_ADMIN_EMAILS: administrator,
+        IOGRID_ADMIN_EMAILS: administrators.join(","),
         IOGRID_PROVIDERS_RPC_URL: at("providers-svc"),
       }),
     };
