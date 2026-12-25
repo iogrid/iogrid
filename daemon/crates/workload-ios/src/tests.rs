@@ -1365,8 +1365,11 @@ async fn a_trial_start_ends_with_the_program() {
     let clones = mac.read("calls").matches("clone ").count();
     let trial = || mac.read("calls").matches("clone ").count() > clones;
     wait_for("the trial", trial).await;
+    let asked = Instant::now();
     program.shutdown.send(true).unwrap();
     program.task.await.unwrap();
+    // It is told to end, and not cut off when the program has waited long enough for it.
+    assert!(asked.elapsed() < Duration::from_secs(10), "it went on");
     assert_eq!(mac.left(), [""; 0]);
 }
 
@@ -5291,6 +5294,36 @@ async fn a_native_build_ends_with_everything_it_started() {
     assert_eq!(std::fs::read_to_string(&alive).unwrap(), before);
 }
 
+// The memory for virtual machines is no limit where there are none.
+#[tokio::test]
+async fn two_native_builds_run_at_the_same_time() {
+    let mac = Mac::new();
+    let meets = |attempt: &str, other: &str| {
+        let (here, there) = (mac.path(attempt), mac.path(other));
+        let command = format!(
+            "touch '{}'; for n in $(seq 400); do [ -e '{}' ] && exit 0; sleep 0.05; done; exit 1",
+            here.display(),
+            there.display()
+        );
+        let mut a = upload(attempt, &command);
+        a["native_allowed"] = true.into();
+        a
+    };
+    let service = Service::new(vec![meets(ONE, TWO), meets(TWO, ONE)]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let mut settings = mac.settings();
+    settings.max_builds = 2;
+    settings.host = Host {
+        memory_gb: 16,
+        cpus: 8,
+    };
+    let _program = mac.start_with(RunnerKind::Native, &settings, &service);
+    for attempt in [ONE, TWO] {
+        let end = service.end_of(attempt).await;
+        assert_eq!(end["status"], "succeeded", "{end}");
+    }
+}
+
 #[tokio::test]
 async fn a_native_mac_takes_no_build_of_a_stranger() {
     let mac = Mac::new();
@@ -5411,12 +5444,12 @@ fn a_mac_carries_one_for_android_beside_the_iphone() {
         // Nobody has asked for two.
         (1, 16, 8, 1, 1, 6, 12288),
         (1, 32, 8, 1, 1, 6, 28672),
-        // The iPhone keeps the processors that it has alone.
-        (2, 16, 8, 1, 2, 6, 12288),
-        (2, 16, 12, 1, 2, 10, 12288),
+        // Both together have what the Mac has, and never more.
+        (2, 16, 8, 1, 2, 4, 12288),
+        (2, 16, 12, 1, 2, 5, 12288),
         // Memory for two iPhones, and too few processors for them.
-        (2, 24, 8, 1, 2, 6, 16383),
-        (2, 32, 8, 1, 2, 6, 16383),
+        (2, 24, 8, 1, 2, 4, 16383),
+        (2, 32, 8, 1, 2, 4, 16383),
         (2, 24, 10, 2, 2, 4, 20480),
         (2, 32, 10, 2, 2, 4, 28672),
     ] {
@@ -5424,6 +5457,7 @@ fn a_mac_carries_one_for_android_beside_the_iphone() {
         let what = format!("{wanted} wanted, {memory_gb} GB, {cpus} processors");
         let is = (s.vms(), s.cpus_of_a_vm(), s.memory());
         assert_eq!(is, (vms, cpus_of_each, memory), "{what}");
+        assert!(vms * cpus_of_each <= cpus, "{what}");
         // The memory alone keeps a second iPhone away, and never the demo beside the first.
         let two_iphones = vms == 2 && memory >= 2 * IPHONE_MIB;
         assert_eq!(two_iphones, iphones == 2, "{what}");
@@ -5438,6 +5472,10 @@ fn a_mac_carries_one_for_android_beside_the_iphone() {
     assert_eq!((s.vms(), s.fewer_than_wanted()), (1, only_one));
     let s = settings(&[Platform::Android], 2, 16, 8);
     assert_eq!((s.vms(), s.fewer_than_wanted()), (2, None));
+    // Too few processors for two of any kind.
+    let s = settings(&both, 2, 16, 7);
+    let is = (s.vms(), s.cpus_of_a_vm(), s.fewer_than_wanted());
+    assert_eq!(is, (1, 5, only_one));
 }
 
 // A customer may ask for more than the owner wants to give, and 0 says nothing: it gets what

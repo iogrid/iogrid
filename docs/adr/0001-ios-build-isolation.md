@@ -599,9 +599,10 @@ is passed on. Addendum 4 has the open question about macOS VMs for others.
 One build at a time, or two if the owner wants two and both fit. Two for the iPhone need
 24 GB of memory and 10 processors. One for Android runs beside one for the iPhone where the
 memory is left for it ([ADR 0007](./0007-android-builds-and-demos.md), section 4): with 16 GB
-that is a demo. A VM with macOS gets 8 GB of memory and all processors but two; where two
-such VMs may run, each gets half of that. One for Android takes nothing off it. An order that
-names a number gets that many, at least four and at most what one VM can have. Free space:
+that is a demo. A VM with macOS gets 8 GB of memory and all processors but two; where two VMs
+may run, for whichever phone, each gets half of that, and at least four. An order that names a
+number gets that many, at least four and at most what one VM can have. The free space is one
+for all VMs: below 15 GB every build of the Mac ends, also the one that did not fill it. Free space:
 90 GB for the first image made here (50 GB stay taken, 40 GB have to stay free), 125 GB
 without Xcode.
 

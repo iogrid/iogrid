@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
@@ -223,4 +224,142 @@ func TestMemory_TwoPollsAtATime(t *testing.T) {
 	d.Store = &claimLate{Store: d.Store, meanwhile: func() { e.gets(other, e.mac16("mac-1", 12288), first) }}
 	e.gets(d, e.mac16("mac-1", 12288))
 	e.want(second, store.StatusQueued)
+
+	// Also when the other one gives away something that this one has not read.
+	e = newBuildEnv(t)
+	d, other = e.twoPlaces(DemosFirst), e.twoPlaces(DemosFirst)
+	build := e.submit(d)
+	d.Store = &claimLate{Store: d.Store, meanwhile: func() {
+		e.gets(other, e.mac16("mac-1", 12288), e.submit(other, "demo=true"))
+	}}
+	e.gets(d, e.mac16("mac-1", 12288))
+	e.want(build, store.StatusQueued)
+}
+
+// The same, and in between what ran there is over: what this poll has read of the line holds no
+// more, so it gives nothing to what stands behind the one that it did not get.
+func TestMemory_TwoPollsAndAnEnd(t *testing.T) {
+	e := newBuildEnv(t)
+	d, other := e.twoPlaces(DemosWaitNever), e.twoPlaces(DemosWaitNever)
+	try := e.android(d, 4096, demo)
+	e.report(d, e.gets(d, e.mac16("mac-1", 12288), try)[0], store.StatusRunning)
+	first, second := e.submit(d), e.submit(d)
+	d.Store = &claimLate{Store: d.Store, meanwhile: func() {
+		e.over(try)
+		e.gets(other, e.mac16("mac-1", 12288), first)
+	}}
+	e.gets(d, e.mac16("mac-1", 8192))
+	e.want(second, store.StatusQueued)
+}
+
+// over ends an order from outside, as the page of a demo does: its Mac reads that in the answer
+// to its next poll, and in that poll the machine still has its memory.
+func (e *buildEnv) over(w *store.Workload) {
+	e.t.Helper()
+	if err := e.st.CancelWorkload(bg, w.ID, "it is over"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// What waits for the memory of a machine that is being deleted gets it in the next poll. Nothing
+// that came later takes it, wherever the demos stand in the line.
+func TestMemory_AMachineThatIsBeingDeleted(t *testing.T) {
+	for _, wait := range []DemosWait{DemosWaitNever, DemosWaitOneMac, DemosWaitAlways} {
+		t.Run(string(wait), func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.twoPlaces(wait)
+			one, two := e.android(d, 4096, demo), e.android(d, 4096, demo)
+			for _, a := range e.gets(d, e.mac16("mac-1", 12288), one, two) {
+				e.report(d, a, store.StatusRunning)
+			}
+			iphone, later := e.submit(d), e.android(d, 4096, demo)
+			e.over(one)
+			e.gets(d, e.mac16("mac-1", 4096))
+			e.report(d, e.gets(d, e.mac16("mac-1", 8192), iphone)[0], store.StatusRunning)
+			e.over(two)
+			e.gets(d, e.mac16("mac-1", 0))
+			e.gets(d, e.mac16("mac-1", 4096), later)
+		})
+	}
+}
+
+// The same on a Mac with one place, where a demo is short enough to go past again and again.
+func TestMemory_OnePlaceAndAMachineThatIsBeingDeleted(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.BuildsPerMac, d.DemosWait = 1, DemosWaitOneMac
+	mac := e.androidMac("mac-1", 1, 12288)
+	mac.MachinesMiB = 12288
+	first := e.submit(d)
+	e.report(d, e.gets(d, mac, first)[0], store.StatusRunning)
+	second := e.submit(d)
+	e.android(d, 4096, demo)
+	e.over(first)
+	mac.MemoryMiB = 4096
+	e.gets(d, mac)
+	mac.MemoryMiB = 12288
+	e.gets(d, mac, second)
+}
+
+// With DemosFirst demos go before a build, and new ones come all the time. The build begins all
+// the same: when it has waited for buildsFirstAfter and what runs then is over.
+func TestMemory_DemosFirstNotForEver(t *testing.T) {
+	type order func(e *buildEnv, d *D) *store.Workload
+	iphone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d) }
+	onIPhone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d, "demo=true") }
+	onAndroid := func(e *buildEnv, d *D) *store.Workload { return e.android(d, 4096, demo) }
+	big := func(e *buildEnv, d *D) *store.Workload { return e.android(d, 12288, nil) }
+	for _, c := range []struct {
+		name                    string
+		places, machines, demos int
+		build, demo             order
+	}{
+		{"an iPhone build, two demos for Android at a time", 2, 12288, 2, iphone, onAndroid},
+		{"an iPhone build, demos for the iPhone", 2, 12288, 1, iphone, onIPhone},
+		{"a big one for Android, two demos at a time", 2, 12288, 2, big, onAndroid},
+		{"one place, and a program that says only what is free", 1, 0, 1, iphone, onIPhone},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			d.BuildsPerMac, d.DemosWait = c.places, DemosFirst
+			mac := e.androidMac("mac-1", c.places, 12288)
+			mac.MachinesMiB = c.machines
+			var running []*store.Workload
+			// begins polls while the Mac still deletes a machine of this size, and says whether
+			// the build is in the answer.
+			begins := func(deleted int) bool {
+				mac.MemoryMiB = 12288 - deleted
+				for _, w := range running {
+					mac.MemoryMiB -= w.BuildMemoryMiB()
+				}
+				build := false
+				for _, h := range e.poll(d, mac) {
+					e.report(d, h.Attempt, store.StatusRunning)
+					running = append(running, h.Build)
+					build = build || !h.Build.Demo()
+				}
+				return build
+			}
+			for range c.demos {
+				c.demo(e, d)
+			}
+			begins(0)
+			c.build(e, d)
+			for range 12 {
+				e.elapsed += 5 * time.Minute
+				over := running[0]
+				running = running[1:]
+				e.over(over)
+				c.demo(e, d)
+				if begins(over.BuildMemoryMiB()) || begins(0) {
+					if e.elapsed < buildsFirstAfter || e.elapsed > buildsFirstAfter+10*time.Minute {
+						t.Errorf("the build begins after %v", e.elapsed)
+					}
+					return
+				}
+			}
+			t.Error("for an hour demos that came later went before the build")
+		})
+	}
 }

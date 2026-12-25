@@ -64,7 +64,8 @@ is not more than the poll's; there is room in `max_builds`. An iPhone order need
 all orders in one answer is added up.
 
 An order that waits only because the memory is taken holds back those behind it in the line: such a one goes to this provider only if it would also fit beside the
-one that waits. So smaller orders never take the memory for which a bigger one waits.
+one that waits. So smaller orders never take the memory for which a bigger one waits. Where that memory is only still taken by a machine whose order is over,
+the poll brings nothing from behind the one that waits: the next poll finds the memory free. That needs `machines_mib`; without it a smaller one may still go first.
 
 What the customer reads while he waits says "machine", not "Mac", for an Android order.
 

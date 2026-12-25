@@ -414,10 +414,11 @@ impl Settings {
     }
 
     /// How many VMs run at the same time. Where Android builds are allowed, [`Self::memory`]
-    /// says which ones fit beside each other.
+    /// says which ones fit beside each other. Each needs [`FEWEST_CPUS`], and all together
+    /// never have more than this Mac.
     fn vms(&self) -> usize {
         if self.platforms.contains(&Platform::Android) {
-            self.max_builds
+            self.max_builds.min((self.host.cpus / FEWEST_CPUS).max(1))
         } else {
             self.iphones()
         }
@@ -434,11 +435,12 @@ impl Settings {
         }
     }
 
-    /// The most that one VM gets. One for Android beside one for the iPhone takes nothing
-    /// away from it: macOS shares the processors between them.
+    /// The most that one VM gets. Those that may run at the same time never have more than
+    /// this Mac, also when one of them is a demo that mostly waits for its visitor: how many
+    /// a VM has is fixed when it starts, and nobody knows then what comes beside it.
     fn cpus_of_a_vm(&self) -> usize {
         let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
-        (for_vms / self.iphones()).max(FEWEST_CPUS)
+        (for_vms / self.vms()).max(FEWEST_CPUS)
     }
 
     /// For an owner who wants two builds at a time on a Mac that does not carry any two.

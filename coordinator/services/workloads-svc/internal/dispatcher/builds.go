@@ -61,6 +61,9 @@ const (
 	restAfter = 3
 	restFor   = 30 * time.Minute
 	restLook  = 100
+	// buildsFirstAfter: with DemosFirst a build that has waited this long goes before the demos.
+	// It is as long as a visitor waits at most for his demo (WaitFor of the build-gateway).
+	buildsFirstAfter = 30 * time.Minute
 )
 
 // DemosWait says when the machines of demos (ADR 0006) go behind the builds that wait, or in
@@ -72,7 +75,8 @@ const (
 	DemosWaitOneMac DemosWait = "one-mac"
 	DemosWaitAlways DemosWait = "always"
 	DemosWaitNever  DemosWait = "never"
-	// DemosFirst: a demo gets the next free Mac. Builds that run go on to their end.
+	// DemosFirst: a demo gets the next free Mac, until a build has waited for buildsFirstAfter.
+	// Builds that run go on to their end.
 	DemosFirst DemosWait = "first"
 )
 
@@ -354,6 +358,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		// One goes past those only if it will also fit beside each of them. So nothing that
 		// comes later takes the memory for which a build waits.
 		inTheWay := func(b *store.Workload) bool { return !hasMemory(whole, w, b.BuildMemoryMiB()) }
+		if d.fits(free, w) != fits && hasMemory(whole, w, needed) {
+			// It waits only until the Mac has deleted a machine whose order is over. That memory
+			// is for it: in its next poll the Mac has it, so nothing from behind it goes now.
+			break
+		}
 		if d.fits(free, w) != fits || slices.ContainsFunc(before, inTheWay) {
 			before = append(before, w)
 			continue
@@ -374,7 +383,9 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 		// Not room: another poll of this Mac may have given away the same memory meanwhile.
 		if err := d.Store.ClaimBuild(ctx, a, len(active)+1); errors.Is(err, store.ErrInvalidState) {
-			continue // another Mac, or another poll of this one, was faster
+			// Another Mac was faster, or another poll of this one: then what was read above, and
+			// what waits there for memory, holds no more. The next poll sees it.
+			break
 		} else if err != nil {
 			return nil, nil, err
 		}
@@ -384,6 +395,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		active = append(active, a.ID)
 		handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
 		free.MemoryMiB -= w.BuildMemoryMiB()
+		needed += w.BuildMemoryMiB()
 	}
 	return active, handovers, nil
 }
@@ -526,10 +538,13 @@ func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 			byArrival = append(byArrival, w)
 		}
 	}
-	if d.DemosWait == DemosFirst {
-		return append(demos, byArrival...), nil
+	n := len(byArrival)
+	if d.DemosWait == DemosFirst { // before the builds that have not waited long enough yet
+		for n > 0 && d.now().Sub(byArrival[n-1].SubmittedAt) <= buildsFirstAfter {
+			n--
+		}
 	}
-	return append(byArrival, demos...), nil
+	return slices.Insert(byArrival, n, demos...), nil
 }
 
 // Waiting tells the place of a queued build, 1 for the next one, and what it

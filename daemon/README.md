@@ -227,8 +227,9 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
 - An order says how much memory it needs, and it gets no more than is left beside the builds
   that run and 4 GB for the owner. With `ios_max_builds = 2` a demo (4 GB) runs beside an
   iPhone build (8 GB) on a Mac with 16 GB. An Android build (12 GB) has such a Mac to itself.
-- Beside an iPhone build it shares the processors, also the two that otherwise stay for the
-  owner; the iPhone build gets as many as it would have alone.
+- Where two VMs may run at the same time, each gets half of the processors that the owner
+  leaves (all but two), and at least four: 4 and 4 of 8. So with `ios_max_builds = 2` an iPhone
+  build on such a Mac has 4 instead of 6, also when nothing runs beside it.
 - The phone is a container in the VM. The VM is the border for a stranger's app, the container
   is none; nobody can sign in to the VM over ssh. The program `iogrid-phone` comes from
   `demo-device/kit-android.sh --phone` as an archive beside the release, and the build of the

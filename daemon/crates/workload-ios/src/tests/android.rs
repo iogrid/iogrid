@@ -548,10 +548,10 @@ async fn with_16_gb_an_iphone_and_an_android_phone_run_side_by_side() {
     go(&mac, &iphone);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
 
-    // The order for the iPhone names no processors: it has those that it would have alone.
+    // The order for the iPhone names no processors: it has half of the Mac's.
     let calls = mac.read("calls");
     for set in [
-        format!("set {iphone} --memory 8192 --cpu 6"),
+        format!("set {iphone} --memory 8192 --cpu 4"),
         format!("set {android} --memory 4096 --cpu 4"),
     ] {
         assert!(calls.contains(&set), "{set} in {calls}");

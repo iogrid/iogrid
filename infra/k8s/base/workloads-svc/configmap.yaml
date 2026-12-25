@@ -16,6 +16,7 @@ data:
   # for macOS VMs). Of two, the Mac's memory says which ones run beside each other.
   WORKLOADS_SVC_BUILDS_PER_MAC: "1"
   # Demos in the browser go behind every build that waits: `one-mac` = while only one Mac
-  # is connected, `always` or `never`. `first` = a demo gets the next free Mac.
+  # is connected, `always` or `never`. `first` = a demo gets the next free Mac, until a build
+  # has waited for 30 minutes.
   WORKLOADS_SVC_DEMOS_WAIT: "one-mac"
   WORKLOADS_SVC_PROVIDER_ENDPOINT: "workloads-svc.iogrid.svc.cluster.local:9091"
