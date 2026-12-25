@@ -130,7 +130,7 @@ type claimed struct {
 // order, within a day. An order without a source counts from when it was tried last.
 // So a new visitor waits for one demo of each other customer. With the oldest first, customers
 // whose apps never show a picture keep the only place for a quarter of an hour each time. claim
-// needs only served: whoever goes before all others is the first of his maker.
+// and the place that the page shows sort by the same.
 const turn = `LATERAL (SELECT
     (SELECT count(*) FROM build_gateway_demos o WHERE (o.workspace_id = d.workspace_id OR o.person = d.person)
         AND o.status <> 'ended' AND o.order_id IS NULL AND (o.refused_at, o.created_at, o.id) < (d.refused_at, d.created_at, d.id)) AS round,
@@ -156,7 +156,7 @@ SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALE
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
- ORDER BY d.order_id IS NULL, d.refused_at, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
+ ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
 			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

@@ -1066,7 +1066,7 @@ Never delete objects in the bucket by hand: the count does not see it, and the b
 
 ### 7.6 Demos in the browser
 
-What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-the-browser.md). They are off, and `demo-gateway` has no pod. Switch them on only where a demo has worked on a real Mac.
+What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-the-browser.md). They are off, and `demo-gateway` has no pod. Switch them on only where a demo has worked on a real Mac, and where 7.1 is done, `BUILD_GATEWAY_SECRETS_KEY` too: without that key or the object store every demo ends with `start_failed`, and only the log says why.
 
 **On**, in this order:
 
@@ -1078,18 +1078,20 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
    shred -u /dev/shm/token
    ```
 
-2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first. The images alone are not enough: take `configmap.yaml` and `deployment.yaml` of `build-gateway` as in 7.3, because the token and the addresses of the page and for the machines are new there. Proof: `kubectl -n iogrid get deployment build-gateway -o yaml | grep -c demo-gateway-secrets` prints a number above 0, and `kubectl -n iogrid get configmap build-gateway-config -o yaml | grep -c 'BUILD_GATEWAY_DEMO_[PD].*_URL: '` prints 2.
-3. `infra/k8s/base/demo-gateway` with `replicas: 1`. Proof: `kubectl -n iogrid rollout status deployment/demo-gateway`.
-4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`.
+2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first. The images alone are not enough: take `configmap.yaml` and `deployment.yaml` of `build-gateway` as in 7.3, because the token and the addresses of the page and for the machines are new there. Read `kubectl diff` first: besides the image and `restartedAt` it only adds lines. If it takes one away, a setting that somebody has made by hand (the object store, for example), stop: builds need it. Proof: `kubectl -n iogrid get deployment build-gateway -o yaml | grep -c demo-gateway-secrets` prints a number above 0, and `kubectl -n iogrid get configmap build-gateway-config -o yaml | grep -c 'BUILD_GATEWAY_DEMO_[PD].*_URL: '` prints 2.
+3. `kubectl apply -k infra/k8s/base/demo-gateway`, then `kubectl -n iogrid scale deployment/demo-gateway --replicas=1`. Proof: `kubectl -n iogrid get deployment demo-gateway` shows `1/1`. With `0/0` there is no pod, and `rollout status` is content with that too.
+4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`. For the sockets: `curl -sS https://build.iogrid.org/v1/demos/x/view` answers `there is no such demo`. Without the route, or at another service, it is `404 page not found`.
 5. The website, by hand like always (7.3, step 6): its image has the page. Proof: `curl -s -o /dev/null -w '%{http_code}\n' https://iogrid.org/demo` prints 200.
-6. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running.
+6. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running. Proof: the first call of step 4 answers `link_unknown`. The log of the new pod names workspace and user of each key, never the key: `kubectl -n iogrid logs deployment/build-gateway | grep 'static api key registered'`. Keys with the same user share 2 places and one turn, so each customer needs a user of his own there (7.1).
 7. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
 
 **Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end). An older image of `build-gateway` only after that, when no demo is open any more: it knows none of this, so a demo's build would go on to its end, and it deletes results after 3 days also when a link still needs them.
 
+**While they are on, two values are not those of `main`:** `replicas: 1` of `demo-gateway` and `BUILD_GATEWAY_DEMOS: "on"`. Whoever applies one of the two files again switches the demos off; `kubectl diff` shows it before.
+
 | Setting | Service | Default | What it is |
 |---|---|---|---|
-| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once |
+| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. With more than 1 raise `_PER_WORKSPACE` too: 2 fits one machine, where a third visitor of the same maker would wait for about half an hour |
 | `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never` |
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE`, `_PER_WORKSPACE_DAY` | build-gateway | 2, 100 | of one workspace at a time, and of one person in all his workspaces; and starts in 24 hours: `429 too_many_for_workspace` |

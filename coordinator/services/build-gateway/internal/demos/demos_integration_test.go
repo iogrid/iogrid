@@ -380,6 +380,36 @@ func TestStart_PeopleOfOneWorkspaceShareIt(t *testing.T) {
 	}
 }
 
+// One person has a demo in two workspaces, and in the first of them a colleague had the last turn.
+// The next order goes to the one that reads "place 1".
+func TestStart_ThePlaceSaysWhoseTurnItIs(t *testing.T) {
+	e := newEnv(t)
+	_, colleagues := e.linkBy("colleague", maker)
+	before := e.start(colleagues)
+	e.round()
+	order := e.order(before.ID)
+	if order == "" {
+		t.Fatal("the colleague had no turn: this test shows nothing")
+	}
+	if err := e.pod().end(bg, before.ID, EndedByVisitor); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(order, builds.StatusCancelled)
+	if err := e.pod().follow(bg); err != nil {
+		t.Fatal(err)
+	}
+	_, here := e.linkBy("one person", maker)
+	_, there := e.linkBy("one person", other)
+	first, second := e.start(here), e.start(there)
+	if a, b := e.state(first).Place, e.state(second).Place; a != 1 || b != 2 {
+		t.Fatalf("the places %d and %d", a, b)
+	}
+	e.round()
+	if e.order(first.ID) == "" || e.order(second.ID) != "" {
+		t.Error("the turn went to somebody who reads place 2")
+	}
+}
+
 // A key may have no owner that we know. Two of those are not one person.
 func TestStart_WithoutAPersonTheWorkspaceCounts(t *testing.T) {
 	e := newEnv(t)
