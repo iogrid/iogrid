@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // aPhone is a phone that earns while it runs.
@@ -591,6 +592,19 @@ func TestTheDatabaseGuardsTheParts(t *testing.T) {
 			_, err := l.pool.Exec(t.Context(), c.sql, c.args...)
 			says(t, err, c.want)
 		})
+	}
+
+	// A slice whose part is not the minutes that came to its hold.
+	for _, earned := range []int{20, 29, 31} {
+		err := pgx.BeginFunc(t.Context(), l.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), `UPDATE credit_hold SET slice = 3, renewed_at = now(), reserved_minutes = 40, earned_minutes = $2
+				WHERE build_id = $1`, p.id, earned); err != nil {
+				return err
+			}
+			_, err := tx.Exec(t.Context(), insert, p.id, 3, 10, p.owner, p.customer)
+			return err
+		})
+		says(t, err, "not what the ledger charged")
 	}
 
 	id, err := l.payOutParts(t.Context(), p.owner, p.id, 1)

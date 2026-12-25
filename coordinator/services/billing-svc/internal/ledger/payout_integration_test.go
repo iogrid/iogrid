@@ -642,6 +642,11 @@ func TestWhatIsSigned(t *testing.T) {
 		"a charge that was never made": {func(p *aPayout, _ uuid.UUID) {
 			l.around(t, `UPDATE credit_hold SET charged_minutes = charged_minutes - 1 WHERE build_id = $1`, p.Builds[0])
 		}, wrongBuilds},
+		"parts that are more than the whole": {func(p *aPayout, _ uuid.UUID) {
+			l.around(t, `INSERT INTO earning (build_id, part, minutes, workspace_id, provider_id, owner_user_id, ordered_by, charged, share, network, closed_at, payable_from)
+				SELECT build_id, 1, 1, workspace_id, provider_id, owner_user_id, ordered_by, charged / minutes, share, network, closed_at, payable_from
+				  FROM earning WHERE build_id = $1`, p.Builds[0])
+		}, wrongBuilds},
 		"a build that this payout no longer holds": {func(p *aPayout, _ uuid.UUID) {
 			l.around(t, `UPDATE owner_payout_item SET held = false WHERE payout_id = $1`, p.ID)
 		}, wrongBuilds},
@@ -668,6 +673,7 @@ func TestWhatIsSigned(t *testing.T) {
 		})
 	}
 	// The books that this test has broken are not judged at its end.
+	l.around(t, `DELETE FROM earning WHERE part = 1`)
 	l.around(t, `UPDATE credit_hold h SET charged_minutes = e.charged / h.price FROM earning e WHERE e.build_id = h.build_id`)
 	l.around(t, `UPDATE earning SET share = 85, reversed_at = NULL`)
 	for _, table := range []string{"payout_attempt", "owner_payout_item", "owner_payout"} {
@@ -971,5 +977,16 @@ func TestAPayoutFromTheFutureHoldsNothingUp(t *testing.T) {
 	l.day(t)
 	if got := l.payouts(t, owner); len(got) != 2 {
 		t.Errorf("%d payouts within the rhythm", len(got))
+	}
+	// So is one that comes back: its owner waits for twice the rhythm.
+	l.later(t, 15*time.Minute)
+	l.day(t)
+	l.exec(t, `SELECT payout_return((SELECT id FROM owner_payout WHERE owner_user_id = $1 AND paid_at IS NULL), 'a test')`, owner)
+	for _, want := range []int{3, 4} {
+		l.later(t, 15*time.Minute)
+		l.day(t)
+		if got := l.payouts(t, owner); len(got) != want {
+			t.Errorf("%d payouts, want %d", len(got), want)
+		}
 	}
 }

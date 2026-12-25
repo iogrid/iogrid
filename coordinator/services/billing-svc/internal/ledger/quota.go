@@ -72,7 +72,7 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 		}
 		used := h.EarnedMinutes
 		if use != nil && use.OwnerID != use.OrderedBy {
-			used = max(used, min(use.Minutes, h.ReservedMinutes+int(more)))
+			used = min(use.Minutes, h.ReservedMinutes+int(more))
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE credit_hold SET reserved_minutes = reserved_minutes + $2, slice = $3, renewed_at = clock_timestamp()

@@ -99,6 +99,15 @@ func TestEarningsOfWholeBuildsBecomePartNought(t *testing.T) {
 	}
 	l.approved(t, owner, builds["free"])
 	l.shows(t, owner, Sum{2, owners(20)}, map[string]Sum{Paid: {1, owners(10)}, InPayout: {1, owners(10)}, Refunded: {2, owners(20)}})
+
+	// There is no way back that would make what is paid look unpaid.
+	file, err := fs.ReadFile(store.Migrations, "migrations/0019_earning_slices.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, down, _ := strings.Cut(string(file), "-- +goose Down")
+	_, err = l.pool.Exec(t.Context(), down)
+	says(t, err, "0019 is not taken back")
 }
 
 // The new version starts and migrates while the old one goes on: builds are closed, owners look

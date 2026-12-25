@@ -1006,4 +1006,11 @@ func TestALookKeepsTheTimeOfTheBlock(t *testing.T) {
 	if of := w.text(`SELECT bool_and(at = date_trunc('second', at))::text FROM payout_look`); of != "true" {
 		t.Error("the time of a look is not that of a block")
 	}
+	// A look from the future does not keep the next one out.
+	w.around(`UPDATE payout_look SET at = at + interval '5 hours'`)
+	w.one()
+	w.ends()
+	if n := w.text(`SELECT count(*)::text FROM payout_look WHERE at <= now()`); n != "1" {
+		t.Errorf("%s looks since the clock is right, want one", n)
+	}
 }
