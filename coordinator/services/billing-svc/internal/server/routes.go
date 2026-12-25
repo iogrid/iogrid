@@ -24,6 +24,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/tax"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
@@ -41,6 +42,12 @@ type Deps struct {
 	Credit *CreditDeps
 	// Callers counts who makes the calls that only one service has.
 	Callers *workload.Receiver
+}
+
+// LargerBodies are the webhooks. The partner decides how long an event is.
+var LargerBodies = map[string]int64{
+	"POST /v1/stripe/webhook":                 1 << 20,
+	"POST /v1/offramp/webhook/{providerName}": 1 << 20,
 }
 
 // Mount attaches the billing-svc routes onto the shared chi router.
@@ -262,9 +269,9 @@ func (h *handlers) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "stripe disabled")
 		return
 	}
-	body, err := stripeapi.ReadBody(r.Body, 1<<20)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "read body")
+		writeErr(w, sharedserver.BodyStatus(err), err.Error())
 		return
 	}
 	if err := h.deps.Stripe.HandleWebhook(r.Context(), body, r.Header.Get("Stripe-Signature")); err != nil {
@@ -330,7 +337,7 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 }
 
 func decodeJSON(r io.Reader, dst any) error {
-	dec := json.NewDecoder(io.LimitReader(r, 1<<20))
+	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return err

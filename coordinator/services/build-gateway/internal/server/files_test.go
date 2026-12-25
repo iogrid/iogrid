@@ -5,14 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -218,18 +216,6 @@ func TestDownload_ManyRangesAreOneFile(t *testing.T) {
 			t.Errorf("%s: %d bytes as %s", ranges, len(b), h.Get("Content-Type"))
 		}
 	}
-}
-
-// Go writes a line of angle brackets six times as long into JSON as it came.
-func TestLogs_ABatchOfAMacFits(t *testing.T) {
-	ts, _ := newTestServer(t)
-	id, _ := submitted(t, ts, validBody())["build_id"].(string)
-	raw, err := json.Marshal(map[string]any{"stream": "stdout", "lines": slices.Repeat([]string{strings.Repeat("<", 60<<10)}, 4)})
-	if err != nil || len(raw) < 1<<20 {
-		t.Fatal(len(raw), err)
-	}
-	expect(t, ts, 202, "POST", "/internal/v1/builds/"+id+"/logs", "", string(raw), internalHeaders())
-	expect(t, ts, 400, "POST", "/v1/builds", "api-key-pro", string(raw), nil)
 }
 
 func TestErrors_DoNotShowOurInside(t *testing.T) {

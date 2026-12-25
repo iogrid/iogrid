@@ -42,7 +42,7 @@ func (a *API) InternalSignIn(serviceToken string, callers *workload.Receiver) ht
 			Picture       string               `json:"picture"`
 			WebID         uuid.UUID            `json:"web_id"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "invalid JSON body")
 			return
 		}

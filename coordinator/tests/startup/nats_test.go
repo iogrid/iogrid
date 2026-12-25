@@ -89,6 +89,7 @@ func streamConfig(t *testing.T, js jetstream.JetStream, name string) (cfg jetstr
 
 // NATS is away at the start, comes, goes, and comes back with an empty disk.
 func TestNATSComesAndGoes(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	c := open(t, addr, natsconn.Billing)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,6 +132,7 @@ func TestNATSComesAndGoes(t *testing.T) {
 }
 
 func TestStreamsAreOnlyEverExtended(t *testing.T) {
+	t.Parallel()
 	addr := freeport.Addr(t)
 	openNATS(t, addr)
 	js, ctx := admin(t, addr), context.Background()
@@ -285,8 +287,8 @@ func findProxy(t *testing.T, w *world, suffix, addr, address, workspace string) 
 	return r
 }
 
-// withValkey gives a service an empty database of its own at addr, which
-// may be away, and returns a client for it.
+// withValkey gives a service the database with this number at addr, which may be
+// away, and returns a client for it.
 func (r *run) withValkey(t *testing.T, addr string, db int) *redis.Client {
 	t.Helper()
 	r.env["REDIS_URL"], r.env["REDIS_PASSWORD_FILE"] = withDatabase("redis://"+addr, db), r.w.valkey.passwordFile
@@ -294,26 +296,18 @@ func (r *run) withValkey(t *testing.T, addr string, db int) *redis.Client {
 	opts.DB = db
 	c := redis.NewClient(&opts)
 	t.Cleanup(func() { _ = c.Close() })
-	if err := c.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
 	return c
 }
 
-// find returns a service of the table under a name of its own, so that tests
-// which run at the same time have their own databases. NATS is at addr.
+// find returns a service of the table without Valkey and with NATS at addr. The name of
+// its database has the suffix, which says in the log of Postgres what test it is.
 func find(t *testing.T, w *world, name, suffix, addr string) *run {
 	t.Helper()
-	for _, s := range table(t.TempDir()) {
-		if s.name == name {
-			s.name, s.nats, s.valkeyDB = name+"-"+suffix, false, 0
-			r := newRun(t, w, s)
-			r.env["NATS_URL"] = "nats://" + addr
-			return r
-		}
-	}
-	t.Fatalf("no service %s", name)
-	return nil
+	s := entry(t, name)
+	s.name, s.nats, s.valkey = name+"-"+suffix, false, false
+	r := newRun(t, w, s)
+	r.env["NATS_URL"] = "nats://" + addr
+	return r
 }
 
 // query asks the database of a service.
@@ -353,6 +347,7 @@ func startOrders(names []string) (orders [][]string) {
 // Usage is there before, between and after the start of each program, NATS
 // included. Every piece of it must become one row of billing-svc.
 func TestUsageReachesBillingInEveryStartOrder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	for i, order := range startOrders([]string{"nats", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"}) {
 		t.Run(strings.Join(order, " "), func(t *testing.T) {
@@ -371,7 +366,7 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	build, proxy := find(t, w, "build-gateway", suffix, addr), findProxy(t, w, suffix, addr, address, workspace)
 	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
 	if n%2 == 0 { // without Valkey it has to work too
-		proxy.withValkey(t, w.valkey.admin.Options().Addr, 4+n/2)
+		proxy.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
 	}
 
 	// A session that ended while vpn-svc was down. The first start makes the table.
@@ -485,9 +480,11 @@ func (r *run) post(t *testing.T, path, header, value, body string) []byte {
 // A connection that proxy-gateway refuses for abuse is in the feed of the
 // provider that would have carried it, also when providers-svc starts later.
 func TestAbuseBlockReachesTheActivityFeed(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	for i, order := range []string{"providers-svc first", "proxy-gateway first"} {
 		t.Run(order, func(t *testing.T) {
+			t.Parallel()
 			addr := freeport.Addr(t)
 			p, address := startPeers(t)
 			providers, proxy := find(t, w, "providers-svc", fmt.Sprint(i), addr), findProxy(t, w, fmt.Sprint(i), addr, address, uuid.NewString())
@@ -539,9 +536,11 @@ func TestAbuseBlockReachesTheActivityFeed(t *testing.T) {
 
 // NATS that nobody can reach must not keep a service from its other work.
 func TestReadyWithoutNATS(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	for _, name := range []string{"antiabuse-svc", "providers-svc", "billing-svc", "vpn-svc", "build-gateway", "proxy-gateway"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			addr := freeport.Addr(t)
 			r := find(t, w, name, "alone", addr)
 			r.start(t, name)

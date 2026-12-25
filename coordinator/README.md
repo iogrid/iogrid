@@ -63,7 +63,10 @@ services/<svc>/
 3. `health.New().MarkReady()` — readiness latch.
 4. `sharedserver.Run(...)` — chi router with `/healthz`, `/readyz`,
    `/metrics`, plus the service's own routes; `otelhttp` wrapping; graceful
-   shutdown on `SIGINT` / `SIGTERM`.
+   shutdown on `SIGINT` / `SIGTERM`. A body of more than 64 KB is answered with
+   413 before the handler runs. A route that takes more, or a file or a stream
+   that counts for itself, is named in `LargerBodies` of the service's
+   `internal/server`.
 
 ## Environment variables
 
