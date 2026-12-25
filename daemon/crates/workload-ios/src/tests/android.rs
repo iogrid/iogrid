@@ -1,0 +1,722 @@
+//! Orders for Android, from the image to the end of a build. The machine is a stand-in
+//! (`stand-in/linux`), and so is all that comes from the internet: no test may accept
+//! Google's licence or fetch its kit.
+
+use super::*;
+use crate::android::{Archive, Kit, Linux, BASE};
+use crate::api::Assignment;
+use crate::platform::Platform::{Android, Ios};
+use crate::scripts::Pattern;
+
+/// What the machines find outside: Java and Node, and a kit with one file in each part.
+const INTERNET: &str = r##"
+import io, sys, tarfile, zipfile
+folder = sys.argv[1] + "/"
+def program(text): return ("#!/bin/bash\n" + text + "\n").encode()
+def tar(name, path, text):
+    with tarfile.open(folder + name, "w:gz") as t:
+        i = tarfile.TarInfo(path); i.size = len(program(text)); i.mode = 0o755
+        t.addfile(i, io.BytesIO(program(text)))
+def zip(name, path, text):
+    with zipfile.ZipFile(folder + name, "w") as z:
+        i = zipfile.ZipInfo(path); i.external_attr = 0o755 << 16
+        z.writestr(i, program(text))
+tar("java.tar.gz", "jdk-17/bin/java", "echo 'openjdk version \"17.0.21\"' >&2")
+tar("node.tar.gz", "node-v22/bin/node", "echo v22.24.0")
+zip("tools.zip", "platform-tools/adb", "echo adb")
+zip("platform.zip", "platform-36/android.jar", "echo jar")
+zip("build-tools.zip", "android-16/aapt2", "echo 'Android Asset Packaging Tool'")
+"##;
+/// As Google writes it, and as its own tool reads that.
+const LICENCE: &str = "Terms &amp; conditions\n   of   a kit\n\n  1. No &lt;copies&gt;\n";
+const LICENCE_READ: &str = "Terms & conditions of a kit\n\n1. No <copies>";
+
+/// A phone as the contract wants it. What it was asked is in its log.
+const PHONE: &str = r#"#!/bin/bash
+echo "$*" >> "$HOME/phone-calls"
+[ "$1" != start ] || [ ! -e "$HOME/broken-phone" ] || exit "$(cat "$HOME/broken-phone")"
+[ "$1" != picture ] || echo a-picture > "$2"
+"#;
+
+fn internet(mac: &Mac) -> Linux {
+    let folder = mac.path("internet");
+    std::fs::create_dir_all(&folder).unwrap();
+    let python = ["-I", "-c", INTERNET, folder.to_str().unwrap()];
+    assert!(Command::new("python3")
+        .args(python)
+        .status()
+        .unwrap()
+        .success());
+    mac.write("internet/list.xml", &list(LICENCE));
+    mac.write("licence", LICENCE_READ);
+    let sum = Command::new("sha1sum").arg(mac.path("licence")).output();
+    let sum = String::from_utf8(sum.unwrap().stdout).unwrap();
+    let archive = |folder: &str, file: &str| Archive {
+        folder: folder.into(),
+        sha256: sha256(&std::fs::read(mac.path("internet").join(file)).unwrap()),
+        address: format!("https://example.org/{file}"),
+    };
+    Linux {
+        root: "$HOME/root".into(),
+        tools: vec![
+            archive("/opt/java-17", "java.tar.gz"),
+            archive("/opt/node-22", "node.tar.gz"),
+        ],
+        kit: Kit {
+            list: "https://example.org/list.xml".into(),
+            licence: sum[..40].into(),
+            parts: vec![
+                archive("platform-tools", "tools.zip"),
+                archive("platforms/android-36", "platform.zip"),
+                archive("build-tools/36.0.0", "build-tools.zip"),
+            ],
+        },
+        phone: PHONE.into(),
+    }
+}
+
+fn list(licence: &str) -> String {
+    let other = "<license id=\"android-googletv-license\" type=\"text\">other</license>";
+    format!(
+        "<sdk>{other}<license id=\"android-sdk-license\" type=\"text\">{licence}</license></sdk>"
+    )
+}
+
+/// The owner allows builds for these.
+fn settings_for(mac: &Mac, platforms: &[Platform]) -> Settings {
+    let mut settings = mac.settings();
+    settings.platforms = platforms.to_vec();
+    settings.linux = internet(mac);
+    settings
+}
+
+/// A Mac that has made its image for Android, and has one for the iPhone too.
+async fn a_mac_for_both() -> (Mac, Settings) {
+    let mac = Mac::new();
+    let settings = settings_for(&mac, &[Ios, Android]);
+    make(&settings).await.unwrap();
+    (mac, settings)
+}
+
+async fn make(settings: &Settings) -> Result<Image, String> {
+    let (said, say) = listener();
+    let made = Images::new(settings).run(&Job::Android, say).await;
+    made.map_err(|e| format!("{e:?}, {}", said.lock().unwrap()))
+}
+
+fn order(attempt: &str, command: &str) -> Value {
+    json!({
+        "attempt_id": attempt,
+        "protocol": 2,
+        "platform": "android",
+        "source": "upload",
+        "build_command": command,
+        "image": "iogrid-android:1",
+        "memory_mib": 12288,
+        "cpu": 6,
+        "env": {},
+        "secrets": {},
+        "artifact_paths": [],
+        "timeout_secs": 60,
+    })
+}
+
+// ---- the contract ----
+
+#[test]
+fn an_order_is_read_as_the_contract_says() {
+    for case in contract("assignments") {
+        let name = case["name"].as_str().unwrap();
+        let allowed: Vec<Platform> = serde_json::from_value(case["allowed"].clone()).unwrap();
+        let read = serde_json::from_value::<Assignment>(case["assignment"].clone());
+        let taken = read.ok().filter(|a| a.refusal(&allowed).is_none());
+        match case["does"].as_str().unwrap() {
+            "give_back" => assert!(taken.is_none(), "{name}"),
+            "build" => {
+                let a = taken.unwrap_or_else(|| panic!("{name}"));
+                assert_eq!(a.platform.word(), case["platform"], "{name}");
+                let (image, memory) = match a.platform {
+                    Ios => (&case["assignment"]["tart_image"], 8192),
+                    Android => (&case["assignment"]["image"], 12288),
+                };
+                assert_eq!((a.image(), a.memory()), (image.as_str().unwrap(), memory));
+            }
+            other => panic!("{name}: the contract has a new word: {other}"),
+        }
+    }
+}
+
+#[test]
+fn the_usual_results_of_android_are_found() {
+    let patterns = contract_of("results")["patterns"].take();
+    let patterns: Vec<String> = serde_json::from_value(patterns).unwrap();
+    assert!(!patterns.is_empty());
+    let patterns: Vec<Pattern> = patterns
+        .iter()
+        .map(|p| Pattern::parse(p).unwrap())
+        .collect();
+    for case in contract("results") {
+        let path = case["path"].as_str().unwrap();
+        // A folder that fits is a result too, with all that is in it.
+        let parts = path.match_indices('/').map(|(at, _)| &path[..at]);
+        let found = parts
+            .chain([path])
+            .any(|p| patterns.iter().any(|q| q.matches(p)));
+        assert_eq!(case["found"], found, "{path}");
+    }
+}
+
+// ---- the image and a build ----
+
+#[tokio::test]
+async fn a_mac_makes_the_image_for_android_and_builds_with_it() {
+    let mac = Mac::without_image();
+    mac.write("disk-gb", "60");
+    let mut settings = settings_for(&mac, &[Android]);
+    settings.limits.check = Duration::from_millis(100);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("ready").await;
+
+    let calls = mac.read("calls");
+    assert!(calls.contains(&format!("pull {BASE}")), "{calls}");
+    assert_eq!(mac.count("pull"), 1, "{calls}");
+    let line = |begin: &str| {
+        let line = calls.lines().find(|c| c.starts_with(begin));
+        line.unwrap_or_else(|| panic!("no {begin} in {calls}"))
+    };
+    let set = line("set iogridd-making-android ");
+    for option in [" --disk-size 60", " --memory 8192", " --random-mac"] {
+        assert!(set.contains(option), "{option} in {set}");
+    }
+    let run = line("run ");
+    for option in [" --net-softnet-block=@host,", " --rosetta=rosetta "] {
+        assert!(run.contains(option), "{option} in {run}");
+    }
+    assert!(!run.contains("--dir"), "{run}");
+    assert!(!calls.contains("stop iogridd-making-android"), "{calls}");
+
+    let image = mac.image_for_android();
+    let record = Record::read(&image).unwrap();
+    assert_eq!((record.platform, record.recipe), (Android, 1));
+    assert_eq!((record.from.as_str(), record.slow.as_str()), (BASE, ""));
+    let home = image.join("home");
+    let read = |name: &str| std::fs::read_to_string(home.join(name)).unwrap();
+    let done = read("guest-calls");
+    let mut rest = done.as_str();
+    for step in [
+        "mount -t virtiofs rosetta ",
+        "dpkg --add-architecture amd64",
+        "apt-get ",
+        "resize2fs /dev/vda1",
+        "curl ",
+        "docker pull -q docker.io/redroid/redroid@sha256:46478a567194",
+        "docker tag ",
+        "modprobe binder_linux devices=binder,hwbinder,vndbinder",
+        "shutdown -h now",
+    ] {
+        let at = rest.find(step);
+        let at = at.unwrap_or_else(|| panic!("{step} in {done}"));
+        rest = &rest[at..];
+    }
+    // The phone has shown a picture, and it has ended.
+    let phone = read("phone-calls");
+    assert!(phone.starts_with("start\npicture "), "{phone}");
+    assert!(phone.ends_with("stop\n"), "{phone}");
+    // Google's kit was tried in a copy, and the image has nothing of it.
+    let kit = std::fs::read_dir(home.join("root/opt/android-kit")).unwrap();
+    assert_eq!(kit.count(), 0);
+    assert_eq!(mac.left(), [""; 0]);
+    assert!(!mac.path("state/ios-image/android-incoming/cache").exists());
+
+    // 32 GB, without what stays for the owner.
+    let offer = "platforms=android&memory_mib=28672&images=iogrid-android%3A1";
+    wait_for("the offer", || service.last_poll().contains(offer)).await;
+    let mut a = order(
+        ONE,
+        r#"test "$(cat hello.txt)" = hi && test "$PWD" = "$HOME/build/repo"
+echo "for $IOGRID_PLATFORM, phone at $ANDROID_SERIAL, $COLOUR, $TOKEN"
+java -version; "$ANDROID_HOME/build-tools/36.0.0/aapt2" version
+test "$ANDROID_HOME" = "$ANDROID_SDK_ROOT"; cat "$ANDROID_HOME/licenses/android-sdk-license"
+mkdir -p app/build/outputs/apk/debug app/build/reports/tests
+echo the-app > app/build/outputs/apk/debug/app-debug.apk
+echo it-went-well > app/build/reports/tests/index.html"#,
+    );
+    a["env"] = json!({ "COLOUR": "blue" });
+    a["secrets"] = json!({ "TOKEN": "s3cret-value" });
+    a["artifact_paths"] = json!(["**/build/outputs/apk/**/*.apk", "app/build/reports"]);
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    service.give(vec![a]);
+    let end = service.end_of(ONE).await;
+    let well = json!({ "status": "succeeded", "exit_code": 0, "note": "" });
+    let log = service.seen().log.clone();
+    assert_eq!(end, well, "{log}");
+    for words in [
+        "for android, phone at 127.0.0.1:5555, blue, ***\n",
+        "openjdk version \"17.0.21\"\n",
+        "Android Asset Packaging Tool\n",
+        &settings.linux.kit.licence,
+    ] {
+        assert!(log.contains(words), "{words} in {log}");
+    }
+    {
+        let seen = service.seen();
+        assert_eq!(seen.results["app-debug.apk"], b"the-app\n");
+        assert!(seen.results["reports.zip"].starts_with(b"PK"));
+    }
+    let calls = mac.read("calls");
+    let vm = format!("iogridd-android-{ONE}");
+    assert!(
+        calls.contains(&format!("set {vm} --memory 12288 --cpu 6\n")),
+        "{calls}"
+    );
+    let run = calls
+        .lines()
+        .find(|c| c.starts_with("run ") && c.ends_with(&vm));
+    let run = run.unwrap();
+    assert!(
+        run.contains("@host,224.0.0.0/4,203.0.113.64/27,out proto tcp port 25 --rosetta=rosetta"),
+        "{run}"
+    );
+    // Everything of it is gone, and no file has its secret.
+    assert_eq!(mac.left(), [""; 0]);
+    assert_eq!(
+        files_with(mac.0.path(), "s3cret-value"),
+        [""; 0].map(PathBuf::from)
+    );
+    program.end().await;
+}
+
+#[tokio::test]
+async fn builds_for_both_run_one_after_the_other() {
+    let (mac, settings) = a_mac_for_both().await;
+    let says = r#"echo "for $IOGRID_PLATFORM""#;
+    let service = Service::new(vec![
+        build(
+            ONE,
+            &format!("{says}; while [ ! -e go ]; do sleep 0.05; done"),
+        ),
+        order(TWO, says),
+    ])
+    .await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "for ios").await;
+    // One machine at a time is what the owner has said, and what waits counts too.
+    let left = "platforms=ios%2Candroid&memory_mib=8192&";
+    wait_for("the poll", || service.last_poll().contains(left)).await;
+    assert_eq!(mac.left(), [format!("iogridd-ios-{ONE}")]);
+    let repo = format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go");
+    mac.write(&repo, "");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    assert!(service.seen().log.contains("for android"));
+    let calls = mac.read("calls");
+    let run = |vm: &str| {
+        calls
+            .lines()
+            .any(|c| c.starts_with("run ") && c.contains(vm))
+    };
+    assert!(run(ONE) && run(TWO));
+    // The machine for the iPhone is as it was.
+    let set = format!("set iogridd-ios-{ONE} --memory 8192 --cpu 4\n");
+    assert!(calls.contains(&set), "{calls}");
+    let all = "memory_mib=28672&";
+    wait_for("the memory", || service.last_poll().contains(all)).await;
+    assert_eq!(mac.left(), [""; 0]);
+    program.end().await;
+}
+
+#[tokio::test]
+async fn an_order_that_this_mac_cannot_take_goes_back() {
+    let (mac, mut settings) = a_mac_for_both().await;
+    settings.host.memory_gb = 16;
+    let mut large = order(ONE, "echo begins");
+    large["memory_mib"] = 12289.into();
+    let mut unknown = order(TWO, "echo begins");
+    unknown["platform"] = "watch".into();
+    let mut newer = order(THREE, "echo begins");
+    newer["image"] = "iogrid-android:2".into();
+    let service = Service::new(vec![large, unknown, newer]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    for (attempt, why) in [
+        (
+            ONE,
+            "needs 12289 MiB of memory, and this Mac has 12288 for it",
+        ),
+        (TWO, "too old"),
+        (THREE, "iogrid-android:2"),
+    ] {
+        let end = service.end_of(attempt).await;
+        assert_eq!(
+            (&end["status"], &end["exit_code"]),
+            (&json!("failed"), &json!(-1))
+        );
+        assert_eq!(end["retry"], true, "{end}");
+        assert!(
+            end["note"].as_str().unwrap().contains(why),
+            "{why} in {end}"
+        );
+    }
+    program.end().await;
+
+    // And none at all where the owner has not said yes, though the image is there.
+    settings.platforms = vec![Ios];
+    let service = Service::new(vec![order(ONE, "echo begins")]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["retry"], true, "{end}");
+    let poll = service.last_poll();
+    assert!(
+        !poll.contains("platforms") && !poll.contains("memory_mib"),
+        "{poll}"
+    );
+    assert!(!poll.contains("android"), "{poll}");
+    assert!(!service.seen().log.contains("begins"));
+    program.end().await;
+}
+
+// ---- Google's kit ----
+
+#[tokio::test]
+async fn a_build_does_not_begin_without_googles_kit() {
+    let (mac, settings) = a_mac_for_both().await;
+    let list_of = |licence: &str| list(licence);
+    for (what, note, stays) in [
+        ("away", "could not be fetched: exit 1", true),
+        (
+            "licence",
+            "another licence than the one that iogrid has accepted",
+            false,
+        ),
+        ("file", "another file than the one that iogrid knows", false),
+    ] {
+        let mut settings = settings.clone();
+        settings.linux = internet(&mac);
+        // As if each came with another version of the program.
+        settings.program += u64::from(what == "file");
+        match what {
+            "away" => std::fs::remove_file(mac.path("internet/platform.zip")).unwrap(),
+            "licence" => mac.write("internet/list.xml", &list_of("Other terms")),
+            _ => mac.write("internet/build-tools.zip", "another file"),
+        }
+        let service = Service::new(vec![order(ONE, "echo begins")]).await;
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["exit_code"], &end["retry"]),
+            (&json!(-1), &json!(true))
+        );
+        assert!(
+            end["note"].as_str().unwrap().contains(note),
+            "{what}: {end}"
+        );
+        // The customer has paid for nothing.
+        assert!(!service
+            .seen()
+            .statuses
+            .iter()
+            .any(|(_, b)| b["status"] == "running"));
+        assert!(!service.seen().log.contains("begins"));
+        if stays {
+            service.more_polls(2).await;
+            assert!(service.last_poll().contains("platforms=ios%2Candroid&"));
+        } else {
+            let only = || service.last_poll().contains("platforms=ios&");
+            wait_for("the poll without Android", only).await;
+            program.says("no Android builds: Google's kit").await;
+        }
+        assert_eq!(mac.left(), [""; 0], "{what}");
+        program.end().await;
+    }
+    // The next version of the program knows what is new.
+    let mut settings = settings;
+    settings.program += 2;
+    settings.linux = internet(&mac);
+    let service = Service::new(vec![order(ONE, "echo begins")]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.end().await;
+}
+
+#[tokio::test]
+async fn a_build_can_be_cancelled_while_its_kit_comes() {
+    let (mac, settings) = a_mac_for_both().await;
+    std::fs::write(mac.image_for_android().join("home/hang-curl"), "").unwrap();
+    let service = Service::new(vec![order(ONE, "echo begins")]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.hears(ONE, "fetching Google's kit").await;
+    service.give(vec![]);
+    wait_for("the end of its machine", || mac.left().is_empty()).await;
+    assert!(service.running_only());
+    program.end().await;
+}
+
+#[tokio::test]
+async fn a_demo_needs_no_kit() {
+    let (mac, settings) = a_mac_for_both().await;
+    std::fs::remove_file(mac.path("internet/list.xml")).unwrap();
+    let mut demo = order(ONE, r#"ls "$ANDROID_HOME" | wc -l; iogrid-phone start"#);
+    demo["memory_mib"] = 4096.into();
+    demo["env"] = json!({ "DEMO_ID": "d-1" });
+    let service = Service::new(vec![demo]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded", "{}", service.seen().log);
+    let log = service.seen().log.clone();
+    assert!(
+        log.contains("stdout: 0\n") && !log.contains("Google"),
+        "{log}"
+    );
+    program.end().await;
+}
+
+// ---- when something is not as it should be ----
+
+#[tokio::test]
+async fn without_rosetta_a_mac_takes_no_builds_for_android() {
+    let mac = Mac::new();
+    mac.write("no-rosetta", "");
+    let mut settings = settings_for(&mac, &[Ios, Android]);
+    settings.limits.check = Duration::from_millis(100);
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program
+        .says("no Android builds: Apple's Rosetta is not on this Mac")
+        .await;
+    assert!(service.last_poll().contains("platforms=ios&"));
+    // It is no trouble for the others.
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(mac.count("pull"), 0);
+    std::fs::remove_file(mac.path("no-rosetta")).unwrap();
+    let both = "platforms=ios%2Candroid&";
+    wait_for("both", || service.last_poll().contains(both)).await;
+    let image = "iogrid-android%3A1";
+    wait_for("the image", || service.last_poll().contains(image)).await;
+    program.end().await;
+
+    // Where only Android is allowed, the owner reads that nothing goes.
+    let mac = Mac::new();
+    mac.write("no-rosetta", "");
+    let service = Service::new(vec![]).await;
+    let settings = settings_for(&mac, &[Android]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("Apple's Rosetta is not on this Mac").await;
+    service.more_polls(1).await;
+    let poll = service.last_poll();
+    assert!(
+        poll.contains("platforms=&") && poll.contains("cannot_build="),
+        "{poll}"
+    );
+    program.end().await;
+}
+
+#[tokio::test]
+async fn an_image_whose_phone_does_not_start_is_good_for_builds() {
+    for (fault, why) in [
+        (("broken-phone", "1"), "it does not start: exit 1"),
+        (("broken-phone", "3"), "this version of iogridd brings none"),
+        (
+            ("broken-phone", "5"),
+            "an app could reach the machine through it",
+        ),
+        (("no-binder", ""), "this Linux has no binder"),
+    ] {
+        let mac = Mac::without_image();
+        std::fs::create_dir_all(mac.path("faults")).unwrap();
+        mac.write(&format!("faults/{}", fault.0), fault.1);
+        let mut settings = settings_for(&mac, &[Android]);
+        settings.limits.check = Duration::from_millis(100);
+        let image = make(&settings).await.unwrap();
+        assert_eq!(image.record.slow, why);
+        let words = format!("Android builds have no phone here: {why}");
+        assert_eq!(image.record.slow_words(), Some(words));
+        let asked = std::fs::read_to_string(mac.image_for_android().join("home/phone-calls"));
+        let ends = asked.unwrap_or_default().ends_with("stop\n");
+        assert_eq!(ends, fault.0 == "broken-phone" && fault.1 != "3", "{why}");
+    }
+}
+
+#[tokio::test]
+async fn an_image_for_android_goes_on_where_it_broke_off() {
+    let mac = Mac::new();
+    let mut settings = settings_for(&mac, &[Ios, Android]);
+    settings.limits.again = Duration::from_millis(50);
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    // The first one more often than it is tried.
+    mac.write("faults/fail-docker", "99");
+    mac.write("faults/fail-apt-get", "1");
+    let why = make(&settings).await.unwrap_err();
+    assert!(
+        why.contains("Android from its open sources failed"),
+        "{why}"
+    );
+    assert!(
+        why.contains("the packages of Debian failed, trying again"),
+        "{why}"
+    );
+    // What one job had to bear is nothing to the other one.
+    let failure = |p: Platform| mac.path("state/ios-image").join(p.failure()).exists();
+    assert!(failure(Android) && !failure(Ios));
+
+    let home = mac.path("state/tart/vms/iogridd-making-android/home");
+    let before = std::fs::read_to_string(home.join("guest-calls")).unwrap();
+    std::fs::remove_file(home.join("fail-docker")).unwrap();
+    make(&settings).await.unwrap();
+    assert!(!failure(Android));
+    let calls = mac.image_for_android().join("home/guest-calls");
+    let calls = std::fs::read_to_string(calls).unwrap();
+    let after = calls.strip_prefix(&before).unwrap();
+    assert!(!after.contains("apt-get install"), "{after}");
+    assert!(!after.contains("resize2fs"), "{after}");
+    assert_eq!(mac.count("pull"), 1);
+    // The one for the iPhone was there all the time.
+    assert!(mac.images().contains(&HAS.to_string()));
+}
+
+#[tokio::test]
+async fn an_image_with_which_no_android_build_would_work_does_not_count() {
+    for (fault, words) in [
+        ("licence", "another licence"),
+        ("java", "a build would not work"),
+        ("disk", "the larger disk failed"),
+        ("sum", "this is not the file that iogrid knows"),
+    ] {
+        let mac = Mac::without_image();
+        let mut settings = settings_for(&mac, &[Android]);
+        settings.limits.again = Duration::from_millis(50);
+        match fault {
+            "licence" => mac.write("internet/list.xml", &list("Other terms")),
+            "java" => {
+                // A Java that is none, with the right sum.
+                let other = archive(&[("java", b"")]);
+                std::fs::write(mac.path("internet/java.tar.gz"), &other).unwrap();
+                settings.linux.tools[0].sha256 = sha256(&other);
+            }
+            "disk" => {
+                std::fs::create_dir_all(mac.path("faults")).unwrap();
+                mac.write("faults/fail-growpart", "9");
+            }
+            _ => mac.write("internet/node.tar.gz", "another file"),
+        }
+        let why = make(&settings).await.unwrap_err();
+        assert!(why.contains(words), "{fault}: {why}");
+        assert_eq!(mac.images(), [""; 0]);
+        let images = Images::new(&settings);
+        // Only another kit takes a new program. The rest may come right.
+        assert_eq!(images.can_do_android().await.is_err(), fault == "licence");
+        let mut left = mac.left();
+        left.retain(|n| n != "iogridd-making-android");
+        assert_eq!(left, [""; 0], "{fault}");
+    }
+}
+
+#[tokio::test]
+async fn the_next_start_deletes_what_a_killed_program_left_of_android() {
+    let (mac, settings) = a_mac_for_both().await;
+    let image = mac.image_for_android();
+    for name in [
+        format!("iogridd-android-{ONE}"),
+        "iogridd-making-android".into(),
+    ] {
+        let to = mac.path("state/tart/vms").join(&name);
+        let copied = Command::new("cp").arg("-a").arg(&image).arg(&to).status();
+        assert!(copied.unwrap().success());
+    }
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let left = ["iogridd-making-android".to_string()];
+    wait_for("the end of the old machine", || mac.left() == left).await;
+    let offer = "images=ghcr.io";
+    wait_for("the offer", || service.last_poll().contains(offer)).await;
+    assert!(service.last_poll().contains("iogrid-android%3A1"));
+    program.end().await;
+}
+
+// ---- the owner ----
+
+#[test]
+fn builds_for_android_need_a_word_of_their_own() {
+    let mac = HostTools {
+        macos_major: 26,
+        apple_silicon: true,
+        xcode: true,
+    };
+    let linux = HostTools::default();
+    let both = vec![Ios, Android];
+    for (choice, android, host, expected) in [
+        (
+            RunnerChoice::Tart,
+            false,
+            mac,
+            Some((RunnerKind::Tart, vec![Ios])),
+        ),
+        (
+            RunnerChoice::Tart,
+            true,
+            mac,
+            Some((RunnerKind::Tart, both)),
+        ),
+        (
+            RunnerChoice::Off,
+            true,
+            mac,
+            Some((RunnerKind::Tart, vec![Android])),
+        ),
+        (RunnerChoice::Off, false, mac, None),
+        (
+            RunnerChoice::Native,
+            true,
+            mac,
+            Some((RunnerKind::Native, vec![Ios])),
+        ),
+        (RunnerChoice::Off, true, linux, None),
+        (RunnerChoice::Tart, true, linux, None),
+    ] {
+        let plan = choice.with_android(android, host).ok();
+        assert_eq!(plan, expected, "{choice:?} {android}");
+    }
+}
+
+#[test]
+fn a_mac_says_what_it_builds() {
+    let mac = Mac::new();
+    for (platforms, words) in [
+        (&[Ios][..], &["IOS_BUILD"][..]),
+        (&[Android], &["ANDROID_BUILD"]),
+        (&[Ios, Android], &["IOS_BUILD", "ANDROID_BUILD"]),
+    ] {
+        let mut settings = mac.settings();
+        settings.platforms = platforms.to_vec();
+        assert_eq!(
+            Runner::new(RunnerKind::Tart, &settings).workload_types(),
+            words
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_owner_makes_sees_and_deletes_the_image_for_android() {
+    let mac = Mac::new();
+    // By hand it needs no word in the settings.
+    let settings = settings_for(&mac, &[Ios]);
+    let (said, say) = listener();
+    image::make_android(&settings, say.clone()).await.unwrap();
+    image::make_android(&settings, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    assert!(said.contains("the image for Android is ready"), "{said}");
+    assert!(
+        said.contains("the image for Android is here already"),
+        "{said}"
+    );
+    let list = image::list(&settings).await.join("\n");
+    assert!(
+        list.contains("Android (iogrid-android:1), made here from"),
+        "{list}"
+    );
+    assert!(list.contains("26.5"), "{list}");
+    image::delete(&settings, Some("android")).await.unwrap();
+    assert_eq!(mac.images(), [HAS]);
+}

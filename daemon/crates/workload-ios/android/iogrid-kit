@@ -1,0 +1,65 @@
+# iogrid-kit: fetches Google's kit for Android into this machine, for its one order
+# (docs/contracts/builds-v1, section 5). `iogridd` writes the lines above this one: where
+# Google has its list, the checksum of the licence that iogrid has accepted, and a line with
+# folder, checksum and address for each part.
+#
+# Nothing of the kit is kept anywhere else: Google's licence allows its use and no copy for
+# others (3.4). It is accepted in this one text only. When Google has another one, or another
+# file, nothing is accepted and nothing stays.
+#
+# Exit codes: 0 done, 1 not fetched, 3 the licence is another one, 4 a file is another one.
+set -uo pipefail
+
+kit="${ANDROID_HOME:-/opt/android-kit}"
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+
+fetch() { # <address> <file>
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 --retry-delay 3 --connect-timeout 20 \
+    --speed-time 30 --speed-limit 20000 -o "$2" "$1" || {
+    echo "iogrid-kit: not fetched: $1" >&2
+    exit 1
+  }
+}
+
+# The text as Google's own tool reads it: the sum is then the number that this tool looks for
+# in licenses/.
+text_of_the_licence() {
+  perl -0777 -ne '
+    my ($t) = m{<license id="android-sdk-license" type="text">(.*?)</license>}s or exit 1;
+    $t =~ s/&lt;/</g; $t =~ s/&gt;/>/g; $t =~ s/&quot;/"/g; $t =~ s/&apos;/\x27/g; $t =~ s/&amp;/&/g;
+    $t =~ s/(?<=\s)[ \t]*//g;
+    $t =~ s/(?<!\n)\n(?!\n)/ /g;
+    $t =~ s/ +/ /g;
+    $t =~ s/^\s+|\s+$//g;
+    print $t' "$1"
+}
+
+fetch "$list" "$work/list.xml"
+if ! text_of_the_licence "$work/list.xml" > "$work/licence" ||
+  [ "$(sha1sum < "$work/licence" | cut -d ' ' -f 1)" != "$licence" ]; then
+  echo "iogrid-kit: Google has another licence than the one that iogrid has accepted" >&2
+  exit 3
+fi
+
+while read -r folder sum address; do
+  [ ! -e "$kit/$folder" ] || continue
+  fetch "$address" "$work/part.zip"
+  if [ "$(sha256sum < "$work/part.zip" | cut -d ' ' -f 1)" != "$sum" ]; then
+    echo "iogrid-kit: Google has another file than the one that iogrid knows: $address" >&2
+    exit 4
+  fi
+  mkdir -p "$work/part" "$work/kit/$(dirname "$folder")" &&
+    unzip -q "$work/part.zip" -d "$work/part" &&
+    mv "$work"/part/* "$work/kit/$folder" || exit 1
+  rm -rf "$work/part" "$work/part.zip"
+done <<< "${parts%$'\n'}"
+
+# All of it is as it should be: now it goes to its place, and last of all what says that the
+# licence is accepted.
+while read -r folder _; do
+  [ ! -e "$kit/$folder" ] || continue
+  mkdir -p "$(dirname "$kit/$folder")" && mv "$work/kit/$folder" "$kit/$folder" || exit 1
+done <<< "${parts%$'\n'}"
+mkdir -p "$kit/licenses" && printf '\n%s' "$licence" > "$kit/licenses/android-sdk-license" || exit 1
+echo "Google's kit for Android is here"

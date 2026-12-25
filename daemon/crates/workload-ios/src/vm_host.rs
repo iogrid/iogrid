@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::task::JoinHandle;
 
-use crate::images::MAKING;
 use crate::mac::{Blocked, Tools};
+use crate::platform::Platform;
 use crate::tart::lock;
 
 /// Where launchd listens. The folder belongs to root, and the socket to the account of the
@@ -49,14 +49,15 @@ impl Order {
 
     /// `tart run` for it, with the VMs in `home`.
     fn command(&self, tools: &Tools, home: &Path) -> Result<Command, String> {
-        let making = self.vm == MAKING;
-        if !making && crate::ours(&self.vm).is_none() {
+        let Some(platform) = Platform::of_vm(&self.vm) else {
             return Err(format!("{:?} is not a virtual machine of iogridd", self.vm));
-        }
+        };
+        let making = self.vm == Platform::Ios.making();
         self.blocked.check()?;
         let mut command = tools.tart(home);
         command.args(["run", "--no-graphics", "--no-clipboard", "--no-audio"]);
         command.arg(format!("--net-softnet-block={}", self.blocked));
+        command.args(platform.options());
         if let Some(app) = &self.xcode {
             let path = app.to_str().unwrap_or_default();
             // Tart would read on behind these two.
@@ -331,6 +332,8 @@ impl Starter for Launchd {
 mod tests {
     use super::*;
 
+    const MAKING: &str = "iogridd-making";
+
     fn blocked() -> Blocked {
         serde_json::from_str(r#"{"networks":[["203.0.113.64",27]],"ports":true}"#).unwrap()
     }
@@ -342,6 +345,7 @@ mod tests {
     }
 
     const BUILD: &str = "iogridd-ios-11111111-1111-4111-8111-111111111111";
+    const ANDROID: &str = "iogridd-android-11111111-1111-4111-8111-111111111111";
 
     #[test]
     fn a_vm_starts_only_with_the_protection_of_the_home() {
@@ -360,6 +364,13 @@ mod tests {
             ]
             .concat()
         );
+        // The machine for Android has the same, and Rosetta for Google's programs.
+        for vm in [ANDROID, "iogridd-making-android"] {
+            assert_eq!(
+                words(&Order::new(vm, &blocked(), None)).unwrap(),
+                [&quiet[..], &[block, "--rosetta=rosetta", vm][..]].concat()
+            );
+        }
     }
 
     #[tokio::test]
@@ -391,6 +402,8 @@ mod tests {
             "--version",
             "sequoia",
             "iogridd-image-26.5-one",
+            "iogridd-image-android-1-one",
+            "iogridd-android-x",
             "iogridd-ios-x",
             "../x",
         ] {
@@ -399,6 +412,8 @@ mod tests {
         }
         for (vm, xcode) in [
             (BUILD, "/Applications/Xcode.app"),
+            (ANDROID, "/Applications/Xcode.app"),
+            ("iogridd-making-android", "/Applications/Xcode.app"),
             (MAKING, "/Users/me"),
             (MAKING, "Xcode.app"),
             (MAKING, "/a:rw,tag=x/Xcode.app"),

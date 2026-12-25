@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::platform::{of_an_order, Platform, IPHONE_MIB};
 use crate::Secrets;
 
 /// What this program understands. Without it in the poll the service gives only
@@ -27,7 +28,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(120);
 const CHECKSUM: &str = "X-Iogrid-Sha256";
 
 /// A build as the poll gives it. A coordinator from before protocol 2 sends only
-/// the first five fields and `cpu`.
+/// the first five fields and `cpu`. What Android adds: `docs/contracts/builds-v1`, section 4.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Assignment {
@@ -50,6 +51,49 @@ pub(crate) struct Assignment {
     /// The service has checked that the owner of this Mac submitted this build, so it
     /// may run here without a VM. An older coordinator does not say it.
     pub(crate) native_allowed: bool,
+    #[serde(deserialize_with = "of_an_order")]
+    pub(crate) platform: Platform,
+    /// The image for Android. That for the iPhone is in `tart_image`, as ever.
+    pub(crate) image: String,
+    /// What the machine gets, only for Android.
+    pub(crate) memory_mib: u64,
+}
+
+impl Assignment {
+    /// Why this Mac gives the build back: its owner allows only builds for `platforms`, or
+    /// the order lacks something without which it would be tried as another one.
+    pub(crate) fn refusal(&self, platforms: &[Platform]) -> Option<String> {
+        let name = self.platform.name();
+        if !platforms.contains(&self.platform) {
+            return Some(format!("this provider takes no builds for {name}"));
+        }
+        let whole = !self.image.is_empty() && self.memory_mib > 0;
+        if self.platform == Platform::Android && !whole {
+            return Some(format!("the order for {name} names no image or no memory"));
+        }
+        None
+    }
+
+    /// The image that the build needs, in the words of the service.
+    pub(crate) fn image(&self) -> &str {
+        match self.platform {
+            Platform::Ios => &self.tart_image,
+            Platform::Android => &self.image,
+        }
+    }
+
+    /// The memory of its machine, in MiB.
+    pub(crate) fn memory(&self) -> u64 {
+        match self.platform {
+            Platform::Ios => IPHONE_MIB,
+            Platform::Android => self.memory_mib,
+        }
+    }
+
+    /// It shows an app in the browser (ADR 0006) and builds nothing.
+    pub(crate) fn is_a_demo(&self) -> bool {
+        self.env.contains_key("DEMO_ID")
+    }
 }
 
 /// How the code comes to the Mac.
