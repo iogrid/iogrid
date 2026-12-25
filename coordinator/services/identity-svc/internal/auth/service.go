@@ -544,7 +544,8 @@ func requestMetadata(req *http.Request) (net.IP, string) {
 	if req == nil {
 		return nil, ""
 	}
-	return net.ParseIP(server.ClientIP(req.Header, req.RemoteAddr)), req.UserAgent()
+	// PostgreSQL takes UTF-8 only, and a header can hold any byte.
+	return net.ParseIP(server.ClientIP(req.Header, req.RemoteAddr)), strings.ToValidUTF8(req.UserAgent(), "?")
 }
 
 func identifierKindsToStrings(idents []store.Identifier) []string {

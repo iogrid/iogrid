@@ -76,7 +76,9 @@ sent, for example a link that was used. When the database, Valkey, Google or App
 does not answer, that is a 503: the caller is told to try again, and the reason is
 one line in the log. Nothing of such a call is kept, so its link or refresh token is
 as good as before; only a connection that breaks during the commit itself can use it
-up. A SIWS challenge is good for one Complete only, whatever comes of it.
+up. A SIWS challenge, and the state and code of a sign-in with Google, are good for one
+Complete only, whatever comes of it: begin again. The Connect calls, which gateway-bff
+makes, answer such a fault with `internal`.
 
 Plus the Connect-RPC handler at `/iogrid.identity.v1.WorkspaceService/*`
 for service-to-service calls (gateway-bff, billing-svc).

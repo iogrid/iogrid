@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -147,12 +148,24 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errResp{Code: code, Message: msg})
 }
 
+const (
+	notYourFault = "this did not work just now, and it is not your fault: "
+	tryAgain     = notYourFault + "please try again in a moment"
+	startAgain   = notYourFault + "please start the sign-in again"
+)
+
 // writeAuthError answers for a call of auth that has failed. A Refusal is for the
 // caller and gets the status of the route. Everything else is no fault of theirs:
 // their link or token may be as good as before, so they are told to try again.
 // What went wrong then is for the log, with the route and not the path, which can
-// hold an address.
+// hold an address. It is no error there when the caller did not wait for the answer.
 func (a *API) writeAuthError(w http.ResponseWriter, r *http.Request, err error, refused int, code string) {
+	a.writeAuthErrorAdvice(w, r, err, refused, code, tryAgain)
+}
+
+// writeAuthErrorAdvice is writeAuthError with other words for a fault: what the
+// second step of a sign-in with Google or a wallet has used up cannot be sent again.
+func (a *API) writeAuthErrorAdvice(w http.ResponseWriter, r *http.Request, err error, refused int, code, advice string) {
 	_, refusal := errors.AsType[auth.Refusal](err)
 	switch {
 	case refusal, errors.Is(err, store.ErrNotFound):
@@ -160,9 +173,13 @@ func (a *API) writeAuthError(w http.ResponseWriter, r *http.Request, err error, 
 	case errors.Is(err, google.ErrNotConfigured), errors.Is(err, auth.ErrAppleNotConfigured):
 		writeError(w, http.StatusNotImplemented, "not_configured", err.Error())
 	default:
-		a.Logger.Error("a call failed, its caller is told to try again",
+		level := slog.LevelError
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			level = slog.LevelInfo
+		}
+		a.Logger.Log(r.Context(), level, "a call failed, its caller is told to try again",
 			slog.String("route", chi.RouteContext(r.Context()).RoutePattern()), slog.String("error", err.Error()))
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "this did not work just now, and it is not your fault: please try again in a moment")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", advice)
 	}
 }
 
@@ -263,7 +280,7 @@ func (a *API) completeGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), req.Code, req.State, r)
 	if err != nil {
-		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -276,7 +293,7 @@ func (a *API) completeGoogleGET(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), code, state, r)
 	if err != nil {
-		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -770,7 +787,7 @@ func (a *API) completeSiws(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.Auth.CompleteSiwsBinding(r.Context(), userID, req.WalletAddress, req.Signature, req.CreateIfMissing, r)
 	if err != nil {
-		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	resp := map[string]any{

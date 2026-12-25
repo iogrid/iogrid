@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,30 +113,31 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 		name string
 		// prepare returns the call of a new person, and what must not be logged.
 		prepare func(a accounts, c *authCalls, email string) (method, path, body, secret string)
-		again   int // the answer to the same call after the cut
-		after   int // and to one more: it is once only
+		advice  string // what the caller is told to do
+		again   int    // the answer to the same call after the cut
+		after   int    // and to one more: it is once only
 	}{
 		{"a link", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			raw := a.link(email)
 			return http.MethodPost, "/v1/auth/magic-link/complete", `{"token":"` + raw + `"}`, raw
-		}, 200, 401},
+		}, tryAgain, 200, 401},
 		{"a link that a browser opens", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			raw := a.link(email)
 			return http.MethodGet, "/v1/auth/magic-link/complete?token=" + raw, "", raw
-		}, 200, 401},
+		}, tryAgain, 200, 401},
 		{"refresh", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/refresh", `{"refresh_token":"` + raw + `"}`, raw
-		}, 200, 401},
+		}, tryAgain, 200, 401},
 		{"sign-out", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/sign-out", `{"refresh_token":"` + raw + `"}`, raw
-		}, 200, 200},
+		}, tryAgain, 200, 200},
 		{"the end of another session", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
 			id, _ := a.session(c.me)
 			return http.MethodDelete, "/v1/sessions/" + id.String(), "", id.String()
-		}, 200, 404},
+		}, tryAgain, 200, 404},
 		{"a wallet goes", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
 			pub, _, _ := ed25519.GenerateKey(rand.Reader)
@@ -144,7 +146,7 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 				a.Fatal(err)
 			}
 			return http.MethodDelete, "/v1/wallets/" + wallet, "", wallet
-		}, 200, 404},
+		}, tryAgain, 200, 404},
 		// A challenge is good for one signature, whatever comes of it.
 		{"a wallet comes", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
@@ -156,7 +158,7 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 			}
 			signature := siws.EncodeSignature(ed25519.Sign(priv, []byte(started.Challenge)))
 			return http.MethodPost, "/v1/auth/siws/complete", `{"wallet_address":"` + wallet + `","signature":"` + signature + `"}`, signature
-		}, 401, 401},
+		}, startAgain, 401, 401},
 	} {
 		t.Run(kind.name, func(t *testing.T) {
 			cuts := 0
@@ -178,7 +180,7 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 					break
 				}
 				cuts++
-				calls.isOurs(t, code, errCode, message, secret, email)
+				calls.isOurs(t, code, errCode, message, kind.advice, secret, email)
 				if code, errCode, message := calls.call(method, path, body); code != kind.again {
 					t.Errorf("again after a cut at message %d: %d %s %q, want %d", at, code, errCode, message, kind.again)
 				}
@@ -195,6 +197,23 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 				t.Errorf("%d cuts: the call has more messages than that", cuts)
 			}
 		})
+	}
+}
+
+// A header can hold any byte, and PostgreSQL takes UTF-8 only.
+func TestALinkIsGoodForAnyUserAgent(t *testing.T) {
+	pool, cleanup := pgFixture(t)
+	defer cleanup()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(pool)
+	svc := auth.New(auth.Options{Store: st, Signer: tokens.NewSignerFromKeys(key, "test", "https://test.example", []string{"x"}, time.Minute)})
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set("User-Agent", "Caf\xe9/1.0")
+	if _, err := svc.CompleteMagicLink(t.Context(), accounts{t, st}.link("kate@example.org"), req); err != nil {
+		t.Error(err)
 	}
 }
 
