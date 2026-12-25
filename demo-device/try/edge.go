@@ -123,7 +123,8 @@ func (w *windows) since(at time.Time) (names []string) {
 }
 
 // zones: from how far in iOS takes a finger for its own, at each side of the glass in each position. The fingers go to iOS as
-// they are, without the device. From the inside to the edge, step by step, until something of iOS comes. After that the app
+// they are, without the device. From the inside to the edge, step by step, until something of iOS comes. Then two more from the
+// last place that brought nothing, one of them slow: the strips of the demo will be as wide as that. When something came, the app
 // starts afresh; when nothing came, it has to answer a touch.
 func (v *visitor) zones() (any, error) {
 	swipe, stop, err := v.hand()
@@ -145,13 +146,33 @@ func (v *visitor) zones() (any, error) {
 	bottom := func(d, a float64) (float64, float64) { return a, 1 - d/high }
 	left := func(d, a float64) (float64, float64) { return d / wide, a }
 	right := func(d, a float64) (float64, float64) { return 1 - d/wide, a }
-	upright := []side{{"top", []float64{0.2, 0.9}, []float64{75, 65, 60, 55, 50, 40, 30, 20, 10, 1}, top}, {"bottom", []float64{0.3}, few, bottom},
+	upright := []side{{"top", []float64{0.2, 0.9}, []float64{75, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 1}, top}, {"bottom", []float64{0.3}, few, bottom},
 		{"left side", []float64{0.4}, few, left}, {"right side", []float64{0.4}, few, right}}
 	long := []float64{40, 35, 30, 25, 20, 15, 10, 5, 1}
 	sideways := []side{{"left side", []float64{0.15, 0.85}, long, left}, {"right side", []float64{0.15, 0.85}, long, right},
 		{"top", []float64{0.3}, few, top}, {"bottom", []float64{0.3}, few, bottom}}
+	alarms, times := 0, 0 // the window of the home screen got a touch, and the app stood there
+	const quick, slow = 16 * time.Millisecond, 80 * time.Millisecond
+	// pull says what of iOS came after a finger from there, and starts the app afresh then.
+	pull := func(p position, s side, along, depth float64, each time.Duration) (string, error) {
+		at := time.Now()
+		x, y := s.from(depth, along)
+		swipe(x, y, 0.35+x*0.3, 0.35+y*0.3, each)
+		time.Sleep(600 * time.Millisecond)
+		names, came := seen.since(at), v.came(at)
+		if slices.Contains(names, "SBHomeScreenWindow") {
+			times++
+			if !came {
+				alarms++
+			}
+		}
+		if !came && v.arrives() {
+			return "", nil
+		}
+		v.shot(fmt.Sprintf("zone-%s-%s-%s-%.0f", p.held, p.app, strings.ReplaceAll(s.name, " ", "-"), along*100))
+		return fmt.Sprintf("%s; the app says so: %v", strings.Join(names, " "), came), v.lies(p)
+	}
 	answers := map[string]any{}
-	alarms, times := 0, 0       // the window of the home screen got a touch, and the app stood there
 	time.Sleep(3 * time.Second) // that second program needs a while
 	for _, p := range positions {
 		if err := v.lies(p); err != nil {
@@ -167,34 +188,35 @@ func (v *visitor) zones() (any, error) {
 		var all []string
 		for _, s := range sides {
 			for _, along := range s.along {
-				clean, comes, what := -1.0, -1.0, ""
-				for _, depth := range s.steps {
-					at := time.Now()
-					x, y := s.from(depth, along)
-					swipe(x, y, 0.35+x*0.3, 0.35+y*0.3)
-					time.Sleep(600 * time.Millisecond)
-					names := seen.since(at)
-					came := v.came(at)
-					if slices.Contains(names, "SBHomeScreenWindow") {
-						times++
-						if !came {
-							alarms++
-						}
-					}
-					if !came && v.arrives() {
-						clean = depth
-						continue
-					}
-					comes, what = depth, fmt.Sprintf(" (%s; the app says so: %v)", strings.Join(names, " "), came)
-					v.shot(fmt.Sprintf("zone-%s-%s-%s-%.0f", p.held, p.app, strings.ReplaceAll(s.name, " ", "-"), along*100))
-					break
-				}
-				line := fmt.Sprintf("%s at %.0f %%: nothing, not even from %.0f points", s.name, along*100, clean)
-				if comes >= 0 {
-					line = fmt.Sprintf("%s at %.0f %%: iOS from %.0f points, not from %.0f%s", s.name, along*100, comes, clean, what)
-					if err := v.lies(p); err != nil {
+				first, what := len(s.steps), "" // the first step from which iOS came, and what
+				for i, depth := range s.steps {
+					said, err := pull(p, s, along, depth, quick)
+					if err != nil {
 						return answers, err
 					}
+					if said != "" {
+						first, what = i, said
+						break
+					}
+				}
+				for _, each := range []time.Duration{quick, slow, quick, slow} { // two for a step, and once more when one of them came
+					if first == 0 || first == len(s.steps) {
+						break
+					}
+					said, err := pull(p, s, along, s.steps[first-1], each)
+					if err != nil {
+						return answers, err
+					}
+					if said != "" {
+						first, what = first-1, said+", not each time"
+					}
+				}
+				line := fmt.Sprintf("%s at %.0f %%: nothing, not even from %.0f points", s.name, along*100, s.steps[len(s.steps)-1])
+				switch {
+				case first == 0:
+					line = fmt.Sprintf("%s at %.0f %%: iOS already from %.0f points (%s)", s.name, along*100, s.steps[0], what)
+				case first < len(s.steps):
+					line = fmt.Sprintf("%s at %.0f %%: iOS from %.0f points (%s), nothing from %.0f", s.name, along*100, s.steps[first], what, s.steps[first-1])
 				}
 				all = append(all, line)
 			}
@@ -482,7 +504,7 @@ func (v *visitor) place() (any, error) {
 
 // hand is a second program for the screen, whose fingers go to iOS as they are. So this trial can lay something over the
 // app, which the visitor cannot.
-func (v *visitor) hand() (swipe func(x, y, toX, toY float64), stop func(), err error) {
+func (v *visitor) hand() (swipe func(x, y, toX, toY float64, each time.Duration), stop func(), err error) {
 	raw, err := os.ReadFile(filepath.Join(v.reports, "closed.txt"))
 	if err != nil {
 		return nil, nil, err
@@ -507,11 +529,11 @@ func (v *visitor) hand() (swipe func(x, y, toX, toY float64), stop func(), err e
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
-	swipe = func(x, y, toX, toY float64) {
+	swipe = func(x, y, toX, toY float64, each time.Duration) {
 		_, _ = fmt.Fprintf(in, "touch down 0 %f %f\n", x, y)
 		const steps = 15
 		for i := range steps {
-			time.Sleep(16 * time.Millisecond)
+			time.Sleep(each)
 			part := float64(i+1) / steps
 			_, _ = fmt.Fprintf(in, "touch move 0 %f %f\n", x+(toX-x)*part, y+(toY-y)*part)
 		}
@@ -540,7 +562,7 @@ func (v *visitor) overTheApp() (any, error) {
 		var touched time.Time
 		for range 8 { // that program needs a while too
 			time.Sleep(3 * time.Second)
-			swipe(c.x, 0.002, c.x, 0.7)
+			swipe(c.x, 0.002, c.x, 0.7, 16*time.Millisecond)
 			time.Sleep(1500 * time.Millisecond)
 			v.shot(c.shot)
 			touched = v.tap(0.5, 0.97)
