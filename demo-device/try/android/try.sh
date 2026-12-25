@@ -9,12 +9,18 @@ image=iogrid-android-phone:14
 android=sha256:46478a567194aed24cd0877d4434a9e58b534d4aad30931eb21999a52f2ce131 # redroid 14.0.0_64only, arm64
 
 prepare() {
+  local from
+  from=$(date +%s)
   # The names must not come from the router of the home: the machine may not reach it.
   if ! getent hosts deb.debian.org > /dev/null; then
-    sudo -n rm -f /etc/resolv.conf
+    sudo -n mkdir -p /etc/systemd/resolved.conf.d
+    printf '[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=~.\n' | sudo -n tee /etc/systemd/resolved.conf.d/iogrid.conf > /dev/null
+    sudo -n systemctl try-restart systemd-resolved
+    sudo -n rm -f /etc/resolv.conf # it may be a link
     printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' | sudo -n tee /etc/resolv.conf > /dev/null
   fi
   if ! command -v apksigner adb docker iptables > /dev/null || ! [ -x /usr/bin/docker ]; then
+    # shellcheck disable=SC2024 # the file is ours
     sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update &&
       sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y --no-install-recommends \
         adb apksigner ca-certificates docker-cli docker.io iptables procps > build/apt.txt 2>&1 || { tail -5 build/apt.txt; return 1; }
@@ -26,7 +32,8 @@ prepare() {
       sudo -n docker pull -q "$from@$android" && sudo -n docker tag "$from@$android" "$image" && break
     done
   fi
-  sudo -n docker image inspect "$image" > /dev/null
+  sudo -n docker image inspect "$image" > /dev/null || return 1
+  echo "measured: the machine is prepared: $(($(date +%s) - from)) s"
 }
 
 # phone <exit code that it should have> <argument>...: iogrid-phone, and how long it took.

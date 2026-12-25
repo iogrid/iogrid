@@ -1,7 +1,7 @@
 #!/bin/bash
 # bash kit-android.sh <kit.tar.gz>          the kit that build-gateway puts into the order of a demo of an Android app
-# bash kit-android.sh --phone <file.tar.gz> iogrid-phone with its files, for the machines of Android orders: unpack it into a folder,
-#                                           and link <folder>/iogrid-phone to a place on the PATH
+# bash kit-android.sh --phone <file.tar.gz> iogrid-phone with its files, in one folder, for the machines of Android orders. It finds them
+#                                           beside itself, also when a link on the PATH leads to it
 # bash kit-android.sh --try <folder>        both, and a trial of them in such a machine (try/android/try.sh)
 #
 # Runs on Linux for Intel with Go and a JDK. Google's kit comes from ANDROID_HOME, or it is fetched (android/kit.sh); nothing of it gets
@@ -35,8 +35,10 @@ fill() { # <folder> <package> <name of the program>
   install -m 0644 "$here"/licenses/* "$work/beside/openh264-copyright.txt" "$1/licenses/"
 }
 
-pack() { # <folder> <file>
-  (cd "$1" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --format=ustar -cf - -- *) | gzip -9 -n > "$2"
+pack() { # <folder> <file> <what in the folder>...
+  local from="$1" to="$2"
+  shift 2
+  tar -C "$from" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --format=ustar -cf - "$@" | gzip -9 -n > "$to"
 }
 
 demo() { # <folder>: what the machine of the demo gets as demo/
@@ -47,14 +49,15 @@ demo() { # <folder>: what the machine of the demo gets as demo/
 case "$1" in
   --phone)
     [ $# = 2 ] || exit 2
-    fill "$work/phone" ./cmd/iogrid-phone iogrid-phone
-    pack "$work/phone" "$2"
+    fill "$work/iogrid-phone" ./cmd/iogrid-phone iogrid-phone
+    pack "$work" "$2" iogrid-phone
     ;;
   --try)
     [ $# = 2 ] || exit 2
     to="$(mkdir -p "$2" && cd "$2" && pwd)"
     demo "$to/demo"
     fill "$to/phone" ./cmd/iogrid-phone iogrid-phone
+    ln -f "$to/demo/"{inside,phone.apk,libopenh264.so.8} "$to/phone/" # once is enough to carry
     build ./try/android "$to/try"
     SOURCES="$here/try/android/probe" bash "$here/android/apk.sh" "$to/probe.apk"
     install -m 0755 "$here/try/android/try.sh" "$to/try.sh"
@@ -62,6 +65,6 @@ case "$1" in
   -*) sed -n '2,5p' "$0" >&2; exit 2 ;;
   *)
     demo "$work/demo"
-    pack "$work/demo" "$1"
+    pack "$work/demo" "$1" run.sh demo-device inside phone.apk libopenh264.so.8 THIRD_PARTY.md licenses
     ;;
 esac
