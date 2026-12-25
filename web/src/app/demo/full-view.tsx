@@ -157,14 +157,16 @@ export function FullView(props: Props) {
     }
   }, [full, question]);
 
-  // He turns his phone: the simulated one turns with it, or as soon as it can be reached again.
+  // He turns his phone: the simulated one turns with it, or as soon as it can be reached again. Only the first time its own
+  // shape counts: when he turns back at once, its word about the turn before is still on its way.
   const wide = React.useRef(false);
   wide.current = shape > 1;
   const turned = React.useRef<boolean>();
   React.useEffect(() => {
     if (!isPhone() || !picture || locked || turned.current === sideways) return;
+    const first = turned.current === undefined;
     turned.current = sideways;
-    if (sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
+    if (!first || sideways !== wide.current) tell({ t: "rotate", to: sideways ? "landscape" : "portrait" });
   }, [picture, locked, sideways, tell]);
 
   // The window of its own has the shape of the phone, also when that is turned.

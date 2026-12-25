@@ -593,6 +593,11 @@ describe("on a phone the app has the whole screen", () => {
     type = "portrait-primary";
     act(() => void turns.dispatchEvent(new Event("change")));
     expect(turned()).toHaveLength(2);
+    say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone" });
+
+    // There and back, before the phone has said that it has turned.
+    for (type of ["landscape-primary", "portrait-primary"]) act(() => void turns.dispatchEvent(new Event("change")));
+    expect(turned().slice(2)).toEqual([{ t: "rotate", to: "landscape" }, { t: "rotate", to: "portrait" }]);
   });
 
   it("while the phone cannot be reached he is told, can end it, and nothing that he does gets lost", async () => {
