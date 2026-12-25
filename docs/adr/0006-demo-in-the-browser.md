@@ -4,7 +4,8 @@ Date: 2026-12-24. Issue #862, point 2. Builds on [ADR 0001](./0001-ios-build-iso
 [ADR 0003](./0003-ios-build-delivery.md) (what an order is). This is the server and the page. The program inside the VM is
 work of its own; the messages between the two are in [`docs/contracts/demo-v1`](../contracts/demo-v1/README.md).
 **Since 25 December section 12 holds:** pictures and fingers go directly between the machine and the visitor where they can. It
-overrules what section 5 says of WebRTC, and adds to the threats of section 9.
+overrules what section 5 says of WebRTC, and adds to the threats of section 9. **Since 26 December section 13 holds:** a line that breaks, a new
+version of our services and a database that is away end no phone.
 
 **An app for Android** runs in an Android phone in a machine of its own ([ADR 0007](./0007-android-builds-and-demos.md)). The relay, the link, the
 limits and the page are the same. The page has a Back button then, and says which services of Google the phone does not have.
@@ -43,7 +44,7 @@ Why the sockets are not in `build-gateway`:
 - **Trust.** That process holds the key of the customers' secrets, the login of the database and of the object store. The
   parser of binary messages from strangers does not belong beside them. `demo-gateway` has one token for one call.
 - **Roll-out.** Each push to `main` rolls every service (READ `coordinator-ci.yml`). A stream ends 5 s after the signal to
-  stop (READ `shared/server`), and a demo lasts as long as its owner wants. `demo-gateway` waits for days, `build-gateway` need not.
+  stop (READ `shared/server`), and a demo lasts as long as its owner wants. `demo-gateway` gives its demos to the next pod (section 13), `build-gateway` need not.
 - **Load.** 10 demos at 3 Mbit/s are 30 Mbit/s in and 30 out. That takes nothing from the uploads of builds here, and the
   memory is bounded: at most about 5 MiB per demo (a line of 2 MiB, and one message of 1 MiB in each hand), 50 MiB for 10.
 
@@ -54,8 +55,8 @@ Why the sockets are not in `build-gateway`:
 A demo is held by one pod. **Pattern: a lease with a fencing number.** The first pod that gets a socket for a demo takes the
 lease from `build-gateway` (`POST /internal/v1/demos/{id}/hold`; the row in PostgreSQL decides), renews it every 5 s and
 loses it 30 s after the last time. Each taking adds 1 to the number; a call with an old number gets `409`, and that pod drops
-the session. A pod that cannot renew drops it by itself after 29 s, counted from before its last call that was answered, and no call
-of it lasts longer than that. So the old holder is gone before a new one can begin.
+the session. **A pod that gets no answer keeps the session** (section 13): only `build-gateway` can give the demo to another pod, and it can do that
+only when it answers.
 
 A pod that gets a socket for a demo of another pod **connects to that pod and passes the messages on**, one at a time. So
 the two TCP connections slow each other down as one would, and back-pressure still works. A passed-on socket is never
@@ -64,8 +65,8 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 - *Rejected:* a relay over NATS core. Its message limit is 1 MiB, a picture with its header can be larger; a slow reader is
   cut off instead of slowing the sender; and what strangers see and type would pass a broker that every service can read.
 - *Rejected:* sticky sessions at the edge. The device and the visitor have no common address or cookie.
-- **CAP:** consistency. While `build-gateway` is away no new demo begins and running ones go on for 30 s. A roll-out of
-  `build-gateway` starts the new pod first, so it is not away.
+- **CAP:** who gets a demo is a matter of consistency: while `build-gateway` is away no new one begins. A demo that runs is a matter of
+  availability: it goes on for as long as that takes (section 13).
 - The renewal every 5 s also brings the state of the order (what is before it) to the visitor. It is the one poll here. An
   event would need a consumer on every pod for one number that changes every few minutes.
 
@@ -76,6 +77,7 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 | Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | until the maker ends the link, or as long as he has set |
 | Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser in the tab, on a phone also outside of it until the end | one demo |
 | Key of the device, 256 bits | a sealed secret of the order; `Authorization` of its socket. Stored as SHA-256 | one demo, once |
+| Second key of the device, 256 bits | it makes that itself, and has it in its memory only; `Authorization` of its socket after a break. Stored as SHA-256 (section 13) | one demo, each time with a higher number |
 
 Nothing secret is in a path, a query or a sub-protocol, because those are written to logs on the way. Hashes without a salt
 are enough for 256 random bits. The device's key is **spent at its first `hello`**, not with the connection: an answer that
@@ -124,12 +126,12 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `ended_by_maker` | the one who pays has ended it from the list of his phones |
 | `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: never |
 | `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
-| `device_lost` | the device's socket or its order ended |
+| `device_lost` | the device's order ended, it said good-bye, or its line was away for two minutes |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |
-| `interrupted` | the pod with the session is gone |
+| `interrupted` | the pod with the session is gone, and the device cannot come back: a program of before, or one that nobody has heard of for an hour |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when
@@ -138,10 +140,9 @@ again: by a visitor who leaves; by an app that is broken; by a maker who has no 
 order. With such a start for nothing one link could use machines without end, which its maker pays, although he has set a number of starts. The
 price: a start that fails by a fault of ours costs the link one of them too, and the page does not promise it back.
 
-**Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, for up to seven days. The
-others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
-`interrupted`; the device's key is spent, so the page offers a new start. So does the end of the seven days: a device cannot move to another
-pod yet. Whoever still waits in the line keeps his place: the page
+**Roll-out of `demo-gateway`:** a pod that is told to stop gives all its demos away and closes both ends with code 1012. Both connect again
+at once, to the new pod, and the phone runs on (section 13). **After a crash** they do the same as soon as the old lease is over, 30 s at most.
+Whoever still waits in the line keeps his place: the page
 connects again, and his time to do so begins with the end of the old lease. The same holds when the database was away for a while.
 
 **A visitor with a phone** is the first one who opens most links, and his way has to work. A phone locks itself after half a minute
@@ -261,6 +262,7 @@ another day would be dead; `DELETE` ends it instead, or the last day and the num
 | D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up: section 7 |
 | D | a link is spread and burns the maker's minutes | one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once; a number of starts, a last day and an end without a touch, when the maker sets them |
 | D | demos take the only Mac | section 7 |
+| S, E | somebody who has seen the first key of a device takes the phone over | section 13 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
 
 ### 10. Keys as a finger
@@ -358,7 +360,7 @@ in a log or a metric.
 | D | the machine is made to send packets at somebody else | 8 addresses a try that the visitor names, 32 with those from which a packet with the password came (its sender can be made up), 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
 | D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
 | D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
-| D | the visitor goes on without the relay when the demo is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
+| D | the visitor goes on without the relay when the demo is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself, so while its line is broken he can go on for that long and no longer |
 | E | a fault in the library for WebRTC | it runs in the machine that is there for this one demo, beside the app of a stranger, and holds no secret: the key of the device is spent by then. `demo-gateway` has none of it |
 
 **What we looked up,** on 25 December 2026:
@@ -417,6 +419,53 @@ the demo stays on the relay there and works.
 - The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
   environment of the order). That program is released later; until then the direct way is on for each Mac.
 
+### 13. A phone outlives its lines (26 December)
+
+A phone has no time limit since 25 December, and its owner pays for each minute. But it ended when the line between its machine and the relay broke
+once, for a second; when the relay's pod got a new version and seven days were over; and when `build-gateway` or its database was away for 29 s, all
+phones at once. The phone itself was well each time: it is in its machine, and nothing of it is in our services.
+
+**Patterns:** a session that is resumed with a credential of its own (as a TLS session ticket, or the resume token of a message stream); the lease of
+section 3 as a **fencing number** for the pods, and the number of the connection as a second one for the device; hand-over instead of draining; static
+stability: what runs goes on without the service that starts it; retries with backoff and jitter. The contract has the messages:
+[a line that breaks](../contracts/demo-v1/README.md#a-line-that-breaks).
+
+- **The device makes the second key itself.** Its hash goes with the first `hello`, and `build-gateway` stores it (`again_key_sha256`) in the write that spends the
+  first key: two facts, one row, one statement. *Rejected:* a second key in the order. Then it is where the first one is, and the app can read both.
+  *Rejected:* a first key that works again and again, for the same reason.
+- **The app comes into the phone only after `kept`.** From then on the first key is worth nothing, and only then there is somebody on the machine who could read
+  it. While `build-gateway` is away in just that moment, the start waits.
+- **Exactly one machine for each phone.** The key belongs to one program, and that has one connection at a time. A higher number takes the place of the one
+  before, because the relay may take a minute to see that the old one is dead. An old connection that arrives late has a lower number and gets no further.
+- **Exactly one pod for each phone.** `build-gateway` decides, and each taking adds 1 to the epoch. A pod that takes a demo also tells the one that had
+  it (`POST /internal/v1/demos/{id}/moved`, with the epoch): that one may not hear of it when `build-gateway` does not answer it alone. If this call fails too, both
+  have a session, and the device is still in one of them only, because it has one connection. The visitor who is in the other one reads that the line
+  is being restored, and after two minutes the demo ends. That needs a pod that neither `build-gateway` nor the other pods reach, while the device still does.
+- **No answer is no end.** While `build-gateway` is away a pod keeps its demos for as long as that takes, and asks again each second. *Rejected:* a longer lease,
+  ten minutes for example. Then a crash of a pod costs each of its phones ten minutes, and an outage of eleven all of them.
+  What a pod cannot do in that time: begin a demo, take one over, let somebody in whose key it has not seen. So whoever loads his page again gets in at the
+  pod where he was, and elsewhere the page says that it goes on trying.
+- **After an outage `build-gateway` ends nothing for two minutes.** Its rows are old then: a page that waits in the line seems to be gone, a lease is over.
+  So a pod of it ends demos by a time only when the database has answered it for two minutes without a gap. "Switched off" counts at once.
+- **Two minutes for a line.** A router that starts anew takes one to two (INFERRED). Longer costs the owner money for a phone that nobody can reach.
+- **A pod that stops** tells its machines to connect again and gives its phones away, all at once. So it stops within seconds and has five minutes, not seven
+  days (`DEMO_GATEWAY_STOP_MINUTES`). It needs them when `build-gateway` is away in that moment: nobody else could take the phones, so they stay. When the five
+  minutes are over too, the machines go on trying by themselves, and get in when `build-gateway` is back.
+
+What a visitor notices: a break of a second, or a new version of the relay, is a still picture for one to three seconds. A longer one: a sentence over the
+picture, and no touch is taken. On the direct way he notices nothing for 40 s.
+
+| | Threat (STRIDE) | What stands against it |
+|---|---|---|
+| S | the maker of the app reads the first key in the machine, and connects as the device | it is spent before the app comes in: `409`. In the moment between the two the relay has had a device already: 1012 |
+| S | he looks for the second key | it is in no file, no variable, no log and no program that we start; it is in the memory of our program. **What is left:** who gets the rights of our program in the machine can read its memory. He is in the machine of this one phone then, and the key opens no other |
+| S | the second key of one phone at another one | the hash is in the row of one demo, and the id is in the path |
+| T | somebody who knows the first key sends a hash of his own later | the first hash counts, and only in the write that spends the key |
+| R | a phone changes its pod, or its machine comes back | one line in the log each, with the number, without a key or a hash; `demo_gateway_device_lines_total` |
+| I | the hash of the second key goes to the page | the relay writes each message anew, and has no field for it there |
+| D | a device that connects again and again takes the places of its demo | 8 sockets of a demo; pauses with a random part |
+| E | another pod's call `moved` ends sessions | the token of the pods, a listener that no Service has, and an epoch that has to be higher |
+
 ## Not met yet
 
 - `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in
@@ -425,7 +474,9 @@ the demo stays on the relay there and works.
 - **A person is known by his account only.** An operator sees the makers in the table of the links and can end those (runbook).
 - **Who has a link can use it up.** So the maker gives it to people whom he knows, and makes a new one when it is over.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
-- A device that loses its connection to the relay for a second loses the demo. A key to resume is possible later without a new version.
+- A line that dies without a word is noticed late: the relay needs up to 55 s, the device up to 40. What the visitor does in that time through
+  the relay goes nowhere, and he is not told. Mostly the device is back before that, and its new connection takes the place of the old one.
+- When the machine itself starts anew, the phone is gone: the second key is in its memory, and the phone was too.
 - No sound.
 - A screen reader gets everything around the picture and nothing inside it: the device sends a film. The simulator has the
   texts of the app (its accessibility tree), so a later message can carry them.
@@ -436,7 +487,7 @@ the demo stays on the relay there and works.
 - The program for the device (`demo-device/`, 4.5 MB packed) is built into the image of `build-gateway`, so the two always fit together, and a
   new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 4.5 MB (2.7 before the direct way). The program
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
-- One more service to run: 32 MiB at rest, one replica, up to seven days to stop while phones run.
+- One more service to run: 32 MiB at rest, one replica. It stops within seconds, and phones go on in the next pod.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: until the phone is ended.
 - The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. Measured on a real Mac, from
   the order to the first picture: 219 s, and about 60 s when the image of the VM holds an iPhone that was started once. The page

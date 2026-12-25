@@ -136,8 +136,10 @@ ticks **Send everything through iogrid instead**. The owner of a Mac can switch 
 On a phone the page keeps the screen on. Whoever leaves the page while he waits finds his place in the line again for 5 minutes.
 
 **A demo has no time limit.** It runs until the visitor presses **End**, or you end it. **A closed page does not end it:** the phone runs on,
-and so do your minutes. `GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. Now and
-then a phone ends by a fault: its Mac is switched off or loses the internet, or it still runs seven days after an update of our service.
+and so do your minutes. `GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself.
+
+**When a connection breaks, the phone runs on,** with everything in it. The page says that it is being restored, and takes no touch until then. An update
+of our service is a still picture for a moment. What does end a phone: its Mac is switched off, or has no internet for more than two minutes.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 
