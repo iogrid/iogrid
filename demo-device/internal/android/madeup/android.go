@@ -112,12 +112,6 @@ func shell(script string, root bool) error {
 			}
 		case what == "cmd package query-activities":
 			activities(line)
-		case what == "cmd package resolve-activity":
-			if icon := asks("icon of " + last); icon != "" {
-				fmt.Println(last + "/" + icon)
-			} else {
-				fmt.Println("No activity found")
-			}
 		case what == "cmd package set-home-activity":
 			if !root {
 				return errors.New("java.lang.SecurityException")
@@ -178,8 +172,9 @@ func names(which string) (all []string) {
 // activities says who would open this.
 func activities(question string) {
 	some := false
+	_, only, _ := strings.Cut(question, " -p ")
 	give := func(name, class string) {
-		if class != "" {
+		if class != "" && (only == "" || name == only) {
 			some = true
 			fmt.Println(name + "/" + class)
 		}
@@ -205,7 +200,9 @@ func activities(question string) {
 	for _, name := range strings.Fields(asks("apps")) {
 		switch {
 		case strings.Contains(question, "LAUNCHER"):
-			give(name, asks("icon of "+name))
+			for _, icon := range strings.Fields(asks("icon of " + name)) {
+				give(name, icon)
+			}
 		case name != "org.iogrid.phone":
 		case strings.Contains(question, "HOME"):
 			give(name, ".Home")

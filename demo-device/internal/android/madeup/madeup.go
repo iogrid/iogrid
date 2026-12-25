@@ -129,7 +129,7 @@ func (p *Phone) Crash() {
 // APK is what an app file of a test says about itself.
 type APK struct {
 	Package string `json:"package"`
-	Start   string `json:"start"` // empty: it has no icon
+	Start   string `json:"start"` // what its icons open; empty: it has none
 	Signed  bool   `json:"signed"`
 	Refused string `json:"refused"` // Android's name for what is wrong with it
 }

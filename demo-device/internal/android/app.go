@@ -90,22 +90,22 @@ func (p *Phone) Install(ctx context.Context, apk, work string) (App, error) {
 	if len(fresh) != 1 {
 		return App{}, fmt.Errorf("Android has %d new apps, and it should be one", len(fresh))
 	}
-	app := App{Package: fresh[0]}
-	said, err := adb(ctx, time.Minute, "shell", "cmd package resolve-activity --components -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+app.Package)
+	// It can have several icons: a library for the maker brings its own. The first one is the app's, as for whoever asks Android for
+	// "the" start of an app (getLaunchIntentForPackage).
+	starts, err := p.who(ctx, icons+" -p "+fresh[0])
 	if err != nil {
 		return App{}, err
 	}
-	app.Start = strings.TrimSpace(said)
-	if !component.MatchString(app.Start) || !strings.HasPrefix(app.Start, app.Package+"/") {
+	if len(starts) == 0 || packageOf(starts[0]) != fresh[0] {
 		return App{}, errors.New("this app has no screen that an icon opens (an activity with MAIN and LAUNCHER)")
 	}
-	return app, nil
+	return App{Package: fresh[0], Start: starts[0]}, nil
 }
 
 // A name of Android's. What does not look like one never gets into a command.
 var (
 	packageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$`)
-	component   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]*/[A-Za-z0-9_.]+$`)
+	component   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]*/[A-Za-z0-9_.$]+$`) // in single quotes
 )
 
 // installed gives the apps that did not come with Android.

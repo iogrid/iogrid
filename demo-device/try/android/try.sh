@@ -55,7 +55,7 @@ go() {
     phone 0 film start build/tests/phone.mp4
     adb -s 127.0.0.1:5555 shell am start -n org.iogrid.probe/.Main --es way moves
     sleep 6
-    adb -s 127.0.0.1:5555 shell settings put system user_rotation 1
+    adb -s 127.0.0.1:5555 shell wm user-rotation lock 1
     sleep 3
     phone 0 film stop
     phone 1 film stop

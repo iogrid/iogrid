@@ -252,10 +252,12 @@ func TestAndroidOpen(t *testing.T) {
 func TestAndroidApps(t *testing.T) {
 	unsigned := theApp
 	unsigned.Signed = false
+	unsigned.Start = ".Main leaks.Launcher" // a second icon
 	w := newGreen(t, unsigned)
 	w.inJPEG()
 	w.until("the app that nobody had signed", isState(running))
-	w.phone.Has("keytool -genkeypair", "apksigner sign", "adb install")
+	w.phone.Has("keytool -genkeypair", "apksigner sign", "adb install", "adb shell am force-stop com.example.shop && am start -W -a android.intent.action.MAIN "+
+		"-c android.intent.category.LAUNCHER -n 'com.example.shop/.Main'")
 	must(t, w.end())
 
 	for name, one := range map[string]struct {
