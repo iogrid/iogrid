@@ -480,22 +480,51 @@ func (a *all) connectThrough(t *testing.T, key string) (status int, answer strin
 	return status, string(text)
 }
 
-// has reports whether text has the word. A port has no more digits behind it: ":34693" is not in
-// a time with "nanos":346931000.
+// has reports whether text has the word, but for a place where it stands by chance.
 func has(text, word string) bool {
-	for {
-		_, rest, found := strings.Cut(text, word)
-		if !found || word[0] != ':' || rest == "" || rest[0] < '0' || rest[0] > '9' {
-			return found
+	for at := 0; ; at++ {
+		i := strings.Index(text[at:], word)
+		if i < 0 {
+			return false
 		}
-		text = rest
+		if at += i; !byChance(text, at, at+len(word)) {
+			return true
+		}
 	}
+}
+
+// byChance knows two such places. A port has no more digits behind it: ":34693" is not in a time
+// with "nanos":346931000. And a few letters are in a long random text now and then: "pgx" was in
+// the signature of an address of the shop.
+func byChance(text string, from, to int) bool {
+	if text[from] == ':' {
+		return to < len(text) && text[to] >= '0' && text[to] <= '9'
+	}
+	if word := text[from:to]; len(word) > 5 || strings.Trim(word, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return false
+	}
+	random := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("+/%_-", r)
+	}
+	for from > 0 && random(rune(text[from-1])) {
+		from--
+	}
+	for to < len(text) && random(rune(text[to])) {
+		to++
+	}
+	return to-from >= 24 && strings.ContainsAny(text[from:to], "0123456789")
 }
 
 func TestHas(t *testing.T) {
 	for text, want := range map[string]bool{`"nanos":346931000`: false, ":3469": false, "10.0.0.1:34693": true,
 		"db:34693: refused": true, `"nanos":346931000, db:34693`: true} {
 		if has(text, ":34693") != want {
+			t.Errorf("%s: %v", text, !want)
+		}
+	}
+	for text, want := range map[string]bool{"&signature=k1vapgx9qz%2bm3w8r0t5y7u2i4o6%3d": false, "pgx: no rows": true,
+		"pgxpool: closed": true, "k1vapgx9qz%2bm3w8r0t5y7u2i4o6%3d, pgx: no rows": true, `"pgx"`: true} {
+		if has(text, "pgx") != want {
 			t.Errorf("%s: %v", text, !want)
 		}
 	}
