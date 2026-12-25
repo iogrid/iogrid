@@ -94,7 +94,7 @@ func TestDescriptions(t *testing.T) {
 	if got := AnswerSDP(End{answer.Ufrag, answer.Pwd, answer.Fingerprint}); got != lines(c.SDP.Answer.SDP) {
 		t.Errorf("the answer:\n%s", got)
 	}
-	if got := description(deviceEnd, "actpass", "sendonly"); got != lines(c.SDP.Offer.SDP) {
+	if got := OfferSDP(deviceEnd); got != lines(c.SDP.Offer.SDP) {
 		t.Errorf("the offer:\n%s", got)
 	}
 	candidate, err := Read([]byte(text[c.SDP.Candidate.From]))
