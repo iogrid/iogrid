@@ -151,8 +151,11 @@ case "$name" in
         if [ "$(cat "$HOME/iphone")" = new ]; then
           if [ "$asks" -gt 0 ]; then echo "$((asks - 1))" > "$HOME/slow-list"; else echo whole > "$HOME/iphone"; fi
         fi
-        programs=com.apple.webapp
-        if [ "$(cat "$HOME/iphone")" = whole ]; then programs="com.apple.Preferences com.apple.mobilesafari"; fi
+        case "$(cat "$HOME/iphone")" in
+          new) programs=com.apple.Preferences ;;
+          cut) programs=com.apple.mobilesafari ;;
+          whole) programs="com.apple.Preferences com.apple.mobilesafari" ;;
+        esac
         echo "{"
         for id in $programs; do printf '    "%s" =     {\n        ApplicationType = System;\n    };\n' "$id"; done
         echo "}" ;;
