@@ -394,6 +394,9 @@ func TestCoversOfAnotherPhone(t *testing.T) {
 		t.Error("this phone never ran")
 	}
 	must(t, p.learn(t.Context()))
+	if p.runs { // simctl calls it an error to shut down a phone that is off
+		t.Error("it is off, and nobody knows")
+	}
 	if program, _ := stands(t, folder, "MobileSafari"); program != "Apple's MobileSafari" {
 		t.Errorf("in its first start there stood %q", program)
 	}
