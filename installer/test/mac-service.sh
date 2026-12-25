@@ -3,10 +3,25 @@
 # the download server and the program are stand-ins, and the folders of the system lie in
 # a folder of this test. It looks at what a person cannot see in the output: the account,
 # the owners, the two services, what moves from an older version, and what is left when
-# something fails. e2e.sh goes the same way on a real Mac. Usage: mac-service.sh
+# something fails. e2e.sh goes the same way on a real Mac.
+# Usage: mac-service.sh [part]
+# Without a part all of them run, four at a time: that is what the machines of the checks have
+# processors for. A part is a function part_... below. It has a folder and a Mac of its own and
+# needs nothing of another part.
 # shellcheck disable=SC2016 # much here is for other shells
 set -euo pipefail
 umask 022
+if [ $# = 0 ]; then
+    parts=$(sed -n 's/^part_\([^(]*\)() {$/\1/p' "$0")
+    [ -n "$parts" ] || { echo "FAILED: there are no parts" >&2; exit 1; }
+    # What a part says comes in one piece, when it has ended.
+    echo "$parts" | xargs -P 4 -I '{}' "$BASH" -c '
+        rc=0
+        said=$("$BASH" "$0" "$1" 2>&1) || rc=$?
+        printf "%s\n" "$said" "$1: exit $rc after $SECONDS s"
+        exit "$rc"' "$0" '{}'
+    exit
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(cd "$(mktemp -d)" && pwd -P)
 work=$(cd "$work" && pwd -P)
@@ -560,7 +575,20 @@ no_trace() {
     done
 }
 
-# ------------------------------------------------------------------ the ways
+# A service that is there, and the next version does not come up.
+a_service() {
+    new_mac
+    offer 0.1.4
+    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+    same "$rc" 0 "the first installation"
+    offer 0.1.5 broken
+}
+the_service() { sha256sum "$daemons"/*; }
+untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
+a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
+
+# ------------------------------------------------------------------ the ways, in parts
+part_new() {
 new_mac
 offer 0.1.4
 # What a person has in his folders does not run in the place of what macOS has.
@@ -665,14 +693,10 @@ grep -q "too little memory" "$work/out" || fail "it does not say why the Mac doe
 if grep -q "now gets the system in which" "$work/out"; then fail "it promises a system for builds"; fi
 echo "passed: an update changes neither the machine nor who installed it"
 
-# A service that is there, and an update that fails: all is as it was.
-a_service() {
-    new_mac
-    offer 0.1.4
-    go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
-    same "$rc" 0 "the first installation"
-    offer 0.1.5 broken
 }
+
+# An update that fails: all is as it was.
+part_back() {
 a_service
 echo "a token" >"$state/bearer.txt"
 snapshot "$state" >"$work/before"
@@ -681,7 +705,6 @@ same "$rc" 3 "an update to a program that does not come up"
 same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
 same "$(owner "$state/key.pem")" _iogrid:_iogrid "owner of the key after going back"
 # The service files come back, and where there were none, none comes.
-the_service() { sha256sum "$daemons"/*; }
 the_service >"$work/service"
 go me
 same "$rc" 3 "going back once more"
@@ -692,6 +715,10 @@ offer 0.1.5 broken
 go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
 same "$rc" 3 "a first installation, and the program does not come up"
 no_trace "a first installation, and the program does not come up"
+echo "passed: an update that fails leaves the service as it was"
+}
+
+part_half() {
 a_service
 # The key does not come back whole. Then none takes the place of the one that is there.
 echo 4 >"$MAC/half"
@@ -711,10 +738,13 @@ echo 0 >"$MAC/half"
 go me
 same "$rc" 3 "a way back on which nothing comes"
 grep -q "could not be put back" "$work/out" || fail "it does not say that the key is gone"
+echo "passed: when a way back breaks off, it says what is to be done"
+}
+
+part_quiet() {
 # What did not change is not written again: the same file, with the same times.
 a_service
 offer 0.1.5 quiet
-untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
 touched=$(untouched)
 go me IOGRID_IOS_RUNNER=native
 same "$rc" 3 "a program that ends at once"
@@ -742,9 +772,11 @@ same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder with a lar
 if grep -i "cat: .*broken pipe" "$work/out"; then fail "it stops reading before the end"; fi
 echo "passed: an update that fails leaves the identity as it was"
 
+}
+
 # Whoever was in the account of the service has left a link to a file of root, and hopes
 # that root reads it for him.
-a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
+part_links() {
 for link in "ln -s" ln; do
     a_service
     a_secret
@@ -779,6 +811,10 @@ touch "$MAC/full"
 go me
 same "$rc" 1 "no space for the copy"
 grep -q "Root cannot write the copy in " "$work/out" || fail "it does not say that the disk is full"
+echo "passed: root reads nothing for the account of the service"
+}
+
+part_person() {
 # The same in the folder of the person.
 old_mac
 a_secret
@@ -828,6 +864,10 @@ same "$rc" 1 "a key in the folder of the service"
 grep -q "$state holds other files" "$work/out" || fail "it does not say that the folder of the service is in use"
 same "$(cat "$state/key.pem")" "another key" "the key that was there"
 same "$(snapshot "$old")" "$(cat "$work/before")" "the machine that did not move"
+echo "passed: files of root in the folder of the person stay, and it says what is to be done"
+}
+
+part_roots() {
 # The folder of the person is a link to one that only root can change.
 old_mac
 mkdir -p "$MAC/var"
@@ -911,6 +951,9 @@ same "$rc" 0 "a service that gets another folder"
 same "$(cat "$MAC/after/key.pem")" "a new key" "the key in the other folder of the service"
 echo "passed: root reads nothing for another account"
 
+}
+
+part_failed() {
 new_mac
 offer 0.1.4 broken
 go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=tart
@@ -938,6 +981,9 @@ same "$rc" 1 "macOS makes no account"
 no_trace "macOS makes no account"
 echo "passed: nothing stays of an installation that failed"
 
+}
+
+part_move() {
 for name in io.iogrid.daemon org.iogrid.daemon; do
     old_mac $name
     offer 0.1.4
@@ -975,6 +1021,9 @@ go me
 same "$rc" 0 "one more update"
 echo "passed: a link in the home folder does not cost the machine its identity"
 
+}
+
+part_closed() {
 # The same machine is still in the folder of the person, and he may only read there.
 a_service
 offer 0.1.6
@@ -1007,6 +1056,9 @@ for cut in before after; do
 done
 echo "passed: a move that is cut goes on"
 
+}
+
+part_older() {
 old_mac
 offer 0.1.4 broken
 go me IOGRID_IOS_RUNNER=tart
@@ -1018,6 +1070,9 @@ job gui_501_org.iogrid.daemon || fail "the old program does not run again"
 same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.3 (test)" "the program after going back"
 echo "passed: when it breaks off half way, the old one runs as before"
 
+}
+
+part_log() {
 # The service has had its log in another place. That log stays, and the installer says so once.
 a_service
 log=$MAC/private/var/log/iogrid
@@ -1051,6 +1106,9 @@ same "$rc" 3 "a first installation where a log is already"
 grep -q "a line of before" "$log/iogridd.log" || fail "a log that was there is gone"
 echo "passed: an older log stays, and it says where"
 
+}
+
+part_begun() {
 # Somebody has begun by hand: account, folder and an image are there.
 old_mac
 mkdir -p "$state/tart/vms/image"
@@ -1083,6 +1141,10 @@ for account in "_iogrid 503 20 /bin/zsh" "_iogrid 460 460 /bin/zsh" "_iogrid 300
     cmp "$MAC/users" "$work/users" || fail "it changed a foreign account"
     same "$(snapshot "$old")" "$(cat "$work/before")" "the folder of the person"
 done
+}
+
+part_others() {
+offer 0.1.4
 new_mac
 go me IOGRID_PAIR_CODE=good IOGRID_STATE_DIR=/Users/me/somewhere
 same "$rc" 1 "a state folder in a home folder"
@@ -1149,6 +1211,10 @@ same "$rc" 0 "a machine of the service in another folder"
 same "$(cat "$MAC/own/key.pem")" "its key.pem" "the key of a machine in another folder"
 echo "passed: a folder with other things in it does not become the state folder"
 
+}
+
+part_above() {
+offer 0.1.4
 new_mac
 ln -s "$MAC/opt/brew/bin" "$MAC/opt/link"
 go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$MAC/opt/brew/bin"
@@ -1218,3 +1284,6 @@ same "$rc" 1 "no administrator"
 grep -q "must be an administrator" "$work/out" || fail "it does not say who may install it"
 no_trace "no administrator"
 echo "passed: foreign accounts, home folders and persons without rights are refused"
+}
+
+"part_$1"

@@ -56,6 +56,7 @@ type service struct {
 	secrets   []string          // each as <name>_FILE
 	env       map[string]string // what is no secret
 	healthEnv string            // the setting of the address with /readyz; default LISTEN_ADDR
+	larger    []string          // routes that take a body of more than 64 KB
 	prepare   func(t *testing.T, r *run)
 	check     func(t *testing.T, r *run)
 }
@@ -113,6 +114,8 @@ func table(t *testing.T) []service {
 		},
 		{
 			name: "providers-svc", database: true, table: "goose_db_version", nats: true, secrets: []string{token},
+			larger: []string{"POST /iogrid.providers.v1.ProviderRegistrationService/ListProviders",
+				"POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats", "POST /iogrid.providers.v1.DashboardService/ListAuditEvents"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.providers.v1.ProviderRegistrationService/ListProviders",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -122,6 +125,9 @@ func table(t *testing.T) []service {
 			name: "workloads-svc", database: true, table: "goose_db_version",
 			secrets: []string{token, "BUILD_GATEWAY_DISPATCH_TOKEN"},
 			env:     map[string]string{"FORWARDER_LISTEN_ADDR": "127.0.0.1:0"},
+			larger: []string{"POST /v1/providers/p/assigned-workloads/a/status", "POST /v1/providers/p/assigned-workloads/a/logs",
+				"PUT /v1/providers/p/assigned-workloads/a/artifacts/App.ipa",
+				"POST /iogrid.workloads.v1.WorkloadSubmissionService/SubmitWorkload", "POST /iogrid.workloads.v1.WorkloadDispatchService/Dispatch"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "POST", "/iogrid.workloads.v1.WorkloadSubmissionService/ListWorkloads",
 					"Authorization", "Bearer "+r.value[token], "{}")
@@ -136,7 +142,8 @@ func table(t *testing.T) []service {
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
 				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD"},
-			env: map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			env:    map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			larger: []string{"POST /v1/stripe/webhook", "POST /v1/offramp/webhook/moonpay"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/credit", "Authorization", "Bearer "+r.value[token], "")
 			},
@@ -159,6 +166,8 @@ func table(t *testing.T) []service {
 			// It starts without its object store, and says so.
 			env: map[string]string{"BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
 				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test"},
+			larger: []string{"POST /v1/builds", "PUT /v1/builds/b/source", "POST /internal/v1/builds/b/status",
+				"POST /internal/v1/builds/b/logs", "PUT /internal/v1/builds/b/artifacts/App.ipa"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
@@ -166,6 +175,7 @@ func table(t *testing.T) []service {
 		},
 		{
 			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
+			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/provide/schedule"},
 			check: func(t *testing.T, r *run) {
 				for _, s := range []string{token, "TRANSPARENCY_PUBLISH_TOKEN"} {
 					r.guarded(t, "POST", "/api/v1/transparency/publish", "Authorization", "Bearer "+r.value[s], `{"year":2026,"quarter":4}`)
@@ -370,6 +380,45 @@ func (r *run) call(t *testing.T, method, path, header, value, body string) int {
 	return resp.StatusCode
 }
 
+// sizes checks that every route refuses a body of more than 64 KB, also one that nobody has
+// thought of, but for those that take more.
+func (r *run) sizes(t *testing.T, larger []string) {
+	t.Helper()
+	send := func(method, path string, size int, length bool) (int, string) {
+		var body io.Reader = strings.NewReader(strings.Repeat(" ", size))
+		if !length {
+			body = io.MultiReader(body) // the client cannot ask this one
+		}
+		req, err := http.NewRequest(method, "http://"+r.health+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(text)
+	}
+	for _, length := range []bool{true, false} {
+		if code, text := send("POST", "/v1/a-route-of-tomorrow", 64<<10+1, length); code != http.StatusRequestEntityTooLarge ||
+			!strings.Contains(text, "the body of the request is larger than 64 KB") {
+			t.Errorf("a body of more than 64 KB (its length is known: %v): %d %s", length, code, text)
+		}
+		if code, text := send("POST", "/v1/a-route-of-tomorrow", 64<<10, length); code == http.StatusRequestEntityTooLarge {
+			t.Errorf("a body of 64 KB (its length is known: %v): %s", length, text)
+		}
+	}
+	for _, route := range larger {
+		method, path, _ := strings.Cut(route, " ")
+		if code, text := send(method, path, 100<<10, true); code == http.StatusRequestEntityTooLarge {
+			t.Errorf("%s with 100 KB: %s", route, text)
+		}
+	}
+}
+
 // guarded checks that a call is let in with the secret from the file, and not
 // with another one.
 func (r *run) guarded(t *testing.T, method, path, header, secret, body string) {
@@ -415,6 +464,7 @@ func TestStartFromFiles(t *testing.T) {
 			}
 			r.start(t, s.name)
 			r.ready(t)
+			r.sizes(t, s.larger)
 			if s.check != nil {
 				s.check(t, r)
 			}

@@ -143,7 +143,7 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	}
 
 	var in capabilityRESTRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		writeBodyError(w, err)
