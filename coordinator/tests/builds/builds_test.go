@@ -76,8 +76,10 @@ func TestBuilds(t *testing.T) {
 		{"AndroidDemoInTheBrowser", androidDemo},
 		{"NoCredit", noCredit},
 		{"BillingAway", billingAway},
+		{"HandedOutWithoutBilling", handedOut},
 		{"OwnMac", ownMac},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
+		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 		// The last one: it looks at what all the others left behind.
 		{"Books", books},
 	} {

@@ -104,6 +104,7 @@ PUBLISHED = {
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
+        "/v1/builds/credit", # what the key's workspace has left (ADR 0004)
         "/v1/installs/current", "/v1/installs/events",
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
         "/v1/builds/{id}/artifacts-on-failure/{name}", # what a build that failed has made
