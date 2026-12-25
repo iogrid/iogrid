@@ -994,6 +994,29 @@ describe("a demo", () => {
     expect(canvas).toHaveFocus();
   });
 
+  it("whatever he chose in the menu, his next key is for the app. Only a menu he closes leaves him on its button", async () => {
+    const canvas = await picture({ platform: "android" });
+    const dot = screen.getByRole("button", { name: "Menu" });
+    // A browser gives the focus back to the button that opened the dialog.
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      this.open = false;
+      dot.focus();
+      this.dispatchEvent(new Event("close"));
+    });
+    for (const name of ["Back", "Turn", "Start the app again", "Move the menu button", "Two fingers", "Tap with keys"]) {
+      await choose(name);
+      expect(canvas, name).toHaveFocus();
+    }
+    await choose("Close the menu");
+    expect(dot).toHaveFocus();
+    await choose("End the demo");
+    await press("Keep going");
+    expect(canvas, "after the question").toHaveFocus();
+    await choose("End the demo");
+    act(() => screen.getByRole<HTMLDialogElement>("dialog", { name: "End the demo?" }).close());
+    expect(dot, "Escape").toHaveFocus();
+  });
+
   it("ends when the server says so", async () => {
     say({ t: "demo", ...demo });
     await press("Stop waiting");

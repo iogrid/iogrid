@@ -147,8 +147,15 @@ export function End({ text = "End the demo", className, onEnd }: { text?: string
   );
 }
 
+interface QuestionProps {
+  onEnd(): void;
+  /** He goes on. What he does next may belong somewhere else than to the button that asked. */
+  onGoOn?(): void;
+  onClose(): void;
+}
+
 /** Before the end: the next demo has to wait for a machine again. */
-export const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose(): void }>(function Question({ onEnd, onClose }, ref) {
+export const Question = React.forwardRef<HTMLDialogElement, QuestionProps>(function Question({ onEnd, onGoOn, onClose }, ref) {
   const dialog = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => dialog.current!, []);
   const title = React.useId();
@@ -172,7 +179,13 @@ export const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onC
         >
           End it
         </Button>
-        <Button variant="secondary" onClick={() => dialog.current!.close()}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            dialog.current!.close();
+            onGoOn?.();
+          }}
+        >
           Keep going
         </Button>
       </div>

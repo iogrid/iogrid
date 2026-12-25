@@ -206,11 +206,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const stays = state && state.away_seconds === undefined;
   const note = unheard ? NOT_ENDED : undefined;
   React.useEffect(() => onHere({ says: words, stays, note }), [words, stays, note, onHere]);
+  const toApp = React.useCallback(() => canvas.current?.focus({ preventScroll: true }), []);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
-    if (!now || now === document.body || now.tagName === "H1") canvas.current?.focus({ preventScroll: true });
-  }, []);
+    if (!now || now === document.body || now.tagName === "H1") toApp();
+  }, [toApp]);
   React.useEffect(() => {
     if (picture) toPicture();
   }, [picture, toPicture]);
@@ -274,7 +275,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         wanted={keyboard}
         tell={tell}
         onRestart={restart}
-        toApp={() => canvas.current?.focus({ preventScroll: true })}
+        toApp={toApp}
       >
         <Phone
           ref={canvas}
@@ -289,7 +290,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         />
       </FullView>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
-      <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />
+      <Question ref={question} onEnd={() => setEnding(true)} onGoOn={toApp} onClose={toPicture} />
     </>
   );
 }
