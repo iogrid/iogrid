@@ -376,7 +376,7 @@ func (v *visitor) takesTwo(p position, seen *windows, fromRight float64) (string
 }
 
 // edges: through the device no finger from an edge brings something of iOS, in all positions that the app names. EDGES names
-// the ones to try, "portrait/landscape-right landscape/as-held".
+// the ones to try, in this order, "portrait/landscape-right landscape/as-held".
 func (v *visitor) edges() (any, error) {
 	seen, end := v.windows("edges")
 	defer end()
@@ -387,7 +387,9 @@ func (v *visitor) edges() (any, error) {
 		all = []position{{"portrait", "portrait"}, {"landscape", "portrait"}}
 	}
 	if only := strings.Fields(os.Getenv("EDGES")); len(only) > 0 {
-		all = slices.DeleteFunc(slices.Clone(all), func(p position) bool { return !slices.Contains(only, p.held+"/"+p.app) })
+		place := func(p position) int { return slices.Index(only, p.held+"/"+p.app) }
+		all = slices.DeleteFunc(slices.Clone(all), func(p position) bool { return place(p) < 0 })
+		slices.SortFunc(all, func(a, b position) int { return place(a) - place(b) })
 	}
 	type start struct {
 		name string
