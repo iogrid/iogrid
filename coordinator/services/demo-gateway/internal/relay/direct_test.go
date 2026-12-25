@@ -401,21 +401,15 @@ func TestDirect_OneAfterTheOther(t *testing.T) {
 	}
 }
 
-// The time of a demo runs from the first picture that the visitor has got from here. A page of his own can have the direct way
-// while the app still starts: if nothing came from here after that, neither the ten minutes nor the two without a touch would
-// ever begin.
+// An app counts as started from the first picture that the visitor has got from here. A page of his own can have the direct way
+// while the app still starts: if nothing came from here after that, the start would count as failed, and the time without a
+// touch that the maker of a link may set would never begin.
 func TestDirect_BeforeTheFirstPicture(t *testing.T) {
-	for name, c := range map[string]struct {
-		run, idle int
-		reason    string
-	}{
-		"without a touch":      {10_000, 40, control.Idle},
-		"however much he does": {40, 10_000, control.TimeOver},
-	} {
+	for name, idle := range map[string]int{"without a limit": 0, "the link has one without a touch": 40} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			e.gate.answer.Direct, e.gate.answer.Stun = true, []string{stunServer}
-			e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = c.run, c.idle
+			e.gate.answer.IdleSeconds = idle
 			p := e.pod()
 			v := e.visitor(p)
 			d := e.device(p)
@@ -445,9 +439,12 @@ func TestDirect_BeforeTheFirstPicture(t *testing.T) {
 			if !d.has(wayOf(1, "direct"))() {
 				t.Error("now he may go over")
 			}
-			v.closes("the visitor", websocket.StatusNormalClosure)
-			d.closes("the device", websocket.StatusNormalClosure)
-			e.endsWith(c.reason)
+			e.eventually("build-gateway knows that the app has started", func() bool { return e.gate.state().State == "running" })
+			if idle > 0 {
+				v.closes("the visitor", websocket.StatusNormalClosure)
+				d.closes("the device", websocket.StatusNormalClosure)
+				e.endsWith(control.Idle)
+			}
 		})
 	}
 }

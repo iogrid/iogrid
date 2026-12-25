@@ -28,7 +28,7 @@ import (
 func TestDemo_WholeWay(t *testing.T) {
 	e := newEnv(t)
 	l, reference := e.link(maker)
-	if l.App != "Shop" || l.StartsLeft != 20 || l.ExpiresAt.Sub(l.CreatedAt) != 7*24*time.Hour {
+	if l.App != "Shop" || l.StartsLeft != nil || l.ExpiresAt != nil || l.IdleSeconds != nil {
 		t.Fatalf("%+v", l)
 	}
 	d := e.start(reference)
@@ -42,7 +42,7 @@ func TestDemo_WholeWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.BuildCommand != "bash demo/run.sh" || b.Source != builds.SourceUpload || !b.NeedsVM || !b.NeedsTrustedMac() || !b.HasSecrets || b.DemoID != d.ID ||
-		b.TimeoutSecs != 27*60 || len(b.ArtifactPaths) != 0 || b.EnvVars["DEMO_URL"] != "wss://builds.example/v1/demos/"+d.ID+"/device" || b.EnvVars["DEMO_APP"] != "app/app.zip" {
+		b.TimeoutSecs != builds.NoTimeLimit || b.EnvVars["DEMO_SECONDS"] != "63072000" || len(b.ArtifactPaths) != 0 || b.EnvVars["DEMO_URL"] != "wss://builds.example/v1/demos/"+d.ID+"/device" || b.EnvVars["DEMO_APP"] != "app/app.zip" {
 		t.Errorf("the order: %+v", b)
 	}
 	sent := e.macs.Submissions()[len(e.macs.Submissions())-1]
@@ -103,7 +103,7 @@ func TestDemo_WholeWay(t *testing.T) {
 	later := 1 // a build that came later: he has his Mac already
 	e.macs.SetState(order, workloadclient.State{Status: "running", StartedAt: time.Now(), BuildsBefore: &later, BuildsBeforeNext: &later})
 	e.round()
-	if st := e.state(d); st.State != Running || st.Left < 590 || st.Left > 600 || st.Machine || st.Builds != nil {
+	if st := e.state(d); st.State != Running || st.Away != 0 || st.Machine || st.Builds != nil {
 		t.Errorf("%+v", st)
 	}
 	a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, End: EndedByVisitor})
@@ -125,8 +125,8 @@ func TestDemo_WholeWay(t *testing.T) {
 	if len(e.macs.Cancels()) != n {
 		t.Error("cancelled again")
 	}
-	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links WHERE id = $1`, l.ID); left != 19 {
-		t.Errorf("%d starts left, want 19", left)
+	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links WHERE id = $1`, l.ID); left != manyStarts-1 {
+		t.Errorf("%d starts left, want %d", left, manyStarts-1)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 	e := newEnv(t)
 	app := appZip("iPhoneSimulator")
 	make := func(b *builds.Build, artifact string) error {
-		_, err := e.pod().CreateLink(bg, maker, "maker", b.ID, artifact)
+		_, err := e.pod().CreateLink(bg, maker, "maker", b.ID, artifact, OwnLimits{})
 		return err
 	}
 	refused(t, "an app for a real iPhone", make(e.built(maker, "Shop.app.zip", appZip("iPhoneOS")), ""), ErrNoApp)
@@ -151,7 +151,7 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, "a build that has not ended", make(b, ""), ErrBuildOpen)
-	if _, err := e.pod().CreateLink(bg, other, "x", two.ID, "b.app.zip"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, err := e.pod().CreateLink(bg, other, "x", two.ID, "b.app.zip", OwnLimits{}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("the build of another workspace: %v", err)
 	}
 	e.limits.App = 100
@@ -175,12 +175,12 @@ func TestLink_ReadsOneArchiveAtATime(t *testing.T) {
 	s.reads <- struct{}{} // somebody else reads
 	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
 	defer cancel()
-	if _, err := s.CreateLink(short, maker, "maker", b.ID, ""); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.CreateLink(short, maker, "maker", b.ID, "", OwnLimits{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a link while another archive is read: %v", err)
 	}
 	<-s.reads
 	for range 2 {
-		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+		if _, err := s.CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,28 +195,28 @@ func TestLink_OneCustomerDoesNotHoldUpTheOthers(t *testing.T) {
 	s.reads <- struct{}{} // an archive is read
 	first := make(chan error, 1)
 	go func() {
-		_, err := s.CreateLink(bg, maker, "maker", b.ID, "")
+		_, err := s.CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{})
 		first <- err
 	}()
 	e.eventually("he waits", func() bool { _, waits := s.making.Load(maker); return waits })
 	short, cancel := context.WithTimeout(bg, 5*time.Second)
 	defer cancel()
-	_, err := s.CreateLink(short, maker, "maker", b.ID, "")
+	_, err := s.CreateLink(short, maker, "maker", b.ID, "", OwnLimits{})
 	refused(t, "a second one at the same moment", err, ErrOneLink)
 	<-s.reads
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
 	for range 4 {
-		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+		if _, err := s.CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.reads <- struct{}{}
-	_, err = s.CreateLink(short, maker, "maker", b.ID, "")
+	_, err = s.CreateLink(short, maker, "maker", b.ID, "", OwnLimits{})
 	refused(t, "a sixth, while an archive is read", err, ErrManyLinks)
 	<-s.reads
-	if _, err := s.CreateLink(bg, other, "other", foreign.ID, ""); err != nil {
+	if _, err := s.CreateLink(bg, other, "other", foreign.ID, "", OwnLimits{}); err != nil {
 		t.Error(err)
 	}
 }
@@ -274,9 +274,9 @@ func TestStart_Refusals(t *testing.T) {
 	refused(t, "switched off", try(third), ErrOff)
 }
 
-func TestStart_LimitOfADay(t *testing.T) {
+// Nobody counts the starts of a day, neither of a workspace nor of a link.
+func TestStart_NoLimitOfADay(t *testing.T) {
 	e := newEnv(t)
-	e.limits = Limits{DayPerSpace: 3}
 	_, reference := e.link(maker)
 	again := func() error {
 		d, err := e.pod().Start(bg, reference)
@@ -285,17 +285,10 @@ func TestStart_LimitOfADay(t *testing.T) {
 		}
 		return err
 	}
-	if err := errors.Join(again(), again(), again()); err != nil {
-		t.Fatal(err)
-	}
-	refused(t, "a fourth of one workspace", again(), ErrWorkspace)
-	_, reference = e.linkBy("a colleague", maker)
-	refused(t, "a fourth of one workspace, by somebody else", again(), ErrWorkspace)
-	_, reference = e.linkBy("somebody in "+maker, other)
-	refused(t, "a fourth of one person, in another workspace", again(), ErrWorkspace)
-	e.sql(`UPDATE build_gateway_demos SET created_at = created_at - interval '25 hours'`)
-	if err := again(); err != nil {
-		t.Errorf("a day later: %v", err)
+	for n := range 120 {
+		if err := again(); err != nil {
+			t.Fatalf("start %d: %v", n+1, err)
+		}
 	}
 }
 
@@ -756,20 +749,14 @@ func TestLine_WhoIsAwayKeepsHisPlace(t *testing.T) {
 	if e.order(first.ID) == "" {
 		t.Fatal("he is back, and has lost his place")
 	}
-	// A Mac works for him now. So he may be away for as long as a demo runs without a touch.
-	if st := e.state(first); st.Away != 120 {
-		t.Errorf("with a Mac he may be away for %d s", st.Away)
+	// A phone starts for him now. Nobody asks any more if his page is open.
+	if st := e.state(first); st.Away != 0 {
+		t.Errorf("with a phone he may be away for %d s", st.Away)
 	}
-	e.sql(`UPDATE build_gateway_demos SET viewer_seen_at = now() - interval '118 seconds', lease_until = now() - interval '118 seconds' WHERE id = '` + first.ID + `'`)
+	e.sql(`UPDATE build_gateway_demos SET viewer_seen_at = now() - interval '14 minutes', lease_until = now() - interval '14 minutes' WHERE id = '` + first.ID + `'`)
 	e.round()
 	if st := e.state(first); st.State == Ended {
-		t.Errorf("away for 118 s: %+v", st)
-	}
-	e.ago(first.ID, 3*time.Second)
-	e.round()
-	e.ended(first, Left)
-	if st := e.state(first); st.Away != 0 {
-		t.Errorf("it is over: %+v", st)
+		t.Errorf("away for 14 minutes: %+v", st)
 	}
 }
 
@@ -878,7 +865,6 @@ func TestEnds(t *testing.T) {
 		left int // starts of 20
 	}{
 		{"he never came", func(e *env, d *Started) { e.ago(d.ID, 5*time.Minute+time.Second) }, Left, 19},
-		{"he left with an order", func(e *env, d *Started) { e.round(); e.ago(d.ID, 2*time.Minute+time.Second) }, Left, 19},
 		{"nobody took the order", func(e *env, d *Started) {
 			e.round()
 			e.ago(d.ID, 31*time.Minute)
@@ -935,16 +921,18 @@ func TestEnds(t *testing.T) {
 		{"switched off before the first picture", func(e *env, d *Started) { e.round(); e.off = true }, SwitchedOff, 20},
 		{"the order ended while it ran", func(e *env, d *Started) { e.running(d); e.mac(e.order(d.ID), builds.StatusFailed) }, DeviceLost, 19},
 		{"the pod with the session is gone", func(e *env, d *Started) { e.running(d); e.ago(d.ID, 40*time.Second) }, Interrupted, 19},
-		{"nobody ended it in time", func(e *env, d *Started) {
-			epoch := e.running(d)
-			e.ago(d.ID, 11*time.Minute)
-			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Viewer: true, Device: true, Picture: true})
-		}, TimeOver, 19},
+		{"its owner ended it", func(e *env, d *Started) {
+			e.running(d)
+			if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
+				e.t.Fatal(err)
+			}
+		}, EndedByMaker, 19},
 		{"switched off", func(e *env, d *Started) { e.running(d); e.off = true }, SwitchedOff, 19},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			_, reference := e.link(maker)
+			e.sql(`UPDATE build_gateway_demo_links SET starts_left = 20`)
 			d := e.start(reference)
 			c.do(e, d)
 			e.round()
@@ -1061,8 +1049,8 @@ func TestLinkKeepsTheApp(t *testing.T) {
 		return len(b.Artifacts) == 1
 	}
 	b, _ := e.builds.Get(bg, maker, l.BuildID)
-	if v := e.builds.Views(bg, b)[0]; v.ExpiresAt == nil || !v.ExpiresAt.Equal(l.ExpiresAt) {
-		t.Errorf("the maker reads %v, want %v", v.ExpiresAt, l.ExpiresAt)
+	if v := e.builds.Views(bg, b)[0]; v.ExpiresAt != nil || b.KeepUntil == nil || !b.KeepUntil.Equal(builds.KeepForGood) {
+		t.Errorf("the maker reads %v, and it is kept until %v", v.ExpiresAt, b.KeepUntil)
 	}
 	e.sql(`UPDATE build_gateway_builds SET submitted_at = submitted_at - interval '4 days',
   record = jsonb_set(record, '{finished_at}', to_jsonb(now() - interval '4 days'))`)
@@ -1081,7 +1069,7 @@ func TestLinkKeepsTheApp(t *testing.T) {
 	if kept() {
 		t.Error("kept after the end of the link")
 	}
-	_, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+	_, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "", OwnLimits{})
 	refused(t, "a link to an app that is gone", err, ErrAppGone)
 }
 
@@ -1110,7 +1098,8 @@ func TestLinkKeepsTheApp_WhenAnotherOneEnds(t *testing.T) {
 	var next *Link
 	go func() {
 		var err error
-		next, err = e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+		last := time.Now().Add(9 * 24 * time.Hour).Truncate(time.Second)
+		next, err = e.pod().CreateLink(bg, maker, "maker", l.BuildID, "", OwnLimits{ExpiresAt: &last})
 		made <- err
 	}()
 	e.eventually("the new link is there", func() bool {
@@ -1122,7 +1111,7 @@ func TestLinkKeepsTheApp_WhenAnotherOneEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := e.builds.Get(bg, maker, l.BuildID)
-	if err != nil || b.KeepUntil == nil || !b.KeepUntil.Equal(next.ExpiresAt) {
+	if err != nil || b.KeepUntil == nil || !b.KeepUntil.Equal(*next.ExpiresAt) {
 		t.Errorf("the app is kept until %v, want %v (%v)", b.KeepUntil, next.ExpiresAt, err)
 	}
 }
@@ -1250,10 +1239,10 @@ func TestLink_EndsWhenItsAppDoesNotStart(t *testing.T) {
 		}
 		return b.KeepUntil
 	}
-	if until := kept(); until == nil || !until.Equal(l.ExpiresAt) {
-		t.Errorf("the app is kept until %v, want %v", until, l.ExpiresAt)
+	if until := kept(); until == nil || time.Until(*until) < 167*time.Hour || time.Until(*until) > 168*time.Hour {
+		t.Errorf("the app is kept until %v, want 7 days", until)
 	}
-	next, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+	next, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "", OwnLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1346,7 +1335,7 @@ func TestHold(t *testing.T) {
 	}
 
 	first := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: viewer})
-	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != 120 || first.RunSeconds != 600 || first.State.Away != 300 ||
+	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != builds.NoTimeLimit || first.RunSeconds != builds.NoTimeLimit || first.State.Away != 300 ||
 		!first.Direct || !slices.Equal(first.Stun, []string{"stun.example:3478"}) {
 		t.Fatalf("%+v", first)
 	}
@@ -1616,8 +1605,8 @@ func TestOrder_NoRoomForTheSource(t *testing.T) {
 		t.Error("the demo still has the place of the next one")
 	}
 	// It ends within seconds, so a visitor could use up the maker's starts of the day.
-	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links`); left != 19 {
-		t.Errorf("%d starts left, want 19", left)
+	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links`); left != manyStarts-1 {
+		t.Errorf("%d starts left, want %d", left, manyStarts-1)
 	}
 }
 
@@ -1640,7 +1629,7 @@ func TestOrder_TheMakerDoesNotChooseTheMachine(t *testing.T) {
 	if b, err := e.builds.Get(bg, maker, b.ID); err != nil || b.XcodeVersion != "27.3" {
 		t.Fatalf("%+v %v", b, err)
 	}
-	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "")
+	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1820,7 +1809,7 @@ func TestTidy(t *testing.T) {
 		t.Error("deleted too early")
 	}
 	e.sql(`UPDATE build_gateway_demos SET ended_at = ended_at - interval '91 days'`)
-	e.sql(`UPDATE build_gateway_demo_links SET expires_at = expires_at - interval '98 days'`)
+	e.sql(`UPDATE build_gateway_demo_links SET expires_at = now() - interval '91 days'`)
 	e.round()
 	if n := one[int](e, `SELECT (SELECT count(*) FROM build_gateway_demos) + (SELECT count(*) FROM build_gateway_demo_links)`); n != 0 {
 		t.Error("kept for longer than 90 days")

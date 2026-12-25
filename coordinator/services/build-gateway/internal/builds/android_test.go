@@ -162,7 +162,7 @@ func TestAndroid_HandoversOfTheContract(t *testing.T) {
 	orders := map[string]builds.SubmitRequest{
 		"public code":                {GitURL: "https://example.com/shop.git", GitRef: "main", BuildCommand: "./gradlew assembleRelease"},
 		"the source of the customer": {Source: builds.SourceUpload, BuildCommand: "./gradlew bundleRelease"},
-		"a demo": {Source: builds.SourceUpload, BuildCommand: "bash demo/run.sh", DemoID: "demo-1", TimeoutSecs: 1500,
+		"a demo": {Source: builds.SourceUpload, BuildCommand: "bash demo/run.sh", DemoID: "demo-1", TimeoutSecs: builds.NoTimeLimit,
 			EnvVars: map[string]string{"DEMO_ID": "demo-1"}, Secrets: map[string]string{"DEMO_DEVICE_KEY": "made-up"}},
 	}
 	f := &taker{}

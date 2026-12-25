@@ -23,7 +23,6 @@ const (
 	EndedByVisitor = "ended_by_visitor"
 	Left           = "left"
 	Idle           = "idle"
-	TimeOver       = "time_over"
 	DeviceLost     = "device_lost"
 )
 
@@ -64,8 +63,7 @@ type State struct {
 	Builds  *int   `json:"builds_before,omitempty"`
 	Waited  int    `json:"waited_seconds"`
 	UpTo    int    `json:"start_up_to_seconds,omitempty"`
-	Left    int    `json:"left_seconds,omitempty"`
-	Away    int    `json:"away_seconds,omitempty"`
+	Away    int    `json:"away_seconds,omitempty"` // 0: a closed page ends nothing
 	// Platform is that of the phone. An older build-gateway does not say it.
 	Platform string `json:"platform,omitempty"`
 }
@@ -79,8 +77,7 @@ type Answer struct {
 	Epoch        int64  `json:"epoch"`
 	Holder       string `json:"holder"`
 	State        State  `json:"state"`
-	IdleSeconds  int    `json:"idle_seconds"`
-	RunSeconds   int    `json:"run_seconds"`
+	IdleSeconds  int    `json:"idle_seconds"` // 0: nobody has to touch it
 	LeaseSeconds int    `json:"lease_seconds"`
 
 	Direct bool     `json:"direct"` // visitor and device may look for a direct way

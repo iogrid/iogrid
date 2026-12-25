@@ -165,6 +165,7 @@ else. Handlers are in
 |---|---|---|
 | `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
 | | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
+| | `GET /v1/demos`, `DELETE /v1/demos/{id}` | the same API key; the phones of its workspace that run |
 | | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |

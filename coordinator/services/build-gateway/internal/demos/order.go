@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,8 +30,6 @@ const (
 	envApp    = "DEMO_APP"
 	envLimit  = "DEMO_SECONDS"
 	secretKey = "DEMO_DEVICE_KEY"
-	// margin is what a machine gets after the longest demo, to end by itself.
-	margin = 2 * time.Minute
 	// The kit is a script and a few small programs.
 	kitFiles = 1000
 	kitBytes = 64 << 20
@@ -240,7 +237,6 @@ func (c *counter) Write(p []byte) (int, error) {
 // which the program of the device was tried.
 func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	key, hash := newKey()
-	most := s.limits.StartWithin + s.limits.Run
 	version := xcode.DefaultVersion
 	if c.platform != builds.PlatformIOS {
 		version = ""
@@ -249,11 +245,11 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id,
 		EnvVars: map[string]string{
 			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
-			envLimit: strconv.Itoa(seconds(most)),
+			envLimit: strconv.Itoa(builds.NoTimeLimit),
 		},
 		Secrets:       map[string]string{secretKey: key},
 		ArtifactPaths: []string{},
-		TimeoutSecs:   seconds(most + margin),
+		TimeoutSecs:   builds.NoTimeLimit,
 	})
 	if err != nil {
 		return "", err

@@ -35,10 +35,17 @@ func TestAddress(t *testing.T) {
 // points. Go takes it, as the libraries of wallets do; so such an address proves nothing.
 func TestAWalletThatNobodyHolds(t *testing.T) {
 	var all [][32]byte
+	different := map[[32]byte]bool{}
 	for _, y := range keyless {
 		minus := y
 		minus[31] |= 0x80
 		all = append(all, y, minus)
+		different[y], different[minus] = true, true
+	}
+	// Eight points are of small order. They have five different y, and 0 and 1 can be written
+	// a second time, with p added.
+	if len(different) != 2*7 {
+		t.Errorf("%d are refused, want 14", len(different))
 	}
 	owner := uuid.New()
 	for i, key := range all {
