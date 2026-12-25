@@ -288,8 +288,8 @@ time (1.2 s) instead of ICE's own; one row of commands over two channels by sequ
   there. Cost: about 100 bytes a touch at the relay. So the 2 minutes without a touch are counted where they always were.
 - **The data channel sends nothing twice.** A lost packet would hold up all touches behind it, for a second with SCTP. The copy that comes
   through the relay is sooner.
-- **H.264 Constrained Baseline on both ways,** from one encoder. It is the one profile that each browser has to take (RFC 7742, 6.2), and the only one that
-  Firefox takes: it compares the profile with its own two. High would be about a tenth smaller (INFERRED). Two encoders for a tenth are not worth it.
+- **H.264 Constrained Baseline on both ways,** from one encoder. It is the one profile that each browser has to take (RFC 7742, 6.2). Firefox
+  takes no other one but plain Baseline. High would be about a tenth smaller (INFERRED). Two encoders for a tenth are not worth it.
 - **Library: [pion/webrtc](https://github.com/pion/webrtc) v4.2.30** (MIT, 13 December 2026), in Go as the program is. With it come 15 modules of the same
   project (MIT) and six others (`google/uuid`, `wlynxg/anet`, `golang.org/x`: BSD-3-Clause); READ, the licence file of each. MEASURED: a trial
   program for the Mac with it has 10.3 MB, not packed. *Rejected:* Google's libwebrtc: C++, with a build of its own for each system.
@@ -348,8 +348,9 @@ device was reached with none of the page's candidates. From sending a picture to
 and `jitterBufferTarget` 0, and 33 ms without both. A first version also promised the MID header without sending it: Chromium dropped every
 picture. Safari and Firefox are not tried: no build host has them.
 
-**Not met yet.** Only the contract stands: relay, device and page do not use it, no device says `direct`, so all goes through the relay. The switch of
-the owner needs a field in the program on the Mac, which is released later; until then it is on.
+**Not met yet.** Only the contract stands: relay, device and page do not use it, no device says `direct`, so all goes through the relay. The operator's
+two settings, the sentence before "Start", the privacy page and the guide come with them, before anybody is shown an address. The switch
+of the owner needs a field in the program on the Mac, which is released later; until then it is on.
 
 ## Not met yet
 
