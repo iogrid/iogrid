@@ -80,8 +80,10 @@ async function watch(page: Page) {
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
     // The first is about this test, which looks into the canvas. The second is what Chromium
-    // says when it stops a tab: it ends its connections too.
-    if (["willReadFrequently", "Page entered Back-Forward Cache"].some((known) => m.text().includes(known))) return;
+    // says when it stops a tab: it ends its connections too. The third: a phone is awake again,
+    // and the page does not wait for a connection that was not open yet (connection.ts).
+    const all = ["willReadFrequently", "Page entered Back-Forward Cache", "WebSocket is closed before the connection is established"];
+    if (all.some((known) => m.text().includes(known))) return;
     if (["error", "warning"].includes(m.type())) wrong.push(`${m.type()}: ${m.text()}`);
   });
   page.on("request", (r) => {
@@ -213,6 +215,9 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await (options.hasTouch ? screen(page).tap() : screen(page).click());
     await hasColour(page, options.hasTouch ? "typed" : "tapped"); // the two fingers were the last
     expect(await place()).toEqual(stood);
+    const [on, under] = [(await opens(page).boundingBox())!, (await screen(page).boundingBox())!];
+    expect(Math.abs(on.x + on.width / 2 - under.x - under.width / 2), "in the middle of the picture").toBeLessThan(2);
+    expect(on.y + on.height, "on the picture").toBeGreaterThan(under.y + 10);
     await keep(page, `${name}-16-opens`);
     await page.emulateMedia({ colorScheme: "dark" });
     await sleep(300); // the colours change slowly

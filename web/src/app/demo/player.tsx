@@ -204,8 +204,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
             </Notice>
           )}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
-          {/* Without a line nobody knows. The next one says it again. */}
-          {lost < 2 && notThere && <Notice>{notThere}</Notice>}
+          {/* On the picture, also where that has a column of its own. Without a line nobody knows, and the next one says it again. */}
+          {lost < 2 && notThere && <Notice className="lg:relative lg:-left-[11.5rem] lg:top-20">{notThere}</Notice>}
         </Notices>
       </div>
 
@@ -282,8 +282,8 @@ function Notices({ onTop, children }: { onTop: boolean; children: React.ReactNod
   );
 }
 
-function Notice({ children }: { children: React.ReactNode }) {
-  return <p className="mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm">{children}</p>;
+function Notice({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <p className={cn("mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm", className)}>{children}</p>;
 }
 
 function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: number; at: number; onStay(): void }) {
