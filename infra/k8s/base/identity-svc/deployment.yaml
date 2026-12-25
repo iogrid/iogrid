@@ -100,6 +100,15 @@ spec:
             # to start otherwise. Closes #452.
             - name: JWT_KEYPAIR_AUTOGEN
               value: "0"
+            # The token that build-gateway shows to identity-svc when it asks for the wallet of
+            # a workspace. Both take it from this one Secret, which the installation makes
+            # (docs/RUNBOOKS.md, section 5). Without it identity-svc refuses that call.
+            - name: IDENTITY_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: identity-internal-token
+                  key: IDENTITY_INTERNAL_TOKEN
+                  optional: true
           envFrom:
             - configMapRef:
                 name: identity-svc-config
@@ -110,9 +119,7 @@ spec:
             # CNPG Postgres connection — carries DATABASE_URL (+ DB_HOST/
             # DB_NAME/DB_USER/DB_PASSWORD/DB_PORT). identity-svc's siblings
             # (providers/vpn/billing) all reference their iogrid-<svc>-db
-            # the same way; identity-svc was missing it, so DATABASE_URL
-            # only existed as a hardcoded literal on the live pod — a
-            # declarative apply would have dropped it (#637 killer #2 / #640).
+            # the same way.
             - secretRef:
                 name: iogrid-identity-db
                 optional: true
