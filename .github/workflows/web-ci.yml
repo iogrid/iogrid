@@ -24,6 +24,7 @@ on:
     paths:
       - "web/**"
       - "README.md" # what-we-sell.test.tsx reads it
+      - "docs/contracts/**" # the tests of a demo and of an install link read them
       - "scripts/test-web-from-files.mjs"
       - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"

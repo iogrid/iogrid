@@ -4,8 +4,10 @@
  * only the machine that builds is a stand-in (stage.ts). The browser is Chromium with the size of a
  * small iPhone, so what Android itself asks after the download is not in here.
  */
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
@@ -288,6 +290,35 @@ test("an app for Android comes as a file, with each step that the phone asks for
   await expect.poll(() => text(page), "after a reload").toBe(over);
   await looksRight(page, "android-over");
   expect(wrong).toEqual([]);
+  await context.close();
+});
+
+// With Google's own tools where they are (ANDROID_HOME), else with an app that is signed already.
+test("the commands of the guide sign an app for Android, send it back and get its link", async ({ browser }) => {
+  const guide = readFileSync(path.join(__dirname, "../../../docs/how-to/build-an-android-app.md"), "utf8");
+  const { id, folder } = await stage.unsigned("My Shop", "com.example.guide");
+  const run = async (word: string, more = "") => {
+    const commands = [...guide.matchAll(/^```bash\n([^]*?)\n```/gm)].map((m) => m[1]!).filter((c) => c.includes(word));
+    expect(commands, word).toHaveLength(1);
+    const env = { ...process.env, BUILD_ID: id, IOGRID_API_KEY: stage.apiKey, KEYSTORE_PASSWORD: "throwaway" };
+    const script = commands[0]!.replaceAll("https://build.iogrid.org", stage.builds.url) + more;
+    return (await promisify(execFile)("bash", ["-euo", "pipefail", "-c", script], { cwd: folder, env })).stdout;
+  };
+  const file = (name: string) => path.join(folder, name);
+  if (process.env.ANDROID_HOME) {
+    mkdirSync(file("iogrid-results"));
+    renameSync(file("unsigned.apk"), file("iogrid-results/app-release-unsigned.apk"));
+    await run("keytool", " -storepass throwaway -dname CN=Example");
+    await run("apksigner");
+  } else {
+    copyFileSync(file("signed.apk"), file("app-release.apk"));
+  }
+  const link = /"link": ?"([^"]+)"/.exec(await run("/install-links"))![1]!;
+
+  const { context, page } = await visitor(browser, ANDROID);
+  await page.goto(link);
+  const [got] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Get the app" }).click()]);
+  expect(readFileSync(await got.path()).equals(readFileSync(file("app-release.apk")))).toBe(true);
   await context.close();
 });
 

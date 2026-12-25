@@ -165,10 +165,22 @@ async function begin() {
     };
   };
 
+  /** A finished build of an app for Android that nobody has signed, and a folder with what it returned. */
+  const unsigned = async (name: string, packageName: string, megabytes = 1) => {
+    const folder = path.join(tmp, packageName);
+    mkdirSync(folder);
+    execFileSync(path.join(tmp, "make-apk"), [folder, name, packageName, "1.4.0", String(megabytes)]);
+    const app = readFileSync(path.join(folder, "unsigned.apk"));
+    const id = await finished({ platform: "android", build_command: "./gradlew assembleRelease" }, "app-release-unsigned.apk", app);
+    return { id, folder };
+  };
+
   return {
     ...all,
     site,
     outside,
+    apiKey,
+    unsigned,
     front,
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
@@ -186,13 +198,15 @@ async function begin() {
      * test version is signed in the build, as Gradle does it.
      */
     async android(name: string, packageName: string, { megabytes = 1, test = false } = {}) {
-      const folder = path.join(tmp, packageName);
-      mkdirSync(folder);
-      execFileSync(path.join(tmp, "make-apk"), [folder, name, packageName, "1.4.0", String(megabytes), ...(test ? ["test"] : [])]);
-      const [unsigned, signed] = ["unsigned.apk", "signed.apk"].map((f) => readFileSync(path.join(folder, f))) as [Buffer, Buffer];
-      const order = { platform: "android", build_command: "./gradlew assembleRelease" };
-      if (test) return { ...(await linkTo(await finished(order, "app-debug.apk", signed))), file: signed };
-      const id = await finished(order, "app-release-unsigned.apk", unsigned);
+      if (test) {
+        const folder = path.join(tmp, packageName);
+        mkdirSync(folder);
+        execFileSync(path.join(tmp, "make-apk"), [folder, name, packageName, "1.4.0", String(megabytes), "test"]);
+        const file = readFileSync(path.join(folder, "signed.apk"));
+        return { ...(await linkTo(await finished({ platform: "android", build_command: "./gradlew assembleDebug" }, "app-debug.apk", file))), file };
+      }
+      const { id, folder } = await unsigned(name, packageName, megabytes);
+      const signed = readFileSync(path.join(folder, "signed.apk"));
       const early = await call("POST", `/v1/builds/${id}/install-links`).then(() => "a link", String);
       if (!early.includes("409") || !early.includes("not_signed")) throw new Error(`a link for an app without a signature: ${early}`);
       await call("PUT", `/v1/builds/${id}/signed/app-release-unsigned.apk`, signed, { "X-Iogrid-Sha256": sha256(signed) });

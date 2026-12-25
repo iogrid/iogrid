@@ -7,6 +7,8 @@ this page is [ADR 0003](../adr/0003-ios-build-delivery.md).
 This is the only way in: the website's workloads form and
 `POST /api/v1/customer/workloads` refuse iOS builds. Refs #868.
 
+For Android the order is nearly the same: [Build an Android app, and install it from a link](./build-an-android-app.md).
+
 | Your code | How | Which Macs |
 |---|---|---|
 | private | `iogrid build`, or the GitHub action below: they send your checkout | trusted Macs only |
@@ -306,7 +308,8 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}` | status, place in the queue, results |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
-| `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone) |
+| `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone), or [on an Android phone](./build-an-android-app.md#3-get-the-link) |
+| `PUT /v1/builds/{id}/signed/{name}` | takes back [an app for Android that you have signed](./build-an-android-app.md#3-get-the-link) |
 | `GET /v1/builds/{id}/install-links` | what became of the links |
 | `DELETE /v1/builds/{id}/install-links/{link}`, `DELETE /v1/builds/{id}/install-links` | takes back one link, or all of the build with the file (`?file=<name>`: of one result) |
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
@@ -319,6 +322,7 @@ Fields of `POST /v1/builds`:
 | Field | |
 |---|---|
 | `build_command` | needed; run with bash in the project folder, at most 8192 characters |
+| `platform` | `ios` (default) or [`android`](./build-an-android-app.md) |
 | `source` | `git` (default) or `upload` |
 | `git_url`, `git_ref` | with `git`: a public `https://` address without a login, and a branch, tag or commit |
 | `xcode_version` | one of the list; without it the one that `resolves_to` names there |
