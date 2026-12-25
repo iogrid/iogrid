@@ -182,6 +182,33 @@ func billingAway(t *testing.T, w *world) {
 	w.free(t, placed)
 }
 
+// billing-svc is away when a Mac takes a build whose credit is reserved: no command runs before the
+// credit is known to be good, the build is not lost by it, and it is charged once.
+func handedOut(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	dir, code := t.TempDir(), "private code "+random()
+	write(t, dir, "a", code)
+	first := w.tool(t, dir, nil, "--command", waits, "--no-results")
+	vm, _ := m.vm(t, "a", code)
+	second := w.tool(t, dir, nil, "--command", "echo the second", "--no-results")
+	second.says(t, "waiting: it waits for a free Mac")
+
+	w.billing.kill()
+	write(t, vm, "go", "")
+	first.exits(t, 0)
+	time.Sleep(20 * time.Second) // more than the Mac waits before it asks again
+	if v := w.build(t, second.id(t)); v.Status != "queued" && v.Status != "dispatched" || strings.Contains(second.log.String(), "the second\n") {
+		t.Errorf("started without an answer about its credit: %+v", v)
+	}
+	w.billing.start(t, w.bin)
+	second.exits(t, 0)
+	for _, r := range []*tool{first, second} {
+		w.paid(t, r.id(t), m)
+	}
+}
+
 // Who builds on his own Mac pays nobody.
 func ownMac(t *testing.T, w *world) {
 	m := w.macOf(t, w.customer, 1)
@@ -208,26 +235,7 @@ func phoneUsesUp(t *testing.T, w *world) {
 	m := w.mac(t, 1)
 	m.trust(t)
 	m.start(t)
-	w.grant(t, foreignWorkspace, 3*minute-w.balance(t, w.foreignKey).Balance)
-	dir := t.TempDir()
-	write(t, dir, "Shop/main.swift", "the app")
-	r := w.tool(t, dir, []string{"IOGRID_API_KEY=" + w.foreignKey}, "--timeout", "1m", "--result", "build/*.app", "--command",
-		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
-	r.exits(t, 0)
-	app := r.id(t)
-	if c := w.paidBy(t, w.foreigner, app, m); c.minutes != 1 {
-		t.Fatalf("a build of at most one minute was charged %+v", c)
-	}
-	if got := w.balance(t, w.foreignKey); got != (balance{Balance: 2 * minute, Available: 2 * minute}) {
-		t.Fatalf("before the phone: %+v", got)
-	}
-
-	var link struct{ URL string }
-	code, body := w.ask(t, w.foreignKey, "POST", "/"+app+"/demo-links", "")
-	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil {
-		t.Fatalf("link: %d %s", code, body)
-	}
-	_, reference, _ := strings.Cut(link.URL, "#")
+	reference := w.lastTwoMinutes(t, m)
 	page := w.visit(t, reference)
 	page.until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
 	began := time.Now()
@@ -255,6 +263,73 @@ func phoneUsesUp(t *testing.T, w *world) {
 		t.Errorf("two minutes were paid, and it ran %s", ran.Round(time.Second))
 	}
 
+	w.twoMinutesPaid(t, m)
+
+	// The next one does not start, and its page says why.
+	if reason := w.visit(t, reference).ends(); reason != "no_credit" {
+		t.Errorf("a phone without credit ends with %q", reason)
+	}
+}
+
+// billing-svc is away while a phone runs, and build-gateway starts again meanwhile: the phone goes
+// on past what is paid, for a while that has an end (docs/adr/0004). With the first answer it ends
+// as it would have, and is charged what was reserved for it, once.
+func phoneWhileBillingIsAway(t *testing.T, w *world) {
+	m := w.mac(t, 1)
+	m.trust(t)
+	m.start(t)
+	page := w.visit(t, w.lastTwoMinutes(t, m))
+	page.until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
+	began := time.Now()
+	w.billing.kill()
+	w.gateway.kill()
+	w.gateway.start(t, w.bin)
+	page.until("a picture after the paid minutes", func(picture bool, m map[string]any) bool {
+		if m["state"] == "ended" {
+			t.Fatalf("ended after %s: %v", time.Since(began).Round(time.Second), m)
+		}
+		return picture && time.Since(began) > 2*time.Minute+20*time.Second
+	})
+	w.billing.start(t, w.bin)
+	back := time.Now()
+	if reason := page.ends(); reason != "no_credit" {
+		t.Errorf("the end: reason %q", reason)
+	}
+	if after := time.Since(back); after > 45*time.Second {
+		t.Errorf("it ran on for %s after the answer that nothing is left", after.Round(time.Second))
+	}
+	w.twoMinutesPaid(t, m)
+}
+
+// lastTwoMinutes builds an app and gives its link: what is left on the account of who made it pays
+// a phone for two minutes.
+func (w *world) lastTwoMinutes(t *testing.T, m *mac) (reference string) {
+	t.Helper()
+	w.grant(t, foreignWorkspace, 3*minute-w.balance(t, w.foreignKey).Balance)
+	dir := t.TempDir()
+	write(t, dir, "Shop/main.swift", "the app")
+	r := w.tool(t, dir, []string{"IOGRID_API_KEY=" + w.foreignKey}, "--timeout", "1m", "--result", "build/*.app", "--command",
+		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
+	r.exits(t, 0)
+	app := r.id(t)
+	if c := w.paidBy(t, w.foreigner, app, m); c.minutes != 1 {
+		t.Fatalf("a build of at most one minute was charged %+v", c)
+	}
+	if got := w.balance(t, w.foreignKey); got != (balance{Balance: 2 * minute, Available: 2 * minute}) {
+		t.Fatalf("before the phone: %+v", got)
+	}
+	var link struct{ URL string }
+	code, body := w.ask(t, w.foreignKey, "POST", "/"+app+"/demo-links", "")
+	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil {
+		t.Fatalf("link: %d %s", code, body)
+	}
+	_, reference, _ = strings.Cut(link.URL, "#")
+	return reference
+}
+
+// twoMinutesPaid checks that the last order was charged those two minutes and nothing is left.
+func (w *world) twoMinutesPaid(t *testing.T, m *mac) {
+	t.Helper()
 	var order string
 	if err := w.billing.db.QueryRow(context.Background(), `SELECT build_id FROM credit_hold WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`,
 		foreignWorkspace).Scan(&order); err != nil {
@@ -265,11 +340,6 @@ func phoneUsesUp(t *testing.T, w *world) {
 	}
 	if got := w.balance(t, w.foreignKey); got != (balance{}) {
 		t.Errorf("after the phone: %+v", got)
-	}
-
-	// The next one does not start, and its page says why.
-	if reason := w.visit(t, reference).ends(); reason != "no_credit" {
-		t.Errorf("a phone without credit ends with %q", reason)
 	}
 }
 
