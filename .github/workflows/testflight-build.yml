@@ -1,0 +1,75 @@
+# Shows the newest builds of our iPhone app at Apple and which group of testers has them. With the
+# number of a build and a group it also gives that build to that group, and a tester with automatic
+# updates then gets it in place of the installed one. So a person starts it by hand, first without a
+# number: docs/runbooks/mobile-ios-testflight-bootstrap.md, step 5.
+#
+# A pull request that changes one of its files only runs the tests, on a machine without the key.
+name: testflight-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Number of the build to give to the group. Without it the job only looks.
+        type: string
+        default: ''
+      group:
+        description: Who gets it. vpn-beta is outside of the team, so the build also goes to Apple's beta review.
+        type: choice
+        options: [nobody, Internal Testers, vpn-internal, vpn-beta] # and GROUPS in scripts/testflight-build.py
+        default: nobody
+  pull_request:
+    paths:
+      - scripts/testflight-build.py
+      - scripts/test-testflight-build.py
+      - mobile/ios/scripts/ios_signing.py
+      - mobile/ios/scripts/test_ios_signing.py
+      - mobile/ios/scripts/requirements.txt
+      - .github/workflows/testflight-build.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests, without the key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the script, and what it takes from ios_signing.py
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: -r mobile/ios/scripts/requirements.txt
+          export PYTHONPATH="$RUNNER_TEMP/py"
+          python3 scripts/test-testflight-build.py
+          cd mobile/ios/scripts && python3 -m unittest test_ios_signing
+
+  build:
+    name: look, or give a build to a group
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: testflight-build
+      cancel-in-progress: false # it may be between its two orders
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Two packages that sign the question to Apple
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: -r mobile/ios/scripts/requirements.txt
+
+      - name: Look, or give
+        env:
+          BUILD: ${{ inputs.build }}
+          GROUP: ${{ inputs.group }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: PYTHONPATH="$RUNNER_TEMP/py" python3 scripts/testflight-build.py "$BUILD" "$GROUP"
