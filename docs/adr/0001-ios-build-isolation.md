@@ -483,7 +483,7 @@ is an image that the Mac makes itself, `iogridd ios-image make`:
 | Xcode | the Mac's own `/Applications/Xcode.app`. Its signature must be Apple's, before the copy and after it | 5 GB |
 | the iOS platform: SDK parts and one simulator runtime | Apple, by `xcodebuild -downloadPlatform iOS` in the VM, a download of 9.4 GB. No Apple account is needed | 9 to 12 GB |
 | CocoaPods | rubygems.org | less than 1 GB |
-| the libraries of iOS in one file, and an iPhone that was started once | macOS itself, see "The simulator has been started" below | not measured yet |
+| the libraries of iOS in one file, and an iPhone that was started once | macOS itself, see "The simulator has been started" below | 5 GB: the file 3.1 GB, the iPhone up to 1.9 GB |
 
 **Measured** on a Mac mini with an M1 processor and macOS 26.5.1, where the same steps were
 done by hand: 46 GB in all with Xcode 26.5, iOS 26.5, CocoaPods and Node 24. The platform
@@ -513,16 +513,25 @@ so do the libraries of Homebrew that Ruby is linked against.
   runs the command that Apple names for it (`xcrun simctl runtime dyld_shared_cache update
   --all`, release notes of Xcode 26.1), which ends when the file is there: below
   `/Library/Developer/CoreSimulator/Caches/dyld`, on the disk of the image. It belongs to one
-  build of macOS and one runtime, and an image has one of each. Then an iPhone 17 is started,
-  an app and a page in Safari are opened, and the step waits until the processors rest, a
-  quarter of an hour at most. It says what it waited for. Then the iPhone is shut down like a
-  real one. The trial in a copy does the same start again and says how long it took.
-  Measured before this: a walk through an app took 565 seconds the first time in a machine
-  and 161 the second time. Then the command alone was tried on the Mac named above, with
-  Xcode 26.5 and 4 processors, each time in a fresh copy of the image: without the file the
-  first start of an iPhone took 422 seconds. The command took 80 seconds, and after it the
-  first start took 53. A second start in the same machine took 15. An image made with this
-  step has not been measured yet.
+  build of macOS and one runtime, and an image has one of each. Then one iPhone starts: of the
+  newest iOS the plain one with the highest number, today an iPhone 17.
+- **That iPhone knows its programs.** iOS lists them in the first start of an iPhone, and
+  never again if that start was cut. So each try of the step begins with a new one and waits
+  until iOS names Safari and Settings, two minutes at most, and then until the processors
+  rest, half a minute at least and a quarter of an hour at most. It says what it waited for.
+  Then the iPhone is shut down like a real one. Nothing else happens to it: no app, no page,
+  no account, no place. If a part of this fails, the step has failed. The trial starts the
+  same iPhone in a copy, says how long that took and asks for the two programs again, five
+  seconds at most. Without them there is no image, and the next try begins with a new iPhone.
+- **Each build has an iPhone of its own,** because each build has a copy of the image, which
+  is deleted after it. No build runs in the image itself, so no customer sees or changes the
+  iPhone of another one or the one in the image.
+- **What that saves.** Measured before this: a walk through an app took 565 seconds the first
+  time in a machine and 161 the second time. Then the command alone was tried on the Mac named
+  above, with Xcode 26.5 and 4 processors, each time in a fresh copy of the image: without the
+  file the first start of an iPhone took 422 seconds. The command took 80 seconds, and after it
+  the first start took 53, and 97 more until the processors rested. A second start in the same
+  machine took 15. An image made with this step has not been measured yet.
 - **An image has the number of its recipe** (`RECIPE` in `make.rs`). It goes up when images
   that are there lack something. The Mac then makes a new one beside the old one: a copy of
   the old one, which shares its blocks, gets only the steps that are new, so nothing is

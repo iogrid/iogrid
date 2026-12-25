@@ -27,7 +27,8 @@ use crate::tart::lock;
 /// number in `since`. A Mac then makes its image again, and builds with the old one until
 /// that is done.
 ///
-/// 1: the simulator has been started once. 0 is everything before.
+/// 1: the libraries of iOS are in one file, and one iPhone has started once. 0 is
+/// everything before.
 pub(crate) const RECIPE: u32 = 1;
 /// The base: macOS 26 with the program that `tart exec` talks to, Homebrew, Node and
 /// Ruby.
@@ -57,6 +58,8 @@ const FROM_APPLE: &str = "(anchor apple generic and certificate \
     1[field.1.2.840.113635.100.6.2.6] exists and certificate \
     leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \
     \"59GAB85EFG\") and identifier \"com.apple.dt.Xcode\"";
+/// The name of the last step.
+const PHONE_STEP: &str = "simulator";
 /// Tries for a step that loads something.
 const TRIES: u32 = 3;
 
@@ -182,16 +185,22 @@ const LIBRARIES_OF_RUBY: &str = "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AU
 /// together when a simulator starts for the first time. Until it is there, each program
 /// loads hundreds of files from the disk image of iOS by itself. A build always has a fresh
 /// machine, so each one waited for that again: 565 seconds for a walk through an app that
-/// took 161 the second time. This command ends when the file is there; Apple names it in the
-/// release notes of Xcode 26.1. On a Mac with an M1 it took 80 seconds, and the first start
-/// of an iPhone then 53 instead of 422. An older Xcode may not know it, and then the first
-/// start has to do.
-const LIBRARIES_OF_IOS: &str = "\
-  if xcrun simctl runtime dyld_shared_cache update --all; then\n\
-    took 'the libraries of iOS for the simulator'\n\
-  else\n\
-    took 'the libraries of iOS could not be prepared'\n\
-  fi\n";
+/// took 161 the second time. This command ends when the file is there. On a Mac with an M1
+/// it took 80 seconds, and the first start of an iPhone then 53 instead of 422.
+const LIBRARIES_OF_IOS: &str = "xcrun simctl runtime dyld_shared_cache update --all";
+
+/// The command as a part of the last step. Apple names it in the release notes of Xcode
+/// 26.1. An older one may not know it, and then the first start has to do.
+fn libraries_of_ios(xcode: &str) -> String {
+    let mut parts = xcode.split('.').map(|p| p.parse().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    let or_not = if (next(), next()) < (26, 1) {
+        " || echo 'this Xcode cannot prepare the libraries of iOS'"
+    } else {
+        ""
+    };
+    format!("{LIBRARIES_OF_IOS}{or_not}\ntook 'the libraries of iOS for the simulator'\n")
+}
 
 /// Times in whole seconds, and an end for what might hang. macOS has no `timeout`.
 const CLOCK: &str = "set -eo pipefail\n\
@@ -199,44 +208,59 @@ const CLOCK: &str = "set -eo pipefail\n\
   took() { echo \"$1: $((SECONDS - from)) s\"; from=$SECONDS; }\n\
   limit() { perl -e 'alarm shift; exec @ARGV' \"$@\"; }\n";
 
-/// Start a simulated iPhone, an app in it, and a page in its browser: that is what the
-/// tests of an app use. The page comes from this machine, and its script has to run.
-const SIMULATOR: &str = r#"
-devices="$(xcrun simctl list devices available)"
-for name in 'iPhone 17' 'iPhone .*'; do
-  device="$(sed -n "s/^ *$name (\([-0-9A-F]*\)) (.*/\1/p" <<< "$devices")"
-  device="${device%%$'\n'*}"
-  [ -z "$device" ] || break
-done
-[ -n "$device" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
-limit 1500 xcrun simctl bootstatus "$device" -b
+/// The iPhone that is ready in an image: of the newest iOS the plain one with the highest
+/// number, else any. The program that shows an app in the browser chooses by the same rule,
+/// and it needs what `names` waits for: a list of the programs of iOS, which has Safari and
+/// Settings. iOS makes that list in the first start of a phone. A phone that was cut in its
+/// first start never makes it again.
+pub(crate) const PHONE: &str = r#"
+newest() {
+  awk '
+    /^-- / { ios = 0 }
+    /^-- iOS / { split($3, v, "."); ios = (v[1] * 1000 + v[2]) * 1000 + v[3] }
+    match($0, /\([-0-9A-F]+\) \(/) {
+      name = substr($0, 1, RSTART - 2)
+      id = substr($0, RSTART + 1, RLENGTH - 4)
+      sub(/^ +/, "", name)
+      if (name !~ /^iPhone /) next
+      rank = ios * 1000
+      if (name ~ /^iPhone [0-9]+$/) rank += substr(name, 8)
+      if (best == "" || rank > most || (rank == most && id < best)) { most = rank; best = id }
+    }
+    END { print best }'
+}
+names() { # <seconds at most>
+  local end=$((SECONDS + $1)) list
+  until list="$(limit 60 xcrun simctl listapps "$phone" | plutil -convert xml1 -o - -)" &&
+    grep -qF '<key>com.apple.mobilesafari</key>' <<< "$list" &&
+    grep -qF '<key>com.apple.Preferences</key>' <<< "$list"
+  do
+    if [ $SECONDS -ge $end ]; then
+      echo "the iPhone does not name Safari and Settings" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+phone="$(xcrun simctl list devices available | newest)"
+[ -n "$phone" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
+"#;
+
+/// Its first start. A try that broke off may have cut it, so it is made new before. No app
+/// comes in and nothing is opened: each build gets the iPhone as Apple delivers it.
+const FIRST_START: &str = r#"
+limit 300 xcrun simctl shutdown "$phone" 2> /dev/null || true
+limit 300 xcrun simctl erase "$phone"
+limit 900 xcrun simctl bootstatus "$phone" -b
 took 'the first start of a simulated iPhone'
-if limit 300 xcrun simctl launch "$device" com.apple.Preferences; then
-  took 'its first app'
-else
-  took 'no app came up'
-fi
-node -e '
-  const page = "<h1>iogrid</h1><script>fetch(\"/seen\")</script>";
-  require("http").createServer((ask, answer) => {
-    answer.setHeader("Content-Type", "text/html");
-    answer.end(page);
-    if (ask.url === "/seen") setTimeout(() => process.exit(0), 100);
-  }).listen(18080, "127.0.0.1");
-  setTimeout(() => process.exit(1), 300000);
-' &
-web=$!
-limit 300 xcrun simctl openurl "$device" http://127.0.0.1:18080/ || true
-if wait $web; then
-  took 'its first page'
-else
-  took 'no page came up'
-fi
+names "$most"
+took 'until it named its programs'
 "#;
 
 /// Wait until macOS and iOS have done what they do once: index, copy, check. A quarter of
-/// an hour is the most, because some of it may never end. Then the iPhone is shut down like
-/// a real one, so that all it has written is whole.
+/// an hour is the most, because some of it may never end, and half a minute the least: iOS
+/// needs time to write its list down. Then the iPhone is shut down like a real one, so that
+/// all it has written is whole.
 const REST: &str = r#"
 calm=0
 for look in $(seq 60); do
@@ -249,8 +273,18 @@ for look in $(seq 60); do
   fi
 done
 if [ $calm -ge 3 ]; then took 'until it was calm'; else took 'it never was calm'; fi
-limit 300 xcrun simctl shutdown "$device"
+limit 300 xcrun simctl shutdown "$phone"
+xcrun simctl list devices available | grep -F "($phone) (Shutdown)" ||
+  { echo "the iPhone did not end" >&2; exit 1; }
 took 'its end'
+"#;
+
+/// What a build finds: this iPhone starts, and it knows its programs at once. One that was
+/// cut in its first start would never name them.
+const NEXT_START: &str = r#"
+limit 900 xcrun simctl bootstatus "$phone" -b
+took 'the next start of the iPhone, in a copy'
+names 5
 "#;
 
 fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
@@ -359,10 +393,18 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
         Step {
             since: 1,
             ..step(
-                "simulator",
+                PHONE_STEP,
                 "the first start of the simulator",
                 false,
-                [CLOCK, LIBRARIES_OF_IOS, SIMULATOR, REST].concat(),
+                [
+                    CLOCK,
+                    &libraries_of_ios(&xcode.version),
+                    PHONE,
+                    &format!("most={}", images.limits.names.as_secs()),
+                    FIRST_START,
+                    REST,
+                ]
+                .concat(),
             )
         },
     ]
@@ -370,7 +412,7 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
 
 /// Prints a name and a size for each part of the image.
 const SIZES: &str = "for part in {app} /Library/Developer /System/Library/AssetsV2 \
-                     /opt/homebrew ~/.rbenv ~/Library/Developer; do\n\
+                     /Library/Developer/CoreSimulator/Caches /opt/homebrew ~/.rbenv ~/Library/Developer; do\n\
                        size=\"$(sudo -n du -sm $part 2>/dev/null | awk '{ n += $1 } END { print n }')\"\n\
                        echo \"part $part: ${size:-0} MB\"\n\
                      done\n\
@@ -444,7 +486,13 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     let outside = images.outside.addresses().unwrap_or_default();
     let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
     in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
-    prove(images, xcode, &blocked, report).await?;
+    if let Err(why) = prove(images, xcode, &blocked, report).await {
+        // Whatever it was: an iPhone that did not work in the copy is no better in the next
+        // one. Only a new first start repairs it.
+        record.done.retain(|id| id != PHONE_STEP);
+        record.write(&folder)?;
+        return Err(why);
+    }
     record.gb = gb(taken(folder.clone()).await);
     record.done.clear();
     let image = images.settle(&folder, record)?;
@@ -589,8 +637,8 @@ async fn prove(
         match images.step(&place, PROOF, report).await? {
             // It says how long a build waits for these.
             Ok(words) => {
-                let first = [CLOCK, SIMULATOR].concat();
-                let started = images.step(&place, &first, report).await?;
+                let start = [CLOCK, PHONE, NEXT_START].concat();
+                let started = images.step(&place, &start, report).await?;
                 Ok(started.map(|_| words))
             }
             failed => Ok(failed),

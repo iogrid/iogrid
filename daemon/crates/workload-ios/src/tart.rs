@@ -51,6 +51,9 @@ pub(crate) struct Limits {
     pub(crate) look: Duration,
     /// Before the first trial of what failed; the next pauses are longer.
     pub(crate) again: Duration,
+    /// For so long a simulated iPhone may name no programs after its first start. The
+    /// program that shows an app in the browser waits as long.
+    pub(crate) names: Duration,
     /// A download that brings nothing for so long has broken off.
     pub(crate) stall: Duration,
 }
@@ -65,6 +68,7 @@ impl Default for Limits {
             space: Duration::from_secs(1),
             look: Duration::from_secs(5),
             again: Duration::from_secs(60),
+            names: Duration::from_secs(120),
             stall: Duration::from_secs(600),
         }
     }

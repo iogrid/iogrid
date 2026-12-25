@@ -153,6 +153,7 @@ case "$verb" in
       esac
     done
     echo $$ > "$vm/pid"
+    rm -f "$vm/home/iphone-runs"
     if ! has hang-boot; then touch "$vm/ready"; fi
     hang ;;
   exec)

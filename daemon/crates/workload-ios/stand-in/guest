@@ -78,7 +78,13 @@ case "$name" in
   security)
     if [ "$1" = import ]; then cp "$2" "$HOME/imported"; fi ;;
   plutil)
-    echo the-uuid-of-the-profile ;;
+    case "$*" in
+      "-convert xml1 -o - -") # as much of it as `simctl listapps` needs
+        said="$(cat)"
+        case "$said" in "{"*"}") ;; *) echo "<stdin>: Property List error" >&2; exit 1 ;; esac
+        sed -n 's/^    "\(.*\)" =     {$/	<key>\1<\/key>/p' <<< "$said" ;;
+      *) echo the-uuid-of-the-profile ;;
+    esac ;;
   uuidgen)
     echo a-password ;;
   df)
@@ -107,28 +113,54 @@ case "$name" in
           echo "iOS 26.5 (26.5 - 23F77) - com.apple.CoreSimulator.SimRuntime.iOS-26-5"
         fi ;;
       "simctl list devices available")
+        state=Shutdown
+        if [ -e "$HOME/iphone-runs" ]; then state=Booted; fi
         echo "== Devices =="
         if [ -e "$HOME/runtime" ]; then
-          echo "    iPhone 17 Pro (AA00-1) (Shutdown)"
-          echo "    iPhone 17 (AA00-2) (Shutdown)"
+          echo "-- iOS 26.5 --"
+          echo "    iPhone 17 Pro (AA00-1) (Shutdown) "
+          echo "    iPhone 17 (AA00-2) ($state) "
         fi ;;
       "simctl runtime dyld_shared_cache update --all")
         if [ -e "$HOME/older-xcode" ]; then echo "Unrecognized subcommand: dyld_shared_cache" >&2; exit 64; fi
         touch "$HOME/libraries-of-ios"
         echo "dyld shared cache is usable at path: '/Library/Developer/CoreSimulator/Caches/dyld/x/'." ;;
+      "simctl erase AA00-2")
+        if [ -e "$HOME/iphone-runs" ]; then echo "Unable to erase contents and settings in current state: Booted" >&2; exit 149; fi
+        rm -f "$HOME/iphone" ;;
+      # What is in ~/iphone: `new` in its first start, `whole` once it has named its programs,
+      # and `cut` for good when it ended before that.
       "simctl bootstatus AA00-2 -b")
         case "$HOME" in
           */iogridd-making/*) ;;
           *) if [ -e "$HOME/no-iphone-in-a-copy" ]; then echo "Unable to boot the device" >&2; exit 60; fi ;;
         esac
+        if ! [ -e "$HOME/iphone" ]; then
+          echo new > "$HOME/iphone"
+        elif [ "$(cat "$HOME/iphone")" = new ]; then
+          echo cut > "$HOME/iphone"
+        fi
         touch "$HOME/iphone-runs"
         echo "Monitoring boot status for iPhone 17 (AA00-2)."
+        if [ -e "$HOME/hang-iphone" ]; then exec sleep 600; fi
         if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi ;;
-      "simctl shutdown AA00-2")
-        rm "$HOME/iphone-runs" ;;
-      "simctl launch AA00-2 "* | "simctl openurl AA00-2 "*)
+      "simctl listapps AA00-2")
         if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi
-        if [ -e "$HOME/no-page" ]; then echo "The request to open it failed" >&2; exit 4; fi ;;
+        asks=0
+        if [ -e "$HOME/slow-list" ]; then read -r asks < "$HOME/slow-list"; fi
+        if [ "$(cat "$HOME/iphone")" = new ]; then
+          if [ "$asks" -gt 0 ]; then echo "$((asks - 1))" > "$HOME/slow-list"; else echo whole > "$HOME/iphone"; fi
+        fi
+        programs=com.apple.webapp
+        if [ "$(cat "$HOME/iphone")" = whole ]; then programs="com.apple.Preferences com.apple.mobilesafari"; fi
+        echo "{"
+        for id in $programs; do printf '    "%s" =     {\n        ApplicationType = System;\n    };\n' "$id"; done
+        echo "}" ;;
+      "simctl shutdown AA00-2")
+        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to shutdown device in current state: Shutdown" >&2; exit 149; fi
+        if [ -e "$HOME/iphone-stays-on" ]; then exit; fi
+        if [ "$(cat "$HOME/iphone")" = new ] || [ -e "$HOME/writes-nothing-down" ]; then echo cut > "$HOME/iphone"; fi
+        rm "$HOME/iphone-runs" ;;
       *) echo "Unrecognized subcommand" >&2; exit 64 ;;
     esac ;;
   top) # -l 2: the first look is of all the time since the start
@@ -172,11 +204,7 @@ case "$name" in
     ruby_starts
     [ -e "$HOME/pod" ] && echo 1.16.2 ;;
   node)
-    if [ "$1" = -e ]; then # a web server that ends when its page was seen
-      if [ -e "$HOME/no-page" ]; then exit 1; fi
-    else
-      echo v24.1.0
-    fi ;;
+    echo v24.1.0 ;;
   sw_vers)
     echo 26.5 ;;
   shutdown)
