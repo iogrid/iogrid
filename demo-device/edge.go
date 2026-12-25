@@ -8,6 +8,7 @@ import (
 	"math"
 	"os/exec"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -165,9 +166,16 @@ func (d *demo) finger(ctx context.Context, phase string, id int, x, y float64) {
 // touch. That is read as tapflow (MIT) does it: THIRD_PARTY.md. It says nothing of what is touched or typed.
 const landing = `process == "SpringBoard" AND subsystem == "com.apple.UIKit" AND category == "EventDispatch" AND eventMessage BEGINSWITH "Sending UIEvent type: 0; subtype: 0; to window:"`
 
-// notTheApp are the messages, the switches and the home screen. A question of iOS to the visitor, whether the app may do
-// something, and the status bar have windows of their own and stay.
-var notTheApp = regexp.MustCompile(`to window: <(SBCoverSheetWindow|SBControlCenterWindow|SBHomeScreenWindow):`)
+var toWindow = regexp.MustCompile(`to window: <([^:>]+)`)
+
+// mayStay are the windows of the home screen's program that may get a touch: the one that hears every touch, a question of iOS to
+// the visitor, and a page that iOS itself lays over the app for it, as the photo picker's "Learn more". The keyboard and the photo
+// picker are drawn by other programs, whose log nobody reads.
+//
+// Every other window brings the app back, also one that nobody has thought of. A wrong guess on that side is harmless: the app is
+// in front then, and being brought there once more it notices nothing, a finger stands still for 0.15 s, at most once in toUncover.
+// On the other side the visitor would stand before something of iOS, and no touch would lead back.
+var mayStay = []string{"_UISystemGestureWindow", "SBAlertItemWindow", "SBTransientOverlayWindow"}
 
 // landings brings the app back when a touch gets to something of iOS that stands over it, for as long as the demo goes on.
 func (d *demo) landings(ctx context.Context) {
@@ -207,7 +215,7 @@ func (d *demo) readLandings(ctx context.Context) error {
 		if json.Unmarshal(lines.Bytes(), &line) != nil {
 			continue // its first line is no JSON
 		}
-		if window := notTheApp.FindStringSubmatch(line.Message); window != nil && d.inApp() {
+		if window := toWindow.FindStringSubmatch(line.Message); window != nil && !slices.Contains(mayStay, window[1]) && d.inApp() {
 			last = d.uncover(window[1], last)
 		}
 	}
@@ -223,9 +231,9 @@ type uncovered struct {
 	at     time.Time
 }
 
-// uncover brings the app back. When it was brought back a moment ago and the same window is still there, the sign goes between.
-// Not for the home screen: every start of an app takes it away, and its window gets touches also while the app is in front.
-// An app that is in front notices nothing of being brought there.
+// uncover brings the app back. When it was brought back a moment ago and the messages or the switches are still there, the sign goes
+// between. Only for these two: every start of an app takes the home screen away, and its window gets touches also while the app is
+// in front, as one may that nobody knows; there the sign would be in the visitor's way.
 func (d *demo) uncover(window string, last uncovered) uncovered {
 	since := toUncover * 5
 	if window == last.window {
@@ -235,7 +243,7 @@ func (d *demo) uncover(window string, last uncovered) uncovered {
 		return last
 	}
 	d.log("a touch got to %s of iOS and not to the app", window)
-	if since < 5*toUncover && window != "SBHomeScreenWindow" {
+	if since < 5*toUncover && (window == "SBCoverSheetWindow" || window == "SBControlCenterWindow") {
 		d.hands.put(wire.Message{T: "button", Name: "home"})
 	} else {
 		d.hands.put(wire.Message{T: back})

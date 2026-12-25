@@ -258,10 +258,10 @@ func TestSomethingOverTheApp(t *testing.T) {
 		return all[1:] // the first one is the proof, before he has the phone
 	}
 	w.has("xcrun simctl spawn SEVENTEEN log stream --style ndjson --predicate " + landing)
-	w.touched("SBStatusBarWindow", "SBMainSwitcherWindow", "SBAlertItemWindow", "_UISystemGestureWindow", "SBBannerWindow")
+	w.touched("SBAlertItemWindow", "_UISystemGestureWindow", "SBTransientOverlayWindow", "SBAlertItemWindow")
 	time.Sleep(300 * time.Millisecond)
 	if got := ways(); len(got) != 0 {
-		t.Errorf("these belong to the app: %q", got)
+		t.Errorf("these may stay: %q", got)
 	}
 	w.touched("SBCoverSheetWindow", "SBCoverSheetWindow", "SBCoverSheetWindow")
 	w.has(app)
@@ -286,6 +286,15 @@ func TestSomethingOverTheApp(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := ways(); !slices.Equal(got, []string{app, sign, app, app, app, app}) {
 		t.Errorf("another window, and the home screen twice: %q", got)
+	}
+	// One that nobody knows, and once more: the app comes, and never the sign.
+	n := len(ways())
+	w.touched("SBSomethingNewWindow", "SBSomethingNewWindow")
+	time.Sleep(toUncover + 100*time.Millisecond)
+	w.touched("SBSomethingNewWindow")
+	time.Sleep(time.Second)
+	if got := ways()[n:]; !slices.Equal(got, []string{app, app}) {
+		t.Errorf("a window that nobody knows: %q", got)
 	}
 	if err := w.end(); err != nil {
 		t.Error(err)

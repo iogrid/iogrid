@@ -60,7 +60,8 @@ program of the phone (`closed.go`).
     dragged, only tapped. An app that is always upright should say so in its list.
 - **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
   that it gets. iOS writes into its log which of its windows gets a touch; that line, without a place or a letter, is all that is
-  read of it.
+  read of it. Only a question of iOS to the visitor and a page that iOS opens for the app may stay (`mayStay` in `edge.go`); every
+  other window brings the app back.
 - **When the app has ended** the home screen is there. Nothing of the visitor goes to it, only `restart`.
 - **What stays:** Spotlight, of which the home screen is made, without its way to the net (`services.go`); the program that
   draws the background; the hidden programs whose links do not lead out of the app (one that takes links and is not named in
