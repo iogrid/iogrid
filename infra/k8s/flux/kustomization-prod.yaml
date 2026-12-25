@@ -6,8 +6,8 @@
 # cluster CRASHLOOPS the stack (caused a multi-service prod
 # incident 2026-06-03). Outstanding gates before this is safe to unsuspend:
 #   1. Per-svc SECRETS provisioned (identity-svc-secrets GOOGLE_CLIENT_ID/
-#      SECRET + IOGRID_SERVICE_TOKEN; identity-internal-token) — else
-#      identity-svc loses env on apply → crashloop. (#640)
+#      SECRET + IOGRID_SERVICE_TOKEN; iogrid-identity-db) — else
+#      identity-svc does not start.
 #   2. Working Traefik routing wired into the build (infra/k8s/traefik/ is
 #      captured + packaged but NOT yet referenced by base) — else the build
 #      ships only the INERT Gateway-API HTTPRoutes (cilium Gateway
