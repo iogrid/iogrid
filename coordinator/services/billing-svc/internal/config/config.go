@@ -153,8 +153,8 @@ func Load() (*Config, error) {
 	}
 	cfg.CreditLimits.PayoutEvery = duration("IOGRID_PAYOUT_EVERY", "24h")
 	cfg.CreditLimits.PayoutMin = int64(number("IOGRID_PAYOUT_MIN", 10)) * ledger.Grid
-	cfg.CreditLimits.PayoutOwnerPerDay = int64(number("IOGRID_PAYOUT_OWNER_PER_DAY", 1000)) * ledger.Grid
-	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 10000)) * ledger.Grid
+	cfg.CreditLimits.PayoutOwnerPerDay = int64(number("IOGRID_PAYOUT_OWNER_PER_DAY", 5000)) * ledger.Grid
+	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 50000)) * ledger.Grid
 	if l := cfg.CreditLimits; l.PayoutMin > l.PayoutOwnerPerDay || l.PayoutOwnerPerDay > l.PayoutAllPerDay {
 		bad = append(bad, errors.New("IOGRID_PAYOUT_MIN is at most IOGRID_PAYOUT_OWNER_PER_DAY, and that at most IOGRID_PAYOUT_ALL_PER_DAY"))
 	}

@@ -857,6 +857,36 @@ func TestTheLimitsOfADay(t *testing.T) {
 	})
 }
 
+// A phone runs on while its owner is paid: each slice reaches him once.
+func TestAPhoneIsPaidWhileItRuns(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 4)
+	first := w.parts(owner, wallet, phone, 1, 2)
+	w.ends()
+	w.must(first, "paid: paid")
+	second := w.parts(owner, wallet, phone, 3, 4)
+	w.ends()
+	w.must(second, "paid: paid")
+	w.got(wallet, 2*slice, 2*slice)
+	w.alarmed("")
+}
+
+// The books say that a phone earned more than it was charged for: nothing of it goes out.
+func TestThePartsAreMoreThanTheWhole(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 4)
+	w.around(`UPDATE credit_hold SET earned_minutes = 30 WHERE build_id = $1`, phone)
+	payout := w.parts(owner, wallet, phone, 1)
+	w.rounds(w.worker(nil), 25)
+	w.must(payout, "open")
+	w.sent(0)
+	w.alarmed("payout " + payout.String())
+}
+
 func TestWhatChangedSinceItWasApproved(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(w *world, payout, owner uuid.UUID)
