@@ -124,7 +124,7 @@ func (s *Service) sleeps() {
 // and whether one runs on after it.
 func (s *Service) follow(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, begun_at IS NOT NULL AND device_at IS NOT NULL
+SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS NOT NULL
   FROM build_gateway_demos WHERE order_id IS NOT NULL AND NOT order_done`)
 	if err != nil {
 		return err
@@ -168,24 +168,23 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, begun_at IS N
 					return nil // it is recorded as ended in a moment
 				}
 				return err
-			case d.Used && b.GivenBack > 0 && b.StartedAt == nil:
-				// Its Mac is gone, or has lost the machine, and the order waits for another one. A build begins
-				// anew there. A phone was in its machine, and a new one is not this phone.
-				return s.end(ctx, d.ID, DeviceLost)
 			case b.Status == builds.StatusAwaitingSource:
 				return nil
 			}
-			// workloads-svc may say already that the order waits again, while b does not know yet that it was given back. The begin
-			// of a phone that was there stays all the same: d.Used needs it in the next round.
 			v := s.builds.Views(ctx, b)[0]
+			answers := v.BuildsBefore != nil // the status alone does not say so: it is the same while workloads-svc is away
+			if d.Used && v.Status == builds.StatusQueued && answers {
+				// Its machine was there before this question, and now no Mac has the order: that one is gone, or has lost the
+				// machine. A build begins anew on another one. A phone was in its machine, and a new one is not this phone.
+				return s.end(ctx, d.ID, DeviceLost)
+			}
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
    SET builds_before = $2, builds_before_next = $3,
-       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) WHEN device_at IS NOT NULL THEN begun_at END,
+       begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
-				// His Mac makes the machine. The status alone does not say so: it is the same while workloads-svc is away.
-				v.Status == builds.StatusDispatched && v.BuildsBefore != nil)
+				v.Status == builds.StatusDispatched && answers) // his Mac makes the machine
 			return err
 		}())
 	}

@@ -172,13 +172,23 @@ func TestExpire_WhileNoPodHasIt(t *testing.T) {
 // into the queue. A build begins anew on another Mac. A phone was in its machine: it is over, at once, and no other
 // Mac gets it. When its machine was never there, the visitor still waits for the first one, and may have the next.
 func TestFollow_TheMacIsGone(t *testing.T) {
-	for _, was := range []bool{true, false} {
-		t.Run(fmt.Sprint("the machine was there: ", was), func(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		was, seen bool
+	}{{"a phone", true, true}, {"a phone that began a moment ago", true, false}, {"its machine was never there", false, true}} {
+		was := c.was
+		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			_, reference := e.link(maker)
 			d := e.start(reference)
-			if was {
+			if was && c.seen {
 				e.phone(d)
+			} else if was { // no round has seen that its Mac had begun
+				e.round()
+				a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsDevice, KeySHA256: hexHash(e.deviceKey(d.ID))})
+				again, _ := newKey()
+				e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true, Picture: true, AgainSHA256: hexHash(again)})
+				e.mac(e.order(d.ID), builds.StatusRunning)
 			} else {
 				e.round()
 				e.mac(e.order(d.ID), builds.StatusRunning)
@@ -188,12 +198,19 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 			gone := func() {
 				t.Helper()
 				e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusQueued), GivenBack: 1, BuildsBefore: new(int)})
-				e.round() // comes before the next look at the state of all builds, or after it
+				if !c.seen {
+					return // the next round comes before the next look at the state of all builds
+				}
 				if _, err := e.builds.ReapStale(bg, builds.DefaultStaleTTL); err != nil {
 					t.Fatal(err)
 				}
 			}
-			e.round()
+			if c.seen {
+				e.round()
+				e.macs.FailLookups(errors.New("away")) // no reason to end it
+				e.round()
+				e.macs.FailLookups(nil)
+			}
 			if st := e.state(d); st.State == Ended {
 				t.Fatalf("%+v", st)
 			}
@@ -215,6 +232,7 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 				t.Fatalf("%+v, cancelled: %v", st, e.macs.Cancels())
 			}
 			// The next Mac makes the machine, which comes before we know that this one has begun.
+			e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusDispatched), GivenBack: 1, BuildsBefore: new(int)})
 			a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsDevice, KeySHA256: hexHash(e.deviceKey(d.ID))})
 			again, _ := newKey()
 			e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Device: true, Picture: true, AgainSHA256: hexHash(again)})
