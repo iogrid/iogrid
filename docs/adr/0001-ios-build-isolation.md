@@ -451,7 +451,7 @@ internet.
 program at home. A build can use that for the time of its limit: it can visit web sites,
 load a line, and look for open ports in the internet. What bounds it:
 
-- the time limit of the build, one build at a time, and who may send builds at all: every
+- the time limit of the build, one or two at a time, and who may send builds at all: every
   customer has an account and pays, and each build is stored with its account;
 - on macOS 26, Softnet: with a rule for a port it remembers each connection of the VM, at
   most 32,768 at once, and refuses new ones above that. A try that nobody answers holds its
@@ -596,9 +596,13 @@ so do the libraries of Homebrew that Ruby is linked against.
 is passed on. Addendum 4 has the open question about macOS VMs for others.
 
 **Which Macs can build.** Apple Silicon, macOS 15 or newer and at least 16 GB of memory.
-One build at a time below 24 GB of memory, at most two with it, if the owner wants two. A VM gets 8 GB of memory and
-all processors but two. Free space: 90 GB for the first image made here (50 GB stay taken,
-40 GB have to stay free), 125 GB without Xcode.
+One build at a time, or two if the owner wants two and both fit. Two for the iPhone need
+24 GB of memory and 10 processors. One for Android runs beside one for the iPhone where the
+memory is left for it ([ADR 0007](./0007-android-builds-and-demos.md), section 4): with 16 GB
+that is a demo. A VM with macOS gets 8 GB of memory and four processors, or as many as the
+order asks for, at most all but two; two such VMs halve that, one for Android does not. Free
+space: 90 GB for the first image made here (50 GB stay taken, 40 GB have to stay free),
+125 GB without Xcode.
 
 ## Addendum 14 — where Tart and Softnet come from, and their licences (#861)
 

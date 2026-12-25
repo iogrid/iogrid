@@ -411,7 +411,8 @@ All words and the whole contract are in [ADR 0005](../adr/0005-install-links.md)
 
 ## While it waits
 
-One build runs on a Mac at a time; the others wait in order of arrival. The tool
+A Mac runs one iPhone build at a time, or two if it is large enough and its owner wants
+that; the others wait in order of arrival. The tool
 says what a build waits for and its place in the queue. The API has the same in
 `waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
 `rejected`; `--max-wait` sets an earlier end, with `--attach` only for the tool. If ioGrid

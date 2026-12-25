@@ -12,7 +12,8 @@ metadata:
     app.kubernetes.io/component: workloads
 data:
   FORWARDER_LISTEN_ADDR: ":9091"
-  # iOS builds on one Mac at a time: 1 or 2 (Apple's limit for macOS VMs).
+  # Builds on one Mac at a time, for the iPhone and Android together: 1 or 2 (Apple's limit
+  # for macOS VMs). Of two, the Mac's memory says which ones run beside each other.
   WORKLOADS_SVC_BUILDS_PER_MAC: "1"
   # Demos in the browser go behind every build that waits: `one-mac` = while only one Mac
   # is connected, `always` or `never`. `first` = a demo gets the next free Mac.

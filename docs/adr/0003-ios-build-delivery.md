@@ -362,9 +362,12 @@ profile) and `has_secrets`.
 
 ### 6. Queue
 
-One build at a time per Mac, at most two by setting (Apple's limit for macOS VMs).
+One build at a time per Mac, at most two by setting (Apple's limit for macOS VMs), and only
+as many as its memory carries.
 The others wait in order of arrival, in one queue from which the Macs fetch them.
-A build that no free Mac can take does not hold up the ones behind it.
+A build that no free Mac can take does not hold up the ones behind it. Only where it waits
+for the memory of a machine that still runs, that Mac takes nothing from behind it that
+would be in its way (ADR 0007, section 4).
 
 While a build waits, its status is `queued`, with `queue_position` (1 is next) and
 `waiting_reason`. It names the first thing that is in the way on all connected

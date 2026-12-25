@@ -124,9 +124,9 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` or `iogridd-android-<attempt id>` are ever
   deleted.
-- It needs macOS 15 or newer, 16 GB of memory (24 GB for two builds at a time), and Tart
-  and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A Tart
-  of the owner is not used and not touched. Nobody has to be signed in.
+- It needs macOS 15 or newer, 16 GB of memory (24 GB for two iPhone builds at a time), and
+  Tart and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A
+  Tart of the owner is not used and not touched. Nobody has to be signed in.
 - launchd starts each VM, by the service `org.iogrid.vm-host`: macOS gives the keys of its
   hardware only to a VM that launchd itself has started (`crates/workload-ios/src/vm_host.rs`,
   ADR 0001, Addendum 15).
@@ -147,7 +147,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 |---|---|---|
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
-| `ios_max_builds`: 2 only with 24 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
+| `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep, for iOS and for Android each | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
 | `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |
@@ -218,7 +218,10 @@ nothing of it is left afterwards. What differs is in `crates/workload-ios/src/pl
   file are those that iogrid knows. Should Google change one, the Mac takes no more orders for
   Android until it has a newer iogridd. A VM that shows a demo gets no kit.
 - An order says how much memory it needs, and it gets no more than is left beside the builds
-  that run and 4 GB for the owner.
+  that run and 4 GB for the owner. With `ios_max_builds = 2` a demo (4 GB) runs beside an
+  iPhone build (8 GB) on a Mac with 16 GB. An Android build (12 GB) has such a Mac to itself.
+- Beside an iPhone build it shares the processors, also the two that otherwise stay for the
+  owner; the iPhone build gets as many as it would have alone.
 - The phone is a container in the VM. The VM is the border for a stranger's app, the container
   is none; nobody can sign in to the VM over ssh. The program `iogrid-phone` comes from
   `demo-device/kit-android.sh --phone` as an archive beside the release, and the build of the

@@ -114,8 +114,9 @@ struct Cli {
     #[arg(long, env = "IOGRID_ANDROID_BUILDS", value_parser = BoolishValueParser::new())]
     android_builds: Option<bool>,
 
-    /// How many builds run on this Mac at the same time. Apple allows two
-    /// virtual machines with macOS.
+    /// How many builds run on this Mac at the same time. Two for the iPhone need 24 GB of
+    /// memory and 10 processors. With 16 GB, 2 lets the demo of an Android app run beside
+    /// an iPhone build.
     #[arg(long, env = "IOGRID_IOS_MAX_BUILDS", value_parser = clap::value_parser!(u8).range(1..=2))]
     ios_max_builds: Option<u8>,
 
