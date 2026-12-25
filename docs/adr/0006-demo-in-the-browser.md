@@ -126,12 +126,12 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `ended_by_maker` | the one who pays has ended it from the list of his phones |
 | `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: never |
 | `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
-| `device_lost` | the device's order ended, it said good-bye, or its line was away for two minutes |
+| `device_lost` | the device's order ended, it said good-bye, or its Mac is gone: `workloads-svc` has not heard of it for 15 minutes, or it says itself that it lost the machine |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |
-| `interrupted` | the pod with the session is gone, and the device cannot come back: a program of before, or one that nobody has heard of for an hour |
+| `interrupted` | the pod with the session is gone, and the device cannot come back: a program of before section 13 |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when
@@ -438,22 +438,44 @@ stability: what runs goes on without the service that starts it; retries with ba
 - **Exactly one machine for each phone.** The key belongs to one program, and that has one connection at a time. A higher number takes the place of the one
   before, because the relay may take a minute to see that the old one is dead. An old connection that arrives late has a lower number and gets no further.
 - **Exactly one pod for each phone.** `build-gateway` decides, and each taking adds 1 to the epoch. A pod that takes a demo also tells the one that had
-  it (`POST /internal/v1/demos/{id}/moved`, with the epoch): that one may not hear of it when `build-gateway` does not answer it alone. If this call fails too, both
+  it (`POST /internal/v1/demos/{id}/moved`, with the epoch), again and again until that one hears it or the device is there: it may not hear of it from
+  `build-gateway`, when that does not answer it alone. As long as this call fails too, both
   have a session, and the device is still in one of them only, because it has one connection. The visitor who is in the other one reads that the line
-  is being restored, and after two minutes the demo ends. That needs a pod that neither `build-gateway` nor the other pods reach, while the device still does.
+  is being restored, until he loads the page again. That needs a pod that neither `build-gateway` nor the other pods reach, while the device still does.
 - **No answer is no end.** While `build-gateway` is away a pod keeps its demos for as long as that takes, and asks again each second. *Rejected:* a longer lease,
   ten minutes for example. Then a crash of a pod costs each of its phones ten minutes, and an outage of eleven all of them.
+  **An end is kept until it is heard.** When the visitor ends his phone in that time he reads that it is over, once the lease is, and the pod goes on saying so to
+  `build-gateway`, also when no socket is left. Else a machine whose line was away just then would come back to a phone that nobody has ended, and its owner would pay on.
   What a pod cannot do in that time: begin a demo, take one over, let somebody in whose key it has not seen. So whoever loads his page again gets in at the
   pod where he was, and elsewhere the page says that it goes on trying.
 - **After an outage `build-gateway` ends nothing for two minutes.** Its rows are old then: a page that waits in the line seems to be gone, a lease is over.
   So a pod of it ends demos by a time only when the database has answered it for two minutes without a gap. "Switched off" counts at once.
-- **Two minutes for a line.** A router that starts anew takes one to two (INFERRED). Longer costs the owner money for a phone that nobody can reach.
+- **No time ends a phone whose line is away.** Its owner pays for a phone, and a router that starts anew takes three to five minutes. The machine goes on all that
+  time. So the phone keeps its place for as long as its order stands, and one service says when that is over: a person ends it, the time without a touch
+  that the maker of the link has set is over (it goes on meanwhile, and the visitor can say that he is here), the machine ends, or **`workloads-svc` has not heard of the
+  Mac for 15 minutes** (`ProviderSilentLimit`; a Mac asks every 10 s). *Rejected:* two minutes in the relay, as this section had it at first. Two services then
+  decide the same thing, and the one that knows less decides first.
+- **A phone is its machine.** An order that a Mac has lost goes back into the queue once, and another Mac builds anew. For a phone that is wrong: the next machine is another
+  phone, without what was in this one, and its key is spent. So `build-gateway` ends the demo as soon as it reads that the order was taken back, and gives no Mac
+  the order again (`NotAnew`). A machine that never said hello is no phone yet: that one is tried once more elsewhere, and the visitor only waits longer.
+- **A Mac that comes back later** still has the machine, running. With its first answered question it hears which orders are its own, and stops and deletes every other
+  machine, within 10 s or so. What it says about the order gets `409`, so nobody is paid for it, and the order was closed as "given up", so nobody pays. A Mac that never
+  comes back and stays on could not hear any of that. So **the program in the machine ends itself after 24 hours in which it had no connection at all.** That is the one clock
+  here, and by then the order is over for almost a day. It would also end a phone whose Mac is heard of and whose machine alone finds no way to the relay for a day.
+- **When nobody could use a phone is written down,** because its owner shall not pay for that: `build_gateway_demo_gaps`, a row for each time, `lost_at` and `back_at`
+  (NULL: it is away). It begins with the last sign of the machine, not when somebody noticed, and ends with its next `hello`, or with the demo. While the visitor has
+  the direct way nothing is counted, since he uses the phone. The pod says each gap until it has an answer (**at-least-once, idempotent by its beginning**), so an outage of
+  `build-gateway` loses none. Between two pods nobody can say it: there `build-gateway` opens the gap, when a pod gives the phone away, or from the last renewal of one that is gone.
+  In doubt a gap is a few seconds too long and never too short. For one demo the seconds are `SUM(COALESCE(back_at, now()) - lost_at)`. Here it is only written down;
+  leaving it out of the bill is up to whoever counts the minutes.
 - **A pod that stops** tells its machines to connect again and gives its phones away, all at once. So it stops within seconds and has five minutes, not seven
   days (`DEMO_GATEWAY_STOP_MINUTES`). It needs them when `build-gateway` is away in that moment: nobody else could take the phones, so they stay. When the five
   minutes are over too, the machines go on trying by themselves, and get in when `build-gateway` is back.
 
 What a visitor notices: a break of a second, or a new version of the relay, is a still picture for one to three seconds. A longer one: a sentence over the
-picture, and no touch is taken. On the direct way he notices nothing for 40 s.
+picture. After two minutes another one: the Mac has lost its connection, the phone goes on by itself and comes back when the connection does, and a button to end
+it. It names no time, since nobody knows one. Until the phone is back the page takes nothing that would be lost: no touch, no key, no button, and the field for text is
+locked with a word why, and keeps what is in it. On the direct way he notices nothing for 40 s.
 
 | | Threat (STRIDE) | What stands against it |
 |---|---|---|
@@ -474,9 +496,10 @@ picture, and no touch is taken. On the direct way he notices nothing for 40 s.
 - **A person is known by his account only.** An operator sees the makers in the table of the links and can end those (runbook).
 - **Who has a link can use it up.** So the maker gives it to people whom he knows, and makes a new one when it is over.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
-- A line that dies without a word is noticed late: the relay needs up to 55 s, the device up to 40. What the visitor does in that time through
-  the relay goes nowhere, and he is not told. Mostly the device is back before that, and its new connection takes the place of the old one.
-- When the machine itself starts anew, the phone is gone: the second key is in its memory, and the phone was too.
+- A line that dies without a word is noticed after 15 to 20 s by the relay (each 5 s a ping), and after 20 s by the device. In the first connection of a device, when that
+  goes through another pod than the one with the demo, the relay needs up to 55 s. What the visitor does in that time through the relay goes nowhere, and he is not told. Mostly the device is back before that, and its new connection takes the place of the old one.
+- When the machine itself starts anew, or the program on the Mac, the phone is gone: the second key is in its memory, and the phone was too.
+- A machine that hangs while its Mac is well looks like one without a line, for as long as nobody ends it. The visitor is told that he may.
 - No sound.
 - A screen reader gets everything around the picture and nothing inside it: the device sends a film. The simulator has the
   texts of the app (its accessibility tree), so a later message can carry them.

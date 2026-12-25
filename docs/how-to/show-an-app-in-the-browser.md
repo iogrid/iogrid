@@ -139,7 +139,9 @@ On a phone the page keeps the screen on. Whoever leaves the page while he waits 
 and so do your minutes. `GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself.
 
 **When a connection breaks, the phone runs on,** with everything in it. The page says that it is being restored, and takes no touch until then. An update
-of our service is a still picture for a moment. What does end a phone: its Mac is switched off, or has no internet for more than two minutes.
+of our service is a still picture for a moment. When the Mac has lost its internet connection, for example because a router starts anew, the phone comes back
+by itself as soon as the connection does. After two minutes the page says so, and has a button to end the demo. What does end a phone: its Mac is switched off, or
+was without internet for 15 minutes.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 

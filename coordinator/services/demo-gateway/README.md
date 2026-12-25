@@ -44,7 +44,9 @@ needs the tag `demo_inner` in both programs, or their addresses count for nothin
 The phone is in its machine. So a socket that breaks, a pod that stops and a `build-gateway` that is
 away end none ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md), section 13; `internal/relay/back.go`):
 
-- **The line of the machine breaks:** it has two minutes to come back, with a key of its own. The page says so.
+- **The line of the machine breaks:** it comes back with a key of its own, whenever that is. The phone keeps its place for as long as its
+  order stands: `build-gateway` says when that is over. The page says that the line is away, and after two minutes that this may take a while.
+  From when until when nobody could use the phone goes to `build-gateway` with the renewal of the lease.
 - **`build-gateway` or its database is away:** the demos go on here for as long as that takes. New ones wait.
 - **A roll-out:** a pod that is told to stop gives its demos back and closes both ends with 1012. They connect
   to the new pod. It is gone within seconds, and has `DEMO_GATEWAY_STOP_MINUTES` (five) for the case that
