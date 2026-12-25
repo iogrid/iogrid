@@ -54,6 +54,9 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 	r.Route("/v1/installs", func(r chi.Router) {
 		r.Use(noStore, h.needInstalls)
 		r.With(limit).Post("/", h.redeemLink)
+		r.With(limit).Post("/events", h.installEvent)
+		r.With(limit).Get("/current", h.installation)
+		r.With(limit).Delete("/current", h.removeInstallation)
 		r.With(limit).Get("/current/rights", h.installedRights)
 		r.With(idle).Get("/current/app", h.installedFile)
 	})
@@ -75,10 +78,10 @@ func (h *handlers) linkRoutes(r chi.Router, wait time.Duration, maker func(*http
 			writeError(w, http.StatusBadRequest, "invalid_query", "nothing was taken back: the address may have ?file=<name of a result>, once, and nothing else; without it everything of the build is taken back")
 			return
 		}
-		h.withdrew(w, r, h.deps.Installs.Withdraw(r.Context(), maker(r), chi.URLParam(r, "id"), file))
+		h.done(w, r, h.deps.Installs.Withdraw(r.Context(), maker(r), chi.URLParam(r, "id"), file))
 	})
 	r.Delete("/{id}/install-links/{link}", func(w http.ResponseWriter, r *http.Request) {
-		h.withdrew(w, r, h.deps.Installs.WithdrawLink(r.Context(), maker(r), chi.URLParam(r, "id"), chi.URLParam(r, "link")))
+		h.done(w, r, h.deps.Installs.WithdrawLink(r.Context(), maker(r), chi.URLParam(r, "id"), chi.URLParam(r, "link")))
 	})
 }
 
@@ -214,7 +217,8 @@ func (h *handlers) listLinks(w http.ResponseWriter, r *http.Request, workspaceID
 	writeJSON(w, http.StatusOK, map[string]any{"links": out})
 }
 
-func (h *handlers) withdrew(w http.ResponseWriter, r *http.Request, err error) {
+// done answers that it is done, and no more, or why it is not.
+func (h *handlers) done(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
 		h.installError(w, r, err)
 		return
@@ -287,14 +291,25 @@ type statementJSON struct {
 	Maker    string    `json:"maker"`
 }
 
-type installAnswer struct {
-	Kind       string `json:"kind"`
+// phoneApp is what the helper needs to know of an app to sign it.
+type phoneApp struct {
 	Name       string `json:"name"`
 	MinimumIOS string `json:"minimum_ios"`
 	// Statement is our own word so far. That of the Mac, with its signature, comes beside it.
-	Statement       statementJSON `json:"statement"`
-	InstallationKey string        `json:"installation_key"`
-	MakerMark       string        `json:"maker_mark,omitempty"`
+	Statement statementJSON `json:"statement"`
+}
+
+func phoneAppOf(f *install.File) phoneApp {
+	app := f.Facts.App
+	return phoneApp{Name: app.Name, MinimumIOS: app.MinimumOS, Statement: statementJSON{SHA256: f.SHA256, Size: f.Bytes,
+		BundleID: app.BundleID, Version: app.Version, Build: app.Build, BuiltAt: f.Facts.BuiltAt.UTC()}}
+}
+
+type installAnswer struct {
+	Kind string `json:"kind"`
+	phoneApp
+	InstallationKey string `json:"installation_key"`
+	MakerMark       string `json:"maker_mark,omitempty"`
 }
 
 func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
@@ -307,16 +322,63 @@ func (h *handlers) redeemLink(w http.ResponseWriter, r *http.Request) {
 		h.installError(w, r, err)
 		return
 	}
-	app := in.File.Facts.App
-	writeJSON(w, http.StatusCreated, installAnswer{
-		Kind: in.Kind, Name: app.Name, MinimumIOS: app.MinimumOS,
-		Statement: statementJSON{SHA256: in.File.SHA256, Size: in.File.Bytes, BundleID: app.BundleID, Version: app.Version, Build: app.Build,
-			BuiltAt: in.File.Facts.BuiltAt.UTC()},
-		InstallationKey: in.Key.Reveal(), MakerMark: in.Mark.Reveal(),
-	})
+	writeJSON(w, http.StatusCreated, installAnswer{Kind: in.Kind, phoneApp: phoneAppOf(in.File), InstallationKey: in.Key.Reveal(), MakerMark: in.Mark.Reveal()})
 }
 
-// --- GET /v1/installs/current/rights and .../app -----------------------------
+// --- with the key of an installation: /v1/installs/current and /v1/installs/events ---
+
+type currentAnswer struct {
+	Kind string `json:"kind"`
+	// Installed is what is on the iPhone. A newer version, for the kinds that can have one, comes
+	// beside it.
+	Installed phoneApp `json:"installed"`
+	// KnownUntil is in whole seconds, and never later than it is.
+	KnownUntil time.Time `json:"known_until"`
+}
+
+// installation answers a helper that wants to renew an app. It says all there is to know, so a
+// helper that has not asked for weeks has missed nothing.
+func (h *handlers) installation(w http.ResponseWriter, r *http.Request) {
+	key := svcauth.Bearer(r.Header)
+	if h.tooOften(w, key) {
+		return
+	}
+	in, err := h.deps.Installs.Current(r.Context(), key)
+	if err != nil {
+		h.installError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, currentAnswer{Kind: in.Kind, Installed: phoneAppOf(in.File), KnownUntil: in.KnownUntil().UTC().Truncate(time.Second)})
+}
+
+// installEvent takes the reports of the helper. It ignores what it does not know in a body: a
+// helper may say more than we need.
+func (h *handlers) installEvent(w http.ResponseWriter, r *http.Request) {
+	key := svcauth.Bearer(r.Header)
+	if h.tooOften(w, key) {
+		return
+	}
+	var body struct {
+		Event  string `json:"event"`
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); sharedserver.Late(err) {
+		bodyError(w, err)
+		return
+	} else if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", `the body has to be {"event": "installed" or "renewed", "sha256": "<that of the file>"}`)
+		return
+	}
+	h.done(w, r, h.deps.Installs.Report(r.Context(), key, body.Event, body.SHA256))
+}
+
+func (h *handlers) removeInstallation(w http.ResponseWriter, r *http.Request) {
+	key := svcauth.Bearer(r.Header)
+	if h.tooOften(w, key) {
+		return
+	}
+	h.done(w, r, h.deps.Installs.Remove(r.Context(), key))
+}
 
 // installedRights is a call of its own, so that no other one has to read the list.
 func (h *handlers) installedRights(w http.ResponseWriter, r *http.Request) {
@@ -365,6 +427,7 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 		{install.ErrReplaced, http.StatusGone, "replaced", 0},
 		{install.ErrWithdrawn, http.StatusGone, "withdrawn", 0},
 		{install.ErrOtherFile, http.StatusNotFound, "no_such_file", 0},
+		{install.ErrEvent, http.StatusBadRequest, "invalid_event", 0},
 		{install.ErrFileReplaced, http.StatusGone, "replaced", 0},
 		{install.ErrNoResult, http.StatusBadRequest, "unknown_result", 0},
 		{install.ErrNotFinished, http.StatusConflict, "build_not_succeeded", 0},
@@ -393,6 +456,8 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 	}
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		h.deps.Logger.Info("a client went away", slog.String("path", r.URL.Path))
+		// One whose body was late still listens. Without an answer he would hear 200, and nothing is done.
+		writeError(w, http.StatusRequestTimeout, "late_body", "the body of the request did not arrive in time")
 		return
 	}
 	h.serviceError(w, r, err) // what the builds say, and an app that cannot be installed

@@ -283,7 +283,7 @@ describe("the app", () => {
   it("is started with the preload in its image", () => {
     const dockerfile = readFileSync(path.join(app, "Dockerfile"), "utf8");
     expect(dockerfile).toContain("COPY --from=build /app/settings-from-files.cjs ./");
-    expect(dockerfile).toContain('CMD ["node", "-r", "./settings-from-files.cjs", "server.js"]');
+    expect(dockerfile).toMatch(/^CMD \["node", "-r", "\.\/settings-from-files\.cjs", .*"server\.js"\]$/m);
   });
 
   it.each([
@@ -294,13 +294,17 @@ describe("the app", () => {
     "src/db/sign-in-tables.ts",
     "src/db/tls.ts",
     "src/instrumentation.ts",
+    "src/lib/address.ts",
     "src/lib/api.ts",
     "src/lib/auth-logger.ts",
     "src/lib/find-by-address.ts",
     "src/lib/google-oauth.ts",
+    "src/lib/link-mail.ts",
     "src/lib/mail-server.ts",
     "src/lib/organization.ts",
+    "src/lib/sign-in-mail.ts",
     "src/lib/sign-in-message.ts",
+    "src/test/link-mail.test.ts",
     "src/test/settings-from-files.test.ts",
   ])("has the same %s in web and admin", (name) => {
     const [web, admin] = ["web", "admin"].map((a) =>

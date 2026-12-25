@@ -47,7 +47,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin@sha256:06c4df124080f4dedda7dac8a212a1874d9a77c3af6fc2418688189494fb7d28
+          image: harbor.openova.io/iogrid/admin@sha256:ef2b8f631897f6c95c33c65444b7efa551646e4e19e44796a71507abfc296db0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -203,6 +203,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken: {audience: iogrid/gateway-bff, path: gateway-bff, expirationSeconds: 600}
+              - serviceAccountToken: {audience: iogrid/identity-svc, path: identity-svc, expirationSeconds: 600}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

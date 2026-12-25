@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // ErrNotFound is returned when a lookup matches zero rows. Use
@@ -347,16 +349,19 @@ func (s *Store) FindIdentifierBySubject(ctx context.Context, q Querier, kind Ide
 	return i, nil
 }
 
-// FindIdentifiersByEmail returns every identifier (any kind) whose email
-// matches. Used by auto-merge to find verified magic-link rows.
+// FindIdentifiersByEmail returns every identifier (any kind) with this address,
+// the last used one first. It finds the address in both forms of its domain (see
+// mail.Forms): rows of an earlier time have the one that the browser sent.
 func (s *Store) FindIdentifiersByEmail(ctx context.Context, q Querier, email string) ([]Identifier, error) {
 	if q == nil {
 		q = s.Pool
 	}
+	letters, ascii := mail.Forms(email)
 	rows, err := q.Query(ctx, `
 		SELECT id, user_id, kind, subject, COALESCE(email, ''), verified, hosted_domain, created_at, last_used_at
 		  FROM identifiers
-		 WHERE email = $1`, email)
+		 WHERE email IN ($1, $2)
+		 ORDER BY last_used_at DESC, id`, letters, ascii)
 	if err != nil {
 		return nil, err
 	}
@@ -370,6 +375,20 @@ func (s *Store) FindIdentifiersByEmail(ctx context.Context, q Querier, email str
 		out = append(out, i)
 	}
 	return out, rows.Err()
+}
+
+// HasAccount reports whether a provider has proven this address for a user who
+// is still there.
+func (s *Store) HasAccount(ctx context.Context, q Querier, email string) (has bool, err error) {
+	if q == nil {
+		q = s.Pool
+	}
+	letters, ascii := mail.Forms(email)
+	err = q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM identifiers i JOIN users u ON u.id = i.user_id
+			 WHERE i.email IN ($1, $2) AND i.verified AND u.deleted_at IS NULL)`, letters, ascii).Scan(&has)
+	return has, err
 }
 
 // ListIdentifiersForUser returns every identifier bound to the user.

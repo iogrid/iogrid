@@ -9,15 +9,41 @@ the UI until `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are configured.
 (Mobile apps sign in with Apple — handled in the mobile client, not here.)
 
 1. **Magic link** via Stalwart SMTP at `mail.openova.io`. One-shot,
-   10-minute, SHA-256-hashed at rest. Rate-limited per-email + per-IP; an
-   hour begins with the first mail and ends an hour later.
+   10-minute, SHA-256-hashed at rest. A limit holds for an hour that begins
+   with the first mail and ends an hour later.
+   - *One address* gets 3 mails an hour, counted apart for the API, the step-up,
+     the website and the admin console: who asks at one of them uses up nothing
+     at the others. Over it the answer is 429. Capital letters and both forms of
+     a domain make no difference; every other spelling is an address of its own.
+   - *The other spellings of a mailbox* share one count of 3 besides, so that
+     nobody floods it: `name+tag@` for `name@`, and dots in a Gmail name.
+     `name@` itself is not in it.
+   - *One caller* gets 30 mails an hour, and all callers whose IP the edge does
+     not pass on get 300 together
+     ([when that is so](../../../infra/k8s/traefik/README.md#what-the-services-believe-of-x-forwarded-for)).
+   - Over one of these two the answer stays the same, and only an address with an
+     account still gets a mail: 3 an hour, whatever others have asked for. Who
+     asks cannot see who has an account, because that is looked up only after the
+     answer; a mail that stays here is one line in the log.
+   - The admin console mails only to its administrators, and nobody may see who
+     they are: it always gets the same answer, and the 3 mails of an
+     administrator are counted after it.
+   - What is counted has sent a mail, or is given back: when the mail server does
+     not take it, when the link cannot be written down, when the website no longer
+     waits for the answer. A person who does not wait still gets the mail, and a
+     pod that has to end sends the mails on their way first.
+
+   The website and the admin console mail their links themselves and ask here, so
+   all replicas have the same counts. Without an answer from here they send none.
    One bare address, `name@domain`, is taken (`mail.Address` in
    `coordinator/shared/mail`) for a link, for a step-up, as a new
    `primary_email` and for an invitation to a workspace; a domain with letters
-   outside ASCII is written with them, not as `xn--`. An address that a sign-in
-   has proven is kept as the website, Google or Apple gives it, and
-   `EnsureIdentifier` keeps the `verified_email` of our own web server, in small
-   letters; a mail to one of them still goes only to a bare address.
+   outside ASCII is written with them, also when it comes as `xn--`, which is what
+   Chromium sends for them, and every look-up finds both. Apart from that, an
+   address that a sign-in has proven is kept as the website, Google or Apple
+   gives it, and `EnsureIdentifier` keeps the `verified_email` of our own web
+   server, in small letters; a mail to one of them still goes only to a bare
+   address.
 2. **Google OAuth** (authorization-code + PKCE). We pull `sub`, `email`,
    `email_verified`, `hd`, plus the full verified-emails list via the
    People API. Verified secondaries enable auto-merge.
@@ -47,6 +73,9 @@ Tokens:
 | POST   | `/v1/auth/sign-out`                   | none        | Revokes the session                      |
 | POST   | `/v1/auth/step-up/request`            | bearer      | Sends step-up magic-link to primary email |
 | POST   | `/v1/auth/step-up/complete`           | none        | Redeems a step-up link                   |
+| POST   | `/internal/v1/sign-in-mails`          | service token | Before a link is made: 204 and its mail is counted, 202 and it is asked about again after the answer, or 429; not published |
+| POST   | `/internal/v1/sign-in-mails/leaves`   | service token | After the answer, when it was 202: may the mail go out? 204 and it is counted, or 429; not published |
+| POST   | `/internal/v1/sign-in-mails/failed`   | service token | A counted mail did not go out and is given back; not published |
 | GET    | `/v1/sessions/`                       | bearer      | Lists live sessions for caller           |
 | DELETE | `/v1/sessions/{id}`                   | bearer      | Revokes one session                      |
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
@@ -158,8 +187,9 @@ ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL=720h                     # 30 days
 STEP_UP_TTL=5m
 MAGIC_LINK_TTL=10m
-MAGIC_LINK_PER_EMAIL_PER_HOUR=3
-MAGIC_LINK_PER_IP_PER_HOUR=10
+MAGIC_LINK_PER_EMAIL_PER_HOUR=3            # an address, and the other spellings of its mailbox; at each door
+MAGIC_LINK_PER_IP_PER_HOUR=30              # at each door; over it only addresses with an account
+MAGIC_LINK_UNKNOWN_IP_PER_HOUR=300         # the same, all callers without a known IP together
 
 SMTP_HOST=mail.openova.io
 SMTP_PORT=587

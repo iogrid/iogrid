@@ -59,7 +59,7 @@ providers-svc makes a new CA at every start.
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
-| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; rate limited; single-use token |
+| `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body |
 | **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
@@ -138,6 +138,8 @@ else. Handlers are in
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
 | | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once; the same `attempt` again gets the same answer ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. With the row below at most 4 of them ask the database at a time, the others wait |
 | | `GET /v1/installs/current/app`, `…/rights` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
+| | `GET /v1/installs/current`, `POST /v1/installs/events` | the same key. A report is checked and not kept |
+| | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*` | dispatch token |
 | | not published: `/internal/v1/workspaces/*` | service token |

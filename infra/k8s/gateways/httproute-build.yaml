@@ -30,14 +30,9 @@ spec:
             type: Exact
             value: /v1/install-links/lookup
         - path:
-            type: Exact
-            value: /v1/installs
-        - path:
-            type: Exact
-            value: /v1/installs/current/app
-        - path:
-            type: Exact
-            value: /v1/installs/current/rights
+            # One for all five: older versions of this API take eight matches in a rule.
+            type: RegularExpression
+            value: "^/v1/installs(/events|/current(/app|/rights)?)?$"
       filters:
         # As the Traefik middleware `from-outside` (../traefik/middlewares.yaml).
         - type: RequestHeaderModifier

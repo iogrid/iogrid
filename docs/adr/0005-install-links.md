@@ -16,8 +16,7 @@ get it** on a device that has neither an API key nor a login of ours. The maker 
 orders a build on one device and opens a link on another one.
 
 This ADR is the contract for both, on `build-gateway`. The page that a browser shows for a
-link, updates and renewals of an installed app, and the kind of link that is for other people
-come later (#866).
+link, updates of an installed app, and the kind of link that is for other people come later (#866).
 
 ## Decision
 
@@ -105,11 +104,14 @@ All answers below these paths have `Cache-Control: no-store`, also `401`, `404` 
 | Request | Who | Answer |
 |---|---|---|
 | `POST /v1/builds/{id}/install-links`, body empty or `{"file": "<a result>"}` | the maker, with the API key; signed in on the website through `POST /api/v1/customer/builds/{id}/install-links` with `workspace_id` | `201` with the `link`, its `id`, `kind`, `expires_at`, `app` and `rights`; `202` with `Retry-After` while the file is made |
-| `GET /v1/builds/{id}/install-links` | the maker, both ways as above | the newest 100 links for this build, each with `id`, `state`, `created_at`, `expires_at`, `used_at`. Never a link itself: we do not have it. `state` is `open`, `installed`, `expired`, `replaced`, `withdrawn`, or `used` if we know nothing of that installation any more |
+| `GET /v1/builds/{id}/install-links` | the maker, both ways as above | the newest 100 links for this build, each with `id`, `state`, `created_at`, `expires_at`, `used_at`. Never a link itself: we do not have it. `state` is `open`, `installed`, `expired`, `replaced`, `withdrawn`, or `used` if we know nothing of that installation any more, for example because the app was removed from the iPhone |
 | `DELETE /v1/builds/{id}/install-links/{link}`, with the `id` of a link | the maker | `204`. The link ends, or the installation from it if it was used |
 | `DELETE /v1/builds/{id}/install-links`, with `?file=<name of a result>` for that one only | the maker | `204`. All links for the build and all installations from it end, and the file is deleted. `400`, and nothing has changed: `unknown_result` if the build has no result of that name and no app made of one is kept, `invalid_query` for anything else in the query. So a slip neither looks as if it were done, nor takes back more than was meant |
 | `POST /v1/install-links/lookup`, body `{"reference": "…"}` | whoever has the link | `200` with `kind`, `name`, `maker`, `size`, `usable`. Changes nothing |
 | `POST /v1/installs`, body `{"reference": "…", "attempt": "…"}` | the helper | `201` with `installation_key`, `maker_mark`, `statement` (SHA-256, size, bundle identifier, version, build number, time), `name`, `minimum_ios`. Uses the link up. The same request again gets the same answer |
+| `GET /v1/installs/current`, `Authorization: Bearer <installation key>` | the helper, before each renewal | `200` with `kind`, `installed` (`name`, `minimum_ios` and `statement` as above) and `known_until` |
+| `POST /v1/installs/events`, body `{"event": "installed", "sha256": "…"}` or `"renewed"`, with the same key | the helper | `204`, also when it says it again. `404 no_such_file` if that is not the file of this installation, `400 invalid_event` for another event, `400 invalid_body` for no such body. What else stands in the body is ignored |
+| `DELETE /v1/installs/current`, with the same key | the helper, when the person removes the app there | `204`, also when it says it again, and for every key in the right form that we do not know |
 | `GET /v1/installs/current/rights`, `Authorization: Bearer <installation key>` | the helper | the rights, as in section 1. A call of its own, so that no other one has to read a list that a build has written |
 | `GET /v1/installs/current/app`, `Authorization: Bearer <installation key>` | the helper | the file, with `ETag` (its SHA-256) and `Range`; with `?sha256=` only that one |
 
@@ -124,7 +126,8 @@ read it, with `history.replaceState`, and must not load anything from others.
   version, with a new link), `410 link_withdrawn`. A body without a whole reference is
   `link_unknown` too, and no error repeats a piece of it.
 - `408 late_body`: the body did not arrive within 20 seconds. Nothing is used up, and the same request may
-  come again. It is a word of its own so that nobody takes a good link for unknown.
+  come again. It is a word of its own so that nobody takes a good link for unknown. A call that needs no body
+  may answer it as well, if one begins and does not end. It has done nothing then: what is done says `204`.
 - `413 too_large`: the body has more than 64 KB. Nothing is used up here either.
 - `attempt` is a secret in the same form that the helper draws by itself for this one use of the link. It may be
   left out; one in a wrong form is `400 invalid_attempt`, and nothing is used up.
@@ -142,11 +145,6 @@ hears `410 withdrawn` with its next call and then does not renew the app any mor
 something back is no ban: whoever may order builds in the workspace can make a new link, as long
 as the build has its results.
 
-**The way to the file.** The full contract of an installation has more calls. Only the file and
-the rights are built now, because without the file a used link would lead to nothing. It has its final address and
-form already: it is the same call that a renewal will use. So the helper does not have to change later, and
-no second, temporary way to a file exists that somebody would have to close again.
-
 **If the answer to `POST /v1/installs` gets lost**, the link is used. That can happen at any time: the network
 of the iPhone goes away, or a pod of ours stops in the middle of the answer and the entry says `502`. So
 the helper draws `attempt`, keeps it, and only then sends the request. The key of the installation is made out
@@ -159,6 +157,34 @@ Without an `attempt` a lost answer costs the link. The maker makes a new one, an
 installed before, that installation has ended too: until the new link is used, no iPhone has a working key for
 this app. The app on it goes on running meanwhile.
 
+**From the first day to the last.** With a free Apple account an app runs for seven days, then it has to be
+signed anew. So the helper comes back every few days, for years, with the one key that the link gave it:
+
+1. It asks `current`. `200`: the app may be renewed, with the file that `statement` names. `410 replaced` or
+   `410 withdrawn`: not any more, as with every call with this key, and that does not change again.
+2. It takes the file, from the iPhone or once more from us, signs it and installs it.
+3. It reports `renewed`, and repeats that until it has an answer: `204`, or a word of ours with a status from 400
+   to 499 other than `408` and `429`. The same holds for `DELETE`.
+
+- **How long we know it.** Any call with the key is a sign of life, and `known_until` is 12 months after the last
+  one. There is no other end: a row that is used every week is there after ten years, with its link and its file.
+  We write the sign of life down once a day at most, and `known_until` goes by what is written down. So it is 364 to
+  365 days away, and it is a promise: we forget nothing before it. After it the key is `401 key_unknown`.
+  With a key that has ended, calls are no sign of life any more: it says `410` until 12 months after the last one.
+- **A new version** of an own app changes nothing here. It has a link of its own, and until that is used, `current`
+  answers with the version that is on the iPhone. The answer has no hint of the new one: whoever has a link of the kind
+  `own` is its maker and knows. An installation from an invitation will get a field `newer` beside `installed`.
+- **What a report is good for.** An own installation has one file as long as it lives, so there is nothing to choose
+  by a report, and we keep none. It counts as a sign of life, and its SHA-256 is compared: a helper that has put another
+  file on the iPhone hears it. With invitations it will say which of two versions has to stay. The helper sends it
+  today already, so that it does not have to change then.
+- **The app is removed.** `DELETE` deletes the row of the installation, at once and whether it had ended or not. Every
+  other call with the key is `401 key_unknown` after that. The link stays `link_used`, also with the same `attempt`, as long
+  as a link is kept (section 4). Its maker reads `used`. The file goes with the next clearing-up if no other link or installation
+  needs it and it is an hour old, and its maker has the room again.
+- Whether we still trust the Mac is not asked again here (section 5), and there is no switch yet with which we could
+  stop the helper as a whole.
+
 ### 3. Patterns
 
 | Question | Chosen | Instead of |
@@ -167,6 +193,9 @@ this app. The app on it goes on running meanwhile.
 | Used once | **One-time token by an atomic update**: `UPDATE … WHERE redeemed_at IS NULL AND expires_at > now`. One statement decides; whoever comes at the same moment waits for that row and finds it used. **At most once** | read and then write, which two pods can do at the same time; a lock in Valkey, a second store that has to agree with the first |
 | Link and installation | **One transaction** in one database | a saga or an outbox: no second service takes part |
 | A lost answer | **An idempotent request**: the client brings the secret by which we know the request again, and the key follows from it. So there is no answer that we would have to keep | the usual stored answer of an idempotency key, which would be the installation key itself in our database; a key that the helper confirms with a second call, which can get lost as well |
+| How the helper hears of news | **It asks, and the answer is the whole state**, not what has changed since. An iPhone sleeps, so nobody can be sure to reach it; whoever slept for a month has missed nothing. One question a week costs less than any line. No `ETag` on `current`: the answer is some hundred bytes, and a `304` would cost the same question at the database | server-sent events or a long poll: a line that iOS cuts soon after the helper has left the screen and that ends with every new version of ours, for news that come once in some weeks |
+| How we hear of the iPhone | **At least once, with an idempotent receiver**: the helper repeats a report until it has an answer. A report says what is so and not what has changed, so the same one twice, or two in the wrong order, do no harm, and it needs no key by which we would know a repeated one | a stored list of reports, which would say when somebody uses the iPhone, and which nobody reads |
+| The app is removed | **Delete the row**. Then nothing is left of the installation but the row of its link, which says when it was used, and the second `DELETE` is as good as the first. It locks this one row and then no other, so it fits the order below | a third way to end beside `replaced` and `withdrawn`, which a pod of the release before would not know, and which would keep a row for a year that nobody asks for |
 | **Order** | Locks always in the order link, maker, file, installation, and several links in the order of their hashes; so it is for the clearing-up as well. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
 | The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 5 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
 | Room | **Reserved before the work**, under the same lock as the files of builds, once it is known which app it is and how large its file becomes | counting afterwards, when the store is full already |
@@ -185,7 +214,8 @@ this app. The app on it goes on running meanwhile.
 | the reason why no file could be made | 10 minutes; then the maker can try again |
 | the reason why a file is gone | one minute after it was deleted, for whoever still waits for it |
 | a link: its id, hash of the reference, kind, maker, build, file, times | 12 months after its end, so that an old link says `link_used` and not `link_unknown`; with an installation in force as long as that, so that its maker can end it |
-| an installation: hash of the key, kind, maker, bundle identifier, file, link, times | 12 months after the last sign of life |
+| an installation: hash of the key, kind, maker, bundle identifier, file, link, times | 12 months after the last sign of life, or until the helper says that the app is removed |
+| what the helper reports | not at all, but for the time of the last sign of life |
 | the mark of a maker | as long as the maker is a customer |
 
 **About the person with the iPhone we store nothing:** no name, no Apple account, no identifier
@@ -201,7 +231,7 @@ their rows within two hours. Nothing deletes a workspace from
 `build-gateway` yet. That has to come with the deletion of an account.
 
 **Limits:** 100 links per maker in 24 hours, 300 requests per minute with one link and with one
-installation key. The requests per minute are counted in each pod for itself, so there can be more with
+installation key, all its calls together. The requests per minute are counted in each pod for itself, so there can be more with
 more pods.
 
 **Room.** The files for iPhones can stay for a year, while the results of builds need room again
@@ -286,13 +316,16 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | Our database gets out | Only hashes of references and keys, and nothing of an attempt. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
-| **D**enial of service | Many requests | Limits per link and per installation key, body at most 4 KiB. An unknown reference costs one indexed read, one in a wrong form none, and all calls without an account share 4 of the 10 connections to the database. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood makes the installs slower as long as it lasts (section 4). Only the entry can end it, and nothing there does today |
+| | Try keys until one is known | 256 random bits. The other calls say `401` to every key that is not in force and has not ended, whatever its form; `DELETE` says `204` to every one in the right form |
+| | Read out of our records when somebody uses the iPhone | One time per installation, moved once a day at most. A report is not kept |
+| **D**enial of service | Many requests | Limits per link and per installation key, body at most 64 KB. An unknown reference costs one indexed read, one in a wrong form none, and all calls without an account share 4 of the 10 connections to the database. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood makes the installs slower as long as it lasts (section 4). Only the entry can end it, and nothing there does today |
 | | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns, in making and in clearing up. Who begins files and takes them back has one at a time, and what is left of it goes at once. *Left over:* two makers who fill the common part leave the others 100 MB each |
 | | Many or large files | Limits per maker and in all, two files at a time per pod, fixed memory, 30 minutes at most for each |
+| | Remove the installation of somebody else | It needs the key. *Left over:* whoever has it can do that, or keep the installation alive. Nothing happens on the iPhone but that the app is not renewed; a new link brings it back |
 | **E**levation of privilege | Use one link on many iPhones | The atomic update. The same request again gives no second key |
 | | Send the same request again to get the key of somebody else | It needs the attempt as well, 256 random bits that were never in the link. *Left over:* a helper that does not draw it at random gives its key to whoever has the link |
 | | Use a key for another app | A key is bound to one file; the request names none but by its SHA-256 |
-| | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file. Its maker can withdraw it; an operator cannot yet, that comes with the renewals |
+| | Go on after our trust in a Mac is gone | Links that are not used end at once. *Left over:* what is installed already can still fetch its file. Its maker can withdraw it; an operator cannot yet |
 | | Take back what belongs to another maker | Link, build and workspace have to fit together; else `404`, as for one that does not exist |
 
 ## Consequences

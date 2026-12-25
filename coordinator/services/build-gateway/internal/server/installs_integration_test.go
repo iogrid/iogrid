@@ -530,6 +530,12 @@ func TestNoSecretInARecord(t *testing.T) {
 	p.wants("no JSON", 404, "link_unknown", "POST", "/v1/installs", "", unused)
 	p.wants("the file", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
 	p.wants("the rights", 200, "", "GET", "/v1/installs/current/rights", in.Key, "")
+	p.wants("what is installed", 200, "", "GET", current, in.Key, "")
+	p.wants("a report", 204, "", "POST", events, in.Key, eventBody("installed", in.Statement.SHA256))
+	p.wants("a report with secrets in it", 400, "invalid_event", "POST", events, in.Key, eventBody(in.Key, unused))
+	p.wants("a report that is none", 400, "invalid_body", "POST", events, in.Key, in.Key)
+	gone := p.redeem(p.link(apiKey, p.build(apiKey, demoApp("org.example.gone", "1.0"))))
+	p.wants("remove", 204, "", "DELETE", current, gone.Key, "")
 	p.wants("a reference as a key", 401, "key_unknown", "GET", "/v1/installs/current/app", unused, "")
 	for prefix, key := range map[string]string{"/v1/builds/": apiKey, "/internal/v1/workspaces/ada/builds/": serviceToken} {
 		links := prefix + build + "/install-links"
@@ -552,7 +558,9 @@ func TestNoSecretInARecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.wants("the database fails", 500, "internal_error", "POST", "/v1/installs", "", tryBody(unused, attempt))
-		p.wants("the database fails", 500, "internal_error", "GET", "/v1/installs/current/app", in.Key, "")
+		for _, call := range [][2]string{{"GET", app}, {"GET", current}, {"POST", events}, {"DELETE", current}} {
+			p.wants("the database fails", 500, "internal_error", call[0], call[1], in.Key, eventBody("installed", in.Statement.SHA256))
+		}
 	}
 	stop()
 	if err := <-ended; err != nil {
@@ -569,7 +577,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	if !strings.Contains(string(traces), "/v1/installs") || !strings.Contains(log.String(), "the database") && !strings.Contains(log.String(), "request failed") {
 		t.Fatalf("nothing was recorded: %d bytes of traces, log: %s", len(traces), log.String())
 	}
-	for what, secret := range map[string]string{"a used reference": ref, "a reference": unused, "the attempt": attempt, "the key": in.Key, "the mark": in.Mark,
+	for what, secret := range map[string]string{"a used reference": ref, "a reference": unused, "the attempt": attempt, "the key": in.Key, "a key that was removed": gone.Key, "the mark": in.Mark,
 		"the API key": apiKey, "the service token": serviceToken} {
 		if len(secret) < 10 {
 			t.Fatalf("%s is empty", what)
@@ -600,8 +608,8 @@ func TestNoSecretInARecord(t *testing.T) {
 		}
 		return nil
 	})
-	if seen != 12 {
-		t.Errorf("%d routes, not 12: does each of them have its request above?", seen)
+	if seen != 15 {
+		t.Errorf("%d routes, not 15: does each of them have its request above?", seen)
 	}
 }
 
@@ -1118,8 +1126,10 @@ func TestInstalls_NobodyStopsTheOthers(t *testing.T) {
 			t.Fatalf("file %d with one key: %d, want %d", i+1, status, want)
 		}
 	}
-	if status, again := ask("GET", "/v1/installs/current/rights", in.Key, ""); status != 429 || again == "" {
-		t.Errorf("the rights with the same key: %d, again after %q", status, again)
+	for _, call := range [][2]string{{"GET", "/v1/installs/current/rights"}, {"GET", current}, {"POST", events}, {"DELETE", current}} {
+		if status, again := ask(call[0], call[1], in.Key, eventBody("installed", in.Statement.SHA256)); status != 429 || again == "" {
+			t.Errorf("%s %s with the same key: %d, again after %q", call[0], call[1], status, again)
+		}
 	}
 	p.redeem(p.link("key-of-ada", build))
 }

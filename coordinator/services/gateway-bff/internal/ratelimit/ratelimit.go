@@ -14,6 +14,7 @@ package ratelimit
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -134,8 +135,10 @@ func (l *Limiter) Size() int {
 // Middleware returns an http.Handler middleware that rejects callers
 // over their budget with 429. Authenticated callers consume the
 // `authed` limiter keyed by user id; unauthenticated callers consume
-// the `anon` limiter keyed by client IP.
-func Middleware(authed, anon *Limiter) func(http.Handler) http.Handler {
+// the `anon` limiter keyed by client IP, or, when that is not known, one
+// common bucket of the `unknown` limiter.
+func Middleware(authed, anon, unknown *Limiter, log *slog.Logger) func(http.Handler) http.Handler {
+	var callers server.UnknownCallers
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var (
@@ -145,9 +148,12 @@ func Middleware(authed, anon *Limiter) func(http.Handler) http.Handler {
 			if c, ok := auth.FromContext(r.Context()); ok {
 				limiter = authed
 				key = "user:" + c.UserID().String()
-			} else {
+			} else if ip := server.ClientIP(r.Header, r.RemoteAddr); server.Caller(ip) != "" {
 				limiter = anon
-				key = "ip:" + server.ClientIP(r.Header, r.RemoteAddr)
+				key = "ip:" + server.Caller(ip)
+			} else {
+				callers.Seen(log, ip)
+				limiter = unknown
 			}
 			serve(limiter, key, next, w, r)
 		})

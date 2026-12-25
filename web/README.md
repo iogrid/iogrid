@@ -31,6 +31,16 @@ session. When identity-svc does not answer, nobody can sign in; the link in the
 mail keeps working for the next attempt. The website's own tables only serve
 NextAuth and are made at start (`src/db/sign-in-tables.ts`).
 
+The website mails its sign-in links itself, and identity-svc counts them
+([limits](../coordinator/services/identity-svc/README.md)). It is asked before
+the link is made (`src/lib/sign-in-mail.ts`). When this address has had its links
+the page says so, and a program gets the status 429. When another limit is
+reached, identity-svc is asked again after the answer (`src/lib/link-mail.ts`):
+that depends on whether the address has an account, so the page says the same for
+every address and promises no mail. When identity-svc does not answer, no link
+goes out. What it has counted leaves or is given back, also when the person does
+not wait for the answer or the pod has to end.
+
 An installation can also let people sign in at its own OpenID Connect issuer,
 for example the platform's Keycloak: `IOGRID_OIDC_ISSUER`,
 `IOGRID_OIDC_CLIENT_ID` and `IOGRID_OIDC_CLIENT_SECRET`, together or none, and
@@ -112,6 +122,20 @@ pnpm build       # next build (standalone output)
 docker build -t iogrid/web:dev .
 docker run --rm -p 3000:3000 iogrid/web:dev
 ```
+
+## The size of a request
+
+A request to web or admin has a body of at most 64 KB that arrives within 20 seconds. The
+answer above the size is `413 too_large`, after the time `408 late_body`: JSON for the pages'
+own calls, plain words for a browser that sends a form and for a server action.
+
+`request-size.cjs` does it. Node loads it before Next.js, in the image and in `pnpm start`, so it
+holds for every route, page and server action and for the middleware; a new route has nothing to
+do for it. They get a request when its body is complete. `pnpm dev` runs without it.
+
+A route that needs more gets a row in `larger-bodies.cjs`. At most 16 bodies above 64 KB are held
+at a time, the next one gets `503 busy`. `scripts/test-request-size.mjs` starts the built server
+and sends a large request to every route file and page that it finds.
 
 ## CI
 

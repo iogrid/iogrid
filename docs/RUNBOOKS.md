@@ -102,7 +102,7 @@ The public status page lives at **status.iogrid.org** (served by the web app's `
 
 - Public reads (`/status`, `/status/posture`, `/status/uptime`) are unauthenticated, world-readable, cached at 30s.
 - Mutations (`POST /status/incidents`, `POST /status/incidents/{id}/updates`) require `Authorization: Bearer $ADMIN_TOKEN` — the shared admin token lives in `Secret/telemetry-svc-admin` in the `iogrid` namespace.
-- `POST /status/subscribe` is public but rate-limited per-IP (60 req / minute).
+- `POST /status/subscribe` is public but rate-limited per-IP (60 req / minute; 300 for all callers together whose IP the edge does not pass on).
 
 ### 2.2 During an outage: manually create an incident
 
@@ -463,7 +463,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | gateway-bff base URL (server-side dial) | `IOGRID_GATEWAY_BFF_URL` | Next.js Route Handlers, coordinator services that publish through gateway-bff | Default in-cluster value: `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
-| identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
+| identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in, each mail with a sign-in link and the first workspace; `admin`: each mail with a sign-in link | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
@@ -521,6 +521,8 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Its address.** Without `DATABASE_URL` or `DATABASE_BINDING_DIR` neither ever gets ready, and one line in the log says so. The manifests take `DATABASE_URL` from two Secrets that an installation makes by hand, `web-secrets` for `web` and `admin-db-secrets` for `admin`; the dev overlay brings both, with a database for each.
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
+
+**Somebody waits for a link at an address that is another spelling of a mailbox** (`name+tag@`, or dots in a Gmail name) and has no account yet: all such spellings of one mailbox share 3 links an hour. The address without tag and dots has 3 of its own, Google needs no mail where the page offers it, and an hour later the 3 are there again.
 
 ### Sign-in at the organization's own issuer
 
@@ -838,6 +840,17 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
+**Bringing the count of the sign-in mails to a running system.** `web` and `admin` ask `identity-svc` before each mail with a sign-in link, and without an answer they send none: the page says to try again. So the way has to be open first, by hand, because the image reroll changes no policy. Steps 1 to 3 use the files of the version that is rolled out; steps 1 to 4 come before the images:
+
+1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
+2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
+3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
+4. Hold `admin`: `kubectl -n iogrid rollout pause deploy/admin`. The image reroll brings `identity-svc` and `admin` in one run and waits for neither. An `admin` that is held keeps its pod, whatever image the reroll writes down; all others roll on, and the reroll ends with `NOT DONE: admin` meanwhile. Without the hold, administrators get no link by mail until the new `identity-svc` is ready.
+5. The image of `identity-svc`, by the reroll or by hand, until its new pod is ready (`kubectl -n iogrid rollout status deploy/identity-svc`). The new one answers 401 to a `POST /internal/v1/sign-in-mails` without a token, one that does not know the questions of `web` and `admin` answers 404: with that one nobody gets a link from the new two, administrators neither.
+6. `kubectl -n iogrid rollout resume deploy/admin`, and then the image of `web`, which the reroll does not bring. For the minutes until all pods of `web` are new, the page after an ask may come from an old one, which does not have it; the mail comes all the same.
+
+Both policies come out of the installation's overlay (**1.** of this section: the mail server and the API server) and are applied and proven one after the other (**3.**), also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first, then `identity-svc`; hold the last two with the image of before, or the reroll brings that of main again. An account whose domain has letters outside ASCII is then not found by the `xn--` form, which is what Chromium sends.
+
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
@@ -926,6 +939,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | Caller and receiver | One call on purpose |
 |---|---|
 | `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
 | `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
@@ -1017,6 +1031,8 @@ The services can go first and the Macs days later. Until then nothing is built, 
 **The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
 **Links for iPhones** (ADR 0005) came later, and their order is the network policies of `build-gateway` and `gateway-bff` (section 6), then the two images, then the volume of `gateway-bff` once more ([6.1](#61-which-service-calls), step 5) where 6.1 is done, and last the edge, `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before. Until `gateway-bff` has the volume, `build-gateway` counts its calls as `missing`, and the day of 6.1, step 6, begins anew after it. Without the last step nothing of it is open to the outside. Only two rules of that file have changed, `build-iogrid-org` and `api-iogrid-org`: an installation whose other rules differ on purpose applies these two alone, and reads `kubectl diff` of each first. The file also closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
+
+**The calls for a renewal** (`/v1/installs/current` itself and `/v1/installs/events`) came after that: the image of `build-gateway`, then the rule `build-iogrid-org` of the edge once more. No table, setting or network policy changes, and pods with and without these calls run side by side. Proof from outside, without a key: `curl -s -o /dev/null -w '%{http_code}\n' https://build.iogrid.org/v1/installs/current` prints 401. While one of the two steps is missing it prints 404. The way back is the image from before; the rule of the edge may stay, and the two paths answer 404 again.
 
 ### 7.4 Mark a Mac as trusted
 

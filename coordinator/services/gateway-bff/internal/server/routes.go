@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -151,7 +152,10 @@ func Mount(deps Deps) func(chi.Router) {
 			// auth.Middleware so the claims it set are visible.
 			r.Use(clients.PropagateClaimsMiddleware)
 			if deps.AuthedLimiter != nil && deps.AnonLimiter != nil {
-				r.Use(ratelimit.Middleware(deps.AuthedLimiter, deps.AnonLimiter))
+				// It has one bucket only, so nothing has to reap it.
+				unknown := ratelimit.New(deps.Config.AnonymousUnknownIPRatePerSec, deps.Config.AnonymousUnknownIPBurst, 0)
+				limit := ratelimit.Middleware(deps.AuthedLimiter, deps.AnonLimiter, unknown, deps.Logger)
+				r.Use(exceptOurServices(limit, deps.Config.ServiceToken, deps.TransparencyPublishToken))
 			}
 
 			// /me ---------------------------------------------------------
@@ -361,13 +365,31 @@ func Mount(deps Deps) func(chi.Router) {
 func serviceTokenOnly(tokens ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			for _, t := range tokens {
-				if svcauth.Allowed(r, t) {
-					next.ServeHTTP(w, r)
-					return
-				}
+			if hasToken(r, tokens) {
+				next.ServeHTTP(w, r)
+				return
 			}
 			svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "not callable with a user's login")
+		})
+	}
+}
+
+func hasToken(r *http.Request, tokens []string) bool {
+	return slices.ContainsFunc(tokens, func(t string) bool { return svcauth.Allowed(r, t) })
+}
+
+// exceptOurServices puts a limit in front of everybody but a service of ours
+// that calls for itself and shows its token: it comes from inside, and is not one
+// of the callers without an address.
+func exceptOurServices(limit func(http.Handler) http.Handler, tokens ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		limited := limit(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, user := auth.FromContext(r.Context()); !user && hasToken(r, tokens) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			limited.ServeHTTP(w, r)
 		})
 	}
 }

@@ -140,6 +140,7 @@ func TestMagicLinkHappyPath(t *testing.T) {
 	if !resp.Accepted {
 		t.Fatalf("not accepted")
 	}
+	svc.Wait()
 	if len(sender.Inbox) != 1 {
 		t.Fatalf("expected 1 email, got %d", len(sender.Inbox))
 	}
@@ -171,6 +172,7 @@ func TestMagicLinkReplayFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	if _, err := svc.CompleteMagicLink(context.Background(), token, req); err != nil {
@@ -192,6 +194,7 @@ func TestRefreshRotatesAndRevokesOld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	bundle1, err := svc.CompleteMagicLink(context.Background(), token, req)
@@ -224,6 +227,7 @@ func TestAutoMergeFromMagicLinkToGoogle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	mlBundle, err := svc.CompleteMagicLink(context.Background(), token, req)
