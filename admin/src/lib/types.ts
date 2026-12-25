@@ -156,6 +156,7 @@ export type WorkloadType =
   | "WORKLOAD_TYPE_DOCKER"
   | "WORKLOAD_TYPE_GPU"
   | "WORKLOAD_TYPE_IOS_BUILD"
+  | "WORKLOAD_TYPE_ANDROID_BUILD"
   | "WORKLOAD_TYPE_UNSPECIFIED";
 
 export interface AuditEvent {
