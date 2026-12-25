@@ -26,7 +26,6 @@ import (
 // What the order gives the script; docs/contracts/demo-v1 has it for the other side.
 const (
 	command   = "bash demo/run.sh"
-	appPath   = "app/app.zip"
 	envID     = "DEMO_ID"
 	envURL    = "DEMO_URL"
 	envApp    = "DEMO_APP"
@@ -38,6 +37,9 @@ const (
 	kitFiles = 1000
 	kitBytes = 64 << 20
 )
+
+// appPath is where the app lies in the source of the order.
+var appPath = map[string]string{builds.PlatformIOS: "app/app.zip", builds.PlatformAndroid: "app/app.apk"}
 
 // kitFile is a file of the program for the device.
 type kitFile struct {
@@ -85,10 +87,10 @@ func readKit(raw []byte) ([]kitFile, error) {
 	return files, nil
 }
 
-// writeSource writes the source of an order: the kit and the app. The same input always
+// writeSource writes the source of an order: the kit, and the app at its path. The same input always
 // gives the same bytes, because the checksum has to be known before the first of them is
 // sent, and a second try has to send the same.
-func writeSource(w io.Writer, kit []kitFile, app io.Reader, size int64) error {
+func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size int64) error {
 	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // the app is a zip already
 	if err != nil {
 		return err
@@ -113,7 +115,7 @@ func writeSource(w io.Writer, kit []kitFile, app io.Reader, size int64) error {
 			return err
 		}
 	}
-	if err := put(appPath, 0o644, size, app); err != nil {
+	if err := put(appAt, 0o644, size, app); err != nil {
 		return err
 	}
 	return errors.Join(t.Close(), z.Close())
@@ -121,7 +123,7 @@ func writeSource(w io.Writer, kit []kitFile, app io.Reader, size int64) error {
 
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
-	id, link, workspace, user, build, artifact, order string
+	id, link, workspace, user, build, artifact, platform, order string
 }
 
 // turn is the place of a demo d in the line: the makers take turns. Those of one workspace are one
@@ -152,12 +154,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALESCE(d.order_id, '')
+SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, '')
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.order)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.platform, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -174,6 +176,10 @@ SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, COALE
 // order makes the order of a demo and sends its source. After an error it is tried again,
 // by whichever pod comes first; a Refusal ends the demo.
 func (s *Service) order(ctx context.Context, c claimed) error {
+	kit := s.kits[c.platform]
+	if kit == nil {
+		return ErrOff
+	}
 	b, err := s.builds.Get(ctx, c.workspace, c.build)
 	if err != nil {
 		return err
@@ -197,7 +203,7 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 			return err
 		}
 		defer func() { _ = f.Close() }()
-		return writeSource(w, s.kit, f, size)
+		return writeSource(w, kit, appPath[c.platform], f, size)
 	}
 	sum := sha256.New()
 	n := counter{Writer: sum}
@@ -235,10 +241,14 @@ func (c *counter) Write(p []byte) (int, error) {
 func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	key, hash := newKey()
 	most := s.limits.StartWithin + s.limits.Run
+	version := xcode.DefaultVersion
+	if c.platform != builds.PlatformIOS {
+		version = ""
+	}
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
-		Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: xcode.DefaultVersion, DemoID: c.id,
+		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id,
 		EnvVars: map[string]string{
-			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath,
+			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
 			envLimit: strconv.Itoa(seconds(most)),
 		},
 		Secrets:       map[string]string{secretKey: key},

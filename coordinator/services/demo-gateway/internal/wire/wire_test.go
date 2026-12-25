@@ -11,7 +11,13 @@ import (
 
 // The examples of the contract, which the page and the program of the device use too.
 func TestVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../docs/contracts/demo-v1/vectors.json")
+	vectors(t, "vectors.json", 40)
+	vectors(t, "vectors-platform.json", 9)
+}
+
+func vectors(t *testing.T, name string, atLeast int) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../../../docs/contracts/demo-v1/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,8 +27,8 @@ func TestVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Vectors) < 40 {
-		t.Fatalf("only %d vectors", len(file.Vectors))
+	if len(file.Vectors) < atLeast {
+		t.Fatalf("only %d vectors in %s", len(file.Vectors), name)
 	}
 	for _, v := range file.Vectors {
 		in, want := v.Text, v.Out
@@ -84,6 +90,9 @@ func TestBroken(t *testing.T) {
 			t.Errorf("%s: %v %v", name, m, err)
 		}
 	}
+	if m, err := FromDevice([]byte(`{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x","platform":null}`)); !errors.Is(err, ErrBroken) {
+		t.Errorf("null for the platform: %v %v", m, err)
+	}
 	if _, err := ReadPicture(make([]byte, MaxPicture+1)); !errors.Is(err, ErrBroken) {
 		t.Error("a picture that is too large was taken")
 	}
@@ -113,7 +122,8 @@ func TestViewerKey(t *testing.T) {
 
 // Whatever comes in, nothing panics, and what goes out can be read again and stays as it is.
 func FuzzShort(f *testing.F) {
-	for _, s := range []string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a\u2028"}`, `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"}`, `{}`, `[`} {
+	for _, s := range []string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a\u2028"}`, `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"}`,
+		`{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x","platform":"android"}`, `{}`, `[`} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {

@@ -24,6 +24,8 @@ import (
 //	                                 Its website is the only one whose pages may start one.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    where the machine connects to (wss://host).
 //	BUILD_GATEWAY_DEMO_KIT           the file with the program for the machine, a tar.gz.
+//	BUILD_GATEWAY_DEMO_KIT_ANDROID   the same for apps for Android. Without it, or without
+//	                                 BUILD_GATEWAY_ANDROID=on, there are no demos of those.
 //	BUILD_GATEWAY_DEMO_ORDERS        demos with a machine at a time, default 1.
 //	BUILD_GATEWAY_DEMO_OPEN          open demos in all, with those that wait, default 20.
 //	BUILD_GATEWAY_DEMO_PER_WORKSPACE, _PER_WORKSPACE_DAY
@@ -69,6 +71,11 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		if o.Kit, err = os.ReadFile(os.Getenv("BUILD_GATEWAY_DEMO_KIT")); err != nil {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs the file of BUILD_GATEWAY_DEMO_KIT: "+err.Error())
 		}
+		if name := os.Getenv("BUILD_GATEWAY_DEMO_KIT_ANDROID"); name != "" && onOff(logger, "BUILD_GATEWAY_ANDROID") {
+			if o.KitAndroid, err = os.ReadFile(name); err != nil {
+				refuse(logger, "the file of BUILD_GATEWAY_DEMO_KIT_ANDROID: "+err.Error())
+			}
+		}
 	}
 	d, err := demos.New(o)
 	if err != nil {
@@ -78,7 +85,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		refuse(logger, err.Error())
 	}
 	go d.Run(ctx) // also when they are off: what runs has to end
-	logger.Info("demos in the browser", slog.Bool("on", on))
+	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
