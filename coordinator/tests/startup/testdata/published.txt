@@ -83,6 +83,8 @@ build-gateway POST /v1/builds/{id}/demo-links fault {}
 build-gateway DELETE /v1/builds/{id}/demo-links/{id} fault
 build-gateway POST /v1/demos fault {"reference":"{secret}"}
 build-gateway POST /v1/demos/{id}/state fault
+build-gateway GET /v1/demos fault
+build-gateway DELETE /v1/demos/{id} fault
 
 demo-gateway GET /v1/demos/{id}/view 101 {"t":"view","key":"{secret}"}
 demo-gateway GET /v1/demos/{id}/device fault

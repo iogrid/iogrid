@@ -396,7 +396,7 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 		req.Header.Set("X-Iogrid-User-Roles", "admin")
 		req.Header.Set("X-Iogrid-User-Email", "ada@example.org")
 		req.Header.Set("X-Iogrid-Signed-In-At", time.Now().UTC().Format(time.RFC3339))
-	case strings.HasPrefix(c.path, "/v1/installs"), strings.HasPrefix(c.path, "/v1/demos"):
+	case strings.HasPrefix(c.path, "/v1/installs"), c.method == http.MethodPost && strings.HasPrefix(c.path, "/v1/demos"):
 		bearer = a.names["{secret}"]
 	case c.service == "build-gateway":
 		bearer = r.value["BUILD_GATEWAY_STATIC_API_KEY"]

@@ -49,7 +49,7 @@ func start() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+grace)
+	ctx, cancel := context.WithTimeout(ctx, until(seconds))
 	defer cancel()
 	d := newDemo(s)
 	if strings.HasSuffix(s.app, ".apk") {
@@ -59,6 +59,8 @@ func start() error {
 	}
 	return d.run(ctx)
 }
+
+func until(seconds int) time.Duration { return time.Duration(seconds)*time.Second + grace }
 
 func fromEnvironment() (settings, int, error) {
 	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),

@@ -100,6 +100,7 @@ program of the phone (`closed.go`).
    2 more it is brought to the front, and after the last 2 he hears `app_stopped`, for which the page says how to start it again.
    When it comes later, he hears `running`.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
+   A phone has no time limit: for it `build-gateway` writes two years there, 63072000.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
