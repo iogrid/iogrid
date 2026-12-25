@@ -1346,7 +1346,8 @@ func TestHold(t *testing.T) {
 	}
 
 	first := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: viewer})
-	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != 120 || first.RunSeconds != 600 || first.State.Away != 300 {
+	if !first.Mine || first.Epoch != 1 || first.LeaseSeconds != 30 || first.IdleSeconds != 120 || first.RunSeconds != 600 || first.State.Away != 300 ||
+		!first.Direct || !slices.Equal(first.Stun, []string{"stun.example:3478"}) {
 		t.Fatalf("%+v", first)
 	}
 	if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: viewer}); a.Mine || a.Holder != "a:1" || a.Epoch != 1 {

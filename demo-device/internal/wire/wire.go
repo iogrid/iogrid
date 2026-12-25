@@ -20,7 +20,8 @@ const (
 	header = 16
 )
 
-// Message is one from the visitor, or a keyframe from the relay itself.
+// Message is one from the visitor, or one from the relay itself: keyframe, gone, and what it says when the
+// visitor's page is to try a direct way.
 type Message struct {
 	T     string  `json:"t"`
 	Phase string  `json:"phase"` // touch: down, move, up
@@ -33,6 +34,18 @@ type Message struct {
 	To    string  `json:"to"`   // rotate: portrait, landscape
 	Want  string  `json:"want"` // codec: h264, jpeg
 	Kbps  int     `json:"kbps"`
+	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.
+	N uint32 `json:"n"`
+
+	// The direct way: direct, answer, candidate, way.
+	Try         int      `json:"try"`
+	Stun        []string `json:"stun"` // direct: host:port
+	Ufrag       string   `json:"ufrag"`
+	Pwd         string   `json:"pwd"`
+	Fingerprint string   `json:"fingerprint"`
+	IP          string   `json:"ip"`
+	Port        int      `json:"port"`
+	Way         string   `json:"way"` // direct, relay
 }
 
 func Read(raw []byte) (Message, error) {
@@ -48,7 +61,9 @@ type Form struct {
 	Codec  string `json:"codec"`
 }
 
-func Hello(f Form, scale float64, device string) []byte {
+// Hello comes first. direct: this device can be reached directly, and the owner of the machine has nothing
+// against it.
+func Hello(f Form, scale float64, device string, direct bool) []byte {
 	return write(struct {
 		T      string  `json:"t"`
 		Width  int     `json:"width"`
@@ -56,7 +71,8 @@ func Hello(f Form, scale float64, device string) []byte {
 		Scale  float64 `json:"scale"`
 		Codec  string  `json:"codec"`
 		Device string  `json:"device"`
-	}{"hello", f.Width, f.Height, scale, f.Codec, device})
+		Direct bool    `json:"direct,omitempty"`
+	}{"hello", f.Width, f.Height, scale, f.Codec, device, direct})
 }
 
 func State(state string) []byte {

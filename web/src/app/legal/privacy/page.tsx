@@ -51,7 +51,9 @@ export default function PrivacyPage() {
         Storage (artifact + audit log archive), Cloudflare (CDN), and the
         applicable on-chain primitives for $GRID settlement. A full
         subprocessor list will be published before paid launch. Public STUN
-        servers of Google and Cloudflare see your IP address when you run the
+        servers of Google and Cloudflare see your IP address when you use a demo
+        of an app, unless you send everything through iogrid; when your Mac
+        runs such a demo; and when you run the
         command <code>iogrid vpn doctor</code>. They can see it while you run
         the provider daemon, which needs the address of your home so that
         customers cannot reach it: it asks our own servers first, and these two

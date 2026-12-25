@@ -13,6 +13,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -60,16 +61,31 @@ const (
 	Hello    Kind = "hello"
 	State    Kind = "state"
 	Keyboard Kind = "keyboard"
+
+	// The direct way between the two (direct.go).
+	Direct    Kind = "direct"    // the page wants to try it
+	Offer     Kind = "offer"     // of the device
+	Answer    Kind = "answer"    // of the page
+	Candidate Kind = "candidate" // where one of them may be reached
+	Way       Kind = "way"       // which way is in use
+	Sent      Kind = "sent"      // what the device has sent directly; for the relay itself
+	Ways      Kind = "ways"      // the relay to the page: may it try?
+	Gone      Kind = "gone"      // the relay to the device: the visitor is not there
 )
 
 // Short is a short message that may be passed on.
 type Short struct {
 	Kind Kind
-	Out  []byte // the new message
+	Out  []byte // the new message; nil when it is for the relay alone
 
 	Finger int    // of a Touch
 	Phase  string // of a Touch
 	JPEG   bool   // of a Hello: pictures are JPEG, else H.264
+
+	// Direct is, of a Hello, that the device can; of a Way, that it is the direct one.
+	Direct          bool
+	Try             int // of all about the direct way
+	Pictures, Bytes int // of Sent
 }
 
 type (
@@ -106,6 +122,34 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return nil, err
 	}
 	switch kind {
+	case Touch, Text, Key, Button, Rotate, Restart:
+		m, err := f.does(kind)
+		if err != nil || m == nil {
+			return nil, err
+		}
+		return f.numbered(m)
+	case Codec:
+		return f.word(Codec, "want", []string{"h264", jpegTag})
+	case KeyFrame, Stay, End:
+		return Simple(kind), nil
+	case Quality:
+		var kbps int
+		if !f.get("kbps", &kbps) {
+			return nil, ErrBroken
+		}
+		return &Short{Kind: Quality, Out: encode(struct {
+			T    Kind `json:"t"`
+			Kbps int  `json:"kbps"`
+		}{Quality, min(max(kbps, 200), 6000)})}, nil
+	case Direct, Answer, Candidate, Way:
+		return f.direct(kind)
+	}
+	return nil, nil
+}
+
+// does reads what the visitor does with the app.
+func (f fields) does(kind Kind) (*Short, error) {
+	switch kind {
 	case Touch:
 		m := touchOut{T: Touch}
 		if !f.get("phase", &m.Phase) || !f.get("x", &m.X) || !f.get("y", &m.Y) || !f.get("id", &m.ID) ||
@@ -132,21 +176,22 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return f.word(Button, "name", []string{"home"})
 	case Rotate:
 		return f.word(Rotate, "to", turns)
-	case Codec:
-		return f.word(Codec, "want", []string{"h264", jpegTag})
-	case Restart, KeyFrame, Stay, End:
-		return Simple(kind), nil
-	case Quality:
-		var kbps int
-		if !f.get("kbps", &kbps) {
-			return nil, ErrBroken
-		}
-		return &Short{Kind: Quality, Out: encode(struct {
-			T    Kind `json:"t"`
-			Kbps int  `json:"kbps"`
-		}{Quality, min(max(kbps, 200), 6000)})}, nil
 	}
-	return nil, nil
+	return Simple(kind), nil
+}
+
+// numbered keeps the number that the page gives to what the visitor does while a direct way is tried
+// or in use: it goes over both ways then, and the device does each once.
+func (f fields) numbered(m *Short) (*Short, error) {
+	if f["n"] == nil {
+		return m, nil
+	}
+	var n uint32
+	if !f.get("n", &n) || n == 0 {
+		return nil, ErrBroken
+	}
+	m.Out = append(bytes.TrimSuffix(m.Out, []byte("}")), `,"n":`+strconv.FormatUint(uint64(n), 10)+`}`...)
+	return m, nil
 }
 
 // FromDevice reads a short message of the device. nil without an error means: drop it.
@@ -163,7 +208,11 @@ func FromDevice(raw []byte) (*Short, error) {
 			return nil, ErrBroken
 		}
 		m.Device = printable(m.Device, maxName, "")
-		return &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag}, nil
+		var direct bool
+		if f["direct"] != nil && !f.get("direct", &direct) {
+			return nil, ErrBroken
+		}
+		return &Short{Kind: Hello, Out: encode(m), JPEG: m.Codec == jpegTag, Direct: direct}, nil
 	case State:
 		return f.word(State, "state", states)
 	case Keyboard:
@@ -175,6 +224,8 @@ func FromDevice(raw []byte) (*Short, error) {
 			T     Kind `json:"t"`
 			Shown bool `json:"shown"`
 		}{Keyboard, shown})}, nil
+	case Offer, Candidate, Way, Sent:
+		return f.direct(kind)
 	}
 	return nil, nil
 }

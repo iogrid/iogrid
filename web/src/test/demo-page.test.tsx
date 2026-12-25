@@ -540,6 +540,77 @@ describe("a demo", () => {
   });
 });
 
+describe("the direct way", () => {
+  const apart = () => screen.getByRole("checkbox", { name: "Send everything through iogrid instead" });
+  /** The numbers of the tries that the page has begun in this connection. */
+  const tries = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "direct" ? [m.try] : []));
+  const allowed = async () => {
+    await picture();
+    say({ t: "ways", direct: true, stun: [] });
+  };
+  const follow = (reference: string) =>
+    act(() => {
+      window.history.replaceState(null, "", `/demo#${reference}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+  beforeEach(() => vi.stubGlobal("RTCPeerConnection", class {}));
+
+  it("is said before the start, tried beside the relay, and shown only when it is there", async () => {
+    open(`#${REFERENCE}`);
+    expect(screen.getByText(/The machine, and with it the app, can then see your internet address \(IP address\)\./)).toBeVisible();
+    expect(apart()).not.toBeChecked();
+    await press("Start");
+    await allowed();
+    expect(tries()).toEqual([1]);
+    expect(screen.getByRole("timer").parentElement).toHaveTextContent(/left · Connection: through iogrid$/);
+    // The next connection is a new one for the relay, and nobody has allowed it there yet.
+    lose();
+    say({ t: "ways", direct: true, stun: [] });
+    expect(tries()).toEqual([]);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 }); // the first one had come to nothing
+    await allowed();
+    expect(tries()).toEqual([2]);
+  });
+
+  it("is never tried for whoever does not want it: after a reload, after the end and with another link", async () => {
+    open(`#${REFERENCE}`);
+    fireEvent.click(apart());
+    await press("Start");
+    await allowed();
+    expect(tries()).toEqual([]);
+
+    cleanup();
+    open("");
+    await allowed();
+    expect(tries()).toEqual([]);
+
+    say({ t: "demo", ...demo, state: "ended", reason: "left" });
+    await press("Start again");
+    await allowed();
+    expect([Socket.all.length, tries()]).toEqual([3, []]);
+
+    follow("o".repeat(43));
+    expect(apart()).toBeChecked();
+    fireEvent.click(apart());
+    cleanup();
+    open("");
+    expect(apart()).not.toBeChecked();
+  });
+
+  it("what he has chosen in this tab counts, also for a demo that the phone finds again", async () => {
+    isPhone();
+    open(`#${REFERENCE}`);
+    await press("Start");
+    cleanup();
+    sessionStorage.clear();
+    open(`#${"o".repeat(43)}`);
+    fireEvent.click(apart());
+    follow(REFERENCE);
+    await allowed();
+    expect([fetched.mock.calls.length, tries()]).toEqual([1, []]);
+  });
+});
+
 describe("an app that starts again", () => {
   const OPENS = "The app is opening.";
   const STOPPED = "The app has stopped. Press “Start the app again”.";

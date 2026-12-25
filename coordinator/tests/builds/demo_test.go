@@ -21,7 +21,7 @@ import (
 const website = "https://iogrid.org"
 
 // kit makes what BUILD_GATEWAY_DEMO_KIT names: here the made-up device, which plays a
-// recording (coordinator/services/demo-gateway/internal/made-up-device).
+// recording (demo-device/internal/made-up-device).
 func (w *world) kit(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
