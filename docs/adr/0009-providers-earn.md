@@ -94,7 +94,7 @@ moves an earning that exists. The time is there for a refund and for finding a f
 | Limit | 1,000 GRID for an owner and a day, 10,000 GRID for all together and a day (ASSUMED). The rest waits for the next day; the limit for all raises an alarm |
 | Kept by | the ledger when it makes a payout, **and again by the paying service from its own settings** before it signs. The lower one counts |
 
-A payout is a row `payout` with its builds in `payout_item`, written in one transaction. That row is the approval and the queue in one (transactional outbox, read by its only consumer). A build is in at most one payout that has not come back: a unique index.
+A payout is a row `owner_payout` with its builds in `owner_payout_item`, written in one transaction. That row is the approval and the queue in one (transactional outbox, read by its only consumer). A build is in at most one payout that has not come back: a unique index.
 
 *Rejected:* a payout for every build (a fee and an account to open for 4 GRID). A button "Pay me now" (a route that moves money, for nothing that a day's wait does not give).
 
@@ -107,11 +107,20 @@ One small Go service that turns approved payouts into transfers. It alone holds 
 - **Its own key**, in a Secret that only this pod mounts, as a file. The wallet holds what a few days need, filled by hand. **It cannot mint:** at the start and every hour the service reads the token and stops when its own key is the
   authority to mint or to freeze.
 - **It checks the approval itself:** the amount is the sum of the builds; every build is this owner's, charged, 85 %, not taken back and old enough; the wallet is the owner's, signed by it (it verifies the signature again) and past its wait. The database checks the same things once more
-  when an attempt is written. So a false row in `payout` alone moves nothing.
+  when an attempt is written. So a false row in `owner_payout` alone moves nothing.
 - **One network:** the hash of the first block is in its settings and checked before every signature; the one of Solana's main network is refused in the code.
 
 *Patterns:* least privilege per workload, separation of duties (who approves cannot send, who sends cannot approve), pull instead of push. *Rejected:* a route in `billing-svc` or in this service that starts a transfer (that was #879's reason). A call from this service to `billing-svc` for the
 approvals (one more thing that can be reached, and "write before you send" would need a second store). A multi-signature wallet now (right for real money, theatre for test tokens).
+
+**What a transfer costs, and who pays.** A wallet that never held GRID has no token account for it. Our wallet opens that account and pays its rent (about 0.002 SOL), in the same transaction as the transfer, so there is still one signature and
+nothing half done. The rent belongs to the owner of the account: he gets it when he closes it. So that nobody earns by opening and closing:
+
+- for one wallet we pay the rent **once, ever** (a unique index of the database), and for one owner at most once in 30 days (ASSUMED), however many wallets he sets. If his wallet has no account and we do not pay again, the payout comes back with that reason, and his page says that he has to open the account himself;
+- fees and rent of all payouts together may take 0.1 SOL in a day (ASSUMED). Above that the payouts wait for the next day, with an alarm;
+- the service looks at its SOL and its GRID every hour and before each signature, and raises an alarm while there is still enough for 50 new accounts and three days of payouts. Too little for this one transfer: the payout **waits**, nothing is signed, nothing comes back.
+
+*Rejected:* asking the provider to open the account first (he would need SOL and a tool, and his first payout would fail). A second transaction that opens the account before the transfer (one more thing that can be lost half way).
 
 ### 8. Exactly one transfer
 
@@ -137,14 +146,21 @@ It looks at every start and before the first signature of a day. An operator ent
 |---|---|---|
 | **S** | A Mac or a customer claims to be somebody's Mac | the owner comes from `build-gateway`, which reads it from the pairing; `close` takes no other caller |
 | | A thief of a login enters his wallet | second sign-in, wait, mail, undo |
-| **T** | A row in `payout` is forged by whoever takes over `billing-svc` | what it can take is limited: the paying service checks builds, wallet signature and its own limits. Whole false builds it can still invent, up to the limit of a day: "Before real money" |
+| **T** | A row in `owner_payout` is forged by whoever takes over `billing-svc` | what it can take is limited: the paying service checks builds, wallet signature and its own limits. Whole false builds it can still invent, up to the limit of a day: "Before real money" |
 | | An earning is raised or moved to another owner | immutable by trigger, the share is a check of the database |
 | **R** | "I never got it" | every payout shows its builds and the signature that anyone can look up |
 | | "I did not stop him" | a stop, a refund and a freeze keep who and why for ever |
 | **I** | A provider learns who his customers are | his page shows the build's number, minutes and amount; no workspace, no name, no app |
 | | The key leaks | one pod, one file, no shell, no way in; a wallet with a few days in it; never in a log |
 | **D** | Many small payouts eat the fees; a node lies or is silent | the smallest payout; no answer means wait, never pay again |
+| | An owner closes his token account after every payout and keeps the rent, or sets a new wallet each time | rent once for a wallet, once in 30 days for an owner, a limit of the day for all |
+| | The wallet that sends has no SOL left | an alarm while there is still enough for 50 accounts; then the payouts wait |
 | **E** | The paying service is taken over | it can send what its wallet holds, and nothing else: no mint, no ledger, no other secret |
+
+## What the provider sees
+
+His page says earned, payable (with the day), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. For the page is the only place where he can be sure to see it:
+a wallet app may receive the test token and neither list it nor send it on, and the page says so in one sentence.
 
 ## Books, checked every day
 
@@ -161,9 +177,9 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 
 | # | Piece | Tests |
 |---|---|---|
-| a | Table `earning`; written by `close`, taken back by `refund`; `payout` and `payout_item` as tables; reading calls; the page with earned, payable, paid and the builds of each; old figures out | one build once; repeated and different close; **F** refund against payout at the same time; own Mac; unknown owner |
+| a | Table `earning`; written by `close`, taken back by `refund`; `owner_payout` and `owner_payout_item` as tables; reading calls; the page with earned, payable, paid and the builds of each; old figures out | one build once; repeated and different close; **F** refund against payout at the same time; own Mac; unknown owner |
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
-| c | The daily run in the ledger, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database |
+| c | The daily run in the ledger, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | From others: `build-gateway` sends owner and orderer with `close` | |
 
 ## Consequences
