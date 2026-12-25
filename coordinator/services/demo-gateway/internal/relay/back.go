@@ -32,15 +32,13 @@ type comeback struct {
 	kept    bool      // build-gateway has that hash: from here on the first key is worth nothing
 	line    int       // the number of its last connection
 	came    time.Time // that one
-	missing time.Time // since when it is away; zero: it is there, or never was
+	missing time.Time // since when it is away, or says nothing (stands); zero: it is there, or never was
 	returns bool      // build-gateway lets it come back
 	heard   *viewer   // of whom the last connection knew, if the direct way to him goes on
 	page    string    // the hash of the key of the visitor, when it came through this pod
 	moved   bool      // another pod has the demo
 	before  string    // the pod that had it, for as long as the device may still be there
 	gaps    []gap     // that build-gateway has not taken down yet, and the open one
-	// lifted are the fingers of `heard` that went up while the device was away.
-	lifted map[int]*wire.Short
 }
 
 // gap is a time in which nobody could use the phone. Its owner does not pay for that.
@@ -86,7 +84,7 @@ func (s *session) knows(as, hash string) bool {
 	return !s.closed && (as == control.AsViewer && s.page == hash || as == control.AsDevice && s.returns && s.key == hash)
 }
 
-// These need the lock of the session, up to lifts.
+// These need the lock of the session, up to told.
 
 func (s *session) mayReturn() bool { return s.key != "" && s.returns }
 
@@ -120,6 +118,7 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 		s.breaks(old.conn.lastPong())
 	}
 	s.device, s.had, s.line, s.came, s.missing, s.before = d, true, m.Line, time.Now(), time.Time{}, ""
+	d.asked = m.Again != ""
 	s.counts(s.came)
 	if s.key == "" {
 		s.key = m.Again
@@ -135,17 +134,7 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 	s.log.Info("the device of a demo is back", slog.Int("line", m.Line))
 	s.hub.count.lines.WithLabelValues("back").Inc()
 	if v != nil && v == s.heard && v.try.direct {
-		// He has seen the phone all the time, and his fingers are where they are. But one that went up meanwhile was told to the
-		// device only over the direct way, which may lose that.
-		d.hears, d.fingers = v, map[int]*wire.Short{}
-		d.mu.Lock()
-		go func(up map[int]*wire.Short) {
-			defer d.mu.Unlock()
-			for _, m := range up {
-				x, y := wire.Place(m)
-				s.toDevice(ctx, d, wire.Up(m.Finger, x, y))
-			}
-		}(s.lifted)
+		d.hears, d.fingers = v, map[int]*wire.Short{} // he has seen the phone all the time
 	} else {
 		// Whoever it has heard before is not there any more, or begins anew. Nothing of him comes before that.
 		d.part = true
@@ -168,7 +157,10 @@ func (s *session) breaks(at time.Time) bool {
 	if at.Before(s.came) {
 		at = s.came
 	}
-	s.device, s.missing, s.heard, s.lifted = nil, at, nil, map[int]*wire.Short{}
+	if !s.missing.IsZero() { // it has said nothing for a while already
+		at = s.missing
+	}
+	s.device, s.missing, s.heard = nil, at, nil
 	if v := s.viewer; v != nil && v.try.direct {
 		s.heard = v
 	}
@@ -178,6 +170,45 @@ func (s *session) breaks(at time.Time) bool {
 	s.sayWays()
 	s.sayMissing()
 	return true
+}
+
+// stands looks whether the line of the device is dead without a word of that, as it is when a router starts anew. It asks the device
+// each two seconds (asks), and one that lives answers, or sends pictures. Its connection is not ended for that: it may go on in a moment.
+func (s *session) stands(now time.Time) {
+	d := s.device
+	if d == nil || !d.asked {
+		return
+	}
+	heard := d.conn.lastHeard()
+	quiet := now.Sub(heard) >= s.hub.seconds(quietFor)
+	if quiet == !s.missing.IsZero() {
+		return
+	}
+	if quiet {
+		s.missing = heard
+		s.log.Warn("the device of a demo says nothing")
+	} else {
+		s.missing = time.Time{}
+		if v := s.viewer; v != nil && v.misses != "" && s.stateMsg != nil {
+			v.misses = ""
+			s.toViewer(s.stateMsg, false)
+		}
+	}
+	s.counts(heard)
+}
+
+// asks is for the time of one connection. The numbers say how old the rest is that comes to the device (toDevice).
+func (s *session) asks(ctx context.Context, d *device) {
+	tick := time.NewTicker(s.hub.seconds(askEvery))
+	defer tick.Stop()
+	for {
+		s.toDevice(ctx, d, wire.Simple(wire.Clock).Out)
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // sayMissing tells the visitor that nothing he does gets to the phone, and once more when that takes long. With
@@ -238,17 +269,6 @@ func (s *session) told(said []control.Gap) {
 		}
 	}
 	s.gaps = slices.DeleteFunc(s.gaps, func(g gap) bool { return g.told && g.Until != nil })
-}
-
-// lifts takes down which fingers of a visitor went up while the device is away.
-func (s *session) lifts(m *wire.Short) {
-	switch {
-	case m.Kind != wire.Touch || s.lifted == nil:
-	case m.Phase == "up":
-		s.lifted[m.Finger] = m
-	default:
-		delete(s.lifted, m.Finger)
-	}
 }
 
 func (s *session) hasMoved() bool {

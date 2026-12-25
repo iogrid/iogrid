@@ -143,6 +143,7 @@ func (t *try) message(x webrtc.DataChannelMessage) {
 	if !known || m.T == "alive" || !t.pace.Allow() { // what is too much comes through the relay
 		return
 	}
+	m.Till = time.Now().Add(ofUse) // it may have to wait for one before it, which only the relay brings
 	t.ways.with(t, func() { t.ways.do(t.ways.order.Direct(m)) })
 }
 

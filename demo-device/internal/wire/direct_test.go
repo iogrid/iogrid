@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
@@ -179,6 +180,31 @@ func TestOrder_Fingers(t *testing.T) {
 	o.Begin()
 	if got := o.Relay(touch("up", 0, 1)); len(got) != 1 {
 		t.Error("the first number of a new try is lost")
+	}
+}
+
+// What had to wait for one before it is not done when that took too long, and neither is that one. Its number counts all the same.
+func TestOrder_TooLate(t *testing.T) {
+	long, soon := time.Now().Add(-time.Millisecond), time.Now().Add(time.Hour)
+	key := func(n uint32, till time.Time) Message { return Message{T: "key", Key: "tab", N: n, Till: till} }
+	var o Order
+	o.Begin()
+	o.Direct(key(2, long))
+	o.Direct(key(3, soon))
+	if got := o.Relay(key(1, long)); len(got) != 1 || got[0].N != 3 {
+		t.Errorf("%+v", got)
+	}
+	for n := range uint32(3) {
+		if got := o.Relay(key(n+1, soon)); got != nil {
+			t.Errorf("a copy: %+v", got)
+		}
+	}
+	o.Relay(Message{T: "touch", Phase: "down", N: 4})
+	if got := o.Relay(Message{T: "touch", Phase: "move", N: 5, Till: long}); got != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := o.Relay(Message{T: "touch", Phase: "up", N: 6, Till: long}); len(got) != 1 {
+		t.Error("his finger stays down")
 	}
 }
 

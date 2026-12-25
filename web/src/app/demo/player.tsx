@@ -5,7 +5,7 @@ import { ArrowLeft, Hand, Keyboard, RefreshCw, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { FocusedHeading } from "@/components/visitor-message";
-import { demoState, isPhone, keepStart, recall, socketUrl } from "@/lib/demo/calls";
+import { demoState, isPhone, keepStart, recall, remember, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
 import { goOn, isLate } from "@/lib/demo/progress";
@@ -13,12 +13,13 @@ import { isCut, type DemoState, type FromServer, type Hello, type ToServer } fro
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
+  ENDING,
   NOT_ENDED,
   NOT_IN_THE_ANDROID_PHONE,
   NOT_THERE,
+  STILL_ENDING,
   TAKES_LONGER,
   THE_APP,
-  UNHEARD,
   UNKNOWN,
   ended,
   isKept,
@@ -78,7 +79,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
   const keysHelp = React.useId();
-  const [ending, setEnding] = React.useState(false);
+  const [ending, setEnding] = React.useState(() => recall().ending === true);
+  const wants = React.useRef(ending); // the same, for the connection
+  /** That takes longer than it should. */
+  const [slow, setSlow] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
   const ends = React.useRef({ onOver, onElsewhere });
@@ -126,7 +130,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         if (tries > 0) setWarning(undefined); // the next connection says it again if it is still so
         if (link === "open") {
           setBlocked(false);
-          if (Date.now() - back < BACK_FOR) tell({ t: "stay" });
+          // The service may have another pod now, which knows nothing of it.
+          if (wants.current) tell({ t: "end" });
+          else if (Date.now() - back < BACK_FOR) tell({ t: "stay" });
         }
         if (tries === 0 || tries % ASK_AFTER !== 0) return;
         void demoState(buildUrl, id, viewerKey).then((a) => {
@@ -180,14 +186,16 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     if (progress && progress.step !== recall().start?.step) keepStart(progress);
   }, [progress]);
 
-  // Also when the line comes back.
+  const end = () => {
+    setEnding(true);
+    wants.current = true;
+    remember({ ...recall(), ending: true }); // so a page that is loaded again goes on with it
+    tell({ t: "end" });
+  };
   React.useEffect(() => {
-    if (ending && lost === 0) tell({ t: "end" });
-  }, [ending, lost, tell]);
-  // Once it is said, it is over for him also without an answer. Before that it is not: a closed page ends no phone.
-  React.useEffect(() => {
+    setSlow(false);
     if (!ending || lost > 0) return;
-    const t = setTimeout(() => ends.current.onOver(UNHEARD), 3000);
+    const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
   }, [ending, lost]);
 
@@ -197,7 +205,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const waits = state?.state === "waiting";
   /** The machine has no line, and that takes long. */
   const away = device === "away";
-  useTitle(idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
+  useTitle(ending ? "Ending the demo" : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -219,9 +227,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const unsaid = ending && lost > 0;
-  const offline = unsaid
-    ? NOT_ENDED
+  const unended = !ending ? undefined : lost > 0 ? NOT_ENDED : slow ? STILL_ENDING : ENDING;
+  const offline = unended
+    ? unended
     : lost < 2
       ? undefined
       : blocked
@@ -234,8 +242,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
 
   const says = (
     <p role="status" className="sr-only">
-      {unsaid
-        ? NOT_ENDED
+      {unended
+        ? unended
         : lost > 1
           ? "The connection was lost. We are trying again."
           : picture
@@ -258,7 +266,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     />
   );
   // Here, so that it stays open when the picture comes. The button that opened it may be gone then.
-  const asks = <Question ref={question} onEnd={() => setEnding(true)} onClose={toPicture} />;
+  const asks = <Question ref={question} onEnd={end} onClose={toPicture} />;
 
   if (full) {
     return (

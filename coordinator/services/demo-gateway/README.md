@@ -47,7 +47,10 @@ away end none ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md), sectio
 - **The line of the machine breaks:** it comes back with a key of its own, whenever that is. The phone keeps its place for as long as its
   order stands: `build-gateway` says when that is over. The page says that the line is away, and after two minutes that this may take a while.
   From when until when nobody could use the phone goes to `build-gateway` with the renewal of the lease.
-- **`build-gateway` or its database is away:** the demos go on here for as long as that takes. New ones wait.
+- **The line is dead, and nobody says so:** the machine answers a `clock` every 2 s. After 6 s without a sign the visitor reads that the line is away, and what he does
+  goes nowhere. The machine throws away what comes more than 2 s late.
+- **`build-gateway` or its database is away:** the demos go on here for as long as that takes. New ones wait. Who presses "End" in that time ends his phone over the
+  line of the machine. When that is away too, he reads that it has not ended yet, and it ends as soon as one of the two is back.
 - **A roll-out:** a pod that is told to stop gives its demos back and closes both ends with 1012. They connect
   to the new pod. It is gone within seconds, and has `DEMO_GATEWAY_STOP_MINUTES` (five) for the case that
   `build-gateway` does not answer in that moment. `terminationGracePeriodSeconds` of the pod has to be a

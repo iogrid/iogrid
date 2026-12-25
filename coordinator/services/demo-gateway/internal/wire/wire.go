@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -74,6 +75,9 @@ const (
 
 	// Kept is the word of the relay to the device: from now on it comes back with its second key.
 	Kept Kind = "kept"
+	// Clock is the relay's question whether the line lives, which the device sends back. As a message it proves more than the
+	// answer to a ping: that one may come from a pod in between.
+	Clock Kind = "clock"
 )
 
 // The two states that no device says: its line broke, and it is expected back. Away: that takes long.
@@ -85,7 +89,8 @@ const (
 // Short is a short message that may be passed on.
 type Short struct {
 	Kind Kind
-	Out  []byte // the new message; nil when it is for the relay alone
+	Out  []byte    // the new message; nil when it is for the relay alone
+	At   time.Time // when it came, from a visitor
 
 	Finger int    // of a Touch
 	Phase  string // of a Touch
@@ -259,6 +264,11 @@ func FromDevice(raw []byte) (*Short, error) {
 // Simple is a message that has nothing but its kind.
 func Simple(k Kind) *Short {
 	return &Short{Kind: k, Out: []byte(`{"t":"` + string(k) + `"}`)}
+}
+
+// At puts in front of a message to the device when it came: in milliseconds since the device has connected.
+func At(out []byte, ms int64) []byte {
+	return append([]byte(`{"at":`+strconv.FormatInt(ms, 10)+`,`), out[1:]...)
 }
 
 // Up lifts a finger.

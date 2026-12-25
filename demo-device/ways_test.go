@@ -235,11 +235,19 @@ func TestDirectWay_WithoutTheRelay(t *testing.T) {
 	if g := h.next(); !isState(running)(g) {
 		t.Errorf("no state: %v", g.message)
 	}
-	h.send(`{"t":"touch","phase":"up","x":0.5,"y":0.375,"id":0,"n":3}`)
+	// He may have lifted his finger, and the word was lost: so it goes up now, and what is left of its way does nothing.
 	h.has("screen: touch move 0 0.50000 0.37500", "screen: touch up 0 0.50000 0.37500")
-	if n := strings.Count(strings.Join(h.calls(), "\n"), "screen: touch up"); n != 1 {
+	h.send(`{"t":"touch","phase":"move","x":0.5,"y":0.4,"id":0,"n":3}`, `{"t":"touch","phase":"up","x":0.5,"y":0.375,"id":0,"n":4}`)
+	h.send(`{"t":"touch","phase":"down","x":0.75,"y":0.5,"id":0,"n":5}`)
+	h.has("screen: touch down 0 0.75000")
+	all := strings.Join(h.calls(), "\n")
+	if strings.Contains(all, "0.40000") {
+		t.Error("his finger goes on in the middle of its way")
+	}
+	if n := strings.Count(all, "screen: touch up"); n != 1 {
 		t.Errorf("his finger went up %d times", n)
 	}
+	h.send(`{"t":"touch","phase":"up","x":0.75,"y":0.5,"id":0,"n":6}`)
 	h.send(`{"t":"way","try":1,"way":"relay"}`)
 	for _, g := range h.until("a picture of the relay", isPicture) {
 		if g.picture != nil && !isKeyFrame(g) {
@@ -248,7 +256,7 @@ func TestDirectWay_WithoutTheRelay(t *testing.T) {
 	}
 
 	// He does not see a picture directly any more: his finger goes up when the relay is lost.
-	h.send(`{"t":"touch","phase":"down","x":0.25,"y":0.5,"id":0,"n":4}`)
+	h.send(`{"t":"touch","phase":"down","x":0.25,"y":0.5,"id":0,"n":7}`)
 	h.has("screen: touch down 0 0.25000 0.50000")
 	_ = h.conn.CloseNow()
 	h.has("screen: touch down 0 0.25000 0.50000", "screen: touch up 0 0.25000 0.50000")

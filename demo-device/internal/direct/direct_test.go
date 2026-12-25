@@ -460,6 +460,20 @@ func TestDirect_Lost(t *testing.T) {
 	})
 }
 
+// One is lost on the direct way, and the line of the relay stands still just then. What came after it does not wait for ever.
+func TestDirect_WaitsTooLong(t *testing.T) {
+	d := begun(t)
+	d.direct()
+	d.phone.note(func() { d.phone.did = nil })
+	_ = d.him.Hand(`{"t":"key","key":"enter","n":2}`)
+	time.Sleep(ofUse + 200*time.Millisecond)
+	_ = d.him.Hand(`{"t":"key","key":"escape","n":3}`)
+	time.Sleep(200 * time.Millisecond)
+	d.relay(`{"t":"key","key":"tab","n":1}`)
+	d.phone.has(t, "what is not too late", func() bool { return slices.Equal(d.phone.did, []string{"keytab", "keyescape"}) })
+	d.ways.Close()
+}
+
 // Addresses inside of the house stay there. The machines of the tests have no others.
 func TestDirect_InnerAddresses(t *testing.T) {
 	defer func(d time.Duration) { wire.InnerToo, tryFor = true, d }(tryFor)

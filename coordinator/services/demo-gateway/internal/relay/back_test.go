@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
@@ -390,16 +388,20 @@ func TestGaps_FromTheLastSign(t *testing.T) {
 	last := time.Now()
 	e.eventually("nobody hears of it any more", v.has(isMissing))
 	noticed := time.Now()
-	// 15 seconds until it is asked for the first time, then 15 without an answer. One that cannot come back has 55 in all.
-	if took := noticed.Sub(last); took > 40*second {
+	if took := noticed.Sub(last); took > 12*second {
 		t.Errorf("he touches a dead picture for %d seconds", took/second)
+	}
+	// Its connection goes on for a while: up to 20 seconds. One that cannot come back has 55 in all.
+	e.eventually("the connection is ended", func() bool { return strings.Contains(e.logs.String(), "the line to the device of a demo broke") })
+	if took := time.Since(last); took > 40*second {
+		t.Errorf("it is ended after %d seconds", took/second)
 	}
 	e.back(p, 2)
 	if times := e.nobodyCould(); len(times) != 1 {
 		t.Fatalf("%v", times)
 	}
 	e.gate.do(func() {
-		if late := noticed.Sub(e.gate.gaps[0].From); late < 10*second {
+		if late := noticed.Sub(e.gate.gaps[0].From); late < 5*second {
 			t.Errorf("it begins %d seconds before somebody noticed", late/second)
 		}
 	})
@@ -518,50 +520,6 @@ func TestBack_WithoutBuildGateway(t *testing.T) {
 	e.notOver("after all that")
 }
 
-// He presses "End" while build-gateway is away, and the line of the machine too. He reads that it is over. The machine
-// knows nothing of that yet, and must not find its phone alive when it is back.
-func TestBack_EndThatNobodyHears(t *testing.T) {
-	e := newBack(t)
-	metrics := prometheus.NewRegistry()
-	p := e.pod(func(o *Options) { o.Registerer = metrics })
-	v, d := e.phone(p, p)
-	e.gate.do(func() { e.gate.away = true })
-	_ = d.conn.CloseNow()
-	e.eventually("he is told", v.has(isMissing))
-	v.send(`{"t":"end"}`)
-	v.closes("the end", websocket.StatusNormalClosure)
-	if got := v.last("demo"); !strings.Contains(got, control.EndedByVisitor) {
-		t.Errorf("he reads %s", got)
-	}
-	time.Sleep(30 * second)
-	device := func() int {
-		c, res, err := dial(p, "device", http.Header{"Authorization": {"Bearer " + secondKey}})
-		if err == nil {
-			_ = c.CloseNow()
-		}
-		if res == nil {
-			t.Fatal(err)
-		}
-		return res.StatusCode
-	}
-	if got := device(); got != http.StatusServiceUnavailable {
-		t.Errorf("the machine, while nobody can say anything: %d", got)
-	}
-	e.gate.do(func() { e.gate.away = false })
-	e.endsWith(control.EndedByVisitor)
-	if got := device(); got != http.StatusGone {
-		t.Errorf("the machine, after that: %d", got)
-	}
-	want := `
-# HELP demo_gateway_demos_ended_total Demos that ended in this pod, by reason.
-# TYPE demo_gateway_demos_ended_total counter
-demo_gateway_demos_ended_total{reason="ended_by_visitor"} 1
-`
-	if err := testutil.GatherAndCompare(metrics, strings.NewReader(want), "demo_gateway_demos_ended_total"); err != nil {
-		t.Error(err)
-	}
-}
-
 // More than ten minutes without build-gateway, or without its database: a phone notices nothing, neither then nor when
 // they are back.
 func TestBack_TenMinutesWithoutBuildGateway(t *testing.T) {
@@ -661,47 +619,6 @@ func TestBack_BuildGatewayIsRolledBack(t *testing.T) {
 	e.shows(v, d, 2)
 	if times := e.nobodyCould(); !near(times, 55) {
 		t.Errorf("nobody could use it for %v seconds", times)
-	}
-}
-
-// Without this header the program lets the app into the phone before its first key is spent.
-func TestBack_SaysKept(t *testing.T) {
-	for returns, want := range map[bool]string{true: "yes", false: ""} {
-		e := newBack(t)
-		e.gate.answer.Returns = returns
-		conn, res, err := dial(e.pod(), "device", http.Header{"Authorization": {"Bearer " + deviceKey}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = conn.CloseNow()
-		if got := res.Header.Get(saysKept); got != want {
-			t.Errorf("a build-gateway that takes the key %t: %q", returns, got)
-		}
-	}
-}
-
-// He sees the phone directly while the line of the machine is away, and lifts his finger. The direct channel may lose that.
-func TestBack_FingerGoesUpMeanwhile(t *testing.T) {
-	t.Parallel()
-	e := newBack(t)
-	e.gate.answer.Direct, e.gate.answer.Stun = true, []string{"stun.example:3478"}
-	p := e.pod()
-	v, d := e.phone(p, p)
-	e.goes(v, d, 1)
-	for id := range 2 {
-		v.send(fmt.Sprintf(`{"t":"touch","phase":"down","x":0.5%d,"y":0.5,"id":%d,"n":%d}`, id, id, id+1))
-	}
-	e.eventually("two fingers", d.has(`"n":2`))
-	_ = d.conn.CloseNow()
-	time.Sleep(3 * second)
-	v.send(`{"t":"touch","phase":"up","x":0.61,"y":0.5,"id":0,"n":3}`)
-	v.send(`{"t":"touch","phase":"up","x":0.62,"y":0.5,"id":1,"n":4}`)
-	v.send(`{"t":"touch","phase":"down","x":0.63,"y":0.5,"id":1,"n":5}`)
-	time.Sleep(3 * second)
-	d = e.back(p, 2)
-	e.eventually("the finger that is up", d.has(`{"t":"touch","phase":"up","x":0.61,"y":0.5,"id":0}`))
-	if d.has(`"id":1`)() || d.has("gone")() {
-		t.Errorf("the other one is down: %v", d.all())
 	}
 }
 

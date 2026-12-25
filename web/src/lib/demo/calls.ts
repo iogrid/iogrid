@@ -39,6 +39,8 @@ export interface Memory {
   key?: string;
   /** How far its start was when the last step began, so that a page that is loaded again does not begin at zero. */
   start?: Progress;
+  /** He has pressed "End", and nobody has said yet that it is over. Each new connection says it again. */
+  ending?: true;
 }
 
 function read(from: () => Storage): Memory & { at?: number } {

@@ -51,7 +51,7 @@ func vectors(t *testing.T, name string, atLeast int) {
 	if name == "vectors.json" { // what the relay itself says is the same for both kinds of phone
 		stun := []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
 		ours := map[string][]byte{"ways": MayTry(true, stun), "ways, no more": MayTry(false, stun), "direct": Try(1, stun), "way": ByRelay(1), "gone": Simple(Gone).Out,
-			"kept": Simple(Kept).Out, "state, while the line of the device is broken": []byte(Reconnecting), "state, when that takes long": []byte(Away)}
+			"kept": Simple(Kept).Out, "clock, as each message to a device that can come back begins": At(Simple(Clock).Out, 1234), "state, while the line of the device is broken": []byte(Reconnecting), "state, when that takes long": []byte(Away)}
 		for _, m := range file.Relay {
 			if string(ours[m.Name]) != m.Text {
 				t.Errorf("the relay says %s, want %s", ours[m.Name], m.Text)

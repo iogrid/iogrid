@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,7 @@ type session struct {
 	kick  chan struct{} // run has something to do
 	done  chan struct{}
 
-	idle, away, lease time.Duration
+	idle, away time.Duration
 
 	mu       sync.Mutex
 	viewer   *viewer
@@ -46,6 +47,7 @@ type session struct {
 	state    control.State
 	shown    string    // the state that the visitor was told last
 	reason   string    // it is over, and this is why
+	ended    bool      // its machine has ended, whatever build-gateway knows
 	leave    bool      // the pod stops and has nothing to lose here
 	begun    time.Time // the session
 	seen     time.Time // the visitor was there
@@ -53,7 +55,6 @@ type session struct {
 	touched  time.Time // the visitor did something
 	picture  time.Time // the first one was sent to him, or came while nobody looked
 	warned   string    // the warning that he sees
-	heldTill time.Time // the lease, on our side
 	closed   bool
 	silent   bool // build-gateway does not answer; only loop writes it
 	plain    bool // it did not know a field of the last call, and the next one has none of the newer ones; only loop
@@ -77,20 +78,25 @@ type device struct {
 	conn *socket
 	ask  chan struct{}        // for a key frame
 	why  websocket.StatusCode // it broke the rules, and has to hear this code, whoever closes
-	bye  bool                 // it has ended the connection itself: it does not come back
+	bye  bool                 // it has ended the connection itself, or said yes to our end: it does not come back
+	told bool                 // that its demo is over
+	yes  chan bool            // its answer to that, when Close has read it
+	shut bool                 // it was this side that has ended the connection
+	full atomic.Bool          // it took nothing any more, and the library has ended the connection for that
+	from time.Time            // its connection
 
+	asked bool // each two seconds, see asks
 	again bool // it has shown the key to come back with
 	listener
 }
 
-func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session {
+func newSession(h *Hub, id string, a *control.Answer) *session {
 	now := time.Now()
 	s := &session{
 		hub: h, id: id, epoch: a.Epoch, log: h.log.With(slog.String("demo_id", id)),
 		kick: make(chan struct{}, 1), done: make(chan struct{}), state: a.State, begun: now, seen: now,
-		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
+		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away),
 	}
-	s.heldTill = s.ours(asked)
 	s.returns, s.had, s.kept, s.before = a.Returns, a.Had, a.Had, a.Before
 	if a.Had { // it is on its way, from the pod that had the demo before
 		s.missing = now
@@ -127,11 +133,14 @@ func (s *session) loop() {
 		}
 		now := time.Now()
 		if s.hasMoved() {
+			if req := s.seenNow(); req.End == control.EndedByVisitor {
+				_, _ = s.hold(req) // his "End" counts, whichever pod brings it
+			}
 			s.log.Warn("demo dropped: another pod has it, and says so")
 			s.closeAll(websocket.StatusServiceRestart)
 			return
 		}
-		if now.After(s.heldTill) {
+		if s.silent {
 			s.endsAlone()
 		}
 		s.look(now)
@@ -179,17 +188,36 @@ func (s *session) loop() {
 	}
 }
 
-// endsAlone: the demo has ended by itself, and nobody could be told that for as long as the lease
-// lasts. The visitor is told, and the device, whose order ends with it. But the device may be away just now, and would
-// come back to a phone that nobody has ended. So the session stays, closed for everybody, until build-gateway knows.
+// endsAlone is for a demo that has ended here while build-gateway does not answer. The visitor reads that it is over when it is true,
+// and not before: when its machine has ended, which hears it here, or when build-gateway has taken it down. A machine that is away would come
+// back to a phone that nobody has ended, and this pod may be gone by then. His page waits, and says it again to whichever pod it finds.
+// The session goes on until build-gateway knows it, in any case.
 func (s *session) endsAlone() {
 	s.mu.Lock()
-	over, told := s.state, s.closed
+	over, d := s.state, s.device
 	over.State, over.Reason = control.Ended, s.reason
+	ends := s.reason != "" && !s.closed
+	sure := s.ended
+	if ends && !sure && d != nil && !d.told {
+		d.told = true
+		go func() { d.yes <- d.conn.Close(websocket.StatusNormalClosure, "") == nil && !d.full.Load() }() // for agreed
+	}
 	s.mu.Unlock()
-	if over.Reason != "" && !told {
+	if ends && sure {
 		s.tell(over)
 	}
+}
+
+// agreed says whether the device has said yes to the end of its demo. The library gives that word to whoever reads first: to readDevice,
+// which has set d.bye then, or to the Close of endsAlone. A pod in between says yes by itself, and that proves nothing.
+func (s *session) agreed(d *device) bool {
+	s.mu.Lock()
+	told := d.told
+	s.mu.Unlock()
+	if !told {
+		return d.bye
+	}
+	return d.conn.wire != nil && (d.bye || d.shut && <-d.yes)
 }
 
 // hears takes down whether build-gateway answers.
@@ -208,19 +236,10 @@ func (s *session) hears(err error) {
 
 func (s *session) hold(req control.Request) (*control.Answer, error) {
 	req.Relay, req.Epoch = s.hub.Self, s.epoch
-	asked := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.hub.seconds(renewEvery))
 	defer cancel()
-	a, err := s.hub.Control.Hold(ctx, s.id, req)
-	if err == nil {
-		s.heldTill = s.ours(asked)
-	}
-	return a, err
+	return s.hub.Control.Hold(ctx, s.id, req)
 }
-
-// ours is how long the demo is surely ours after a call that began at asked: counted from before
-// the call, and a second less than build-gateway counts.
-func (s *session) ours(asked time.Time) time.Time { return asked.Add(s.lease - s.hub.Second) }
 
 // seenNow is what build-gateway learns with the next renewal.
 func (s *session) seenNow() control.Request {
@@ -247,6 +266,7 @@ func (s *session) look(now time.Time) {
 	if s.reason != "" {
 		return
 	}
+	s.stands(now)
 	s.counts(now)
 	s.sayMissing()
 	if s.viewer != nil {
@@ -519,6 +539,7 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 		if m == nil {
 			continue
 		}
+		m.At = time.Now()
 		s.mu.Lock()
 		d := s.device
 		if s.viewer != v || s.reason != "" { // the page is open somewhere else, or it is over
@@ -543,9 +564,9 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.sayWays()
 			s.sayMissing()
 		default:
-			s.touched = time.Now()
-			if d == nil {
-				s.lifts(m)
+			s.touched = m.At
+			if !s.missing.IsZero() && !v.try.direct && m.Phase != "up" {
+				d = nil // nobody hears it now, and later he does not want it any more
 			}
 		}
 		s.mu.Unlock()
@@ -557,9 +578,21 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 
 // toDevice writes to the device. One that takes nothing is lost.
 func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
+	s.written(ctx, d, data, time.Now())
+}
+
+// written is toDevice for something that began at that time. The device sees by these numbers what comes too late: after a line that stood
+// still for a while all that he did in that time arrives at once.
+func (s *session) written(ctx context.Context, d *device, data []byte, at time.Time) {
+	if d.asked {
+		data = wire.At(data, max(at.Sub(d.from).Milliseconds(), 1))
+	}
 	to, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.hub.seconds(deviceTakes))
 	defer cancel()
 	if err := d.conn.Write(to, websocket.MessageText, data); err != nil {
+		if to.Err() != nil {
+			d.full.Store(true)
+		}
 		_ = d.conn.CloseNow() // and serveDevice sees that
 	}
 }
@@ -569,8 +602,12 @@ func (s *session) toDevice(ctx context.Context, d *device, data []byte) {
 func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d := &device{conn: conn, ask: make(chan struct{}, 1), again: again}
-	late := time.AfterFunc(s.hub.seconds(helloWithin), func() { _ = conn.Close(wire.CloseNoFirst, "") })
+	d := &device{conn: conn, from: time.Now(), ask: make(chan struct{}, 1), yes: make(chan bool, 1), again: again}
+	var tooLate websocket.StatusCode = wire.CloseNoFirst
+	if again {
+		tooLate = websocket.StatusServiceRestart // a bad line, and no reason to end a phone
+	}
+	late := time.AfterFunc(s.hub.seconds(helloWithin), func() { _ = conn.Close(tooLate, "") })
 	defer late.Stop()
 	// Before the hello nobody else knows of this connection, so it has to watch the session itself.
 	go func() {
@@ -588,9 +625,10 @@ func (s *session) serveDevice(ctx context.Context, conn *socket, again bool) {
 	go s.askDevice(ctx, d)
 
 	code := s.readDevice(ctx, d, late)
+	bye := s.agreed(d)
 	s.mu.Lock()
-	if s.device == d && !s.closed && (code != 0 || d.bye || !s.breaks(conn.lastSign())) {
-		d.why = code
+	if s.device == d && !s.closed && (code != 0 || bye || !s.breaks(conn.lastSign())) {
+		d.why, s.ended = code, true
 		s.endLocked(control.DeviceLost)
 	}
 	s.mu.Unlock()
@@ -605,7 +643,7 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 	for hello := false; ; {
 		kind, raw, err := d.conn.Read(ctx)
 		if err != nil {
-			d.bye = websocket.CloseStatus(err) == websocket.StatusNormalClosure
+			d.bye, d.shut = websocket.CloseStatus(err) == websocket.StatusNormalClosure, errors.Is(err, net.ErrClosed)
 			return 0
 		}
 		if pace.WaitN(ctx, len(raw)+100) != nil { // so that empty messages count too
@@ -644,6 +682,9 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 			}
 			hello = true
 			late.Stop()
+			if d.asked {
+				go s.asks(ctx, d)
+			}
 			s.askKey()
 			s.wake() // build-gateway takes down that the key is spent
 		}

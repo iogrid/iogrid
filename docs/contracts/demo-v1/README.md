@@ -71,7 +71,8 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
   opens the page then gets it at once.
 
 From the visitor to the relay itself: `{"t":"stay"}`, he is still here and the time without a touch begins again, and
-`{"t":"end"}`, the demo is over. The device cannot send any of these, and never gets one.
+`{"t":"end"}`: he wants it to end. It is over with the state `ended`, and that comes when the device or `build-gateway` has heard it. Until then the page
+says that it is not over yet, and sends `end` again in each new connection: another pod may have the demo by then. The device cannot send any of these, and never gets one.
 
 ## A line that breaks
 
@@ -90,17 +91,25 @@ key from the order works once, and what is in the app may read it. So the device
 - **No time ends the demo.** The relay waits for the device as long as its order stands. That ends when a person ends the demo, when the time without a touch is
   over that the maker of the link has set, when the machine ends, and when nothing was heard of its Mac for 15 minutes.
 - While `build-gateway` does not answer, the pod that has the demo lets in, without asking, the second key whose hash it knows
-  and the key of the visitor that opened the demo there. Who ends the demo in that time reads that it is over. The device is not told until `build-gateway` knows it
-  too: before that it gets `503` and tries again, and then `410`.
+  and the key of the visitor that opened the demo there. When he ends the demo in that time the device hears it from the pod, with 1000, and he reads that it is over when
+  the device has said yes to that. While the line of the device is away as well nobody can end the phone, so he does not read it. The pod goes on asking both. Once it is over, and
+  `build-gateway` does not know it yet, the device gets `503`, and after that `410`.
 - **When nobody could use the phone** is written down with the demo, from the last sign of the device to its next `hello`. Not while a direct way goes on.
 - **The device tries for as long as it runs:** at once, then with pauses that grow to 5 s and are never quite the same. `410` and 1000 end it, and so does its
   order. A no for good are `401`, `409` for the second key, and at the end of a connection 1009, 4400, 4401 and 4409. Nothing else is, once it has been
   connected: an entry that has just started says `404`, and 4408 says only that the line was too slow. A first connection that nobody answers at all is
   given up after 20 s. A device that has had no connection for 24 hours ends itself: its order ended long ago, or nobody can reach it any more.
-- **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken. After 20 s when the relay's answer had the
-  header `Iogrid-Demo-Kept`. What was on its way to it for longer than that is never done.
+- **Is the line alive?** A router that starts anew ends no connection, it only lets nothing through. So the relay sends `{"t":"clock"}` to a device whose `hello` had
+  `again`, right after that and then every 2 s, and the device sends it back, `{"t":"clock"}`, at once. When the relay has heard nothing at all from it for 6 s, the visitor gets
+  `reconnecting`, and of what he does through the relay only an `up` still goes to the device. The connection stays: when something comes again, he gets the last `state`. A device that has
+  got a `clock` in this connection takes the line for broken when it reads nothing for 10 s. An older relay sends none, and there it waits for 40 s.
+- **What comes too late is not done.** When such a line lives again, all that he did in the meantime comes at once, on whatever the phone shows by then: a button that pays, for
+  example. So each message to a device with `again` begins with `"at"`, the milliseconds from its connection to the moment in which this came to the relay from the visitor. The clocks need
+  not agree: the device takes the message that was fastest in the last 30 to 60 s for one that nothing has held up, and does nothing that needed 2 s more than that. Only an `up` is always done, and
+  each number `n` counts, whether it was done or not. What waits for a number that is missing is not done after 2 s either. Without `at`, from an older relay, all of it is done.
 - **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.
-- **Fingers.** When the line breaks the device lifts all of them. After it is back the relay drops the rest of a touch whose `down` was before the break.
+- **Fingers.** When the line breaks the device lifts all of them, but for a visitor who has the direct way. With each new connection it lifts all, for him too: the word that he has lifted
+  one may be lost on the direct way, and nobody else has told it. The rest of a touch whose `down` was before the break does nothing.
 - A device without `again`, or a `build-gateway` that knows nothing of it: the demo ends with the line, as before.
 
 ## The direct way
@@ -152,14 +161,14 @@ ready for them from `direct` on. The page waits for the `offer`, because the rel
 over both ways, with the same number,** as long as the try lasts, and only through the relay after it. The device does each number once, in their
 order. One that is ahead of its turn waits for the relay, where all of them come, in their order. A gap in the relay's row is one that the
 relay has dropped. So nothing is lost when the direct way dies, nothing is done twice, and the relay still sees with its own eyes whether
-somebody is there. `order` in the vectors has examples.
+somebody is there. `order` in the vectors has examples. What has waited for 2 s is not done any more.
 
 ### Limits of the direct way
 
 | | |
 |---|---|
 | the demo | the same limits as ever, and the relay's: it closes the socket of the device, and the device closes both ways. So does a device that has heard nothing from the relay for 40 s, not even a ping |
-| the device's line to the relay | when it breaks, whoever sees the picture directly goes on for up to 40 s, and longer when the line is back by then. In that time nobody brings what the channel has lost: after 0.2 to 0.4 s the device goes on without it. When the way ends meanwhile, the device says `way` `relay` with its next connection. A try that is not that far is over |
+| the device's line to the relay | when it breaks, whoever sees the picture directly goes on for up to 40 s, and longer when the line is back by then. In that time nobody brings what the channel has lost: after 0.2 to 0.4 s the device goes on without it. With its next connection his fingers go up. When the way ends meanwhile, the device says `way` `relay` with it. A try that is not that far is over |
 | the visitor's socket | when it ends the direct way ends with it (`gone`). The next one begins with `direct`, as a new try |
 | from `direct` to the picture | 10 s, then the page sends `way` `relay`. The next try at the earliest 5 s after one that had worked or that ended in a tab that was not seen, else after 60 s |
 | tries | 10 in one connection of the visitor; the relay drops more |
@@ -178,7 +187,7 @@ missing field) ends the connection.
 | visitor | 120 messages a second; faster ones wait |
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
 | slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
-| silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there. A device that can come back gets one every 5 s, and three without an answer within 5 s end its connection: that costs it nothing, and its visitor knows sooner that nobody hears him |
+| silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there. A device that can come back gets one every 5 s, and three without an answer within 5 s end its connection: that costs it nothing. Its visitor knows it after 6 s ([is the line alive?](#a-line-that-breaks)) |
 | sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 
 ## Close codes
@@ -191,7 +200,7 @@ missing field) ends the connection.
 | 1013 | too many connections, try again later |
 | 4400 | a broken message |
 | 4401 | no such demo, or the wrong key |
-| 4408 | the first message did not come in time, or many others came in the meantime |
+| 4408 | the first message did not come in time, or many others came in the meantime. A device that has shown its second key gets 1012 for that: a slow line ends no phone |
 | 4409 | the visitor has the demo open somewhere else; a newer connection of the device is there |
 
 Before a connection stands, HTTP tells the same: `400` without the sub-protocol, `401` wrong key, `403` wrong `Origin`,

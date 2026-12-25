@@ -1257,7 +1257,7 @@ func (g *silentGate) Hold(ctx context.Context, id string, r control.Request) (*c
 }
 
 // A question that hangs has its end, also long after the lease: else nobody would hear that
-// build-gateway is there again. And who ends his demo meanwhile hears that it is over.
+// build-gateway is there again. And who ends his demo meanwhile hears that it is over when it is.
 func TestLease_QuestionsThatHang(t *testing.T) {
 	e := newEnv(t)
 	g := &silentGate{gateway: e.gate}
@@ -1271,11 +1271,15 @@ func TestLease_QuestionsThatHang(t *testing.T) {
 	e.gate.do(func() { asked = e.gate.calls })
 	e.eventually("it asks again", func() (yes bool) { e.gate.do(func() { yes = e.gate.calls > asked }); return })
 	hangs(true)
-	from := time.Now()
 	v.send(`{"t":"end"}`)
+	time.Sleep(25 * second)
+	if v.has("ended")() {
+		t.Error("nobody knows that he has ended it")
+	}
+	hangs(false)
 	v.closes("he ends it", websocket.StatusNormalClosure)
-	if took := time.Since(from); took > 25*second || !v.has(`"reason":"ended_by_visitor"`)() {
-		t.Errorf("after %d s: %v", took/second, v.all())
+	if !v.has(`"reason":"ended_by_visitor"`)() {
+		t.Error(v.all())
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

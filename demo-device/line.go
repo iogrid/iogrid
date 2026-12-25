@@ -77,18 +77,19 @@ func (d *demo) serve(ctx context.Context, conn *websocket.Conn, ways *direct.Way
 			d.line.Greeted() // the first one is our hello
 		}
 	}()
-	silence := d.silence
-	if d.line.Awaits() {
-		silence /= 2
-	}
+	d.asked.Store(false)
 	go func() {
-		tick := time.NewTicker(silence / 10)
+		tick := time.NewTicker(d.silence / 40)
 		defer tick.Stop()
 		for {
 			select {
 			case <-sends.Done():
 				return
 			case <-tick.C:
+			}
+			silence := d.silence
+			if d.asked.Load() {
+				silence /= 4
 			}
 			if time.Since(time.Unix(0, d.heard.Load())) > silence {
 				d.log("the relay is silent")
@@ -160,6 +161,9 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn, ways *direct.Ways
 		switch m.T {
 		case "kept":
 			d.line.Kept()
+		case "clock":
+			d.asked.Store(true)
+			d.out.message(wire.Clock)
 		case "keyframe":
 			d.tell("keyframe")
 		case "quality":

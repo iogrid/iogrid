@@ -5,6 +5,7 @@ package wire
 import (
 	"encoding/binary"
 	"encoding/json"
+	"time"
 )
 
 const (
@@ -20,7 +21,10 @@ const (
 	header = 16
 )
 
-// Message is one from the visitor, or one from the relay itself: keyframe, gone, kept, and what it says when the
+// Clock goes back to the relay, which sees by it that this side lives.
+var Clock = []byte(`{"t":"clock"}`)
+
+// Message is one from the visitor, or one from the relay itself: keyframe, gone, kept, clock, and what it says when the
 // visitor's page is to try a direct way.
 type Message struct {
 	T     string  `json:"t"`
@@ -36,6 +40,10 @@ type Message struct {
 	Kbps  int     `json:"kbps"`
 	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.
 	N uint32 `json:"n"`
+	// At is when it came to the relay, in ms since this side has connected. 0: a relay of before.
+	At int64 `json:"at"`
+	// Till is how long it is of use, zero: for ever.
+	Till time.Time `json:"-"`
 
 	// The direct way: direct, answer, candidate, way.
 	Try         int      `json:"try"`

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -97,7 +98,12 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			a.AwaySince = &since
 		}
 	} else if r.Epoch != g.epoch || r.Relay != g.holder {
-		return nil, control.ErrLost
+		if r.End != control.EndedByVisitor {
+			return nil, control.ErrLost
+		}
+		g.answer.State.State, g.answer.State.Reason = control.Ended, r.End
+		a.State = g.answer.State
+		return &a, nil
 	}
 	g.till = time.Now().Add(time.Duration(a.LeaseSeconds) * second)
 	for _, said := range r.Gaps {
@@ -228,12 +234,14 @@ type end struct {
 
 	mu       sync.Mutex
 	texts    []string
+	stamps   []string // the messages that say when, as they came
 	pictures []uint32 // their numbers
 	wrong    string   // a picture that could not be shown
 	code     websocket.StatusCode
 	closed   chan struct{}
 	slow     atomic.Bool
 	deaf     atomic.Bool // reads one more message, and then none
+	mute     atomic.Bool // sends no clock back
 }
 
 func dial(p *pod, path string, h http.Header) (*websocket.Conn, *http.Response, error) {
@@ -270,6 +278,10 @@ func (e *env) deviceWith(p *pod, key string) *end {
 
 const hello = `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}`
 
+const clock = `{"t":"clock"}`
+
+var stamp = regexp.MustCompile(`^\{"at":([0-9]+),`)
+
 func (c *end) read() {
 	defer close(c.closed)
 	var last uint32
@@ -286,6 +298,17 @@ func (c *end) read() {
 			c.code = websocket.CloseStatus(err)
 			c.mu.Unlock()
 			return
+		}
+		if at := stamp.Find(raw); kind == websocket.MessageText && at != nil { // to a device that can come back
+			c.stamps = append(c.stamps, string(raw))
+			raw = append([]byte("{"), raw[len(at):]...)
+		}
+		if string(raw) == clock {
+			c.mu.Unlock()
+			if !c.mute.Load() {
+				_ = c.conn.Write(bg, kind, raw)
+			}
+			continue
 		}
 		if kind == websocket.MessageText {
 			c.texts = append(c.texts, string(raw))

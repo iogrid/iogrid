@@ -46,6 +46,8 @@ const (
 	backEvery   = 5 // these three for a device that can come back: it loses nothing when its connection is ended by mistake
 	backWithin  = 5
 	backRounds  = 3
+	askEvery    = 2 // and each time it answers. One that says nothing for quietFor may have a dead line
+	quietFor    = 6
 	afterBye    = 30  // to open a page again that was closed
 	awayAfter   = 120 // the visitor is told that the line of his phone may take a while
 
@@ -254,27 +256,47 @@ func accept(w http.ResponseWriter, r *http.Request, limit int64) (*socket, error
 		return nil, err
 	}
 	conn.SetReadLimit(limit)
-	return &socket{Conn: conn, tcp: taken.tcp}, nil
+	return &socket{Conn: conn, tcp: taken.tcp, wire: taken.wire}, nil
 }
 
 // hijacked remembers the connection under a WebSocket.
 type hijacked struct {
 	http.ResponseWriter
-	tcp net.Conn
+	tcp  net.Conn
+	wire *heardOn
+}
+
+// heardOn knows when the last bytes came: a picture may be on its way for a while, and until then no message has come.
+type heardOn struct {
+	net.Conn
+	at atomic.Int64
+}
+
+func (c *heardOn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.at.Store(time.Now().UnixNano())
+	}
+	return n, err
 }
 
 func (h *hijacked) Hijack() (conn net.Conn, b *bufio.ReadWriter, err error) {
 	conn, b, err = http.NewResponseController(h.ResponseWriter).Hijack()
-	h.tcp = conn
-	return conn, b, err
+	if err != nil {
+		return nil, nil, err
+	}
+	h.tcp, h.wire = conn, &heardOn{Conn: conn}
+	return h.wire, b, nil
 }
 
 // socket is a connection that knows how many messages came in.
 type socket struct {
 	*websocket.Conn
 	tcp   net.Conn // to end it while a Close waits: CloseNow does nothing then
+	wire  *heardOn // nil: only a message proves that its other end is there
 	gone  func()   // of a stranger: ends what still goes on for him
 	heard atomic.Int64
+	last  atomic.Int64              // when the last message came
 	quiet atomic.Bool               // it has not answered the last ping in time
 	pong  atomic.Pointer[time.Time] // the last answer to one
 	sign  atomic.Pointer[time.Time] // the same, of a connection that alive has ended
@@ -296,10 +318,20 @@ func (s *socket) lastPong() time.Time {
 	return time.Time{}
 }
 
+// lastHeard is when the other end has sent something.
+func (s *socket) lastHeard() time.Time {
+	at := s.last.Load()
+	if s.wire != nil {
+		at = max(at, s.wire.at.Load())
+	}
+	return time.Unix(0, at)
+}
+
 func (s *socket) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
 	kind, raw, err := s.Conn.Read(ctx)
 	if err == nil {
 		s.heard.Add(1)
+		s.last.Store(time.Now().UnixNano())
 	}
 	return kind, raw, err
 }
@@ -475,6 +507,7 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.wire = nil // that pod lives, whatever is behind it
 	defer func() { _ = conn.CloseNow() }()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
@@ -510,7 +543,7 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 	case <-limit.Done():
 		return nil, "", nil, errFull
 	}
-	asked, hash := time.Now(), control.Hash(key)
+	hash := control.Hash(key)
 	// Not cut off when he has to go: the lease may be ours by then, and nobody would have it.
 	a, err = h.Control.Hold(context.WithoutCancel(ctx), id, control.Request{Relay: h.Self, As: as, KeySHA256: hash})
 	<-checks
@@ -537,7 +570,7 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 		}
 		return nil, "", nil, fault.Away("this pod has a lease without a session")
 	}
-	s = newSession(h, id, a, asked)
+	s = newSession(h, id, a)
 	s.learns(as, hash)
 	h.mu.Lock()
 	old, stopping := h.sessions[id], h.stopping

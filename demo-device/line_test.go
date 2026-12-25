@@ -326,8 +326,13 @@ func TestLine_NobodyAnyMore(t *testing.T) {
 
 // The system does not say that a line is dead when nothing goes out. The pings of the relay say that it is not.
 func TestLine_SilentRelay(t *testing.T) {
-	w, _ := newLineWorld(t, 3*time.Second, 0) // and half of that for a relay that says `kept`: it asks more often
+	w, _ := newLineWorld(t, 6*time.Second, 0) // and a quarter of that for a relay that asks each two seconds
 	w.begins(1)
+	time.Sleep(2 * time.Second)
+	w.send(`{"at":7,"t":"clock"}`)
+	if g := w.next(); len(g.message) != 1 || g.message["t"] != "clock" {
+		t.Errorf("it answers %v", g.message)
+	}
 	_ = w.conn.CloseRead(t.Context())
 	for range 20 { // it leaves the answer out behind something that it has just sent
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -344,6 +349,13 @@ func TestLine_SilentRelay(t *testing.T) {
 	w.begins(2)
 	if took := time.Since(from); took > 2900*time.Millisecond {
 		t.Errorf("it noticed that after %s", took)
+	}
+	// The next relay is one of before. It says something each 15 seconds only.
+	_ = w.conn.CloseRead(t.Context())
+	select {
+	case <-w.relay.conns:
+		t.Error("it is given up as if it had to say more")
+	case <-time.After(3 * time.Second):
 	}
 	_ = w.conn.CloseNow()
 }

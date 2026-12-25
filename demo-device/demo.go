@@ -40,7 +40,7 @@ type settings struct {
 	// first is how long the first connection is tried when nobody answers at all.
 	first time.Duration
 	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s. One that
-	// says `kept` sends one every 5 s, and has half of that. What the visitor did before then and that comes only now is not done any more.
+	// sends `clock` does so every 2 s, and has a quarter of that.
 	silence time.Duration
 }
 
@@ -82,6 +82,7 @@ type demo struct {
 	line  *line.Line   // to the relay (line.go)
 	heard atomic.Int64 // when the relay was there
 	sent  atomic.Int64 // when the last message to it was given to the system; in the time to come while it is not
+	asked atomic.Bool  // this relay sends `clock`
 	sign  string       // the file that says: the visitor sees the sign, not the app
 
 	// Only act has these.

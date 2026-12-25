@@ -82,7 +82,7 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
       return;
     }
     const { id, viewer_key: viewerKey, ...first } = answer.value;
-    remember({ ...recall(), id, key: viewerKey, start: undefined });
+    remember({ ...recall(), id, key: viewerKey, start: undefined, ending: undefined });
     setStage({ at: "demo", id, viewerKey, first });
   };
 

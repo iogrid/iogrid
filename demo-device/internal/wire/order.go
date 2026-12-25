@@ -3,6 +3,7 @@ package wire
 import (
 	"maps"
 	"slices"
+	"time"
 )
 
 // Order puts what the visitor does into one row. While a direct way is tried or in use, the page numbers
@@ -76,13 +77,19 @@ func (o *Order) Skip() []Message {
 
 // Gone lifts the fingers of a visitor who is not there any more.
 func (o *Order) Gone() (now []Message) {
+	now = o.Lift()
+	o.early = nil // but not the numbers: a copy of what is done already may still be on its way
+	return now
+}
+
+// Lift is for a time in which nobody knows whether he has lifted them himself.
+func (o *Order) Lift() (now []Message) {
 	for _, m := range o.down {
 		if m.T != "" {
 			m.Phase, m.N = "up", 0
 			now = o.does(now, m)
 		}
 	}
-	o.early = nil // but not the numbers: a copy of what is done already may still be on its way
 	return now
 }
 
@@ -99,7 +106,12 @@ func (o *Order) waiting(now []Message) []Message {
 	}
 }
 
+// does leaves out what comes too late: he does not want it any more, and what is under his finger may be something else by now.
+// Only a finger always goes up.
 func (o *Order) does(now []Message, m Message) []Message {
+	if m.Phase != "up" && !m.Till.IsZero() && time.Now().After(m.Till) {
+		return now
+	}
 	if m.T == "touch" && m.ID >= 0 && m.ID < len(o.down) {
 		if m.Phase != "down" && o.down[m.ID].T == "" {
 			return now // it is up. The relay did not know that yet, or its `down` was lost

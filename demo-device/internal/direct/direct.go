@@ -75,6 +75,8 @@ type Ways struct {
 
 	mu     sync.Mutex // also around each call of the phone
 	order  wire.Order
+	delay  delay
+	late   bool // the last thing that he did came too late
 	way    Way
 	try    *try          // the one that goes on
 	last   int           // the number of the last one in this connection of the visitor
@@ -94,11 +96,22 @@ func New(p Phone, log func(format string, args ...any)) *Ways {
 // Relayed takes each message that the relay's socket brings, in its order. false: this one is not about the
 // ways or the fingers (keyframe, quality, codec), and the program does it itself.
 func (w *Ways) Relayed(m wire.Message) bool {
+	now := time.Now()
 	w.Heard()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	var old time.Duration
+	if m.At > 0 {
+		old = w.delay.of(m.At, now)
+		m.Till = now.Add(ofUse - old)
+	}
 	switch m.T {
 	case "touch", "text", "key", "button", "rotate", "restart":
+		if late := old > ofUse; late != w.late {
+			if w.late = late; late {
+				w.log("what the visitor does comes %.1f s late, and is not done", old.Seconds())
+			}
+		}
 		w.do(w.order.Relay(m))
 	case "gone":
 		w.end("the visitor is not there any more", false)
@@ -242,11 +255,13 @@ func (w *Ways) Lost() {
 }
 
 // Back says that there is a connection again. The relay hears of a try that has ended meanwhile: it may
-// still take the visitor for one who sees the picture directly.
+// still take the visitor for one who sees the picture directly. All fingers go up, also when the direct way goes on: the word
+// that he has lifted one may be lost there, and the relay has not told it to anybody.
 func (w *Ways) Back() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.away = false
+	w.away, w.delay = false, delay{}
+	w.do(w.order.Lift())
 	if w.untold > 0 {
 		w.phone.Say(wire.ByRelay(w.untold))
 		w.untold = 0

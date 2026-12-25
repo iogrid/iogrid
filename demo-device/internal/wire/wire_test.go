@@ -75,7 +75,7 @@ func TestContract(t *testing.T) {
 	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
 	for _, m := range file.Relay {
 		if m.To == "device" {
-			known += m.Name + " "
+			known += strings.TrimSuffix(strings.Fields(m.Name)[0], ",") + " "
 			file.Vectors = append(file.Vectors, vector{Name: m.Name, From: "visitor", Text: m.Text, Does: "pass"})
 		}
 	}

@@ -173,7 +173,7 @@ func (s *session) hand(ctx context.Context, d *device, v *viewer, m *wire.Short)
 			d.fingers[m.Finger] = m
 		}
 	}
-	s.toDevice(ctx, d, m.Out)
+	s.written(ctx, d, m.Out, m.At)
 }
 
 // gone tells the device that the connection of this visitor has ended.

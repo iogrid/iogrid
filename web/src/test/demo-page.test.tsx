@@ -1001,19 +1001,45 @@ describe("a demo", () => {
     expect(screen.getByText("The machine is being deleted, along with everything you typed.")).toBeVisible();
   });
 
-  it("says it again when the line comes back, and promises only what is sure", async () => {
+  it("says it again in each new connection, and that it is over when it is", async () => {
     vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     act(() => Socket.all[0]!.onclose!({ code: 1006 }));
     await press("Stop waiting");
     await press("End it");
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
-    expect(Socket.all).toHaveLength(2);
-    expect(Socket.all[1]!.sent).toEqual([]);
-    say({ t: "demo", ...demo });
-    expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+    for (const n of [1, 2]) {
+      await wait(1000);
+      expect(Socket.all).toHaveLength(n + 1);
+      expect(Socket.all[n]!.sent).toEqual([]);
+      say({ t: "demo", ...demo });
+      expect(Socket.all[n]!.sent).toEqual([{ t: "end" }]);
+      await wait(5_000); // the service hears it, and reaches neither the machine nor whoever keeps the demos
+      expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
+      expect(screen.getAllByText(/^The demo has not ended yet, because we cannot reach its Mac\./)).toHaveLength(2);
+      if (n === 1) act(() => Socket.all[1]!.onclose!({ code: 1012 })); // another pod has it now
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
-    expect(screen.getByText(/not heard back yet.* deleted in a few minutes/)).toBeVisible();
+    expect(sessionStorage.getItem("iogrid-demo"), "the next demo does not end by itself").not.toContain("ending");
+  });
+
+  it("an end that nobody has heard goes on when the page is loaded again, and in a phone's next tab", async () => {
+    isPhone();
+    cleanup();
+    open("");
+    await press("Stop waiting");
+    await press("End it");
+    expect(screen.getAllByText("We are ending the demo.")).toHaveLength(2);
+    for (const reload of [() => {}, () => sessionStorage.clear()]) {
+      cleanup();
+      reload();
+      open("");
+      say({ t: "demo", ...demo, state: "running" });
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
+      expect(screen.getAllByText("We are ending the demo.")).toHaveLength(2);
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(localStorage.getItem("iogrid-demo")).toBeNull();
   });
 
   it("an end that nobody can hear yet is no end, however long that takes", async () => {
