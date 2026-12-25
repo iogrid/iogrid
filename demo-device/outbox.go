@@ -26,6 +26,7 @@ type outbox struct {
 	more    chan struct{}
 	needKey bool
 	asked   bool // for that key frame
+	alone   bool // there is no connection
 	now     func() time.Time
 	// late is called when the connection is slower than the pictures.
 	late func()
@@ -50,6 +51,11 @@ func (o *outbox) message(data []byte) {
 
 func (o *outbox) picture(data []byte, key bool) {
 	o.mu.Lock()
+	if o.alone { // that is not a slow line
+		o.dropped++
+		o.mu.Unlock()
+		return
+	}
 	now := o.now()
 	behind := false
 	for _, p := range o.waiting {
@@ -101,9 +107,17 @@ func (o *outbox) restart(first ...[]byte) {
 	for _, m := range first {
 		o.waiting = append(o.waiting, parcel{data: m})
 	}
-	o.needKey, o.asked = true, false
+	o.needKey, o.asked, o.alone = true, false, false
 	o.mu.Unlock()
 	o.wake()
+}
+
+// lost is for the time without a connection: nothing waits for the next one.
+func (o *outbox) lost() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.drop()
+	o.alone = true
 }
 
 // rest is for the time in which the pictures go directly: none waits here, and nobody asks for one.

@@ -48,7 +48,7 @@ func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
 		}
 	})
 	g.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(g.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), again: 2 * time.Second})
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second})
 	must(t, g.demo.forAndroid())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
@@ -203,7 +203,7 @@ func TestAndroidWaitsForHello(t *testing.T) {
 	w.relay.say(503)
 	log.SetOutput(w.log)
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: phone.File(theApp), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), again: 20 * time.Second})
+		work: t.TempDir(), reports: t.TempDir(), first: 20 * time.Second})
 	must(t, w.demo.forAndroid())
 	go func() { w.ended <- w.demo.run(t.Context()) }()
 	phone.Has("adb shell dumpsys statusbar")

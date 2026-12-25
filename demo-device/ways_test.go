@@ -208,24 +208,51 @@ func TestDirectWay_AndJPEG(t *testing.T) {
 	}
 }
 
-// When the connection to the relay is lost, the direct way ends with it, and his finger is lifted.
-func TestDirectWay_EndsWithTheRelay(t *testing.T) {
+// The connection to the relay is lost, and the visitor sees the phone directly: he goes on, with his finger on
+// the glass.
+func TestDirectWay_WithoutTheRelay(t *testing.T) {
 	h := visited(t, "h264")
 	h.picture()
 	h.him.Sees()
+	h.has("screen: keyframe", "screen: kbps 2500")
 	must(t, h.him.Hand(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0,"n":1}`))
 	h.has("screen: touch down 0 0.50000 0.25000")
-	from := time.Now()
-	_ = h.conn.Close(websocket.StatusServiceRestart, "")
-	h.connected()
-	h.has("screen: touch up 0 0.50000 0.25000")
-	if took := time.Since(from); took > 3*time.Second {
-		t.Errorf("it took %v", took)
+	h.relay.say(503)
+	_ = h.conn.CloseNow()
+	time.Sleep(time.Second)
+	for len(h.him.Pictures) > 0 {
+		<-h.him.Pictures
 	}
-	// The next connection begins as each does: with hello, and a picture through the relay.
+	h.picture()
+	must(t, h.him.Hand(`{"t":"touch","phase":"move","x":0.5,"y":0.375,"id":0,"n":2}`))
+	h.has("screen: touch move 0 0.50000 0.37500")
+
+	h.relay.say(0)
+	h.connected()
 	if g := h.next(); !isHello(800, "avc1.42e028")(g) {
 		t.Errorf("no hello: %v", g.message)
 	}
+	if g := h.next(); !isState(running)(g) {
+		t.Errorf("no state: %v", g.message)
+	}
+	h.send(`{"t":"touch","phase":"up","x":0.5,"y":0.375,"id":0,"n":3}`)
+	h.has("screen: touch move 0 0.50000 0.37500", "screen: touch up 0 0.50000 0.37500")
+	if n := strings.Count(strings.Join(h.calls(), "\n"), "screen: touch up"); n != 1 {
+		t.Errorf("his finger went up %d times", n)
+	}
+	h.send(`{"t":"way","try":1,"way":"relay"}`)
+	for _, g := range h.until("a picture of the relay", isPicture) {
+		if g.picture != nil && !isKeyFrame(g) {
+			t.Error("the relay's pictures begin without a key frame, or before he wants them")
+		}
+	}
+
+	// He does not see a picture directly any more: his finger goes up when the relay is lost.
+	h.send(`{"t":"touch","phase":"down","x":0.25,"y":0.5,"id":0,"n":4}`)
+	h.has("screen: touch down 0 0.25000 0.50000")
+	_ = h.conn.CloseNow()
+	h.has("screen: touch down 0 0.25000 0.50000", "screen: touch up 0 0.25000 0.50000")
+	h.connected()
 	h.until("a picture", isKeyFrame)
 	if err := h.end(); err != nil {
 		t.Error(err)

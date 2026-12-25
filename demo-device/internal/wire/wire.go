@@ -20,7 +20,7 @@ const (
 	header = 16
 )
 
-// Message is one from the visitor, or one from the relay itself: keyframe, gone, and what it says when the
+// Message is one from the visitor, or one from the relay itself: keyframe, gone, kept, and what it says when the
 // visitor's page is to try a direct way.
 type Message struct {
 	T     string  `json:"t"`
@@ -71,10 +71,21 @@ type Device struct {
 	Platform string
 }
 
+// Line is for the relay alone.
+type Line struct {
+	// Again is the SHA-256 (hex) of the key with which this program comes back when its line breaks.
+	Again string
+	// Number of this connection, from 1. The relay takes no older one after a newer one.
+	Number int
+}
+
 const Android = "android"
 
-// Hello comes first.
-func Hello(f Form, d Device) []byte {
+// Hello comes first, and again when something of it has changed.
+func Hello(f Form, d Device) []byte { return FirstHello(f, d, Line{}) }
+
+// FirstHello begins a connection.
+func FirstHello(f Form, d Device, l Line) []byte {
 	return write(struct {
 		T        string  `json:"t"`
 		Width    int     `json:"width"`
@@ -84,7 +95,9 @@ func Hello(f Form, d Device) []byte {
 		Device   string  `json:"device"`
 		Direct   bool    `json:"direct,omitempty"`
 		Platform string  `json:"platform,omitempty"`
-	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform})
+		Again    string  `json:"again,omitempty"`
+		Line     int     `json:"line,omitempty"`
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, l.Again, l.Number})
 }
 
 func State(state string) []byte {

@@ -13,6 +13,9 @@
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
 //
+// It comes back when its line breaks, as the real one does and with the same code (internal/line), and goes on where it was.
+// With MADE_UP_COMES_BACK=no it is a program from before that.
+//
 // The direct way to the visitor is the real one (internal/direct). For a browser on the same machine
 // this program and demo-gateway have to be built with the tag demo_inner.
 //
@@ -30,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -43,6 +45,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
+	"github.com/iogrid/iogrid/demo-device/internal/line"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -94,6 +97,8 @@ func (p *part) kind() string {
 // device is what the visitor sees. Only the loop in run touches it: all others put a step into one of its rows.
 type device struct {
 	conn  *websocket.Conn
+	line  *line.Line
+	state string
 	ways  *direct.Ways
 	parts map[string]*part
 	name  string
@@ -213,19 +218,54 @@ func run() error {
 	defer cancelTime()
 
 	d := &device{parts: parts, name: "start", kind: "h264", asked: "h264", begun: time.Now(), visitor: newRow(), between: newRow(),
-		android: filepath.Ext(app) == ".apk"}
+		android: filepath.Ext(app) == ".apk", state: "running", line: line.New(os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), 20*time.Second)}
 	d.ways = direct.New(reached{d}, func(format string, args ...any) { log.Printf("made-up device: "+format, args...) })
 	defer d.ways.Close()
-	if d.conn, err = connect(ctx, os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), d.ways.Heard); err != nil {
+	for {
+		d.conn, err = d.line.Connect(ctx, func(context.Context, []byte) bool {
+			d.ways.Heard()
+			return true
+		})
+		if errors.Is(err, line.ErrOver) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		log.Print("made-up device: connected")
+		err = d.serve(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		again, err := line.Again(err)
+		if !again || os.Getenv("MADE_UP_COMES_BACK") == "no" {
+			return err
+		}
+		log.Print("made-up device: the connection is lost, another try")
+		d.ways.Lost()
+		d.line.Pause(ctx)
+	}
+}
+
+// serve is one connection.
+func (d *device) serve(ctx context.Context) error {
+	var here wire.Line
+	if os.Getenv("MADE_UP_COMES_BACK") != "no" {
+		here = d.line.Next()
+	}
+	if err := errors.Join(d.say(ctx, wire.FirstHello(d.part().Form, d.phone(), here)), d.say(ctx, wire.State(d.state))); err != nil {
 		return err
 	}
-	defer func() { _ = d.conn.CloseNow() }()
-	log.Print("made-up device: connected")
-	if err := errors.Join(d.hello(ctx), d.say(ctx, wire.State("running"))); err != nil {
-		return err
-	}
-	ended := make(chan error, 1)
+	d.line.Greeted()
+	d.next = 0
+	d.ways.Back()
+	ended, read := make(chan error, 1), make(chan struct{})
+	defer func() {
+		_ = d.conn.CloseNow()
+		<-read
+	}()
 	go func() {
+		defer close(read)
 		for {
 			_, raw, err := d.conn.Read(ctx)
 			if err != nil {
@@ -237,7 +277,11 @@ func run() error {
 				ended <- err
 				return
 			}
-			if !d.ways.Relayed(m) {
+			d.line.Heard()
+			switch {
+			case m.T == "kept":
+				d.line.Kept()
+			case !d.ways.Relayed(m):
 				reached{d}.Do(m)
 			}
 		}
@@ -251,10 +295,7 @@ func run() error {
 		var err error
 		select {
 		case err := <-ended:
-			log.Printf("made-up device: over after %d pictures and %d events", d.shown, d.did)
-			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
-				return nil
-			}
+			log.Printf("made-up device: this connection is over after %d pictures and %d events", d.shown, d.did)
 			return err
 		case <-does:
 			err = d.visitor.do(ctx)
@@ -262,7 +303,7 @@ func run() error {
 			err = d.between.do(ctx)
 		case <-d.opened:
 			d.opened = nil
-			err = errors.Join(d.to(ctx, "start"), d.say(ctx, wire.State("running")))
+			err = errors.Join(d.to(ctx, "start"), d.says(ctx, "running"))
 		case <-tick.C:
 			err = d.show(ctx)
 			tick.Reset(time.Second / time.Duration(d.part().FPS))
@@ -273,28 +314,10 @@ func run() error {
 	}
 }
 
-// connect tries again when the entry does not answer. An answer that says no is final.
-func connect(ctx context.Context, url, key string, heard func()) (*websocket.Conn, error) {
-	for try := 1; ; try++ {
-		conn, res, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-			Subprotocols: []string{wire.Protocol}, HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
-			OnPingReceived: func(context.Context, []byte) bool {
-				heard()
-				return true
-			}})
-		if err == nil {
-			conn.SetReadLimit(wire.MaxMessage)
-			return conn, nil
-		}
-		if res != nil && res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests || try == 10 {
-			return nil, err
-		}
-		select {
-		case <-time.After(time.Second):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
+// says is the state, which each connection begins with.
+func (d *device) says(ctx context.Context, state string) error {
+	d.state = state
+	return d.say(ctx, wire.State(state))
 }
 
 func (d *device) part() *part { return d.parts[d.name+" "+d.kind] }
@@ -304,11 +327,15 @@ func (d *device) hello(ctx context.Context) error {
 	if p == nil {
 		return fmt.Errorf("the recording has no part %q in %s", d.name, d.kind)
 	}
+	return d.say(ctx, wire.Hello(p.Form, d.phone()))
+}
+
+func (d *device) phone() wire.Device {
 	phone := wire.Device{Name: "Made-up iPhone", Scale: 1, Direct: direct.Allowed()}
 	if d.android {
 		phone.Name, phone.Platform = "Made-up Android", wire.Android
 	}
-	return d.say(ctx, wire.Hello(p.Form, phone))
+	return phone
 }
 
 func (d *device) say(ctx context.Context, message []byte) error {
@@ -395,7 +422,7 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		return errors.Join(d.to(ctx, to), d.keyboard(ctx, false))
 	case "restart":
 		d.opened = time.After(opensFor)
-		return errors.Join(d.say(ctx, wire.State("launching")), d.keyboard(ctx, false))
+		return errors.Join(d.says(ctx, "launching"), d.keyboard(ctx, false))
 	case "rotate":
 		if m.To == "landscape" {
 			return d.to(ctx, "wide")

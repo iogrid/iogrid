@@ -204,6 +204,7 @@ func (t *try) hold(c *connection) (why string) {
 				return "the channel takes nothing any more"
 			}
 			t.ways.with(t, func() {
+				t.ways.skips()
 				if t.ways.way == Both && now.Sub(t.begun) > tryFor {
 					why = "the visitor sees nothing"
 				}

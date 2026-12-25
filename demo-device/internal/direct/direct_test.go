@@ -402,6 +402,60 @@ func TestDirect_NoWay(t *testing.T) {
 	})
 }
 
+// The connection to the relay is lost. A visitor who sees the picture directly goes on; when his way ends
+// meanwhile, the relay hears that later. Everybody else begins anew.
+func TestDirect_Lost(t *testing.T) {
+	t.Run("he sees it", func(t *testing.T) {
+		d := begun(t)
+		d.direct()
+		d.phone.note(func() { d.phone.did, d.phone.said = nil, nil })
+		d.ways.Lost()
+		_ = d.him.Hand(`{"t":"key","key":"tab","n":1}`)
+		d.phone.has(t, "a key", func() bool { return slices.Equal(d.phone.did, []string{"keytab"}) })
+		// Two get lost on the way, and one of them is a finger that comes down.
+		_ = d.him.Hand(`{"t":"touch","phase":"move","x":0.5,"y":0.5,"id":0,"n":4}`)
+		_ = d.him.Hand(`{"t":"key","key":"enter","n":5}`)
+		d.phone.has(t, "what comes behind a gap", func() bool { return slices.Equal(d.phone.did, []string{"keytab", "keyenter"}) })
+		d.ways.Back()
+		d.relay(`{"t":"key","key":"tab","n":2}`) // too late
+		_ = d.him.Hand(`{"t":"key","key":"tab","n":7}`)
+		time.Sleep(3 * aliveEvery)
+		d.phone.note(func() {
+			if len(d.phone.did) != 2 {
+				t.Errorf("with the relay a gap waits for that: %q", d.phone.did)
+			}
+		})
+		d.phone.note(func() {
+			if len(d.phone.said) != 0 {
+				t.Errorf("said %q", d.phone.said)
+			}
+		})
+		d.ways.Lost()
+		d.him.Close()
+		d.back()
+		d.phone.note(func() { d.phone.said = nil })
+		d.ways.Back()
+		d.ways.Back()
+		d.phone.note(func() {
+			if !slices.Equal(d.phone.said, []string{`{"t":"way","try":1,"way":"relay"}`}) {
+				t.Errorf("said %q", d.phone.said)
+			}
+		})
+		d.ways.Close()
+	})
+	t.Run("he does not see it yet", func(t *testing.T) {
+		d := begun(t)
+		d.opens()
+		d.ways.Lost()
+		d.why("the connection to the relay is gone")
+		d.back()
+		d.phone.note(func() { d.phone.said, d.phone.out = nil, func([]byte) {} })
+		d.relay(`{"t":"direct","try":1,"stun":[]}`) // the page counts anew
+		d.phone.has(t, "an offer", func() bool { return len(d.phone.said) > 0 && strings.Contains(d.phone.said[0], `"t":"offer"`) })
+		d.ways.Close()
+	})
+}
+
 // Addresses inside of the house stay there. The machines of the tests have no others.
 func TestDirect_InnerAddresses(t *testing.T) {
 	defer func(d time.Duration) { wire.InnerToo, tryFor = true, d }(tryFor)
