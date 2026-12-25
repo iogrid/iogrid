@@ -420,10 +420,15 @@ func fakeLetters() error {
 		if err := note(said); err != nil {
 			return err
 		}
-		if os.Getenv("STAND_IN_LETTERS") == "late" {
-			time.Sleep(1500 * time.Millisecond)
-			if err := note("late, and still there"); err != nil {
-				return err
+		if first := filepath.Join(os.Getenv(standInFolder), "the late one"); os.Getenv("STAND_IN_LETTERS") == "late" {
+			if _, err := os.Stat(first); err != nil { // the one after it is in time
+				if err := os.WriteFile(first, nil, 0o600); err != nil {
+					return err
+				}
+				time.Sleep(3 * time.Second)
+				if err := note("late, and still there"); err != nil {
+					return err
+				}
 			}
 		}
 		if os.Getenv("STAND_IN_LETTERS") == "one" {

@@ -487,7 +487,7 @@ func TestLettersEnd(t *testing.T) {
 // next line goes in, else the two would mix.
 func TestLateLettersAreTypedOnce(t *testing.T) {
 	before := patience
-	patience = 500 * time.Millisecond
+	patience = 2 * time.Second // the one after it has to answer in this time, also on a full machine
 	t.Cleanup(func() { patience = before })
 	t.Setenv("STAND_IN_LETTERS", "late")
 	w := newWorld(t)

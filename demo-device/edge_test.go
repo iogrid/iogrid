@@ -179,13 +179,22 @@ func TestFingerRestsAtAnEdge(t *testing.T) {
 	}
 }
 
-// glass is what the glass hears of what he does.
+// glass is what the glass hears of what he does. The key goes to another program than the finger, so it can be there first.
 func (w *world) glass(does ...string) (got []string) {
 	before := len(w.calls())
+	lifted := func(all []string, up string) (n int) {
+		for _, one := range all {
+			if strings.Contains(one, up) {
+				n++
+			}
+		}
+		return n
+	}
+	ups := lifted(does, `"up"`)
 	w.send(append(does, `{"t":"key","key":"escape"}`)...)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		calls := w.calls()[before:]
-		if !slices.Contains(calls, "key 41") && time.Now().Before(end) {
+		if (!slices.Contains(calls, "key 41") || lifted(calls, "screen: touch up ") < ups) && time.Now().Before(end) {
 			continue
 		}
 		for _, call := range calls {
