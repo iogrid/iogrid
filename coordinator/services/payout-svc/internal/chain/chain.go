@@ -45,6 +45,11 @@ const (
 
 	slotsPerCall = 500_000 // the most that getBlocks answers for
 
+	// edge is how far from its oldest block a node counts as having every block, about seven
+	// minutes. A real one drops its oldest blocks all the time, and names one as its first that
+	// it then refuses to speak about: "Block 7 cleaned up, does not exist on node".
+	edge = 1000
+
 	// Behind is how old the newest final block of a node may be.
 	Behind = 10 * time.Minute
 )
@@ -508,14 +513,20 @@ func (c *Client) Status(ctx context.Context, signature string, since uint64) (St
 	}
 }
 
-// oldest is the first slot from which on the node has every block.
+// oldest is a slot from which on the node has every block, 1 when it has them all.
 func (c *Client) oldest(ctx context.Context) (uint64, error) {
 	block, err := call[uint64](ctx, c, "getFirstAvailableBlock")
 	if err != nil {
 		return 0, err
 	}
 	slot, err := call[uint64](ctx, c, "minimumLedgerSlot")
-	return max(block, slot), err
+	if err != nil {
+		return 0, err
+	}
+	if first := max(block, slot); first > 1 {
+		return first + edge, nil
+	}
+	return 1, nil
 }
 
 // Remembers says whether the node has every block from one final block to another: only then
@@ -544,7 +555,7 @@ func (c *Client) RemembersSince(ctx context.Context, since time.Time) (bool, err
 		return err == nil, err
 	}
 	// Not every slot has a block.
-	blocks, err := call[[]uint64](ctx, c, "getBlocks", oldest, oldest+1000, map[string]any{"commitment": finalized})
+	blocks, err := call[[]uint64](ctx, c, "getBlocks", oldest, oldest+edge, map[string]any{"commitment": finalized})
 	if err != nil || len(blocks) == 0 {
 		return false, err
 	}
