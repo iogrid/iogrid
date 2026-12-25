@@ -72,7 +72,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         subject: google ? account.providerAccountId : undefined,
         webId: user.id,
       });
-      return { ...token, ...person, uid, idp: "identity-svc" };
+      return {
+        ...token,
+        ...person,
+        uid,
+        idp: "identity-svc",
+        // gateway-bff asks for a new sign-in before money goes another way.
+        signedInAt: new Date().toISOString(),
+      };
     },
   },
 });

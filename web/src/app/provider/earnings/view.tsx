@@ -7,178 +7,323 @@ import {
   ProviderEmptyState,
   PROVIDER_EMPTY_EARNINGS_SUBTITLE,
 } from "@/components/dashboard/provider-empty-state";
+import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
-import { formatMoneyProto } from "@/lib/format";
+import { formatLedgerGrid, formatMoment, truncateMiddle } from "@/lib/format";
+import { transactionUrl } from "@/lib/solana/explorer";
 import { useProviderOwnership } from "@/lib/use-provider-ownership";
 import { cn } from "@/lib/utils";
+import { PayoutWalletCard } from "./wallet";
 import type {
-  BillingEarningsSummary,
-  BillingGetEarningsSummaryResponse,
-  EarningsSummary,
-  GetEarningsSummaryResponse,
+  EarningBuild,
+  EarningBuildsPage,
+  EarningState,
+  EarningSum,
+  OwnerEarnings,
+  OwnerPayout,
 } from "@/lib/types";
 
-const PERIODS = [
-  { days: 14, label: "Last 14 days" },
-  { days: 56, label: "Last 8 weeks" },
-  { days: 365, label: "Last 12 months" },
-];
+/** What the list below the figures shows: every build, one state, or one payout. */
+interface Which {
+  state?: EarningState;
+  payout?: string;
+}
 
 /**
- * What the server has recorded for a provider. It gives one sum per period and
- * no days, so there is no chart. A number that did not arrive is a dash.
+ * What the ledger has for the owner of the machines: his share of every build a
+ * customer paid for, and where it is on its way to him (ADR 0009). A number that
+ * did not arrive is a dash.
  */
 export function EarningsView() {
-  // null while it loads: ask at once, and not a second time when it says yes.
+  // null while it loads: ask at once.
   const hasNoMachine = useProviderOwnership().hasProvider === false;
-  const [days, setDays] = React.useState(PERIODS[0].days);
-  // All jobs so far, from billing-svc (#324).
-  const [total, setTotal] = React.useState<BillingEarningsSummary | null>(null);
-  // One period by kind of work, from providers-svc.
-  const [period, setPeriod] = React.useState<EarningsSummary | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [sums, setSums] = React.useState<OwnerEarnings | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const [which, setWhich] = React.useState<Which>({});
 
   React.useEffect(() => {
-    if (hasNoMachine) return;
     browserApi()
-      .get<BillingGetEarningsSummaryResponse>("/api/v1/provide/earnings/summary")
-      .then((res) => setTotal(res.summary ?? {}))
+      .get<OwnerEarnings>("/api/v1/provide/earnings")
+      .then(setSums)
       .catch((err) => {
-        toast.error(`Failed to load earnings summary: ${err.message}`);
+        setFailed(true);
+        toast.error(`Failed to load earnings: ${err.message}`);
       });
-  }, [hasNoMachine]);
+  }, []);
 
-  React.useEffect(() => {
-    // Without a machine there is nothing to ask for (#313).
-    if (hasNoMachine) return;
-    let current = true;
-    const end = new Date();
-    const start = new Date(end.getTime() - days * 86400_000);
-    const params = new URLSearchParams({
-      start: start.toISOString(),
-      end: end.toISOString(),
-    });
-    setLoading(true);
-    setPeriod(null);
-    browserApi()
-      .get<GetEarningsSummaryResponse>(`/api/v1/provide/earnings?${params.toString()}`)
-      .then((res) => {
-        if (current) setPeriod(res.summary ?? {});
-      })
-      .catch((err) => {
-        if (current) toast.error(`Failed to load earnings: ${err.message}`);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [days, hasNoMachine]);
-
-  if (hasNoMachine) {
+  // Who gave his machine away keeps what it earned.
+  if (hasNoMachine && (failed || sums?.earned.builds === 0)) {
     return <ProviderEmptyState subtitle={PROVIDER_EMPTY_EARNINGS_SUBTITLE} />;
   }
 
-  const breakdown = Object.entries(period?.byWorkloadType ?? {});
-  const paidBuilds = Number(total?.settledBuilds ?? 0);
+  const some = (sum?: EarningSum) => (sum && sum.builds > 0 ? sum : null);
+  const onItsWay = some(sums?.in_payout);
+  const held = some(sums?.held);
 
   return (
     <div className="space-y-6">
       <div className="rounded-md border border-border bg-muted p-4 text-sm">
         <p className="font-medium">Paying out is not open yet.</p>
         <p className="mt-1 text-muted-foreground">
-          Your share of each job is recorded here, in $GRID on a test network,
-          without value. In $GRID, cash, a free VPN or a donation: all of these
-          are planned.
+          You earn {sums ? `${sums.share} %` : "a share"} of what a customer pays
+          for a build on your Mac. It is kept for you here, in $GRID on a test
+          network, without value. A build on your own Mac earns nothing.
         </p>
       </div>
+      {sums?.stopped ? (
+        <div role="alert" className="rounded-md border border-border-strong p-4 text-sm">
+          Payouts to you are stopped while we look at your account. What you
+          earned stays recorded.
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatsCard
-          label="Recorded so far"
-          value={total ? formatMoneyProto(total.totalEarned) : "—"}
-          hint={jobs(total)}
-        />
-        <StatsCard
-          label="Last 30 days"
-          value={total ? formatMoneyProto(total.last30d ?? total.last30D) : "—"}
-        />
-        <StatsCard
-          label="Recorded, not paid out"
-          value={total ? formatMoneyProto(total.pendingPayout) : "—"}
-        />
-        {paidBuilds > 0 ? (
-          <StatsCard
-            label="Sent in earlier tests"
-            value={formatMoneyProto(total?.settledGrid)}
-            hint={`Test tokens for ${paidBuilds} build${paidBuilds === 1 ? "" : "s"}`}
-          />
-        ) : null}
+        <SumCard label="Earned" sum={sums?.earned} />
+        <SumCard label="Waiting" sum={sums?.waiting} note={nextOn(sums)} />
+        <SumCard label="Can be paid out" sum={sums?.payable} />
+        {held ? <SumCard label="Held back" sum={held} /> : null}
+        {onItsWay ? <SumCard label="On its way" sum={onItsWay} /> : null}
+        <SumCard label="Paid" sum={sums?.paid} />
       </div>
 
-      <section>
-        <h2 className="text-lg font-semibold">By kind of work</h2>
-        <div role="tablist" aria-label="Period" className="mt-3 flex flex-wrap gap-1">
-          {PERIODS.map((p) => (
-            <button
-              key={p.days}
-              type="button"
-              role="tab"
-              aria-selected={days === p.days}
-              onClick={() => setDays(p.days)}
-              className={cn(
-                "rounded-full px-3 py-1 text-xs font-medium",
-                days === p.days
-                  ? "bg-foreground text-background dark:bg-foreground dark:text-background"
-                  : "bg-muted text-foreground hover:bg-muted dark:bg-muted dark:text-muted-foreground",
-              )}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <ul className="mt-3 divide-y divide-border rounded-md border border-border dark:divide-border dark:border-border">
-          {breakdown.length === 0 ? (
-            <li className="p-4 text-sm text-muted-foreground">
-              {loading
-                ? "Loading…"
-                : period
-                  ? "Nothing recorded for this period."
-                  : "The server did not answer."}
-            </li>
-          ) : (
-            breakdown.map(([k, v]) => (
-              <li key={k} className="flex items-center justify-between p-3 text-sm">
-                <span>{workloadLabel(k)}</span>
-                <span className="font-mono">{formatMoneyProto(v)}</span>
-              </li>
-            ))
-          )}
-        </ul>
-      </section>
+      <PayoutWalletCard />
+
+      {sums && sums.payouts.length > 0 ? (
+        <Payouts
+          payouts={sums.payouts}
+          network={sums.network}
+          onBuilds={(payout) => setWhich({ payout })}
+        />
+      ) : null}
+
+      <Builds
+        key={which.payout ?? which.state ?? "all"}
+        which={which}
+        onWhich={setWhich}
+        network={sums?.network}
+      />
     </div>
   );
 }
 
-function workloadLabel(k: string): string {
-  const map: Record<string, string> = {
-    WORKLOAD_TYPE_BANDWIDTH: "Bandwidth",
-    WORKLOAD_TYPE_DOCKER: "Docker",
-    WORKLOAD_TYPE_GPU: "GPU",
-    WORKLOAD_TYPE_IOS_BUILD: "iOS build",
-    WORKLOAD_TYPE_ANDROID_BUILD: "Android build",
-    bandwidth: "Bandwidth",
-    docker: "Docker",
-    gpu: "GPU",
-    ios_build: "iOS build",
-    android_build: "Android build",
-  };
-  return map[k] ?? k;
+function SumCard({ label, sum, note }: { label: string; sum?: EarningSum; note?: string }) {
+  return (
+    <StatsCard
+      label={label}
+      value={sum ? formatLedgerGrid(sum.amount) : "—"}
+      hint={sum ? [builds(sum.builds), note].filter(Boolean).join(", ") : undefined}
+    />
+  );
 }
 
-function jobs(total: BillingEarningsSummary | null): string | undefined {
-  if (!total) return undefined;
-  const n = Number(total.lifetimeWorkloads ?? 0);
-  return n > 0 ? `${n} job${n === 1 ? "" : "s"}` : "No jobs yet";
+function Payouts({
+  payouts,
+  network,
+  onBuilds,
+}: {
+  payouts: OwnerPayout[];
+  network: string;
+  onBuilds: (payout: string) => void;
+}) {
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">Payouts</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Your wallet app may not list this test token yet. The link shows the
+        transfer on the public explorer of the test network.
+      </p>
+      <ul className="mt-3 divide-y divide-border rounded-md border border-border">
+        {payouts.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm">
+            <span className="w-28">{day(p.paid_at ?? p.created_at)}</span>
+            <span className="w-28 font-mono">{formatLedgerGrid(p.amount)}</span>
+            <button type="button" className="underline" onClick={() => onBuilds(p.id)}>
+              {builds(p.builds)}
+            </button>
+            <span className="text-muted-foreground">
+              to <span className="font-mono">{truncateMiddle(p.wallet, 4, 4)}</span>
+            </span>
+            <span className="ml-auto">
+              {p.returned_at ? (
+                `Not sent${p.return_reason ? `: ${p.return_reason}` : ""}. It can be paid out again.`
+              ) : p.signature ? (
+                <Transaction signature={p.signature} network={network} />
+              ) : (
+                "On its way"
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const TABS: { label: string; state?: EarningState }[] = [
+  { label: "All" },
+  { label: "Waiting", state: "waiting" },
+  { label: "Can be paid out", state: "payable" },
+  { label: "On its way", state: "in_payout" },
+  { label: "Paid", state: "paid" },
+  { label: "Held back", state: "held" },
+];
+
+function Builds({
+  which,
+  onWhich,
+  network,
+}: {
+  which: Which;
+  onWhich: (which: Which) => void;
+  network?: string;
+}) {
+  const [rows, setRows] = React.useState<EarningBuild[]>([]);
+  // The build after which the next page begins.
+  const [after, setAfter] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<"loading" | "more" | "all" | "failed">("loading");
+
+  React.useEffect(() => {
+    let current = true;
+    const params = new URLSearchParams();
+    if (which.state) params.set("state", which.state);
+    if (which.payout) params.set("payout", which.payout);
+    if (after) params.set("before", after);
+    setStatus("loading");
+    browserApi()
+      .get<EarningBuildsPage>(`/api/v1/provide/earnings/builds?${params.toString()}`)
+      .then((page) => {
+        if (!current) return;
+        setRows((old) => (after ? [...old, ...page.builds] : page.builds));
+        setStatus(page.more ? "more" : "all");
+      })
+      .catch(() => {
+        if (current) setStatus("failed");
+      });
+    return () => {
+      current = false;
+    };
+  }, [which, after]);
+
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">Builds</h2>
+      <div role="tablist" aria-label="Builds" className="mt-3 flex flex-wrap gap-1">
+        {TABS.map((tab) => {
+          const selected = !which.payout && which.state === tab.state;
+          return (
+            <button
+              key={tab.label}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => onWhich({ state: tab.state })}
+              className={cn(
+                "rounded-full px-3 py-1 text-xs font-medium",
+                selected ? "bg-foreground text-background" : "bg-muted text-foreground",
+              )}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+        {which.payout ? (
+          <span role="tab" aria-selected className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background">
+            One payout
+          </span>
+        ) : null}
+      </div>
+      <ul className="mt-3 divide-y divide-border rounded-md border border-border">
+        {rows.map((b) => (
+          <li key={b.build_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm">
+            <span className="w-28">{day(b.closed_at)}</span>
+            <span className="w-28 font-mono">{formatLedgerGrid(b.amount)}</span>
+            <span>
+              {b.minutes} minute{b.minutes === 1 ? "" : "s"}
+            </span>
+            <span className="font-mono text-muted-foreground" title={b.build_id}>
+              {truncateMiddle(b.build_id, 8, 4)}
+            </span>
+            <span className="ml-auto">
+              {b.state === "paid" && b.signature && network ? (
+                <Transaction signature={b.signature} network={network} />
+              ) : (
+                stateOf(b)
+              )}
+            </span>
+          </li>
+        ))}
+        {rows.length === 0 || status === "failed" ? (
+          <li className="p-4 text-sm text-muted-foreground">
+            {status === "loading"
+              ? "Loading…"
+              : status === "failed"
+                ? "The server did not answer."
+                : "No builds here."}
+          </li>
+        ) : null}
+      </ul>
+      {status === "more" ? (
+        <Button
+          variant="outline"
+          className="mt-3"
+          onClick={() => setAfter(rows[rows.length - 1].build_id)}
+        >
+          Show older builds
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+function Transaction({ signature, network }: { signature: string; network: string }) {
+  return (
+    <>
+      Paid,{" "}
+      <a
+        href={transactionUrl(signature, network)}
+        target="_blank"
+        rel="noreferrer"
+        className="underline"
+      >
+        transaction <span className="font-mono">{truncateMiddle(signature, 6, 4)}</span>
+      </a>
+    </>
+  );
+}
+
+function stateOf(b: EarningBuild): string {
+  switch (b.state) {
+    case "waiting":
+      return `Can be paid out from ${formatMoment(b.payable_from)}`;
+    case "payable":
+      return "Can be paid out";
+    case "in_payout":
+      return "On its way";
+    case "paid":
+      return "Paid";
+    case "held":
+      return "Held back while an account is looked at";
+    case "refunded":
+      return "Refunded to the customer";
+    case "own":
+      return "Your own build, earns nothing";
+    default:
+      return "Being checked";
+  }
+}
+
+function nextOn(sums: OwnerEarnings | null): string | undefined {
+  return sums?.next_payable_at ? `the next from ${formatMoment(sums.next_payable_at)}` : undefined;
+}
+
+function builds(n: number): string {
+  return `${n} build${n === 1 ? "" : "s"}`;
+}
+
+function day(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }

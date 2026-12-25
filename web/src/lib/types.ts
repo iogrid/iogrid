@@ -226,44 +226,91 @@ export interface GetEarningsSummaryResponse {
   summary?: EarningsSummary;
 }
 
-// ---- billing-svc earnings summary (#324) ----------------------------------
-// Distinct from EarningsSummary above: that one (providers-svc) breaks
-// revenue down by workload_type for a TimeWindow; this one (billing-svc)
-// is the headline-card aggregation the /provider/earnings page reads at
-// the top — lifetime / last-30d / last-7d / pending / workload count.
+// ---- What the owner of the machines earns (ADR 0009) ----------------------
+// Amounts are whole numbers of 0.000000001 $GRID, as strings.
 
-export interface BillingEarningsSummary {
-  providerId?: UUIDValue;
-  totalEarned?: Money;
-  /**
-   * Trailing 30 days. proto3-JSON jsonName is `last30d` (all-lowercase d —
-   * protojson lowercases the trailing letter). The capital-D `last30D`
-   * alias is kept for any stale reader. See #633.
-   */
-  last30d?: Money;
-  last30D?: Money;
-  /** Trailing 7 days. proto3-JSON jsonName is `last7d`. */
-  last7d?: Money;
-  last7D?: Money;
-  /** Recorded and not paid out. */
-  pendingPayout?: Money;
-  /** int64 → JSON-canonical string. */
-  lifetimeWorkloads?: string | number;
-  computedAt?: string;
-  /**
-   * iOS builds whose share was sent in earlier tests, in test tokens. int64
-   * → JSON-canonical string. See #758/#748.
-   */
-  settledBuilds?: string | number;
-  /**
-   * The part of totalEarned that was sent in those tests. Always currency
-   * "GRID". See #758.
-   */
-  settledGrid?: Money;
+export interface EarningSum {
+  builds: number;
+  amount: string;
 }
 
-export interface BillingGetEarningsSummaryResponse {
-  summary?: BillingEarningsSummary;
+export interface OwnerPayout {
+  id: string;
+  wallet: string;
+  builds: number;
+  amount: string;
+  created_at: string;
+  paid_at?: string;
+  signature?: string;
+  returned_at?: string;
+  return_reason?: string;
+}
+
+export interface OwnerEarnings {
+  /** The Solana cluster of the payouts, "devnet". */
+  network: string;
+  /** Percent of what the customer paid. */
+  share: number;
+  /** The sum of the five states below. */
+  earned: EarningSum;
+  held: EarningSum;
+  waiting: EarningSum;
+  payable: EarningSum;
+  in_payout: EarningSum;
+  paid: EarningSum;
+  next_payable_at?: string;
+  stopped: boolean;
+  payouts: OwnerPayout[];
+}
+
+/** The wallet an owner is paid to. A new one waits before it is used. */
+export interface PayoutWallet {
+  id: string;
+  address: string;
+  set_at: string;
+  usable_at: string;
+  usable: boolean;
+  /** The wallet that an undo brings back. */
+  before?: string;
+}
+
+export interface OwnerWallet {
+  network: string;
+  wallet: PayoutWallet | null;
+}
+
+/** What the wallet signs, once and until `good_until`. */
+export interface WalletAsk {
+  number: string;
+  text: string;
+  good_until: string;
+}
+
+export type EarningState =
+  | "waiting"
+  | "payable"
+  | "in_payout"
+  | "paid"
+  | "held"
+  | "refunded"
+  | "own"
+  | "unknown";
+
+export interface EarningBuild {
+  build_id: string;
+  provider_id: string;
+  minutes: number;
+  amount: string;
+  state: EarningState;
+  closed_at: string;
+  payable_from: string;
+  paid_at?: string;
+  signature?: string;
+}
+
+export interface EarningBuildsPage {
+  builds: EarningBuild[];
+  more: boolean;
 }
 
 export interface ResourceCaps {

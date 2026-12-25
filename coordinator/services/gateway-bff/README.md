@@ -36,7 +36,8 @@ in `Authorization: Bearer <jwt>`.
 | POST   | `/provide/pairing-tokens`                     | Single-use token (30 min) for the install command; 10 per user and hour.  |
 | GET    | `/provide/pairing-tokens/{id}`                | What became of it: `waiting`, `expired`, `paired` or `online` + machine.  |
 | GET    | `/provide/audit/stream?provider_id=`          | **SSE** — live transparency feed from providers-svc.                      |
-| GET    | `/provide/earnings?provider_id=&start=&end=`  | Earnings summary only.                                                    |
+| GET    | `/provide/earnings`                           | What he earned with all his Macs, and his payouts (ledger, ADR 0009).     |
+| GET    | `/provide/earnings/builds?state=&payout=&before=` | The builds behind it, 50 a page.                                      |
 
 ### Customer (`/customer`)
 

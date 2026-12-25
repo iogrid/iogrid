@@ -10,11 +10,11 @@ import {
   PROVIDER_EMPTY_OVERVIEW_SUBTITLE,
 } from "@/components/dashboard/provider-empty-state";
 import { browserApi } from "@/lib/api";
-import { formatBytes, formatMoneyProto } from "@/lib/format";
+import { formatBytes, formatLedgerGrid } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import { cn } from "@/lib/utils";
 import type {
-  BillingGetEarningsSummaryResponse,
+  OwnerEarnings,
   ProviderDashboard,
 } from "@/lib/types";
 
@@ -44,14 +44,8 @@ function pickNum(
 
 export function ProvideOverview() {
   const [dash, setDash] = React.useState<ProviderDashboard | null>(null);
-  // Headline earnings from billing-svc (#758) — the SAME source the
-  // /provider/earnings page reads. The providers-svc dashboard above
-  // sums `usage_event.cost_cents` only, which is ~0 for a provider whose
-  // share stands in the ledgers of builds and sessions.
-  // We keep the dashboard for scheduler/bandwidth/CPU but take the
-  // earnings HEADLINE from here so the home card matches the earnings page.
-  const [headline, setHeadline] =
-    React.useState<BillingGetEarningsSummaryResponse | null>(null);
+  // The same call as /provider/earnings: the dashboard above knows no ledger.
+  const [earnings, setEarnings] = React.useState<OwnerEarnings | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [err, setErr] = React.useState<string | null>(null);
 
@@ -88,21 +82,15 @@ export function ProvideOverview() {
     };
   }, []);
 
-  // Fetch the billing-svc earnings headline once on mount — mirrors
-  // exactly how /provider/earnings (earnings/view.tsx) loads it: same
-  // bff route, same session-cookie auth via browserApi(). On error we
-  // leave `headline` null and the card falls back to the providers-svc
-  // dashboard total, so a billing-svc blip never breaks the overview.
   React.useEffect(() => {
     let cancelled = false;
     browserApi()
-      .get<BillingGetEarningsSummaryResponse>("/api/v1/provide/earnings/summary")
+      .get<OwnerEarnings>("/api/v1/provide/earnings")
       .then((res) => {
-        if (!cancelled) setHeadline(res);
+        if (!cancelled) setEarnings(res);
       })
       .catch(() => {
-        // Non-fatal: the headline card degrades to the providers-svc
-        // window total; the rest of the dashboard is unaffected.
+        // The card keeps its dash; the rest of the page is unaffected.
       });
     return () => {
       cancelled = true;
@@ -141,16 +129,8 @@ export function ProvideOverview() {
   const state = schedulerStateShortName(dash?.state?.state) ?? "UNSPECIFIED";
   const usage = dash?.state?.usage;
   const reason = dash?.state?.reason;
-  const earnings = dash?.earnings?.summary;
   const recent = dash?.recent_events ?? [];
   const providers = dash?.providers ?? [];
-
-  // Earnings HEADLINE — prefer the billing-svc lifetime total (it holds the
-  // ledgers of builds and sessions, #758) so the home card matches
-  // /provider/earnings; fall back to the providers-svc dashboard total
-  // (usage_event-only) until/if billing responds.
-  const earningsTotal =
-    headline?.summary?.totalEarned ?? earnings?.totalEarned;
 
   return (
     <div className="space-y-6">
@@ -171,9 +151,9 @@ export function ProvideOverview() {
           hint={reason || stateHint(state)}
         />
         <StatsCard
-          label="Recorded so far"
-          value={formatMoneyProto(earningsTotal)}
-          hint="Your share of the jobs. Paying out is not open yet."
+          label="Earned"
+          value={earnings ? formatLedgerGrid(earnings.earned.amount) : "—"}
+          hint="Your share of the builds. Paying out is not open yet."
         />
         <StatsCard
           label="Bandwidth used"
@@ -224,7 +204,7 @@ export function ProvideOverview() {
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <QuickLink href="/provider/audit" label="Transparency feed" description="Live events" />
         <QuickLink href="/provider/schedule" label="Edit schedule" description="Saved, not applied to the machines yet" />
-        <QuickLink href="/provider/earnings" label="Earnings" description="Your share of each job" />
+        <QuickLink href="/provider/earnings" label="Earnings" description="Your share of each build" />
       </section>
     </div>
   );

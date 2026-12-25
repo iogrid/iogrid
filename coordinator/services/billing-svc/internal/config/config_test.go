@@ -79,6 +79,7 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	want := ledger.Limits{
 		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
+		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour, Site: "app.iogrid.org",
 	}
 	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
 		t.Errorf("without settings: %+v %v", cfg, err)
@@ -97,12 +98,28 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	}
 }
 
-func TestHowLongAnEventMayWait(t *testing.T) {
+func TestTheTimesToWait(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
-	for value, want := range map[string]time.Duration{"": time.Hour, "90m": 90 * time.Minute, "0": 0, "-1h": 0, "60": 0} {
-		t.Setenv("IOGRID_ALARM_EVENT_WAITS", value)
-		if cfg, err := Load(); cfg.EventTooLong != want || (err == nil) != (want > 0) {
-			t.Errorf("%q: %s, %v", value, cfg.EventTooLong, err)
-		}
+	for name, c := range map[string]struct {
+		def  time.Duration
+		read func(*Config) time.Duration
+	}{
+		"IOGRID_ALARM_EVENT_WAITS": {time.Hour, func(c *Config) time.Duration { return c.EventTooLong }},
+		"IOGRID_EARNING_AGE":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.EarningAge }},
+		"IOGRID_WALLET_WAIT":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.WalletWait }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for value, want := range map[string]time.Duration{"": c.def, "90m": 90 * time.Minute, "0": 0, "-1h": 0, "60": 0} {
+				t.Setenv(name, value)
+				cfg, err := Load()
+				if want == 0 {
+					if err == nil || !strings.Contains(err.Error(), name) {
+						t.Errorf("%q was accepted: %v", value, err)
+					}
+				} else if err != nil || c.read(cfg) != want {
+					t.Errorf("%q: %+v, %v", value, cfg, err)
+				}
+			}
+		})
 	}
 }
