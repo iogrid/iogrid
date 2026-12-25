@@ -221,7 +221,7 @@ impl Host {
 }
 
 /// What this host has for iOS builds.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct HostTools {
     /// macOS major version, 0 when this is not a Mac.
     macos_major: u32,

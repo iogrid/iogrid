@@ -28,6 +28,8 @@ use super::mac::Outside;
 use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
 
+mod android;
+
 const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
 const IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:5";
 const OTHER_IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:6";
@@ -178,6 +180,14 @@ impl Mac {
         let mut names = self.folders("state/tart/vms");
         names.retain(|n| n.starts_with("iogridd-image-"));
         names
+    }
+
+    /// The one that this Mac has made for Android.
+    fn image_for_android(&self) -> PathBuf {
+        let mut names = self.images();
+        names.retain(|n| n.starts_with("iogridd-image-android-"));
+        assert_eq!(names.len(), 1, "{names:?}");
+        self.path("state/tart/vms").join(&names[0])
     }
 
     fn folders(&self, name: &str) -> Vec<String> {
@@ -583,6 +593,19 @@ fn sha256(data: &[u8]) -> String {
 }
 
 // ---- helpers ----
+
+/// The examples of a section of `docs/contracts/builds-v1`. A section that is gone is a fault.
+pub(crate) fn contract(section: &str) -> Vec<Value> {
+    let cases = contract_of(section)["cases"].take();
+    let cases = cases.as_array().filter(|c| !c.is_empty()).cloned();
+    cases.unwrap_or_else(|| panic!("no cases of {section}"))
+}
+
+fn contract_of(section: &str) -> Value {
+    let file = "/../../../docs/contracts/builds-v1/vectors.json";
+    let text = std::fs::read(env!("CARGO_MANIFEST_DIR").to_string() + file).unwrap();
+    serde_json::from_slice::<Value>(&text).unwrap()[section].take()
+}
 
 /// Takes away the shell that ends a script on this Mac when nobody wants it any
 /// more: on a busy Mac it comes late. (Not with STOP: when the first program of a

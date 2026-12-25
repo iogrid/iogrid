@@ -219,7 +219,7 @@ impl Pattern {
         fixed.fold(String::from("."), |all, p| all + "/" + p)
     }
 
-    fn matches(&self, path: &str) -> bool {
+    pub(crate) fn matches(&self, path: &str) -> bool {
         let path: Vec<&str> = path.split('/').collect();
         let fits = |p: &String, name: &&str| {
             let one = |p: &u8, n: &u8| *p == b'?' || p == n;

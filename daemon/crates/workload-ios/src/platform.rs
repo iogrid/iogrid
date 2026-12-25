@@ -56,12 +56,14 @@ impl Platform {
         }
     }
 
-    /// The folder for downloads, beside the one with the VMs. Each platform has its own, so
-    /// that the end of one job does not cost the other one its half download.
+    /// The folder for downloads in that of this program. Each platform has its own, so that
+    /// the end of one job does not cost the other one its half download. That for Android has
+    /// no name of its own beside the others: the installer knows them all, and an older one
+    /// would take a new one for a file of the owner.
     pub(crate) fn incoming(self) -> &'static str {
         match self {
             Self::Ios => "tart-incoming",
-            Self::Android => "tart-incoming-android",
+            Self::Android => "ios-image/android-incoming",
         }
     }
 

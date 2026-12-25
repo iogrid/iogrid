@@ -61,27 +61,7 @@ pub fn spawn_build_poller(
         "{base}/v1/providers/{}/assigned-workloads",
         config.provider_id
     );
-    let poller = Poller {
-        http,
-        url,
-        free: Arc::new(Semaphore::new(runner.max_builds)),
-        runner: Arc::new(runner),
-        answered: false,
-        begun: HashSet::new(),
-        running: HashMap::new(),
-        reports: HashMap::new(),
-        memory: HashMap::new(),
-        trial: None,
-        job: None,
-        android: None,
-        paused: None,
-        home_known: false,
-        tasks: JoinSet::new(),
-        work: HashMap::new(),
-        problem: None,
-        offer: Offer::default(),
-        check_at: Instant::now(),
-    };
+    let poller = Poller::new(http, url, runner);
     tokio::spawn(poller.run(on_state, shutdown))
 }
 
@@ -129,6 +109,30 @@ enum Work {
 }
 
 impl Poller {
+    fn new(http: reqwest::Client, url: String, runner: Runner) -> Self {
+        Self {
+            http,
+            url,
+            free: Arc::new(Semaphore::new(runner.max_builds)),
+            runner: Arc::new(runner),
+            answered: false,
+            begun: HashSet::new(),
+            running: HashMap::new(),
+            reports: HashMap::new(),
+            memory: HashMap::new(),
+            trial: None,
+            job: None,
+            android: None,
+            paused: None,
+            home_known: false,
+            tasks: JoinSet::new(),
+            work: HashMap::new(),
+            problem: None,
+            offer: Offer::default(),
+            check_at: Instant::now(),
+        }
+    }
+
     async fn run(mut self, on_state: impl Fn(String), mut shutdown: watch::Receiver<bool>) {
         let types = self.runner.workload_types();
         tracing::info!(url = %self.url, ?types, "asking for builds");
@@ -538,5 +542,59 @@ async fn report_final(attempt: &Attempt, body: &Value, stop: &Stop) {
             () = tokio::time::sleep_until(until) => break,
             () = tokio::time::sleep(pause) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::contract;
+    use crate::{Host, Settings};
+
+    #[test]
+    fn a_poll_says_what_the_contract_wants() {
+        let cases = contract("polls");
+        let mut seen = 0;
+        for (name, platforms) in [
+            ("a program of today", vec![Platform::Ios]),
+            ("both platforms", vec![Platform::Ios, Platform::Android]),
+            ("only android", vec![Platform::Android]),
+        ] {
+            let case = cases.iter().find(|c| c["name"] == name).expect(name);
+            let expected = case["query"].as_str().unwrap();
+            let host = Host {
+                memory_gb: 16,
+                cpus: 10,
+            };
+            let mut settings = Settings::new("/nonexistent".into(), 1, 2, 40, host);
+            settings.host = host;
+            settings.platforms = platforms.clone();
+            let mut runner = Runner::new(RunnerKind::Tart, &settings);
+            runner.max_builds = if expected.contains("max_builds=2") {
+                2
+            } else {
+                1
+            };
+            let mut poller =
+                Poller::new(reqwest::Client::new(), "http://localhost/".into(), runner);
+            if platforms.contains(&Platform::Android) {
+                poller.android = Some(Ok(()));
+            }
+            let images = case["images"].as_array().into_iter().flatten();
+            poller.offer.images = images.map(|i| i.as_str().unwrap().into()).collect();
+            let request = poller.http.get(&poller.url).query(&poller.query()).build();
+            assert_eq!(request.unwrap().url().query(), Some(expected), "{name}");
+            // What the service reads from it.
+            assert_eq!(
+                platforms.iter().map(|p| p.word()).collect::<Vec<_>>(),
+                case["platforms"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .collect::<Vec<_>>()
+            );
+            seen += 1;
+        }
+        assert_eq!(seen, 3);
     }
 }

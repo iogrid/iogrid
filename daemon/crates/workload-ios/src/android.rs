@@ -94,8 +94,10 @@ pub(crate) struct Linux {
 
 impl Default for Linux {
     fn default() -> Self {
+        // The stand-in for a Linux machine has its system in its home folder.
+        let stand_in = cfg!(feature = "stand-in-mac");
         Self {
-            root: String::new(),
+            root: if stand_in { "$HOME/root" } else { "" }.into(),
             // The sums are those of the makers, read on 25 December 2026: the file
             // `.sha256.txt` beside the first and SHASUMS256.txt beside the second.
             tools: vec![
