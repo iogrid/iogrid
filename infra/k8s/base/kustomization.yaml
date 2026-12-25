@@ -51,3 +51,29 @@ resources:
   # reconcile is a no-op on live (these IngressRoutes already exist out-of-band).
   # Now the manifest reproduces working prod end-to-end — the core #637 goal.
   - ../traefik
+patches:
+  # When the node runs out of disk, the kubelet puts out first those pods that
+  # use more of it than they reserved. Without a reservation that is every pod,
+  # also a database with 40 KiB of logs, and it stays out until there is room.
+  # Measured in use: providers-svc 125 MB (the address database it fetches at
+  # the start), iogrid-pg 61 MB, every other one below 1 MB.
+  - target:
+      kind: Deployment|StatefulSet
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources/requests/ephemeral-storage
+        value: 64Mi
+  - target:
+      kind: Deployment
+      name: providers-svc
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources/requests/ephemeral-storage
+        value: 256Mi
+  - target:
+      kind: Cluster
+      name: iogrid-pg
+    patch: |-
+      - op: add
+        path: /spec/resources/requests/ephemeral-storage
+        value: 256Mi
