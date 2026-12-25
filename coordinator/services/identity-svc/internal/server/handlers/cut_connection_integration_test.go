@@ -22,6 +22,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/siws"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // cutter ends the connection to the database in place of the n-th message on it.
@@ -120,24 +121,24 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 		{"a link", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			raw := a.link(email)
 			return http.MethodPost, "/v1/auth/magic-link/complete", `{"token":"` + raw + `"}`, raw
-		}, tryAgain, 200, 401},
+		}, fault.TryAgain, 200, 401},
 		{"a link that a browser opens", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			raw := a.link(email)
 			return http.MethodGet, "/v1/auth/magic-link/complete?token=" + raw, "", raw
-		}, tryAgain, 200, 401},
+		}, fault.TryAgain, 200, 401},
 		{"refresh", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/refresh", `{"refresh_token":"` + raw + `"}`, raw
-		}, tryAgain, 200, 401},
+		}, fault.TryAgain, 200, 401},
 		{"sign-out", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/sign-out", `{"refresh_token":"` + raw + `"}`, raw
-		}, tryAgain, 200, 200},
+		}, fault.TryAgain, 200, 200},
 		{"the end of another session", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
 			id, _ := a.session(c.me)
 			return http.MethodDelete, "/v1/sessions/" + id.String(), "", id.String()
-		}, tryAgain, 200, 404},
+		}, fault.TryAgain, 200, 404},
 		{"a wallet goes", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
 			pub, _, _ := ed25519.GenerateKey(rand.Reader)
@@ -146,7 +147,7 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 				a.Fatal(err)
 			}
 			return http.MethodDelete, "/v1/wallets/" + wallet, "", wallet
-		}, tryAgain, 200, 404},
+		}, fault.TryAgain, 200, 404},
 		// A challenge is good for one signature, whatever comes of it.
 		{"a wallet comes", func(a accounts, c *authCalls, email string) (string, string, string, string) {
 			c.me = seedUser(a.T, a.Context(), a.st, email)
@@ -158,14 +159,14 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 			}
 			signature := siws.EncodeSignature(ed25519.Sign(priv, []byte(started.Challenge)))
 			return http.MethodPost, "/v1/auth/siws/complete", `{"wallet_address":"` + wallet + `","signature":"` + signature + `"}`, signature
-		}, startAgain, 401, 401},
+		}, fault.StartAgain, 401, 401},
 	} {
 		t.Run(kind.name, func(t *testing.T) {
 			cuts := 0
 			for at := int32(1); ; at++ {
 				var c cutter
 				cut := c.connect(t, pool)
-				calls := newAuthCalls(auth.Options{Store: store.New(cut), Signer: signer}, siws.NewMemoryChallengeStore())
+				calls := newAuthCalls(t, auth.Options{Store: store.New(cut), Signer: signer}, siws.NewMemoryChallengeStore())
 				email := fmt.Sprintf("kate%d.%s@example.org", at, uuid.NewString())
 				method, path, body, secret := kind.prepare(accounts{t, store.New(pool)}, calls, email)
 				calls.log.Reset()
@@ -228,7 +229,7 @@ func TestALinkIsGoodWhenTwoTransactionsMeet(t *testing.T) {
 	}
 	st := store.New(pool)
 	signer := tokens.NewSignerFromKeys(key, "test", "https://test.example", []string{"x"}, time.Minute)
-	calls := newAuthCalls(auth.Options{Store: st, Signer: signer}, nil)
+	calls := newAuthCalls(t, auth.Options{Store: st, Signer: signer}, nil)
 	raw := accounts{t, st}.link("kate@example.org")
 
 	other, err := pool.Begin(t.Context())

@@ -66,7 +66,7 @@ func (a *API) ListWallets(w http.ResponseWriter, r *http.Request) {
 	ctx := clients.WithCallerClaims(r.Context(), claims)
 	resp, err := a.Clients.Auth.ListBoundWallets(ctx, &identityv1.ListBoundWalletsRequest{})
 	if err != nil {
-		writeWalletsUpstreamError(w, err)
+		writeWalletsUpstreamError(w, r, err)
 		return
 	}
 	out := make([]boundWalletJSON, 0, len(resp.GetBindings()))
@@ -99,7 +99,7 @@ func (a *API) IssueWalletChallenge(w http.ResponseWriter, r *http.Request) {
 		WalletAddress string `json:"walletAddress"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	if body.WalletAddress == "" {
@@ -111,7 +111,7 @@ func (a *API) IssueWalletChallenge(w http.ResponseWriter, r *http.Request) {
 		WalletAddress: body.WalletAddress,
 	})
 	if err != nil {
-		writeWalletsUpstreamError(w, err)
+		writeWalletsUpstreamError(w, r, err)
 		return
 	}
 	// Extract the nonce from the canonical message tail
@@ -156,7 +156,7 @@ func (a *API) BindWallet(w http.ResponseWriter, r *http.Request) {
 		Signature string `json:"signature"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	if body.WalletAddress == "" || body.Signature == "" {
@@ -170,7 +170,7 @@ func (a *API) BindWallet(w http.ResponseWriter, r *http.Request) {
 		CreateIfMissing: false,
 	})
 	if err != nil {
-		writeWalletsUpstreamError(w, err)
+		writeWalletsUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, boundWalletJSON{
@@ -212,7 +212,7 @@ func (a *API) UnbindWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeWalletsUpstreamError(w, err)
+		writeWalletsUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -246,26 +246,26 @@ func protoTimeISO(t time.Time) string {
 // expired or already consumed) rather than the generic 5xx
 // writeUpstreamError would emit — the UI prompts the user to retry
 // the bind from scratch when it sees 412.
-func writeWalletsUpstreamError(w http.ResponseWriter, err error) {
+func writeWalletsUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	var cErr *connect.Error
 	if errors.As(err, &cErr) {
 		switch cErr.Code() {
 		case connect.CodeUnauthenticated:
-			writeError(w, http.StatusUnauthorized, "unauthenticated", cErr.Message())
+			writeFailure(w, r, http.StatusUnauthorized, "unauthenticated", cErr.Unwrap())
 			return
 		case connect.CodePermissionDenied:
-			writeError(w, http.StatusForbidden, "permission_denied", cErr.Message())
+			writeFailure(w, r, http.StatusForbidden, "permission_denied", cErr.Unwrap())
 			return
 		case connect.CodeInvalidArgument:
-			writeError(w, http.StatusBadRequest, "invalid_argument", cErr.Message())
+			writeFailure(w, r, http.StatusBadRequest, "invalid_argument", cErr.Unwrap())
 			return
 		case connect.CodeFailedPrecondition:
-			writeError(w, http.StatusPreconditionFailed, "challenge_not_found", cErr.Message())
+			writeFailure(w, r, http.StatusPreconditionFailed, "challenge_not_found", cErr.Unwrap())
 			return
 		case connect.CodeNotFound:
-			writeError(w, http.StatusNotFound, "not_found", cErr.Message())
+			writeFailure(w, r, http.StatusNotFound, "not_found", cErr.Unwrap())
 			return
 		}
 	}
-	writeUpstreamError(w, err)
+	writeUpstreamError(w, r, err)
 }

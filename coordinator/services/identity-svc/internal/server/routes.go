@@ -9,12 +9,14 @@
 package server
 
 import (
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1/identityv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/handlers"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
@@ -77,16 +79,17 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 			})
 			// Connect-RPC handlers own their own absolute paths derived
 			// from the proto package — outside /v1.
+			faults := connect.WithInterceptors(fault.Interceptor())
 			if cfg.Workspace != nil {
-				path, hh := identityv1connect.NewWorkspaceServiceHandler(cfg.Workspace)
+				path, hh := identityv1connect.NewWorkspaceServiceHandler(cfg.Workspace, faults)
 				r.Mount(path, hh)
 			}
 			if cfg.Identity != nil {
-				path, hh := identityv1connect.NewIdentityServiceHandler(cfg.Identity)
+				path, hh := identityv1connect.NewIdentityServiceHandler(cfg.Identity, faults)
 				r.Mount(path, hh)
 			}
 			if cfg.Auth != nil {
-				path, hh := identityv1connect.NewAuthServiceHandler(cfg.Auth)
+				path, hh := identityv1connect.NewAuthServiceHandler(cfg.Auth, faults)
 				r.Mount(path, hh)
 			}
 		})

@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Why a demo ends, as far as this service can see it. The other reasons are build-gateway's.
@@ -36,6 +38,8 @@ var (
 	// ErrLost: another pod has the demo by now, and this one must drop it.
 	ErrLost = errors.New("another pod has the demo")
 )
+
+const errAway = fault.Away("it cannot answer just now")
 
 // Request is demos.HoldRequest of build-gateway, where the fields are explained.
 type Request struct {
@@ -131,9 +135,7 @@ func (c *Client) Hold(ctx context.Context, id string, req Request) (*Answer, err
 		}
 		return &a, nil
 	}
-	var no struct {
-		Error string `json:"error"`
-	}
+	var no struct{ Error, Message string } // the message has the number of its fault
 	_ = json.Unmarshal(raw, &no)
 	switch no.Error {
 	case "not_found":
@@ -143,5 +145,9 @@ func (c *Client) Hold(ctx context.Context, id string, req Request) (*Answer, err
 	case "lost":
 		return nil, ErrLost
 	}
-	return nil, fmt.Errorf("build-gateway: %s %q", res.Status, no.Error)
+	err = fmt.Errorf("build-gateway: %s %q %q", res.Status, no.Error, no.Message)
+	if res.StatusCode == http.StatusServiceUnavailable {
+		err = fmt.Errorf("%w: %w", errAway, err)
+	}
+	return nil, err
 }

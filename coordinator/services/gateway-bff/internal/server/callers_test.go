@@ -79,7 +79,7 @@ func TestHandlersUseTheTransport(t *testing.T) {
 		}),
 	})(r)
 	for _, path := range []string{"vpn/sessions", "billing/balance"} {
-		if code := send(r, "GET", "/api/v1/customer/"+path, "login", ""); code != http.StatusBadGateway {
+		if code := send(r, "GET", "/api/v1/customer/"+path, "login", ""); code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d", path, code)
 		}
 	}

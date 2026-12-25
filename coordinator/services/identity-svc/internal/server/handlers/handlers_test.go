@@ -226,6 +226,20 @@ func TestSetNotificationPrefs_RejectsNonObject(t *testing.T) {
 	}
 }
 
+// A return_to that is wrong is the caller's to mend: he hears that, and not to try again.
+func TestAWrongReturnToIsNoFault(t *testing.T) {
+	r := chi.NewRouter()
+	New(auth.New(auth.Options{AllowedReturnHosts: []string{"iogrid.org"}}), nil, nil).Mount(r)
+	for _, returnTo := range []string{"https://iogrid.org/%zz", "https://iogrid.org:port/", "https://[::1/", ":", "https://elsewhere.example/"} {
+		body, _ := json.Marshal(map[string]string{"email": "ada@example.com", "return_to": returnTo})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/auth/magic-link/request", bytes.NewReader(body)))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "return_to") {
+			t.Errorf("return_to %q: %d %s", returnTo, w.Code, w.Body)
+		}
+	}
+}
+
 // An address is read at the edge, before anything else sees it.
 func TestAddressesAreReadAtTheEdge(t *testing.T) {
 	me := uuid.New()

@@ -166,7 +166,7 @@ func TestListOwnedProviders_ReadsEveryPage(t *testing.T) {
 			}, nil
 		},
 	}})
-	owned, ok := api.listOwnedProviders(httptest.NewRecorder(), context.Background(), fakeUserID)
+	owned, ok := api.listOwnedProviders(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), fakeUserID)
 	if !ok || len(owned) != pages || calls != pages {
 		t.Errorf("%d machines after %d calls, want %d", len(owned), calls, pages)
 	}

@@ -16,6 +16,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -129,10 +130,12 @@ func (s *Service) CheckContainerImage(ctx context.Context, req *connect.Request[
 		vulns, err := s.Scanner.Scan(ctx, in.ImageRef)
 		switch {
 		case err != nil:
+			slog.ErrorContext(ctx, "image scan failed, the image is flagged for review",
+				slog.String("image", in.ImageRef), slog.String("error", err.Error()))
 			verdict = &antiabusev1.FilterVerdict{
 				Decision:    antiabusev1.FilterDecision_FILTER_DECISION_REVIEW,
 				Reason:      "image_scan_error",
-				Explanation: "image vulnerability scan failed; image flagged for review (fail-closed): " + err.Error(),
+				Explanation: "image vulnerability scan failed; image flagged for review (fail-closed)",
 			}
 		case hasCriticalVuln(vulns):
 			verdict = &antiabusev1.FilterVerdict{

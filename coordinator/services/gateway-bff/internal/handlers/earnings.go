@@ -61,7 +61,7 @@ func (a *API) GetProviderEarningsSummary(w http.ResponseWriter, r *http.Request)
 		ProviderId: &commonv1.UUID{Value: pid},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	// protojson so the headline cards (lifetime / last_30d / last_7d /
@@ -89,7 +89,7 @@ func (a *API) GetProviderPayoutMethod(w http.ResponseWriter, r *http.Request) {
 		UserId: &commonv1.UUID{Value: uid},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -124,7 +124,7 @@ func (a *API) SetProviderPayoutMethod(w http.ResponseWriter, r *http.Request) {
 	}
 	var body payoutMethodBody
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	kind, ok := parsePayoutMethodKind(body.Kind)
@@ -140,7 +140,7 @@ func (a *API) SetProviderPayoutMethod(w http.ResponseWriter, r *http.Request) {
 		CharityId:          strings.TrimSpace(body.CharityID),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

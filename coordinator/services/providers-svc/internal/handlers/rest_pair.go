@@ -28,6 +28,7 @@ import (
 	"connectrpc.com/connect"
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -83,7 +84,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeBodyError(w, err)
+		writeBodyError(w, r, err)
 		return
 	}
 	if in.PairingToken == "" {
@@ -105,7 +106,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 	case in.CSRPem != "":
 		spki, err := publicKeyFromCSRPEM(in.CSRPem)
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "csr_pem: "+err.Error())
+			writeFailure(w, r, http.StatusBadRequest, fmt.Errorf("csr_pem: %w", err))
 			return
 		}
 		pubKey = spki
@@ -132,7 +133,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 
 	if in.Check || in.ProviderID != "" {
 		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, in.ChangeAccount); err != nil {
-			writePairingError(w, err)
+			writePairingError(w, r, err)
 			return
 		}
 	}
@@ -150,7 +151,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 
 	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr))
 	if err != nil {
-		writePairingError(w, err)
+		writePairingError(w, r, err)
 		return
 	}
 
@@ -192,23 +193,30 @@ func publicKeyFromCSRPEM(pemText string) ([]byte, error) {
 	return spki, nil
 }
 
-func writePairingError(w http.ResponseWriter, err error) {
+func writePairingError(w http.ResponseWriter, r *http.Request, err error) {
 	var ce *connect.Error
 	if errors.As(err, &ce) {
-		writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())
+		writeFailure(w, r, connectCodeToHTTP(ce.Code()), ce.Unwrap())
 		return
 	}
-	writeJSONError(w, http.StatusInternalServerError, err.Error())
+	writeFailure(w, r, http.StatusInternalServerError, err)
+}
+
+// writeFailure answers r when err came of it. status is for an error about what the caller
+// has sent. package fault says which one that is, and what the others become.
+func writeFailure(w http.ResponseWriter, r *http.Request, status int, err error) {
+	a := fault.Of(r, status, "", err)
+	writeJSONError(w, a.Status, a.Message)
 }
 
 // writeBodyError answers a request whose body cannot be read. The daemon asks again after a
 // 408, and takes a 400 as the last word.
-func writeBodyError(w http.ResponseWriter, err error) {
+func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if server.Late(err) {
-		writeJSONError(w, http.StatusRequestTimeout, err.Error())
+		writeFailure(w, r, http.StatusRequestTimeout, err)
 		return
 	}
-	writeJSONError(w, http.StatusBadRequest, "malformed json: "+err.Error())
+	writeFailure(w, r, http.StatusBadRequest, fmt.Errorf("malformed json: %w", err))
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
