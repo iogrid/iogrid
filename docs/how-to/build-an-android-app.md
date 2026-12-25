@@ -5,8 +5,8 @@ back, and the machine is deleted. **You sign the app, with a key that never come
 send it back and get a link: whoever opens it on an Android phone installs the app there, without a
 computer. You can also show the app in a browser, on an Android phone of ours.
 
-**Android is switched off** until a machine of this kind has worked on a real Mac. Until then an order
-answers `503 platform_off`, and a link to a demo `503 switched_off`.
+Where an order answers `503 platform_off`, or a link to a demo `503 switched_off`, Android is switched off
+for the moment.
 
 What is the same for both kinds of phone is in [Submit an iOS build](./submit-ios-build.md): the API key,
 what is sent and what stops it, secrets, limits, cost, a lost connection. The contract is
