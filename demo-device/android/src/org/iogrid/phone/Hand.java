@@ -12,7 +12,8 @@ import android.view.MotionEvent;
 /** Fingers and keys, as Android gets them from a real glass and a real keyboard. One thing after the other. */
 final class Hand {
     private static final int FINGERS = 2;
-    private static final int PASTE = KeyEvent.KEYCODE_PASTE;
+    private static final int BY_KEYS = 200; // a longer text would take seconds
+    private static final long READS = 80; // ms: some apps read the clipboard only after the key is over
 
     private final KeyCharacterMap keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     private final boolean[] down = new boolean[FINGERS];
@@ -118,10 +119,10 @@ final class Hand {
 
     /**
      * Types a text: with the keys of an American keyboard when it has all of them, else through the clipboard, whole, so that it stays
-     * together. Android has no key for a letter of another script.
+     * together. Android has no key for a letter of another script. The text stays in the clipboard: it is the visitor's own.
      */
     void text(String text) throws Exception {
-        KeyEvent[] all = keys.getEvents(text.toCharArray());
+        KeyEvent[] all = text.length() > BY_KEYS ? null : keys.getEvents(text.toCharArray());
         if (all != null) {
             for (KeyEvent event : all) {
                 Phone.inject(event, Phone.AT_ONCE);
@@ -134,10 +135,7 @@ final class Hand {
         quiet.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
         clip.getDescription().setExtras(quiet);
         Phone.clip(clip);
-        try {
-            press(PASTE, Phone.WHEN_DONE); // the app has read it when this is over
-        } finally {
-            Phone.unclip();
-        }
+        press(KeyEvent.KEYCODE_PASTE, Phone.WHEN_DONE);
+        SystemClock.sleep(READS); // the next text would take the place of this one
     }
 }

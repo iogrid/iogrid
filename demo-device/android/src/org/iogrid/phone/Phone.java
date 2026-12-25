@@ -18,7 +18,7 @@ import java.util.List;
 /**
  * What the user "shell" may ask Android 14 and an app may not: none of it is in the public interface, so it is called by its name.
  * The phone is this one version of Android (ADR 0007), so there is one way for each and no other to fall back to. Every name and its
- * arguments were read in the sources of Android 14 (frameworks/base, android-14.0.0_r29).
+ * arguments were read in the sources of Android 14 (frameworks/base, android-14.0.0_r29), and looked up in its classes.
  */
 @SuppressLint({"PrivateApi", "BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi"})
 final class Phone {
@@ -99,11 +99,6 @@ final class Phone {
     static void clip(ClipData text) throws Exception {
         call(CLIPBOARD.type().getMethod("setPrimaryClip", ClipData.class, String.class, String.class, int.class, int.class),
                 CLIPBOARD.service(), text, SHELL, null, 0, 0);
-    }
-
-    static void unclip() throws Exception {
-        call(CLIPBOARD.type().getMethod("clearPrimaryClip", String.class, String.class, int.class, int.class),
-                CLIPBOARD.service(), SHELL, null, 0, 0);
     }
 
     /** A service of Android that no class of ours may know. */
