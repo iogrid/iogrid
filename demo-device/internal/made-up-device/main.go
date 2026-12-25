@@ -281,6 +281,8 @@ func (d *device) serve(ctx context.Context) error {
 			switch {
 			case m.T == "kept":
 				d.line.Kept()
+			case m.T == "clock":
+				_ = d.say(ctx, wire.Clock) // when that fails, so does the next Read
 			case !d.ways.Relayed(m):
 				reached{d}.Do(m)
 			}
