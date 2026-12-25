@@ -31,7 +31,7 @@ func (s *Service) Round(ctx context.Context) error {
 		defer cancel()
 		return f(ctx)
 	}
-	return errors.Join(step(s.expire), step(s.follow), s.promote(ctx), step(s.tidy))
+	return errors.Join(step(s.expire), step(s.follow), step(s.pay), s.promote(ctx), step(s.tidy))
 }
 
 // Run calls Round until ctx ends.

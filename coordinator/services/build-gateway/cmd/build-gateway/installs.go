@@ -70,29 +70,10 @@ func asOrigin(v string) (string, bool) {
 // trustedSince asks providers-svc each time and keeps nothing: an administrator who takes the
 // mark from a Mac expects that nothing it has built goes to an iPhone from then on.
 func trustedSince(providersURL, serviceToken string) func(ctx context.Context, providerID string) (time.Time, error) {
-	client := &http.Client{Timeout: 2 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
+	mac := askForMacs(providersURL, serviceToken)
 	return func(ctx context.Context, providerID string) (time.Time, error) {
-		if providersURL == "" {
-			return time.Time{}, errors.New("PROVIDERS_SVC_URL is not set")
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(providerID)+"/build-trust", nil)
+		t, err := mac(ctx, providerID)
 		if err != nil {
-			return time.Time{}, err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return time.Time{}, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return time.Time{}, fmt.Errorf("providers-svc answered %s", resp.Status)
-		}
-		var t struct {
-			Trusted   bool       `json:"trusted"`
-			TrustedAt *time.Time `json:"trusted_at"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&t); err != nil {
 			return time.Time{}, err
 		}
 		if !t.Trusted {
@@ -102,5 +83,56 @@ func trustedSince(providersURL, serviceToken string) func(ctx context.Context, p
 			return time.Time{}, errors.New("providers-svc does not say since when the Mac is trusted")
 		}
 		return *t.TrustedAt, nil
+	}
+}
+
+// ownerOf says whose Mac it is, for the money that he earns from a build: the id of a user, or ""
+// for a Mac that providers-svc does not know.
+func ownerOf(providersURL, serviceToken string) func(ctx context.Context, providerID string) (string, error) {
+	mac := askForMacs(providersURL, serviceToken)
+	return func(ctx context.Context, providerID string) (string, error) {
+		m, err := mac(ctx, providerID)
+		if errors.Is(err, errNoSuchMac) {
+			return "", nil
+		}
+		if err == nil && m.OwnerUserID == "" {
+			err = errors.New("providers-svc does not say whose Mac it is")
+		}
+		return m.OwnerUserID, err
+	}
+}
+
+var errNoSuchMac = errors.New("providers-svc does not know this Mac")
+
+// macFacts are what providers-svc says about a Mac that builds.
+type macFacts struct {
+	Trusted     bool       `json:"trusted"`
+	TrustedAt   *time.Time `json:"trusted_at"`
+	OwnerUserID string     `json:"owner_user_id"`
+}
+
+func askForMacs(providersURL, serviceToken string) func(ctx context.Context, providerID string) (macFacts, error) {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: svcauth.Transport(serviceToken, nil)}
+	return func(ctx context.Context, providerID string) (m macFacts, err error) {
+		if providersURL == "" {
+			return m, errors.New("PROVIDERS_SVC_URL is not set")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+url.PathEscape(providerID)+"/build-trust", nil)
+		if err != nil {
+			return m, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return m, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		switch resp.StatusCode {
+		case http.StatusOK:
+			return m, json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&m)
+		case http.StatusNotFound:
+			return m, errNoSuchMac
+		}
+		return m, fmt.Errorf("providers-svc answered %s", resp.Status)
 	}
 }

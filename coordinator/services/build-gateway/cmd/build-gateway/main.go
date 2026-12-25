@@ -182,6 +182,7 @@ func main() {
 		Retention:  time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
 		Webhooks:   webhookDisp,
 		Credit:     ledger,
+		Owner:      ownerOf(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
 		Metering:   buildMeteringEmitter(logger),
 		Logger:     logger,
 		Android:    android,

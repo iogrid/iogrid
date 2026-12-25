@@ -68,7 +68,9 @@ type restartEnv struct {
 	// android switches builds for Android on.
 	android bool
 	credit  *credittest.Ledger
-	meter   *metering.InMemory
+	// owner is what providers-svc says about a Mac.
+	owner func(ctx context.Context, mac string) (string, error)
+	meter *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -158,7 +160,7 @@ func newRestartEnv(t *testing.T) *restartEnv {
 func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
-		Webhooks: webhook.NewRecorder(), Metering: e.meter, Credit: e.credit, Now: e.clock.Now,
+		Webhooks: webhook.NewRecorder(), Metering: e.meter, Credit: e.credit, Owner: e.owner, Now: e.clock.Now,
 		Sealer: testSealer, Limits: e.limits, Android: e.android,
 	})
 }

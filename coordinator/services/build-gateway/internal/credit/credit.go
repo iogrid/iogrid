@@ -28,6 +28,7 @@ const (
 	Frozen       = "account_frozen"
 	DailyLimit   = "daily_limit_reached"
 	TryLater     = "try_again_later"
+	KeyRevoked   = "key_revoked"
 	Closed       = "hold_closed"
 	OtherContent = "other_content"
 	UnknownBuild = "unknown_build"
@@ -40,6 +41,7 @@ var refusals = map[string]int{
 	Frozen:       http.StatusForbidden,
 	DailyLimit:   http.StatusForbidden,
 	TryLater:     http.StatusTooManyRequests,
+	KeyRevoked:   http.StatusForbidden,
 	Closed:       http.StatusConflict,
 	OtherContent: http.StatusConflict,
 	UnknownBuild: http.StatusNotFound,
@@ -83,6 +85,9 @@ type Order struct {
 	APIKey      string
 	TimeoutSecs int
 	Platform    string
+	// Renewable: it runs without a time limit. TimeoutSecs is its first slice, Extend asks for
+	// the next ones.
+	Renewable bool
 }
 
 // Hold is what the ledger holds for a build, or took for it.
@@ -99,6 +104,9 @@ type Hold struct {
 type Run struct {
 	Started, Finished time.Time
 	ProviderID        string
+	// OwnerID is the user whose Mac it is, OrderedBy the one who ordered: the first earns from
+	// the charge, unless both are the same. Either is empty while nobody knows it.
+	OwnerID, OrderedBy string
 }
 
 // Client calls billing-svc.
@@ -131,10 +139,23 @@ func (c *Client) Reserve(ctx context.Context, o Order) (*Hold, error) {
 	if err := Workspace(o.WorkspaceID); err != nil {
 		return nil, err
 	}
-	var h Hold
-	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+o.BuildID, map[string]any{
+	in := map[string]any{
 		"workspace_id": o.WorkspaceID, "api_key": o.APIKey, "timeout_secs": o.TimeoutSecs, "platform": o.Platform,
-	}, &h)
+	}
+	if o.Renewable {
+		in["renewable"] = true
+	}
+	var h Hold
+	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+o.BuildID, in, &h)
+}
+
+// Extend lets the hold of a build without a time limit cover so many minutes in all, or as many
+// of them as there is credit for. slice counts from 1. The number of one that was taken gets the
+// hold as it stands, so a call may be repeated.
+func (c *Client) Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int) (*Hold, error) {
+	var h Hold
+	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+buildID+"/extend",
+		map[string]any{"workspace_id": workspaceID, "slice": slice, "minutes": minutes}, &h)
 }
 
 // Good returns "" when the build may be handed to a Mac, else what stands against it:
@@ -158,11 +179,18 @@ func (c *Client) Good(ctx context.Context, buildID string) (string, error) {
 	return out.Reason, nil
 }
 
-// Close ends the hold of a build. Without a run nothing is charged.
+// Close ends the hold of a build. Without a run nothing is charged. The same call again changes
+// nothing, but for the owner or the orderer that was not known before.
 func (c *Client) Close(ctx context.Context, buildID, workspaceID string, run *Run) (*Hold, error) {
 	in := map[string]any{"workspace_id": workspaceID}
 	if run != nil {
 		in["started_at"], in["finished_at"], in["provider_id"] = run.Started, run.Finished, run.ProviderID
+		for name, id := range map[string]string{"owner_user_id": run.OwnerID, "ordered_by": run.OrderedBy} {
+			// A user of the settings has no UUID, and so no earnings and no name in the ledger.
+			if u, err := uuid.Parse(id); err == nil && u != uuid.Nil {
+				in[name] = u
+			}
+		}
 	}
 	var h Hold
 	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+buildID+"/close", in, &h)

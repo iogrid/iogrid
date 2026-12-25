@@ -233,6 +233,18 @@ type Hold struct {
 	// End is stored with the final status, so that every call that closes the hold says the
 	// same. Empty also after a pod of the release before has ended the build.
 	End HoldEnd `json:"-"`
+
+	// The rest is for a phone in the browser, whose hold grows while it runs (quota.go).
+	// Slice is the number of the last step that billing-svc has taken.
+	Slice int `json:"-"`
+	// NoAnswerSince is the first of the last questions that billing-svc has not answered.
+	NoAnswerSince *time.Time `json:"-"`
+	// Refused is why it gave nothing more to the last question, a code of internal/credit.
+	Refused string `json:"-"`
+
+	// Owner is the user whose Mac ran the build, NoOwner when providers-svc does not know the
+	// Mac, and empty until it has answered.
+	Owner string `json:"-"`
 }
 
 // HoldEnd is how a hold is closed.
@@ -244,7 +256,16 @@ const (
 	// EndNotGood is free as well: before a machine had the build, its credit was frozen or the
 	// key that ordered it revoked.
 	EndNotGood HoldEnd = "not_good"
+	// EndOwn is free too: who ordered it owns the Mac that ran it.
+	EndOwn HoldEnd = "own"
 )
+
+// NoOwner is in Hold.Owner for a Mac that nobody knows.
+const NoOwner = "unknown"
+
+// ownerMissing reports whether the build is charged, but its Mac's owner has not been named to
+// billing-svc: he is not paid until then.
+func (h *Hold) ownerMissing() bool { return h.End == EndCharged && h.Owner == "" }
 
 // The platforms of a build. An order without one is for the iPhone.
 const (

@@ -164,6 +164,7 @@ type Service struct {
 	webhooks   webhook.Dispatcher
 	metering   metering.Emitter
 	credit     Credit
+	owner      func(ctx context.Context, providerID string) (string, error)
 	sealer     *Sealer
 	logger     *slog.Logger
 	now        func() time.Time
@@ -194,6 +195,9 @@ type Options struct {
 	Metering metering.Emitter
 	// Credit is where the builds are paid from. There is no way to do without it.
 	Credit Credit
+	// Owner says whose Mac it is: the id of a user, or "" for a Mac that does not exist.
+	// Without it no owner is ever named.
+	Owner func(ctx context.Context, providerID string) (string, error)
 	// Sealer may be nil: then builds with secrets are refused.
 	Sealer *Sealer
 	Logger *slog.Logger
@@ -214,6 +218,9 @@ func NewService(opts Options) *Service {
 	}
 	if opts.Webhooks == nil {
 		opts.Webhooks = webhook.Noop{}
+	}
+	if opts.Owner == nil {
+		opts.Owner = func(context.Context, string) (string, error) { return "", nil }
 	}
 	if opts.Metering == nil {
 		opts.Metering = metering.NewInMemory()
@@ -238,6 +245,7 @@ func NewService(opts Options) *Service {
 		webhooks:    opts.Webhooks,
 		metering:    opts.Metering,
 		credit:      opts.Credit,
+		owner:       opts.Owner,
 		sealer:      opts.Sealer,
 		logger:      opts.Logger,
 		now:         opts.Now,

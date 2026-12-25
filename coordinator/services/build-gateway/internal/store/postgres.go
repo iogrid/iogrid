@@ -417,6 +417,12 @@ type persistedHold struct {
 	APIKey  string         `json:"api_key"`
 	AskedAt time.Time      `json:"asked_at"`
 	End     builds.HoldEnd `json:"end,omitempty"`
+
+	Slice         int        `json:"slice,omitempty"`
+	NoAnswerSince *time.Time `json:"no_answer_since,omitempty"`
+	Refused       string     `json:"refused,omitempty"`
+
+	Owner string `json:"owner,omitempty"`
 }
 
 func encode(b *builds.Build) (record, job, hold []byte, err error) {

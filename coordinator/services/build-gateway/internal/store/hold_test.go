@@ -18,6 +18,7 @@ func TestEncode_WhatTheChargeNeedsSurvives(t *testing.T) {
 		Open:   true,
 		Hold:   credit.Hold{Price: credit.Grid / 2, Reserved: 5 * credit.Grid, ReservedMinutes: 10, Charged: credit.Grid, ChargedMinutes: 2},
 		APIKey: "key-1", AskedAt: due, End: builds.EndCharged,
+		Slice: 3, NoAnswerSince: &due, Refused: credit.Insufficient, Owner: "owner-1",
 	}
 	for v, i := reflect.ValueOf(hold), 0; i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
@@ -50,7 +51,7 @@ func TestEncode_WhatTheChargeNeedsSurvives(t *testing.T) {
 	if err := json.Unmarshal(column, &h); err != nil {
 		t.Fatal(err)
 	}
-	if builds.Hold(h) != hold {
+	if !reflect.DeepEqual(builds.Hold(h), hold) {
 		t.Errorf("written %+v\nread    %+v", hold, h)
 	}
 	// One that was ordered before orders took credit has no hold, and must not get one.

@@ -4,6 +4,7 @@
 package credittest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -21,6 +22,7 @@ const Price = credit.Grid / 2
 const (
 	Reserve = "reserve"
 	Good    = "good"
+	Extend  = "extend"
 	Close   = "close"
 	Alarm   = "alarm"
 )
@@ -32,7 +34,12 @@ type Hold struct {
 	APIKey      string
 	Platform    string
 	ProviderID  string
-	Open        bool
+	// OwnerID and OrderedBy are whom the charge names.
+	OwnerID, OrderedBy string
+	Open               bool
+	// Renewable holds grow, Slice is the last step.
+	Renewable bool
+	Slice     int
 	// Refused is the code of a "no".
 	Refused string
 	// Changes counts what moved credit: 1 for the reservation, 2 with its end.
@@ -197,14 +204,17 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 				return no
 			case !h.Open:
 				return &credit.Refusal{Code: credit.Closed, Message: "the hold of this build is closed"}
-			case h.ReservedMinutes != minutes || h.APIKey != o.APIKey:
+			case h.Renewable != o.Renewable || !o.Renewable && h.ReservedMinutes != minutes || h.APIKey != o.APIKey:
 				return &credit.Refusal{Code: credit.OtherContent, Message: "this build has a hold for another time or key"}
 			}
 			got := h.Hold
 			out = &got
 			return nil
 		}
-		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform}
+		h := &Hold{WorkspaceID: o.WorkspaceID, APIKey: o.APIKey, Platform: o.Platform, Renewable: o.Renewable}
+		if o.Renewable {
+			minutes = max(l.pays(o.WorkspaceID, minutes), 1)
+		}
 		h.Price, h.ReservedMinutes, h.Reserved = Price, minutes, Price*credit.Amount(minutes)
 		var no *credit.Refusal
 		switch {
@@ -223,6 +233,51 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 		l.move(o.WorkspaceID, -h.Reserved)
 		h.Open, h.Changes = true, 1
 		l.holds[o.BuildID] = h
+		got := h.Hold
+		out = &got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// pays says how many of so many minutes the workspace has credit for.
+func (l *Ledger) pays(workspace string, minutes int) int {
+	if have, limited := l.credit[workspace]; limited {
+		return min(int(have/Price), minutes)
+	}
+	return minutes
+}
+
+// Extend is builds.Credit.
+func (l *Ledger) Extend(ctx context.Context, build, workspace string, slice, minutes int) (out *credit.Hold, err error) {
+	err = l.step(ctx, Extend, build, func() error {
+		h := l.holds[build]
+		switch {
+		case h == nil:
+			return &credit.Refusal{Code: credit.UnknownBuild, Message: "no hold for this build"}
+		case h.WorkspaceID != workspace, h.Open && !h.Renewable, h.Open && slice > h.Slice+1:
+			return &credit.Refusal{Code: credit.OtherContent, Message: "not a slice of this build"}
+		case !h.Open:
+			return &credit.Refusal{Code: credit.Closed, Message: "the hold of this build is closed"}
+		case slice > h.Slice && l.frozen[workspace]:
+			return &credit.Refusal{Code: credit.Frozen, Message: "an operator has frozen this workspace"}
+		case slice > h.Slice && l.revoked[h.APIKey]:
+			return &credit.Refusal{Code: credit.KeyRevoked, Message: "the key of this build was revoked"}
+		case slice > h.Slice:
+			more := max(minutes-h.ReservedMinutes, 0)
+			pays := l.pays(workspace, more)
+			if pays == 0 && more > 0 {
+				return &credit.Refusal{Code: credit.Insufficient, Message: "not enough credit",
+					Needed: Price * credit.Amount(more), Available: l.credit[workspace]}
+			}
+			h.Slice = slice
+			h.ReservedMinutes += pays
+			h.Reserved += Price * credit.Amount(pays)
+			l.move(workspace, -Price*credit.Amount(pays))
+		}
 		got := h.Hold
 		out = &got
 		return nil
@@ -282,9 +337,19 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 				l.raise("close_with_other_numbers " + build)
 				return &credit.Refusal{Code: credit.OtherContent, Message: "the hold of this build was closed with other numbers"}
 			}
+			if run != nil {
+				if h.OwnerID != "" && run.OwnerID != "" && h.OwnerID != run.OwnerID {
+					l.raise("close_with_other_owner " + build)
+					return &credit.Refusal{Code: credit.OtherContent, Message: "the hold of this build was closed for another owner"}
+				}
+				h.OwnerID, h.OrderedBy = cmp.Or(h.OwnerID, run.OwnerID), cmp.Or(h.OrderedBy, run.OrderedBy)
+			}
 			got := h.Hold
 			out = &got
 			return nil
+		}
+		if run != nil {
+			h.OwnerID, h.OrderedBy = run.OwnerID, run.OrderedBy
 		}
 		h.Open, h.ProviderID, h.ChargedMinutes, h.Charged = false, provider, minutes, h.Price*credit.Amount(minutes)
 		h.Changes++

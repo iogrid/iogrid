@@ -53,6 +53,9 @@ type session struct {
 	touched  time.Time // the visitor did something
 	picture  time.Time // the first one was sent to him, or came while nobody looked
 	warned   string    // the warning that he sees
+	warnedOf time.Time // and the end that it tells
+	ends     time.Time // build-gateway will end the phone then: its owner has no more credit, or wants it
+	endsWhy  string    // empty: no end in sight
 	heldTill time.Time // the lease, on our side
 	closed   bool
 
@@ -86,6 +89,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 	}
 	s.heldTill = s.ours(asked)
 	s.may(a)
+	s.endsLocked(a, now)
 	return s
 }
 
@@ -135,6 +139,7 @@ func (s *session) loop() {
 			s.mu.Lock()
 			s.may(a)
 			s.sayWays()
+			s.endsLocked(a, now)
 			if idle := s.hub.seconds(a.IdleSeconds); idle != s.idle {
 				s.idle, s.touched = idle, now // the maker of the link has set it: it counts from now
 			}
@@ -187,7 +192,7 @@ func (s *session) seenNow() control.Request {
 }
 
 // look ends a demo that nobody waits for any more, and one that nobody touches where the maker of
-// its link wants that; it warns before. Nothing here ends a phone because of the time that it runs.
+// its link wants that; it warns before, also of the end that build-gateway makes. Nothing here ends a phone because of the time that it runs.
 func (s *session) look(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -209,7 +214,7 @@ func (s *session) look(now time.Time) {
 	if s.picture.IsZero() {
 		return
 	}
-	warning, in := "none", time.Duration(0)
+	warning, till := "none", now
 	if s.idle > 0 {
 		last := s.picture
 		if s.touched.After(last) {
@@ -221,12 +226,27 @@ func (s *session) look(now time.Time) {
 			return
 		}
 		if still < s.hub.seconds(warnBefore) {
-			warning, in = control.Idle, still
+			warning, till = control.Idle, now.Add(still)
 		}
 	}
-	if warning != s.warned && (warning != "none" || s.warned != "") {
-		s.warned = warning
+	if s.endsWhy != "" && (warning == "none" || s.ends.Before(till)) {
+		warning, till = s.endsWhy, s.ends
+	}
+	// Once for each end that it tells: the time that is left comes anew with each lease, and the
+	// seconds of two answers never fit exactly.
+	moved := warning != "none" && till.Sub(s.warnedOf).Abs() > s.hub.seconds(3)
+	if (warning != s.warned || moved) && (warning != "none" || s.warned != "") {
+		s.warned, s.warnedOf = warning, till
+		in := max(0, till.Sub(now))
 		s.toViewer([]byte(`{"t":"warning","reason":"`+warning+`","seconds":`+strconv.Itoa(int((in+s.hub.Second-1)/s.hub.Second))+`}`), false)
+	}
+}
+
+// endsLocked takes over when build-gateway will end the phone, if it says so.
+func (s *session) endsLocked(a *control.Answer, now time.Time) {
+	s.endsWhy = ""
+	if a.EndsInSeconds != nil {
+		s.ends, s.endsWhy = now.Add(s.hub.seconds(*a.EndsInSeconds)), a.EndsWhy
 	}
 }
 

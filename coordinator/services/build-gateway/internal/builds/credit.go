@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
@@ -18,6 +19,8 @@ import (
 //
 //	awaiting_credit   billing-svc is asked to reserve (takeCredit)
 //	queued ...        and before each hand-over whether that credit is still good (mayStart)
+//	while a phone     its hold is renewed, slice by slice (quota.go)
+//	runs
 //	a final status    SettleDue is the outbox: the build is charged, or its credit given back
 //	                  (settle), repeated by finishEnded
 //
@@ -27,6 +30,7 @@ import (
 type Credit interface {
 	Reserve(ctx context.Context, o credit.Order) (*credit.Hold, error)
 	Good(ctx context.Context, buildID string) (string, error)
+	Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int) (*credit.Hold, error)
 	Close(ctx context.Context, buildID, workspaceID string, run *credit.Run) (*credit.Hold, error)
 	Alarm(ctx context.Context, kind, reference, text string) error
 }
@@ -40,6 +44,9 @@ const (
 	// alarmAfter is how long after its end a build may stay without its charge until a person
 	// has to look.
 	alarmAfter = time.Hour
+	// ownerWait is how long a build that has ended waits for the name of its Mac's owner. Then
+	// the customer gets the rest of his credit back, and the owner is named afterwards.
+	ownerWait = 10 * time.Minute
 )
 
 // ErrBillingUnavailable: nobody knows whether there is credit for the order.
@@ -49,11 +56,15 @@ var ErrBillingUnavailable = errors.New("your credit cannot be checked at the mom
 // little it is gone. If nobody knows, an order that can be sent again waits for that, and the
 // others end.
 func (s *Service) takeCredit(ctx context.Context, b *Build, again bool) (*Build, error) {
-	ask, cancel := context.WithTimeout(ctx, billingWait)
-	hold, err := s.credit.Reserve(ask, credit.Order{
+	o := credit.Order{
 		BuildID: b.ID, WorkspaceID: b.WorkspaceID, APIKey: b.Hold.APIKey,
 		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), Platform: b.Platform,
-	})
+	}
+	if b.endless() {
+		o.TimeoutSecs, o.Renewable = sliceMinutes*60, true
+	}
+	ask, cancel := context.WithTimeout(ctx, billingWait)
+	hold, err := s.credit.Reserve(ask, o)
 	cancel()
 	// From here on the answer is stored, also for a customer who has hung up.
 	store, cancel := context.WithTimeout(context.WithoutCancel(ctx), rejectTimeout)
@@ -182,14 +193,19 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 	ctx, cancel := context.WithTimeout(ctx, settleRetry)
 	defer cancel()
 	var err error
-	if b.Hold == nil || b.Hold.End == EndCharged {
+	if b.Hold == nil || b.Hold.End == EndCharged || b.Hold.End == EndOwn {
 		err = s.emitMetering(ctx, b)
 	}
 	var closed *credit.Hold
-	if b.HoldsCredit() {
-		var cerr error
-		closed, cerr = s.closeHold(ctx, b)
-		err = errors.Join(err, cerr)
+	if b.HoldsCredit() || b.Hold != nil && b.Hold.ownerMissing() {
+		var oerr, cerr error
+		if b, oerr = s.nameOwner(ctx, b); oerr != nil {
+			err = errors.Join(err, oerr)
+		}
+		if oerr == nil || b.HoldsCredit() && s.now().Sub(*b.FinishedAt) >= ownerWait {
+			closed, cerr = s.closeHold(ctx, b)
+			err = errors.Join(err, cerr)
+		}
 	}
 	if err == nil || closed != nil {
 		_, uerr := s.store.Update(ctx, b.ID, func(curr *Build) error {
@@ -210,14 +226,47 @@ func (s *Service) settle(ctx context.Context, b *Build) {
 	}
 }
 
+// nameOwner finds out whose Mac ran b, because he is paid from its charge. Whoever uses his own
+// Mac pays nothing and earns nothing. That is stored before billing-svc hears of it, so that it
+// is told the same each time.
+func (s *Service) nameOwner(ctx context.Context, b *Build) (*Build, error) {
+	if !b.Hold.ownerMissing() || b.ProviderID == "" {
+		return b, nil
+	}
+	ask, cancel := context.WithTimeout(ctx, billingWait)
+	defer cancel()
+	owner, err := s.owner(ask, b.ProviderID)
+	if err != nil {
+		return b, fmt.Errorf("the owner of the Mac: %w", err)
+	}
+	named, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if !curr.Hold.ownerMissing() {
+			return nil
+		}
+		curr.Hold.Owner = cmp.Or(owner, NoOwner)
+		if curr.Hold.Open && owner != "" && strings.EqualFold(owner, curr.SubmittedByUserID) {
+			curr.Hold.End = EndOwn
+		}
+		return nil
+	})
+	if err != nil {
+		return b, fmt.Errorf("the owner of the Mac: %w", err)
+	}
+	return named, nil
+}
+
 // closeHold charges the time that b ran, or gives everything back. It returns what billing-svc
 // has now.
 func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error) {
 	var run *credit.Run
 	if b.Hold.End == EndCharged {
-		run = &credit.Run{Started: *b.StartedAt, Finished: *b.FinishedAt, ProviderID: b.ProviderID}
+		run = &credit.Run{Started: *b.StartedAt, Finished: *b.FinishedAt, ProviderID: b.ProviderID,
+			OwnerID: b.Hold.Owner, OrderedBy: b.SubmittedByUserID}
 		if run.Finished.Before(run.Started) {
 			run.Finished = run.Started
+		}
+		if err := s.lastSlice(ctx, b, startedMinutes(run.Finished.Sub(run.Started))); err != nil {
+			return nil, err
 		}
 	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
