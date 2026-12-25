@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -27,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -159,6 +161,9 @@ func startAll(t *testing.T, w *world) *all {
 			r.env["NATS_URL"] = "nats://" + way("NATS", u.Host)
 		}
 		a.inner[r.health[strings.LastIndexByte(r.health, ':'):]] = "the port of " + name
+		if pods := r.env["DEMO_GATEWAY_PODS_ADDR"]; pods != "" {
+			a.inner[pods[strings.LastIndexByte(pods, ':'):]] = "the port for the other pods of " + name
+		}
 		for what, mark := range r.marks {
 			if what != "MOONPAY_API_KEY" { // it stands in the address of the shop, for the browser
 				a.inner[mark] = what + " of " + name
@@ -187,6 +192,7 @@ func startAll(t *testing.T, w *world) *all {
 		"MAGIC_LINK_PER_EMAIL_PER_HOUR": "100000", "MAGIC_LINK_PER_IP_PER_HOUR": "100000",
 		"GOOGLE_REDIRECT_URL": "https://iogrid.org/callback", "BASE_URL": "https://iogrid.org"})
 	build["BUILD_GATEWAY_STATIC_WORKSPACE"] = somebody
+	a.runs["demo-gateway"].env["DEMO_GATEWAY_TOKEN_FILE"] = build["DEMO_GATEWAY_TOKEN_FILE"]
 	maps.Copy(a.runs["workloads-svc"].env, map[string]string{"BUILD_GATEWAY_INTERNAL_URL": at("build-gateway"),
 		"BUILD_GATEWAY_DISPATCH_TOKEN_FILE": build["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"]})
 
@@ -353,7 +359,7 @@ var caller = func() *http.Client {
 func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 	t.Helper()
 	id := somebody
-	if strings.Contains(c.path, "/builds/") || strings.Contains(c.path, "/holds/") {
+	if strings.Contains(c.path, "/builds/") || strings.Contains(c.path, "/holds/") || strings.Contains(c.path, "/demos/") {
 		id = a.names["{link}"]
 	} else if strings.Contains(c.path, "/alarms/") {
 		id = "1"
@@ -389,7 +395,7 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 		req.Header.Set("X-Iogrid-User-Id", somebody)
 		req.Header.Set("X-Iogrid-User-Roles", "admin")
 		req.Header.Set("X-Iogrid-User-Email", "ada@example.org")
-	case strings.HasPrefix(c.path, "/v1/installs"):
+	case strings.HasPrefix(c.path, "/v1/installs"), strings.HasPrefix(c.path, "/v1/demos"):
 		bearer = a.names["{secret}"]
 	case c.service == "build-gateway":
 		bearer = r.value["BUILD_GATEWAY_STATIC_API_KEY"]
@@ -399,6 +405,12 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 		bearer = a.token
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
+	if c.answer == "101" {
+		return socket(ctx, t, c, req.URL.String(), put(c.body))
+	}
+	if c.service == "demo-gateway" { // it looks at this before anything else
+		req.Header.Set("Sec-WebSocket-Protocol", demoProtocol)
+	}
 	resp, err := caller.Do(req)
 	if err != nil {
 		t.Errorf("%s: %v", c, err)
@@ -409,10 +421,41 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 	if err != nil && ctx.Err() == nil {
 		t.Errorf("%s: %v", c, err)
 	}
-	for name, values := range resp.Header { // also what is not in the body
-		text = append(text, "\n"+name+": "+strings.Join(values, ",")...)
+	return resp.StatusCode, string(text) + headers(resp)
+}
+
+// headers is what an answer says beside its body.
+func headers(resp *http.Response) (text string) {
+	for name, values := range resp.Header {
+		text += "\n" + name + ": " + strings.Join(values, ",")
 	}
-	return resp.StatusCode, string(text)
+	return text
+}
+
+const demoProtocol = "iogrid-demo.v1" // docs/contracts/demo-v1
+
+// socket opens a WebSocket, says first and returns all that it hears until the other side
+// closes it, the reason with it.
+func socket(ctx context.Context, t *testing.T, c call, address, first string) (status int, answer string) {
+	t.Helper()
+	conn, resp, err := websocket.Dial(ctx, address, &websocket.DialOptions{Subprotocols: []string{demoProtocol}})
+	if err != nil {
+		t.Errorf("%s: %v", c, err)
+		return 0, ""
+	}
+	defer func() { _ = conn.CloseNow() }()
+	answer = headers(resp)
+	err = conn.Write(ctx, websocket.MessageText, []byte(first))
+	for err == nil {
+		var text []byte
+		_, text, err = conn.Read(ctx)
+		answer += "\n" + string(text)
+	}
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) {
+		t.Errorf("%s: nobody closed it: %v", c, err)
+	}
+	return resp.StatusCode, fmt.Sprintf("%s\nclosed with %d %s", answer, closed.Code, closed.Reason)
 }
 
 // connectThrough asks the proxy for a connection and returns its whole answer. It remembers a
@@ -544,18 +587,34 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 	look("every database is away", slices.Clone(everything), asListed)
 	mend(a.doors["database"])
 
+	switchDemos := func(to string) {
+		r := a.runs["build-gateway"]
+		r.stop(t)
+		r.env["BUILD_GATEWAY_DEMOS"] = to
+		r.start(t, "build-gateway")
+		r.ready(t)
+	}
+	switchDemos("off")
+	demos := slices.DeleteFunc(slices.Clone(routes), func(c call) bool { return !strings.Contains(c.path, "/demo") })
+	look("demos are switched off", slices.Clone(demos), decent)
+	a.doors["database"]["build-gateway"].shut()
+	look("demos are switched off, and the database is away", demos, decent)
+	mend(map[string]*door{"build-gateway": a.doors["database"]["build-gateway"]})
+	switchDemos("on")
+
 	for _, name := range slices.Sorted(maps.Keys(a.doors["database"])) {
 		a.runs[name].query(t, "DROP SCHEMA public CASCADE")
 	}
 	look("every database is empty", slices.Clone(everything), decent)
 
+	asks := func(name string) bool { return name == "gateway-bff" || name == "demo-gateway" } // only the others
 	for name, r := range a.runs {
-		if name != "gateway-bff" {
+		if !asks(name) {
 			_ = r.cmd.Process.Kill()
 			<-r.exited
 		}
 	}
-	look("the other services are away", slices.DeleteFunc(slices.Clone(routes), func(c call) bool { return c.service != "gateway-bff" }),
+	look("the other services are away", slices.DeleteFunc(slices.Clone(routes), func(c call) bool { return !asks(c.service) }),
 		func(c call, status int, answer string) string {
 			c.answer += "|fault" // what another service would know without its database
 			return asListed(c, status, answer)

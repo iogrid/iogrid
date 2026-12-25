@@ -6,6 +6,7 @@ go 1.26.12
 
 require (
 	connectrpc.com/connect v1.18.1
+	github.com/coder/websocket v1.8.17
 	github.com/google/uuid v1.6.0
 	github.com/iogrid/iogrid/coordinator/internal/pb v0.0.0-00010101000000-000000000000
 	github.com/iogrid/iogrid/coordinator/shared v0.0.0-00010101000000-000000000000

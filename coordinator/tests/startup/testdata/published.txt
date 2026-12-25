@@ -2,6 +2,7 @@
 #
 #   fault    503, with the sentence and the number of package fault
 #   stream   200, and the same sentence in the stream of events
+#   101      a WebSocket, which is closed at once
 #   <code>   this code, because it does not get as far as a database: it is checked before, or
 #            the answer is known without one. 401|412 is one or the other
 #
@@ -71,6 +72,14 @@ build-gateway DELETE /v1/installs/current fault
 build-gateway GET /v1/installs/current/app fault
 build-gateway GET /v1/installs/current/rights fault
 build-gateway POST /v1/installs/events fault {"event":"installed","sha256":"s"}
+build-gateway GET /v1/builds/{id}/demo-links fault
+build-gateway POST /v1/builds/{id}/demo-links fault {}
+build-gateway DELETE /v1/builds/{id}/demo-links/{id} fault
+build-gateway POST /v1/demos fault {"reference":"{secret}"}
+build-gateway POST /v1/demos/{id}/state fault
+
+demo-gateway GET /v1/demos/{id}/view 101 {"t":"view","key":"{secret}"}
+demo-gateway GET /v1/demos/{id}/device fault
 
 gateway-bff GET /healthz 200
 gateway-bff GET /status/transparency 200
