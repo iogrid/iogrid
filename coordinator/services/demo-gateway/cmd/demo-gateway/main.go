@@ -10,9 +10,9 @@
 //	DEMO_GATEWAY_ORIGINS    https://iogrid.org, and others after a comma: the pages that may connect
 //	DEMO_GATEWAY_SOCKETS    that have shown a key, at a time (400)
 //	DEMO_GATEWAY_STRANGERS  visitors who have not shown a key yet (100)
-//	DEMO_GATEWAY_STOP_MINUTES  how long a stop waits for demos that run (11); the pod's
-//	                        terminationGracePeriodSeconds has to be a minute more than this
-//	                        and the preStop hook
+//	DEMO_GATEWAY_STOP_MINUTES  how long a stop waits for demos that run (10080: seven days); the
+//	                        pod's terminationGracePeriodSeconds has to be a minute more than
+//	                        this and the preStop hook
 package main
 
 import (
@@ -112,7 +112,7 @@ func build(logger *slog.Logger) (*relay.Hub, time.Duration, error) {
 	var sockets, strangers, minutes int
 	if err := errors.Join(
 		number("DEMO_GATEWAY_SOCKETS", 400, &sockets), number("DEMO_GATEWAY_STRANGERS", 100, &strangers),
-		number("DEMO_GATEWAY_STOP_MINUTES", 11, &minutes),
+		number("DEMO_GATEWAY_STOP_MINUTES", 7*24*60, &minutes),
 	); err != nil {
 		return nil, 0, err
 	}
