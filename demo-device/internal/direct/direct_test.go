@@ -519,8 +519,13 @@ func TestRelayed(t *testing.T) {
 			t.Errorf("%q belongs to the program", own)
 		}
 	}
-	w.Close()
-	if want := []string{"keytab", "touchdown", "touchup"}; !slices.Equal(p.did, want) {
+	want := []string{"keytab", "touchdown", "touchup"} // `gone` has lifted the finger
+	if !slices.Equal(p.did, want) {
 		t.Errorf("%v, want %v", p.did, want)
+	}
+	w.Relayed(wire.Message{T: "touch", Phase: "down", ID: 1})
+	w.Close()
+	if want = append(want, "touchdown", "touchup"); !slices.Equal(p.did, want) {
+		t.Errorf("at the end %v, want %v", p.did, want)
 	}
 }
