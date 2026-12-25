@@ -994,7 +994,11 @@ async fn a_build_that_fills_the_disk_of_the_mac_is_stopped() {
 #[tokio::test]
 async fn a_build_ends_when_nobody_can_see_the_free_space_any_more() {
     for (fault, text, why) in [
-        ("fail-df", "1000", "exit status: 1; df: no answer from the disk"),
+        (
+            "fail-df",
+            "1000",
+            "exit status: 1; df: no answer from the disk",
+        ),
         ("hang-df", "", "did not end within 1 s"),
     ] {
         let mac = Mac::new();
@@ -1007,7 +1011,10 @@ async fn a_build_ends_when_nobody_can_see_the_free_space_any_more() {
         let end = service.end_of(ONE).await;
         assert_eq!(end["exit_code"], -1);
         let note = end["note"].as_str().unwrap();
-        assert!(note.contains("could not be measured") && note.contains(why), "{note}");
+        assert!(
+            note.contains("could not be measured") && note.contains(why),
+            "{note}"
+        );
         let stop = format!("stop iogridd-ios-{ONE} --timeout 0");
         assert!(mac.read("calls").contains(&stop), "{}", mac.read("calls"));
         assert_eq!(mac.left(), [""; 0]);
