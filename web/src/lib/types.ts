@@ -488,6 +488,8 @@ export interface UsageRow {
   workloadType: WorkloadType | number;
   bytes: string;
   computeMillicpuSeconds: string;
+  /** The minutes of a build or of a phone in the browser. Their price stands in the ledger, not here. */
+  buildMinutes: string;
   costMicros: string;
   bucketStart: string;
 }

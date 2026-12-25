@@ -30,11 +30,13 @@ func TestUsageRecordsToRows(t *testing.T) {
 			Cost:       &commonv1.Money{Currency: "GRID", Micros: 9_000_000},
 			RecordedAt: timestamppb.New(at),
 		},
+		{Type: commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD, Quantity: 7, RecordedAt: timestamppb.New(at)},
+		{Type: commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD, Quantity: 3, RecordedAt: timestamppb.New(at)},
 	}
 
 	rows := usageRecordsToRows(records)
-	if len(rows) != 2 {
-		t.Fatalf("want 2 rows, got %d", len(rows))
+	if len(rows) != 4 {
+		t.Fatalf("want 4 rows, got %d", len(rows))
 	}
 
 	// BANDWIDTH → quantity lands in bytes, compute stays 0.
@@ -51,5 +53,15 @@ func TestUsageRecordsToRows(t *testing.T) {
 	// GPU → quantity lands in computeMillicpuSeconds, bytes stays 0.
 	if rows[1].ComputeMillicpuSeconds != "600" || rows[1].Bytes != "0" {
 		t.Fatalf("gpu row split wrong: bytes=%q compute=%q", rows[1].Bytes, rows[1].ComputeMillicpuSeconds)
+	}
+
+	// A build → its minutes, and no cost: the ledger has it.
+	for i, want := range map[int]string{0: "0", 1: "0", 2: "7", 3: "3"} {
+		if rows[i].BuildMinutes != want {
+			t.Fatalf("row %d: build minutes %q, want %q", i, rows[i].BuildMinutes, want)
+		}
+	}
+	if rows[2].ComputeMillicpuSeconds != "0" || rows[2].Bytes != "0" || rows[2].CostMicros != "0" {
+		t.Fatalf("a build carries more than its minutes: %+v", rows[2])
 	}
 }

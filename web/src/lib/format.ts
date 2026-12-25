@@ -28,6 +28,11 @@ export function formatBytes(input: number | string): string {
   return `${val.toFixed(digits)} ${units[unit]}`;
 }
 
+/** Minutes of a build or of a phone in the browser ("1,250 min"). */
+export function formatMinutes(minutes: number): string {
+  return `${minutes.toLocaleString("en-US", { maximumFractionDigits: 1 })} min`;
+}
+
 /**
  * Convert an ISO timestamp into a "12s ago" style relative string.
  * Caller is responsible for re-rendering — the function is pure.
