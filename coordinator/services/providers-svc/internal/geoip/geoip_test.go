@@ -41,6 +41,17 @@ func TestNoopLookuper(t *testing.T) {
 	}
 }
 
+// --- reader ----------------------------------------------------------------
+
+// There is no database behind this reader: it must not be asked.
+func TestInsideAddressesAreNotLookedUp(t *testing.T) {
+	for _, address := range []string{"", "10.42.0.1", "127.0.0.1", "169.254.3.4", "100.64.0.7", "0.0.0.0", "fd00::9", "::ffff:10.42.0.1"} {
+		if _, err := (&reader{}).Lookup(address); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%q: %v, want ErrNotFound", address, err)
+		}
+	}
+}
+
 // --- New(path) -------------------------------------------------------------
 
 func TestNewEmptyPathUnavailable(t *testing.T) {

@@ -40,7 +40,7 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifests>...
 }
 
 services="web admin updates identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
-  telemetry-svc vpn-svc gateway-bff vpn-gateway proxy-gateway build-gateway iogrid-minio redis nats
+  telemetry-svc vpn-svc gateway-bff vpn-gateway proxy-gateway build-gateway demo-gateway iogrid-minio redis nats
   solana-validator solana-grid-bootstrap identity-svc-jwt-bootstrap antiabuse-svc-transparency-report"
 good="$(
   for s in $services; do workload "$s"; done

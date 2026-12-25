@@ -22,6 +22,7 @@ var noSecret = map[string]string{
 	"AUTHED_BURST":                  "a number",
 	"AUTHED_RATE_PER_SEC":           "a number",
 	"BUILD_GATEWAY_STATIC_USER":     "the id of a user",
+	"DEMO_DEVICE_KEY":               "no setting: the name under which an order carries it, sealed",
 	"GRID_TOKEN_PROGRAM_ID":         "a public address",
 	"JWT_KEYPAIR_AUTOGEN":           "a switch",
 	"JWT_KEY_ID":                    "the public name of a key",

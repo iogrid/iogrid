@@ -258,16 +258,21 @@ async function main() {
     const go = newBrowser(base);
     return {
       go,
-      async ask(box = mail, email = "person@example.org") {
+      async ask(box = mail, email = "person@example.org", headers = {}, signal) {
         const { csrfToken } = await (await go(`${base}/api/auth/csrf`)).json();
         const before = box.mails.length;
         const asked = await go(`${base}/api/auth/signin/nodemailer`, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
           body: new URLSearchParams({ csrfToken, email, callbackUrl: base }),
+          signal,
         });
+        const { status } = asked;
+        const to = asked.headers.get("location") ?? "";
+        // The mail leaves after the answer.
+        for (const end = Date.now() + 5_000; to.includes("/verify-request") && box.mails.length === before && Date.now() < end; ) await sleep(50);
         const link = box.mails.length > before && box.mails.at(-1).text.match(/https?:\/\/\S+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/);
-        return link ? link[0].replaceAll("&amp;", "&") : { problem: `no mail; answer ${asked.status} to ${asked.headers.get("location")}` };
+        return link ? link[0].replaceAll("&amp;", "&") : { status, to, problem: `no mail; answer ${status} to ${to}` };
       },
       async open(link) {
         if (link.problem) return link;
@@ -338,6 +343,101 @@ async function main() {
     check("no link goes to an address that can be read in two ways", !!odd.problem);
   }
 
+  // identity-svc decides about each mail, and nobody else. A mail of the website it
+  // counts before the link is made, one of the console only after the answer.
+  const atConsole = app === "admin";
+  const steps = (from) => id.mails.slice(from).map((m) => [m.step || "/", m.counted].join(" ").trim()).join();
+  const asks = atConsole ? "/,/leaves" : "/";
+  const givenBack = `${asks},/failed ${!atConsole}`;
+  const settles = (what, from, want) => eventually(what, () => steps(from) === want, 25).then(() => true, () => false);
+  let from = id.mails.length;
+  await browser(base).ask(mail, " Person@Example.org", { "x-forwarded-for": "198.51.100.1, 203.0.113.7" });
+  let abouts = id.mails.slice(from);
+  check("identity-svc is asked about a mail, with the service token", abouts.every((a) => a.authorization === `Bearer ${serviceToken}` && a.email === "person@example.org" && a.console === atConsole), JSON.stringify(abouts.map((a) => ({ ...a, authorization: undefined }))));
+  check("it is asked again only when it has not counted the mail", steps(from) === asks, steps(from));
+  check("and hears what the proxies say about where the person is", abouts.every((a) => a.forwardedFor === "198.51.100.1, 203.0.113.7"), abouts.map((a) => a.forwardedFor).join("; "));
+  from = id.mails.length;
+  await browser(base).ask();
+  abouts = id.mails.slice(from);
+  check("without a proxy it hears the address of the peer", abouts.length > 0 && abouts.every((a) => /^(::ffff:)?127\.0\.0\.1$/.test(a.forwardedFor)), abouts.map((a) => a.forwardedFor).join("; "));
+  const program = { "x-auth-return-redirect": "1" };
+  // Next.js writes localhost for 127.0.0.1.
+  const saysWhy = (answer, error) => answer.status === 302 && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(answer.to.replace(`/account?error=${error}`, ""));
+
+  id.mayMail = 202;
+  from = id.mails.length;
+  const allowed = await browser(base).ask();
+  check("a mail that is not counted yet leaves when identity-svc says so", typeof allowed === "string" && steps(from) === "/,/leaves", allowed.problem ?? steps(from));
+  id.leaves = 429;
+  from = id.mails.length;
+  const stays = await browser(base).ask();
+  check("otherwise it stays here, and the answer is the same", stays.status === 302 && stays.to?.includes("/api/auth/verify-request") && steps(from) === "/,/leaves", stays.problem ?? "a mail");
+  id.leaves = 204;
+  id.mayMail = 204;
+
+  // What is counted has sent a mail, or is given back.
+  mail.full = true;
+  from = id.mails.length;
+  await browser(base).ask();
+  check("a mail that the mail server refuses is given back", await settles("the count to be given back", from, givenBack), steps(from));
+  mail.full = false;
+  mail.silent = true;
+  from = id.mails.length;
+  const began = Date.now();
+  const silent = await browser(base).ask();
+  const took = (Date.now() - began) / 1_000;
+  check("a mail server that says nothing is waited for eight seconds, and the page says that there is no mail", saysWhy(silent, "Configuration") && took > 7 && took < 11, `${took} s; ${silent.problem ?? "a mail"}`);
+  check("what identity-svc has counted for it is given back", await settles("the count to be given back", from, atConsole ? "/" : givenBack), steps(from));
+  mail.silent = false;
+  // Somebody asks and goes away before the answer.
+  const goesAway = async () => {
+    const gone = new AbortController();
+    const asked = new Promise((arrived) => {
+      id.wait = async () => {
+        id.wait = () => {};
+        arrived(undefined);
+        await sleep(300);
+      };
+    });
+    const answer = browser(base).ask(mail, "person@example.org", {}, gone.signal).then(() => "an answer", () => "none");
+    await Promise.race([asked, answer]); // a site that does not ask answers at once
+    id.wait = () => {};
+    gone.abort();
+    return answer;
+  };
+  const mails = mail.mails.length;
+  from = id.mails.length;
+  const [heard] = [await goesAway(), await settles("the questions", from, asks)];
+  await eventually("the mail", () => mail.mails.length === mails + 1, 10).catch(() => {});
+  check("a person who does not wait for the answer gets the mail", heard === "none" && steps(from) === asks && mail.mails.length === mails + 1, `${heard}; ${steps(from)}; ${mail.mails.length - mails} mails`);
+  mail.full = true;
+  from = id.mails.length;
+  await goesAway();
+  check("and it is given back when it does not leave", await settles("the count to be given back", from, givenBack), steps(from));
+  mail.full = false;
+
+  const page2 = await (await browser(base).go(`${base}/api/auth/verify-request?provider=nodemailer&type=email`)).headers.get("location");
+  check("the page after that promises no mail", /\/account\/verify-request\?/.test(page2 ?? "") && (await (await fetch(base + "/account/verify-request")).text()).includes("If this address can get a sign-in link now"), `${page2}`);
+  id.mayMail = 429;
+  for (const email of ["person@example.org", "nobody@example.org"]) {
+    const over = await browser(base).ask(mail, email);
+    check(`over the limit ${email} gets no mail, and the page says why`, saysWhy(over, "TooManyLinks"), over.problem ?? "a mail");
+    const told = await browser(base).ask(mail, email, program);
+    check(`a program that asks for ${email} gets the status 429`, told.status === 429, told.problem ?? "a mail");
+  }
+  id.mayMail = 503;
+  const without = await browser(base).ask();
+  check("without identity-svc there is no mail, and the page says so", saysWhy(without, "MailNotSent"), without.problem ?? "a mail");
+  check("the log says that identity-svc did not answer, and names nobody", s.out.includes("identity-svc does not say whether a sign-in link may be made: the answer is 503") && !s.out.includes("person@example.org"), s.out);
+  id.mayMail = 204;
+  const two = await browser(base).ask(mail, "person@example.org,example.com");
+  check("what is not one plain address gets no mail", typeof two !== "string", "a mail");
+  if (app === "admin") {
+    const stranger = await browser(base).ask(mail, "stranger@example.org");
+    const listed = await browser(base).ask(mail, "person@example.org", program);
+    check("nobody but an administrator gets a link, and the answer is the same", stranger.status === 302 && stranger.to?.includes("/api/auth/verify-request") && typeof listed === "string", stranger.problem ?? "a mail");
+  }
+
   // The image is built once for every installation.
   const shown = async (p) => (await fetch(base + p)).text();
   if (app === "web") {
@@ -354,6 +454,14 @@ async function main() {
   await sleep(500);
   const second = await signIn(base);
   check("a sign-in works after a new database password", second.user?.email === "person@example.org", second.problem);
+  const last = mail.mails.length;
+  mail.slow = 3_000;
+  await goesAway();
+  const told = Date.now();
+  s.end();
+  await eventually("the server to end", () => s.code !== undefined, 40).catch(() => {});
+  const ended = (Date.now() - told) / 1_000;
+  check("a server that is told to end sends the mail on its way first, and ends within 30 seconds", s.code === 0 && ended < 30 && mail.mails.length === last + 1, `code ${s.code} after ${ended} s, ${mail.mails.length - last} mails`);
   s.stop();
   check("no secret in the output", quiet(s).length === 0, quiet(s).join(", "));
   check("there is output", s.out.includes("Ready"), s.out);
@@ -381,6 +489,12 @@ async function main() {
   const modes = await db.guest.encrypted();
   check("sslmode=require is TLS", modes.length > 0 && modes.every(Boolean), `${modes}`);
   check("a role that may not make tables is no problem then", !kept.out.includes("tables are not ready"), kept.out);
+  await db.guest.change(`REVOKE INSERT ON "verificationToken" FROM guest_${app}`);
+  const [taken, questions] = [relay.mails.length, id.mails.length];
+  const unwritten = await browser(kept.base).ask(relay);
+  const back = await settles("the count to be given back", questions, atConsole ? "/" : givenBack);
+  await sleep(2_000);
+  check("a link that is not in the database is not mailed, and not counted", saysWhy(unwritten, "Configuration") && back && relay.mails.length === taken, `${unwritten.problem ?? "a mail"}; ${steps(questions)}; ${relay.mails.length - taken} mails`);
   kept.stop();
 
   // ── Tables made by hand that lack something ───────────────────────────────

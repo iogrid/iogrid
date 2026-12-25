@@ -5,9 +5,14 @@ import Nodemailer from "next-auth/providers/nodemailer";
 import { authConfig } from "@/auth.config";
 import { db } from "@/db/client";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import { plainAddress } from "@/lib/address";
+import { isAdminEmail } from "@/lib/admin-emails";
+import { maySignIn } from "@/lib/admin-sign-in";
 import { findByAddress } from "@/lib/find-by-address";
+import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
+import { mayMailLink } from "@/lib/sign-in-mail";
 
 /**
  * iogrid admin identity — NextAuth.js v5 (node-only configuration).
@@ -24,18 +29,34 @@ import { organizationProviders } from "@/lib/organization";
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
   adapter: db
-    ? findByAddress(
-        DrizzleAdapter(db, {
-          usersTable: users,
-          accountsTable: accounts,
-          sessionsTable: sessions,
-          verificationTokensTable: verificationTokens,
-        }),
+    ? withLinks(
+        findByAddress(
+          DrizzleAdapter(db, {
+            usersTable: users,
+            accountsTable: accounts,
+            sessionsTable: sessions,
+            verificationTokensTable: verificationTokens,
+          }),
+        ),
       )
     : undefined,
   providers: [
     ...authConfig.providers,
     ...organizationProviders(),
-    Nodemailer({ server: mailServer(), from: process.env.EMAIL_FROM }),
+    Nodemailer({
+      server: mailServer(),
+      from: process.env.EMAIL_FROM,
+      normalizeIdentifier: plainAddress,
+      sendVerificationRequest: mailLink("console", isAdminEmail),
+    }),
   ],
+  callbacks: {
+    ...authConfig.callbacks,
+    // NextAuth asks before it makes and mails a link, whichever way somebody
+    // asks for one, and then again when somebody signs in.
+    signIn: ({ account, profile, email }) =>
+      email?.verificationRequest
+        ? mayMailLink(account!.providerAccountId, "console")
+        : maySignIn({ account, profile }),
+  },
 });

@@ -34,13 +34,13 @@ export function layOut(dir, to) {
 
 /**
  * Starts what `layOut` returned. `out` is what it has written so far, `code` its
- * exit code once it has ended.
+ * exit code once it has ended. `end` tells it to end, as a cluster does.
  * @param {{ site: string, args: string[] }} app
  * @param {Record<string, string>} env
  */
 export function startServer({ site, args }, env) {
   const p = spawn(process.execPath, args, { cwd: site, env: { NODE_ENV: "production", HOSTNAME: "127.0.0.1", ...env } });
-  const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL") };
+  const s = { out: "", code: /** @type {number | undefined} */ (undefined), stop: () => p.kill("SIGKILL"), end: () => p.kill("SIGTERM") };
   p.stdout.on("data", (d) => (s.out += d));
   p.stderr.on("data", (d) => (s.out += d));
   p.on("close", (code) => (s.code = code ?? -1)); // after its last words
@@ -97,20 +97,45 @@ export function newBrowser(base) {
   };
 }
 
-/** A stand-in for identity-svc that knows everybody, by the website's id. */
+/**
+ * A stand-in for identity-svc that knows everybody, by the website's id. It
+ * answers `mayMail` before a sign-in link is made, after `wait`, and `leaves` when
+ * it is asked again. It counts no mail of the console before that.
+ */
 export async function startIdentity() {
-  /** @type {Record<string, any>[]} */
-  const asked = [];
+  const state = {
+    url: "",
+    /** Whom it was asked to sign in. @type {Record<string, any>[]} */
+    asked: [],
+    /** The mails it was asked about. @type {Record<string, any>[]} */
+    mails: [],
+    mayMail: 204,
+    /** @type {() => unknown} */
+    wait: () => {},
+    leaves: 204,
+    close: () => server.close(),
+  };
   const server = http.createServer(async (req, res) => {
     let body = "";
     for await (const d of req) body += d;
-    asked.push({ path: req.url, authorization: req.headers.authorization, ...JSON.parse(body) });
+    const { authorization, "x-forwarded-for": forwardedFor } = req.headers;
+    const question = { path: req.url, authorization, ...JSON.parse(body) };
+    const mail = req.url?.match(/^\/internal\/v1\/sign-in-mails(|\/leaves|\/failed)$/);
+    if (mail) {
+      state.mails.push({ ...question, step: mail[1], forwardedFor });
+      const before = question.console && state.mayMail === 204 ? 202 : state.mayMail;
+      if (mail[1] === "") await state.wait();
+      res.statusCode = mail[1] === "" ? before : mail[1] === "/leaves" ? state.leaves : 204;
+      res.end();
+      return;
+    }
+    state.asked.push(question);
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ id: asked.at(-1)?.web_id ?? "an-id-of-identity-svc", created: true }));
+    res.end(JSON.stringify({ id: question.web_id ?? "an-id-of-identity-svc", created: true }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
-  const { port } = /** @type {net.AddressInfo} */ (server.address());
-  return { url: `http://127.0.0.1:${port}`, asked, close: () => server.close() };
+  state.url = `http://127.0.0.1:${/** @type {net.AddressInfo} */ (server.address()).port}`;
+  return state;
 }
 
 /**
@@ -129,6 +154,10 @@ export async function startMailServer({ login, cert } = {}) {
     logins: [],
     /** While true, no mail is taken. */
     full: false,
+    /** While true, nobody hears a word. */
+    silent: false,
+    /** So many milliseconds pass before it takes the text of a mail. */
+    slow: 0,
     close: () => server.close(),
   };
 
@@ -142,6 +171,7 @@ export async function startMailServer({ login, cert } = {}) {
     /** @param {string[]} lines */
     const say = (...lines) => c.write(lines.map((l) => `${l}\r\n`).join(""));
     c.on("error", () => {});
+    if (state.silent) return;
     if (!encrypted) say("220 test");
     /** @param {Buffer} d */
     function hear(d) {
@@ -155,8 +185,7 @@ export async function startMailServer({ login, cert } = {}) {
             text.push(line.replace(/^\./, ""));
             continue;
           }
-          // Undoes the quoted-printable encoding of the links.
-          state.mails.push({ to, text: text.join("\n").replace(/=\n/g, "").replace(/=3D/g, "=") });
+          state.mails.push({ to, text: readable(text.join("\n")) });
           text = undefined;
           say("250 taken");
         } else if (/^EHLO/i.test(line)) {
@@ -176,7 +205,7 @@ export async function startMailServer({ login, cert } = {}) {
         else if (state.full) say("452 no room");
         else if (/^DATA/i.test(line)) {
           text = [];
-          say("354 go on");
+          setTimeout(() => say("354 go on"), state.slow);
         } else {
           to = line.match(/^RCPT TO:<([^>]*)>/i)?.[1] ?? to;
           say("250 ok");
@@ -189,4 +218,32 @@ export async function startMailServer({ login, cert } = {}) {
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
   state.port = /** @type {net.AddressInfo} */ (server.address()).port;
   return state;
+}
+
+/**
+ * A mail as a person reads it: its headers, and each part decoded as that part says.
+ * A part that names no encoding stays as it is: there, "token=3D" is not a code for
+ * "token=" but how a token begins.
+ * @param {string} mail
+ * @returns {string}
+ */
+function readable(mail) {
+  const empty = `\n${mail}`.indexOf("\n\n"); // the line between the headers and the text
+  if (empty < 0) return mail;
+  const [head, body] = [mail.slice(0, empty), mail.slice(empty + 1)];
+  /** @param {string} name */
+  const header = (name) => head.replace(/\n[ \t]+/g, " ").match(new RegExp(`^${name}:(.*)`, "im"))?.[1]?.trim() ?? "";
+  const boundary = header("content-type").match(/^multipart\/.*;\s*boundary="?([^";]+)/i)?.[1];
+  if (!boundary) return `${head}\n${decoded(body, header("content-transfer-encoding").toLowerCase())}`;
+  const parts = `\n${body}`.split(`\n--${boundary}`).slice(1).filter((part) => !part.startsWith("--"));
+  return [head, ...parts.map((part) => readable(part.slice(part.indexOf("\n") + 1)))].join("\n");
+}
+
+/** @param {string} text @param {string} encoding */
+function decoded(text, encoding) {
+  if (encoding === "base64") return Buffer.from(text, "base64").toString();
+  if (encoding !== "quoted-printable") return text;
+  return text
+    .replace(/=[ \t]*\n/g, "")
+    .replace(/(=[0-9a-f]{2})+/gi, (bytes) => Buffer.from(bytes.replaceAll("=", ""), "hex").toString());
 }

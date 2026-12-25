@@ -31,12 +31,24 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags='-s -w' \
         -o /out/build-gateway ./cmd/build-gateway
 
+# ---- the program for the machines of demos ------------------------------------
+# It runs on a Mac and is the same for each platform of this image (demo-device/README.md).
+# Built here, so that build-gateway and what it sends to a Mac always fit together.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS demo-kit
+
+COPY demo-device /src/demo-device
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    mkdir -p /out && bash /src/demo-device/kit.sh /out/demo-kit.tar.gz
+
 # ---- runtime ----------------------------------------------------------------
 # distroless/static-debian12:nonroot — no shell, no package manager, runs as
 # uid 65532. Smallest practical attack surface for a static Go binary.
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /out/build-gateway /usr/local/bin/build-gateway
+COPY --from=demo-kit /out/demo-kit.tar.gz /usr/local/share/iogrid/demo-kit.tar.gz
+ENV BUILD_GATEWAY_DEMO_KIT=/usr/local/share/iogrid/demo-kit.tar.gz
 
 USER nonroot:nonroot
 EXPOSE 8080

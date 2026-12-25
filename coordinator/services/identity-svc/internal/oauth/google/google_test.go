@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/oauth2"
 )
 
 func TestWithoutAClientGoogleIsOff(t *testing.T) {
@@ -65,6 +68,59 @@ func TestDiscoveryOnUse(t *testing.T) {
 	if calls != failures+1 {
 		t.Errorf("%d calls, want %d: one failure more, one success, and no call after that", calls, failures+1)
 	}
+}
+
+// A store that is away and a Google that is away say nothing about the caller. A
+// state that nobody knows and a code that Google refuses do.
+func TestWhatIsNoFaultOfTheCaller(t *testing.T) {
+	answer := http.StatusBadRequest
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Error(w, `{"error":"invalid_grant"}`, answer)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, srv.URL, srv.URL+"/keys")
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	valkey := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	defer func() { _ = valkey.Close() }()
+	client := func(r *redis.Client) *Client {
+		c, err := New(Config{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://localhost/callback"}, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.issuer = srv.URL
+		c.oauthConfig.Endpoint = oauth2.Endpoint{TokenURL: srv.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}
+		return c
+	}
+	refused := func(what string, c *Client, state string, want bool) {
+		t.Helper()
+		if _, err := c.Complete(ctx, "code", state); err == nil || errors.Is(err, ErrUnavailable) == want {
+			t.Errorf("%s: %v; is it about the caller? want %v", what, err, want)
+		}
+	}
+	c := client(nil)
+	started := func() string {
+		t.Helper()
+		s, err := c.Start(ctx, "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.State
+	}
+	refused("a state that nobody knows", c, "state", true)
+	refused("a code that Google refuses", c, started(), true)
+	answer = http.StatusBadGateway
+	refused("Google is away", c, started(), false)
+	srv.Config.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	refused("Google hangs up", c, started(), false)
+
+	away := client(valkey)
+	away.verifier.Store(c.verifier.Load())
+	refused("the store of the states is away", away, "state", false)
 }
 
 func TestMemoryStateStore_RoundTrip(t *testing.T) {

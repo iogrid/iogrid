@@ -13,12 +13,19 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // mailbox is a mail server that keeps what it gets.
 func mailbox(t *testing.T) (host, port string, mails <-chan string) {
+	t.Helper()
+	return slowMailbox(t, func() {})
+}
+
+// slowMailbox greets nobody before wait returns.
+func slowMailbox(t *testing.T, wait func()) (host, port string, mails <-chan string) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -34,6 +41,7 @@ func mailbox(t *testing.T) (host, port string, mails <-chan string) {
 			}
 			go func() {
 				defer c.Close()
+				wait()
 				fmt.Fprint(c, "220 test\r\n")
 				for in := bufio.NewScanner(c); in.Scan(); {
 					if in.Text() != "DATA" {
@@ -180,5 +188,82 @@ func TestTokenOfASignIn(t *testing.T) {
 	}
 	if _, err := os.Stat(pair + ".key"); err != nil {
 		t.Fatal(err) // else "both forms" proves nothing
+	}
+}
+
+// The limits of the settings hold for the mails with a sign-in link, and a mail that
+// is on its way when the service has to stop still arrives.
+func TestMailsWithASignInLink(t *testing.T) {
+	w := newWorld(t)
+	identity := find(t, w, "identity-svc", "mails", "127.0.0.1:1")
+	identity.withValkey(t, w.valkey.admin.Options().Addr, 1)
+	var slow atomic.Bool
+	reached := make(chan struct{}, 10)
+	host, port, mails := slowMailbox(t, func() {
+		if slow.Load() {
+			reached <- struct{}{}
+			time.Sleep(3 * time.Second)
+		}
+	})
+	maps.Copy(identity.env, map[string]string{
+		"SMTP_HOST": host, "SMTP_PORT": port, "SMTP_STARTTLS": "false",
+		"MAGIC_LINK_PER_EMAIL_PER_HOUR": "2", "MAGIC_LINK_PER_IP_PER_HOUR": "4", "MAGIC_LINK_UNKNOWN_IP_PER_HOUR": "5",
+	})
+	for _, name := range []string{"SMTP_USERNAME_FILE", "SMTP_PASSWORD_FILE"} {
+		delete(identity.env, name)
+	}
+	identity.start(t, "identity-svc")
+	identity.ready(t)
+	run := time.Now().UnixNano() // the counts of a run before this one are still there
+	ask := func(caller, address string) int {
+		t.Helper()
+		return identity.call(t, "POST", "/v1/auth/magic-link/request", "X-Forwarded-For", caller, fmt.Sprintf(`{"email":%q}`, address))
+	}
+	arrived := func(within time.Duration) (n int) {
+		for {
+			select {
+			case <-mails:
+				n++
+			case <-time.After(within):
+				return n
+			}
+		}
+	}
+	known := fmt.Sprintf("2001:db8:%x:%x::1", run>>16&0xffff, run&0xffff)
+	for name, c := range map[string]struct {
+		caller string
+		want   int
+	}{"a caller": {known, 4}, "all callers without an address": {"10.42.0.1", 5}} {
+		for i := range 9 {
+			if got := ask(c.caller, fmt.Sprintf("%s%d.%d@example.com", name[:1], i, run)); got != 200 {
+				t.Errorf("%s: ask %d gets %d", name, i+1, got)
+			}
+		}
+		if n := arrived(2 * time.Second); n != c.want {
+			t.Errorf("%s: %d mails, want %d", name, n, c.want)
+		}
+	}
+	elsewhere := fmt.Sprintf("2001:db9:%x:%x::1", run>>16&0xffff, run&0xffff)
+	for i := range 3 {
+		want := 200
+		if i == 2 {
+			want = 429
+		}
+		if got := ask(elsewhere, fmt.Sprintf("one.%d@example.com", run)); got != want {
+			t.Errorf("ask %d for one address gets %d, want %d", i+1, got, want)
+		}
+	}
+	if n := arrived(2 * time.Second); n != 2 {
+		t.Errorf("%d mails to one address, want 2", n)
+	}
+
+	slow.Store(true)
+	if got := ask(elsewhere, fmt.Sprintf("last.%d@example.com", run)); got != 200 {
+		t.Fatalf("the last ask gets %d", got)
+	}
+	<-reached
+	identity.stop(t)
+	if n := arrived(100 * time.Millisecond); n != 1 {
+		t.Errorf("%d mails after the end of the service, want the one that was on its way:\n%s", n, &identity.out)
 	}
 }

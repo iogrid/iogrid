@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -14,6 +18,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/config"
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/ratelimit"
 )
 
 type noJWT struct{}
@@ -71,6 +76,67 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 	if n < 50 {
 		t.Errorf("only %d routes checked", n)
 	}
+}
+
+// The two limits for requests without a login are the ones of the settings.
+func TestLimitsWithoutALogin(t *testing.T) {
+	t.Setenv(auth.ServiceTokenEnv, "service")
+	synctest.Test(t, func(t *testing.T) { // no time passes between the requests
+		var out bytes.Buffer
+		r := chi.NewRouter()
+		Mount(Deps{
+			Config:                   &config.Config{AnonymousUnknownIPRatePerSec: 7, AnonymousUnknownIPBurst: 30, ServiceToken: "service"},
+			Clients:                  &clients.Set{},
+			Verifier:                 noJWT{},
+			AuthedLimiter:            ratelimit.New(1, 1, 0),
+			AnonLimiter:              ratelimit.New(1, 4, 0),
+			TransparencyPublishToken: "publish",
+			Logger:                   slog.New(slog.NewTextHandler(&out, nil)),
+		})(r)
+		header := http.Header{}
+		passed := func(address string) (passed int) {
+			for range 35 {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/offramp/providers", nil)
+				req.Header = header.Clone()
+				req.Header.Set("X-Forwarded-For", address)
+				w := httptest.NewRecorder()
+				if r.ServeHTTP(w, req); w.Code != http.StatusTooManyRequests {
+					passed++
+				}
+			}
+			return passed
+		}
+		check := func(address string, want int) {
+			t.Helper()
+			if got := passed(address); got != want {
+				t.Errorf("%s: %d of 35 requests passed, want %d", address, got, want)
+			}
+		}
+		// A service of ours has no such limit and uses up nothing of it.
+		for _, token := range []string{"service", "publish"} {
+			header.Set("Authorization", "Bearer "+token)
+			check("10.42.0.1", 35)
+		}
+		// Who is signed in at the website, which asks for them, has the limit of a user.
+		header.Set("Authorization", "Bearer service")
+		header.Set(auth.ServiceUserIDHeader, "11111111-1111-4111-8111-111111111111")
+		check("10.42.0.1", 1)
+		header.Del(auth.ServiceUserIDHeader)
+		if out.Len() != 0 {
+			t.Errorf("the log says %s", out.String())
+		}
+		// The token counts only inside, and a wrong one is none.
+		header.Set("X-Iogrid-From-Outside", "1")
+		check("203.0.113.8", 4)
+		header = http.Header{"Authorization": {"Bearer other"}}
+		check("203.0.113.9", 4)
+		header = http.Header{}
+		check("10.42.0.1", 30)
+		check("203.0.113.7", 4)
+		time.Sleep(time.Second)
+		check("10.42.0.1", 7)
+		check("203.0.113.7", 1)
+	})
 }
 
 type anyJWT struct{ claims auth.Claims }

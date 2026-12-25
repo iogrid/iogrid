@@ -87,6 +87,12 @@ order that ioGrid refused.
 
 All options are in the text at the top of [`cmd/iogrid/build.go`](../../cmd/iogrid/build.go).
 
+## Show the app in the browser
+
+An app for the simulator can be tried by others in a browser, without an iPhone: ask for a link
+to the finished build ([how](./show-an-app-in-the-browser.md)). It is switched off until the first
+demo has worked on a real Mac.
+
 ## From GitHub Actions
 
 The job needs no Mac runner:
@@ -184,8 +190,8 @@ Their owners could change what the build returns: do not ship such a result.
 
 ## Get the app onto your own iPhone
 
-Not usable yet: the page behind the link and the helper on the iPhone are still being built
-(#866). What the API does already:
+Not usable yet: the helper on the iPhone, which installs the app, is still being built (#866).
+What the API does already:
 
 ```bash
 curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
@@ -193,7 +199,8 @@ curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \
 ```
 
 The answer has a `link`. Whoever opens it on an iPhone can install the app there, so send it to
-nobody else. It works once and for 24 hours. The helper on the iPhone signs the app there, with
+nobody else. It works once and for 24 hours. In a browser it shows what it brings and until when it is
+good; to look at it does not use it up. The helper on the iPhone signs the app there, with
 the Apple account of the person; we never see that account.
 
 - **The build** has to have ended with `succeeded` on a trusted Mac: send your code with
@@ -305,6 +312,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
+| `POST /v1/builds/{id}/demo-links` | makes a [link with which others try the app in a browser](./show-an-app-in-the-browser.md); `GET` lists them, `DELETE …/{link}` ends one |
 
 Fields of `POST /v1/builds`:
 

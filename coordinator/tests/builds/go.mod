@@ -4,6 +4,7 @@ module github.com/iogrid/iogrid/coordinator/tests/builds
 go 1.26.12
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/iogrid/iogrid/coordinator/shared v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/mr-tron/base58 v1.2.0

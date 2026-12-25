@@ -35,6 +35,8 @@ import (
 	"sync"
 
 	"github.com/oschwald/geoip2-golang"
+
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // Result is the resolved geo posture for one IP.
@@ -121,7 +123,7 @@ func (r *reader) Lookup(ipText string) (Result, error) {
 	// Reject loopback, link-local, and private ranges up-front — the
 	// lookup would either return ErrNotFound (RFC1918 isn't in any
 	// commercial DB) or, worse, a stale "test record" from the .mmdb.
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+	if !server.FromOutside(ipText) {
 		return Result{}, ErrNotFound
 	}
 

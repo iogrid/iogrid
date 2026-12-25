@@ -43,6 +43,7 @@ connections:
   - {from: edge, to: vpn-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: workloads-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: build-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
+  - {from: edge, to: demo-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: proxy-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-proxy-passthrough.yaml"}
   # Provider machines and VPN customers, once these ports are published.
   - {from: anywhere, to: vpn-svc, port: 3478/UDP, at: "daemon/crates/core/src/vpn_wiring.rs"}
@@ -53,10 +54,12 @@ connections:
   - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts"}
 
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
+  # Before each mail with a sign-in link: without it none leaves.
+  - {from: admin, to: identity-svc, port: 8080, token: shown, at: "admin/src/lib/sign-in-mail.ts"}
   - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
   # The operator names the mail server, which may run in the same cluster.
-  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/auth.ts"}
+  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
 
   - {from: gateway-bff, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/gateway-bff/internal/config/config.go"}
   - {from: gateway-bff, to: providers-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go"}
@@ -114,6 +117,10 @@ connections:
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go"}
   # The source and the results of builds, in a bucket of their own.
   - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/files.go"}
+
+  - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go"}
+  # The pod that got a socket passes it on to the one that holds the demo.
+  - {from: demo-gateway, to: demo-gateway, port: 8081, at: "coordinator/services/demo-gateway/internal/relay/pass.go"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
   - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go"}

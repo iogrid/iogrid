@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
@@ -51,10 +52,12 @@ func (p people) webLink(email string) *store.User {
 
 func (p people) apiLink(email string) *store.User {
 	p.Helper()
+	p.svc.Wait() // the notice of an earlier join
 	p.sender.Inbox = nil
 	if _, err := p.svc.RequestMagicLink(context.Background(), email, "", "", store.IntentSignIn); err != nil {
 		p.Fatal(err)
 	}
+	p.svc.Wait()
 	b, err := p.svc.CompleteMagicLink(context.Background(), extractTokenFromLink(p.T, p.sender.Inbox[0].TextBody), httptest.NewRequest(http.MethodPost, "/", nil))
 	if err != nil {
 		p.Fatalf("sign-in of %s at the API: %v", email, err)
@@ -290,7 +293,7 @@ func TestManyFirstSignInsAtOnce(t *testing.T) {
 func TestAnOddAddressSignsInAndGetsNoMail(t *testing.T) {
 	p := newPeople(t)
 	ctx := context.Background()
-	for _, email := range []string{"kate.@example.org", "ann..b@example.org", "kate@xn--bcher-kva.example"} {
+	for _, email := range []string{"kate.@example.org", "ann..b@example.org", "kate@xn--a.example"} {
 		first := p.webLink(email)
 		if again := p.webLink(email); again.ID != first.ID {
 			t.Errorf("%s: another user by link", email)
@@ -309,7 +312,103 @@ func TestAnOddAddressSignsInAndGetsNoMail(t *testing.T) {
 			t.Errorf("%s asks for a step-up: %v", email, err)
 		}
 	}
+	p.svc.Wait()
 	if n := p.count(`SELECT count(*) FROM magic_link_tokens`); n != 0 || len(p.sender.Inbox) != 0 {
 		t.Errorf("%d links and %d mails, want none", n, len(p.sender.Inbox))
+	}
+}
+
+// A domain with letters outside ASCII comes in two forms, and both are one person
+// at every door: Chromium sends xn-- for what somebody types, Firefox the letters.
+func TestTwoFormsOfADomainAreOnePerson(t *testing.T) {
+	const letters, ascii = "@bücher.example", "@xn--bcher-kva.example"
+	for _, form := range [][2]string{{ascii, letters}, {letters, ascii}} {
+		p := newPeople(t)
+		ctx := context.Background()
+		first, second := form[0], form[1]
+		boss := p.webLink("boss@example.org")
+		lab := &store.Workspace{Name: "Lab", OwnerUserID: boss.ID}
+		if err := p.svc.Store.WithTx(ctx, func(tx pgx.Tx) error { return p.svc.Store.CreateWorkspace(ctx, tx, lab) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.svc.Store.CreateInvite(ctx, nil, &store.WorkspaceInvite{WorkspaceID: lab.ID, InviteeEmail: "kate" + second, Role: store.RoleReadOnly, InvitedBy: boss.ID}); err != nil {
+			t.Fatal(err)
+		}
+
+		kate := p.webLink("kate" + first)
+		p.same("the website, the other form", kate, p.webLink("kate"+second))
+		p.same("the API, the first form", kate, p.apiLink("kate"+first))
+		if to := p.sender.LastTo(); to != "kate"+letters {
+			t.Errorf("the mail for %s went to %s", first, to)
+		}
+		p.same("the API, the other form", kate, p.apiLink("kate"+second))
+		p.same("Google, the other form", kate, p.web(SignIn{Kind: store.KindGoogle, Subject: "kate", Email: "kate" + second}))
+		if _, _, err := p.svc.SignInUser(ctx, SignIn{Kind: store.KindGoogle, Subject: "another", Email: "kate" + first}); !errors.Is(err, ErrAddressTaken) {
+			t.Errorf("another Google account with this address: %v", err)
+		}
+		p.same("Google knows it as a second address", kate, p.web(SignIn{Kind: store.KindGoogle, Subject: "kate", Email: "k@example.org", OtherEmails: []string{"kate" + first}}))
+		if n := p.count(`SELECT count(*) FROM identifiers WHERE email = 'kate@bücher.example'`); n != 2 || kate.PrimaryEmail != "kate"+letters {
+			t.Errorf("%d identifiers with the letters, want 2; primary address %s", n, kate.PrimaryEmail)
+		}
+		if n := p.count(`SELECT count(*) FROM identifiers WHERE email LIKE '%xn--%'`); n != 0 {
+			t.Errorf("%d identifiers as xn--", n)
+		}
+		if n := p.count(`SELECT count(*) FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, lab.ID, kate.ID); n != 1 {
+			t.Error("the invitation in the other form was not found")
+		}
+	}
+}
+
+// Rows of an earlier time have an address as it came. Whoever was a person then is
+// the same one now, also when somebody became two.
+func TestTwoFormsOfADomain_UsersOfAnEarlierTime(t *testing.T) {
+	p := newPeople(t)
+	ctx := context.Background()
+	before := func(email, usedAgo string) *store.User {
+		t.Helper()
+		u := &store.User{PrimaryEmail: email}
+		if err := p.svc.Store.CreateUser(ctx, nil, u); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.db.Exec(ctx, `INSERT INTO identifiers (user_id, kind, email, verified, last_used_at) VALUES ($1, 'magic_link', $2, true, now() - $3::interval)`, u.ID, email, usedAgo); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	one := before("one@xn--bcher-kva.example", "1 day")
+	p.same("a user with xn--, by the letters", one, p.webLink("one@bücher.example"))
+	p.same("a user with xn--, by xn--", one, p.webLink("one@xn--bcher-kva.example"))
+	for _, email := range []string{"one@xn--bcher-kva.example", "one@bücher.example"} {
+		if has, err := p.svc.Store.HasAccount(ctx, nil, email); !has || err != nil {
+			t.Errorf("%s has an account: %v, %v", email, has, err)
+		}
+	}
+	p.same("a user with xn--, by Google", one, p.web(SignIn{Kind: store.KindGoogle, Subject: "one", Email: "one@bücher.example"}))
+	if err := p.svc.RequestStepUp(ctx, one.ID, "203.0.113.7"); err != nil {
+		t.Error(err)
+	}
+	p.svc.Wait()
+	if to := p.sender.LastTo(); to != "one@bücher.example" {
+		t.Errorf("the step-up went to %q", to)
+	}
+
+	for name, used := range map[string][2]string{"two": {"9 days", "1 day"}, "three": {"1 day", "9 days"}} {
+		ascii, letters := before(name+"@xn--bcher-kva.example", used[0]), before(name+"@bücher.example", used[1])
+		want := letters
+		if name == "three" {
+			want = ascii
+		}
+		for range 2 {
+			p.same(name+" by xn--", want, p.webLink(name+"@xn--bcher-kva.example"))
+			p.same(name+" by the letters", want, p.webLink(name+"@bücher.example"))
+			p.same(name+" at the API", want, p.apiLink(name+"@bücher.example"))
+			p.same(name+" by Google", want, p.web(SignIn{Kind: store.KindGoogle, Subject: name, Email: name + "@bücher.example"}))
+		}
+	}
+
+	four := before("four@bücher.example", "1 day")
+	p.same("by a second address with xn--", four, p.web(SignIn{Kind: store.KindGoogle, Subject: "four", Email: "four@example.org", OtherEmails: []string{"four@xn--bcher-kva.example"}}))
+	if n := p.count(`SELECT count(*) FROM merge_audit WHERE primary_user_id = $1 AND matched_email = 'four@bücher.example'`, four.ID); n != 1 {
+		t.Error("the join was not written down with the letters")
 	}
 }

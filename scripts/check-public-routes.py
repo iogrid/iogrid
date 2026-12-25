@@ -48,7 +48,7 @@ OUTSIDE = {
 SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
-    "gateway-bff", "build-gateway"}
+    "gateway-bff", "build-gateway", "demo-gateway"}
 
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
@@ -104,7 +104,9 @@ PUBLISHED = {
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
+        "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}/state",
     ],
+    (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.

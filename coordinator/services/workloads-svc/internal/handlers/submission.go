@@ -165,6 +165,14 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		out.Workload.Labels["queue_position"], out.Workload.Labels["waiting_reason"] = strconv.Itoa(place), reason
 	}
 	if !w.Status.Terminal() {
+		// Also while its Mac has it: the next visitor in the line reads what waits then.
+		if w.Demo() && h.Dispatcher != nil {
+			before, next, err := h.Dispatcher.BuildsBefore(ctx, w)
+			if err != nil {
+				return nil, err
+			}
+			out.Workload.Labels["builds_before"], out.Workload.Labels["builds_before_next"] = strconv.Itoa(before), strconv.Itoa(next)
+		}
 		return out, nil
 	}
 	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)

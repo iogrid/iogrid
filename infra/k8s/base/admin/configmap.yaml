@@ -1,9 +1,6 @@
 ---
 # admin runtime config (non-secret). Referenced via envFrom in the
-# Deployment. Values captured from the live prod admin Deployment
-# (2026-06-03, #640) — they previously lived only as hardcoded literal env
-# on the running Pod, so a declarative apply without this ConfigMap would
-# strip them. Secrets do not belong here: deployment.yaml references them by
+# Deployment. Secrets do not belong here: deployment.yaml references them by
 # name, and docs/runbooks/2026-05-24-admin-auth-bootstrap.md lists every
 # Secret with the keys it must hold.
 apiVersion: v1

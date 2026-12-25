@@ -210,7 +210,8 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 	defer s.mu.RUnlock()
 	var out []*builds.Build
 	for _, b := range s.items {
-		if b.Status.Terminal() && b.PurgedAt == nil && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
+		kept := b.KeepUntil != nil && b.KeepUntil.After(s.now())
+		if b.Status.Terminal() && b.PurgedAt == nil && !kept && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
 			out = append(out, withoutEnv(b))
 		}
 	}

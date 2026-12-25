@@ -394,7 +394,7 @@ func TestWorkspace_InvitesTakeOneBareAddress(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/workspaces/"+ws.GetValue()+"/members", bytes.NewReader(body)).WithContext(ctx))
 		return w.Code
 	}
-	for _, typed := range []string{"Bob <bob@example.com>", "bob@example.com (a\r\nb)", "bob@xn--bcher-kva.example", "bob@example.com,carol@example.com"} {
+	for _, typed := range []string{"Bob <bob@example.com>", "bob@example.com (a\r\nb)", "bob@xn--a.example", "bob@example.com,carol@example.com"} {
 		if err := rpc(typed); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("AddMember %q: %v", typed, err)
 		}
@@ -405,6 +405,12 @@ func TestWorkspace_InvitesTakeOneBareAddress(t *testing.T) {
 	if err := rpc(" Bob@Example.com"); err != nil {
 		t.Error(err)
 	}
+	if err := rpc("dora@xn--bcher-kva.example"); err != nil {
+		t.Error(err)
+	}
+	if code := jsonStatus("eve@xn--bcher-kva.example"); code != http.StatusCreated {
+		t.Errorf("POST members as xn--: %d", code)
+	}
 	if code := jsonStatus("Carol@example.com "); code != http.StatusCreated {
 		t.Errorf("POST members: %d", code)
 	}
@@ -413,7 +419,7 @@ func TestWorkspace_InvitesTakeOneBareAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || !slices.Equal(kept, []string{"bob@example.com", "carol@example.com"}) {
+	if err != nil || !slices.Equal(kept, []string{"bob@example.com", "carol@example.com", "dora@bücher.example", "eve@bücher.example"}) {
 		t.Errorf("kept: %q, %v", kept, err)
 	}
 }

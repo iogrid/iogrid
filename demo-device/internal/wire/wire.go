@@ -1,0 +1,94 @@
+// Package wire has the messages of iogrid-demo.v1 as the device sends and gets them. The contract is
+// docs/contracts/demo-v1. The relay has checked every message of the visitor before it arrives here.
+package wire
+
+import (
+	"encoding/binary"
+	"encoding/json"
+)
+
+const (
+	Protocol = "iogrid-demo.v1"
+	// MaxPicture is the largest message with a picture that the relay takes.
+	MaxPicture = 1 << 20
+	// MaxMessage is the largest message that the relay sends to the device.
+	MaxMessage = 4 << 10
+
+	H264 = 1
+	JPEG = 2
+
+	header = 16
+)
+
+// Message is one from the visitor, or a keyframe from the relay itself.
+type Message struct {
+	T     string  `json:"t"`
+	Phase string  `json:"phase"` // touch: down, move, up
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	ID    int     `json:"id"`
+	Text  string  `json:"text"`
+	Key   string  `json:"key"`
+	Name  string  `json:"name"` // button: home
+	To    string  `json:"to"`   // rotate: portrait, landscape
+	Want  string  `json:"want"` // codec: h264, jpeg
+	Kbps  int     `json:"kbps"`
+}
+
+func Read(raw []byte) (Message, error) {
+	var m Message
+	err := json.Unmarshal(raw, &m)
+	return m, err
+}
+
+// Form is what a decoder has to know before the first picture.
+type Form struct {
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Codec  string `json:"codec"`
+}
+
+func Hello(f Form, scale float64, device string) []byte {
+	return write(struct {
+		T      string  `json:"t"`
+		Width  int     `json:"width"`
+		Height int     `json:"height"`
+		Scale  float64 `json:"scale"`
+		Codec  string  `json:"codec"`
+		Device string  `json:"device"`
+	}{"hello", f.Width, f.Height, scale, f.Codec, device})
+}
+
+func State(state string) []byte {
+	return write(struct {
+		T     string `json:"t"`
+		State string `json:"state"`
+	}{"state", state})
+}
+
+func Keyboard(shown bool) []byte {
+	return write(struct {
+		T     string `json:"t"`
+		Shown bool   `json:"shown"`
+	}{"keyboard", shown})
+}
+
+func write(m any) []byte {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		panic(err) // only strings, numbers and booleans
+	}
+	return raw
+}
+
+// Picture puts the header in front of the data.
+func Picture(kind byte, key bool, number uint32, micros uint64, data []byte) []byte {
+	b := make([]byte, header, header+len(data))
+	b[0] = kind
+	if key {
+		b[1] = 1
+	}
+	binary.BigEndian.PutUint32(b[4:], number)
+	binary.BigEndian.PutUint64(b[8:], micros)
+	return append(b, data...)
+}

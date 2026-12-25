@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -21,6 +20,10 @@ type redisStateStore struct {
 
 const redisStatePrefix = "iogrid:identity:oauth_state:"
 
+// errNoState is what pop returns for a state that nobody has put, that was used,
+// or that is too old. Any other error says that the store does not work.
+var errNoState = errors.New("unknown or expired state")
+
 func (s *redisStateStore) put(ctx context.Context, key string, val pendingState, ttl time.Duration) error {
 	b, err := json.Marshal(val)
 	if err != nil {
@@ -34,7 +37,7 @@ func (s *redisStateStore) pop(ctx context.Context, key string) (pendingState, er
 	val, err := s.r.Get(ctx, full).Bytes()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
-			return pendingState{}, fmt.Errorf("state not found")
+			return pendingState{}, errNoState
 		}
 		return pendingState{}, err
 	}
@@ -75,11 +78,11 @@ func (s *memoryStateStore) pop(_ context.Context, key string) (pendingState, err
 	defer s.mu.Unlock()
 	e, ok := s.m[key]
 	if !ok {
-		return pendingState{}, fmt.Errorf("state not found")
+		return pendingState{}, errNoState
 	}
 	delete(s.m, key)
 	if time.Now().After(e.expires) {
-		return pendingState{}, fmt.Errorf("state expired")
+		return pendingState{}, errNoState
 	}
 	return e.val, nil
 }

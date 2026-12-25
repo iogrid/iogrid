@@ -1,0 +1,40 @@
+# demo-gateway
+
+Passes the picture of an iPhone app from the machine that runs it to the browser of a
+visitor, and his touches back. What it is for and why it is a service of its own:
+[ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md). The messages:
+[`docs/contracts/demo-v1`](../../../docs/contracts/demo-v1/README.md).
+
+It has no database and writes nothing down. `build-gateway` owns the links, the demos, the
+limits and the orders; this service asks it who may connect, and tells it when a picture came
+and when somebody left. Pictures, touches, keys and text are never in a log, a metric or a trace.
+
+| Listener | Path | Who |
+|---|---|---|
+| `:8080` | `/v1/demos/{id}/view` | the visitor's browser: `Origin` on the list, his key in the first message |
+| | `/v1/demos/{id}/device` | the program in the VM: its key as Bearer, no `Origin` |
+| | `/healthz`, `/readyz`, `/metrics` | inside the cluster only |
+| `:8081` | `/internal/v1/demos/{id}/{view,device}` | another pod of this service, with the token |
+
+| Package | What it does |
+|---|---|
+| `internal/wire` | the messages: reads, checks and rewrites them; pictures and their place in the line |
+| `internal/relay` | sockets, sessions, the line towards the visitor, passing on to the pod that holds a demo, the end |
+| `internal/control` | the one call to `build-gateway`: take, renew and give back the lease |
+| `cmd/demo-gateway` | settings (listed at the top of `main.go`) and the start |
+| `internal/made-up-device` | plays a recording and answers touches, for tests and for a try without a Mac |
+
+## Try it without a Mac
+
+`cd web && pnpm build && pnpm test:demo` starts `build-gateway`, this service, the website and
+the made-up device, and goes the way of a visitor in a browser. It needs `DATABASE_URL` and an S3
+server (`scripts/with-s3.sh` starts one).
+
+`testdata/recording.bin` was drawn and encoded by Chromium itself with
+`web/tests/demo/record.mjs`; there is no picture of a real app in it.
+
+## A roll-out
+
+A pod that is told to stop takes no new socket. It goes on with the demos that have a device for
+up to `DEMO_GATEWAY_STOP_MINUTES`, and closes the others with 1012, so that the page connects to
+the new pod. `terminationGracePeriodSeconds` of the pod has to be a minute longer than that and the `preStop` hook.

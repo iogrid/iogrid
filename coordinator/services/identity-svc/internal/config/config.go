@@ -65,9 +65,13 @@ type Config struct {
 	SMTPStartTLS bool   `env:"SMTP_STARTTLS" envDefault:"true"`
 
 	// --- Magic-link / rate limits --------------------------------------
-	MagicLinkTTL              time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`
-	MagicLinkPerEmailPerHour  int           `env:"MAGIC_LINK_PER_EMAIL_PER_HOUR" envDefault:"3"`
-	MagicLinkPerIPPerHour     int           `env:"MAGIC_LINK_PER_IP_PER_HOUR"    envDefault:"10"`
+	MagicLinkTTL             time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`
+	MagicLinkPerEmailPerHour int           `env:"MAGIC_LINK_PER_EMAIL_PER_HOUR" envDefault:"3"`
+	MagicLinkPerIPPerHour    int           `env:"MAGIC_LINK_PER_IP_PER_HOUR"    envDefault:"30"`
+	// For all callers together whose address is not known: a hundred people who ask
+	// three times. As the one for a caller it is a count for each door, and only an
+	// address without an account waits when it is reached.
+	MagicLinkUnknownIPPerHour int `env:"MAGIC_LINK_UNKNOWN_IP_PER_HOUR" envDefault:"300"`
 
 	// --- Behaviour toggles ---------------------------------------------
 	// AllowedReturnHosts is the allow-list of hostnames that may appear

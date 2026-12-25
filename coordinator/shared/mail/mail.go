@@ -88,6 +88,8 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return fmt.Errorf("mail: the recipient: %w", err)
 	}
+	// Every mail server takes the domain as DNS has it, not each one its letters.
+	_, to = Forms(to)
 	msg.To = to
 	body, err := buildMIME(s.cfg, msg)
 	if err != nil {
@@ -101,11 +103,15 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("mail: dial %s: %w", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return s.talk(conn, to, body)
+	return s.talk(ctx, conn, to, body)
 }
 
-func (s *SMTPSender) talk(conn net.Conn, to string, body []byte) error {
-	if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
+func (s *SMTPSender) talk(ctx context.Context, conn net.Conn, to string, body []byte) error {
+	deadline := time.Now().Add(s.cfg.Timeout)
+	if earlier, ok := ctx.Deadline(); ok && earlier.Before(deadline) {
+		deadline = earlier
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
 		return fmt.Errorf("mail: set deadline: %w", err)
 	}
 

@@ -356,8 +356,22 @@ func (s *Service) drop(ctx context.Context, key string) error {
 // PutSource takes the source of a build that waits for it, and queues the build. size is
 // below 0 if the customer does not say it.
 func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*Build, error) {
-	if _, err := s.store.Get(ctx, workspaceID, id); err != nil {
+	return s.putSource(ctx, &s.sources, false, workspaceID, id, sum, size, body)
+}
+
+// PutDemoSource is PutSource for the order of a demo. Its source comes from us, and from
+// nobody else: whoever sends one slowly would keep the place of the next demo.
+func (s *Service) PutDemoSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*Build, error) {
+	return s.putSource(ctx, &s.demoSources, true, workspaceID, id, sum, size, body)
+}
+
+func (s *Service) putSource(ctx context.Context, places *slots, demo bool, workspaceID, id, sum string, size int64, body io.Reader) (*Build, error) {
+	b, err := s.store.Get(ctx, workspaceID, id)
+	if err != nil {
 		return nil, err
+	}
+	if demo != (b.DemoID != "") {
+		return nil, fmt.Errorf("%w: the source of a demo comes from us", ErrOtherSource)
 	}
 	if s.storage == nil {
 		return nil, ErrNoObjectStore
@@ -365,7 +379,7 @@ func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, si
 	key := objectPrefix(id) + "source/" + randomHexID() + ".tar.gz"
 	var done bool
 	var refused error
-	b, err := s.store.Update(ctx, id, func(curr *Build) error {
+	b, err = s.store.Update(ctx, id, func(curr *Build) error {
 		if done, refused = sourceTaken(curr, sum); done {
 			return nil
 		}
@@ -379,7 +393,7 @@ func (s *Service) PutSource(ctx context.Context, workspaceID, id, sum string, si
 		return b, errors.Join(err, refused)
 	}
 	defer s.begin(key)()
-	size, err = s.upload(ctx, &s.sources, incoming{
+	size, err = s.upload(ctx, places, incoming{
 		key: key, place: placeSource, contentType: "application/gzip", buildID: id, workspaceID: workspaceID,
 		sum: sum, size: size, limit: s.limits.Source, what: "a source", body: body,
 	})
@@ -693,6 +707,19 @@ func (s *Service) Sweep(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
+// Keep keeps the results of a build at least until then, also after the retention time.
+// nil ends that.
+func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
+	_, err := s.store.Update(ctx, id, func(b *Build) error {
+		if until != nil && (b.Purging || b.PurgedAt != nil) {
+			return ErrNoSuchFile
+		}
+		b.KeepUntil = until
+		return nil
+	})
+	return err
+}
+
 // Purge deletes results and logs that are older than the retention time.
 func (s *Service) Purge(ctx context.Context) error {
 	failed := map[string]error{}
@@ -717,7 +744,25 @@ func (s *Service) Purge(ctx context.Context) error {
 	}
 }
 
+var errKept = errors.New("a link needs the results")
+
+// purge deletes the files of a build. Since it was listed somebody may have made a link that needs
+// them. So the build says first that they go, in one step with a last look at KeepUntil: Keep
+// comes before that step or is refused.
 func (s *Service) purge(ctx context.Context, b *Build) error {
+	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if curr.KeepUntil != nil && curr.KeepUntil.After(s.now()) {
+			return errKept
+		}
+		curr.Purging = true
+		return nil
+	})
+	if errors.Is(err, errKept) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if s.storage != nil {
 		if err := s.storage.DeletePrefix(ctx, objectPrefix(b.ID)); err != nil {
 			return err
@@ -728,7 +773,7 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	if err := errors.Join(s.store.Release(ctx, objectPrefix(b.ID)), s.store.DeleteLogs(ctx, b.ID)); err != nil {
 		return err
 	}
-	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+	_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 		now := s.now()
 		curr.PurgedAt = &now
 		if len(curr.Artifacts) > 0 {

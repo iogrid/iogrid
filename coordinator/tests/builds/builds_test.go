@@ -68,6 +68,7 @@ func TestBuilds(t *testing.T) {
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
+		{"DemoInTheBrowser", demo},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
 	}

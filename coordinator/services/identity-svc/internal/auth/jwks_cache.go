@@ -77,7 +77,8 @@ func NewJWKSCache(url string, ttl time.Duration, client Doer) *JWKSCache {
 // GetKey returns the RSA public key for the given kid. On a miss it
 // refreshes the JWKS once and retries. Caller must treat a non-nil
 // error as "verification failed" — never serve a token whose kid we
-// can't resolve, even if a stale cache is present.
+// can't resolve, even if a stale cache is present. ErrAppleUnavailable
+// says that the JWKS could not be read.
 func (c *JWKSCache) GetKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	if k := c.lookup(kid); k != nil && !c.expired() {
 		return k, nil
@@ -89,7 +90,7 @@ func (c *JWKSCache) GetKey(ctx context.Context, kid string) (*rsa.PublicKey, err
 		if k := c.lookup(kid); k != nil {
 			return k, nil
 		}
-		return nil, fmt.Errorf("apple jwks refresh: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrAppleUnavailable, err)
 	}
 	if k := c.lookup(kid); k != nil {
 		return k, nil

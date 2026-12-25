@@ -205,7 +205,8 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **telemetry-svc** | Observability | Metric collection, log/trace ingestion, alerting rules |
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
-| **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)) |
+| **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)). Owns the links to demos in the browser, their limits and their orders ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
+| **demo-gateway** | The sockets of a demo | Passes the picture of an app from the machine that runs it to a visitor's browser, and his touches back. Keeps nothing ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
 | **vpn-svc** | VPN sessions | Consumer-VPN session bring-up (incl. `POST /v1/vpn/sessions/mobile`), per-session inner-IP allocation, quota/entitlement |
 | **vpn-gateway** | Customer-facing VPN | VPN data-plane ingress; consumes from the same opted-in residential provider pool |
 
@@ -331,7 +332,7 @@ User (canonical, immutable)
 
 Auth NEVER stores passwords. The web paths:
 
-1. **Magic link** (working today) — user types email; we send a single-use, 10-minute, signed token via Stalwart SMTP. They click → authenticated. Same as Notion, Vercel, Linear.
+1. **Magic link** (working today) — user types email; we send a single-use, 10-minute, signed token via Stalwart SMTP. They click → authenticated. Same as Notion, Vercel, Linear. The website and the admin console mail their links themselves and ask identity-svc first (a central rate limiter: identity-svc decides, who sends obeys; without its answer no mail leaves). It counts the mails for an address at each place apart, and for the caller too; over the caller's count only an address with an account still gets one. That is decided after the answer, so that nobody can see who has an account. The admin console mails only to the administrators on its list.
 2. **Google OAuth** — standard authorization-code flow. We pull `email`, `email_verified`, `name`, `picture`, `sub`. Additionally, Google's `id_token` may include `hd` (hosted domain — for Google Workspace users) which feeds enterprise routing. **The Google sign-in button is hidden in the UI until a real OAuth client is configured** — magic-link is the live path until then.
 
 On **mobile (iOS)**, the path is **Sign in with Apple** (native ASAuthorization), which mints/links a `kind=apple` identifier through the same identity-svc.
@@ -653,12 +654,12 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | Hostname               | Type | Value           | Backend                                          |
 |------------------------|------|-----------------|--------------------------------------------------|
 | `iogrid.org`           | A    | 45.151.123.50   | web (Next.js) :3000 — the apex serves the app    |
-| `www.iogrid.org`       | A    | 45.151.123.50   | web (Next.js) :3000                              |
+| `www.iogrid.org`       | A    | 45.151.123.50   | **301 → apex**: the website has one address        |
 | `api.iogrid.org`       | A    | 45.151.123.50   | gateway-bff :8080                                |
 | `admin.iogrid.org`     | A    | 45.151.123.50   | admin app (separate Next.js Deployment) :3000    |
 | `app.iogrid.org`       | A    | 45.151.123.50   | **301 → apex** (subdomain dropped, EPIC #422; kept during the cert grace window) |
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
-| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080                              |
+| `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080 |
 | `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
 | `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
@@ -746,7 +747,7 @@ Each HTTPRoute targets a listener via `parentRefs[].sectionName`:
 | `httproute-apex-www.yaml`         | web :3000              | Apex `iogrid.org` + www serve the Next.js app  |
 | `httproute-app.yaml`              | (redirect)             | `app.iogrid.org` → 301 apex (subdomain dropped)|
 | `httproute-api.yaml`              | gateway-bff :8080      | REST + gRPC-web BFF                             |
-| `httproute-build.yaml`            | build-gateway :8080    | iOS-build orchestrator                         |
+| `httproute-build.yaml`            | build-gateway :8080, demo-gateway :8080 | iOS-build orchestrator; the WebSockets of demos |
 | `httproute-status.yaml`           | gateway-bff :8080      | URLRewrite to /status                          |
 | `tlsroute-proxy.yaml`             | proxy-gateway :443     | TLS passthrough                                |
 

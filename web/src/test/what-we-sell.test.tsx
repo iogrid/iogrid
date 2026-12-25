@@ -361,8 +361,11 @@ async function render(file: string, route: string): Promise<Element[]> {
       Page.constructor.name === "AsyncFunction" ? await Page(props) : <Page {...props} />,
     );
   } catch (e) {
+    const digest = String((e as { digest?: string }).digest);
+    // It says that there is no such page: then we read that.
+    if (digest === "NEXT_HTTP_ERROR_FALLBACK;404") return render(path.join(path.dirname(file), "not-found.tsx"), route);
     // It sends a visitor who is not signed in elsewhere: nothing to read.
-    if (!String((e as { digest?: string }).digest).startsWith("NEXT_REDIRECT")) throw e;
+    if (!digest.startsWith("NEXT_REDIRECT")) throw e;
   }
   return [parse(html), ...strings(mod.metadata ?? (await mod.generateMetadata?.(props)))];
 }
@@ -383,7 +386,7 @@ describe("work that cannot be ordered is not sold", () => {
 
   it("in the root layout: description, preview text, structured data", async () => {
     const { default: Layout, generateMetadata } = await import("@/app/layout");
-    const html = renderToStaticMarkup(<Layout>{null}</Layout>);
+    const html = renderToStaticMarkup(await Layout({ children: null }));
     const data = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)];
     expect(data).not.toHaveLength(0);
     expectHonest("layout", [

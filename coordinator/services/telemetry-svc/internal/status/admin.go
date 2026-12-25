@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -100,9 +101,19 @@ func AppendIncidentUpdateHandler(store incidents.Store) http.HandlerFunc {
 // availability.
 func SubscribeHandler(store incidents.Store) http.HandlerFunc {
 	bucket := newRateBucket(60 /* tokens */, time.Minute /* refill window */)
+	// All callers together whose address is not known: five callers at their full
+	// rate, on average five rows a second for the database.
+	common := newRateBucket(300, time.Minute)
+	var unknown server.UnknownCallers
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Coarse per-IP rate-limit — public endpoint, no auth.
-		if !bucket.allow(server.ClientIP(r.Header, r.RemoteAddr)) {
+		ip := server.ClientIP(r.Header, r.RemoteAddr)
+		limit, caller := bucket, server.Caller(ip)
+		if caller == "" {
+			unknown.Seen(slog.Default(), ip)
+			limit = common
+		}
+		if !limit.allow(caller) {
 			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}

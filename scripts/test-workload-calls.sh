@@ -114,8 +114,8 @@ expect pass "one that was there before the day" ", 0 wrong"
 echo "web gateway-bff stale 2" >>"$WORK/bff-1"
 expect fail "keys that were too old" "WRONG gateway-bff: 2 calls of web are \`stale\`"
 count 7
-echo "admin identity-svc ok 1" >>"$WORK/identity-1"
-expect fail "a pair that the table does not have" "WRONG identity-svc: 1 calls of admin are \`ok\`, and the table has no such pair"
+echo "build-gateway identity-svc ok 1" >>"$WORK/identity-1"
+expect fail "a pair that the table does not have" "WRONG identity-svc: 1 calls of build-gateway are \`ok\`, and the table has no such pair"
 
 count 5; begin; count 6
 sed -i 's/^bff-1 gateway-bff t1/bff-1 gateway-bff t2/' "$WORK/pods"

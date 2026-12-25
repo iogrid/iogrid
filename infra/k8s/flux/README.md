@@ -10,8 +10,8 @@
 > validation (they pass while the apply still breaks). **3 gates must clear
 > before unsuspending:**
 > 1. **Secrets provisioned** — `identity-svc-secrets` (Google OAuth +
->    `IOGRID_SERVICE_TOKEN`) + `proxy-gateway-secrets` (`DEV_API_KEYS`); else
->    those svcs lose env on apply → crashloop. Values already exist in-cluster;
+>    `IOGRID_SERVICE_TOKEN`) + `iogrid-identity-db`; else identity-svc does not
+>    start. Without `identity-internal-token` it refuses one call. Values already exist in-cluster;
 >    consolidate via SealedSecrets (#640).
 > 2. **Routing wired** — `infra/k8s/traefik/` (working Traefik IngressRoutes +
 >    Middlewares + Certs, captured 2026-06-03) referenced by `base`; else the

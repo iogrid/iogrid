@@ -21,8 +21,8 @@ the Flux unsuspend gates clear — see `infra/k8s/flux/README.md`).
 |---|---|
 | `serverstransport-long-lived.yaml` | Disables Traefik→backend idle-conn / read / write timeouts so Connect-RPC bidi streams (`WorkloadDispatchService.Dispatch`) can stay open for the lifetime of a paired daemon (minutes-to-hours). Also enables h2 PING keepalive on the Traefik→backend leg: a pod that is gone is found after 30 s. #271 |
 | `serverstransport-plain-calls.yaml` | For calls that have an end (`vpn-svc`, and the pairing calls of `providers-svc`): the edge gives up on a pod it cannot reach after 5 s and on an answer after 25 s. Needs `scheme: http`; Traefik 3.6 keeps neither limit for `h2c`. |
-| `ingressroutes.yaml` | All HTTP IngressRoutes. Highlights: `api.iogrid.org` → `gateway-bff` (with per-prefix routes to identity-svc / providers-svc / vpn-svc / workloads-svc, the last referencing the long-lived `ServersTransport` for the daemon dispatch stream); `iogrid.org` / `www.iogrid.org` apex → `web`; `admin.iogrid.org` → the **separate `admin` Service**; `releases.iogrid.org` → redirects to the GitHub releases of the provider program, with no server behind it; and `app.iogrid.org` → a `redirect-app-to-apex` middleware that **301s the dropped `app` subdomain to the `iogrid.org` apex**. |
-| `middlewares.yaml` | CORS + the `redirect-app-to-apex` redirect + the two `releases-*` redirects referenced by `ingressroutes.yaml`. |
+| `ingressroutes.yaml` | All HTTP IngressRoutes. Highlights: `api.iogrid.org` → `gateway-bff` (with per-prefix routes to identity-svc / providers-svc / vpn-svc / workloads-svc, the last referencing the long-lived `ServersTransport` for the daemon dispatch stream); `iogrid.org` apex → `web`, and `www.iogrid.org` → the `redirect-www-to-apex` middleware; `admin.iogrid.org` → the **separate `admin` Service**; `releases.iogrid.org` → redirects to the GitHub releases of the provider program, with no server behind it; and `app.iogrid.org` → a `redirect-app-to-apex` middleware that **301s the dropped `app` subdomain to the `iogrid.org` apex**. |
+| `middlewares.yaml` | CORS + the `redirect-app-to-apex` and `redirect-www-to-apex` redirects + the two `releases-*` redirects referenced by `ingressroutes.yaml`. |
 | `certificates.yaml` | cert-manager `Certificate` objects for the iogrid hostnames. |
 | `ingressroutetcp-proxy-passthrough.yaml` | `proxy.iogrid.org:443` → `proxy-gateway:443` (TLS passthrough, NOT termination). proxy-gateway speaks SOCKS5-over-TLS; Traefik must NOT terminate TLS at the edge or the SOCKS5 framing gets parsed as HTTP and the customer connection hangs. The Cilium Gateway form of the same intent already lives in `infra/k8s/gateways/tlsroute-proxy.yaml`; this IngressRouteTCP is the live Traefik materialisation until the mothership cuts over. #350 |
 
@@ -100,11 +100,31 @@ entry the real address of the client.
 
 A second proxy in front of Traefik, for example a CDN, adds one more entry: set
 `TRUSTED_PROXY_HOPS=2` for the services then, or every client counts as the CDN,
-and homes cannot learn their own address. From providers of three owners under
+and homes cannot learn their own address. The number is that of the proxies that
+add an entry: a balancer that only passes the connection on adds none and does
+not count. From providers of three owners under
 one address on, providers-svc tells none of these homes an address, so that they
 go off offer, and logs `provider.shared_address`. A carrier's NAT, which many
 homes really share, is named in `CARRIER_NAT_ADDRESSES`
 (`infra/k8s/base/providers-svc/configmap.yaml`).
+
+With `TRUSTED_PROXY_HOPS=2`, Traefik must take calls from that second proxy only.
+
+An entry in front that does not pass the caller's address on leaves an inside
+address there: private, loopback, link-local, of a carrier's NAT or unique-local
+(`FromOutside`, beside `ClientIP`). All such callers together have one larger
+limit in each service, which writes one line to its log when that begins
+(`callers come without an address of their own`). One caller is one IPv4 address
+or one IPv6 network (/64):
+
+| Service | What is limited | For one caller | For all without an address |
+|---|---|---|---|
+| identity-svc | sign-in mails an hour, at the API and at the website each; over it only addresses with an account get one; besides, 3 for one e-mail address | `MAGIC_LINK_PER_IP_PER_HOUR`: 30 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
+| gateway-bff, each replica | requests a second without a login, and at once | `ANONYMOUS_RATE_PER_SEC`: 10, `ANONYMOUS_BURST`: 20 | `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC`: 100, `ANONYMOUS_UNKNOWN_IP_BURST`: 200 |
+| telemetry-svc, each replica | subscriptions to the status page a minute | 60 | 300 |
+
+The common limits are for an entry that does not pass the address on. With one
+that does, every caller has a limit of its own.
 
 ### Apply
 

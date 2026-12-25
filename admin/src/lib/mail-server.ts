@@ -5,6 +5,9 @@
  * Without EMAIL_SERVER_USER there is no login: a server that offers one refuses
  * an empty one. A login never travels unencrypted: without TLS from the start
  * (port 465) the server has to offer STARTTLS, or no mail is sent.
+ *
+ * Nobody waits longer than that for it (`lib/link-mail.ts`), so a connection to a
+ * server that says nothing ends.
  */
 export function mailServer() {
   const user = process.env.EMAIL_SERVER_USER;
@@ -16,5 +19,8 @@ export function mailServer() {
     auth: user
       ? { user, pass: process.env.EMAIL_SERVER_PASSWORD }
       : (null as unknown as undefined),
+    connectionTimeout: 8_000,
+    greetingTimeout: 8_000,
+    socketTimeout: 8_000,
   };
 }

@@ -102,7 +102,7 @@ The public status page lives at **status.iogrid.org** (served by the web app's `
 
 - Public reads (`/status`, `/status/posture`, `/status/uptime`) are unauthenticated, world-readable, cached at 30s.
 - Mutations (`POST /status/incidents`, `POST /status/incidents/{id}/updates`) require `Authorization: Bearer $ADMIN_TOKEN` — the shared admin token lives in `Secret/telemetry-svc-admin` in the `iogrid` namespace.
-- `POST /status/subscribe` is public but rate-limited per-IP (60 req / minute).
+- `POST /status/subscribe` is public but rate-limited per-IP (60 req / minute; 300 for all callers together whose IP the edge does not pass on).
 
 ### 2.2 During an outage: manually create an incident
 
@@ -463,10 +463,12 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | gateway-bff base URL (server-side dial) | `IOGRID_GATEWAY_BFF_URL` | Next.js Route Handlers, coordinator services that publish through gateway-bff | Default in-cluster value: `http://gateway-bff.iogrid.svc.cluster.local:8080`. |
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
-| identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in and the first workspace | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
+| Token for one question of build-gateway to identity-svc: the wallet of a workspace | `IDENTITY_INTERNAL_TOKEN` | `identity-svc` (refuses without it), `build-gateway` (shows it) | Secret `identity-internal-token`, key `IDENTITY_INTERNAL_TOKEN`, made by the installation, 32 random bytes or more. Both read it at their start: after a change restart both. |
+| identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in, each mail with a sign-in link and the first workspace; `admin`: each mail with a sign-in link | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
+| Public address of the builds | `IOGRID_BUILD_URL` | `web`: where the page `/demo` starts a demo and connects to, and where `/install/b` and `/install/i` ask about their link; the only other address that the content policy of these pages allows | Default `https://build.iogrid.org`. The address of the website has to be in `DEMO_GATEWAY_ORIGINS` and `BUILD_GATEWAY_DEMO_PAGE_URL` (7.6). |
 | Public address of the proxy | `PROXY_ENDPOINT` | `web`: host and port in the commands of `/proxy`; `gateway-bff`: the same in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy, and the page says so. |
 | providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
@@ -521,6 +523,8 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Its address.** Without `DATABASE_URL` or `DATABASE_BINDING_DIR` neither ever gets ready, and one line in the log says so. The manifests take `DATABASE_URL` from two Secrets that an installation makes by hand, `web-secrets` for `web` and `admin-db-secrets` for `admin`; the dev overlay brings both, with a database for each.
 - **TLS to PostgreSQL.** `sslmode` works as in libpq, from the address, `PGSSLMODE` or the file of `DATABASE_BINDING_DIR`: `disable`; `prefer` (the default, encrypted when the server offers it); `require` (encrypted, any certificate); `verify-ca` and `verify-full` (a certificate of `sslrootcert`, `PGSSLROOTCERT` or `ca.crt`; without one, of a public CA).
 - **Mail.** Without `EMAIL_SERVER_USER` no login is sent. With it the server must offer STARTTLS, or no mail is sent: a login never travels unencrypted. Port 465 starts with TLS.
+
+**Somebody waits for a link at an address that is another spelling of a mailbox** (`name+tag@`, or dots in a Gmail name) and has no account yet: all such spellings of one mailbox share 3 links an hour. The address without tag and dots has 3 of its own, Google needs no mail where the page offers it, and an hour later the 3 are there again.
 
 ### Sign-in at the organization's own issuer
 
@@ -838,6 +842,17 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
+**Bringing the count of the sign-in mails to a running system.** `web` and `admin` ask `identity-svc` before each mail with a sign-in link, and without an answer they send none: the page says to try again. So the way has to be open first, by hand, because the image reroll changes no policy. Steps 1 to 3 use the files of the version that is rolled out; steps 1 to 4 come before the images:
+
+1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
+2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
+3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
+4. Hold `admin`: `kubectl -n iogrid rollout pause deploy/admin`. The image reroll brings `identity-svc` and `admin` in one run and waits for neither. An `admin` that is held keeps its pod, whatever image the reroll writes down; all others roll on, and the reroll ends with `NOT DONE: admin` meanwhile. Without the hold, administrators get no link by mail until the new `identity-svc` is ready.
+5. The image of `identity-svc`, by the reroll or by hand, until its new pod is ready (`kubectl -n iogrid rollout status deploy/identity-svc`). The new one answers 401 to a `POST /internal/v1/sign-in-mails` without a token, one that does not know the questions of `web` and `admin` answers 404: with that one nobody gets a link from the new two, administrators neither.
+6. `kubectl -n iogrid rollout resume deploy/admin`, and then the image of `web`, which the reroll does not bring. For the minutes until all pods of `web` are new, the page after an ask may come from an old one, which does not have it; the mail comes all the same.
+
+Both policies come out of the installation's overlay (**1.** of this section: the mail server and the API server) and are applied and proven one after the other (**3.**), also where an older version of them stands already. The proof: `caller admin identity-svc 8080` says open, and an administrator gets a link. The way back is the other way round: `web` and `admin` first, then `identity-svc`; hold the last two with the image of before, or the reroll brings that of main again. An account whose domain has letters outside ASCII is then not found by the `xn--` form, which is what Chromium sends.
+
 A webhook of a build to a site that runs in this same cluster does not arrive: its address is a private one there. Such a customer asks for the state of the build instead (`GET /v1/builds/{id}`).
 
 At the end: `kubectl -n iogrid delete pod probe`, and step 1 once more.
@@ -926,6 +941,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | Caller and receiver | One call on purpose |
 |---|---|
 | `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build that a Mac works on until its end. The last call is made only when the user of the key has a wallet |
 | `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
@@ -976,7 +992,9 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
 | `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
-| `BUILD_GATEWAY_INSTALL_BASE_URL` | build-gateway | The host in the links that install an app on an iPhone (ADR 0005), `https://<host>` and nothing more. Default `https://iogrid.org`. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | build-gateway | The host in the links that install an app on an iPhone (ADR 0005), `https://<host>` and nothing more. The page there is also the only one that may read what a link is for: whatever other name the website has, such as `www`, has to redirect there. Default `https://iogrid.org`. |
+| `IOGRID_INSTALL_APP_URL` | web | Where one gets the app that opens an install link, an `https` address without a login. While it is empty the page behind a link says that this app is not out yet. Default empty. |
+| `IOGRID_INSTALL_APP_ID` | web | The same app as Apple names it, `<prefix of ten characters>.<bundle identifier>`. With it `/.well-known/apple-app-site-association` says that iOS opens `/install/b` and `/install/i` in that app. It takes a while: Apple keeps a copy of this file for up to a day, and an iPhone asks for that copy when it installs or updates the app and about once a week. Default empty: no such entry. **Set it first, and `IOGRID_INSTALL_APP_URL` a day later:** without it the link opens the page again, and not the app that somebody has just got. |
 | `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time: 1 (default) or 2. |
 | `BUILD_GATEWAY_INTERNAL_URL`, `BUILD_GATEWAY_DISPATCH_TOKEN` | workloads-svc | Address of `build-gateway` in the cluster, and the token that both services have. Without them no build is taken or handed to a Mac. |
@@ -1064,6 +1082,60 @@ One customer must not be able to fill the store or the memory for all others. Th
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 
 **The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.
+
+### 7.6 Demos in the browser
+
+What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-the-browser.md). They are off, and `demo-gateway` has no pod. Switch them on only where a demo has worked on a real Mac, and where 7.1 is done, `BUILD_GATEWAY_SECRETS_KEY` too: without that key or the object store every demo ends with `start_failed`, and only the log says why.
+
+**On**, in this order:
+
+1. The token that the two services share, made where nobody sees it:
+
+   ```bash
+   openssl rand -hex 32 > /dev/shm/token
+   kubectl -n iogrid create secret generic demo-gateway-secrets --from-file=DEMO_GATEWAY_TOKEN=/dev/shm/token
+   shred -u /dev/shm/token
+   ```
+
+2. The network policies of `build-gateway` and `demo-gateway`, as in section 6. The new `workloads-svc`, then the new `build-gateway`: an older `workloads-svc` works, but does not let builds go first. The images alone are not enough: take `configmap.yaml` and `deployment.yaml` of `build-gateway` as in 7.3, because the token and the addresses of the page and for the machines are new there. Read `kubectl diff` first: besides the image and `restartedAt` it only adds lines. If it takes one away, a setting that somebody has made by hand (the object store, for example), stop: builds need it. Proof: `kubectl -n iogrid get deployment build-gateway -o yaml | grep -c demo-gateway-secrets` prints a number above 0, and `kubectl -n iogrid get configmap build-gateway-config -o yaml | grep -c 'BUILD_GATEWAY_DEMO_[PD].*_URL: '` prints 2.
+3. `kubectl apply -k infra/k8s/base/demo-gateway`, then `kubectl -n iogrid scale deployment/demo-gateway --replicas=1`. Proof: `kubectl -n iogrid get deployment demo-gateway` shows `1/1`. With `0/0` there is no pod, and `rollout status` is content with that too.
+4. `infra/k8s/traefik/ingressroutes.yaml`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/demos -d '{"reference":"x"}'` answers `switched_off`, no longer `404`. For the sockets: `curl -sS https://build.iogrid.org/v1/demos/x/view` answers `there is no such demo`. Without the route, or at another service, it is `404 page not found`.
+5. The website, by hand like always (7.3, step 6): its image has the page. Proof: `curl -s -o /dev/null -w '%{http_code}\n' https://iogrid.org/demo` prints 200.
+6. Only when every pod of `build-gateway` is the new version, because an older one drops what is new in an order: `BUILD_GATEWAY_DEMOS: "on"` in `build-gateway-config`, then a restart of `build-gateway`. A demo that is started in the seconds in which pods with `off` still run may end with `switched_off`. Without the token it does not start and says so; the old pod keeps running. Proof: the first call of step 4 answers `link_unknown`. The log of the new pod names workspace and user of each key, never the key: `kubectl -n iogrid logs deployment/build-gateway | grep 'static api key registered'`. Keys with the same user share 2 places and one turn, so each customer needs a user of his own there (7.1).
+7. A build of an app for the simulator, a link to it, and the link opened in a browser ([how](./how-to/show-an-app-in-the-browser.md)).
+
+**Off**, for all at once: `BUILD_GATEWAY_DEMOS: "off"` and a restart of `build-gateway`. What runs ends within 5 seconds of the new pod's start with `switched_off`, and the machines are taken away. One link: its maker, or an operator with `UPDATE build_gateway_demo_links SET ended_at = now() WHERE id = '…';` (then the demo that runs goes on to its end). An older image of `build-gateway` only after that, when no demo is open any more: it knows none of this, so a demo's build would go on to its end, and it deletes results after 3 days also when a link still needs them.
+
+**While they are on, two values are not those of `main`:** `replicas: 1` of `demo-gateway` and `BUILD_GATEWAY_DEMOS: "on"`. Whoever applies one of the two files again switches the demos off; `kubectl diff` shows it before.
+
+| Setting | Service | Default | What it is |
+|---|---|---|---|
+| `BUILD_GATEWAY_DEMO_ORDERS` | build-gateway | 1 | demos that have a machine at a time; the others wait in the line. Below the number of builds that all Macs can run at once. With more than 1 raise `_PER_WORKSPACE` too: 2 fits one machine, where a third visitor of the same maker would wait for about half an hour |
+| `WORKLOADS_SVC_DEMOS_WAIT` | workloads-svc | `one-mac` | when demos go behind every build that waits: while one Mac is connected, `always` or `never` |
+| `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
+| `BUILD_GATEWAY_DEMO_PER_WORKSPACE`, `_PER_WORKSPACE_DAY` | build-gateway | 2, 100 | of one workspace at a time, and of one person in all his workspaces; and starts in 24 hours: `429 too_many_for_workspace` |
+| `BUILD_GATEWAY_DEMO_LINK_DAYS`, `_LINK_STARTS`, `_LINKS_PER_BUILD` | build-gateway | 7, 20, 5 | a link; the results of its build are kept as long |
+| `BUILD_GATEWAY_DEMO_MINUTES`, `_IDLE_SECONDS`, `_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 10, 120, 15, 30 | with a picture; without a touch; from the begin on the Mac to the picture; in the line. More `_MINUTES` need a larger `DEMO_GATEWAY_STOP_MINUTES`, or a roll-out cuts demos off |
+| `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
+| `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
+| `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
+| `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 11 | how long a pod that stops goes on with its demos; `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
+
+None of the limits counts the address of a visitor: behind our entries all have the same one.
+
+**A new `demo-gateway` with a new field in its calls** comes after the new `build-gateway`: that one refuses a call with a field that it does not know, and then no demo gets its picture.
+
+**Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
+were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
+
+```sql
+UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_starts = 0
+ WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
+```
+
+**After an update of `demo-gateway`** the old pod stands in `Terminating` for up to 12 minutes. That is right: it still has demos. `kubectl delete pod --force` ends them with `interrupted`.
+
+**What to look at:** `/metrics` of `demo-gateway` has `demo_gateway_demos`, `demo_gateway_sockets`, `demo_gateway_strangers`, `demo_gateway_demos_ended_total` by reason and `demo_gateway_pictures_total` by result. Many `device_lost` or `start_failed`: read the log of the order, `GET /v1/builds/{id}/logs` with the id from the line `demo ordered` of `build-gateway`. Many dropped pictures: visitors with slow lines, no fault here. What the visitor did or typed is nowhere.
 
 ---
 

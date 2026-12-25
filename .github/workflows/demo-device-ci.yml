@@ -1,0 +1,38 @@
+name: demo-device-ci
+
+# The program that shows an iPhone app to a visitor in the browser (demo-device/).
+# It runs on a Mac; what is checked here needs none: stand-ins answer for Apple's programs.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "demo-device/**"
+      - "docs/contracts/demo-v1/**"
+      - ".github/workflows/demo-device-ci.yml"
+  pull_request:
+    paths:
+      - "demo-device/**"
+      - "docs/contracts/demo-v1/**"
+      - ".github/workflows/demo-device-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-device-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Tests, and the kit for the order of a demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: demo-device/go.mod
+          cache-dependency-path: demo-device/go.sum
+      - run: bash demo-device/check.sh
+      - run: bash demo-device/kit.sh "$RUNNER_TEMP/kit.tar.gz"

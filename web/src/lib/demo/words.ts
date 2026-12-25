@@ -1,0 +1,120 @@
+import type { DemoState } from "./protocol";
+
+/** What the page says. One place, so that each word of the server has a sentence. */
+export interface Words {
+  title: string;
+  text: string;
+  /** Starting again can help. */
+  again: boolean;
+}
+
+const say = (title: string, text: string, again = true): Words => ({ title, text, again });
+
+/** For each reason with which a demo ends (ADR 0006). */
+export const REASONS: Record<string, Words> = {
+  ended_by_visitor: say("You have ended the demo.", "The machine is being deleted, along with everything you typed."),
+  left: say("The demo has ended.", "You were away for too long, or your connection was lost. Please start again, and stay on this page until the app is ready."),
+  idle: say("The demo has ended.", "Nobody used the app for a while, so we ended the demo to free the machine for the next person."),
+  time_over: say("Time is up.", "All demos are the same length. The machine is being deleted, along with everything you typed."),
+  device_lost: say("The machine stopped responding.", "We lost contact with the Mac that was running the app. That was not your fault. Please start again."),
+  start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
+  no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
+  link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
+  switched_off: say("Demos are switched off at the moment.", "This affects all demos, not just yours. Please try again later."),
+  interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
+};
+
+/** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
+export const REFUSALS: Record<string, Words> = {
+  link_incomplete: say("This link is incomplete.", "Please open the whole link you were given. It has a long part after the # sign.", false),
+  link_unknown: say("This link does not work.", "We found no app for it. A character may be missing. Please ask for the link again.", false),
+  link_expired: say("This link has expired.", "Links only work for a few days, and the app's maker can close them sooner. Ask for a new one.", false),
+  app_does_not_start: say(
+    "This app does not start.",
+    "It failed to start three times in a row, so we closed the link. Please tell the person who gave it to you.",
+    false,
+  ),
+  link_used_up: say("This link has been used up.", "It has been used the maximum number of times. Ask for a new one.", false),
+  app_gone: say("This app is no longer available.", "Its maker has to build it again and give you a new link.", false),
+  already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you on another page, continue there, or wait five minutes."),
+  too_many_for_workspace: say("This maker has too many demos.", "Too many are running right now, or too many were started today. Please try again later."),
+  busy: say("Too many people are here right now.", "Please try again in a few minutes."),
+  switched_off: say("Demos are switched off at the moment.", "Please try again later."),
+  late_body: say("Your connection is too slow.", "Your request did not reach us in time, so nothing was started. Please try again."),
+  offline: say("There is no connection.", "We could not reach our service. Check your network, then try again."),
+  failed: say("That did not work.", "Something went wrong on our side. Please try again in a minute."),
+};
+
+/** The demo that this tab had is not known any more. */
+export const UNKNOWN = say("This demo no longer exists.", "It has ended, and its machine is deleted.");
+
+/** He pressed "End", and nobody has said yet that it is so: without him the machine is deleted as well. */
+export const UNHEARD = say(
+  "You have ended the demo.",
+  "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted within two minutes, along with everything you typed.",
+);
+
+/** The states of the device while there is no picture. How long all of them can take: startTakes. */
+const STEPS: Record<string, string> = {
+  booting: "The simulated iPhone is starting up.",
+  installing: "The app is being installed.",
+  launching: "The app is opening.",
+  running: "The first picture is on its way.",
+};
+
+/** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
+export const NOT_THERE: Record<string, string> = {
+  launching: STEPS.launching!,
+  app_stopped: "The app has stopped. Press “Start the app again”.",
+};
+
+/** What happens now, before the first picture. */
+export function waitingFor(s: DemoState, device?: string): string {
+  if (s.state !== "waiting") return (device && STEPS[device]) || "A Mac is preparing a fresh machine for you.";
+  const { builds_before: n } = s;
+  const builds = n === 1 ? "1 build is ahead of you" : n ? `${n} builds are ahead of you` : "";
+  if (s.machine) {
+    if (builds) return `${builds}.`;
+    return n === 0 ? "It is your turn. We are waiting for a free Mac." : "We are waiting for a free Mac.";
+  }
+  const place = s.place && s.place > 1 ? `You are number ${s.place} in line.` : "You are next in line.";
+  return builds ? `${place} ${builds} too.` : place;
+}
+
+/** For a visitor who has builds before him. */
+export const WHAT_A_BUILD_IS =
+  "A build is an app that a Mac is putting together for its maker. Nobody knows in advance how long one takes, and new ones can still go ahead of you.";
+
+/** For each who waits: it does not go on for ever. */
+export const A_WAIT_ENDS = "If no Mac becomes free for a long time, the demo ends, and this start does not count.";
+
+/** "2 minutes", "40 seconds" */
+const long = (seconds: number) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`);
+
+/** What the visitor has to do while he waits. `held`: this page keeps the screen on. */
+export function stayHere({ away_seconds: away }: DemoState, phone: boolean, held: boolean): string {
+  if (!phone) return "Leave this page open. You can switch to another tab: the title of this one changes when the app is ready.";
+  const back = away ? `come back within ${long(away)}, or the demo ends` : "come back soon";
+  return held
+    ? `Stay on this page: it keeps your screen on. If you have to leave, ${back}.`
+    : `Touch this page now and then: your phone will not let it keep the screen on, perhaps to save power. If the screen turns off, ${back}.`;
+}
+
+/** While there is no connection. */
+export function isKept({ state, away_seconds: away }: DemoState): string {
+  return away ? ` We will keep ${state === "waiting" ? "your place" : "your app"} for ${long(away)}.` : "";
+}
+
+/** 0:07, 12:30 */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** How long it can take, in whole minutes and never less than the server says. */
+export function startTakes({ state, start_up_to_seconds: seconds }: DemoState): string {
+  if (!seconds) return "";
+  const minutes = Math.ceil(seconds / 60);
+  const upTo = `can take up to ${minutes === 1 ? "a minute" : `${minutes} minutes`} to start.`;
+  return state === "waiting" ? `Once a Mac is working for you, it ${upTo}` : `It ${upTo}`;
+}

@@ -4,11 +4,11 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -147,6 +147,41 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errResp{Code: code, Message: msg})
 }
 
+const (
+	notYourFault = "this did not work just now, and it is not your fault: "
+	tryAgain     = notYourFault + "please try again in a moment"
+	startAgain   = notYourFault + "please start the sign-in again"
+)
+
+// writeAuthError answers for a call of auth that has failed. A Refusal is for the
+// caller and gets the status of the route. Everything else is no fault of theirs:
+// their link or token may be as good as before, so they are told to try again.
+// What went wrong then is for the log, with the route and not the path, which can
+// hold an address. It is no error there when the caller did not wait for the answer.
+func (a *API) writeAuthError(w http.ResponseWriter, r *http.Request, err error, refused int, code string) {
+	a.writeAuthErrorAdvice(w, r, err, refused, code, tryAgain)
+}
+
+// writeAuthErrorAdvice is writeAuthError with other words for a fault: what the
+// second step of a sign-in with Google or a wallet has used up cannot be sent again.
+func (a *API) writeAuthErrorAdvice(w http.ResponseWriter, r *http.Request, err error, refused int, code, advice string) {
+	_, refusal := errors.AsType[auth.Refusal](err)
+	switch {
+	case refusal, errors.Is(err, store.ErrNotFound):
+		writeError(w, refused, code, err.Error())
+	case errors.Is(err, google.ErrNotConfigured), errors.Is(err, auth.ErrAppleNotConfigured):
+		writeError(w, http.StatusNotImplemented, "not_configured", err.Error())
+	default:
+		level := slog.LevelError
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			level = slog.LevelInfo
+		}
+		a.Logger.Log(r.Context(), level, "a call failed, its caller is told to try again",
+			slog.String("route", chi.RouteContext(r.Context()).RoutePattern()), slog.String("error", err.Error()))
+		writeError(w, http.StatusServiceUnavailable, "unavailable", advice)
+	}
+}
+
 func bundleToJSON(b *auth.Bundle) map[string]any {
 	if b == nil {
 		return nil
@@ -222,7 +257,7 @@ func (a *API) startGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	url, state, err := a.Auth.StartGoogle(r.Context(), req.ReturnTo)
 	if err != nil {
-		writeGoogleError(w, err, http.StatusBadRequest, "invalid_argument")
+		a.writeAuthError(w, r, err, http.StatusBadRequest, "invalid_argument")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -244,7 +279,7 @@ func (a *API) completeGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), req.Code, req.State, r)
 	if err != nil {
-		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -257,21 +292,10 @@ func (a *API) completeGoogleGET(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	bundle, err := a.Auth.CompleteGoogle(r.Context(), code, state, r)
 	if err != nil {
-		writeGoogleError(w, err, http.StatusUnauthorized, "unauthenticated")
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
-}
-
-// writeGoogleError tells what is no fault of the caller apart from the rest.
-func writeGoogleError(w http.ResponseWriter, err error, status int, code string) {
-	switch {
-	case errors.Is(err, google.ErrNotConfigured):
-		status, code = http.StatusNotImplemented, "not_configured"
-	case errors.Is(err, google.ErrUnavailable):
-		status, code = http.StatusServiceUnavailable, "unavailable"
-	}
-	writeError(w, status, code, err.Error())
 }
 
 // --- magic-link --------------------------------------------------------
@@ -289,11 +313,9 @@ func (a *API) requestMagicLink(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, server.ClientIP(r.Header, r.RemoteAddr), store.IntentSignIn)
 	if err != nil {
-		if strings.Contains(err.Error(), "too many") {
-			writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
-			return
+		if !writeTooManyMails(w, err) {
+			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		}
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -314,7 +336,7 @@ func (a *API) completeMagicLink(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteMagicLink(r.Context(), req.Token, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -326,7 +348,7 @@ func (a *API) completeMagicLink(w http.ResponseWriter, r *http.Request) {
 func (a *API) completeMagicLinkGET(w http.ResponseWriter, r *http.Request) {
 	bundle, err := a.Auth.CompleteMagicLink(r.Context(), r.URL.Query().Get("token"), r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -346,7 +368,7 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.Refresh(r.Context(), req.RefreshToken, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, bundleToJSON(bundle))
@@ -363,7 +385,7 @@ func (a *API) signOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Auth.SignOut(r.Context(), req.RefreshToken); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -409,7 +431,7 @@ func (a *API) revokeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Auth.RevokeSession(r.Context(), userID, id); err != nil {
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		a.writeAuthError(w, r, err, http.StatusNotFound, "not_found")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -427,11 +449,14 @@ func (a *API) requestStepUp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); errors.Is(err, mail.ErrNotOneAddress) {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
+		switch {
+		case writeTooManyMails(w, err):
+		case errors.Is(err, mail.ErrNotOneAddress):
+			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"magic_link_sent": true})
@@ -449,7 +474,7 @@ func (a *API) completeStepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	bundle, err := a.Auth.CompleteMagicLink(r.Context(), req.MagicLinkToken, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	// Note: completeStepUpTx (inside CompleteMagicLink) flips
@@ -707,7 +732,7 @@ func (a *API) startSiws(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.Auth.StartSiwsBinding(r.Context(), userID, req.WalletAddress)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		a.writeAuthError(w, r, err, http.StatusBadRequest, "invalid_argument")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -762,7 +787,7 @@ func (a *API) completeSiws(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.Auth.CompleteSiwsBinding(r.Context(), userID, req.WalletAddress, req.Signature, req.CreateIfMissing, r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+		a.writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", startAgain)
 		return
 	}
 	resp := map[string]any{
@@ -821,7 +846,7 @@ func (a *API) unbindWallet(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		a.writeAuthError(w, r, err, http.StatusBadRequest, "invalid_argument")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

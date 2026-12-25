@@ -14,7 +14,9 @@
     "test:e2e": "playwright test",
     "test:e2e:flows": "playwright test --project=chromium tests/e2e",
     "test:a11y": "playwright test --project=chromium tests/a11y",
-    "test:journey": "playwright test -c tests/journey"
+    "test:journey": "playwright test -c tests/journey",
+    "test:demo": "playwright test -c tests/demo",
+    "test:install": "playwright test -c tests/install"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",

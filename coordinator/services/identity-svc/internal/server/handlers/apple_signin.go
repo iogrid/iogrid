@@ -20,7 +20,9 @@
 //   * 400 invalid_argument — missing identity_token in request body
 //   * 401 unauthenticated — token failed validation (signature, iss,
 //     aud, nonce, exp). Body: { code: "unauthenticated", message: "..." }
-//   * 500 internal — DB / bundle issuance failure
+//   * 501 not_configured — this installation has no sign-in with Apple
+//   * 503 unavailable — Apple's keys or our database did not answer; the
+//     same token can be sent again
 //
 // The iOS client surfaces 4xx as the "Apple sign-in failed, try again"
 // error UI; 5xx falls into the same bucket with a "try again later" hint.
@@ -29,12 +31,9 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 )
 
 // MountAppleJSON attaches the /identity/apple-signin route. Called from
@@ -71,12 +70,7 @@ func (a *API) appleSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.Auth.CompleteAppleSignIn(r.Context(), req.IdentityToken, req.Nonce, req.FullName, r)
 	if err != nil {
-		if errors.Is(err, auth.ErrAppleTokenInvalid) {
-			writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
-			return
-		}
-		// "not configured" + DB / bundle failures.
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		a.writeAuthError(w, r, err, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

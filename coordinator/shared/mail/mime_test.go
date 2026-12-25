@@ -179,9 +179,12 @@ func TestSMTPSender_Send_GivesUpOnASilentServer(t *testing.T) {
 	}
 }
 
-// 30 seconds are for the whole conversation: the sign-in mails had no limit for it before.
+// 30 seconds are for the whole conversation, or less when the caller has less.
 func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
-	for greets, want := range map[time.Duration]bool{25 * time.Second: true, 31 * time.Second: false} {
+	for _, c := range []struct {
+		greets, within time.Duration
+		want           bool
+	}{{25 * time.Second, time.Minute, true}, {31 * time.Second, time.Minute, false}, {25 * time.Second, 20 * time.Second, false}} {
 		synctest.Test(t, func(t *testing.T) {
 			sender, err := NewSMTP(Config{Host: "mail.example.org", From: "x@x.x"})
 			if err != nil {
@@ -190,26 +193,28 @@ func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
 			ours, theirs := net.Pipe()
 			var server sync.WaitGroup
 			server.Go(func() {
-				time.Sleep(greets)
-				c := textproto.NewConn(theirs)
-				defer func() { _ = c.Close() }()
-				for answer := "220 ready"; c.PrintfLine("%s", answer) == nil; {
-					line, err := c.ReadLine()
+				time.Sleep(c.greets)
+				conn := textproto.NewConn(theirs)
+				defer func() { _ = conn.Close() }()
+				for answer := "220 ready"; conn.PrintfLine("%s", answer) == nil; {
+					line, err := conn.ReadLine()
 					if err != nil {
 						return
 					}
 					answer = "250 OK"
 					if line == "DATA" {
-						_ = c.PrintfLine("354 go")
-						_, _ = c.ReadDotBytes()
+						_ = conn.PrintfLine("354 go")
+						_, _ = conn.ReadDotBytes()
 					}
 				}
 			})
-			err = sender.talk(ours, "y@y.y", []byte("hi"))
+			ctx, cancel := context.WithTimeout(t.Context(), c.within)
+			defer cancel()
+			err = sender.talk(ctx, ours, "y@y.y", []byte("hi"))
 			_ = ours.Close()
 			server.Wait()
-			if (err == nil) != want {
-				t.Errorf("a server that greets after %s: %v", greets, err)
+			if (err == nil) != c.want {
+				t.Errorf("a server that greets after %s, for a caller with %s: %v", c.greets, c.within, err)
 			}
 		})
 	}
