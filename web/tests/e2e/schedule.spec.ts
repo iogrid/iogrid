@@ -50,4 +50,22 @@ test("the schedule is saved and read back", async ({
   ]) {
     await expect(hour(name)).toBeVisible();
   }
+
+  // A list of addresses can be long: this one has 80 KB. It has few lines, but long
+  // ones, because the browser takes 20 seconds to put in 4,000 short ones.
+  const list = (lines: number, labels: number) =>
+    Array.from(
+      { length: lines },
+      (_, i) => `*.${`${"a".repeat(60)}.`.repeat(labels)}site-${i}.example.com`,
+    ).join("\n");
+  await page.locator("textarea").fill(list(400, 3));
+  await save();
+  await expect(page.locator("textarea")).toHaveValue(list(400, 3));
+
+  // Above 1 MB the page says so.
+  await page.locator("textarea").fill(list(60, 300));
+  await page.getByTestId("save-button").click();
+  await expect(
+    page.getByText("Save failed: the body of the request is larger than 1024 KB"),
+  ).toBeVisible();
 });

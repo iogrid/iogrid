@@ -1,6 +1,6 @@
 // What the tests of the built web and admin share: the server laid out as in its
 // image and started, a browser, a stand-in for identity-svc, and a mail server to
-// read the sign-in links from. Used by test-web-from-files.mjs,
+// read the sign-in links from. Used by test-web-from-files.mjs, test-request-size.mjs,
 // test-organization-sign-in.mjs and web/tests/journey.
 
 import { spawn } from "node:child_process";
@@ -23,8 +23,11 @@ export function layOut(dir, to) {
   if (!existsSync(path.join(to, "node_modules/next"))) throw new Error(`the server in ${dir}/.next/standalone has no packages: run pnpm install in ${dir} and build again`);
   cpSync(path.join(dir, ".next/static"), path.join(to, ".next/static"), { recursive: true });
   if (existsSync(path.join(dir, "public"))) cpSync(path.join(dir, "public"), path.join(to, "public"), { recursive: true });
-  cpSync(path.join(dir, "settings-from-files.cjs"), path.join(to, "settings-from-files.cjs"));
-  const cmd = readFileSync(path.join(dir, "Dockerfile"), "utf8").match(/^CMD (\[.*\])$/m);
+  const dockerfile = readFileSync(path.join(dir, "Dockerfile"), "utf8");
+  for (const [, files] of dockerfile.matchAll(/^COPY --from=build (\S+\.cjs(?: \S+\.cjs)*) \.\/$/gm)) {
+    for (const file of files.split(" ")) cpSync(path.join(dir, path.basename(file)), path.join(to, path.basename(file)));
+  }
+  const cmd = dockerfile.match(/^CMD (\[.*\])$/m);
   if (!cmd) throw new Error(`${dir}/Dockerfile has no CMD`);
   return { site: to, args: /** @type {string[]} */ (JSON.parse(cmd[1]).slice(1)) };
 }
