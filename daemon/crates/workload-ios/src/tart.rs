@@ -1,33 +1,33 @@
 //! A fresh Tart VM for each build, deleted afterwards.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::logs::Logs;
-use crate::mac::{self, Tools};
-use crate::place::{spawn, Place};
-use crate::{ours, scripts, Settings, PREFIX};
+use crate::images::{vms_of_builds, Image, Images, Job, MAKING};
+use crate::logs::{Logs, Masker};
+use crate::mac::{self, Blocked};
+use crate::place::Place;
+use crate::vm_host::{Order, Running};
+use crate::{scripts, Settings, PREFIX};
 
 /// Memory of a VM, in MB.
-const MEMORY: &str = "8192";
+pub(crate) const MEMORY: &str = "8192";
 /// A macOS guest does not start with fewer.
-const FEWEST_CPUS: usize = 4;
-/// Space an image with Xcode takes, in GB.
-const IMAGE_GB: u64 = 50;
-const PULL_LIMIT: Duration = Duration::from_secs(3 * 3600);
-const CLONE_LIMIT: Duration = Duration::from_secs(600);
+pub(crate) const FEWEST_CPUS: usize = 4;
+pub(crate) const CLONE_LIMIT: Duration = Duration::from_secs(600);
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 const EXEC_LIMIT: Duration = Duration::from_secs(20);
 /// Seconds a VM gets to shut down before Tart kills it.
-const STOP_GRACE: &str = "5";
+pub(crate) const STOP_GRACE: &str = "5";
+/// How long the VM of an image that was made may take to shut down by itself.
+const END_LIMIT: Duration = Duration::from_secs(180);
 /// The longest pause before something that failed is tried again.
 const LONGEST_PAUSE: Duration = Duration::from_secs(1800);
 /// The same for an image that does not start while others do.
@@ -42,10 +42,29 @@ pub(crate) struct Limits {
     pub(crate) pause: Duration,
     /// Between two questions for new builds.
     pub(crate) poll: Duration,
-    /// Between two looks at the free space while a build runs.
+    /// Between two looks at this Mac.
+    pub(crate) check: Duration,
+    /// Between two looks at the free space while a build or a job runs. A build can write
+    /// more than a GB in a second.
     pub(crate) space: Duration,
+    /// For one of these looks. While none brings an answer, nobody watches the disk.
+    pub(crate) look: Duration,
     /// Before the first trial of what failed; the next pauses are longer.
     pub(crate) again: Duration,
+    /// For so long a simulated iPhone may name no programs after its first start. The
+    /// program that shows an app in the browser waits as long.
+    pub(crate) names: Duration,
+    /// The command that puts the libraries of iOS together.
+    pub(crate) libraries: Duration,
+    /// The first start of an iPhone.
+    pub(crate) first_start: Duration,
+    /// All that the virtual machines of a new image may take while there is an older one:
+    /// they stand in the way of builds.
+    pub(crate) renewal: Duration,
+    /// The look into a ready-made image. No build runs beside it either.
+    pub(crate) look_into: Duration,
+    /// A download that brings nothing for so long has broken off.
+    pub(crate) stall: Duration,
 }
 
 impl Default for Limits {
@@ -54,8 +73,20 @@ impl Default for Limits {
             boot: Duration::from_secs(600),
             pause: Duration::from_secs(2),
             poll: Duration::from_secs(10),
-            space: Duration::from_secs(5),
+            check: Duration::from_secs(60),
+            space: Duration::from_secs(1),
+            look: Duration::from_secs(5),
             again: Duration::from_secs(60),
+            names: Duration::from_secs(120),
+            // It took 54 to 80 seconds.
+            libraries: Duration::from_secs(300),
+            // 48 to 53 seconds with the libraries, and 422 without them.
+            first_start: Duration::from_secs(900),
+            // About seven minutes are expected.
+            renewal: Duration::from_secs(1800),
+            // Less than a minute is expected. The VM alone may take ten.
+            look_into: Duration::from_secs(900),
+            stall: Duration::from_secs(600),
         }
     }
 }
@@ -63,22 +94,45 @@ impl Default for Limits {
 /// What this Mac has for builds. The service gives it only what fits.
 #[derive(Debug, Default)]
 pub(crate) struct Offer {
-    /// The images that are here.
+    /// The images that are here, in the words of the service. A build that needs another
+    /// one waits for a Mac that has it: no build waits here for a download of 70 GB.
     pub(crate) images: Vec<String>,
-    /// Why it cannot fetch another one.
+    /// Why there are no others.
     pub(crate) cannot_fetch: Option<String>,
     /// Images with which no VM starts here, while the Mac can do it with others.
     pub(crate) cannot_start: Vec<String>,
+    /// Why a simulator starts later in a build than it could, for the owner.
+    pub(crate) slow: Option<String>,
 }
 
-/// An image that this program has fetched.
-#[derive(Debug)]
-struct Fetched {
-    /// When a build needed it last.
-    used: u64,
-    /// See [`Tart::copy_of`].
-    copy: u64,
-    name: String,
+/// Why this Mac can build nothing now.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotReady {
+    /// It is getting ready by itself: an image is on its way.
+    Preparing(String),
+    Trouble(String),
+}
+
+impl NotReady {
+    pub(crate) fn why(&self) -> &str {
+        match self {
+            Self::Preparing(why) | Self::Trouble(why) => why,
+        }
+    }
+}
+
+impl From<String> for NotReady {
+    fn from(why: String) -> Self {
+        Self::Trouble(why)
+    }
+}
+
+impl From<NotReady> for String {
+    fn from(why: NotReady) -> Self {
+        match why {
+            NotReady::Preparing(why) | NotReady::Trouble(why) => why,
+        }
+    }
 }
 
 /// Something that failed on this Mac, and when it is tried again.
@@ -106,14 +160,12 @@ impl Trouble {
 struct Failed {
     trouble: Trouble,
     times: u32,
-    /// See [`Tart::copy_of`].
-    copy: u64,
 }
 
 /// What the VMs that this program has started say about the Mac and about each image.
 #[derive(Debug, Default)]
 struct Starts {
-    /// Images with which one has started.
+    /// Images with which one has started, by the names of their folders.
     good: BTreeSet<String>,
     /// This Mac begins no build with these. Only a trial that works takes one out: a
     /// customer's build is not there to find it out.
@@ -125,108 +177,140 @@ struct Starts {
 
 #[derive(Debug)]
 pub(crate) struct Tart {
-    tools: Tools,
-    limits: Limits,
-    keep_images: usize,
-    min_free_gb: u64,
-    /// The file with the images that this program has fetched. Only these are ever
-    /// deleted.
-    fetched: PathBuf,
-    /// Held while images come and go.
-    images: tokio::sync::Mutex<()>,
-    /// The images of the VMs that are there now.
-    in_use: Mutex<Vec<String>>,
-    /// The last image could not be fetched.
-    no_image: Mutex<Option<Trouble>>,
+    pub(crate) images: Images,
     starts: Mutex<Starts>,
-    /// VMs of builds that are over which still have to be deleted. `None` until
-    /// this program has looked what an earlier run of it left. No build starts
-    /// before that.
-    old: tokio::sync::Mutex<Option<BTreeSet<String>>>,
+    /// This program has looked what an earlier run of it left. No build starts before
+    /// that.
+    looked: tokio::sync::Mutex<bool>,
+}
+
+/// The name of a VM in which something is built or tried. When whoever has it goes away
+/// without having deleted the VM, [`Tart::sweep`] does that.
+#[derive(Debug)]
+pub(crate) struct VmName {
+    name: String,
+    left: Arc<Mutex<BTreeSet<String>>>,
+}
+
+impl VmName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.name
+    }
+
+    /// The VM is gone.
+    pub(crate) fn forget(mut self) {
+        self.name.clear();
+    }
+}
+
+impl Drop for VmName {
+    fn drop(&mut self) {
+        if !self.name.is_empty() {
+            lock(&self.left).insert(std::mem::take(&mut self.name));
+        }
+    }
 }
 
 /// The VM of one build. It is deleted by [`Tart::remove`], in every case.
 pub(crate) struct Vm {
-    name: String,
-    image: Option<String>,
-    run: Option<Child>,
-}
-
-impl Vm {
-    pub(crate) fn new(build: Uuid) -> Self {
-        Self {
-            name: format!("{PREFIX}{build}"),
-            image: None,
-            run: None,
-        }
-    }
+    name: VmName,
+    run: Option<Running>,
+    /// What it may not reach.
+    blocked: Option<Blocked>,
+    /// Do not wait until it has shut down: it fills the disk of the Mac.
+    pub(crate) at_once: bool,
+    /// See [`Images::place_for_a_build`].
+    _place: Option<crate::images::Lock>,
+    /// See [`mac::awake`].
+    _awake: Option<Child>,
 }
 
 impl Tart {
     pub(crate) fn new(settings: &Settings) -> Self {
         Self {
-            tools: settings.tools.clone(),
-            limits: settings.limits,
-            keep_images: settings.keep_images,
-            min_free_gb: settings.min_free_gb,
-            fetched: settings.state_dir.join("ios-images"),
-            images: tokio::sync::Mutex::new(()),
-            in_use: Mutex::default(),
-            no_image: Mutex::default(),
+            images: Images::new(settings),
             starts: Mutex::default(),
-            old: tokio::sync::Mutex::new(None),
+            looked: tokio::sync::Mutex::new(false),
         }
     }
 
-    /// An error says why no VM can start now.
-    pub(crate) async fn ready(&self) -> Result<Offer, String> {
-        let tools = self.tools.clone();
-        tokio::task::spawn_blocking(move || mac::protection(&tools))
-            .await
-            .map_err(|e| e.to_string())??;
+    /// The VM for a build. It is not there yet.
+    pub(crate) fn vm(&self, build: Uuid) -> Vm {
+        Vm {
+            name: self.images.vm_name(build),
+            run: None,
+            blocked: None,
+            at_once: false,
+            _place: None,
+            _awake: None,
+        }
+    }
+
+    /// Can a VM be started on this Mac, whatever is in it?
+    async fn can_start(&self) -> Result<(), NotReady> {
+        let tools = &self.images.tools;
+        mac::protection(tools)?;
+        mac::versions(tools).await?;
+        self.images.starter.ready()?;
         // Before the look at the free space, which old VMs take.
-        self.sweep().await?;
-        if !mac::desktop_session(&self.tools).await {
-            return Err(
-                "nobody is logged in on the screen of this Mac, and macOS starts \
-                        virtual machines only then"
-                    .into(),
-            );
+        self.sweep().await
+    }
+
+    /// An error says why no VM can start now.
+    pub(crate) async fn ready(&self) -> Result<Offer, NotReady> {
+        self.can_start().await?;
+        let here = self.images.here_for_builds().await;
+        let job = self.images.job();
+        if here.is_empty() {
+            let none = |why| format!("this Mac has no image yet: {why}");
+            return Err(match (job, self.images.pausing().pop()) {
+                (Some(job), _) => NotReady::Preparing(none(job)),
+                (None, Some(why)) => NotReady::Trouble(none(why)),
+                (None, None) => match self.images.wanted().await {
+                    Err(why) => NotReady::Trouble(none(why)),
+                    Ok(_) => NotReady::Preparing(none("it begins to get one".into())),
+                },
+            });
         }
-        let images = self.names("oci").await?;
-        let free = self.free_gb().await?;
-        let an_image = if images.is_empty() { IMAGE_GB } else { 0 };
-        let needed = self.min_free_gb + an_image;
+        let (free, needed) = (self.free_gb().await?, self.images.min_free_gb);
         if free < needed {
-            return Err(mac::too_little_space(free, needed));
+            return Err(mac::too_little_space(free, needed).into());
         }
-        let cannot_fetch = self.cannot_fetch(&images, free);
-        let cannot_start = lock(&self.starts).failed.keys().cloned().collect();
+        self.images.outside.for_a_build()?;
+        // Only a look: each build takes a place of its own.
+        self.images.place_for_a_build()?;
+        let failed: Vec<&Image> = {
+            let starts = lock(&self.starts);
+            let failed = |i: &&Image| starts.failed.contains_key(&i.name);
+            here.iter().filter(failed).collect()
+        };
         Ok(Offer {
-            images,
-            cannot_fetch,
-            cannot_start,
+            images: self.images.names_of(&here),
+            cannot_fetch: Some(job.unwrap_or_else(|| "this Mac has only these images".into())),
+            cannot_start: self.images.names_of(failed),
+            slow: here.iter().find_map(|i| i.record.slow_words()),
         })
     }
 
     async fn free_gb(&self) -> Result<u64, String> {
-        mac::free_gb(&self.tools.df, &self.tools.tart_home).await
+        mac::free_gb(&self.images.tools.df, &self.images.home, mac::ASK).await
     }
 
-    fn cannot_fetch(&self, there: &[String], free: u64) -> Option<String> {
-        let Ok(_nobody_fetches) = self.images.try_lock() else {
-            return Some("it is fetching another image".into());
-        };
-        let fetched = self.fetched_images(there);
-        let trouble = lock(&self.no_image);
-        if let Some(t) = trouble.as_ref().filter(|t| Instant::now() < t.again) {
-            return Some(t.why.clone());
+    /// The image that this Mac should get now, if it can.
+    pub(crate) async fn job(&self) -> Option<Job> {
+        let images = &self.images;
+        if images.job().is_some() || self.can_start().await.is_err() {
+            return None;
         }
-        let in_use = lock(&self.in_use);
-        let unused = fetched.iter().filter(|f| !in_use.contains(&f.name)).count();
-        let needed = self.min_free_gb + IMAGE_GB;
-        let most = free + unused as u64 * IMAGE_GB;
-        (most < needed).then(|| mac::too_little_space(free, needed))
+        let wanted = images.wanted().await.ok().flatten();
+        if let Some(job) = wanted.filter(|job| !images.pauses(job)) {
+            return Some(job);
+        }
+        // They would only fail while no VM starts here.
+        if self.trouble().is_some() {
+            return None;
+        }
+        images.to_better().await
     }
 
     /// Why this Mac starts no VM.
@@ -235,15 +319,16 @@ impl Tart {
     }
 
     /// Why it starts none with this image.
-    pub(crate) fn trouble_with(&self, image: &str) -> Option<String> {
+    pub(crate) fn trouble_with(&self, image: &Image) -> Option<String> {
         let starts = lock(&self.starts);
-        starts.failed.get(image).map(|f| f.trouble.why.clone())
+        let failed = starts.failed.get(&image.name);
+        failed.map(|f| f.trouble.why.clone())
     }
 
     /// The image for a trial start, when it is time for one. When no VM starts, it is
-    /// each time another one of all that are here, those of the owner too: a broken image
-    /// must not stop all builds.
-    pub(crate) async fn trial(&self) -> Option<String> {
+    /// each time another one of all that are here: a broken image must not stop all
+    /// builds.
+    pub(crate) fn trial(&self) -> Option<Image> {
         let now = Instant::now();
         let due = {
             let starts = lock(&self.starts);
@@ -255,22 +340,20 @@ impl Tart {
         if !due {
             return None;
         }
-        let mut there = self.names("oci").await.ok()?;
+        let there = self.images.here();
         let mut starts = lock(&self.starts);
         let Starts { good, failed, none } = &mut *starts;
-        // One that is gone or was fetched again says nothing any more.
-        failed.retain(|image, f| there.contains(image) && f.copy == self.copy_of(image));
+        // One that is gone says nothing any more.
+        failed.retain(|name, _| there.iter().any(|i| i.name == *name));
         let Some(none) = none else {
-            let (image, f) = failed.iter_mut().find(|(_, f)| now >= f.trouble.again)?;
+            let (name, f) = failed.iter_mut().find(|(_, f)| now >= f.trouble.again)?;
             f.trouble.again = now + f.trouble.pause;
-            return Some(image.clone());
+            return there.into_iter().find(|i| i.name == *name);
         };
         none.again = now + none.pause;
-        let mut places = HashSet::new();
-        there.retain(|image| places.insert(self.real_place(image)));
         // One that has started a VM comes before one of which nothing is known.
         let image = there.into_iter().min_by_key(|image| {
-            let (unknown, f) = (!good.contains(image), failed.get(image));
+            let (unknown, f) = (!good.contains(&image.name), failed.get(&image.name));
             let times = f.map_or(0, |f| f.times) + u32::from(unknown);
             (times, unknown, f.map(|f| f.trouble.again))
         });
@@ -284,29 +367,45 @@ impl Tart {
     /// Clone the image, start the VM and wait until it answers.
     pub(crate) async fn start(
         &self,
-        image: &str,
+        image: &Image,
         cpus: u32,
         vm: &mut Vm,
         logs: &Logs,
     ) -> Result<Place, String> {
-        let blocked = mac::blocked(&self.tools.ifconfig).await?;
-        self.fetch(image, vm, logs).await?;
+        let tools = &self.images.tools;
+        let ports = mac::versions(tools).await?;
+        let outside = self.images.outside.for_a_build()?;
+        let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
+        vm._place = Some(self.images.place_for_a_build()?);
+        vm._awake = mac::awake(tools);
         let place = self.boot(image, cpus, vm, &blocked, logs).await;
+        vm.blocked = Some(blocked);
         match &place {
             Ok(_) => {
                 let mut starts = lock(&self.starts);
-                starts.good.insert(image.to_string());
-                starts.failed.remove(image);
+                starts.good.insert(image.name.clone());
+                starts.failed.remove(&image.name);
                 starts.none = None;
             }
             Err(why) => {
-                let there = self.names("oci").await;
-                let same = |other: &String| self.real_place(other) == self.real_place(image);
-                let only = there.is_ok_and(|there| there.iter().all(same));
-                self.did_not_start(image, why, only);
+                let only = self.images.here().iter().all(|i| i.name == image.name);
+                self.did_not_start(&image.name, why, only);
             }
         }
         place
+    }
+
+    /// Ends when this home has an address that the running `vm` may reach: its rules stay
+    /// those of its start.
+    pub(crate) async fn home_moves(&self, vm: &Vm) -> String {
+        let covered = |a: &Ipv4Addr| vm.blocked.as_ref().is_some_and(|b| b.covers(*a));
+        loop {
+            tokio::time::sleep(self.images.limits.space).await;
+            let now = self.images.outside.addresses().unwrap_or_default();
+            if self.images.outside.needed && !now.iter().all(covered) {
+                return "the home of this Mac got another address on the internet".into();
+            }
+        }
     }
 
     /// The image or the Mac? The next trials tell, with other images. If this is the
@@ -314,12 +413,11 @@ impl Tart {
     fn did_not_start(&self, image: &str, why: &str, only: bool) {
         tracing::warn!(image, why, "a virtual machine did not start");
         let mut starts = lock(&self.starts);
-        let first = self.limits.again;
+        let first = self.images.limits.again;
         let last = starts.failed.get(image);
         let failed = Failed {
             trouble: Trouble::new(why, last.map(|f| &f.trouble), first, LONGEST_PAUSE_OF_IMAGE),
             times: last.map_or(0, |f| f.times) + 1,
-            copy: self.copy_of(image),
         };
         let may_be_the_image = last.is_some() || only && !starts.good.contains(image);
         if starts.none.is_some() || !may_be_the_image {
@@ -331,214 +429,133 @@ impl Tart {
 
     async fn boot(
         &self,
-        image: &str,
+        image: &Image,
         cpus: u32,
         vm: &mut Vm,
-        blocked: &str,
+        blocked: &Blocked,
         logs: &Logs,
     ) -> Result<Place, String> {
-        self.call(&["clone", image, &vm.name], CLONE_LIMIT).await?;
-        let mut set = vec!["set", vm.name.as_str(), "--memory", MEMORY];
-        let cpus = cpus_for(cpus);
-        if let Some(cpus) = &cpus {
-            set.extend(["--cpu", cpus.as_str()]);
+        let images = &self.images;
+        let name = vm.name.as_str();
+        {
+            let _nobody_deletes_it = images.copying.read().await;
+            let image = images.as_it_is_now(image);
+            images.mark_used(&image);
+            let clone = ["clone", &image.name, name];
+            images.call(&clone, CLONE_LIMIT).await?;
         }
-        self.call(&set, COMMAND_LIMIT).await?;
+        let cpus = (cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
+        let cpus = cpus.to_string();
+        let set = ["set", name, "--memory", MEMORY, "--cpu", &cpus];
+        images.call(&set, COMMAND_LIMIT).await?;
 
         logs.say("starting the virtual machine");
-        let last_words = Arc::new(Mutex::new(Vec::new()));
-        vm.run = Some(self.run(&vm.name, blocked, &last_words)?);
-        self.wait_for_boot(vm, &last_words).await?;
+        let run = vm.run.insert(images.run_vm(name, blocked, None).await?);
+        images.boots(name, run).await
+    }
 
-        let place = Place::Vm {
-            tart: self.tools.tart.clone(),
-            name: vm.name.clone(),
-        };
-        let line = |stream, l: &[u8]| logs.line(stream, l);
-        let set_up = place.run(scripts::name_servers(), logs.masker(), line);
-        match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
-            Ok(Ok(0)) => Ok(place),
-            Ok(Ok(code)) => Err(format!("the network of the virtual machine: exit {code}")),
-            Ok(Err(e)) => Err(format!("the network of the virtual machine: {e}")),
-            Err(_) => Err("the network of the virtual machine was not ready in time".into()),
+    /// Delete the VM of a build that is over, however it ended.
+    pub(crate) async fn remove(&self, vm: Vm) {
+        let images = &self.images;
+        let grace = if vm.at_once { "0" } else { STOP_GRACE };
+        let name = vm.name.as_str();
+        let deleted = images.delete_vm(&images.home, name, vm.run, grace).await;
+        match deleted {
+            Ok(()) => vm.name.forget(),
+            Err(_) => tracing::error!(vm = name, "no new build until this VM is deleted"),
         }
     }
 
-    /// Fetch the image if this Mac does not have it.
-    async fn fetch(&self, image: &str, vm: &mut Vm, logs: &Logs) -> Result<(), String> {
-        if !is_image(image) {
-            return Err(format!("{image:?} is not the name of an image"));
-        }
-        let _one_at_a_time = self.images.lock().await;
-        let there = self.names("oci").await?;
-        let mut fetched = self.fetched_images(&there);
-        if !there.iter().any(|t| t == image) {
-            let pulled = self.pull(image, &mut fetched, logs).await;
-            {
-                let mut slot = lock(&self.no_image);
-                let first = self.limits.again;
-                let new = |why: &String| Trouble::new(why, slot.as_ref(), first, LONGEST_PAUSE);
-                *slot = pulled.as_ref().err().map(new);
+    /// Delete the VMs of builds that are over: those of an earlier run of this
+    /// program, which was killed or ended with the Mac, and those that could not
+    /// be deleted at once. Only names that this program gives.
+    pub(crate) async fn sweep(&self) -> Result<(), NotReady> {
+        let images = &self.images;
+        let mut looked = self.looked.lock().await;
+        if !*looked {
+            // While an image is made, a VM of that name may belong to it.
+            let _nobody_makes_one = images.place_for_a_build()?;
+            images.sweep().await;
+            // A VM outlives a program that is killed. The next job goes on with its disk.
+            if images.vm(MAKING).exists() {
+                images.stop(MAKING).await;
             }
-            pulled?;
-            fetched.push(Fetched {
-                used: 0,
-                copy: self.copy_of(image),
-                name: image.to_string(),
-            });
+            lock(&images.left).extend(vms_of_builds(&images.home));
+            *looked = true;
         }
-        if let Some(entry) = fetched.iter_mut().find(|f| f.name == image) {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            entry.used = now.map_or(0, |d| d.as_secs());
-            self.store_images(&fetched)?;
-        }
-        vm.image = Some(image.to_string());
-        lock(&self.in_use).push(image.to_string());
-        Ok(())
-    }
-
-    /// Make room and fetch the image. Of the images that this program has fetched and no
-    /// VM uses now, those that no build needed for longest have to go.
-    async fn pull(
-        &self,
-        image: &str,
-        fetched: &mut Vec<Fetched>,
-        logs: &Logs,
-    ) -> Result<(), String> {
-        let needed = self.min_free_gb + IMAGE_GB;
         loop {
-            let free = self.free_gb().await?;
-            let room = free >= needed;
-            // Before the pull, so that there is not one more than allowed.
-            if room && fetched.len() < self.keep_images {
-                break;
-            }
-            let unused = {
-                let in_use = lock(&self.in_use);
-                fetched.iter().position(|f| !in_use.contains(&f.name))
+            let Some(name) = lock(&images.left).first().cloned() else {
+                return Ok(());
             };
-            match unused {
-                Some(n) => {
-                    let old = fetched.remove(n).name;
-                    self.call(&["delete", &old], COMMAND_LIMIT).await?;
-                    tracing::info!(image = %old, "deleted an image to make room for another");
-                }
-                None if room => break,
-                None => return Err(mac::too_little_space(free, needed)),
-            }
+            tracing::warn!(vm = %name, "deleting the VM of an old build");
+            images
+                .delete_vm(&images.home, &name, None, STOP_GRACE)
+                .await?;
+            lock(&images.left).remove(&name);
         }
-        logs.say(&format!("fetching the image {image}, once for this Mac"));
-        self.call(&["pull", image], PULL_LIMIT).await?;
-        Ok(())
     }
+}
 
-    /// The images of this program that are still there. An image that the owner has
-    /// deleted, or fetched again himself, is not one of them any more.
-    fn fetched_images(&self, there: &[String]) -> Vec<Fetched> {
-        let mut images = self.stored_images();
-        let all = images.len();
-        images.retain(|f| there.contains(&f.name) && f.copy == self.copy_of(&f.name));
-        if images.len() < all {
-            if let Err(e) = self.store_images(&images) {
-                tracing::warn!(error = %e, "cannot store which images are ours");
-            }
+/// What builds and the making of an image do with VMs.
+impl Images {
+    pub(crate) fn vm_name(&self, build: Uuid) -> VmName {
+        VmName {
+            name: format!("{PREFIX}{build}"),
+            left: Arc::clone(&self.left),
         }
-        images
     }
 
-    /// The one that was not used for longest comes first.
-    fn stored_images(&self) -> Vec<Fetched> {
-        let text = std::fs::read_to_string(&self.fetched).unwrap_or_default();
-        let read = |line: &str| {
-            let mut words = line.splitn(3, ' ');
-            Some(Fetched {
-                used: words.next()?.parse().ok()?,
-                copy: words.next()?.parse().ok()?,
-                name: words.next()?.to_string(),
-            })
-        };
-        let mut images: Vec<Fetched> = text.lines().filter_map(read).collect();
-        images.sort_by_key(|f| f.used);
-        images
+    pub(crate) async fn call(&self, args: &[&str], limit: Duration) -> Result<String, String> {
+        mac::output(&mut self.command(args), limit).await
     }
 
-    fn store_images(&self, images: &[Fetched]) -> Result<(), String> {
-        let line = |f: &Fetched| format!("{} {} {}\n", f.used, f.copy, f.name);
-        let lines: String = images.iter().map(line).collect();
-        std::fs::write(&self.fetched, lines).map_err(|e| format!("{}: {e}", self.fetched.display()))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.tools.tart_child(&self.home);
+        command.args(args);
+        command
     }
 
-    /// Tells a copy of an image from one that is fetched later under the same name: the
-    /// number of the link or folder in which Tart keeps it. 0 if it is not where it is
-    /// expected.
-    fn copy_of(&self, image: &str) -> u64 {
-        mac::file_number(&self.place(image)).unwrap_or(0)
-    }
-
-    /// Where Tart keeps an image.
-    fn place(&self, image: &str) -> PathBuf {
-        let cache = self.tools.tart_home.join("cache/OCIs");
-        // ghcr.io/a/b:tag is in ghcr.io/a/b/tag, and ghcr.io/a/b@sha256:1 in .../sha256:1.
-        let (folder, name) = image.rsplit_once('/').unwrap_or(("", image));
-        cache.join(folder).join(name.replacen(['@', ':'], "/", 1))
-    }
-
-    /// The same for all names of one image: Tart lists a tag and the digest behind it.
-    fn real_place(&self, image: &str) -> PathBuf {
-        let place = self.place(image);
-        place.canonicalize().unwrap_or(place)
-    }
-
-    fn run(
+    /// Start a VM that cannot reach what `blocked` names. It may read `xcode`.
+    pub(crate) async fn run_vm(
         &self,
         name: &str,
-        blocked: &str,
-        last_words: &Arc<Mutex<Vec<String>>>,
-    ) -> Result<Child, String> {
-        let block = format!("--net-softnet-block={blocked}");
-        let quiet = ["run", "--no-graphics", "--no-clipboard", "--no-audio"];
-        let mut command = self.command(&quiet);
-        command.args([block.as_str(), name]);
-        command.stdin(Stdio::null()).stdout(Stdio::null());
-        let mut child = spawn(command.stderr(Stdio::piped()))?;
-        if let Some(stderr) = child.stderr.take() {
-            let last_words = Arc::clone(last_words);
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Ok(mut words) = last_words.lock() {
-                        words.push(line);
-                        let over = words.len().saturating_sub(20);
-                        words.drain(..over);
-                    }
-                }
-            });
-        }
-        Ok(child)
+        blocked: &Blocked,
+        xcode: Option<&Path>,
+    ) -> Result<Running, String> {
+        self.starter.start(&Order::new(name, blocked, xcode)).await
     }
 
-    async fn wait_for_boot(
-        &self,
-        vm: &mut Vm,
-        last_words: &Mutex<Vec<String>>,
-    ) -> Result<(), String> {
-        let until = tokio::time::Instant::now() + self.limits.boot;
+    /// Wait until a VM answers, and give it name servers: without them it finds nothing.
+    pub(crate) async fn boots(&self, name: &str, run: &mut Running) -> Result<Place, String> {
+        let place = self.answers(name, run).await?;
+        let mut last = String::new();
+        let no_secrets = Masker::default();
+        let line = |_, l: &[u8]| last = String::from_utf8_lossy(l).trim().to_string();
+        let set_up = place.run(scripts::name_servers(), &no_secrets, line);
+        let why = match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
+            Ok(Ok(0)) => return Ok(place),
+            Ok(Ok(code)) => format!("exit {code}, {last}"),
+            Ok(Err(e)) => e,
+            Err(_) => "it was not ready in time".into(),
+        };
+        Err(format!("the network of the virtual machine: {why}"))
+    }
+
+    async fn answers(&self, name: &str, run: &mut Running) -> Result<Place, String> {
+        let until = Instant::now() + self.limits.boot;
         loop {
-            let ended = vm.run.as_mut().map(Child::try_wait);
-            if let Some(Ok(Some(_)) | Err(_)) = ended {
-                // Its last lines may still be on their way.
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                let words = last_words.lock().map(|w| w.join("\n")).unwrap_or_default();
-                return Err(explain(&words));
+            if run.has_ended() {
+                return Err(explain(&run.last_words()));
             }
-            if self
-                .call(&["exec", &vm.name, "true"], EXEC_LIMIT)
-                .await
-                .is_ok()
-            {
-                return Ok(());
+            let place = Place::Vm {
+                tools: Box::new(self.tools.clone()),
+                home: self.home.clone(),
+                name: name.to_string(),
+            };
+            if place.answers_now(EXEC_LIMIT).await {
+                return Ok(place);
             }
-            if tokio::time::Instant::now() > until {
+            if Instant::now() > until {
                 let limit = self.limits.boot.as_secs();
                 return Err(format!(
                     "the virtual machine did not answer within {limit} s"
@@ -548,100 +565,69 @@ impl Tart {
         }
     }
 
-    /// Delete the VM of a build that is over, however it ended.
-    pub(crate) async fn remove(&self, vm: Vm) {
-        let deleted = self.delete(&vm.name, vm.run).await;
-        {
-            let mut in_use = lock(&self.in_use);
-            if let Some(n) = in_use.iter().position(|i| vm.image.as_ref() == Some(i)) {
-                in_use.swap_remove(n);
-            }
-        }
-        if deleted.is_err() {
-            tracing::error!(vm = %vm.name, "no new build until this VM is deleted");
-            self.old
-                .lock()
-                .await
-                .get_or_insert_default()
-                .insert(vm.name);
+    /// Stop a VM if it runs.
+    pub(crate) async fn stop(&self, name: &str) {
+        let args = ["stop", name, "--timeout", STOP_GRACE];
+        let stopped = self.call(&args, COMMAND_LIMIT).await;
+        tracing::debug!(vm = name, ?stopped, "stop");
+    }
+
+    /// Wait until a VM has shut down by itself.
+    pub(crate) async fn ends(&self, name: &str, mut run: Running) {
+        let ended = tokio::time::timeout(END_LIMIT, run.ended()).await;
+        if ended.is_err() {
+            tracing::warn!(vm = name, "it does not shut down by itself");
+            let stop = ["stop", name, "--timeout", "30"];
+            let _ = self.call(&stop, COMMAND_LIMIT).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), run.ended()).await;
         }
     }
 
-    async fn delete(&self, name: &str, mut run: Option<Child>) -> Result<(), String> {
+    /// Delete a VM of this program, running or not.
+    pub(crate) async fn delete_vm(
+        &self,
+        home: &Path,
+        name: &str,
+        mut run: Option<Running>,
+        grace: &str,
+    ) -> Result<(), String> {
+        let folder = home.join("vms").join(name);
         for attempt in 0..3 {
             if attempt > 0 {
                 tokio::time::sleep(self.limits.pause).await;
             }
             // Tart does not delete a VM that runs. An error of these two says
-            // nothing: what counts is whether the VM is still listed.
-            let stop = ["stop", name, "--timeout", STOP_GRACE];
-            let _ = self.call(&stop, COMMAND_LIMIT).await;
-            if let Some(mut child) = run.take() {
-                let _ = child.start_kill();
-                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            // nothing: what counts is whether the VM is still there.
+            for args in [
+                &["stop", name, "--timeout", grace][..],
+                &["delete", name][..],
+            ] {
+                if args[0] == "delete" {
+                    if let Some(mut run) = run.take() {
+                        run.kill();
+                        let _ = tokio::time::timeout(Duration::from_secs(5), run.ended()).await;
+                    }
+                }
+                let mut command = self.tools.tart_child(home);
+                let done = mac::output(command.args(args), COMMAND_LIMIT).await;
+                tracing::debug!(vm = name, ?done, "{}", args[0]);
             }
-            let deleted = self.call(&["delete", name], COMMAND_LIMIT).await;
-            match self.names("local").await {
-                Ok(names) if !names.iter().any(|n| n == name) => return Ok(()),
-                _ => tracing::warn!(vm = name, ?deleted, "the VM is still there"),
+            // Tart does not know one that is not whole, and leaves it.
+            if folder.exists() && !folder.join("config.json").exists() {
+                let _ = crate::images::remove(folder.clone()).await;
             }
+            if !folder.exists() {
+                return Ok(());
+            }
+            tracing::warn!(vm = name, "the VM is still there");
         }
         Err("the virtual machine of an old build cannot be deleted".into())
-    }
-
-    /// Delete the VMs of builds that are over: those of an earlier run of this
-    /// program, which was killed or ended with the Mac, and those that could not
-    /// be deleted at once. Only names that this program gives.
-    pub(crate) async fn sweep(&self) -> Result<(), String> {
-        let mut old = self.old.lock().await;
-        if old.is_none() {
-            let mut names = self.names("local").await?;
-            names.retain(|n| ours(n).is_some());
-            *old = Some(names.into_iter().collect());
-        }
-        while let Some(name) = old.as_ref().and_then(|o| o.first()).cloned() {
-            tracing::warn!(vm = %name, "deleting the VM of an old build");
-            self.delete(&name, None).await?;
-            old.get_or_insert_default().remove(&name);
-        }
-        Ok(())
-    }
-
-    /// The images (`oci`) or VMs (`local`) that Tart has.
-    async fn names(&self, source: &str) -> Result<Vec<String>, String> {
-        let list = ["list", "--source", source, "--quiet"];
-        let text = self.call(&list, COMMAND_LIMIT).await?;
-        Ok(text.lines().map(|l| l.trim().to_string()).collect())
-    }
-
-    async fn call(&self, args: &[&str], limit: Duration) -> Result<String, String> {
-        mac::output(&mut self.command(args), limit).await
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(&self.tools.tart);
-        // Else Tart deletes images of the owner when it needs space.
-        command.env("TART_NO_AUTO_PRUNE", "1").args(args);
-        command
     }
 }
 
 /// What is in there is a whole at any time, so a panic elsewhere does not matter.
-fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Can this be an image? Without a slash it would be a VM of the owner.
-pub(crate) fn is_image(name: &str) -> bool {
-    let known = |c: char| c.is_ascii_alphanumeric() || "._-/:@".contains(c);
-    name.contains('/') && !name.starts_with('-') && name.chars().all(known)
-}
-
-/// `None` leaves what the image says.
-fn cpus_for(wanted: u32) -> Option<String> {
-    let host = std::thread::available_parallelism().map_or(FEWEST_CPUS, usize::from);
-    let most = host.max(FEWEST_CPUS);
-    (wanted > 0).then(|| (wanted as usize).clamp(FEWEST_CPUS, most).to_string())
 }
 
 /// Tart's words for the three faults that the owner can do something about.
@@ -650,12 +636,17 @@ fn explain(words: &str) -> String {
     if has(&["virtualMachineLimitExceeded", "maximum supported number"]) {
         return "two virtual machines run on this Mac already, and Apple allows no more".into();
     }
+    // See `vm_host`.
     if has(&[
+        "HostKey",
+        "host key",
         "Security Server",
         "generate keypair",
         "SecKeyCreateRandomKey",
     ]) {
-        return "macOS gave the virtual machine no keys: log in on the screen of this Mac".into();
+        return "macOS gave the virtual machine no key for its hardware; run the install command \
+                again"
+            .into();
     }
     let last = crate::place::last_line(words.as_bytes());
     if has(&["softnet", "Softnet"]) {

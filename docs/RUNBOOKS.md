@@ -1028,7 +1028,7 @@ The services can go first and the Macs days later. Until then nothing is built, 
 **The Macs**
 
 6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
-7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. `iogridd status` says `iOS builds: ready`.
+7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. In the end `iogridd status` says `iOS builds: ready`. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
 8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
 9. A release of the `iogrid` tool, never before step 5: it may use what only the new `build-gateway` has. Once customers have that release, `build-gateway` does not go back to an older one: it would refuse the orders of the new tool. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 

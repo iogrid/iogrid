@@ -330,6 +330,23 @@ export interface GetCurrentStateResponse {
 }
 
 /**
+ * What a machine says of itself (`iogrid.providers.v1.HostInfo`), as protojson sends
+ * it: camelCase, enums by name, a uint64 as a string. ListProviders leaves out what is
+ * empty, gateway-bff does not.
+ */
+export interface HostInfo {
+  platform?: string;
+  architecture?: string;
+  /** With the name of the system, such as "macOS 26.5.1 Tahoe". */
+  osVersion?: string;
+  /** Version of the iogrid program. */
+  daemonVersion?: string;
+  totalMemoryMib?: string | number;
+  cpuModel?: string;
+  cpuLogicalCores?: number;
+}
+
+/**
  * ProviderRef mirrors `iogrid.providers.v1.Provider` as gateway-bff sends it in
  * the `providers` list of /provide/dashboard and /provide/schedule: protojson,
  * so camelCase names, enum names as strings and RFC 3339 times.
@@ -340,7 +357,7 @@ export interface ProviderRef {
   displayName?: string;
   /** Such as "PROVIDER_STATUS_ACTIVE". */
   status?: string;
-  hostInfo?: { platform?: string; architecture?: string } | null;
+  hostInfo?: HostInfo | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;

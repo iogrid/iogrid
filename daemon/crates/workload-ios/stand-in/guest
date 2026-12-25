@@ -1,23 +1,74 @@
 #!/bin/bash
 # Stands in for the programs of a macOS guest in the tests of this crate, see
-# `mac`. What it was asked is in ~/guest-calls.
+# `mac`. What it was asked is in ~/guest-calls. With a file ~/hang-<program> it hangs,
+# and with ~/fail-<program> it fails: the file has a number for each call to come, how
+# often that one fails before it works.
 name="$(basename "$0")"
 echo "$name $*" >> "$HOME/guest-calls"
+if [ -e "$HOME/hang-$name" ]; then exec sleep 600; fi
+if [ -e "$HOME/fail-$name" ]; then
+  read -r now rest < "$HOME/fail-$name"
+  if [ "$now" -gt 0 ]; then
+    echo "$((now - 1)) $rest" > "$HOME/fail-$name"
+    echo "$name: the server is busy" >&2
+    exit 1
+  elif [ -n "$rest" ]; then
+    echo "$rest" > "$HOME/fail-$name"
+  else
+    rm "$HOME/fail-$name"
+  fi
+fi
 last="${*: -1}"
+# Its name server would be the Mac, and Softnet closes the Mac to it.
+finds() { [ -e "$HOME/name-servers" ]; }
+# Each formula of Homebrew is a file in ~/brew. In it is who needs it, or `asked`. What
+# nobody needs any more goes, also after `uninstall` and `cleanup`.
+unused() {
+  for file in "$HOME"/brew/*; do
+    by="$(cat "$file")"
+    [ "$by" = asked ] || [ -e "$HOME/brew/$by" ] || rm "$file"
+  done
+}
+ruby_starts() {
+  for library in gmp libyaml openssl@3; do
+    if ! [ -e "$HOME/brew/$library" ]; then
+      echo "dyld: Library not loaded: /opt/homebrew/opt/$library/lib/x.dylib" >&2
+      exit 134
+    fi
+  done
+}
+# What `xcode-select -s` has chosen.
+plist() { sed -n "s/^$1=//p" "$(cat "$HOME/selected")/../version.plist"; }
 case "$name" in
   git)
     if [ "$1" = clone ]; then
+      finds || { echo "fatal: unable to access: Could not resolve host" >&2; exit 128; }
       mkdir "$last"
       echo "prompt=$GIT_TERMINAL_PROMPT protocol=$GIT_ALLOW_PROTOCOL" > "$last/how-it-was-cloned"
     fi ;;
   networksetup)
-    if [ "$1" = -listallnetworkservices ]; then
-      printf 'An asterisk (*) denotes that a network service is disabled.\nEthernet\n*Wi-Fi\n'
-    fi ;;
+    case "$1" in
+      -listallnetworkservices)
+        printf 'An asterisk (*) denotes that a network service is disabled.\nEthernet\n*Wi-Fi\n' ;;
+      -setdnsservers) echo "$3" > "$HOME/name-servers" ;;
+    esac ;;
+  curl)
+    finds || { echo "curl: (6) Could not resolve host" >&2; exit 6; } ;;
   sudo)
     shift
+    case "$1" in
+      shutdown) echo "sudo: shutdown: command not found" >&2; exit 1 ;;
+      /sbin/*) set -- "$(basename "$1")" "${@:2}" ;;
+    esac
     exec "$@" ;;
+  tar)
+    for option in "$@"; do
+      shift
+      if [ "$option" != --hfsCompression ]; then set -- "$@" "$option"; fi
+    done
+    PATH=/usr/bin:/bin exec tar "$@" ;;
   ditto)
+    case "$2" in *"My Shared Files"*) echo "ditto: Too many levels of symbolic links" >&2; exit 1 ;; esac
     from="${*: -2:1}"
     to="$(realpath "$(dirname "$last")")/$(basename "$last")"
     cd "$(dirname "$from")" || exit 1
@@ -27,7 +78,161 @@ case "$name" in
   security)
     if [ "$1" = import ]; then cp "$2" "$HOME/imported"; fi ;;
   plutil)
-    echo the-uuid-of-the-profile ;;
+    case "$*" in
+      "-convert xml1 -o - -") # as much of it as `simctl listapps` needs
+        said="$(cat)"
+        case "$said" in "{"*"}") ;; *) echo "<stdin>: Property List error" >&2; exit 1 ;; esac
+        sed -n 's/^    "\(.*\)" =     {$/	<key>\1<\/key>/p' <<< "$said" ;;
+      *) echo the-uuid-of-the-profile ;;
+    esac ;;
   uuidgen)
     echo a-password ;;
+  df)
+    gb=50
+    if [ -e "$HOME/../disk-gb" ]; then gb=$(cat "$HOME/../disk-gb"); fi
+    echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
+    # Something of a disk is never in what df reports.
+    echo "/dev/disk3s1s1 $(((gb - 6) * 1000000000 / 1024)) 1 1 1% 1 1 1% /" ;;
+  du)
+    if [ "$last" != /Library/Developer/CoreSimulator/Caches ]; then PATH=/usr/bin:/bin exec du "$@"; fi
+    if [ -e "$HOME/libraries-of-ios" ]; then printf '3109\t%s\n' "$last"; else printf '0\t%s\n' "$last"; fi ;;
+  sync) ;; # the real one waits for all disks of this computer
+  xcode-select)
+    echo "$2" > "$HOME/selected" ;;
+  xcodebuild)
+    case "$1" in
+      -version)
+        echo "Xcode $(plist CFBundleShortVersionString)"
+        echo "Build version $(plist ProductBuildVersion)" ;;
+      -downloadPlatform)
+        finds || { echo "No matching downloadable found for platform: iOS"; exit 70; }
+        printf 'Downloading iOS 26.5 Simulator (23F77): 10.0%%\rDownloading iOS 26.5 Simulator (23F77): Done.\n'
+        touch "$HOME/runtime" ;;
+    esac ;;
+  xcrun)
+    case "$*" in
+      "simctl list runtimes")
+        echo "== Runtimes =="
+        if [ -e "$HOME/runtime" ]; then
+          echo "iOS 26.5 (26.5 - 23F77) - com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+        fi ;;
+      "simctl list devices available")
+        state=Shutdown
+        if [ -e "$HOME/iphone-runs" ]; then state=Booted; fi
+        echo "== Devices =="
+        if [ -e "$HOME/runtime" ]; then
+          echo "-- iOS 26.5 --"
+          echo "    iPhone 17 Pro (AA00-1) (Shutdown) "
+          echo "    iPhone 17 (AA00-2) ($state) "
+        fi ;;
+      "simctl runtime dyld_shared_cache update --all")
+        if [ -e "$HOME/older-xcode" ]; then echo "Unrecognized subcommand: dyld_shared_cache" >&2; exit 64; fi
+        if [ -e "$HOME/hang-libraries" ]; then exec sleep 600; fi
+        [ -e "$HOME/empty-libraries" ] || touch "$HOME/libraries-of-ios"
+        echo "dyld shared cache is usable at path: '/Library/Developer/CoreSimulator/Caches/dyld/x/'." ;;
+      "simctl erase AA00-2")
+        if [ -e "$HOME/iphone-runs" ]; then echo "Unable to erase contents and settings in current state: Booted" >&2; exit 149; fi
+        rm -f "$HOME/iphone" ;;
+      # What is in ~/iphone: `new` in its first start, `whole` once it has named its programs,
+      # and `cut` for good when it ended before that. ~/iphone-runs stays when the machine is cut.
+      "simctl bootstatus AA00-2 -b")
+        case "$HOME" in
+          */iogridd-making/*) ;;
+          *) if [ -e "$HOME/no-iphone-in-a-copy" ]; then echo "Unable to boot the device" >&2; exit 60; fi ;;
+        esac
+        if ! [ -e "$HOME/iphone" ]; then
+          echo new > "$HOME/iphone"
+        elif [ "$(cat "$HOME/iphone")" = new ]; then
+          echo cut > "$HOME/iphone"
+        fi
+        touch "$HOME/iphone-runs"
+        echo "Monitoring boot status for iPhone 17 (AA00-2)."
+        if [ -e "$HOME/hang-iphone" ]; then exec sleep 600; fi
+        if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi
+        if [ -e "$HOME/first-start-prepares" ]; then touch "$HOME/libraries-of-ios"; fi ;;
+      "simctl listapps AA00-2")
+        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi
+        asks=0
+        if [ -e "$HOME/slow-list" ]; then read -r asks < "$HOME/slow-list"; fi
+        if [ "$(cat "$HOME/iphone")" = new ]; then
+          if [ "$asks" -gt 0 ]; then echo "$((asks - 1))" > "$HOME/slow-list"; else echo whole > "$HOME/iphone"; fi
+        fi
+        case "$(cat "$HOME/iphone")" in
+          new) programs=com.apple.Preferences ;;
+          cut) programs=com.apple.mobilesafari ;;
+          whole) programs="com.apple.Preferences com.apple.mobilesafari" ;;
+        esac
+        echo "{"
+        for id in $programs; do printf '    "%s" =     {\n        ApplicationType = System;\n    };\n' "$id"; done
+        echo "}" ;;
+      "simctl shutdown AA00-2")
+        if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to shutdown device in current state: Shutdown" >&2; exit 149; fi
+        if [ -e "$HOME/iphone-stays-on" ]; then exit; fi
+        if [ "$(cat "$HOME/iphone")" = new ] || [ -e "$HOME/writes-nothing-down" ]; then echo cut > "$HOME/iphone"; fi
+        rm "$HOME/iphone-runs" ;;
+      *) echo "Unrecognized subcommand" >&2; exit 64 ;;
+    esac ;;
+  top) # -l 2: the first look is of all the time since the start
+    idle=95.36
+    if [ -s "$HOME/busy-looks" ]; then
+      read -r looks < "$HOME/busy-looks"
+      if [ "$looks" -gt 0 ]; then idle=8.20; echo "$((looks - 1))" > "$HOME/busy-looks"; fi
+    fi
+    for now in 99.99 "$idle"; do
+      printf 'Processes: 512 total, 3 running, 509 sleeping, 2345 threads \n'
+      printf 'Load Avg: 75.12, 20.30, 7.10 \nCPU usage: 2.54%% user, 2.10%% sys, %s%% idle \n\n' "$now"
+      printf 'COMMAND          %%CPU\ndiskimagesiod    90.1\nsimdiskimaged    75.0\n'
+    done ;;
+  brew)
+    case "$1" in
+      uninstall) rm -f "$HOME/brew/$last" ;;
+      install)
+        finds || { echo "Error: Failed to download" >&2; exit 1; }
+        for formula in "${@:2}"; do echo asked > "$HOME/brew/$formula"; done ;;
+    esac
+    if [ "$1" = autoremove ] || [ -z "$HOMEBREW_NO_AUTOREMOVE" ]; then unused; fi ;;
+  otool)
+    for file in "${@:2}"; do
+      echo "$file:"
+      case "$file" in
+        */bin/ruby) of=gmp ;;
+        */openssl.bundle) of=openssl@3 ;;
+        */psych.bundle) of=libyaml ;;
+        *) continue ;;
+      esac
+      printf '\t/opt/homebrew/opt/%s/lib/x.dylib (compatibility version 1.0.0)\n' "$of"
+      printf '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n'
+    done ;;
+  ruby)
+    ruby_starts
+    # With ~/json-3 an image has that gem beside the json of Ruby, and with ~/no-json nothing
+    # helps.
+    case "$*" in
+      *'require "active_support/json"'*)
+        if [ -e "$HOME/json-3" ] || [ -e "$HOME/no-json" ]; then
+          echo "a warning of Ruby" >&2
+          echo "unknown keyword: quirks_mode (ArgumentError)" >&2
+          exit 1
+        fi ;;
+    esac ;;
+  gem)
+    ruby_starts
+    if [ "$1 $2" = "uninstall json" ]; then
+      [ -e "$HOME/json-3" ] || { echo "Gem 'json' is not installed"; exit; }
+      rm "$HOME/json-3"
+      echo "Successfully uninstalled json-3.0.2"
+      exit
+    fi
+    finds || { echo "ERROR:  Could not find a valid gem 'cocoapods'" >&2; exit 2; }
+    touch "$HOME/pod" ;;
+  pod)
+    ruby_starts
+    [ -e "$HOME/pod" ] && echo 1.16.2 ;;
+  node)
+    echo v24.1.0 ;;
+  sw_vers)
+    echo 26.5 ;;
+  shutdown)
+    kill "$(cat "$HOME/../pid")"
+    rm -f "$HOME/../pid" "$HOME/../ready" ;;
 esac

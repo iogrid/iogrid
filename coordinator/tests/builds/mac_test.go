@@ -174,14 +174,18 @@ func (m *mac) trust(t *testing.T) {
 	t.Cleanup(func() { set(false) })
 }
 
-// begun is how many virtual machines were made.
+// ofABuild is a call that makes the virtual machine of a build. An image gets copies too, when
+// its iPhone starts for the first time, and one of them is made from another copy.
+var ofABuild = regexp.MustCompile(`(?m)^clone iogridd-image-\S+ iogridd-ios-`)
+
+// begun is how many virtual machines were made for builds.
 func (m *mac) begun(t *testing.T) int {
 	t.Helper()
 	calls, err := os.ReadFile(filepath.Join(m.dir, "calls"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Count("\n"+string(calls), "\nclone ")
+	return len(ofABuild.FindAll(calls, -1))
 }
 
 // vms returns the folders of the virtual machines that are there.
@@ -191,7 +195,11 @@ func (m *mac) vms(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return found
+	// They are links. The copy that has become an image has another name now.
+	return slices.DeleteFunc(found, func(vm string) bool {
+		_, err := os.Stat(vm)
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // vm waits for the virtual machine in which this file of a project is, and returns
