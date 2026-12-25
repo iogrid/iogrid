@@ -39,7 +39,7 @@ export default function DemoPage() {
       <main className="flex-1">
         <Demo buildUrl={buildUrl()} />
         <noscript>
-          <p className="container-page py-6">This page needs JavaScript: it shows a live picture.</p>
+          <p className="container-page py-6">This page needs JavaScript to show a live picture.</p>
         </noscript>
       </main>
       <footer className="border-t border-border">

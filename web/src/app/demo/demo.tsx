@@ -117,7 +117,7 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an iPhone app in your browser</h1>
       <p className="mt-4 text-lg text-muted-foreground">
         This link opens an iPhone app. It runs on a simulated iPhone, on one of our Macs. You see its screen here and
-        use it with your finger, your mouse or your keyboard. You need no iPhone and no account.
+        use it with your finger, your mouse or your keyboard. You do not need an iPhone or an account.
       </p>
 
       <div className="mt-8">
@@ -127,21 +127,21 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
         </Button>
       </div>
       <p role="status" className="sr-only">
-        {asking ? "One moment. We ask for a machine." : ""}
+        {asking ? "One moment. We are asking for a machine." : ""}
       </p>
 
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
-        <li>You press Start. Before that, nothing happens.</li>
-        <li>You wait for a free Mac, and see how many people and other jobs are before you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
-        <li>You use the app. A demo usually lasts 10 minutes. It ends earlier when nobody touches the app for a while.</li>
-        <li>The machine is deleted, with everything that you typed. We do not store the picture or your touches.</li>
+        <li>You press Start. Nothing happens before that.</li>
+        <li>You wait for a free Mac, and see how many people and other jobs are ahead of you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
+        <li>You use the app. A demo usually lasts 10 minutes. It ends earlier if nobody touches the app for a while.</li>
+        <li>The machine is deleted, along with everything you typed. We do not store the picture or your touches.</li>
       </ol>
 
       <h2 className="mt-8 text-xl font-semibold tracking-tight">Good to know</h2>
       <ul className="mt-3 list-disc space-y-2 pl-6 marker:text-muted-foreground">
-        <li>A simulated iPhone has no camera, no push messages, no VPN and no phone calls.</li>
-        <li>The app is not ours. Do not type a real password or a card number into it.</li>
+        <li>A simulated iPhone has no camera, no push notifications, no VPN and no phone calls.</li>
+        <li>The app is not ours. Do not type a real password or card number into it.</li>
       </ul>
     </div>
   );

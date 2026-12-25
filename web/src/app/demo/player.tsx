@@ -154,7 +154,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   React.useEffect(() => {
-    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo starts";
+    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting";
     document.title = `${now} — iogrid`;
   }, [idle, picture, waits, app]);
   // The keyboard goes to the picture, unless it is in use somewhere else.
@@ -169,7 +169,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
     if (keys) canvas.current?.focus();
   }, [keys]);
 
-  const happens = state ? waitingFor(state, device) : "We look for your demo.";
+  const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
   const notThere = picture ? NOT_THERE[device ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
 
@@ -181,13 +181,13 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
       )}
     >
       <p role="status" className="sr-only">
-        {lost > 1 ? "The connection was lost. We try again." : picture ? (notThere ?? `${app} is running.`) : happens}
+        {lost > 1 ? "The connection was lost. We are trying again." : picture ? (notThere ?? `${app} is running.`) : happens}
       </p>
 
       <div className="lg:col-start-2">
         <div className="flex items-baseline justify-between gap-4">
           <FocusedHeading className="min-w-0 truncate text-xl font-semibold tracking-tight">
-            {picture ? app : waits ? `Waiting to start ${app}` : `${app} starts`}
+            {picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`}
           </FocusedHeading>
           {picture && state?.left_seconds !== undefined && (
             <p className="shrink-0 text-sm text-muted-foreground">
@@ -199,8 +199,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
           {lost > 1 && (
             <Notice>
               {blocked
-                ? "Your network does not let this page keep a connection open. Another network can help."
-                : `The connection was lost. We try again.${state ? isKept(state) : ""}`}
+                ? "Your network does not let this page keep a connection open. Another network may help."
+                : `The connection was lost. We are trying again.${state ? isKept(state) : ""}`}
             </Notice>
           )}
           {warning && <Warning key={warning.at} {...warning} onStay={() => tell({ t: "stay" })} />}
@@ -291,7 +291,7 @@ function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: num
   return (
     <div role="alert" className="mt-3 rounded-md border-2 border-warning bg-background px-4 py-3 text-sm">
       <p>
-        <strong className="font-semibold">{idle ? "Are you still there?" : "The time is nearly over."}</strong>{" "}
+        <strong className="font-semibold">{idle ? "Are you still there?" : "Time is almost up."}</strong>{" "}
         <span className="sr-only">The demo ends in {seconds} seconds.</span>
         <span aria-hidden="true">
           The demo ends in <Countdown from={seconds} at={at} />.
@@ -320,7 +320,7 @@ function Waiting({ state, happens, held }: { state?: DemoState & { at: number };
       {state && (
         <>
           <p className="mt-4">
-            You have waited <Countdown from={state.waited_seconds} at={state.at} up />.
+            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
           </p>
           <p className="mt-1 text-muted-foreground">
             {startTakes(state)} {state.state === "waiting" && A_WAIT_ENDS}
@@ -421,8 +421,8 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
         <Finger key={i} at={p} />
       ))}
       <p id={help} className="sr-only">
-        A live picture of the app. A screen reader cannot read what is in it. Tab leaves the screen.
-        {!keys && " Keys that you press go to the app. To tap and swipe with keys, press “Tap with keys” after the screen."}
+        A live picture of the app. A screen reader cannot read what is in it. Press Tab to leave the screen.
+        {!keys && " Keys you press go to the app. To tap and swipe with keys, press the “Tap with keys” button after the screen."}
       </p>
     </div>
   );
@@ -474,15 +474,15 @@ function Tools(props: {
         {/* A screen reader says it when it changes, and again with the screen. */}
         <p id={keysHelp} role="status" className="text-sm [&:not(:empty)]:mt-3">
           {keys &&
-            "You tap with keys. The arrow keys move the point. Enter taps, and holds for as long as you hold it. Shift and an arrow swipe. All other keys type into the app."}
+            "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
         </p>
       </div>
       <TypeField tell={tell} wanted={keyboard} />
       <ul className="hidden list-disc space-y-1 pl-5 text-sm text-muted-foreground lg:block">
-        <li>Click to tap. Hold and move to swipe.</li>
+        <li>Click to tap. Hold and drag to swipe.</li>
         <li>Hold Alt (Option on a Mac) for two fingers.</li>
-        <li>After a click on the screen, your keyboard types into the app. Tab leaves the screen.</li>
-        <li>No mouse? “Tap with keys” gives you a point that the arrow keys move.</li>
+        <li>After you click the screen, your keyboard types into the app. Press Tab to leave the screen.</li>
+        <li>No mouse? “Tap with keys” gives you a point that you move with the arrow keys.</li>
       </ul>
     </div>
   );
@@ -548,11 +548,11 @@ function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean 
         </Button>
       </div>
       <p id={`${id}-hint`} role="status" className="mt-1.5 min-h-5 text-sm text-muted-foreground">
-        {wanted ? "The app waits for a text." : ""}
+        {wanted ? "The app is waiting for text." : ""}
       </p>
       <p className="text-sm text-muted-foreground">
-        After Delete or Enter the keyboard in the picture may go away. It comes back with the next letter, or when you tap
-        the field in the app.
+        After Delete or Enter, the keyboard in the picture may disappear. It comes back with the next letter you type, or
+        when you tap the field in the app.
       </p>
     </div>
   );
@@ -581,7 +581,7 @@ const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose():
       <h2 id={title} className="text-lg font-semibold">
         End the demo?
       </h2>
-      <p className="mt-2 text-muted-foreground">The machine is deleted, with everything in it. A new start takes time again.</p>
+      <p className="mt-2 text-muted-foreground">The machine will be deleted, with everything in it. Starting again will take time.</p>
       <div className="mt-6 flex gap-2">
         <Button
           onClick={() => {
@@ -592,7 +592,7 @@ const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose():
           End it
         </Button>
         <Button variant="secondary" onClick={() => dialog.current!.close()}>
-          Go on
+          Keep going
         </Button>
       </div>
     </dialog>
