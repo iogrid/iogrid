@@ -54,6 +54,9 @@ type Options struct {
 	// BodyWithin is what the body of a request has to arrive in a service with
 	// LongLivedStreams. 0: 20 s.
 	BodyWithin time.Duration
+	// LargerBodies names the routes whose body may be larger than JSONSize, each with
+	// the most that it may have in bytes, or OwnSize: see BodySize.
+	LargerBodies map[string]int64
 	// StayFor is for how long Run still takes calls after it was told to stop.
 	// UntilStop does not wait for it: streams end at the signal. The edge learns
 	// up to 2 s late that a pod goes, and what it sends to one that is gone fails
@@ -111,6 +114,7 @@ func Run(ctx context.Context, opts Options) error {
 	} else {
 		r.Use(middleware.Timeout(60*time.Second), plainLate)
 	}
+	r.Use(BodySize(opts.LargerBodies))
 
 	r.Get("/healthz", hr.Healthz)
 	r.Get("/readyz", hr.Readyz)

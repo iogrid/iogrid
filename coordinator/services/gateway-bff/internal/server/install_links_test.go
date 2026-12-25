@@ -83,7 +83,7 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		"no workspace":            {path, "a login", `{}`, membership{of: mine}, 400, ""},
 		"a workspace as path":     {path, "a login", `{"workspace_id":"../x"}`, membership{of: mine}, 400, ""},
 		"no body":                 {path, "a login", ``, membership{of: mine}, 400, ""},
-		"very long":               {path, "a login", `{"file":"` + strings.Repeat("x", 5000) + `"}`, membership{of: mine}, 400, ""},
+		"very long":               {path, "a login", `{"file":"` + strings.Repeat("x", 64<<10) + `"}`, membership{of: mine}, 413, ""},
 		"a field nobody knows":    {path, "a login", `{"workspace_id":"` + mine + `","user":"x"}`, membership{of: mine}, 400, ""},
 		"a build as path":         {"/api/v1/customer/builds/%2e%2e/install-links", "a login", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 400, ""},
 	} {
@@ -91,6 +91,7 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		jwt := anyJWT{}
 		jwt.claims.Subject = "11111111-1111-4111-8111-111111111111"
 		r := chi.NewRouter()
+		r.Use(sharedserver.BodySize(LargerBodies))
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Workspaces: c.member, Clients: &clients.Set{
 			BuildsRaw: clients.IdentityRawForwarder{BaseURL: builds.URL, ServiceToken: "s3cret", HTTPClient: builds.Client()},
 		}})(r)

@@ -170,7 +170,7 @@ func (h *handlers) newLink(w http.ResponseWriter, r *http.Request, workspaceID s
 		// File names a result of the build. It may be left out if only one can be meant.
 		File string `json:"file"`
 	}
-	if err := decodeJSON(r, &body, maxInstallJSON); sharedserver.Late(err) {
+	if err := decodeJSON(r, &body); sharedserver.Late(err) {
 		bodyError(w, err)
 		return
 	} else if err != nil && !errors.Is(err, io.EOF) {
@@ -228,9 +228,6 @@ func (h *handlers) done(w http.ResponseWriter, r *http.Request, err error) {
 
 // --- POST /v1/install-links/lookup and POST /v1/installs ---------------------
 
-// maxInstallJSON is far more than a reference needs.
-const maxInstallJSON = 4 << 10
-
 // linkRequest is what a request says about a link.
 type linkRequest struct {
 	Reference string `json:"reference"`
@@ -250,7 +247,7 @@ func (b linkRequest) attempt() *string {
 // a piece of the body. If the body is late, that is the answer and ok is false: the helper would
 // give up a good link that is "unknown".
 func aboutLink(w http.ResponseWriter, r *http.Request) (b linkRequest, ok bool) {
-	err := json.NewDecoder(io.LimitReader(r.Body, maxInstallJSON)).Decode(&b)
+	err := json.NewDecoder(r.Body).Decode(&b)
 	if sharedserver.Late(err) {
 		bodyError(w, err)
 		return linkRequest{}, false

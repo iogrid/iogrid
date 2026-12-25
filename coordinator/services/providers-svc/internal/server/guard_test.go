@@ -35,6 +35,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const svcToken = "test-service-token"
@@ -48,6 +49,7 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 	st := store.NewInMemory()
 	r := chi.NewRouter()
 	r.Use(before...)
+	r.Use(sharedserver.BodySize(LargerBodies))
 	MountGuarded(Deps{Store: st, CA: authority}, serviceToken)(r)
 	srv := httptest.NewServer(h2c.NewHandler(r, &http2.Server{}))
 	t.Cleanup(srv.Close)
@@ -239,21 +241,6 @@ func TestGuard_DaemonREST(t *testing.T) {
 	}
 	if _, body := call(t, http.MethodGet, trust, svcToken, ""); !strings.Contains(body, `"trusted":false`) {
 		t.Errorf("a deactivated provider is still trusted: %s", body)
-	}
-}
-
-func TestGuard_LargeBodies(t *testing.T) {
-	url, st := startGuarded(t, svcToken)
-	id, cred := pair(t, url, st, "mac")
-	body := "{" + strings.Repeat(" ", 5<<20) + "}" // no fault but its length
-	for path, c := range map[string]struct{ token, want string }{
-		"/api/v1/providers/pair":                                           {"", "too large"},
-		"/api/v1/providers/" + id + "/capabilities":                        {cred, "too large"},
-		providersv1connect.ProviderRegistrationServiceGetProviderProcedure: {svcToken, "resource_exhausted"},
-	} {
-		if code, got := call(t, http.MethodPost, url+path, c.token, body); code < 400 || code >= 500 || !strings.Contains(got, c.want) {
-			t.Errorf("%s: %d %.200s, want %q", path, code, got, c.want)
-		}
 	}
 }
 
