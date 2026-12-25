@@ -30,7 +30,7 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
 //   - Only build-gateway, which proves itself with the dispatch token, may
-//     submit an iOS build or a workload that belongs to one (see onlyBuildGateway).
+//     submit a build or a workload that belongs to one (see onlyBuildGateway).
 func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerauth.KeyFunc) func(chi.Router) {
 	guard := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,8 +75,8 @@ func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerau
 // submission comes from build-gateway.
 type fromBuildGateway struct{}
 
-// onlyBuildGateway is an interceptor for WorkloadSubmissionService. An iOS build
-// has one door, build-gateway: the limits and the bill are there. And what a
+// onlyBuildGateway is an interceptor for WorkloadSubmissionService. A build for iOS or
+// Android has one door, build-gateway: the limits and the bill are there. And what a
 // provider reports for a workload is passed on to the build named in its
 // "build_id" label: whoever could submit a workload with that label could end
 // somebody else's build. Both are refused from everybody else. It does nothing
@@ -89,6 +89,10 @@ var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc)
 			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || w.GetIosBuild() != nil {
 				return nil, connect.NewError(connect.CodePermissionDenied,
 					errors.New("iOS builds enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
+			}
+			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD || w.GetAndroidBuild() != nil {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					errors.New("Android builds enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
 			}
 			if _, labelled := w.GetLabels()["build_id"]; labelled {
 				return nil, connect.NewError(connect.CodePermissionDenied,

@@ -16,9 +16,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
-// iOS builds wait in one queue, and the Macs fetch them (ADR 0003): with its poll
-// a Mac gets the first build that it can run, see Poll. Sweep brings each build
-// that is not finished to an end.
+// Builds for the iPhone and for Android wait in one queue, and the Macs fetch them (ADR 0003,
+// docs/contracts/builds-v1): with its poll a Mac gets the first build that it can run, see
+// Poll. Sweep brings each build that is not finished to an end.
 //
 // Builds outlive the process that dispatched them (#843), so everything about
 // them is decided from the store and never from memory. Every change locks the
@@ -110,18 +110,28 @@ type fit int
 
 const (
 	noMac fit = iota
+	notOffered
 	oldMacOS
 	notTrusted
 	oldProgram
 	noVM
 	cannotBuild
 	noRoom
+	noMemory
 	fits
 )
 
 // waitingFor is what the customer reads about a build that waits.
-var waitingFor = map[fit]string{
+func waitingFor(w *store.Workload, f fit) string {
+	if w.Type == store.TypeAndroidBuild {
+		return waitingForAndroid[f]
+	}
+	return waitingForIOS[f]
+}
+
+var waitingForIOS = map[fit]string{
 	noMac:       "no Mac is connected",
+	notOffered:  "the connected Macs take no builds for the iPhone",
 	oldMacOS:    "the macOS of the connected Macs is too old for this Xcode version",
 	notTrusted:  "no trusted Mac is connected; private code and secrets go to trusted Macs only",
 	oldProgram:  "the program on the connected Macs is too old; it waits for one that is updated",
@@ -131,10 +141,25 @@ var waitingFor = map[fit]string{
 	fits:        "it waits for a free Mac",
 }
 
-// entrusted is the part of fits that is about what a Mac may see. It is checked
-// again each time a build is handed over.
+var waitingForAndroid = map[fit]string{
+	noMac:       "no machine is connected",
+	notOffered:  "no machine for Android is connected",
+	notTrusted:  "no trusted machine for Android is connected; private code and secrets go to trusted machines only",
+	oldProgram:  "the program on the connected machines is too old; it waits for one that is updated",
+	noVM:        "the connected machines have no virtual machine for each build",
+	cannotBuild: "the machines that could run it have a problem at the moment",
+	noRoom:      "the machines that could run it do not have the image for Android yet",
+	noMemory:    "the connected machines have too little memory for it",
+	fits:        "it waits for a free machine",
+}
+
+// entrusted is the part of fits that is about what a Mac may see and what it understands. It
+// is checked again each time a build is handed over: a program that knows no platforms would
+// take an Android build for one of its own.
 func entrusted(m store.Mac, w *store.Workload) fit {
 	switch {
+	case !m.Takes(w.Platform()):
+		return notOffered
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
 	case m.Protocol < minProtocol:
@@ -149,11 +174,11 @@ func entrusted(m store.Mac, w *store.Workload) fit {
 // next build brings, so that is only for builds of the owner. That the Mac is trusted
 // changes nothing: it speaks for the Mac, not for the strangers whose builds it runs.
 func nativeAllowed(m store.Mac, w *store.Workload) bool {
-	return m.OwnerUserID != "" && m.OwnerUserID == w.SubmittedByUserID
+	return w.Type != store.TypeAndroidBuild && m.OwnerUserID != "" && m.OwnerUserID == w.SubmittedByUserID
 }
 
 func (d *D) fits(m store.Mac, w *store.Workload) fit {
-	if d.Scheduler.MatchCapability(scheduler.ProviderSnapshot{
+	if m.Takes(w.Platform()) && w.Type == store.TypeIOSBuild && d.Scheduler.MatchCapability(scheduler.ProviderSnapshot{
 		SupportedTypes: []string{store.TypeIOSBuild}, IOSBuildEnabled: true, Platform: "macos", HostMacosVersion: m.MacOS,
 	}, workloadToRequest(w)) == 0 {
 		return oldMacOS
@@ -161,13 +186,62 @@ func (d *D) fits(m store.Mac, w *store.Workload) fit {
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
-	if m.CannotBuild != "" || w.IOSBuild != nil && slices.Contains(m.CannotStart, w.IOSBuild.TartImage) {
+	if m.CannotBuild != "" || slices.Contains(m.CannotStart, w.BuildImage()) {
 		return cannotBuild
 	}
-	if m.CannotFetch != "" && w.IOSBuild != nil && !slices.Contains(m.Images, w.IOSBuild.TartImage) {
+	// The image for Android is only there or not: no Mac loads it because of an order.
+	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, w.BuildImage()) {
 		return noRoom
 	}
+	if w.Type == store.TypeAndroidBuild && w.BuildMemoryMiB() > m.MemoryMiB {
+		return noMemory
+	}
 	return fits
+}
+
+// load is what a Mac has at the moment.
+type load struct {
+	all, builds int // builds are those that are no demo
+	memory      int // MiB of all
+}
+
+// connected returns the Macs that have polled a moment ago, and what each of them has.
+// MemoryMiB is here what a Mac can give once all of that has ended. So one that is only
+// busy counts as one that can run a build.
+func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error) {
+	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+	if err != nil {
+		return nil, nil, err
+	}
+	live, err := d.Store.ListLiveBuilds(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	loads := map[string]load{}
+	for _, w := range live {
+		if w.Status == store.StatusQueued {
+			continue
+		}
+		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(attempts) == 0 {
+			continue
+		}
+		mac := attempts[len(attempts)-1].ProviderID
+		l := loads[mac]
+		l.all++
+		l.memory += w.BuildMemoryMiB()
+		if !w.Demo() {
+			l.builds++
+		}
+		loads[mac] = l
+	}
+	for i, m := range macs {
+		macs[i].MemoryMiB += loads[m.ProviderID].memory
+	}
+	return macs, loads, nil
 }
 
 // Poll answers the poll of a Mac. active are all attempts it still has, handovers
@@ -200,6 +274,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		return nil, nil, err
 	}
 
+	free := m // with the memory that is left in this answer
 	for _, a := range live {
 		if a.LatestStatus != store.StatusDispatched {
 			active = append(active, a.ID)
@@ -210,12 +285,16 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			return nil, nil, err
 		}
 		if f := entrusted(m, w); f != fits && trustErr == nil {
-			d.takeAway(ctx, a, waitingFor[f])
+			d.takeAway(ctx, a, waitingFor(w, f))
 			continue
 		} else if f == fits {
 			job, err := d.job(ctx, w)
 			if err == nil {
 				handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
+				// What it has counts once more here if its program has already taken it off:
+				// then the next build waits until this one has begun. The other way round the
+				// machines of one answer could need more than there is.
+				free.MemoryMiB -= w.BuildMemoryMiB()
 			} else {
 				d.jobFailed(w, err)
 			}
@@ -228,11 +307,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		if len(active) >= room {
 			break
 		}
-		if d.fits(m, w) != fits {
+		if d.fits(free, w) != fits {
 			continue
 		}
 		if !w.GivenBackAt.IsZero() {
-			if wait, err := d.othersFirst(ctx, m, w, now); err != nil {
+			if wait, err := d.othersFirst(ctx, m, w); err != nil {
 				return nil, nil, err
 			} else if wait {
 				continue
@@ -262,6 +341,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		})
 		active = append(active, a.ID)
 		handovers = append(handovers, Handover{Attempt: a, Build: w, Job: job, NativeAllowed: nativeAllowed(m, w)})
+		free.MemoryMiB -= w.BuildMemoryMiB()
 	}
 	return active, handovers, nil
 }
@@ -307,7 +387,7 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 
 // othersFirst reports whether a build that came back waits for another Mac than m: as
 // long as one is connected that could run it and has not had it, also if it is busy.
-func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload, now time.Time) (bool, error) {
+func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bool, error) {
 	attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
 		return false, err
@@ -319,7 +399,7 @@ func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload, now
 	if !had[m.ProviderID] {
 		return false, nil
 	}
-	macs, err := d.Store.Macs(ctx, now.Add(-connectedFor))
+	macs, _, err := d.connected(ctx)
 	return slices.ContainsFunc(macs, func(o store.Mac) bool { return !had[o.ProviderID] && d.fits(o, w) == fits }), err
 }
 
@@ -373,39 +453,38 @@ func (d *D) takeAway(ctx context.Context, a *store.Assignment, why string) {
 
 // queued returns the queue, the next build first.
 func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
-	live, err := d.Store.ListLiveIOSBuilds(ctx)
+	live, err := d.Store.ListLiveBuilds(ctx)
 	if err != nil {
 		return nil, err
 	}
 	queue := slices.DeleteFunc(live, func(w *store.Workload) bool { return w.Status != store.StatusQueued })
-	first := slices.IndexFunc(queue, (*store.Workload).Demo)
-	if d.DemosWait == DemosWaitNever || first < 0 {
+	if d.DemosWait == DemosWaitNever || !slices.ContainsFunc(queue, (*store.Workload).Demo) {
 		return queue, nil
 	}
+	var macs []store.Mac
 	if d.DemosWait == DemosWaitOneMac {
-		macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
-		if err != nil {
+		if macs, _, err = d.connected(ctx); err != nil {
 			return nil, err
 		}
+	}
+	// One Mac may be all that there is for one platform, and there are more for the other.
+	var first, behind []*store.Workload
+	for _, w := range queue {
 		able := 0
-		for _, m := range macs {
-			if d.fits(m, queue[first]) == fits {
-				able++
+		if w.Demo() {
+			for _, m := range macs {
+				if d.fits(m, w) == fits {
+					able++
+				}
 			}
 		}
-		if able > 1 {
-			return queue, nil
-		}
-	}
-	var builds, demos []*store.Workload
-	for _, w := range queue {
-		if w.Demo() {
-			demos = append(demos, w)
+		if w.Demo() && able <= 1 {
+			behind = append(behind, w)
 		} else {
-			builds = append(builds, w)
+			first = append(first, w)
 		}
 	}
-	return append(builds, demos...), nil
+	return append(first, behind...), nil
 }
 
 // Waiting tells the place of a queued build, 1 for the next one, and what it
@@ -415,7 +494,7 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 	if err != nil {
 		return 0, "", err
 	}
-	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+	macs, _, err := d.connected(ctx)
 	if err != nil {
 		return 0, "", err
 	}
@@ -425,7 +504,7 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 	for _, m := range macs {
 		best = max(best, d.fits(m, w))
 	}
-	return max(place, 1), waitingFor[best], nil
+	return max(place, 1), waitingFor(w, best), nil
 }
 
 // BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
@@ -439,16 +518,13 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 	if err != nil {
 		return 0, 0, err
 	}
-	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
+	macs, loads, err := d.connected(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	macs = slices.DeleteFunc(macs, func(m store.Mac) bool { return d.fits(m, w) != fits })
-	running, err := d.buildsInTheWay(ctx, macs)
-	if err != nil {
-		return 0, 0, err
-	}
-	before, next = running, running
+	before = d.buildsInTheWay(macs, loads, w)
+	next = before
 	place := slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID })
 	for i, q := range queue {
 		// While there is no Mac for demos, nobody knows what the next one can run.
@@ -463,38 +539,22 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 	return max(before, 0), max(next, 0), nil
 }
 
-// buildsInTheWay is 1 when a build has to end before one of these Macs has room, 0 when there is
+// buildsInTheWay is 1 when a build has to end before one of these Macs has room for w, 0 when there is
 // room for one more, and one less for each further one.
-func (d *D) buildsInTheWay(ctx context.Context, macs []store.Mac) (int, error) {
-	taken, err := d.Store.ListLiveIOSBuilds(ctx)
-	if err != nil {
-		return 0, err
-	}
-	taken = slices.DeleteFunc(taken, func(w *store.Workload) bool { return w.Status == store.StatusQueued })
-	all, builds := map[string]int{}, map[string]int{}
-	for _, w := range taken {
-		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
-		if err != nil {
-			return 0, err
-		}
-		if len(attempts) == 0 {
-			continue
-		}
-		mac := attempts[len(attempts)-1].ProviderID
-		all[mac]++
-		if !w.Demo() {
-			builds[mac]++
-		}
-	}
+func (d *D) buildsInTheWay(macs []store.Mac, loads map[string]load, w *store.Workload) int {
 	room, n := 0, 0
 	for _, m := range macs {
-		room += max(d.room(m)-all[m.ProviderID], 0)
-		n += builds[m.ProviderID]
+		l := loads[m.ProviderID]
+		n += l.builds
+		if w.Type == store.TypeAndroidBuild && w.BuildMemoryMiB() > m.MemoryMiB-l.memory {
+			continue
+		}
+		room += max(d.room(m)-l.all, 0)
 	}
 	if room > 0 {
-		return 1 - room, nil
+		return 1 - room
 	}
-	return min(n, 1), nil
+	return min(n, 1)
 }
 
 // giveBack puts a build that its Mac cannot finish back in its place in the
@@ -625,11 +685,11 @@ func (d *D) RunSweeper(ctx context.Context) {
 	}
 }
 
-// Sweep looks at every iOS build that is not finished and gives it back or up when
+// Sweep looks at every build that is not finished and gives it back or up when
 // one of its limits has passed. Any number of replicas may run it at the same
 // time.
 func (d *D) Sweep(ctx context.Context) error {
-	builds, err := d.Store.ListLiveIOSBuilds(ctx)
+	builds, err := d.Store.ListLiveBuilds(ctx)
 	if err != nil {
 		// Nobody could poll or report meanwhile either: start the grace anew.
 		d.sweepingSince = time.Time{}
@@ -685,9 +745,9 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		// In the queue. (Or dispatched without an attempt, an ignored write error of
 		// an old release: who has it is unknown, so nobody else gets it.)
 		until := w.SubmittedAt.Add(PlaceWithin)
-		why := fmt.Sprintf("no Mac picked the build up within %s; it never started, submit it again", PlaceWithin)
+		why := fmt.Sprintf("no %s picked the build up within %s; it never started, submit it again", w.Host(), PlaceWithin)
 		if again := w.GivenBackAt.Add(WaitAgain); !w.GivenBackAt.IsZero() {
-			why = "a Mac had the build and could not finish it, and since then no other one has picked it up; submit it again"
+			why = "a " + w.Host() + " had the build and could not finish it, and since then no other one has picked it up; submit it again"
 			if again.After(until) {
 				until = again
 			}
@@ -711,7 +771,7 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 	begun := a.LatestStatus == store.StatusRunning
 	switch {
 	case now.Sub(a.LastSeenAt) >= ProviderSilentLimit:
-		why := fmt.Sprintf("lost contact with the Mac (nothing heard for %s)", ProviderSilentLimit)
+		why := fmt.Sprintf("lost contact with the %s (nothing heard for %s)", w.Host(), ProviderSilentLimit)
 		if giveBack(w, a, begun, why, now) {
 			return a, why
 		}
@@ -723,10 +783,10 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		giveUp(w, store.StatusFailed, now, why+"; submit it again")
 	case !begun && now.Sub(a.DeliveredAt) >= BeginWithin:
 		giveUp(w, store.StatusTimedOut, now, fmt.Sprintf(
-			"the Mac did not begin the build within %s; submit it again", BeginWithin))
+			"the %s did not begin the build within %s; submit it again", w.Host(), BeginWithin))
 	case begun && now.Sub(cmp.Or(w.StartedAt, a.DeliveredAt)) >= w.Timeout()+ReportWithin:
 		giveUp(w, store.StatusTimedOut, now, fmt.Sprintf(
-			"the build ran out of time (%s), and its Mac did not report the end", w.Timeout()))
+			"the build ran out of time (%s), and its %s did not report the end", w.Timeout(), w.Host()))
 		// It had all its time, so it is charged like one that the Mac ended.
 		w.Result.ExitCode, w.Result.Abandoned = 124, false
 	default:

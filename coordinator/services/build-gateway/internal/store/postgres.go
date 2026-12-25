@@ -12,6 +12,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,6 +67,8 @@ type persistedBuild struct {
 // persistedJob is the shape of the column `job`. Keys that ListOpen and
 // ListExpired ask for are left out when not set.
 type persistedJob struct {
+	// Platform is missing in what was stored before there were builds for Android.
+	Platform      string              `json:"platform,omitempty"`
 	Source        string              `json:"source"`
 	SourceKey     string              `json:"source_key,omitempty"`
 	SourceSHA256  string              `json:"source_sha256,omitempty"`
@@ -103,7 +106,7 @@ type persistedArtifact struct {
 
 func toPersistedJob(j *builds.Job) *persistedJob {
 	p := &persistedJob{
-		Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
+		Platform: j.Platform, Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
@@ -117,7 +120,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 
 func (p *persistedJob) toJob() builds.Job {
 	j := builds.Job{
-		Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
+		Platform: cmp.Or(p.Platform, builds.PlatformIOS), Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,

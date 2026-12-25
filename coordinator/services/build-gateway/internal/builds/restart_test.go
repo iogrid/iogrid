@@ -63,9 +63,11 @@ type restartEnv struct {
 	disp   *workloadclient.InMemory
 	files  *s3artifact.InMemory
 	limits builds.Limits
-	mu     sync.Mutex
-	paid   []gridsettle.BuildSettleInput
-	meter  *metering.InMemory
+	// android switches builds for Android on.
+	android bool
+	mu      sync.Mutex
+	paid    []gridsettle.BuildSettleInput
+	meter   *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -150,6 +152,7 @@ func (e *restartEnv) gateway() *builds.Service {
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
 		Wallets: e, ProviderWallets: e, Sealer: testSealer, Limits: e.limits,
+		Android: e.android,
 	})
 }
 

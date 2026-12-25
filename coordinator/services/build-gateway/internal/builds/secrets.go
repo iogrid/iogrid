@@ -97,9 +97,22 @@ func (s *Service) maskNote(ctx context.Context, b *Build, note string) string {
 	}
 	values, err := s.secrets(ctx, b)
 	if err != nil {
-		return "(the Mac's remark is left out: it cannot be checked for secrets)"
+		return "(the " + b.host() + "'s remark is left out: it cannot be checked for secrets)"
 	}
 	return newMasker(values).mask(storable(note))
+}
+
+// signingKey reports whether a secret is a key that signs an Android app, or the password of
+// one. We never take such a key (docs/contracts/builds-v1, section keys). This stops a
+// mistake and is no wall: a command can load what it likes.
+func signingKey(name, value string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	for _, word := range []string{"keystore", "jks", "storepassword", "keypassword"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	return strings.HasPrefix(strings.TrimSpace(value), "/u3+7Q") // a key store of Java in base64
 }
 
 // masker holds the texts that must not be seen: every secret, and every line of

@@ -215,10 +215,14 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 	client := workloadsv1connect.NewWorkloadSubmissionServiceClient(http.DefaultClient, g.url)
 	const (
 		ios       = commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
+		android   = commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
 		docker    = commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER
 		bandwidth = commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH
 	)
 	build := &workloadsv1.Workload_IosBuild{IosBuild: &workloadsv1.IosBuildRequest{RepoUrl: "https://example.org/x.git", BuildCommand: "true"}}
+	apk := &workloadsv1.Workload_AndroidBuild{AndroidBuild: &workloadsv1.AndroidBuildRequest{
+		Source: workloadsv1.BuildSource_BUILD_SOURCE_GIT, RepoUrl: "https://example.org/x.git", BuildCommand: "true",
+		Image: "iogrid-android:1", Cpu: 4, MemoryMib: 4096, TimeoutSecs: 600, AnyOwner: true}}
 	image := &workloadsv1.Workload_Docker{Docker: &workloadsv1.DockerRequest{Image: "example.org/x"}}
 	proxy := &workloadsv1.Workload_Bandwidth{Bandwidth: &workloadsv1.BandwidthRequest{TargetUrl: "https://example.org/"}}
 	for _, c := range []struct {
@@ -230,6 +234,10 @@ func TestGuard_BuildsOnlyFromBuildGateway(t *testing.T) {
 		{"an iOS build with a wrong dispatch token", "wrong", &workloadsv1.Workload{Type: ios, Payload: build}, "only through build-gateway"},
 		{"an iOS build that says it is a container", "", &workloadsv1.Workload{Type: docker, Payload: build}, "only through build-gateway"},
 		{"an iOS build without its payload", "", &workloadsv1.Workload{Type: ios, Payload: image}, "only through build-gateway"},
+		{"an Android build", "", &workloadsv1.Workload{Type: android, Payload: apk}, "only through build-gateway"},
+		{"an Android build with a wrong dispatch token", "wrong", &workloadsv1.Workload{Type: android, Payload: apk}, "only through build-gateway"},
+		{"an Android build that says it is a container", "", &workloadsv1.Workload{Type: docker, Payload: apk}, "only through build-gateway"},
+		{"an Android build without its payload", "", &workloadsv1.Workload{Type: android, Payload: image}, "only through build-gateway"},
 		{"a victim's build", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": "build-b"}}, "build_id"},
 		{"an empty build_id", "", &workloadsv1.Workload{Type: docker, Payload: image, Labels: map[string]string{"build_id": ""}}, "build_id"},
 		{"bandwidth", "", &workloadsv1.Workload{Type: bandwidth, Payload: proxy, Labels: map[string]string{"destination_country": "DE"}}, ""},

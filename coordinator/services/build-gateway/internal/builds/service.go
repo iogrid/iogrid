@@ -110,6 +110,8 @@ func (e *ErrValidation) Error() string {
 
 // SubmitRequest is the customer-supplied submission payload, post-decode.
 type SubmitRequest struct {
+	// Platform is PlatformIOS (also if empty) or PlatformAndroid.
+	Platform string
 	// Source is SourceGit (also if empty) or SourceUpload.
 	Source        string
 	GitURL        string
@@ -155,6 +157,7 @@ type Service struct {
 	idGen     func() string
 	limits    Limits
 	retention time.Duration
+	android   bool
 	// sources are the uploads of customers, results those of Macs. All are counted by
 	// workspace.
 	sources, results, logReaders slots
@@ -185,6 +188,8 @@ type Options struct {
 	Limits Limits
 	// Retention is how long results and logs are kept, 0 for DefaultRetention.
 	Retention time.Duration
+	// Android: orders for Android are taken. Those that we have go on without it.
+	Android bool
 }
 
 // NewService builds a Service. Store and dispatcher MUST be non-nil — NewService
@@ -236,6 +241,7 @@ func NewService(opts Options) *Service {
 		idGen:           opts.IDGen,
 		limits:          limits,
 		retention:       opts.Retention,
+		android:         opts.Android,
 		sources:         slots{most: parallelUploads, each: uploadsPerOwner},
 		demoSources:     slots{most: parallelUploads, each: uploadsPerOwner},
 		results:         slots{most: parallelUploads, each: uploadsPerOwner},
@@ -248,6 +254,18 @@ func NewService(opts Options) *Service {
 // take: record that, and withdraw it. ReapStale repeats the withdrawal.
 const rejectTimeout = 10 * time.Second
 
+// ErrPlatformOff: this server takes no builds for Android.
+var ErrPlatformOff = errors.New("builds for Android are not switched on here")
+
+// The machine of an Android build, see docs/contracts/builds-v1. It has one set of tools, and
+// a project names its versions itself.
+const (
+	androidImage         = "iogrid-android:1"
+	androidCPU           = 4
+	androidMemoryMiB     = 12288
+	androidDemoMemoryMiB = 4096 // it only runs a phone
+)
+
 // Submit validates the request and creates a Build. One that needs no source from
 // the customer goes to workloads-svc at once.
 func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, req SubmitRequest) (*Build, error) {
@@ -257,7 +275,12 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if workspaceID == "" {
 		return nil, &ErrValidation{Field: "workspace_id", Message: "missing workspace context"}
 	}
-	version, _, _ := xcode.Resolve(req.XcodeVersion)
+	platform, version := cmp.Or(req.Platform, PlatformIOS), ""
+	if platform == PlatformIOS {
+		version, _, _ = xcode.Resolve(req.XcodeVersion)
+	} else if !s.android {
+		return nil, ErrPlatformOff
+	}
 	now := s.now()
 	b := &Build{
 		ID:                s.idGen(),
@@ -271,12 +294,13 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		EnvVars:           req.EnvVars,
 		Status:            StatusQueued,
 		SubmittedAt:       now,
-		Job:               Job{Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, ArtifactPaths: req.ArtifactPaths},
+		Job: Job{Platform: platform, Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs,
+			ArtifactPaths: req.ArtifactPaths},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
-			b.ArtifactPaths = defaultArtifactPaths
+			b.ArtifactPaths = defaultArtifactPaths[platform]
 		} else {
 			b.ResultsNote = ErrNoObjectStore.Error()
 		}
@@ -344,12 +368,10 @@ var errOldDispatcher = errors.New("the coordinator is being updated; submit the 
 // submit gives the build to workloads-svc. The request is made from the stored
 // record, so a gateway that restarted can send it again.
 func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitResponse, error) {
-	_, tartImage, _ := xcode.Resolve(b.XcodeVersion)
-	resp, err := s.dispatcher.Submit(ctx, workloadclient.SubmitRequest{
+	req := workloadclient.SubmitRequest{
 		BuildID:           b.ID,
 		WorkspaceID:       b.WorkspaceID,
 		SubmittedByUserID: b.SubmittedByUserID,
-		TartImage:         tartImage,
 		GitURL:            b.GitURL,
 		GitRef:            b.GitRef,
 		BuildCommand:      b.BuildCommand,
@@ -359,7 +381,16 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 		HasSecrets:        b.HasSecrets,
 		Demo:              b.DemoID != "",
 		TimeoutSecs:       cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
-	})
+	}
+	if b.Platform == PlatformAndroid {
+		req.Android = &workloadclient.Machine{Image: androidImage, CPU: androidCPU, MemoryMiB: androidMemoryMiB}
+		if req.Demo {
+			req.Android.MemoryMiB = androidDemoMemoryMiB
+		}
+	} else {
+		_, req.TartImage, _ = xcode.Resolve(b.XcodeVersion)
+	}
+	resp, err := s.dispatcher.Submit(ctx, req)
 	if err == nil && !resp.Understood {
 		err = errOldDispatcher
 	}
@@ -973,7 +1004,7 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 			return nil // the customer has not seen anything of that Mac
 		}
 		curr.StartedAt, curr.ProviderID = nil, ""
-		curr.StatusNote = "the Mac that had the build disappeared, another one starts it anew"
+		curr.StatusNote = "the " + curr.host() + " that had the build disappeared, another one starts it anew"
 		if curr.Status == StatusRunning {
 			curr.Status = StatusDispatched
 		}
@@ -1153,6 +1184,7 @@ func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 	}
 	ev := metering.Event{
 		BuildID:         b.ID,
+		Platform:        b.Platform,
 		WorkspaceID:     b.WorkspaceID,
 		AttemptID:       b.ProviderAttemptID,
 		ProviderID:      b.ProviderID,
@@ -1179,9 +1211,11 @@ const (
 	maxStars = 16
 )
 
-// defaultArtifactPaths is what a build returns if the customer did not say.
-var defaultArtifactPaths = []string{
-	"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app",
+// defaultArtifactPaths is what a build returns if the customer did not say, by platform.
+var defaultArtifactPaths = map[string][]string{
+	PlatformIOS: {"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"},
+	PlatformAndroid: {"**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab", "**/build/outputs/mapping/**/mapping.txt",
+		"**/build/reports/**", "**/build/test-results/**/*.xml"},
 }
 
 // envName is what a shell can export.
@@ -1189,6 +1223,9 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // validateSubmit checks req and fills in the defaults that need no other service.
 func validateSubmit(req *SubmitRequest) error {
+	if err := validatePlatform(req); err != nil {
+		return err
+	}
 	switch req.Source {
 	case "", SourceGit:
 		req.Source = SourceGit
@@ -1253,6 +1290,31 @@ func validateSubmit(req *SubmitRequest) error {
 		return err
 	}
 	return validateArtifactPaths(req.ArtifactPaths)
+}
+
+// validatePlatform refuses what belongs to the other platform: ignored, it would only be
+// missed later.
+func validatePlatform(req *SubmitRequest) error {
+	switch req.Platform {
+	case "", PlatformIOS:
+		return nil
+	case PlatformAndroid:
+	default:
+		return &ErrValidation{Field: "platform", Message: `must be "ios" or "android"`}
+	}
+	if req.XcodeVersion != "" {
+		return &ErrValidation{Field: "xcode_version", Message: "is not for a build for Android"}
+	}
+	if req.SigningTeamID != "" {
+		return &ErrValidation{Field: "signing_team_id", Message: "is not for a build for Android"}
+	}
+	for name, value := range req.Secrets {
+		if signingKey(name, value) {
+			return &ErrValidation{Field: "secrets",
+				Message: fmt.Sprintf("%.100q signs the app, or opens the key that does, and we never take that; build without it, and sign the result yourself", name)}
+		}
+	}
+	return nil
 }
 
 // validateEnv names the variable that is wrong, and never its value.
