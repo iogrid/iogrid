@@ -1,4 +1,5 @@
 import type { Hello, Picture, ToServer } from "./protocol";
+import type { Route } from "./ways";
 
 /** So many pictures may wait for the decoder. More = this browser is too slow for them. */
 const WAITING = 8;
@@ -46,46 +47,77 @@ export class Rate {
 }
 
 /**
- * Draws the pictures of the device: H.264 with WebCodecs, or JPEG where the browser has no
- * WebCodecs. Of several that are ready only the newest one is drawn.
+ * The glass of the phone. The pictures of the relay are drawn on the canvas: H.264 with
+ * WebCodecs, or JPEG where the browser has no WebCodecs. Of several that are ready only the
+ * newest one is drawn. Those that come directly are in the video, which lies on the canvas.
+ * The canvas stays under it: it has the size, the focus and the fingers.
  */
 export class Screen {
   private readonly rate = new Rate((kbps) => this.ask({ t: "quality", kbps }));
   private hello?: Hello;
+  private route: Route = "relay";
   private decoder?: VideoDecoder;
   private early: Picture[] | null = null; // while the browser says whether it can
   private needKey = true;
+  /** Nothing is made ready for the pictures of the relay: the next one has to do that. */
+  private asleep = false;
   private broken: number[] = [];
   private next?: VideoFrame | ImageBitmap;
   private frame = 0;
   private jpeg?: Picture; // the newest that waits
   private reading = false;
   private closed = false;
+  private turn = 0; // goes up with each reset
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
+    private readonly video: HTMLVideoElement,
     private readonly ask: (m: ToServer) => void,
     /** A picture is there. The browser draws only in a tab that is seen, so this does not wait for that. */
     private readonly ready: () => void,
-  ) {}
+  ) {
+    // The phone was turned: the frame around the canvas turns with it.
+    video.addEventListener("resize", this.fit);
+  }
 
   /** The next pictures are of this kind. */
   begin(hello: Hello): void {
     this.hello = hello;
     this.rate.again();
     this.reset();
-    if (hello.codec !== "jpeg") void this.prepare(hello);
+    this.asleep = this.route === "direct";
+    if (hello.codec !== "jpeg" && !this.asleep) void this.prepare(hello);
+  }
+
+  /** The pictures go another way from now on. Nobody must see that: one of them is always there. */
+  use(route: Route): void {
+    const { route: before, video } = this;
+    this.route = route;
+    video.style.opacity = route === "direct" ? "1" : "";
+    if (route === "direct") {
+      this.fit();
+      this.reset(); // a phone has few decoders
+      this.asleep = true;
+    } else if (before === "direct") {
+      // What he saw last stays until the relay has brought something newer.
+      this.draw(video, this.canvas.width, this.canvas.height);
+    }
   }
 
   close(): void {
     this.closed = true;
     this.reset();
     cancelAnimationFrame(this.frame);
+    this.video.removeEventListener("resize", this.fit);
   }
 
   picture(p: Picture): void {
     const hello = this.hello;
     if (!hello || this.closed || p.jpeg !== (hello.codec === "jpeg")) return;
+    if (this.asleep) {
+      if (this.route !== "relay") return;
+      this.begin(hello);
+    }
     if (p.jpeg) {
       this.rate.picture(p.number, performance.now());
       this.jpeg = p;
@@ -114,7 +146,29 @@ export class Screen {
     }
   }
 
+  /**
+   * The canvas turns with the video. It keeps its size: a video may have fewer pixels than the
+   * glass, and the phone must not shrink for that. A new size empties it, so only under the video.
+   */
+  private readonly fit = () => {
+    const { route, canvas, video } = this;
+    if (route === "direct" && video.videoWidth > video.videoHeight !== canvas.width > canvas.height) this.size(canvas.height, canvas.width);
+  };
+
+  private size(width: number, height: number): void {
+    const { canvas } = this;
+    if (canvas.width === width && canvas.height === height) return;
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  private draw(from: CanvasImageSource, width: number, height: number): void {
+    this.size(width, height);
+    this.canvas.getContext("2d")?.drawImage(from, 0, 0, width, height);
+  }
+
   private reset(): void {
+    this.turn++;
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     this.decoder = undefined;
     this.early = null;
@@ -125,17 +179,18 @@ export class Screen {
   }
 
   private async prepare(hello: Hello): Promise<void> {
+    const { turn } = this;
     this.early = [];
     // No description: the parameter sets are in front of each key frame (Annex B).
     const config: VideoDecoderConfig = { codec: hello.codec, optimizeForLatency: true };
     const can =
       typeof VideoDecoder !== "undefined" &&
       (await VideoDecoder.isConfigSupported(config).then((a) => a.supported, () => false));
-    if (this.hello !== hello || this.closed) return;
+    if (this.turn !== turn) return;
     const early = this.early ?? [];
     this.early = null;
     if (!can) {
-      this.ask({ t: "codec", want: "jpeg" });
+      this.wantJpeg();
       return;
     }
     const decoder = new VideoDecoder({
@@ -149,13 +204,19 @@ export class Screen {
     early.forEach((p) => this.picture(p));
   }
 
+  /** While a direct way is tried the device makes H.264 for it, and JPEG again after it. The last picture stays. */
+  private wantJpeg(): void {
+    if (this.route === "relay") this.ask({ t: "codec", want: "jpeg" });
+    else this.asleep = true;
+  }
+
   /** A broken picture: begin anew. Too many of them: this browser is better off with JPEG. */
   private fails(hello: Hello): void {
     const now = performance.now();
     this.broken = [...this.broken.filter((t) => now - t < BROKEN_WITHIN), now];
     this.reset();
     if (this.broken.length >= BROKEN) {
-      this.ask({ t: "codec", want: "jpeg" });
+      this.wantJpeg();
       return;
     }
     void this.prepare(hello).then(() => this.ask({ t: "keyframe" }));
@@ -183,14 +244,10 @@ export class Screen {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      const { next, hello, canvas } = this;
+      const { next, hello } = this;
       this.next = undefined;
       if (!next || !hello) return;
-      if (canvas.width !== hello.width || canvas.height !== hello.height) {
-        canvas.width = hello.width;
-        canvas.height = hello.height;
-      }
-      canvas.getContext("2d")?.drawImage(next, 0, 0, hello.width, hello.height);
+      this.draw(next, hello.width, hello.height);
       next.close();
     });
   }

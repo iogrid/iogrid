@@ -33,7 +33,7 @@ describe("the connection of a visitor", () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", Socket);
     Socket.all = [];
-    on = { message: vi.fn(), picture: vi.fn(), link: vi.fn(), closed: vi.fn() };
+    on = { message: vi.fn(), picture: vi.fn(), anew: vi.fn(), link: vi.fn(), closed: vi.fn() };
     c = new Connection("wss://build.example/v1/demos/d1/view", "the-key", on as unknown as Handlers);
     c.start();
   });
@@ -97,6 +97,14 @@ describe("the connection of a visitor", () => {
     vi.restoreAllMocks();
   });
 
+  it("says when what the last connection had said does not hold any more", () => {
+    expect(on.anew).toHaveBeenCalledOnce(); // it begins
+    last().onclose!({ code: 1006 });
+    expect(on.anew).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event("online"));
+    expect([Socket.all.length, on.anew.mock.calls.length]).toEqual([2, 3]);
+  });
+
   it("a connection that does not open is given up", () => {
     vi.spyOn(Math, "random").mockReturnValue(1);
     vi.advanceTimersByTime(9_999);
@@ -142,6 +150,7 @@ describe("the screen", () => {
   let supported: boolean;
   let asked: ToServer[];
   let screen: Screen;
+  let video: HTMLVideoElement;
   let ready: number;
   const picture = (number: number, key = false, jpeg = false): Picture => ({ jpeg, key: key || jpeg, number, time: number, data: new Uint8Array(3) });
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -150,6 +159,7 @@ describe("the screen", () => {
     decoders = [];
     asked = [];
     ready = 0;
+    video = document.createElement("video");
     supported = true;
     vi.stubGlobal("EncodedVideoChunk", class {
       constructor(readonly o: { type: string; timestamp: number }) {}
@@ -174,7 +184,7 @@ describe("the screen", () => {
         this.queue.push(`${c.o.type} ${c.o.timestamp}`);
       }
     });
-    screen = new Screen(document.createElement("canvas"), (m) => asked.push(m), () => ready++);
+    screen = new Screen(document.createElement("canvas"), video, (m) => asked.push(m), () => ready++);
   });
   afterEach(() => {
     screen.close();
@@ -230,6 +240,88 @@ describe("the screen", () => {
     await settle();
     expect(decoders).toHaveLength(2);
     expect(asked).toEqual([{ t: "keyframe" }]);
+  });
+
+  describe("beside a direct way", () => {
+    const drawn: { from: object; size: string }[] = [];
+    let canvas: HTMLCanvasElement;
+    let sizes: { videoWidth: number; videoHeight: number };
+    beforeEach(() => {
+      drawn.length = 0;
+      canvas = document.createElement("canvas");
+      Object.assign(canvas, { getContext: () => ({ drawImage: (from: object, _x: number, _y: number, w: number, h: number) => drawn.push({ from, size: `${w}x${h}` }) }) });
+      sizes = { videoWidth: 402, videoHeight: 874 };
+      for (const k of ["videoWidth", "videoHeight"] as const) Object.defineProperty(video, k, { get: () => sizes[k] });
+      vi.stubGlobal("requestAnimationFrame", (f: () => void) => {
+        f();
+        return 0;
+      });
+      screen.close();
+      screen = new Screen(canvas, video, (m) => asked.push(m), () => ready++);
+    });
+    const size = () => `${canvas.width}x${canvas.height}`;
+
+    it("the decoder is given back, and the last picture stays until the relay has a newer one", async () => {
+      screen.begin(h264);
+      await settle();
+      screen.picture(picture(1, true));
+      decoders[0]!.output({ close() {} });
+      expect(size()).toBe("402x874");
+      screen.use("both");
+      screen.picture(picture(2));
+      expect(decoders[0]!.queue).toEqual(["key 1", "delta 2"]);
+      screen.use("direct");
+      expect([video.style.opacity, decoders[0]!.state]).toEqual(["1", "closed"]);
+      screen.picture(picture(3)); // it was on its way
+      await settle();
+      expect(decoders).toHaveLength(1);
+
+      screen.use("relay");
+      expect([video.style.opacity, drawn.at(-1)]).toEqual(["", { from: video, size: "402x874" }]);
+      [picture(700, true), picture(701)].forEach((p) => screen.picture(p));
+      await settle();
+      expect(decoders[1]!.queue).toEqual(["key 700", "delta 701"]);
+      expect(asked, "a gap in the numbers is none in the line").toEqual([]);
+    });
+
+    it("the glass turns with the video, and does not shrink with it", async () => {
+      Object.assign(canvas, { width: 402, height: 874 });
+      screen.begin(h264);
+      sizes = { videoWidth: 201, videoHeight: 437 };
+      video.dispatchEvent(new Event("resize"));
+      screen.use("direct");
+      expect(size()).toBe("402x874");
+      sizes = { videoWidth: 874, videoHeight: 402 };
+      screen.begin({ ...h264, width: 874, height: 402 });
+      expect(size(), "the video has not turned yet").toBe("402x874");
+      video.dispatchEvent(new Event("resize"));
+      expect(size()).toBe("874x402");
+      screen.use("relay");
+      expect(drawn.at(-1)!.size).toBe("874x402");
+      sizes = { videoWidth: 0, videoHeight: 0 };
+      video.dispatchEvent(new Event("resize"));
+      expect(size()).toBe("874x402");
+      await settle();
+      expect(decoders, "none before the relay has a picture").toHaveLength(0);
+    });
+
+    it("a browser without WebCodecs asks for nothing while there is H.264 for the direct way", async () => {
+      supported = false;
+      screen.begin({ ...h264, codec: "jpeg" });
+      screen.use("both");
+      screen.begin(h264);
+      await settle();
+      [picture(1, true), picture(2)].forEach((p) => screen.picture(p));
+      await settle();
+      screen.use("direct");
+      screen.use("relay");
+      await settle();
+      expect(asked).toEqual([]);
+      // The device has gone back to JPEG by itself. If it had not, the page would say so.
+      screen.picture(picture(3, true));
+      await settle();
+      expect(asked).toEqual([{ t: "codec", want: "jpeg" }]);
+    });
   });
 
   // A browser draws nothing in a tab that is not seen, and the title of the tab has to change there.

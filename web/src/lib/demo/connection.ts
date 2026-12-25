@@ -3,6 +3,8 @@ import { CLOSE, PROTOCOL, readMessage, readPicture, type FromServer, type Pictur
 export interface Handlers {
   message(m: FromServer): void;
   picture(p: Picture): void;
+  /** What was said in the last connection does not hold any more. */
+  anew(): void;
   /** `tries` is how often in a row it did not work. */
   link(state: "open" | "lost", tries: number): void;
   closed(why: "over" | "unknown" | "elsewhere"): void;
@@ -75,6 +77,7 @@ export class Connection {
 
   private connect(): void {
     this.timer = undefined;
+    this.on.anew();
     const s = new WebSocket(this.url, PROTOCOL);
     this.socket = s;
     s.binaryType = "arraybuffer";
@@ -103,6 +106,7 @@ export class Connection {
       if (this.socket !== s || this.stopped) return;
       this.socket = undefined;
       clearTimeout(this.limit);
+      this.on.anew();
       const why = ({ [CLOSE.over]: "over", [CLOSE.unknown]: "unknown", [CLOSE.replaced]: "elsewhere" } as const)[code as 1000];
       if (why) {
         this.stop();
