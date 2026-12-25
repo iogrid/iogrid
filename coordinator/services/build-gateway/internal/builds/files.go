@@ -652,7 +652,7 @@ func (s *Service) put(ctx context.Context, to returned, id, name, sum string, si
 }
 
 // storeFailed records why our store did not take a file of the build or did not give it
-// out, so that nobody pays for a build that ends by it (paysProvider). A nil why takes that
+// out, so that nobody pays for a build that ends by it (charged). A nil why takes that
 // back: the file went through after all.
 func (s *Service) storeFailed(ctx context.Context, id, place string, round int, why error) {
 	_, err := s.store.Update(context.WithoutCancel(ctx), id, func(curr *Build) error {
@@ -887,6 +887,9 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 	}
 	if b.Status.Terminal() {
 		return nil, ErrInvalidTransition
+	}
+	if err := s.mayStart(ctx, b); err != nil {
+		return nil, err
 	}
 	secrets, err := s.secrets(ctx, b)
 	if errors.Is(err, errSecretsUnreadable) {

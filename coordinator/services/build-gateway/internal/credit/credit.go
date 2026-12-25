@@ -1,0 +1,230 @@
+// Package credit talks to the ledger of billing-svc: it holds the price of a build on the
+// customer's balance, asks whether a hold is still good, and closes it (ADR 0004).
+//
+// Every call may be repeated: the ledger does each of them once per build. An answer is
+// either the hold, a *Refusal, which is final, or any other error: then nobody knows what the
+// ledger did, and the same call has to come again.
+package credit
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// What the ledger refuses, by its code.
+const (
+	Insufficient = "insufficient_credit"
+	Frozen       = "account_frozen"
+	DailyLimit   = "daily_limit_reached"
+	TryLater     = "try_again_later"
+	Closed       = "hold_closed"
+	OtherContent = "other_content"
+	UnknownBuild = "unknown_build"
+)
+
+// refusals are the codes that say no for good. Any other answer, also a 409 from something in
+// between, says nothing about the ledger.
+var refusals = map[string]int{
+	Insufficient: http.StatusPaymentRequired,
+	Frozen:       http.StatusForbidden,
+	DailyLimit:   http.StatusForbidden,
+	TryLater:     http.StatusTooManyRequests,
+	Closed:       http.StatusConflict,
+	OtherContent: http.StatusConflict,
+	UnknownBuild: http.StatusNotFound,
+}
+
+// Refusal is the ledger's "no".
+type Refusal struct {
+	Code    string
+	Message string
+	// Reason says with TryLater what is used up: credit, minutes, open_builds or submissions.
+	Reason string
+	// Needed and Available are set with Insufficient.
+	Needed, Available Amount
+	// RetryAfter is set with TryLater.
+	RetryAfter time.Duration
+}
+
+func (r *Refusal) Error() string { return "billing refuses: " + r.Code + ": " + r.Message }
+
+// Amount is credit in whole numbers of 0.000000001 GRID.
+type Amount int64
+
+// Grid is 1 GRID.
+const Grid Amount = 1_000_000_000
+
+// String is the amount as a person reads it, for example "0.5 GRID".
+func (a Amount) String() string {
+	sign, n := "", int64(a)
+	if n < 0 {
+		sign, n = "-", -n
+	}
+	s := fmt.Sprintf("%s%d.%09d", sign, n/int64(Grid), n%int64(Grid))
+	return strings.TrimSuffix(strings.TrimRight(s, "0"), ".") + " GRID"
+}
+
+// Order is what a build asks credit for.
+type Order struct {
+	BuildID     string
+	WorkspaceID string
+	// APIKey is the id of the key, or its name in the settings. Never the key.
+	APIKey      string
+	TimeoutSecs int
+	Platform    string
+}
+
+// Hold is what the ledger holds for a build, or took for it.
+type Hold struct {
+	Price           Amount `json:"price_per_minute,string"`
+	Reserved        Amount `json:"reserved,string"`
+	ReservedMinutes int    `json:"reserved_minutes"`
+	Charged         Amount `json:"charged,string"`
+	ChargedMinutes  int    `json:"charged_minutes"`
+}
+
+// Run is the time a build is charged for, and the Mac that ran it. Both times come from
+// workloads-svc.
+type Run struct {
+	Started, Finished time.Time
+	ProviderID        string
+}
+
+// Client calls billing-svc.
+type Client struct {
+	base string
+	http *http.Client
+}
+
+// New returns a client. transport shows billing-svc who calls; nil means the default one.
+func New(baseURL string, transport http.RoundTripper) (*Client, error) {
+	if baseURL == "" {
+		return nil, errors.New("credit: the address of billing-svc is not set")
+	}
+	return &Client{base: strings.TrimRight(baseURL, "/"), http: &http.Client{Transport: transport, Timeout: longest}}, nil
+}
+
+// longest is for a call whose caller sets no time of his own.
+const longest = 10 * time.Second
+
+// Workspace says whether the ledger can have an account for this workspace.
+func Workspace(id string) error {
+	if u, err := uuid.Parse(id); err != nil || u == uuid.Nil {
+		return fmt.Errorf("credit: workspace %q has no account: its id is no UUID", id)
+	}
+	return nil
+}
+
+// Reserve holds the price of a build at its longest.
+func (c *Client) Reserve(ctx context.Context, o Order) (*Hold, error) {
+	if err := Workspace(o.WorkspaceID); err != nil {
+		return nil, err
+	}
+	var h Hold
+	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+o.BuildID, map[string]any{
+		"workspace_id": o.WorkspaceID, "api_key": o.APIKey, "timeout_secs": o.TimeoutSecs, "platform": o.Platform,
+	}, &h)
+}
+
+// Good returns "" when the build may be handed to a Mac, else what stands against it:
+// "hold_closed", "account_frozen", "key_revoked" or "unknown_build".
+func (c *Client) Good(ctx context.Context, buildID string) (string, error) {
+	var out struct {
+		Good   *bool  `json:"good"`
+		Reason string `json:"reason"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v1/credit/holds/"+buildID, nil, &out); err != nil {
+		return "", err
+	}
+	switch {
+	case out.Good == nil:
+		return "", errors.New("credit: billing-svc does not say whether the hold is good")
+	case *out.Good:
+		return "", nil
+	case out.Reason == "":
+		return "not_good", nil
+	}
+	return out.Reason, nil
+}
+
+// Close ends the hold of a build. Without a run nothing is charged.
+func (c *Client) Close(ctx context.Context, buildID, workspaceID string, run *Run) (*Hold, error) {
+	in := map[string]any{"workspace_id": workspaceID}
+	if run != nil {
+		in["started_at"], in["finished_at"], in["provider_id"] = run.Started, run.Finished, run.ProviderID
+	}
+	var h Hold
+	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+buildID+"/close", in, &h)
+}
+
+// Alarm tells the operators, by mail. The same kind and reference is one alarm.
+func (c *Client) Alarm(ctx context.Context, kind, reference, text string) error {
+	return c.call(ctx, http.MethodPost, "/v1/alarms", map[string]any{"kind": kind, "reference": reference, "text": text}, nil)
+}
+
+// maxAnswer is far more than any answer has.
+const maxAnswer = 64 << 10
+
+func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("credit: %w", err)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return fmt.Errorf("credit: %w", err)
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("credit: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	if err != nil {
+		return fmt.Errorf("credit: the answer of billing-svc broke off: %w", err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("credit: the answer of billing-svc cannot be read: %w", err)
+		}
+		return nil
+	}
+	var no struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		Reason    string `json:"reason"`
+		Needed    Amount `json:"needed,string"`
+		Available Amount `json:"available,string"`
+	}
+	if json.Unmarshal(raw, &no) == nil && no.Code != "" && refusals[no.Code] == resp.StatusCode {
+		r := &Refusal{Code: no.Code, Message: no.Message, Reason: no.Reason, Needed: no.Needed, Available: no.Available}
+		if no.Code == TryLater {
+			r.RetryAfter = time.Minute
+			if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+				r.RetryAfter = time.Duration(n) * time.Second
+			}
+		}
+		return r
+	}
+	return fmt.Errorf("credit: billing-svc answers %d %s", resp.StatusCode, no.Code)
+}

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
 
 // Status is the customer-facing lifecycle of a build job. Mirrors the
@@ -19,6 +21,9 @@ import (
 type Status string
 
 const (
+	// StatusAwaitingCredit: billing-svc has not said yet whether the credit is enough. The
+	// build is handed to nobody.
+	StatusAwaitingCredit Status = "awaiting_credit"
 	// StatusAwaitingSource: the customer still has to send the source.
 	StatusAwaitingSource Status = "awaiting_source"
 	StatusQueued         Status = "queued"
@@ -46,7 +51,7 @@ func (s Status) Terminal() bool {
 // Valid reports whether s is a known status value.
 func (s Status) Valid() bool {
 	switch s {
-	case StatusAwaitingSource, StatusQueued, StatusDispatched, StatusRunning,
+	case StatusAwaitingCredit, StatusAwaitingSource, StatusQueued, StatusDispatched, StatusRunning,
 		StatusSucceeded, StatusFailed, StatusTimedOut,
 		StatusCancelled, StatusRejected:
 		return true
@@ -87,6 +92,9 @@ func IsStreamSchedulerRejection(next Status, note string) bool {
 	}
 	return strings.Contains(note, SchedulerPausedReason)
 }
+
+// HoldsCredit reports whether billing-svc may still keep credit back for b.
+func (b *Build) HoldsCredit() bool { return b.Hold != nil && b.Hold.Open }
 
 // AllowedTransition reports whether moving from cur to next is permitted.
 // Specifically:
@@ -174,48 +182,66 @@ type Webhook struct {
 // Build is the canonical persisted record of an in-flight or completed iOS
 // build job.
 type Build struct {
-	ID                string `json:"id"`
-	WorkspaceID       string `json:"workspace_id"`
-	SubmittedByUserID string `json:"submitted_by_user_id,omitempty"`
-	// CustomerWallet is the devnet $GRID address the provider's build
-	// earnings settle against. Resolved from the workspace→wallet binding
-	// (iogrid/iogrid#718); empty until then, which makes settlement a
-	// no-op rather than an error.
-	CustomerWallet string            `json:"customer_wallet,omitempty"`
-	GitURL         string            `json:"git_url,omitempty"`
-	GitRef         string            `json:"git_ref,omitempty"`
-	XcodeVersion   string            `json:"xcode_version"`
-	BuildCommand   string            `json:"build_command"`
-	SigningTeamID  string            `json:"signing_team_id,omitempty"`
-	EnvVars        map[string]string `json:"env_vars,omitempty"`
-	Status         Status            `json:"status"`
-	StatusNote     string            `json:"status_note,omitempty"`
-	ExitCode       int32             `json:"exit_code"`
-	Webhook        *Webhook          `json:"webhook,omitempty"`
-	SubmittedAt    time.Time         `json:"submitted_at"`
-	StartedAt      *time.Time        `json:"started_at,omitempty"`
-	FinishedAt     *time.Time        `json:"finished_at,omitempty"`
+	ID                string            `json:"id"`
+	WorkspaceID       string            `json:"workspace_id"`
+	SubmittedByUserID string            `json:"submitted_by_user_id,omitempty"`
+	GitURL            string            `json:"git_url,omitempty"`
+	GitRef            string            `json:"git_ref,omitempty"`
+	XcodeVersion      string            `json:"xcode_version"`
+	BuildCommand      string            `json:"build_command"`
+	SigningTeamID     string            `json:"signing_team_id,omitempty"`
+	EnvVars           map[string]string `json:"env_vars,omitempty"`
+	Status            Status            `json:"status"`
+	StatusNote        string            `json:"status_note,omitempty"`
+	ExitCode          int32             `json:"exit_code"`
+	Webhook           *Webhook          `json:"webhook,omitempty"`
+	SubmittedAt       time.Time         `json:"submitted_at"`
+	StartedAt         *time.Time        `json:"started_at,omitempty"`
+	FinishedAt        *time.Time        `json:"finished_at,omitempty"`
 	// Job is what ADR 0003 added to a build.
 	Job
-	// ProviderAttemptID is the attempt_id workloads-svc gave us when we
-	// dispatched. billing-svc keeps one settlement per build and attempt id.
+	// Hold is the credit the build was ordered with. Nil for a build from before orders
+	// took credit: it ends without a charge.
+	Hold *Hold `json:"credit,omitempty"`
+	// ProviderAttemptID is the attempt_id workloads-svc gave us when we dispatched.
 	ProviderAttemptID string `json:"-"`
-	// ProviderID is the daemon that ran the build, learned from the
-	// workloads-svc status callback. Needed to attribute the build's metered
-	// minutes to the right provider's earnings (#744). "" until a status
-	// callback that carries it arrives.
+	// ProviderID is the Mac that ran the build, learned from the status callback of
+	// workloads-svc. The charge names it, because its owner is paid from that.
 	ProviderID string `json:"-"`
-	// SettleDue is set while a finished build still has to be paid for: the
-	// earliest time for the next attempt. It is stored together with the final
-	// status and goes away only when billing has accepted the build, which
-	// SettledAt then records (#843). Both are nil for a build that is not paid
-	// for (paysProvider) and for one that ended before these fields existed.
+	// SettleDue is the outbox: billing-svc has not heard yet how the build ended, and this is
+	// the earliest time to tell it. It is stored together with the final status and goes away
+	// only when billing-svc has answered, which SettledAt then records (#843).
 	SettleDue *time.Time `json:"-"`
 	SettledAt *time.Time `json:"-"`
 	// WithdrawDue is set while workloads-svc has not confirmed that it dropped a
 	// build the gateway ended on its own. Until then a provider could get it.
 	WithdrawDue bool `json:"-"`
 }
+
+// Hold is what a build holds on its customer's balance (ADR 0004). The store keeps it in a
+// column of its own: a pod of the release before writes the rest back without what it does
+// not know, and credit would then stay reserved for ever.
+type Hold struct {
+	// Open says that billing-svc may still hold credit for the build. Charged is final when
+	// it is false.
+	Open bool `json:"open"`
+	credit.Hold
+	// APIKey is the id of the key the build was ordered with, or its name in the settings.
+	APIKey string `json:"-"`
+	// AskedAt is when the credit was asked for the last time.
+	AskedAt time.Time `json:"-"`
+	// End is stored with the final status, so that every call that closes the hold says the
+	// same. Empty also after a pod of the release before has ended the build.
+	End HoldEnd `json:"-"`
+}
+
+// HoldEnd is how a hold is closed.
+type HoldEnd string
+
+const (
+	EndFree    HoldEnd = "free"
+	EndCharged HoldEnd = "charged"
+)
 
 // The platforms of a build. An order without one is for the iPhone.
 const (

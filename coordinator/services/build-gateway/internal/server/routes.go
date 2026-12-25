@@ -51,6 +51,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
@@ -345,6 +346,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		WebhookURL:    body.WebhookURL,
 		WebhookSecret: body.WebhookSecret,
 		Key:           key,
+		APIKey:        id.KeyName,
 
 		ArtifactPathsOnFailure: body.OnFailure,
 	}
@@ -572,7 +574,13 @@ func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int
 func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *builds.ErrValidation
 	var problem *archive.Problem
+	var no *credit.Refusal
 	switch {
+	case errors.As(err, &no):
+		noCredit(w, no)
+	case errors.Is(err, builds.ErrBillingUnavailable):
+		w.Header().Set("Retry-After", "10")
+		writeError(w, http.StatusServiceUnavailable, "billing_unavailable", builds.ErrBillingUnavailable.Error())
 	case errors.As(err, &ve):
 		refuse(w, http.StatusBadRequest, "validation_failed", ve.Error(), ve.Field)
 	case errors.Is(err, builds.ErrKeyReused):
@@ -632,6 +640,30 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		}
 		writeError(w, a.Status, code, a.Message)
 	}
+}
+
+// noCredit answers an order that got no credit. The numbers are whole numbers of
+// 0.000000001 GRID, as strings, because JSON readers round such large ones.
+func noCredit(w http.ResponseWriter, no *credit.Refusal) {
+	body := map[string]string{"error": no.Code}
+	status := http.StatusForbidden
+	switch no.Code {
+	case credit.Insufficient:
+		status = http.StatusPaymentRequired
+		body["needed"] = strconv.FormatInt(int64(no.Needed), 10)
+		body["available"] = strconv.FormatInt(int64(no.Available), 10)
+		body["message"] = fmt.Sprintf("not enough credit: this build reserves %s, the most it can cost within its timeout_secs, and your workspace has %s. "+
+			"Add credit, or order it with a smaller timeout_secs", no.Needed, no.Available)
+	case credit.TryLater:
+		status = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(no.RetryAfter/time.Second))))
+		body["reason"], body["message"] = no.Reason, no.Message
+	case credit.Frozen:
+		body["message"] = "the credit of your workspace is frozen, so it cannot order builds; write to support"
+	default:
+		body["message"] = no.Message
+	}
+	writeJSON(w, status, body)
 }
 
 const (
