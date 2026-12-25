@@ -19,6 +19,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/iogrid/iogrid/demo-device/internal/film"
+	browser "github.com/iogrid/iogrid/demo-device/internal/visitor"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -81,6 +83,9 @@ type visitor struct {
 	changed  []time.Time // when each state came
 	film     *film.Writer
 	lost     error
+	him      *browser.Visitor // when he tries the direct way
+	outer    int              // how many addresses of the open internet the machine has named to him
+	refused  error            // what he cannot take
 }
 
 func (v *visitor) verdict(right bool, format string, args ...any) {
@@ -155,7 +160,7 @@ func (v *visitor) run(app string, command []string) error {
 	for _, part := range []struct {
 		name string
 		do   func() error
-	}{{"fingers", v.fingers}, {"moving", v.moving}, {"keyboard", v.keyboard}, {"the glass", v.glass}, {"ways out", v.waysOut}, {"places", v.places},
+	}{{"fingers", v.fingers}, {"moving", v.moving}, {"the direct way", v.direct}, {"keyboard", v.keyboard}, {"the glass", v.glass}, {"ways out", v.waysOut}, {"places", v.places},
 		{"turns", v.turns}, {"a page", v.web}, {"the end of the app", v.crash}} {
 		fmt.Printf("--- %s, second %.0f\n", part.name, time.Since(v.from).Seconds())
 		if err := part.do(); err != nil {
@@ -226,7 +231,15 @@ func (v *visitor) read() {
 		} else {
 			var m map[string]any
 			_ = json.Unmarshal(raw, &m)
+			if v.him != nil {
+				v.refused = errors.Join(v.refused, v.him.Take(raw))
+			}
 			switch m["t"] {
+			case "candidate":
+				text, _ := m["ip"].(string)
+				if ip, err := netip.ParseAddr(text); err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+					v.outer++
+				}
 			case "state":
 				state, _ := m["state"].(string)
 				v.states, v.changed = append(v.states, state), append(v.changed, at)
@@ -562,6 +575,91 @@ func (v *visitor) moving() error {
 	}
 	v.measured("the_app_draws_a_second", strings.Join(draws, " "))
 	v.shot("moving")
+	return nil
+}
+
+// servers are those that build-gateway names when nobody has set others.
+var servers = []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
+
+// direct: the picture comes straight from the machine, and through the relay again when the visitor is silent. Both ends are in this
+// machine, so it says what our programs need for it, and whether the machine learns its outer address; nothing about two homes.
+func (v *visitor) direct() error {
+	from := time.Now()
+	him, err := browser.Meet(1, servers, func(m []byte) { v.send("%s", m) })
+	if err != nil {
+		return err
+	}
+	defer him.Close()
+	v.mu.Lock()
+	v.him, v.outer, v.refused = him, 0, nil
+	v.mu.Unlock()
+	defer func() { v.mu.Lock(); v.him = nil; v.mu.Unlock() }()
+	var first browser.Picture
+	select {
+	case first = <-him.Pictures:
+	case <-time.After(15 * time.Second):
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return errors.Join(errors.New("no picture comes directly within 15 s"), v.refused)
+	}
+	him.Sees()
+	v.measured("direct_until_the_first_picture_ms", ms(first.At.Sub(from)))
+	v.verdict(first.Key, "the direct way begins with a key frame")
+	clear := func() {
+		for len(him.Pictures) > 0 {
+			<-him.Pictures
+		}
+	}
+	var took []float64
+	for i := range 20 {
+		time.Sleep(1200 * time.Millisecond) // until nothing moves
+		clear()
+		at, x := time.Now(), 0.2+0.03*float64(i)
+		_ = him.Hand(fmt.Sprintf(`{"t":"touch","phase":"down","x":%.5f,"y":0.6,"id":0,"n":%d}`, x, 2*i+1))
+		select {
+		case p := <-him.Pictures:
+			took = append(took, ms(p.At.Sub(at)))
+		case <-time.After(3 * time.Second):
+		}
+		_ = him.Hand(fmt.Sprintf(`{"t":"touch","phase":"up","x":%.5f,"y":0.6,"id":0,"n":%d}`, x, 2*i+2))
+	}
+	v.measured("direct_touch_to_picture_ms", number(took))
+	v.verdict(len(took) == 20, "each touch over the direct way brings a picture")
+
+	if err := asks("moves"); err != nil {
+		return err
+	}
+	time.Sleep(2 * time.Second)
+	clear()
+	n, size := 0, 0
+	v.mu.Lock()
+	before := len(v.pictures)
+	v.mu.Unlock()
+	for end := time.After(8 * time.Second); end != nil; {
+		select {
+		case p := <-him.Pictures:
+			n++
+			size += len(p.Data)
+		case <-end:
+			end = nil
+		}
+	}
+	v.mu.Lock()
+	relayed, outer := len(v.pictures)-before, v.outer
+	v.mu.Unlock()
+	v.measured("direct_moving", map[string]any{"pictures_a_second": float64(n) / 8, "kbps": size / 1000})
+	v.verdict(n > 12*8, "it moves on the direct way")
+	v.verdict(relayed == 0, "the relay gets none meanwhile: %d", relayed)
+	v.verdict(outer > 0, "the machine knows its outer address")
+
+	at := time.Now()
+	him.Quiet()
+	back := v.until(5*time.Second, func() bool { return len(v.pictures) > before })
+	v.measured("back_on_the_relay_ms", ms(time.Since(at)))
+	v.mu.Lock()
+	key := back && v.pictures[before].key
+	v.mu.Unlock()
+	v.verdict(key, "when he is silent the pictures come through the relay again, from a key frame on")
 	return nil
 }
 
