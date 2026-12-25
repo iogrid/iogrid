@@ -66,11 +66,17 @@ struct CapabilityReportBody {
     /// source of truth; sent explicitly to keep the server shim trivial.
     gpu_enabled: bool,
     ios_build_enabled: bool,
+    /// Only where it is so: an older service does not know the word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    android_build_enabled: bool,
     /// Host macOS major version (0 = unknown / not macOS).
     host_macos_version: u32,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     host: Option<HostFacts>,
 }
+
+/// The slug for builds that came later than the others.
+const ANDROID: &str = "ANDROID_BUILD";
 
 impl CapabilityReportBody {
     /// Derives the per-capability booleans from the slug list so there's one
@@ -85,6 +91,7 @@ impl CapabilityReportBody {
             supported_types: report.supported_types.clone(),
             gpu_enabled: offers("GPU"),
             ios_build_enabled: offers("IOS_BUILD"),
+            android_build_enabled: offers(ANDROID),
             host_macos_version: report.host_macos_version,
             host: Some(report.host.clone()),
         }
@@ -125,19 +132,25 @@ pub async fn report_capabilities(
         report.provider_id
     );
     let mut body = CapabilityReportBody::new(report);
-    let sent = match send(http, &url, &body).await {
-        // providers-svc refuses a whole report for one word that it does not know.
-        Err(CapabilityReportError::BadStatus(400)) => {
+    // providers-svc refuses a whole report for one word that it does not know. The youngest
+    // goes first.
+    while let Err(e) = send(http, &url, &body).await {
+        let refused = matches!(e, CapabilityReportError::BadStatus(400));
+        if refused && body.android_build_enabled {
+            tracing::info!("the service does not know Android builds yet");
+            body.android_build_enabled = false;
+            body.supported_types.retain(|t| t != ANDROID);
+        } else if refused && body.host.is_some() {
             tracing::info!("the service does not know the facts about this machine yet");
             body.host = None;
-            send(http, &url, &body).await
+        } else {
+            return Err(e);
         }
-        sent => sent,
-    };
-    sent?;
+    }
     tracing::info!(
         provider_id = %report.provider_id,
         ios_build_enabled = body.ios_build_enabled,
+        android_build_enabled = body.android_build_enabled,
         host_macos_version = body.host_macos_version,
         "providers-svc capability record refreshed (#746)"
     );
@@ -268,12 +281,12 @@ mod tests {
         "cpu_logical_cores",
     ];
 
-    async fn report_to(known: &'static [&'static str]) -> Value {
+    async fn report_to(known: &'static [&'static str], types: &[&str]) -> Value {
         let (url, answers) = service(known);
         let report = CapabilityReport {
             coordinator_base_url: url,
             provider_id: "p".into(),
-            supported_types: vec!["BANDWIDTH".into()],
+            supported_types: types.iter().map(|t| (*t).into()).collect(),
             host_macos_version: 26,
             host: HostFacts::read(),
         };
@@ -285,7 +298,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_service_learns_what_this_machine_is() {
         let host = HostFacts::read();
-        let body = report_to(NEW).await;
+        let body = report_to(NEW, &["BANDWIDTH"]).await;
         assert_eq!(body["platform"], host.platform);
         assert_eq!(body["architecture"], host.architecture);
         assert_eq!(body["os_version"], host.os_version);
@@ -296,8 +309,37 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_service_that_knows_none_of_it_still_gets_the_rest() {
-        let body = report_to(OLD).await;
+        let body = report_to(OLD, &["BANDWIDTH"]).await;
         assert_eq!(body["host_macos_version"], 26);
+        assert_eq!(body.as_object().unwrap().len(), OLD.len());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_learns_of_android_builds_when_it_can() {
+        const YOUNGEST: &[&str] = &[
+            "supported_types",
+            "gpu_enabled",
+            "ios_build_enabled",
+            "android_build_enabled",
+            "host_macos_version",
+            "platform",
+            "architecture",
+            "os_version",
+            "daemon_version",
+            "total_memory_mib",
+            "cpu_model",
+            "cpu_logical_cores",
+        ];
+        let types = ["BANDWIDTH", "IOS_BUILD", ANDROID];
+        let body = report_to(YOUNGEST, &types).await;
+        assert_eq!(body["android_build_enabled"], true);
+        assert_eq!(body["supported_types"], serde_json::json!(types));
+        // An older one gets all that it knows, without the word.
+        let body = report_to(NEW, &types).await;
+        assert_eq!(body["supported_types"], serde_json::json!(types[..2]));
+        assert_eq!(body["ios_build_enabled"], true);
+        assert!(body["platform"].is_string());
+        let body = report_to(OLD, &types).await;
         assert_eq!(body.as_object().unwrap().len(), OLD.len());
     }
 }

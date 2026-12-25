@@ -66,8 +66,10 @@ func (h *hall) sees(what string, n int, ok func(got) bool) int {
 }
 
 // visited is a demo whose visitor sees the picture of the relay, and now wants the direct way.
-func visited(t *testing.T, codec string) *hall {
-	h := &hall{world: newWorld(t)}
+func visited(t *testing.T, codec string) *hall { return visitedAt(newWorld(t), codec) }
+
+func visitedAt(w *world, codec string) *hall {
+	h, t := &hall{world: w}, w.t
 	h.connected()
 	if hello := h.next(); hello.message["direct"] != true {
 		t.Errorf("hello does not say that the machine can be reached: %v", hello.message)

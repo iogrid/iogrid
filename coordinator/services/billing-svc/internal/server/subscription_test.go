@@ -22,6 +22,7 @@ func TestWorkloadTypeFromText(t *testing.T) {
 		{"DOCKER", commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER},
 		{"GPU", commonv1.WorkloadType_WORKLOAD_TYPE_GPU},
 		{"IOS_BUILD", commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD},
+		{"ANDROID_BUILD", commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD},
 		{"", commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED},
 		{"SOMETHING_NEW", commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED},
 	}
@@ -41,6 +42,7 @@ func TestTypePrefixFromEnum(t *testing.T) {
 		{commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER, "DOCKER"},
 		{commonv1.WorkloadType_WORKLOAD_TYPE_GPU, "GPU"},
 		{commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD, "IOS_BUILD"},
+		{commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD, "ANDROID_BUILD"},
 		// UNSPECIFIED means "no filter" → empty prefix.
 		{commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED, ""},
 	}
@@ -61,6 +63,7 @@ func TestTypeFilterRoundTrip(t *testing.T) {
 		commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
 		commonv1.WorkloadType_WORKLOAD_TYPE_GPU,
 		commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
+		commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD,
 	} {
 		prefix := typePrefixFromEnum(e)
 		if prefix == "" {

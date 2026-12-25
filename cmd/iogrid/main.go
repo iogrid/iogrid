@@ -1,4 +1,4 @@
-// iogrid — customer-facing CLI: iOS builds on Macs, and the P2P VPN.
+// iogrid — customer-facing CLI: builds of iPhone and Android apps, and the P2P VPN.
 //
 // Customers download the binary (installer/install-cli.sh, or the newest
 // GitHub release), then:
@@ -101,10 +101,10 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — iOS builds on Macs, and a P2P VPN for residential exit IPs
+	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, and a P2P VPN for residential exit IPs
 
 Usage:
-  iogrid build --command CMD      # build this folder on a Mac ("iogrid build --help")
+  iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
   iogrid login --api-key=KEY --customer-id=ID    # for the VPN; builds take IOGRID_API_KEY
   iogrid vpn connect --region <r> [--coordinator=URL]
   iogrid vpn run --region <r>     # connect + heartbeat-loop (recommended)

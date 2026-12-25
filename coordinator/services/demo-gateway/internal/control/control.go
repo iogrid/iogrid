@@ -66,6 +66,8 @@ type State struct {
 	UpTo    int    `json:"start_up_to_seconds,omitempty"`
 	Left    int    `json:"left_seconds,omitempty"`
 	Away    int    `json:"away_seconds,omitempty"`
+	// Platform is that of the phone. An older build-gateway does not say it.
+	Platform string `json:"platform,omitempty"`
 }
 
 // Ended is the State of a demo that is over.

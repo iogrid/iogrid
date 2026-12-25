@@ -6,6 +6,9 @@ work of its own; the messages between the two are in [`docs/contracts/demo-v1`](
 **Since 25 December section 12 holds:** pictures and fingers go directly between the machine and the visitor where they can. It
 overrules what section 5 says of WebRTC, and adds to the threats of section 9.
 
+**An app for Android** runs in an Android phone in a machine of its own ([ADR 0007](./0007-android-builds-and-demos.md)). The relay, the link, the
+limits and the page are the same. The page has a Back button then, and says which services of Google the phone does not have.
+
 **Marks.** READ = seen in the code on `main` at 72aa796c. MEASURED = with a test of this change. INFERRED, ASSUMED = not checked.
 
 ## Context

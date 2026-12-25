@@ -1,3 +1,5 @@
+import { platformOf, type Platform } from "@/lib/platform";
+
 import type { DemoState } from "./protocol";
 
 /** What the page says. One place, so that each word of the server has a sentence. */
@@ -20,7 +22,7 @@ export const REASONS: Record<string, Words> = {
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
-  switched_off: say("Demos are switched off at the moment.", "This affects all demos, not just yours. Please try again later."),
+  switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),
   interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
 };
 
@@ -54,9 +56,16 @@ export const UNHEARD = say(
   "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted within two minutes, along with everything you typed.",
 );
 
+/** What the phone is called. */
+const PHONES: Record<Platform, string> = { ios: "iPhone", android: "Android phone" };
+export const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(m ?? {})!] ?? "phone";
+
+/** An app for Android that needs one of these looks broken here, and is not. */
+export const NOT_IN_THE_ANDROID_PHONE =
+  "This Android phone has no Google services: signing in with Google, Google Maps and purchases do not work here. A video inside the app can stay black. That is because of this phone, not of the app.";
+
 /** The states of the device while there is no picture. How long all of them can take: startTakes. */
 const STEPS: Record<string, string> = {
-  booting: "The simulated iPhone is starting up.",
   installing: "The app is being installed.",
   launching: "The app is opening.",
   running: "The first picture is on its way.",
@@ -70,7 +79,10 @@ export const NOT_THERE: Record<string, string> = {
 
 /** What happens now, before the first picture. */
 export function waitingFor(s: DemoState, device?: string): string {
-  if (s.state !== "waiting") return (device && STEPS[device]) || "A Mac is preparing a fresh machine for you.";
+  if (s.state !== "waiting") {
+    if (device === "booting") return `The simulated ${phoneOf(s)} is starting up.`;
+    return (device && STEPS[device]) || "A Mac is preparing a fresh machine for you.";
+  }
   const { builds_before: n } = s;
   const builds = n === 1 ? "1 build is ahead of you" : n ? `${n} builds are ahead of you` : "";
   if (s.machine) {

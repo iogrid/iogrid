@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::images::{Broken, Image, Images, Job};
 use crate::make::Xcode;
+use crate::platform::Platform;
 use crate::Settings;
 
 /// Make the image with the Xcode of this Mac, or go on with the one that was begun.
@@ -84,7 +85,13 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     if lines.is_empty() {
         lines.push("no image is here".into());
     }
-    let tries = images.pausing();
+    let tries = images.pausing(Platform::Android);
+    lines.extend(
+        tries
+            .iter()
+            .map(|why| format!("the last try for Android: {why}")),
+    );
+    let tries = images.pausing(Platform::Ios);
     if let Some(job) = images.job() {
         lines.push(format!("now: {job}"));
     } else if !tries.is_empty() {
@@ -95,12 +102,36 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     lines
 }
 
-/// Delete the images for a version of Xcode, or all.
+/// Make the image for Android, or go on with the one that was begun. The owner's word is
+/// enough: it does not matter whether this Mac takes such builds now.
+pub async fn make_android(
+    settings: &Settings,
+    say: impl Fn(&str) + Send + Sync + Clone + 'static,
+) -> Result<(), String> {
+    settings.host.most_vms()?;
+    let images = Images::new(settings);
+    match images.wanted(Platform::Android).await? {
+        Some(job) => run(&images, &job, say).await,
+        None => {
+            say("the image for Android is here already");
+            Ok(())
+        }
+    }
+}
+
+/// What `delete` calls the images for Android.
+const ANDROID: &str = "android";
+
+/// Delete the images for a version of Xcode, those for `android`, or all.
 pub async fn delete(settings: &Settings, version: Option<&str>) -> Result<Vec<String>, String> {
     let images = Images::new(settings);
     let mut deleted = Vec::new();
     for image in images.here() {
-        if version.is_none_or(|v| v == image.record.xcode) {
+        let name = match image.record.platform {
+            Platform::Ios => &image.record.xcode,
+            Platform::Android => ANDROID,
+        };
+        if version.is_none_or(|v| v == name) {
             images.delete(&image.name).await?;
             deleted.push(format!("deleted: {}", line(&images, &image)));
         }
@@ -113,7 +144,10 @@ pub async fn delete(settings: &Settings, version: Option<&str>) -> Result<Vec<St
 
 fn line(images: &Images, image: &Image) -> String {
     let r = &image.record;
-    let what = if r.made_here() {
+    let what = if r.platform == Platform::Android {
+        let name = crate::android::image_name(r.recipe);
+        format!("Android ({name}), made here from {}", r.from)
+    } else if r.made_here() {
         format!(
             "Xcode {} ({}), {}, macOS {}, made here from {}",
             r.xcode, r.build, r.runtime, r.macos, r.from

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -56,6 +57,9 @@ func (h *SubmissionHandler) SubmitWorkload(
 	if err := validateWorkload(w); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	if err := validateAndroidBuild(w, in.GetAndroidBuild()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	w.Status = store.StatusQueued
 	if err := h.Store.CreateWorkload(ctx, w); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -69,10 +73,10 @@ func (h *SubmissionHandler) SubmitWorkload(
 	// Best-effort dispatch attempt. If no candidates are available the
 	// dispatcher updates the workload to REJECTED but submission is still
 	// reported as successful — the caller already has the id and can
-	// resubmit when capacity returns. An iOS build stays QUEUED until a Mac
+	// resubmit when capacity returns. A build stays QUEUED until a Mac
 	// fetches it; submitting the same build id again changes nothing (#843).
 	var attempt *dispatcher.Assignment
-	if h.Dispatcher != nil && w.Type != store.TypeIOSBuild {
+	if h.Dispatcher != nil && !w.IsBuild() {
 		a, err := h.Dispatcher.TryAssign(ctx, w)
 		if err != nil {
 			h.Log.Info("dispatcher could not place workload yet",
@@ -87,9 +91,9 @@ func (h *SubmissionHandler) SubmitWorkload(
 		w = got
 	}
 	out := workloadToProto(w)
-	if w.Type == store.TypeIOSBuild {
-		// The build-gateway has to know that the labels with which it demands
-		// something of the Mac are observed (ADR 0003).
+	if w.IsBuild() {
+		// The build-gateway has to know that what it demands of the Mac is observed
+		// (ADR 0003).
 		if out.Labels == nil {
 			out.Labels = map[string]string{}
 		}
@@ -128,7 +132,7 @@ func (h *SubmissionHandler) GetWorkload(
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
-	if w.Type == store.TypeIOSBuild {
+	if w.IsBuild() {
 		out, err := h.buildState(ctx, w)
 		if err != nil {
 			return nil, mapStoreErr(err)
@@ -141,7 +145,7 @@ func (h *SubmissionHandler) GetWorkload(
 	}), nil
 }
 
-// buildState is GetWorkload for an iOS build: what the build-gateway, its only
+// buildState is GetWorkload for a build: what the build-gateway, its only
 // caller, needs to bring its own record up to date (#843), and nothing else. So
 // no source, no command, no customer, and no attempt id, with which a provider
 // reports its result. The provider is named once the build is over and can be
@@ -308,8 +312,11 @@ func validateWorkload(w *store.Workload) error {
 	if w.IOSBuild != nil {
 		specs++
 	}
+	if w.AndroidBuild != nil {
+		specs++
+	}
 	if specs != 1 {
-		return errors.New("exactly one of bandwidth|docker|gpu|ios_build payloads must be set")
+		return errors.New("exactly one of bandwidth|docker|gpu|ios_build|android_build payloads must be set")
 	}
 	switch w.Type {
 	case store.TypeBandwidth:
@@ -339,11 +346,59 @@ func validateWorkload(w *store.Workload) error {
 		if w.IOSBuild.RepoURL != "" && w.IOSBuild.BuildCommand == "" && len(w.IOSBuild.BuildCommands) == 0 {
 			return errors.New("ios_build.build_command required when repo_url is set")
 		}
+	case store.TypeAndroidBuild:
+		if w.AndroidBuild == nil {
+			return errors.New("workload.type=android_build requires android_build payload")
+		}
 	default:
 		return errors.New("unknown workload.type")
 	}
 	return nil
 }
+
+// validateAndroidBuild refuses what docs/contracts/builds-v1 refuses. Each of these would
+// else end at a Mac, or bring private code to one that is not trusted.
+func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest) error {
+	if w.Type != store.TypeAndroidBuild {
+		return nil
+	}
+	switch in.GetSource() {
+	case workloadsv1.BuildSource_BUILD_SOURCE_GIT:
+		u, err := url.Parse(in.GetRepoUrl())
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return errors.New("android_build.repo_url must be an https:// address without a login")
+		}
+	case workloadsv1.BuildSource_BUILD_SOURCE_UPLOAD:
+		if in.GetRepoUrl() != "" {
+			return errors.New("android_build has an uploaded source and a repo_url")
+		}
+		if in.GetAnyOwner() {
+			return errors.New("android_build: an uploaded source is private, it is for trusted providers only")
+		}
+	default:
+		return errors.New("android_build.source required")
+	}
+	switch {
+	case in.GetBuildCommand() == "":
+		return errors.New("android_build.build_command required")
+	case in.GetImage() == "":
+		return errors.New("android_build.image required")
+	case in.GetCpu() == 0 || in.GetMemoryMib() == 0 || in.GetTimeoutSecs() == 0:
+		return errors.New("android_build.cpu, memory_mib and timeout_secs required")
+	case in.GetMemoryMib() > maxMachineMiB || in.GetTimeoutSecs() > maxBuildSecs:
+		return errors.New("android_build: more memory or time than a machine can have")
+	case w.Labels["build_id"] == "":
+		return errors.New("android_build needs the label build_id")
+	}
+	return nil
+}
+
+// Far above what build-gateway orders. A number beyond them is a mistake, and could turn
+// into a negative one where it is added up.
+const (
+	maxMachineMiB = 1 << 20
+	maxBuildSecs  = 24 * 60 * 60
+)
 
 func mapStoreErr(err error) error {
 	switch {

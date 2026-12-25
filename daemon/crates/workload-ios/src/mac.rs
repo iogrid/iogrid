@@ -51,6 +51,9 @@ pub(crate) struct Tools {
     pub(crate) plutil: String,
     pub(crate) tmutil: String,
     pub(crate) caffeinate: String,
+    pub(crate) arch: String,
+    /// The Rosetta that macOS lends to a machine with Linux.
+    pub(crate) rosetta: PathBuf,
     /// The Mac's own Xcode.
     pub(crate) xcode: PathBuf,
     /// The user who has to own the tools: root. `None` asks for nothing.
@@ -81,6 +84,8 @@ impl Default for Tools {
             plutil: program("/usr/bin", "plutil"),
             tmutil: program("/usr/bin", "tmutil"),
             caffeinate: program("/usr/bin", "caffeinate"),
+            arch: program("/usr/bin", "arch"),
+            rosetta: "/Library/Apple/usr/libexec/oah/RosettaLinux/rosetta".into(),
             xcode: XCODE.into(),
             owner: (!stand_in).then_some(0),
         }

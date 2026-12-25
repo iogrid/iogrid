@@ -8,7 +8,8 @@ use std::time::Duration;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::{mac, ours, Settings, PREFIX};
+use crate::platform::Platform;
+use crate::{mac, Settings};
 
 #[derive(Debug)]
 pub(crate) struct Native {
@@ -36,7 +37,7 @@ impl Native {
     }
 
     pub(crate) fn folder(&self, build: Uuid) -> PathBuf {
-        self.root.join(format!("{PREFIX}{build}"))
+        self.root.join(format!("{}{build}", Platform::Ios.prefix()))
     }
 
     /// Make the folder of a build. Only the owner's account can look into it.
@@ -74,7 +75,7 @@ impl Native {
         for root in [self.root.clone(), std::env::temp_dir()] {
             let entries = std::fs::read_dir(&root).into_iter().flatten().flatten();
             for entry in entries {
-                let build = entry.file_name().to_str().and_then(ours);
+                let build = entry.file_name().to_str().and_then(Platform::of_build);
                 // A link of that name is not ours.
                 let folder = entry.file_type().is_ok_and(|t| t.is_dir());
                 if folder && build.is_some() {

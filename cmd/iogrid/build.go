@@ -33,32 +33,36 @@ const (
 	exitCancelled = 130
 )
 
-const buildUsage = `iogrid build — run an iOS build on a Mac and get the result back
+const buildUsage = `iogrid build — build an app for the iPhone or for Android and get the result back
 
 Usage:
   iogrid build --command CMD [options]
   iogrid build --attach BUILD_ID [--out DIR]
 
-It packs the present folder without what .gitignore names, sends it to a trusted
-Mac, shows the log, and downloads the results. If the connection is lost it goes on
-by itself. Ctrl-C cancels the build, and so does ioGrid when the tool is away for more
+It packs the present folder without what .gitignore names, sends it to a trusted Mac
+(for Android to a Linux machine on one), shows the log, and downloads the results. If
+the connection is lost it goes on by itself. Ctrl-C cancels the build, and so does ioGrid when the tool is away for more
 than 5 minutes.
 
 Options:
   --command CMD         what to run, in the project folder, with bash
+  --platform NAME       ios (default) or android
   --dir DIR             the project folder (default: the present one)
   --result PATTERN      what to bring back, relative to the project folder; can be
                         repeated. * matches in one folder, ** any number of folders
-                        (default: .ipa, .xcarchive and simulator .app under build/)
+                        (default: .ipa, .xcarchive and simulator .app under build/; for
+                        Android .apk, .aab, mapping.txt and test reports where Gradle puts them)
   --no-results          bring nothing back
   --out DIR             where the results go (default: iogrid-results)
-  --xcode VERSION       see https://build.iogrid.org/v1/xcode-versions (default: latest)
+  --xcode VERSION       see https://build.iogrid.org/v1/xcode-versions (default: latest);
+                        not for Android
   --env NAME[=VALUE]    a setting for the build; without a value the one from your
                         environment. Shown in answers and logs
   --secret NAME         a secret for the build. Its value comes from your environment,
-                        never from the command line; *** stands for it in the log
+                        never from the command line; *** stands for it in the log. Not for
+                        the key that signs an Android app: sign the result at home
   --timeout DURATION    limit for the build, from its begin to its results, 1m to 2h (default: 1h)
-  --max-wait DURATION   cancel if no Mac has begun by then (default: 24h). With --attach
+  --max-wait DURATION   cancel if no machine has begun by then (default: 24h). With --attach
                         only the tool ends
   --allow-key-file PATH send this file although it looks like a key or has a token in
                         it; can be repeated
@@ -92,6 +96,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 type buildOptions struct {
 	command, dir, out, xcode, attach string
+	platform                         string // "android", or "" for the iPhone: only then an older service takes the order
 	results, allow                   listFlag
 	env, secrets                     map[string]string
 	noResults, detach                bool
@@ -149,6 +154,7 @@ func parseBuild(args []string) (*buildOptions, error) {
 	fs.StringVar(&o.dir, "dir", ".", "")
 	fs.StringVar(&o.out, "out", "iogrid-results", "")
 	fs.StringVar(&o.xcode, "xcode", "", "")
+	fs.StringVar(&o.platform, "platform", "ios", "")
 	fs.StringVar(&o.attach, "attach", "", "")
 	fs.Var(&o.results, "result", "")
 	fs.Var(&o.allow, "allow-key-file", "")
@@ -163,6 +169,16 @@ func parseBuild(args []string) (*buildOptions, error) {
 	}
 	if fs.NArg() > 0 {
 		return nil, usagef("unexpected %q; the command goes behind --command, in quotes", fs.Arg(0))
+	}
+	switch o.platform {
+	case "ios":
+		o.platform = ""
+	case android:
+		if o.xcode != "" {
+			return nil, usagef("--xcode is not for Android: the project's Gradle files name its versions")
+		}
+	default:
+		return nil, usagef("--platform is ios or android")
 	}
 	switch {
 	case o.detach && o.attach != "":
@@ -184,6 +200,7 @@ func parseBuild(args []string) (*buildOptions, error) {
 		return nil, usagef("--no-results and --result exclude each other")
 	case o.noResults:
 		o.results = listFlag{}
+	case o.platform == android: // without patterns the service has its own
 	case len(o.results) == 0:
 		o.results = listFlag{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}
 	}
@@ -221,8 +238,22 @@ func parseBuild(args []string) (*buildOptions, error) {
 		if value == "" {
 			return nil, usagef("the secret %s is empty; is it set?", name)
 		}
+		if o.platform == android && signsApps(name, value) {
+			return nil, usagef("the secret %s looks like the key that signs your app, or its password. That key stays with you:\n"+
+				"  the build returns the app without a signature, and you sign it at home", name)
+		}
 	}
 	return o, nil
+}
+
+const android = "android"
+
+// hostOf is what the texts call the machine that a build of the platform runs on.
+func hostOf(platform string) string {
+	if platform == android {
+		return "machine"
+	}
+	return "Mac"
 }
 
 // cmdBuild returns the exit code.
@@ -384,7 +415,7 @@ func startAndFollow(ctx context.Context, c *buildClient, o *buildOptions, id *st
 	var begun atomic.Bool
 	go func() {
 		defer close(shown)
-		showWaiting(ctx, c, *id, o.maxWait, &begun, cancel)
+		showWaiting(ctx, c, *id, hostOf(o.platform), o.maxWait, &begun, cancel)
 	}()
 	defer func() { cancel(nil); <-shown }() // it says nothing after the end
 	if o.inGitHub {
@@ -417,12 +448,16 @@ func start(ctx context.Context, c *buildClient, o *buildOptions, id *string) err
 	}
 	src, err := pack(ctx, dir, skip, allowed)
 	if err != nil {
+		var keys *keyFilesError
+		if errors.As(err, &keys) && o.platform == android {
+			return fmt.Errorf("%w\n  The key that signs your app stays with you: the build returns the app without a\n  signature, and you sign it at home", err)
+		}
 		return err
 	}
 	defer os.Remove(src.path)
 	c.say("packed %d files, %s", src.files, megabytes(src.size))
 	order := buildRequest{
-		Source: "upload", BuildCommand: o.command, XcodeVersion: o.xcode, EnvVars: o.env, Secrets: o.secrets,
+		Platform: o.platform, Source: "upload", BuildCommand: o.command, XcodeVersion: o.xcode, EnvVars: o.env, Secrets: o.secrets,
 		ArtifactPaths: o.results, TimeoutSecs: int(o.timeout / time.Second),
 	}
 	if !o.detach {
@@ -451,7 +486,7 @@ type endBuild struct{ error }
 
 func (e endBuild) Unwrap() error { return e.error }
 
-// noticed is a log that says when something came: only a build that a Mac has begun has one.
+// noticed is a log that says when something came: only a build that has begun has one.
 type noticed struct {
 	io.Writer
 	begun *atomic.Bool
@@ -462,10 +497,10 @@ func (n noticed) Write(p []byte) (int, error) {
 	return n.Writer.Write(p)
 }
 
-// showWaiting tells what the build waits for, until a Mac has it, and calls cancel
-// if that takes longer than maxWait (0: no limit of ours). Until the build ends it goes on
+// showWaiting tells what the build waits for, until a host, a Mac or for Android a machine, has it,
+// and calls cancel if that takes longer than maxWait (0: no limit of ours). Until the build ends it goes on
 // asking, which tells the service that the tool is still there.
-func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Duration, begun *atomic.Bool, cancel context.CancelCauseFunc) {
+func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait time.Duration, begun *atomic.Bool, cancel context.CancelCauseFunc) {
 	since, shown, say := time.Now(), "", c.say
 	quiet := *c // follow tells when the service is away
 	quiet.say = func(string, ...any) {}
@@ -480,15 +515,18 @@ func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Du
 		if ctx.Err() != nil || err == nil && b.ended() {
 			return // the log says the same
 		}
-		now, pause := "a Mac has the build", statusEvery
+		if err == nil {
+			host = hostOf(b.Platform) // with --attach only the service knows it
+		}
+		now, pause := "a "+host+" has the build", statusEvery
 		switch {
 		case err != nil && maxWait > 0 && time.Since(since) >= maxWait:
 			if begun.Load() {
 				maxWait = 0
 				continue
 			}
-			// No endBuild: a Mac may have begun, and somebody may still attach to it.
-			cancel(fmt.Errorf("after %s the service does not say whether a Mac has begun", maxWait))
+			// No endBuild: one may have begun, and somebody may still attach to it.
+			cancel(fmt.Errorf("after %s the service does not say whether a %s has begun", maxWait, host))
 			return
 		case err != nil:
 			// Only follow decides what is final. Until then the service has to hear of us, or
@@ -500,12 +538,12 @@ func showWaiting(ctx context.Context, c *buildClient, id string, maxWait time.Du
 				now += fmt.Sprintf(" (place %d in the queue)", b.QueuePosition)
 			}
 			if maxWait > 0 && time.Since(since) >= maxWait {
-				cancel(endBuild{fmt.Errorf("no Mac has begun within %s (%s)", maxWait, b.WaitingReason)})
+				cancel(endBuild{fmt.Errorf("no %s has begun within %s (%s)", host, maxWait, b.WaitingReason)})
 				return
 			}
 		case b.Status == "running":
 			pause = signEvery
-			maxWait = 0 // it may wait once more, but a Mac has begun
+			maxWait = 0 // it may wait once more, but one has begun
 		}
 		if now != shown {
 			say("%s", now)

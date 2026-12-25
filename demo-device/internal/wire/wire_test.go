@@ -51,13 +51,15 @@ func readContract(t *testing.T) (c contract) {
 func TestContract(t *testing.T) {
 	file := readContract(t)
 	ours := map[string]func() []byte{
-		"hello": func() []byte { return Hello(Form{1206, 2622, "avc1.640032"}, 3, "iPhone 17", false) },
-		"hello of a device that can be reached directly": func() []byte { return Hello(Form{800, 1744, "avc1.42e028"}, 2, "iPhone 17", true) },
+		"hello": func() []byte { return Hello(Form{1206, 2622, "avc1.640032"}, Device{Name: "iPhone 17", Scale: 3}) },
+		"hello of a device that can be reached directly": func() []byte {
+			return Hello(Form{800, 1744, "avc1.42e028"}, Device{Name: "iPhone 17", Scale: 2, Direct: true})
+		},
 		"offer":                   func() []byte { return Offer(1, deviceEnd) },
 		"candidate of the device": func() []byte { return Candidate(1, netip.MustParseAddrPort("203.0.113.7:50000")) },
 		"back to the relay":       func() []byte { return ByRelay(1) },
 		"what went directly":      func() []byte { return Sent(1, 150, 1250000) },
-		"hello with JPEG":         func() []byte { return Hello(Form{402, 874, "jpeg"}, 1, "iPhone 17", false) },
+		"hello with JPEG":         func() []byte { return Hello(Form{402, 874, "jpeg"}, Device{Name: "iPhone 17", Scale: 1}) },
 		"state":                   func() []byte { return State("launching") },
 		"keyboard":                func() []byte { return Keyboard(true) },
 		"a key frame of H.264": func() []byte {

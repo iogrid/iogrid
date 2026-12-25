@@ -117,7 +117,7 @@ else. Handlers are in
 | `POST /customer/workloads` | workspace id | member of the workspace |
 | | workload id, submitting user | ignored, set by us |
 | | `labels` | `build_id`, `dispatched_*` and `result_*` are refused (400), and removed from the answer. workloads-svc itself takes `build_id` only with the dispatch token |
-| | type iOS build, or its payload | refused (400), with a text that names `POST /v1/builds` of `build.iogrid.org`, the only way in for iOS builds. workloads-svc itself takes one only with the dispatch token |
+| | type iOS or Android build, or the payload of one | refused (400), with a text that names `POST /v1/builds` of `build.iogrid.org`, the only way in for builds. workloads-svc itself takes one only with the dispatch token |
 | | `docker.env`, `gpu.env` | none needed: they go into the customer's own container, no service reads them |
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
@@ -160,13 +160,16 @@ else. Handlers are in
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}` | API key for iOS builds, given out by the operator; builds of the key's workspace only. iOS builds enter nowhere else |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
 | | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
 | | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
+| | `PUT /v1/builds/{id}/signed/{result}` | the same API key. The body has to be the result of that build with a signature added, else 422 ([the contract](../contracts/builds-v1/README.md#7-the-install-link)) |
+| | `POST /v1/install-links/download` | no account: the reference of a link for an Android app, in the body, as in the next row. It gives five addresses in 24 hours. Only the origin of the website may read the answer in a browser |
+| | `GET`, `HEAD /v1/install-files/{secret}/{name}.apk` | the address itself: 256 random bits, one file, ten minutes. The browser of a phone sends no key with a download, so this one right stands in the path. It is in no log and no trace of ours. **Do not switch on an access log at the edge for these paths.** 300 requests per address and minute |
 | | `POST /v1/install-links/lookup`, `POST /v1/installs` | no account: the reference of a link in the body, 256 random bits, 24 hours, used once; the same `attempt` again gets the same answer ([ADR 0005](../adr/0005-install-links.md)). 300 requests per link and minute; no limit by address. Only the origin of the website may read the answer of the first one in a browser, that of the second none. With the row below at most 4 of them ask the database at a time, the others wait |
 | | `GET /v1/installs/current/app`, `…/rights` | the installation key that `POST /v1/installs` gave; one file only. 300 requests per key and minute |
 | | `GET /v1/installs/current`, `POST /v1/installs/events` | the same key. A report is checked and not kept |

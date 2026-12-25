@@ -62,6 +62,7 @@ export const WorkloadTypeNames: Record<number, string> = {
   2: "WORKLOAD_TYPE_DOCKER",
   3: "WORKLOAD_TYPE_GPU",
   4: "WORKLOAD_TYPE_IOS_BUILD",
+  5: "WORKLOAD_TYPE_ANDROID_BUILD",
 };
 
 /**

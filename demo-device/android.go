@@ -1,0 +1,329 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/android"
+	"github.com/iogrid/iogrid/demo-device/internal/direct"
+	"github.com/iogrid/iogrid/demo-device/internal/h264"
+	"github.com/iogrid/iogrid/demo-device/internal/paint"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
+)
+
+// The phone with Android (docs/contracts/demo-v1, "Which phone"). The connection, the direct way, the queue of the visitor's
+// fingers and the pace of the pictures are the same as for an iPhone. What is different is here: the phone itself
+// (internal/android) and that its pictures are encoded in this program (internal/paint).
+
+// robot is that phone in a demo.
+type robot struct {
+	*demo
+	phone *android.Phone
+	paint *paint.Painter
+	hand  *android.Eye
+	app   android.App
+
+	news  chan struct{} // one of the next two has changed
+	sight sync.Mutex    // around them
+	front string        // the activity on the glass
+	runs  bool          // the app
+
+	backs []time.Time // when the app was brought back lately; only watch has it
+}
+
+func (d *demo) forAndroid() error {
+	form := android.Usual
+	r := &robot{demo: d, news: make(chan struct{}, 1), phone: &android.Phone{Form: form, Programs: d.sources, Log: d.log}}
+	r.paint = &paint.Painter{New: encoder(d.sources), Picture: d.picture, Form: func(f wire.Form) { d.said(heard{Form: f}) }}
+	r.paint.Start(d.pace.kbps())
+	d.device = wire.Device{Name: "Android 14", Scale: float64(form.DPI) / 160, Direct: direct.Allowed(), Platform: wire.Android}
+	d.form = wire.Form{Width: form.Width, Height: form.Height, Codec: "avc1.42c01f"} // the first picture brings the real one
+	d.visit = r.show
+	return nil
+}
+
+// tell takes the orders that an iPhone's screen program takes as well.
+func (r *robot) tell(format string, args ...any) {
+	switch format {
+	case "show":
+		r.paint.Show()
+	case "keyframe":
+		r.paint.Key()
+	case "kbps %d":
+		r.paint.Rate(args[0].(int))
+	case "codec %s":
+		r.paint.JPEG(args[0] == "jpeg")
+	}
+}
+
+// show prepares the phone, and gives it to the visitor as soon as the app is open.
+func (r *robot) show(ctx context.Context) (err error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	var beside sync.WaitGroup
+	defer func() {
+		// A step that was stopped knows only that it was stopped.
+		if cause := context.Cause(ctx); err != nil && cause != nil {
+			err = cause
+		}
+		stop(nil)
+		beside.Wait()
+		// The machine is there for this one demo, so nobody needs what Android has not written down yet.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := r.phone.Stop(ctx, false); err != nil {
+			r.log("the phone is not off: %v", err)
+		}
+	}()
+	from := time.Now()
+	if err := r.phone.Start(ctx); err != nil {
+		return err
+	}
+	if err := r.phone.Ours(ctx); err != nil {
+		return err
+	}
+	if err := r.phone.Rest(ctx); err != nil {
+		return err
+	}
+	if r.hand, err = r.phone.Look(ctx, android.Seen{Glass: r.sees, Front: r.isFront, Alive: r.isAlive}); err != nil {
+		return err
+	}
+	r.log("the phone is ready: %.1f s", time.Since(from).Seconds())
+
+	// What is in the app can read the key where this program began. By then the key has to be worth nothing.
+	select {
+	case <-r.spent:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	r.say(installing)
+	if r.app, err = r.phone.Install(ctx, r.demo.app, r.work); err != nil {
+		return err
+	}
+	r.hand.App(r.app.Package)
+	r.say(launching)
+	from = time.Now()
+	if err := r.phone.Open(ctx, r.app, true); err != nil {
+		return err
+	}
+	seen := r.appears(ctx)
+	r.log("the app has started: %.1f s", time.Since(from).Seconds())
+	r.give(r)
+	r.opened(seen)
+	r.log("the visitor has the phone")
+
+	beside.Go(func() {
+		if err := r.paint.Run(ctx); err != nil {
+			stop(err)
+		}
+	})
+	beside.Go(func() { r.watch(ctx) })
+	beside.Go(func() { r.act(ctx) })
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-r.hand.Ended:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+}
+
+func (r *robot) sees(g android.Glass) { r.paint.Take(g.Width, g.Height, g.Stride, g.Pixels) }
+
+func (r *robot) isAlive(yes bool) {
+	r.sight.Lock()
+	r.runs = yes
+	r.sight.Unlock()
+	r.look()
+}
+
+func (r *robot) isFront(component string) {
+	r.sight.Lock()
+	r.front = component
+	r.sight.Unlock()
+	r.look()
+}
+
+func (r *robot) look() {
+	select {
+	case r.news <- struct{}{}:
+	default:
+	}
+}
+
+// here says whether the app has the glass, or something of Android that belongs to it, and whether it runs.
+func (r *robot) here() (front, runs bool) {
+	r.sight.Lock()
+	defer r.sight.Unlock()
+	return strings.HasPrefix(r.front, r.app.Package+"/") || android.Beside(r.front), r.runs
+}
+
+var toBeSeen = 15 * time.Second // after a start; another one in tests
+
+// appears waits until the app is on the glass.
+func (r *robot) appears(ctx context.Context) bool {
+	for end := time.Now().Add(toBeSeen); time.Now().Before(end) && ctx.Err() == nil; wait(ctx, 50*time.Millisecond) {
+		if front, runs := r.here(); front && runs {
+			return true
+		}
+	}
+	return false
+}
+
+// watch says when the app has stopped, and brings it back when the visitor has left it.
+func (r *robot) watch(ctx context.Context) {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.news:
+		case <-tick.C:
+			if _, changed := r.pace.again(time.Now()); changed {
+				r.tune()
+			}
+		}
+		r.mu.Lock()
+		state := r.state
+		r.mu.Unlock()
+		front, runs := r.here()
+		switch {
+		case state == running && !runs:
+			r.log("the app has stopped")
+			r.say(appStopped)
+		case state == appStopped && runs && front:
+			r.log("the app is on the glass after all")
+			r.say(running)
+		case state == running && !front:
+			r.left()
+		}
+	}
+}
+
+// left brings the app back: something else is on the glass, and that is not for the visitor.
+func (r *robot) left() {
+	now := time.Now()
+	r.backs = slices.DeleteFunc(r.backs, func(at time.Time) bool { return now.Sub(at) > 10*time.Second })
+	switch n := len(r.backs); {
+	case n >= 5:
+		r.log("the app does not stay on the glass")
+		r.say(appStopped)
+	case n > 0 && now.Sub(r.backs[n-1]) < time.Second: // it is still on its way
+	default:
+		r.backs = append(r.backs, now)
+		r.hands.put(wire.Message{T: back})
+	}
+}
+
+var androidKeys = map[string]int{
+	"enter": android.Enter, "delete": android.Delete, "tab": android.Tab, "escape": android.Escape,
+	"arrow-up": android.Up, "arrow-down": android.Down, "arrow-left": android.Left, "arrow-right": android.Right,
+}
+
+// his says whether what the visitor does is for the app: it has the glass, and nobody has said that it stopped.
+func (r *robot) his() bool {
+	r.mu.Lock()
+	state := r.state
+	r.mu.Unlock()
+	front, runs := r.here()
+	return state == running && front && runs
+}
+
+// act does what the visitor wants, one thing after the other.
+func (r *robot) act(ctx context.Context) {
+	var down [2]bool // fingers
+	for {
+		m, err := r.hands.take(ctx)
+		if err != nil {
+			return
+		}
+		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
+			continue
+		}
+		// An app can open another program of the phone, and that one is not for him. Only a finger that was in the app is still lifted.
+		// To turn the phone or to start the app again does nothing in that program.
+		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; (m.T == "touch" || m.T == "text" || m.T == "key" || m.T == "button") && !lifts && !r.his() {
+			continue
+		}
+		switch m.T {
+		case "touch":
+			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
+				down[m.ID] = m.Phase != "up"
+				r.hand.Touch(m.Phase, m.ID, m.X, m.Y)
+			}
+		case "text":
+			r.write(m.Text)
+		case "key":
+			if code, ok := androidKeys[m.Key]; ok {
+				r.hand.Key(code)
+			}
+		case "button":
+			if m.Name == "back" { // home does nothing here
+				r.hand.Key(android.Back)
+			}
+		case back:
+			if err := r.phone.Open(ctx, r.app, false); err != nil && ctx.Err() == nil {
+				r.log("the app does not come back: %v", err)
+			}
+		case "rotate":
+			if m.To == "landscape" || m.To == "portrait" {
+				if err := r.phone.Turn(ctx, m.To == "landscape"); err != nil && ctx.Err() == nil {
+					r.log("the phone does not turn: %v", err)
+				}
+			}
+		case "restart":
+			r.restart(ctx)
+		}
+	}
+}
+
+// write types a text. The ends of its lines and fields are keys for an app, never letters.
+func (r *robot) write(text string) {
+	text = lineEnds.Replace(text)
+	for text != "" {
+		n := strings.IndexAny(text, "\n\t")
+		switch {
+		case n < 0:
+			r.hand.Text(text)
+			return
+		case n > 0:
+			r.hand.Text(text[:n])
+		}
+		if text[n] == '\n' {
+			r.hand.Key(android.Enter)
+		} else {
+			r.hand.Key(android.Tab)
+		}
+		text = text[n+1:]
+	}
+}
+
+func (r *robot) restart(ctx context.Context) {
+	r.say(launching)
+	if err := r.phone.Open(ctx, r.app, true); err != nil {
+		if ctx.Err() == nil {
+			r.log("the app does not start again: %v", err)
+			r.say(appStopped)
+		}
+		return
+	}
+	r.opened(r.appears(ctx))
+}
+
+func encoder(folder string) func(width, height, fps, kbps int) (paint.Encoder, error) {
+	return func(width, height, fps, kbps int) (paint.Encoder, error) {
+		e, err := h264.Open(filepath.Join(folder, h264.Library), width, height, fps, kbps)
+		if err != nil {
+			return nil, err // not an Encoder that is nil
+		}
+		return e, nil
+	}
+}

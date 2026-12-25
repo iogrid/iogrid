@@ -106,12 +106,19 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_RUNNER")]
     ios_runner: Option<RunnerChoice>,
 
-    /// How many iOS builds run on this Mac at the same time. Apple allows two
-    /// virtual machines.
+    /// Whether this Mac builds Android apps for others too (true or false), each in a
+    /// virtual machine with Linux of its own. It needs `--ios-runner tart`, or `off` for a
+    /// Mac that builds only these.
+    #[arg(long, env = "IOGRID_ANDROID_BUILDS", value_parser = BoolishValueParser::new())]
+    android_builds: Option<bool>,
+
+    /// How many builds run on this Mac at the same time. Apple allows two
+    /// virtual machines with macOS.
     #[arg(long, env = "IOGRID_IOS_MAX_BUILDS", value_parser = clap::value_parser!(u8).range(1..=2))]
     ios_max_builds: Option<u8>,
 
-    /// How many images with macOS and Xcode to keep, 50 to 85 GB each.
+    /// How many images with macOS and Xcode to keep, 50 to 85 GB each, and as many for
+    /// Android, 8 GB each.
     #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
     ios_keep_images: Option<usize>,
 
@@ -121,7 +128,7 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_WITHOUT_HOME_ADDRESS", value_parser = BoolishValueParser::new())]
     ios_without_home_address: Option<bool>,
 
-    /// Start no iOS build with less free disk space than this, in GB.
+    /// Start no build with less free disk space than this, in GB.
     #[arg(long, env = "IOGRID_IOS_MIN_FREE_GB")]
     ios_min_free_gb: Option<u64>,
 
@@ -175,7 +182,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// The images with macOS and Xcode for iOS builds on this Mac.
+    /// The images for builds on this Mac: with macOS and Xcode, and with Linux for Android.
+    #[command(visible_alias = "image")]
     IosImage {
         #[command(subcommand)]
         what: ImageCmd,
@@ -388,9 +396,13 @@ async fn ask_service(socket: &Path, what: Question) -> Result<()> {
             Question::Resume => Ask::Resume,
             Question::Quit => Ask::Quit,
             // The service has another working folder.
-            Question::Images(ImageCmd::Make { xcode: Some(app) }) => Ask::IosImage {
+            Question::Images(ImageCmd::Make {
+                xcode: Some(app),
+                android,
+            }) => Ask::IosImage {
                 what: ImageCmd::Make {
                     xcode: Some(std::path::absolute(app)?),
+                    android,
                 },
             },
             Question::Images(what) => Ask::IosImage { what },
@@ -511,6 +523,9 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     }
     if let Some(runner) = cli.ios_runner {
         config.ios_runner = runner;
+    }
+    if let Some(on) = cli.android_builds {
+        config.android_builds = on;
     }
     if let Some(most) = cli.ios_max_builds {
         config.ios_max_builds = most.into();
@@ -1369,6 +1384,8 @@ mod cli_tests {
             "70",
             "--ios-without-home-address",
             "true",
+            "--android-builds",
+            "yes",
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
@@ -1380,7 +1397,7 @@ mod cli_tests {
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);
-        assert!(cfg.ios_without_home_address);
+        assert!(cfg.ios_without_home_address && cfg.android_builds);
         assert!(Cli::try_parse_from(["iogridd", "--ios-max-builds", "3", "run"]).is_err());
         assert_eq!(cfg.vpn.wan_iface, "ens3");
         assert!(cfg.keep_awake);
@@ -1395,11 +1412,11 @@ mod cli_tests {
         fn look(folder: &Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(folder).unwrap().flatten() {
                 let path = entry.path();
-                if path.is_dir() {
-                    look(&path, found);
+                if path.ends_with("tests.rs") || path.ends_with("tests") {
                     continue;
                 }
-                if path.ends_with("tests.rs") {
+                if path.is_dir() {
+                    look(&path, found);
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();

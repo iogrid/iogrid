@@ -78,9 +78,9 @@ func emptyPG(t *testing.T) *pgxpool.Pool {
 func previousSchema(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	execPG(t, pool, `DROP TABLE build_macs`)
-	execPG(t, pool, `ALTER TABLE workloads DROP COLUMN given_back, DROP COLUMN not_begun, DROP COLUMN given_back_at`)
+	execPG(t, pool, `ALTER TABLE workloads DROP COLUMN given_back, DROP COLUMN not_begun, DROP COLUMN given_back_at, DROP COLUMN android_build_spec`)
 	execPG(t, pool, `ALTER TABLE workload_assignments DROP COLUMN delivered_at, DROP COLUMN last_seen_at`)
-	execPG(t, pool, `DROP INDEX idx_workloads_live_ios_builds`)
+	execPG(t, pool, `DROP INDEX idx_workloads_live_ios_builds, idx_workloads_live_builds`)
 	execPG(t, pool, `DELETE FROM goose_db_version WHERE version_id >= 2`)
 }
 
@@ -340,8 +340,8 @@ func TestPostgres_MigrationWhileInService(t *testing.T) {
 }
 
 // Pods of the previous release keep writing while the first new pod migrates.
-// Their statements (the store methods used here still send the same ones) must
-// wait, not fail: that release ignores the errors.
+// Their statements must wait, not fail: that release ignores the errors. The store
+// methods used here still send the same ones; the one that has changed since is written out.
 func TestPostgres_MigrationWhilePreviousReleaseRuns(t *testing.T) {
 	pool := emptyPG(t)
 	ctx := context.Background()
@@ -351,7 +351,8 @@ func TestPostgres_MigrationWhilePreviousReleaseRuns(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for n := 0; n < 12; n++ {
-		st := store.NewPostgres(openPG(t))
+		own := openPG(t)
+		st := store.NewPostgres(own)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -361,10 +362,13 @@ func TestPostgres_MigrationWhilePreviousReleaseRuns(t *testing.T) {
 					return
 				default:
 				}
-				w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "x"}}
-				a := &store.Assignment{ProviderID: "mac-1"}
-				err := st.CreateWorkload(ctx, w)
-				a.WorkloadID = w.ID
+				w := &store.Workload{ID: uuid.NewString()}
+				a := &store.Assignment{ProviderID: "mac-1", WorkloadID: w.ID}
+				_, err := own.Exec(ctx, `
+					INSERT INTO workloads (id, workspace_id, submitted_by_user_id, type, priority, status, submitted_at, started_at,
+						finished_at, labels, bandwidth_spec, docker_spec, gpu_spec, ios_build_spec, result)
+					VALUES ($1, '', '', 'ios_build', 'normal', 'queued', $2, NULL, NULL, '{}', NULL, NULL, NULL, '{"RepoURL": "x"}', NULL)
+					ON CONFLICT (id) DO NOTHING`, w.ID, time.Now())
 				err = errors.Join(err, st.CreateAssignment(ctx, a), st.UpdateWorkloadStatus(ctx, w.ID, store.StatusDispatched, ""))
 				a.LatestStatus = store.StatusSucceeded
 				err = errors.Join(err, st.UpdateAssignment(ctx, a))

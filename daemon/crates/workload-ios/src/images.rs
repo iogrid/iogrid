@@ -19,9 +19,11 @@ use tokio::io::AsyncRead;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::android::{self, Linux};
 use crate::mac::{self, Outside, Tools};
 use crate::make::{NoXcode, Xcode, BASE, GB, LOOK_GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
+use crate::platform::Platform;
 use crate::tart::{lock, Limits, NotReady};
 use crate::vm_host::Starter;
 use crate::{Settings, RESERVE_GB};
@@ -30,8 +32,6 @@ use crate::{Settings, RESERVE_GB};
 const IMAGE: &str = "iogridd-image-";
 /// An image on its way out, and one that is not whole.
 const OLD: &str = "iogridd-old-";
-/// The VM in which an image is made.
-pub(crate) const MAKING: &str = "iogridd-making";
 /// What an image was made of. It lies in the folder of the image.
 const RECORD: &str = "iogrid.json";
 /// See [`Record::slow`].
@@ -140,6 +140,9 @@ impl Ready {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Record {
+    /// Images from before there were two say nothing, and are for the iPhone.
+    #[serde(skip_serializing_if = "is_for_the_iphone")]
+    pub(crate) platform: Platform,
     /// Its version of Xcode, as the service writes it.
     pub(crate) xcode: String,
     /// The build number of that Xcode, for an image that was made here.
@@ -150,14 +153,14 @@ pub(crate) struct Record {
     pub(crate) macos: String,
     /// The image it was made from, or that it is.
     pub(crate) from: String,
-    /// See [`RECIPE`]. A ready-made image has none until its iPhone has started once, see
-    /// [`crate::make::warm`].
+    /// See [`RECIPE`], and [`android::RECIPE`]. A ready-made image has none until its iPhone
+    /// has started once, see [`crate::make::warm`].
     pub(crate) recipe: u32,
     /// The iPhone in it has never started. The image is good for builds, and a copy of it
     /// gets the start.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) cold: bool,
-    /// Why a build waits longer for a simulator than it could.
+    /// Why a build waits longer for a simulator than it could, or has no Android phone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) slow: String,
     /// What keeps CocoaPods from working in it. Empty: it works. `None`: nobody has looked.
@@ -168,6 +171,10 @@ pub(crate) struct Record {
     /// The steps that are done while it is being made.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) done: Vec<String>,
+}
+
+fn is_for_the_iphone(platform: &Platform) -> bool {
+    *platform == Platform::Ios
 }
 
 impl Record {
@@ -181,6 +188,7 @@ impl Record {
         write_whole(&folder.join(RECORD), &text)
     }
 
+    /// Made here with the Xcode of this Mac.
     pub(crate) fn made_here(&self) -> bool {
         !self.build.is_empty()
     }
@@ -190,9 +198,14 @@ impl Record {
         self.made_here() && (self.recipe < RECIPE || self.cold)
     }
 
+    /// Fetched as a whole. The one for Android never is, though it has no Xcode.
+    fn is_ready_made(&self) -> bool {
+        self.platform == Platform::Ios && !self.made_here()
+    }
+
     /// Ready-made, and its iPhone has never started.
     fn is_cold_as_fetched(&self) -> bool {
-        !self.made_here() && self.recipe < RECIPE
+        self.is_ready_made() && self.recipe < RECIPE
     }
 
     /// The same as `slow`, for the owner.
@@ -202,7 +215,11 @@ impl Record {
         } else {
             &self.slow
         };
-        (!why.is_empty()).then(|| format!("a build waits longer for its simulator: {why}"))
+        let words = || match self.platform {
+            Platform::Ios => format!("a build waits longer for its simulator: {why}"),
+            Platform::Android => format!("Android builds have no phone here: {why}"),
+        };
+        (!why.is_empty()).then(words)
     }
 
     /// What the owner has to know about CocoaPods.
@@ -210,8 +227,10 @@ impl Record {
         match self.pods.as_deref() {
             Some("") => None,
             Some(why) => Some(format!("CocoaPods does not work in it: {why}")),
-            None if self.made_here() => None,
-            None => Some("nobody has looked yet whether CocoaPods works in it".into()),
+            None if self.is_ready_made() => {
+                Some("nobody has looked yet whether CocoaPods works in it".into())
+            }
+            None => None,
         }
     }
 
@@ -237,6 +256,8 @@ pub(crate) enum Job {
     Make(Xcode),
     /// Fetch a ready-made one.
     Fetch(Ready),
+    /// Make the one for Android.
+    Android,
     /// Look into a ready-made one that is here, see [`crate::make::look`].
     Look(Ready),
     /// Start the iPhone in such a one for the first time, see [`crate::make::warm`].
@@ -249,15 +270,37 @@ impl Job {
         match self {
             Self::Make(x) => format!("{} {}", x.version, x.build),
             Self::Fetch(r) => r.pinned(),
+            Self::Android => android::image_name(android::RECIPE),
             Self::Look(r) => format!("look into {}", r.pinned()),
             Self::Warm(r) => format!("warm {}", r.pinned()),
         }
+    }
+
+    pub(crate) fn platform(&self) -> Platform {
+        match self {
+            Self::Make(_) | Self::Fetch(_) | Self::Look(_) | Self::Warm(_) => Platform::Ios,
+            Self::Android => Platform::Android,
+        }
+    }
+
+    /// The image that it brings.
+    fn brings(&self, image: &Image) -> bool {
+        let r = &image.record;
+        r.platform == self.platform()
+            && match self {
+                Self::Make(xcode) => r.is_of(xcode),
+                Self::Fetch(ready) => r.from == ready.pinned(),
+                Self::Look(ready) => r.from == ready.pinned() && r.pods.is_some(),
+                Self::Warm(ready) => r.from == ready.pinned() && !r.is_cold_as_fetched(),
+                Self::Android => r.recipe == android::RECIPE,
+            }
     }
 
     pub(crate) fn what(&self) -> String {
         match self {
             Self::Make(x) => format!("making the image for Xcode {}", x.version),
             Self::Fetch(r) => format!("fetching the image for Xcode {}", r.xcode),
+            Self::Android => "making the image for Android".into(),
             Self::Look(r) => format!("looking into the image for Xcode {}", r.xcode),
             Self::Warm(r) => format!("starting the iPhone in the image for Xcode {}", r.xcode),
         }
@@ -267,7 +310,7 @@ impl Job {
     /// for each image: its pause holds up nothing else, and nothing else ends it.
     fn failure(&self) -> String {
         match self {
-            Self::Make(_) | Self::Fetch(_) => format!("{FAILURE}.json"),
+            Self::Make(_) | Self::Fetch(_) | Self::Android => self.platform().failure().into(),
             Self::Look(r) => format!("{FAILURE}-look-{}.json", r.xcode),
             Self::Warm(r) => format!("{FAILURE}-warm-{}.json", r.xcode),
         }
@@ -369,6 +412,16 @@ struct Failure {
     program: u64,
 }
 
+/// The file in which it is written down that Google's kit is another one.
+const OTHER_KIT: &str = "android-kit.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct OtherKit {
+    why: String,
+    /// See [`Settings::program`].
+    program: u64,
+}
+
 #[derive(Debug)]
 pub(crate) struct Images {
     pub(crate) tools: Tools,
@@ -376,10 +429,9 @@ pub(crate) struct Images {
     pub(crate) state_dir: PathBuf,
     /// Where Tart has the images and the VMs of the builds.
     pub(crate) home: PathBuf,
-    /// Where Tart puts what it fetches. Each of its commands deletes what lies around
-    /// in the temporary folder of its home, also the half of a download that broke off.
-    /// So nothing but the downloads runs here.
-    pub(crate) incoming: PathBuf,
+    /// What the owner of this Mac allows builds for.
+    pub(crate) platforms: Vec<Platform>,
+    pub(crate) linux: Linux,
     pub(crate) catalog: &'static [Ready],
     /// The macOS of this Mac.
     pub(crate) macos: u32,
@@ -439,7 +491,8 @@ impl Images {
             limits: settings.limits,
             starter: Arc::clone(&settings.starter),
             home: home(&settings.state_dir),
-            incoming: settings.state_dir.join("tart-incoming"),
+            platforms: settings.platforms.clone(),
+            linux: settings.linux.clone(),
             state_dir: settings.state_dir.clone(),
             catalog: settings.catalog,
             macos: settings.macos,
@@ -458,6 +511,13 @@ impl Images {
         self.home.join("vms").join(name)
     }
 
+    /// Where Tart puts what it fetches. Each of its commands deletes what lies around
+    /// in the temporary folder of its home, also the half of a download that broke off.
+    /// So nothing but the downloads runs here.
+    pub(crate) fn incoming(&self, platform: Platform) -> PathBuf {
+        self.state_dir.join(platform.incoming())
+    }
+
     /// The VMs and images that are here, half ones too.
     pub(crate) fn folders(&self) -> Vec<String> {
         folders(&self.home)
@@ -469,9 +529,15 @@ impl Images {
             let folder = self.vm(&name);
             let used = folder.join(RECORD).metadata().and_then(|m| m.modified());
             let record = Record::read(&folder)?;
-            let entry = self.entry(&record.xcode)?;
-            // The service has another one for this version now.
-            let old = !record.made_here() && record.from != entry.pinned();
+            let old = match record.platform {
+                // The service has another one for this version now.
+                Platform::Ios => {
+                    let entry = self.entry(&record.xcode)?;
+                    !record.made_here() && record.from != entry.pinned()
+                }
+                // It has its number in its name, and the service asks for that.
+                Platform::Android => false,
+            };
             let whole = FILES.iter().all(|f| folder.join(f).exists());
             (whole && !old).then_some(Image {
                 name,
@@ -485,6 +551,13 @@ impl Images {
         images
     }
 
+    /// Those of them for which the owner allows builds.
+    pub(crate) fn offered(&self) -> Vec<Image> {
+        let mut images = self.here();
+        images.retain(|i| self.platforms.contains(&i.record.platform));
+        images
+    }
+
     fn entry(&self, xcode: &str) -> Option<&'static Ready> {
         self.catalog.iter().find(|r| r.xcode == xcode)
     }
@@ -495,31 +568,44 @@ impl Images {
         self.catalog.iter().find(of).map(|r| r.xcode)
     }
 
-    /// The image for a build: one that was made here first.
-    pub(crate) fn of(&self, name: &str) -> Option<Image> {
-        let xcode = self.xcode_of(name)?;
+    /// The image for a build: one that was made here first. An image for one platform is
+    /// never one for the other, whatever its name.
+    pub(crate) fn of(&self, platform: Platform, name: &str) -> Option<Image> {
         let mut images = self.here();
-        images.retain(|i| i.record.xcode == xcode);
-        images.sort_by_key(|i| !i.record.made_here());
+        images.retain(|i| i.record.platform == platform);
+        match platform {
+            Platform::Ios => {
+                let xcode = self.xcode_of(name)?;
+                images.retain(|i| i.record.xcode == xcode);
+                images.sort_by_key(|i| !i.record.made_here());
+            }
+            Platform::Android => images.retain(|i| android::image_name(i.record.recipe) == name),
+        }
         images.into_iter().next()
     }
 
-    /// [`Self::here`] and [`Self::of`] for a build. A look that begins before a new version has
-    /// its name and ends after the old one is gone would find none.
-    pub(crate) async fn here_for_builds(&self) -> Vec<Image> {
+    /// [`Self::offered`] and [`Self::of`] for a build. A look that begins before a new version
+    /// has its name and ends after the old one is gone would find none.
+    pub(crate) async fn offered_now(&self) -> Vec<Image> {
         let _nobody_deletes_one = self.copying.read().await;
-        self.here()
+        self.offered()
     }
 
-    pub(crate) async fn of_a_build(&self, name: &str) -> Option<Image> {
+    pub(crate) async fn of_a_build(&self, platform: Platform, name: &str) -> Option<Image> {
         let _nobody_deletes_one = self.copying.read().await;
-        self.of(name)
+        self.of(platform, name)
     }
 
     /// All that the service calls these images.
     pub(crate) fn names_of<'a>(&self, images: impl IntoIterator<Item = &'a Image>) -> Vec<String> {
-        let entries = images.into_iter().map(|i| self.entry(&i.record.xcode));
-        let mut names: Vec<String> = entries.flatten().flat_map(Ready::names).collect();
+        let names = |i: &Image| match i.record.platform {
+            Platform::Ios => {
+                let entry = self.entry(&i.record.xcode);
+                entry.map(|e| e.names().to_vec()).unwrap_or_default()
+            }
+            Platform::Android => vec![android::image_name(i.record.recipe)],
+        };
+        let mut names: Vec<String> = images.into_iter().flat_map(names).collect();
         names.sort();
         names.dedup();
         names
@@ -539,7 +625,7 @@ impl Images {
     fn before(&self, job: &Job) -> Option<Image> {
         let ready = match job {
             Job::Make(xcode) => return self.to_renew(xcode),
-            Job::Fetch(_) => return None,
+            Job::Fetch(_) | Job::Android => return None,
             Job::Look(ready) | Job::Warm(ready) => ready,
         };
         let looks = matches!(job, Job::Look(_));
@@ -568,7 +654,11 @@ impl Images {
     }
 
     /// The image that a build has chosen, or the version of it that has taken its place since.
+    /// One for Android has its version in its name, and nothing takes its place.
     pub(crate) fn as_it_is_now(&self, image: &Image) -> Image {
+        if image.record.platform == Platform::Android {
+            return image.clone();
+        }
         let of = |r: &Record| (r.xcode.clone(), r.build.clone(), r.from.clone());
         let same = |i: &Image| of(&i.record) == of(&image.record);
         let new = || self.here().into_iter().find(same);
@@ -601,9 +691,23 @@ impl Images {
 
     // ---- which job ----
 
-    /// The job that this Mac needs now. An error says why it cannot be done.
-    pub(crate) async fn wanted(&self) -> Result<Option<Job>, String> {
-        let here = self.here();
+    /// The job that this Mac needs now for builds of this kind. An error says why it cannot
+    /// be done.
+    pub(crate) async fn wanted(&self, platform: Platform) -> Result<Option<Job>, String> {
+        let mut here = self.here();
+        here.retain(|i| i.record.platform == platform);
+        if platform == Platform::Android {
+            self.can_do_android().await?;
+            if here.iter().any(|i| Job::Android.brings(i)) {
+                return Ok(None);
+            }
+            return match self.room_for(&Job::Android).await {
+                Ok(()) => Ok(Some(Job::Android)),
+                // It goes on with the older one.
+                Err(_) if !here.is_empty() => Ok(None),
+                Err(why) => Err(why),
+            };
+        }
         match Xcode::of_this_mac(self, &self.tools.xcode).await {
             Ok(xcode) => {
                 if here.iter().any(|i| i.record.is_of(&xcode)) {
@@ -656,7 +760,7 @@ impl Images {
     /// Fetching another image would throw away the one that is being made here, which has
     /// cost the home a download and its Mac an hour.
     fn nothing_begun(&self) -> Result<(), String> {
-        let folder = self.vm(MAKING);
+        let folder = self.vm(Platform::Ios.making());
         let last = folder.join(RECORD).metadata().and_then(|m| m.modified());
         // A clock that was put back says nothing.
         let waits = last.is_ok_and(|t| t.elapsed().is_ok_and(|age| age < BEGUN_WAITS));
@@ -676,12 +780,13 @@ impl Images {
             Job::Make(_) if old.is_some() => (RENEWED_GB, RENEWED_GB, BASE.into()),
             Job::Make(_) => (MOST_GB, GB, BASE.into()),
             Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
+            Job::Android => (android::MOST_GB, android::GB, android::BASE.into()),
             Job::Look(r) => (LOOK_GB, LOOK_GB, r.pinned()),
             Job::Warm(r) => (RENEWED_GB, RENEWED_GB, r.pinned()),
         };
         let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
         let free = mac::free_gb(&self.tools.df, &self.state_dir, mac::ASK).await?;
-        let mut there = self.half().await;
+        let mut there = self.half(job.platform()).await;
         match old {
             // A copy shares with the old one what both have.
             Some(old) => there = there.saturating_sub(taken(self.vm(&old.name)).await),
@@ -695,8 +800,8 @@ impl Images {
     }
 
     /// What a job that broke off has on the disk, in bytes.
-    async fn half(&self) -> u64 {
-        let places = [self.incoming.clone(), self.vm(MAKING)];
+    async fn half(&self, platform: Platform) -> u64 {
+        let places = [self.incoming(platform), self.vm(platform.making())];
         let look = move || places.iter().map(|p| mac::taken(p)).sum();
         tokio::task::spawn_blocking(look).await.unwrap_or(0)
     }
@@ -775,9 +880,15 @@ impl Images {
         Ok(())
     }
 
-    /// Why the last jobs failed, and when the next ones begin, while it is not time for them.
-    pub(crate) fn pausing(&self) -> Vec<String> {
-        let files = self.failures().into_iter();
+    /// Why the last jobs for this platform failed, and when the next ones begin, while it is
+    /// not time for them.
+    pub(crate) fn pausing(&self, platform: Platform) -> Vec<String> {
+        // One file is for Android, and all others are for the iPhone.
+        let of = |name: &String| match platform {
+            Platform::Ios => name != Platform::Android.failure(),
+            Platform::Android => name == Platform::Android.failure(),
+        };
+        let files = self.failures().into_iter().filter(of);
         let failures = files.filter_map(|name| self.failure_in(&name));
         let pausing = failures.filter(|f| now() < f.again);
         let words = |f: Failure| format!("{}; the next try is at {}", f.why, clock(f.again));
@@ -819,8 +930,8 @@ impl Images {
     }
 
     pub(crate) async fn failed(&self, broken: &Broken, job: &Job) {
-        let bytes = self.half().await;
-        let steps = self.steps_done();
+        let bytes = self.half(job.platform()).await;
+        let steps = self.steps_done(job.platform());
         let last = self.failure(job).unwrap_or_default();
         // A virtual machine writes to its disk whenever it starts, so bytes say something
         // only as long as no image is begun.
@@ -849,8 +960,8 @@ impl Images {
     }
 
     /// How far the image in the making is. Its base counts too.
-    fn steps_done(&self) -> usize {
-        Record::read(&self.vm(MAKING)).map_or(0, |r| 1 + r.done.len())
+    fn steps_done(&self, platform: Platform) -> usize {
+        Record::read(&self.vm(platform.making())).map_or(0, |r| 1 + r.done.len())
     }
 
     fn remember(&self, name: &str, failure: &Failure) {
@@ -875,6 +986,61 @@ impl Images {
                 self.remember(&name, &last);
             }
         }
+    }
+
+    // ---- what Android needs of this Mac ----
+
+    /// An error says why this Mac takes no Android builds, for its owner.
+    pub(crate) async fn can_do_android(&self) -> Result<(), String> {
+        if let Some(why) = self.other_kit() {
+            return Err(format!("{why}; it waits for a new version of iogridd"));
+        }
+        // The file is what the machine gets. Should another macOS have it elsewhere, one that
+        // runs programs for Intel has it too.
+        let mut intel = tokio::process::Command::new(&self.tools.arch);
+        let intel = intel.args(["-x86_64", "/usr/bin/true"]);
+        if !self.tools.rosetta.exists() && !mac::succeeds(intel, mac::ASK).await {
+            return Err(
+                "Apple's Rosetta is not on this Mac; `softwareupdate --install-rosetta` brings it"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_android(&self) -> bool {
+        let here = self.here();
+        here.iter().any(|i| i.record.platform == Platform::Android)
+    }
+
+    /// The same, and why there is no image for them and none is coming.
+    pub(crate) async fn android_now(&self) -> Result<(), String> {
+        self.wanted(Platform::Android).await?;
+        match self.pausing(Platform::Android).pop() {
+            Some(why) if !self.has_android() => Err(why),
+            _ => Ok(()),
+        }
+    }
+
+    /// Google gives another kit than the one that this program knows, or another licence
+    /// than the one that we have accepted. Until there is another program every build here
+    /// would end the same way, so this Mac takes none.
+    pub(crate) fn kit_is_another_one(&self, why: &str) {
+        let seen = OtherKit {
+            why: why.into(),
+            program: self.program,
+        };
+        tracing::error!(why, "no Android builds with this version of iogridd");
+        let text = serde_json::to_vec(&seen).unwrap_or_default();
+        if let Err(e) = write_whole(&self.file(OTHER_KIT), &text) {
+            tracing::warn!(error = %e, "cannot write down that Google's kit is another one");
+        }
+    }
+
+    fn other_kit(&self) -> Option<String> {
+        let text = std::fs::read(self.file(OTHER_KIT)).ok()?;
+        let seen: OtherKit = serde_json::from_slice(&text).ok()?;
+        (seen.program == self.program).then_some(seen.why)
     }
 
     /// `None`: another process has a job.
@@ -902,16 +1068,12 @@ impl Images {
             return Err(Broken::Off(format!("only one job at a time: {now}")));
         };
         // Another job may have brought it while this one waited.
-        let there = self.here().into_iter().find(|i| match job {
-            Job::Make(xcode) => i.record.is_of(xcode),
-            Job::Fetch(ready) => i.record.from == ready.pinned(),
-            Job::Look(ready) => i.record.from == ready.pinned() && i.record.pods.is_some(),
-            Job::Warm(ready) => i.record.from == ready.pinned() && !i.record.is_cold_as_fetched(),
-        });
+        let platform = job.platform();
+        let there = self.here().into_iter().find(|i| job.brings(i));
         if let Some(image) = there {
             return Ok(image);
         }
-        if !matches!(job, Job::Make(_)) {
+        if matches!(job, Job::Fetch(_) | Job::Look(_) | Job::Warm(_)) {
             self.nothing_begun()?;
         }
         let report = Report {
@@ -929,6 +1091,7 @@ impl Images {
                 match job {
                     Job::Make(xcode) => crate::make::make(self, xcode, &report).await,
                     Job::Fetch(ready) => self.fetch_ready(ready, &report).await,
+                    Job::Android => android::make(self, &report).await,
                     Job::Look(_) | Job::Warm(_) => {
                         let gone = || Broken::Off("the image is gone".into());
                         let old = old.as_ref().ok_or_else(gone)?;
@@ -952,7 +1115,7 @@ impl Images {
                 // It takes minutes of this Mac, and each build can do without it.
                 Some(_) if last.for_good > 0 || job.gives_way() => MOST_TRIES_AGAIN,
                 Some(_) => MOST_TRIES_RENEWED,
-                None if self.steps_done() > 0 => MOST_TRIES_BEGUN,
+                None if self.steps_done(platform) > 0 => MOST_TRIES_BEGUN,
                 None => MOST_TRIES,
             };
             match broken {
@@ -977,13 +1140,13 @@ impl Images {
             Ok(image) => {
                 let _ = std::fs::remove_file(self.file(&job.failure()));
                 self.only_as_many_as_wanted(image).await;
-                if let Err(why) = self.forget_downloads().await {
+                if let Err(why) = self.forget_downloads(platform).await {
                     tracing::warn!(why, "a download that is not needed any more stays");
                 }
             }
             Err(Broken::Off(_)) => {}
             Err(Broken::ForGood(_)) => {
-                self.give_back().await;
+                self.give_back(platform).await;
                 report.say("all space that it had taken is free again");
             }
         }
@@ -993,7 +1156,8 @@ impl Images {
 
     /// The folders of the two homes, and nothing in them that this job cannot use.
     async fn prepare(&self, job: &Job) -> Result<(), String> {
-        for home in [&self.home, &self.incoming] {
+        let platform = job.platform();
+        for home in [&self.home, &self.incoming(platform)] {
             std::fs::create_dir_all(home.join("vms"))
                 .map_err(|e| format!("{}: {e}", home.display()))?;
             // An image can be made again, so it does not belong into a backup.
@@ -1009,16 +1173,20 @@ impl Images {
                 self.delete(&name).await?;
             }
         }
-        let making = Record::read(&self.vm(MAKING));
+        let vm = platform.making();
+        let making = Record::read(&self.vm(vm));
         let same = match job {
             Job::Make(xcode) => making.is_some_and(|r| r.build == xcode.build),
             Job::Fetch(_) | Job::Look(_) | Job::Warm(_) => false,
+            Job::Android => {
+                making.is_some_and(|r| r.recipe == android::RECIPE && r.from == android::BASE)
+            }
         };
-        if self.vm(MAKING).exists() {
+        if self.vm(vm).exists() {
             // It still runs if this program was killed.
-            self.stop(MAKING).await;
+            self.stop(vm).await;
             if !same {
-                self.delete(MAKING).await?;
+                self.delete(vm).await?;
             }
         }
         Ok(())
@@ -1031,8 +1199,9 @@ impl Images {
         let Ok(Some(_only_one)) = self.no_other_job().await else {
             return;
         };
-        if self.vm(MAKING).exists() {
-            if let Err(why) = self.delete_vm(&self.home, MAKING, None, "0").await {
+        let copy = Platform::Ios.making();
+        if self.vm(copy).exists() {
+            if let Err(why) = self.delete_vm(&self.home, copy, None, "0").await {
                 tracing::warn!(why, "cannot delete the copy of an image");
             }
         }
@@ -1059,9 +1228,17 @@ impl Images {
 
     async fn only_as_many_as_wanted(&self, new: &Image) {
         let mut images = self.here();
+        // The owner's number is for each platform: an image for one is no other one for the
+        // other.
+        images.retain(|i| i.record.platform == new.record.platform);
         // One that is made again takes the place of the old one of its version.
         let same = |i: &Image| i.record.xcode == new.record.xcode && i.name != new.name;
-        let replaces = |i: &Image| new.record.made_here() || i.record.from == new.record.from;
+        // For Android it takes no place: builds ask for the older one until the service asks
+        // for the new one.
+        let replaces = |i: &Image| {
+            let same_ready_made = new.record.is_ready_made() && i.record.from == new.record.from;
+            new.record.made_here() || same_ready_made
+        };
         let replaced = images.extract_if(.., |i| same(i) && replaces(i));
         let mut old: Vec<Image> = replaced.collect();
         images.retain(|i| i.name != new.name);
@@ -1090,7 +1267,7 @@ impl Images {
         let _nobody_copies = self.copying.write().await;
         let here = self.here();
         let done = |r: &Record| (r.pods.is_some(), r.recipe);
-        for old in here.iter().filter(|i| !i.record.made_here()) {
+        for old in here.iter().filter(|i| i.record.is_ready_made()) {
             let further =
                 |i: &Image| i.record.from == old.record.from && done(&i.record) > done(&old.record);
             if here.iter().any(further) {
@@ -1115,8 +1292,8 @@ impl Images {
     }
 
     /// Delete what was fetched, when a VM has been made of it.
-    pub(crate) async fn forget_downloads(&self) -> Result<(), String> {
-        for home in [&self.incoming, &self.home] {
+    pub(crate) async fn forget_downloads(&self, platform: Platform) -> Result<(), String> {
+        for home in [&self.incoming(platform), &self.home] {
             if home.join("cache").exists() {
                 remove(home.join("cache")).await?;
             }
@@ -1125,11 +1302,12 @@ impl Images {
     }
 
     /// Delete what a job has begun.
-    async fn give_back(&self) {
-        if self.vm(MAKING).exists() {
-            self.stop(MAKING).await;
+    async fn give_back(&self, platform: Platform) {
+        let making = platform.making();
+        if self.vm(making).exists() {
+            self.stop(making).await;
         }
-        for place in [self.incoming.clone(), self.vm(MAKING)] {
+        for place in [self.incoming(platform), self.vm(making)] {
             if place.exists() {
                 if let Err(why) = remove(place).await {
                     tracing::error!(why, "cannot give the space of a failed image back");
@@ -1143,7 +1321,8 @@ impl Images {
     /// Fetch a ready-made image and look into it.
     async fn fetch_ready(&self, ready: &Ready, report: &Report) -> Result<Image, Broken> {
         let what = format!("the image for Xcode {}", ready.xcode);
-        let folder = self.pull(&ready.pinned(), &what, report).await?;
+        let pinned = ready.pinned();
+        let folder = self.pull(Platform::Ios, &pinned, &what, report).await?;
         let record = Record {
             xcode: ready.xcode.into(),
             macos: ready.macos.to_string(),
@@ -1168,7 +1347,11 @@ impl Images {
     pub(crate) fn settle(&self, folder: &Path, record: Record) -> Result<Image, Broken> {
         record.write(folder)?;
         let id = Uuid::new_v4().simple().to_string();
-        let name = format!("{IMAGE}{}-{}", record.xcode, &id[..8]);
+        let what = match record.platform {
+            Platform::Ios => record.xcode.clone(),
+            Platform::Android => format!("android-{}", record.recipe),
+        };
+        let name = format!("{IMAGE}{what}-{}", &id[..8]);
         let to = self.vm(&name);
         std::fs::rename(folder, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         Ok(Image {
@@ -1181,11 +1364,13 @@ impl Images {
     /// Fetch what `name` pins and return the folder in which it is.
     pub(crate) async fn pull(
         &self,
+        platform: Platform,
         name: &str,
         what: &str,
         report: &Report,
     ) -> Result<PathBuf, Broken> {
-        let folder = download(&self.incoming, name);
+        let incoming = self.incoming(platform);
+        let folder = download(&incoming, name);
         let whole = |f: &Path| FILES.iter().all(|file| f.join(file).exists());
         if whole(&folder) {
             return Ok(folder);
@@ -1201,7 +1386,7 @@ impl Images {
         }
         report.say(&format!("fetching {what}: {name}"));
         let begun = Instant::now();
-        let mut command = self.tools.tart_child(&self.incoming);
+        let mut command = self.tools.tart_child(&incoming);
         command.args(["pull", name]).stdin(Stdio::null());
         // Else Tart writes each percent over the last one, with the signs for a terminal.
         command.env("CI", "1");
@@ -1217,7 +1402,7 @@ impl Images {
                 (status, said, error) = async {
                     tokio::join!(child.wait(), watch.listen(out), watch.listen(err))
                 } => (status.map_err(|e| e.to_string())?, said, error),
-                () = self.stands_still(&self.incoming, 1, &watch.heard) => {
+                () = self.stands_still(&incoming, 1, &watch.heard) => {
                     let minutes = self.limits.stall.as_secs() / 60;
                     return Err(Broken::Off(format!(
                         "{what}: nothing more came for {minutes} minutes"
@@ -1336,7 +1521,7 @@ fn folders(home: &Path) -> Vec<String> {
 /// The VMs of builds in this home of Tart, whatever state they are in.
 pub(crate) fn vms_of_builds(home: &Path) -> Vec<String> {
     let mut names = folders(home);
-    names.retain(|n| crate::ours(n).is_some());
+    names.retain(|n| Platform::of_build(n).is_some());
     names
 }
 

@@ -106,7 +106,7 @@ The daemon ships three workload-execution engines (PRs #12, #13, #14):
     * **Requirement: Docker Desktop** running locally (the runner reuses bollard's default unix-socket transport).
     * Off-target builds (Linux, Windows, x86_64-apple-darwin) compile the `MlxStubGpuRunner` instead — every assignment returns `BackendUnimplemented`. The same stub is selected on `aarch64-apple-darwin` when the crate is built without `--features gpu-mlx`.
   * The supervisor must therefore filter eligible workload types it advertises based on the runner's `backend()` slug (`"nvidia"`, `"mlx"`, `"mlx-stub"`, `"noop"`).
-* **`iogrid-workload-ios`** — iOS builds. See [below](#ios-builds).
+* **`iogrid-workload-ios`** — iOS and Android builds. See [below](#ios-builds).
 
 The supervisor (`iogrid_core::WorkloadRouter`) decodes `DispatchFrame::NewAssignment` envelopes and routes them to the right runner. It tracks active assignments in `ActiveRegistry`, surfaces `running` → `succeeded` / `failed` / `timed_out` / `cancelled` `Update` frames back to the coordinator, and revokes every in-flight runner when the scheduler flips to `Paused` or when the daemon shuts down.
 
@@ -121,7 +121,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
   out as a stream. On the Mac they are in no file and in no command line.
 - The VM is deleted after success, failure, time limit and cancellation, and when the
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
-  and folders named `iogridd-ios-<attempt id>` are ever deleted.
+  and folders named `iogridd-ios-<attempt id>` or `iogridd-android-<attempt id>` are ever
+  deleted.
 - It needs macOS 15 or newer, 16 GB of memory (24 GB for two builds at a time), and Tart
   and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A Tart
   of the owner is not used and not touched. Nobody has to be signed in.
@@ -144,8 +145,9 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
+| `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
 | `ios_max_builds`: 2 only with 24 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
-| `ios_keep_images`: how many VM images to keep | `--ios-keep-images` | 2 |
+| `ios_keep_images`: how many VM images to keep, for iOS and for Android each | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
 | `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |
 
@@ -177,18 +179,51 @@ that is possible, otherwise ready-made. Into a ready-made one it looks once, in 
 CocoaPods does not work there because of version 3 of the gem `json`, that version goes.
 Then it starts the iPhone in a copy for the first time, which takes minutes and which each
 build would wait for otherwise. That runs in the place of a build: with two places beside
-another build, with one only while there is none, and a build that needs the place ends it.
+another build, with one only while there is none, and a build that needs the place or its
+memory ends it.
 The owner can do it himself:
 
 | Command | What it does |
 |---|---|
 | `iogridd ios-image list` | the images that are here, what each was made of and what it takes, whether CocoaPods works in it and its iPhone has started, and what is going on |
 | `iogridd ios-image make [--xcode <app>]` | makes the image, or goes on with one that was begun. It says what each step did, how long it took and what it takes |
+| `iogridd ios-image make --android` | the same for the image with Linux for Android builds |
 | `iogridd ios-image get <version>` | fetches the ready-made image for this version of Xcode |
-| `iogridd ios-image delete <version>\|--all` | deletes images |
+| `iogridd ios-image delete <version>\|android\|--all` | deletes images |
+
+`iogridd image` is another name of the same command.
 
 Sizes, reasons and the contents are in [ADR 0001](../docs/adr/0001-ios-build-isolation.md),
 Addendum 13.
+
+### Android builds
+
+With `android_builds = true` the same Mac takes orders for Android too, beside
+`ios_runner = "tart"` or with `ios_runner = "off"` only those. The contract is
+[builds-v1](../docs/contracts/builds-v1/README.md), the reasons are in
+[ADR 0007](../docs/adr/0007-android-builds-and-demos.md). All that is said above holds: one VM per
+order, Softnet, the home's address first, the pause, the limits, the results, the log, and
+nothing of it is left afterwards. What differs is in `crates/workload-ios/src/platform.rs`:
+
+- The VM has Debian 13. This Mac makes its image itself and hands it on to nobody
+  (`src/android.rs`): the base, Java 17, Node 22 and Android 14 from its open sources by their
+  checksums, the rest from Debian's signed packages. It takes about 8 GB, and `ios_keep_images`
+  counts such images by themselves.
+- Google's programs for Linux are made for Intel. Apple's Rosetta runs them in the VM, so it
+  has to be on the Mac: `softwareupdate --install-rosetta`. Without it the Mac takes no order
+  for Android, and `iogridd status` says so.
+- Google's kit is in no image. Each VM fetches it from Google for its one order (140 MB,
+  `android/iogrid-kit`), before the customer begins to pay, and only while the licence and each
+  file are those that iogrid knows. Should Google change one, the Mac takes no more orders for
+  Android until it has a newer iogridd. A VM that shows a demo gets no kit.
+- An order says how much memory it needs, and it gets no more than is left beside the builds
+  that run and 4 GB for the owner.
+- The phone is a container in the VM. The VM is the border for a stranger's app, the container
+  is none; nobody can sign in to the VM over ssh. The program `iogrid-phone` comes from
+  `demo-device/kit-android.sh --phone` as an archive beside the release, and the build of the
+  release has its address and checksum in `IOGRID_PHONE_URL` and `IOGRID_PHONE_SHA256`. Without
+  them, and when a phone does not start, the image still builds, and `iogridd status` says why
+  there is no phone.
 
 ### What only a real Mac can show
 
@@ -232,7 +267,9 @@ network look into the VM of a build. It is one of a public app with the command
 | 23 | With one image there and less than 125 GB free, send a build with an older Xcode version | it waits because no Mac has the image, and builds with the first version still run |
 | 24 | Send a build with the command `time xcrun simctl bootstatus "iPhone 17" -b`, once with an image that an older version has made and once with the new one | the new one is minutes faster, and as fast as the making said for its copy. If `iogridd status` says that a build waits longer for its simulator, it names the reason |
 | 25 | On a Mac whose image an older version has made: the install command, then `iogridd ios-image list` every few minutes, and a build with `sleep 60` while it says that the image is an older one | the build runs in the older image. Nothing is downloaded. The new image takes the place of the old one, and `T list` shows one image |
-| 26 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
+| 26 | On a Mac without Rosetta: `iogridd --android-builds true configure` and a restart of the service, `iogridd status`; then `softwareupdate --install-rosetta`, and `iogridd ios-image list` every few minutes | first `no Android builds: Apple's Rosetta is not on this Mac`, builds for the iPhone go on; then the image is made, and the list names `iogrid-android:1`. If it says that its phone does not start, it says why |
+| 27 | Send an Android build with `./gradlew assembleDebug` of a public app, and one with `uname -m; ls $ANDROID_HOME; adb version; sleep 1800`. During the second: steps 8 to 12 | the `.apk` opens on a phone; `aarch64`, the three parts of the kit; steps 8 to 12 as for the iPhone, and `--rosetta=rosetta` in step 8 |
+| 28 | `iogridd uninstall`, then `id _iogrid` | it names what it removed and what stays; `no such user`, or over `ssh` the line that deletes the account in the Terminal; `/usr/local/libexec/iogrid` and `/private/var/iogrid` are gone, a Tart of the owner is untouched |
 
 ## Auto-update (issue #59)
 

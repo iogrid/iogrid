@@ -1,12 +1,12 @@
 // Package server is the HTTP surface of the build-gateway microservice.
 //
-// Customer-facing iOS-CI gateway: receives build jobs, schedules to Mac
-// providers, exposes status / logs / artifacts. Mounted on :8080 in front
-// of build.iogrid.org.
+// Customer-facing gateway for builds of iPhone and Android apps: receives build
+// jobs, schedules them to providers, exposes status / logs / artifacts. Mounted
+// on :8080 in front of build.iogrid.org.
 //
 // Routes:
 //
-//	POST   /v1/builds                        submit a new iOS build
+//	POST   /v1/builds                        submit a new build
 //	GET    /v1/builds                        list recent builds for caller's workspace
 //	GET    /v1/builds/{id}                   status, place in the queue, results
 //	PUT    /v1/builds/{id}/source            send the source of a build with "source": "upload"
@@ -29,7 +29,8 @@
 //
 // All of the first group but the last require a customer API key. The routes under /internal/v1 take
 // the dispatch token (dispatchTokenMiddleware); workloads-svc calls them, also on
-// behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract.
+// behalf of the Macs. docs/adr/0003-ios-build-delivery.md is the contract, and
+// docs/contracts/builds-v1 what Android adds to it.
 package server
 
 import (
@@ -67,10 +68,11 @@ type Deps struct {
 	DispatchToken string // shared-secret guarding internal/artifacts
 	Logger        *slog.Logger
 
-	// Installs brings apps to iPhones. Without it those routes answer 503.
+	// Installs brings apps to phones. Without it those routes answer 503.
 	Installs *install.Service
-	// InstallBase is https://<host> of the page behind a link.
-	InstallBase string
+	// InstallBase is https://<host> of the page behind a link, and PublicBase that of this
+	// service, as a phone reaches it.
+	InstallBase, PublicBase string
 	// ServiceToken is what other services of ours send (svcauth).
 	ServiceToken string
 }
@@ -115,6 +117,7 @@ var LargerBodies = map[string]int64{
 	"POST /internal/v1/builds/{id}/status":          maxInternalJSON,
 	"POST /internal/v1/builds/{id}/logs":            maxInternalJSON,
 	"PUT /v1/builds/{id}/source":                    sharedserver.OwnSize, // builds.Limits
+	"PUT /v1/builds/{id}/signed/{result}":           sharedserver.OwnSize, // install.TakeSigned
 	"PUT /internal/v1/builds/{id}/artifacts/{name}": sharedserver.OwnSize, // builds.Limits
 }
 
@@ -136,6 +139,7 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(limit).Delete("/{id}", h.cancelBuild)
 			r.With(limit).Delete("/{id}/lease", h.endLease)
 			r.With(idle).Put("/{id}/source", h.putSource)
+			r.With(h.needInstalls, idle).Put("/{id}/signed/{result}", h.putSigned)
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
@@ -261,6 +265,7 @@ func (h *handlers) internalHeartbeat(w http.ResponseWriter, r *http.Request) {
 // --- POST /v1/builds --------------------------------------------------------
 
 type submitBody struct {
+	Platform      string            `json:"platform,omitempty"`
 	Source        string            `json:"source,omitempty"`
 	GitURL        string            `json:"git_url"`
 	GitRef        string            `json:"git_ref"`
@@ -307,6 +312,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := builds.SubmitRequest{
+		Platform:      body.Platform,
 		Source:        body.Source,
 		GitURL:        body.GitURL,
 		GitRef:        body.GitRef,
@@ -544,6 +550,8 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusBadRequest, "checksum_mismatch", err.Error())
 	case errors.Is(err, builds.ErrBrokenOff):
 		writeError(w, http.StatusBadRequest, "transfer_broke_off", err.Error())
+	case errors.Is(err, builds.ErrPlatformOff):
+		writeError(w, http.StatusServiceUnavailable, "platform_off", err.Error())
 	case errors.Is(err, builds.ErrNoObjectStore):
 		writeError(w, http.StatusServiceUnavailable, "no_object_store", err.Error())
 	case errors.Is(err, builds.ErrNoSecretsKey):

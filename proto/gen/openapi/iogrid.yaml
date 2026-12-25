@@ -254,6 +254,7 @@ components:
         - DOCKER
         - GPU
         - IOS_BUILD
+        - ANDROID_BUILD
     WorkloadPriority:
       type: string
       enum: [LOW, NORMAL, HIGH]

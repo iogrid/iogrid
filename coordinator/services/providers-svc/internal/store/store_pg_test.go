@@ -149,6 +149,8 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 			SupportedTypes:   []string{"bandwidth", "ios_build"},
 			IOSBuildEnabled:  true,
 			HostMacosVersion: 15, // #746: migration 0003 column round-trip
+
+			AndroidBuildEnabled: true,
 		},
 	}
 	if err := s.CreateProvider(ctx, p); err != nil {
@@ -174,8 +176,11 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if got.Capabilities.HostMacosVersion != 15 {
 		t.Fatalf("host_macos_version round-trip: %d", got.Capabilities.HostMacosVersion)
 	}
+	if !got.Capabilities.AndroidBuildEnabled {
+		t.Fatal("android_build_enabled round-trip")
+	}
 
-	got.DisplayName = "renamed"
+	got.DisplayName, got.Capabilities.AndroidBuildEnabled = "renamed", false
 	if err := s.UpdateProvider(ctx, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -183,8 +188,8 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 	if !reflect.DeepEqual(after.HostInfo, p.HostInfo) {
 		t.Fatalf("host info after an update: %+v", after.HostInfo)
 	}
-	if after.DisplayName != "renamed" {
-		t.Fatalf("update did not stick: %q", after.DisplayName)
+	if after.DisplayName != "renamed" || after.Capabilities.AndroidBuildEnabled {
+		t.Fatalf("update did not stick: %q, %+v", after.DisplayName, after.Capabilities)
 	}
 
 	if _, err := s.GetProvider(ctx, uuid.NewString()); err == nil {

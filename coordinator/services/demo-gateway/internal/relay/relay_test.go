@@ -80,7 +80,7 @@ func TestDemo(t *testing.T) {
 				b = e.pod()
 			}
 			v, d := e.running(a, b)
-			if got := v.all(); len(got) < 2 || is(got[0], "t") != "demo" || is(got[0], "place") != 1.0 || got[1] != hello {
+			if got := v.all(); len(got) < 2 || is(got[0], "t") != "demo" || is(got[0], "place") != 1.0 || is(got[0], "platform") != "android" || got[1] != hello {
 				t.Errorf("the visitor reads %q", got)
 			}
 			e.eventually("running", v.has(`"state":"running"`))
@@ -94,7 +94,7 @@ func TestDemo(t *testing.T) {
 			sent := []string{
 				`{"id":0,"y":0.25392,"x":0.5,"more":1,"phase":"down","t":"touch"}`, `{"t":"shell"}`,
 				`{"t":"touch","phase":"up","x":0.5,"y":0.25392,"id":0}`, `{"t":"text","text":"a secret word"}`, `{"t":"key","key":"enter"}`,
-				`{"t":"button","name":"home"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`, `{"t":"restart"}`}
+				`{"t":"button","name":"home"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"landscape"}`, `{"t":"quality","kbps":1500}`, `{"t":"restart"}`}
 			for _, m := range sent {
 				v.send(m)
 			}

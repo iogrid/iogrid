@@ -44,6 +44,8 @@ func workloadTypeSlug(t commonv1.WorkloadType) string {
 		return store.TypeGPU
 	case commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD:
 		return store.TypeIOSBuild
+	case commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
+		return store.TypeAndroidBuild
 	default:
 		return ""
 	}
@@ -59,6 +61,8 @@ func slugToWorkloadType(s string) commonv1.WorkloadType {
 		return commonv1.WorkloadType_WORKLOAD_TYPE_GPU
 	case store.TypeIOSBuild:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
+	case store.TypeAndroidBuild:
+		return commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
 	default:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
 	}
@@ -158,6 +162,20 @@ func workloadFromProto(in *workloadsv1.Workload) *store.Workload {
 			BootTimeoutSecs:    i.GetBootTimeoutSecs(),
 		}
 	}
+	if a := in.GetAndroidBuild(); a != nil {
+		w.AndroidBuild = &store.AndroidBuildSpec{
+			Upload:       a.GetSource() == workloadsv1.BuildSource_BUILD_SOURCE_UPLOAD,
+			RepoURL:      a.GetRepoUrl(),
+			GitRef:       a.GetGitRef(),
+			BuildCommand: a.GetBuildCommand(),
+			Image:        a.GetImage(),
+			CPU:          a.GetCpu(),
+			MemoryMiB:    a.GetMemoryMib(),
+			TimeoutSecs:  a.GetTimeoutSecs(),
+			AnyOwner:     a.GetAnyOwner(),
+			Demo:         a.GetDemo(),
+		}
+	}
 	return w
 }
 
@@ -233,6 +251,16 @@ func workloadToProto(w *store.Workload) *workloadsv1.Workload {
 			Cpu:                w.IOSBuild.CPU,
 			MemoryMib:          w.IOSBuild.MemoryMiB,
 			BootTimeoutSecs:    w.IOSBuild.BootTimeoutSecs,
+		}}
+	}
+	if b := w.AndroidBuild; b != nil {
+		source := workloadsv1.BuildSource_BUILD_SOURCE_GIT
+		if b.Upload {
+			source = workloadsv1.BuildSource_BUILD_SOURCE_UPLOAD
+		}
+		out.Payload = &workloadsv1.Workload_AndroidBuild{AndroidBuild: &workloadsv1.AndroidBuildRequest{
+			Source: source, RepoUrl: b.RepoURL, GitRef: b.GitRef, BuildCommand: b.BuildCommand, Image: b.Image,
+			Cpu: b.CPU, MemoryMib: b.MemoryMiB, TimeoutSecs: b.TimeoutSecs, AnyOwner: b.AnyOwner, Demo: b.Demo,
 		}}
 	}
 	return out

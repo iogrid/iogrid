@@ -19,3 +19,4 @@
 - [0004 — Builds are paid in advance, from a balance per workspace](./0004-paying-for-builds.md)
 - [0005 — How a finished app gets from a build to the iPhone of its maker](./0005-install-links.md)
 - [0006 — Trying an app in the browser: a relay of its own, a link that is a capability](./0006-demo-in-the-browser.md)
+- [0007 — Android: a Linux machine per order, and the same order, queue, bill and link](./0007-android-builds-and-demos.md)

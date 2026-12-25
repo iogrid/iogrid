@@ -1,0 +1,212 @@
+{
+  "about": "Examples for README.md beside this file. Each section says who reads it. A test that finds a section empty or missing has to fail.",
+
+  "orders": {
+    "about": "POST /v1/builds, read by build-gateway and by the order tool (its bodies have to look like these). on: BUILD_GATEWAY_ANDROID. platform is what the build has afterwards.",
+    "cases": [
+      {"name": "an order of today", "on": false, "body": {"source": "git", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa"}, "status": 202, "platform": "ios"},
+      {"name": "an empty platform", "on": false, "body": {"platform": "", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa"}, "status": 202, "platform": "ios"},
+      {"name": "ios by name", "on": false, "body": {"platform": "ios", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa"}, "status": 202, "platform": "ios"},
+      {"name": "android, from public code", "on": true, "body": {"platform": "android", "git_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "./gradlew assembleRelease"}, "status": 202, "platform": "android"},
+      {"name": "android, with the source of the customer", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew bundleRelease", "secrets": {"MAPS_API_KEY": "made-up"}, "artifact_paths": ["app/build/outputs/bundle/**/*.aab"], "timeout_secs": 3600}, "status": 202, "platform": "android"},
+      {"name": "android, switched off", "on": false, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease"}, "status": 503, "error": "platform_off"},
+      {"name": "another word", "on": true, "body": {"platform": "windows", "source": "upload", "build_command": "make"}, "status": 400, "error": "validation_failed"},
+      {"name": "the word is exact", "on": true, "body": {"platform": "Android", "source": "upload", "build_command": "make"}, "status": 400, "error": "validation_failed"},
+      {"name": "android with a version of Xcode", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease", "xcode_version": "26.5"}, "status": 400, "error": "validation_failed"},
+      {"name": "android with a team of Apple", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease", "signing_team_id": "ABCDE12345"}, "status": 400, "error": "validation_failed"},
+      {"name": "android with a signing key", "on": true, "body": {"platform": "android", "source": "upload", "build_command": "./gradlew assembleRelease", "secrets": {"RELEASE_KEYSTORE": "made-up"}}, "status": 400, "error": "validation_failed"}
+    ]
+  },
+
+  "handovers": {
+    "about": "The workload in SubmitWorkload, in the JSON form of Protobuf. Read by workloads-svc; build-gateway sends the ones that are taken. refused: the service answers InvalidArgument.",
+    "cases": [
+      {"name": "public code", "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_1"}, "androidBuild": {"source": "BUILD_SOURCE_GIT", "repoUrl": "https://example.com/shop.git", "gitRef": "main", "buildCommand": "./gradlew assembleRelease", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600, "anyOwner": true}}},
+      {"name": "the source of the customer", "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_2"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "./gradlew bundleRelease", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "a demo", "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_3"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "bash demo/run.sh", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 4096, "timeoutSecs": 1500, "demo": true}}},
+      {"name": "no word about the source", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_4"}, "androidBuild": {"repoUrl": "https://example.com/shop.git", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "private code for any owner", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_5"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600, "anyOwner": true}}},
+      {"name": "a clone with a login", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_6"}, "androidBuild": {"source": "BUILD_SOURCE_GIT", "repoUrl": "https://somebody@example.com/shop.git", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "an uploaded source with an address", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_7"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "repoUrl": "https://example.com/shop.git", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "no image", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_8"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "no memory", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_9"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "timeoutSecs": 3600}}},
+      {"name": "no limit", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_10"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288}}},
+      {"name": "no number of the build", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}},
+      {"name": "the payload of an iPhone build", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_ANDROID_BUILD", "labels": {"build_id": "bld_11"}, "iosBuild": {"repoUrl": "https://example.com/shop.git", "buildCommand": "make"}}},
+      {"name": "an iPhone build with this payload", "refused": true, "workload": {"workspaceId": {"value": "7d3f1c52-0b2e-4c0a-9d55-6f1f6a1c0001"}, "type": "WORKLOAD_TYPE_IOS_BUILD", "labels": {"build_id": "bld_12"}, "androidBuild": {"source": "BUILD_SOURCE_UPLOAD", "buildCommand": "make", "image": "iogrid-android:1", "cpu": 4, "memoryMib": 12288, "timeoutSecs": 3600}}}
+    ]
+  },
+
+  "polls": {
+    "about": "The query of a poll and what workloads-svc understands. The program of the provider has to send what the case with its name here says.",
+    "cases": [
+      {"name": "a program of today", "query": "protocol=2&runner=tart&max_builds=1", "platforms": ["ios"], "memory_mib": 0},
+      {"name": "both platforms", "query": "protocol=2&runner=tart&max_builds=2&platforms=ios%2Candroid&memory_mib=12288&images=iogrid-ios%3A5%2Ciogrid-android%3A1", "platforms": ["ios", "android"], "memory_mib": 12288, "images": ["iogrid-ios:5", "iogrid-android:1"]},
+      {"name": "only android", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "platforms": ["android"], "memory_mib": 12288, "images": ["iogrid-android:1"]},
+      {"name": "a word that is not known", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Cwatch", "platforms": ["ios"], "memory_mib": 0},
+      {"name": "nothing that is known", "query": "protocol=2&runner=tart&max_builds=1&platforms=watch", "platforms": [], "memory_mib": 0},
+      {"name": "an empty list is no missing one", "query": "protocol=2&runner=tart&max_builds=1&platforms=", "platforms": [], "memory_mib": 0},
+      {"name": "a memory that is no number", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Candroid&memory_mib=-5&images=iogrid-android%3A1", "platforms": ["ios", "android"], "memory_mib": 0, "images": ["iogrid-android:1"]}
+    ]
+  },
+
+  "choices": {
+    "about": "Which provider gets which order. Read by workloads-svc. Each case is one free provider and one order.",
+    "cases": [
+      {"name": "it fits", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Candroid&memory_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 12288, "any_owner": false}, "gets": true},
+      {"name": "a program of today never gets android", "query": "protocol=2&runner=tart&max_builds=1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": true}, "gets": false},
+      {"name": "nor does one that has not said yes to it", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios&memory_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": true}, "gets": false},
+      {"name": "nor one without a machine for each order", "query": "protocol=2&runner=native&max_builds=1&platforms=ios%2Candroid&memory_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": true}, "gets": false},
+      {"name": "private work and no trust", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "trusted": false, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 12288, "any_owner": false}, "gets": false},
+      {"name": "public work and no trust", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "trusted": false, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 12288, "any_owner": true}, "gets": true},
+      {"name": "the image is not ready", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-ios%3A5", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": false}, "gets": false},
+      {"name": "it names no image at all", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": false}, "gets": false},
+      {"name": "the image does not start there", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1&cannot_start=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 4096, "any_owner": false}, "gets": false},
+      {"name": "too little memory", "query": "protocol=2&runner=tart&max_builds=2&platforms=android&memory_mib=4096&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "android", "image": "iogrid-android:1", "memory_mib": 12288, "any_owner": false}, "gets": false},
+      {"name": "the iPhone as ever", "query": "protocol=2&runner=tart&max_builds=1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
+      {"name": "images change nothing for the iPhone", "query": "protocol=2&runner=tart&max_builds=1&platforms=ios%2Candroid&memory_mib=0&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": true},
+      {"name": "a provider for android only", "query": "protocol=2&runner=tart&max_builds=1&platforms=android&memory_mib=12288&images=iogrid-android%3A1", "trusted": true, "order": {"platform": "ios", "image": "iogrid-ios:5"}, "gets": false}
+    ]
+  },
+
+  "assignments": {
+    "about": "One entry of assignments in the answer to a poll, as the program of the provider reads it and workloads-svc writes it. does: build, or give_back (failed, -1, retry). allowed: what the owner of the provider has switched on.",
+    "cases": [
+      {"name": "from a service of today", "allowed": ["ios", "android"], "does": "build", "platform": "ios", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0001", "protocol": 2, "source": "git", "repo_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa", "tart_image": "iogrid-ios:5", "cpu": 4, "native_allowed": false, "xcode_version": "26.5", "timeout_secs": 3600, "env": {}, "secrets": {}, "artifact_paths": ["build/**/*.ipa"]}},
+      {"name": "the iPhone by name", "allowed": ["ios"], "does": "build", "platform": "ios", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0002", "protocol": 2, "platform": "ios", "source": "git", "repo_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make ipa", "tart_image": "iogrid-ios:5", "image": "iogrid-ios:5", "cpu": 4, "native_allowed": false, "xcode_version": "26.5", "timeout_secs": 3600, "env": {}, "secrets": {}, "artifact_paths": ["build/**/*.ipa"]}},
+      {"name": "android", "allowed": ["ios", "android"], "does": "build", "platform": "android", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0003", "protocol": 2, "platform": "android", "source": "upload", "source_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "repo_url": "", "git_ref": "", "build_command": "./gradlew assembleRelease", "image": "iogrid-android:1", "cpu": 4, "memory_mib": 12288, "native_allowed": false, "timeout_secs": 3600, "env": {}, "secrets": {}, "artifact_paths": ["**/build/outputs/apk/**/*.apk"]}},
+      {"name": "android, and the owner has not said yes", "allowed": ["ios"], "does": "give_back", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0004", "protocol": 2, "platform": "android", "source": "upload", "source_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "build_command": "./gradlew assembleRelease", "image": "iogrid-android:1", "cpu": 4, "memory_mib": 12288, "timeout_secs": 3600}},
+      {"name": "a platform that nobody knows", "allowed": ["ios", "android"], "does": "give_back", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0005", "protocol": 2, "platform": "watch", "source": "git", "repo_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make", "image": "iogrid-watch:1", "tart_image": "iogrid-ios:5", "cpu": 4, "timeout_secs": 3600}},
+      {"name": "android without an image", "allowed": ["ios", "android"], "does": "give_back", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0006", "protocol": 2, "platform": "android", "source": "git", "repo_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make", "cpu": 4, "memory_mib": 12288, "timeout_secs": 3600}},
+      {"name": "android without its memory", "allowed": ["ios", "android"], "does": "give_back", "assignment": {"attempt_id": "3b0f0b8e-58a5-4a3a-8a4e-2f6f6f0a0007", "protocol": 2, "platform": "android", "source": "git", "repo_url": "https://example.com/shop.git", "git_ref": "main", "build_command": "make", "image": "iogrid-android:1", "cpu": 4, "timeout_secs": 3600}}
+    ]
+  },
+
+  "results": {
+    "about": "The patterns of an Android order that names none (build-gateway), and what they find in a project folder (the program of the provider, with its own matcher).",
+    "patterns": ["**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab", "**/build/outputs/mapping/**/mapping.txt", "**/build/reports/**", "**/build/test-results/**/*.xml"],
+    "cases": [
+      {"path": "app/build/outputs/apk/release/app-release-unsigned.apk", "found": true},
+      {"path": "android/app/build/outputs/apk/debug/app-debug.apk", "found": true},
+      {"path": "app/build/outputs/bundle/release/app-release.aab", "found": true},
+      {"path": "app/build/outputs/mapping/release/mapping.txt", "found": true},
+      {"path": "app/build/reports/androidTests/connected/debug/index.html", "found": true},
+      {"path": "build/reports/phone.mp4", "found": true},
+      {"path": "app/build/test-results/testDebugUnitTest/TEST-org.example.ShopTest.xml", "found": true},
+      {"path": "app/build/intermediates/apk/debug/app-debug.apk", "found": false},
+      {"path": "app/src/main/AndroidManifest.xml", "found": false},
+      {"path": "local.properties", "found": false}
+    ]
+  },
+
+  "keys": {
+    "about": "Secrets of an order. Read by build-gateway and by the order tool, which says it before it sends anything. Refused is a name with keystore, jks, store password or key password in it, in letters of any size and with or without _, and a value that begins as a key store does in base64: an old one of Java (/u3+7Q), or PKCS #12, which keytool writes today (a SEQUENCE of the version 3 and a content of PKCS #7). The same names and values are fine in an order for the iPhone.",
+    "cases": [
+      {"name": "RELEASE_KEYSTORE", "value": "made-up", "refused": true},
+      {"name": "android_keystore_base64", "value": "made-up", "refused": true},
+      {"name": "UPLOAD_JKS", "value": "made-up", "refused": true},
+      {"name": "MYAPP_UPLOAD_STORE_PASSWORD", "value": "made-up", "refused": true},
+      {"name": "storePassword", "value": "made-up", "refused": true},
+      {"name": "KEY_PASSWORD", "value": "made-up", "refused": true},
+      {"name": "SOMETHING_ELSE", "value": "/u3+7QAAAAIAAAAB", "refused": true},
+      {"name": "SOMETHING_ELSE", "value": "MIIKLgIBAzCCCegGCSqGSIb3DQEHAaCCCdkEggnV", "refused": true},
+      {"name": "SOMETHING_ELSE", "value": "MIACAQMwgAYJKoZIhvcNAQcBoIAkgASCA+g=", "refused": true},
+      {"name": "DEPLOY_KEY", "value": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj", "refused": false},
+      {"name": "CA_CHAIN", "value": "MIIKLgYJKoZIhvcNAQcCoIIKHzCCChsCAQE=", "refused": false},
+      {"name": "CA_CERTIFICATE", "value": "MIIDYTCCAkmgAwIBAgIUMA==", "refused": false},
+      {"name": "MAPS_API_KEY", "value": "made-up", "refused": false},
+      {"name": "NPM_TOKEN", "value": "made-up", "refused": false},
+      {"name": "GOOGLE_SERVICES_JSON", "value": "made-up", "refused": false}
+    ]
+  },
+
+  "source_files": {
+    "about": "Files that the order tool does not send, whatever the platform is, unless --allow-key-file names them. Beside what it stops today: a file *.properties with a line that is no comment, whose name has store password or key password in it and which has a value.",
+    "cases": [
+      {"path": "app/release.jks", "text": "", "stopped": true},
+      {"path": "android/app/upload.keystore", "text": "", "stopped": true},
+      {"path": "android/app/debug.keystore", "text": "", "stopped": false},
+      {"path": "android/key.properties", "text": "storePassword=made-up\nkeyPassword=made-up\nkeyAlias=upload\nstoreFile=/somewhere/upload.jks\n", "stopped": true},
+      {"path": "keystore.properties", "text": "storePassword = made-up\n", "stopped": true},
+      {"path": "android/gradle.properties", "text": "android.useAndroidX=true\nMYAPP_UPLOAD_STORE_PASSWORD=made-up\n", "stopped": true},
+      {"path": "keystore.properties", "text": "storePassword=\nkeyPassword=\n# storePassword=made-up\n", "stopped": false},
+      {"path": "gradle.properties", "text": "org.gradle.jvmargs=-Xmx4g\n", "stopped": false},
+      {"path": "app/build.gradle", "text": "storePassword System.getenv(\"STORE_PASSWORD\")\n", "stopped": false}
+    ]
+  },
+
+  "app_keys": {
+    "about": "By what an app of one maker is known. Read by the part of build-gateway that makes install links. valid: false is refused as package_not_an_app.",
+    "cases": [
+      {"platform": "ios", "name": "com.Example.Shop", "valid": true, "key": "com.example.shop"},
+      {"platform": "android", "name": "com.example.Shop", "valid": true, "key": "android:com.example.Shop"},
+      {"platform": "android", "name": "com.example.shop", "valid": true, "key": "android:com.example.shop"},
+      {"platform": "android", "name": "com.example.shop_2", "valid": true, "key": "android:com.example.shop_2"},
+      {"platform": "android", "name": "shop", "valid": false},
+      {"platform": "android", "name": "com.example.2shop", "valid": false},
+      {"platform": "android", "name": "com.example.shop:x", "valid": false},
+      {"platform": "android", "name": "", "valid": false}
+    ]
+  },
+
+  "android_versions": {
+    "about": "minimum_android for the lowest API level of an app.",
+    "cases": [
+      {"api": 21, "version": "5.0"}, {"api": 22, "version": "5.1"}, {"api": 23, "version": "6.0"}, {"api": 24, "version": "7.0"}, {"api": 25, "version": "7.1"},
+      {"api": 26, "version": "8.0"}, {"api": 27, "version": "8.1"}, {"api": 28, "version": "9"}, {"api": 29, "version": "10"}, {"api": 30, "version": "11"},
+      {"api": 31, "version": "12"}, {"api": 32, "version": "12L"}, {"api": 33, "version": "13"}, {"api": 34, "version": "14"}, {"api": 35, "version": "15"},
+      {"api": 36, "version": "16"}, {"api": 37, "version": "17"}, {"api": 40, "version": "API 40"}
+    ]
+  },
+
+  "apks": {
+    "about": "What an APK is like, and what becomes of a link. own: for the maker's own phone. invitation: for somebody else. Either refused, with the first word that fits, or the warnings that the link has; both in this order: package_split; package_not_signed; package_signature_too_old (only v1, target_sdk 30 or more); package_resources_compressed (target_sdk 30 or more); package_target_too_old (below 24); debug key (the subject has CN=Android Debug); debuggable; old_target (below 35: more than two versions below the newest Android, 37); another certificate. before: the certificate that this maker had for the same name until now.",
+    "cases": [
+      {"name": "a good one", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "same", "debuggable": false, "min_sdk": 26, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"warnings": []}, "invitation": {"warnings": []}},
+      {"name": "not signed", "facts": {"schemes": [], "subject": "", "certificate": "none", "debuggable": false, "min_sdk": 26, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"refused": "package_not_signed"}, "invitation": {"refused": "package_not_signed"}},
+      {"name": "only the oldest scheme, for a new Android", "facts": {"schemes": ["v1"], "subject": "CN=Example", "certificate": "none", "debuggable": false, "min_sdk": 21, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"refused": "package_signature_too_old"}, "invitation": {"refused": "package_signature_too_old"}},
+      {"name": "a debug variant", "facts": {"schemes": ["v2"], "subject": "CN=Android Debug, O=Android, C=US", "certificate": "none", "debuggable": true, "min_sdk": 24, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"warnings": ["debug_key", "debuggable"]}, "invitation": {"refused": "package_debug_key"}},
+      {"name": "debuggable, with a key of its own", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "none", "debuggable": true, "min_sdk": 24, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"warnings": ["debuggable"]}, "invitation": {"refused": "package_debuggable"}},
+      {"name": "another certificate than the last time", "facts": {"schemes": ["v2"], "subject": "CN=Android Debug, O=Android, C=US", "certificate": "other", "debuggable": true, "min_sdk": 24, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"warnings": ["debug_key", "debuggable", "key_changed"]}, "invitation": {"refused": "package_debug_key"}},
+      {"name": "another certificate, for others", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "other", "debuggable": false, "min_sdk": 24, "target_sdk": 36, "split": false, "resources_plain": true}, "own": {"warnings": ["key_changed"]}, "invitation": {"refused": "package_key_changed"}},
+      {"name": "made for an Android that no new phone takes", "facts": {"schemes": ["v2"], "subject": "CN=Example", "certificate": "none", "debuggable": false, "min_sdk": 21, "target_sdk": 23, "split": false, "resources_plain": true}, "own": {"refused": "package_target_too_old"}, "invitation": {"refused": "package_target_too_old"}},
+      {"name": "made for an Android that Play Protect stops", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "none", "debuggable": false, "min_sdk": 24, "target_sdk": 34, "split": false, "resources_plain": true}, "own": {"warnings": ["old_target"]}, "invitation": {"warnings": ["old_target"]}},
+      {"name": "a part of an app", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "none", "debuggable": false, "min_sdk": 24, "target_sdk": 36, "split": true, "resources_plain": true}, "own": {"refused": "package_split"}, "invitation": {"refused": "package_split"}},
+      {"name": "packed resources", "facts": {"schemes": ["v2", "v3"], "subject": "CN=Example", "certificate": "none", "debuggable": false, "min_sdk": 24, "target_sdk": 36, "split": false, "resources_plain": false}, "own": {"refused": "package_resources_compressed"}, "invitation": {"refused": "package_resources_compressed"}}
+    ]
+  },
+
+  "refusals": {
+    "about": "New words of the install routes. The maker reads those of 409 and 422 when he makes the link, except other_platform.",
+    "words": [
+      {"word": "not_signed", "status": 409}, {"word": "other_platform", "status": 409},
+      {"word": "package_not_signed", "status": 422}, {"word": "package_signature_too_old", "status": 422}, {"word": "package_debug_key", "status": 422},
+      {"word": "package_debuggable", "status": 422}, {"word": "package_target_too_old", "status": 422}, {"word": "package_split", "status": 422},
+      {"word": "package_is_bundle", "status": 422}, {"word": "package_resources_compressed", "status": 422}, {"word": "package_not_the_build", "status": 422},
+      {"word": "package_key_changed", "status": 422}
+    ]
+  },
+
+  "warnings": {
+    "about": "The page has a sentence for each. One that it does not know it leaves out.",
+    "words": ["debug_key", "debuggable", "old_target", "key_changed"]
+  },
+
+  "lookups": {
+    "about": "Answers to POST /v1/install-links/lookup. Read by the page; build-gateway writes them.",
+    "cases": [
+      {"name": "a server of today", "platform": "ios", "answer": {"kind": "own", "name": "Shop", "maker": "", "size": 48123904, "minimum_ios": "16.0", "expires_at": "2027-01-02T03:04:05Z", "usable": true}},
+      {"name": "the iPhone", "platform": "ios", "answer": {"kind": "own", "platform": "ios", "name": "Shop", "maker": "", "size": 48123904, "minimum_ios": "16.0", "expires_at": "2027-01-02T03:04:05Z", "usable": true}},
+      {"name": "android", "platform": "android", "answer": {"kind": "own", "platform": "android", "name": "Shop", "maker": "", "size": 23123904, "minimum_ios": "", "minimum_android": "8.0", "package_name": "com.example.shop", "certificate_sha256": "0f4b1f0d6f1a7a1f5f6d2c3b4a5968778695a4b3c2d1e0ff112233445566778a", "registered": "unknown", "permissions": ["android.permission.CAMERA"], "warnings": ["debug_key", "debuggable"], "expires_at": "2027-01-02T03:04:05Z", "usable": true}},
+      {"name": "android, known to Google", "platform": "android", "answer": {"kind": "invitation", "platform": "android", "name": "Shop", "maker": "", "size": 23123904, "minimum_ios": "", "minimum_android": "14", "package_name": "com.example.shop", "certificate_sha256": "0f4b1f0d6f1a7a1f5f6d2c3b4a5968778695a4b3c2d1e0ff112233445566778a", "registered": "yes", "permissions": [], "warnings": [], "expires_at": "2027-01-02T03:04:05Z", "usable": true}},
+      {"name": "a platform that the page does not know", "platform": null, "answer": {"kind": "own", "platform": "watch", "name": "Shop", "maker": "", "size": 1, "minimum_ios": "", "expires_at": "2027-01-02T03:04:05Z", "usable": true}}
+    ]
+  },
+
+  "downloads": {
+    "about": "The answer to POST /v1/install-links/download. Read by the page.",
+    "cases": [
+      {"name": "the address of the file", "status": 201, "answer": {"url": "https://build.example.org/v1/install-files/Zm9yLXRoZS1jb250cmFjdC1vbmx5LW5vdC1hLXJlYWw/Shop.apk", "expires_at": "2027-01-02T03:14:05Z", "size": 23123904, "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}
+    ]
+  }
+}

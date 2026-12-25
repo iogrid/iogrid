@@ -202,6 +202,9 @@ func (m *mac) vms(t *testing.T) []string {
 	})
 }
 
+// ofAttempt is the end of the name of a virtual machine, whatever phone it is for.
+var ofAttempt = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 // vm waits for the virtual machine in which this file of a project is, and returns
 // the project folder there and the id of the attempt.
 func (m *mac) vm(t *testing.T, name, content string) (project, attempt string) {
@@ -211,7 +214,7 @@ func (m *mac) vm(t *testing.T, name, content string) (project, attempt string) {
 			project = filepath.Join(vm, "home", "build", "repo")
 			got, err := os.ReadFile(filepath.Join(project, name))
 			if err == nil && string(got) == content {
-				attempt = strings.TrimPrefix(filepath.Base(vm), "iogridd-ios-")
+				attempt = ofAttempt.FindString(vm)
 				return true
 			}
 		}

@@ -171,7 +171,9 @@ The packages install the program and the service and point to
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
    from that version.
-3. When all its jobs are green, it publishes the programs, the packages, a
+3. When all its jobs are green, it publishes the programs, the packages, the phone
+   for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
+   names by its checksum), a
    `.sha256` for each and `SHA256SUMS` into the release of the tag and into
    `provider-latest`.
 4. For WinGet, start `winget-submit.yml` by hand with the version.

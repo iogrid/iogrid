@@ -60,7 +60,11 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 None => words += &format!(" ({})", view.state),
             }
             if !view.ios_builds.is_empty() {
-                words += &format!("\niOS builds: {}", view.ios_builds);
+                let only_android =
+                    cfg.android_builds && cfg.ios_runner == iogrid_workload_ios::RunnerChoice::Off;
+                // The installer looks for the second.
+                let what = if only_android { "Android" } else { "iOS" };
+                words += &format!("\n{what} builds: {}", view.ios_builds);
             }
             words
         }

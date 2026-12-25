@@ -26,6 +26,8 @@ import (
 //	                                 Its website is the only one whose pages may start one.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    where the machine connects to (wss://host).
 //	BUILD_GATEWAY_DEMO_KIT           the file with the program for the machine, a tar.gz.
+//	BUILD_GATEWAY_DEMO_KIT_ANDROID   the same for apps for Android. Without it, or without
+//	                                 BUILD_GATEWAY_ANDROID=on, there are no demos of those.
 //	BUILD_GATEWAY_DEMO_DIRECT        on (default) or off: visitor and machine may look for a
 //	                                 direct way to each other, and learn their addresses then.
 //	BUILD_GATEWAY_DEMO_STUN          the servers that help them, host:port, up to four with commas;
@@ -43,14 +45,7 @@ import (
 //
 // Demos need the database, the object store and the key for secrets.
 func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, validator auth.Validator) func(chi.Router) {
-	on := false
-	switch v := strings.TrimSpace(os.Getenv("BUILD_GATEWAY_DEMOS")); v {
-	case "", "off":
-	case "on":
-		on = true
-	default:
-		refuse(logger, "BUILD_GATEWAY_DEMOS must be on or off")
-	}
+	on := onOff(logger, "BUILD_GATEWAY_DEMOS")
 	if pool == nil {
 		if on {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs DATABASE_URL")
@@ -85,6 +80,11 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		if o.Kit, err = os.ReadFile(os.Getenv("BUILD_GATEWAY_DEMO_KIT")); err != nil {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs the file of BUILD_GATEWAY_DEMO_KIT: "+err.Error())
 		}
+		if name := os.Getenv("BUILD_GATEWAY_DEMO_KIT_ANDROID"); name != "" && onOff(logger, "BUILD_GATEWAY_ANDROID") {
+			if o.KitAndroid, err = os.ReadFile(name); err != nil {
+				refuse(logger, "the file of BUILD_GATEWAY_DEMO_KIT_ANDROID: "+err.Error())
+			}
+		}
 	}
 	d, err := demos.New(o)
 	if err != nil {
@@ -94,12 +94,24 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		refuse(logger, err.Error())
 	}
 	go d.Run(ctx) // also when they are off: what runs has to end
-	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("direct", on && o.Direct))
+	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
 	return h.Mount
+}
+
+// onOff reads a switch that is off without a word.
+func onOff(logger *slog.Logger, name string) bool {
+	switch strings.TrimSpace(os.Getenv(name)) {
+	case "", "off":
+		return false
+	case "on":
+		return true
+	}
+	refuse(logger, name+" must be on or off")
+	return false
 }
 
 // usualStun are free, and promise nothing: without them all goes through demo-gateway.

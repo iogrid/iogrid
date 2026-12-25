@@ -176,8 +176,8 @@ func TestMacFromQuery(t *testing.T) {
 		len(m.CannotStart) != maxImages || m.CannotStart[0] != "d:1" {
 		t.Errorf("%+v", m)
 	}
-	q.Del("cannot_fetch") // then it can load any image, and which ones it has does not matter
-	if m := macFromQuery("mac", q); m.CannotFetch != "" || m.Images != nil {
+	q.Del("cannot_fetch") // then it can load any image for the iPhone; Android still asks which ones it has
+	if m := macFromQuery("mac", q); m.CannotFetch != "" || len(m.Images) != maxImages {
 		t.Errorf("%+v", m)
 	}
 }

@@ -82,7 +82,7 @@ type NetworkInfo struct {
 
 // Capability is the persisted projection of providers/v1.CapabilityInventory.
 type Capability struct {
-	SupportedTypes  []string // e.g. "bandwidth", "docker", "gpu", "ios_build"
+	SupportedTypes  []string // e.g. "bandwidth", "docker", "gpu", "ios_build", "android_build"
 	GPUEnabled      bool
 	IOSBuildEnabled bool
 	// HostMacosVersion is the provider's host macOS MAJOR version (14 =
@@ -91,6 +91,8 @@ type Capability struct {
 	// dashboard can show which Xcode a Mac can run and scheduling can
 	// route iOS-build jobs by it (#737).
 	HostMacosVersion uint32
+	// AndroidBuildEnabled is the owner's own yes to builds of Android apps.
+	AndroidBuildEnabled bool
 }
 
 // Provider is the persisted projection used by the registration RPCs.

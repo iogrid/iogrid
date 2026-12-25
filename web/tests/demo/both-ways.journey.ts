@@ -67,6 +67,8 @@ const byRelay = () => counts('demo_gateway_pictures_total{result="sent"}');
 const tries = (result: string) => counts(`demo_gateway_direct_tries_total{result="${result}"}`);
 
 interface Visit {
+  /** Which phone the app is for. */
+  platform?: "ios" | "android";
   /** What the owner of the Mac has set on it. */
   owner?: Record<string, string>;
   before?(page: Page): Promise<unknown>;
@@ -75,7 +77,7 @@ interface Visit {
 }
 
 /** A visitor of a new demo. */
-async function visit(browser: Browser, { owner = {}, before = async () => {}, loses = 0 }: Visit = {}) {
+async function visit(browser: Browser, { platform = "ios", owner = {}, before = async () => {}, loses = 0 }: Visit = {}) {
   const context = await browser.newContext();
   const page = await context.newPage();
   await before(page);
@@ -90,7 +92,7 @@ async function visit(browser: Browser, { owner = {}, before = async () => {}, lo
   const lose = (packetLoss: number) =>
     cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 1, downloadThroughput: -1, uploadThroughput: -1, packetLoss });
   await lose(loses);
-  await page.goto(await stage.link());
+  await page.goto(await stage.link(platform));
   await page.getByRole("button", { name: "Start" }).click();
   const mac = await stage.mac(owner);
   await expect(glass(page)).toBeVisible({ timeout: 30_000 });
@@ -172,6 +174,28 @@ test("the picture and the fingers go over to the direct way, and back when the l
   // Down and up of three taps, three keys, two turns and a start.
   await end(2 * 3 + 3 + 2 + 1);
   expect(await counts("demo_gateway_direct_pictures_total")).toBeGreaterThan(100);
+});
+
+test("a phone with Android goes over to the direct way too, with its own button, and back", async ({ browser }) => {
+  const { page, lose, tap, end } = await visit(browser, { platform: "android" });
+  const back = page.getByRole("button", { name: "Back", exact: true });
+  await isOn(page, "direct");
+  await shows(page, "start", true);
+  await isLive(page);
+  await tap(0.5, 0.45);
+  await shows(page, "tapped", true);
+  await back.click();
+  await shows(page, "start", true);
+
+  await lose(100);
+  await isOn(page, "through iogrid");
+  await isLive(page);
+  await tap(0.5, 0.45);
+  await shows(page, "tapped", false);
+  await back.click();
+  await shows(page, "start", false);
+  // Down and up of two taps, and the button twice.
+  await end(2 * 2 + 2);
 });
 
 test("taps while the ways change", async ({ browser }) => {

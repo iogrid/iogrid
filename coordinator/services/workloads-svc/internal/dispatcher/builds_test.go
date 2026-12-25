@@ -242,7 +242,7 @@ func TestQueue_OrderAndLimit(t *testing.T) {
 	}
 	place := func(i, want int) {
 		t.Helper()
-		if got, why, err := d.Waiting(bg, builds[i]); err != nil || got != want || why != waitingFor[fits] {
+		if got, why, err := d.Waiting(bg, builds[i]); err != nil || got != want || why != waitingForIOS[fits] {
 			t.Fatalf("build %d has place %d, want %d (%q, %v)", i, got, want, why, err)
 		}
 	}
@@ -371,8 +371,8 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 				t.Fatalf("handed over %d times, want %d", got, want)
 			}
 			if c.want != fits {
-				if _, why, err := e.replica().Waiting(bg, w); err != nil || why != waitingFor[c.want] {
-					t.Fatalf("waits for %q (%v), want %q", why, err, waitingFor[c.want])
+				if _, why, err := e.replica().Waiting(bg, w); err != nil || why != waitingForIOS[c.want] {
+					t.Fatalf("waits for %q (%v), want %q", why, err, waitingForIOS[c.want])
 				}
 				// It does not hold up the ones behind it.
 				if c.want == notTrusted {
@@ -384,7 +384,7 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 				}
 			}
 			e.elapsed += 2 * connectedFor
-			if _, why, _ := d.Waiting(bg, w); why != waitingFor[noMac] {
+			if _, why, _ := d.Waiting(bg, w); why != waitingForIOS[noMac] {
 				t.Errorf("after the last poll it waits for %q", why)
 			}
 		})
@@ -572,7 +572,7 @@ func TestQueue_BrokenMacEndsNoBuild(t *testing.T) {
 	if len(had) != restAfter {
 		t.Fatalf("the broken Mac had %d builds, want %d", len(had), restAfter)
 	}
-	if place, why, err := d.Waiting(bg, builds[5]); err != nil || place != 6 || why != waitingFor[fits] {
+	if place, why, err := d.Waiting(bg, builds[5]); err != nil || place != 6 || why != waitingForIOS[fits] {
 		t.Fatalf("place %d, %q, %v", place, why, err)
 	}
 	e.elapsed += restFor

@@ -18,12 +18,16 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 )
 
-// fileOf returns the file for the iPhone out of a build, and makes it if there is none.
+// fileOf returns the file for the phone out of a build, and makes it if there is none.
 func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wait time.Duration) (*File, error) {
 	if b.Status != builds.StatusSucceeded {
 		return nil, ErrNotFinished
 	}
-	art, err := choose(b.Artifacts, result)
+	pick := choose
+	if b.Platform == builds.PlatformAndroid {
+		pick = chooseAndroid
+	}
+	art, err := pick(b.Artifacts, result)
 	if err != nil {
 		// The results go after some days. The file may still be there.
 		if kept, stored := s.kept(ctx, b.ID, result); stored != nil {
@@ -34,20 +38,9 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 		}
 		return nil, err
 	}
-	var began time.Time
-	if b.StartedAt != nil {
-		began = *b.StartedAt
-	}
-	since, err := s.trusted(ctx, art.ProviderID, began)
+	facts, err := s.factsOf(ctx, b, art)
 	if err != nil {
 		return nil, err
-	}
-	facts := Facts{SourceSHA256: b.SourceSHA256, StartedAt: began, BuiltAt: art.UploadedAt, MacTrustedAt: since}
-	if b.FinishedAt != nil {
-		facts.BuiltAt = *b.FinishedAt
-	}
-	if commit.MatchString(b.GitRef) {
-		facts.Commit = b.GitRef
 	}
 	// Also if the person hangs up at this moment: a file that is begun needs somebody at work on
 	// it, or its maker can begin no other one for some minutes.
@@ -73,6 +66,30 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 		})
 	}
 	return s.wait(ctx, f, wait)
+}
+
+// factsOf is what is known of a result before anybody has looked into it. It returns
+// ErrNotTrusted if the machine that built it was none that we trust.
+func (s *Service) factsOf(ctx context.Context, b *builds.Build, art *builds.Artifact) (Facts, error) {
+	var began time.Time
+	if b.StartedAt != nil {
+		began = *b.StartedAt
+	}
+	since, err := s.trusted(ctx, art.ProviderID, began)
+	if err != nil {
+		return Facts{}, err
+	}
+	facts := Facts{SourceSHA256: b.SourceSHA256, StartedAt: began, BuiltAt: art.UploadedAt, MacTrustedAt: since}
+	if b.Platform == builds.PlatformAndroid {
+		facts.Platform = b.Platform
+	}
+	if b.FinishedAt != nil {
+		facts.BuiltAt = *b.FinishedAt
+	}
+	if commit.MatchString(b.GitRef) {
+		facts.Commit = b.GitRef
+	}
+	return facts, nil
 }
 
 // commit is the full name of one, which nobody can move like that of a branch or a tag.
@@ -129,7 +146,7 @@ func (s *Service) room(u Usage) error {
 		taken += max(0, n-sure)
 		inParts += min(n, sure)
 	}
-	// Half of the store is meant for iPhones: the common part, and this one.
+	// Half of the store is meant for phones: the common part, and this one.
 	if meant := s.Limits.StoredBytes/2 - common; inParts > meant/10*8 {
 		s.Logger.Warn("the makers use most of the room that each of them has for sure; the store has to grow with their number",
 			slog.Int64("used_mb", inParts>>20), slog.Int64("meant_mb", meant>>20))
@@ -156,6 +173,9 @@ func (s *Service) wait(ctx context.Context, f *File, wait time.Duration) (*File,
 		case Ready:
 			return f, nil
 		case Refused:
+			if f.Refusal.Code == notSigned {
+				return nil, ErrNotSigned
+			}
 			return nil, f.Refusal
 		case Stopping, Gone:
 			return nil, f.whyGone()
@@ -198,7 +218,6 @@ func (f *File) whyGone() error {
 // make fills f and stores what became of it. stop ends ctx.
 func (s *Service) make(ctx context.Context, stop func(), f *File, b *builds.Build, size int64) {
 	s.making.Go(func() { s.keepAlive(ctx, stop, f.ID) })
-	log := s.Logger.With(slog.String("file_id", f.ID), slog.String("build_id", f.BuildID))
 	began := time.Now()
 	var rights Rights
 	// The places are given out in the order in which the files came, and a maker has one of
@@ -209,17 +228,32 @@ func (s *Service) make(ctx context.Context, stop func(), f *File, b *builds.Buil
 		work, cancel := context.WithTimeout(ctx, makeLimit)
 		defer cancel()
 		began = time.Now()
-		rights, err = s.fill(work, f, b, size)
+		if f.isAndroid() {
+			err = s.fillAndroid(work, f, b, size)
+		} else {
+			rights, err = s.fill(work, f, b, size)
+		}
 	}
+	s.conclude(ctx, f, rights, err, began)
+}
+
+// conclude stores what became of f, which err says, and returns whether it is kept.
+func (s *Service) conclude(ctx context.Context, f *File, rights Rights, err error, began time.Time) bool {
+	log := s.Logger.With(slog.String("file_id", f.ID), slog.String("build_id", f.BuildID))
 	var problem *archive.Problem
 	f.State = Gone
 	switch {
 	case err == nil:
 		f.State = Ready
-		log.Info("the file for the iPhone is ready", slog.Int64("bytes", f.Bytes), slog.Duration("took", time.Since(began)))
+		log.Info("the file for "+f.phone()+" is ready", slog.Int64("bytes", f.Bytes), slog.Duration("took", time.Since(began)))
 	case errors.As(err, &problem):
 		f.State, f.Refusal = Refused, problem
-		log.Info("this app cannot be installed on an iPhone", slog.String("reason", problem.Code))
+		log.Info("this app cannot be installed on "+f.phone(), slog.String("reason", problem.Code))
+	case errors.Is(err, ErrNotSigned):
+		f.State, f.Refusal = Refused, &archive.Problem{Code: notSigned}
+		log.Info("nobody has signed this app yet")
+	case isOfSender(err):
+		log.Info("a signed app did not come whole", slog.String("error", err.Error()))
 	case errors.Is(err, ErrTooMuchStored):
 		f.Refusal = &archive.Problem{Code: noRoom, Detail: s.largest(ctx, f.WorkspaceID)}
 		log.Info("the maker has no room for this app")
@@ -232,11 +266,16 @@ func (s *Service) make(ctx context.Context, stop func(), f *File, b *builds.Buil
 	case errors.Is(err, ErrNoFile), ctx.Err() != nil:
 		// The program ends, or the file was given up from outside: its maker has withdrawn it, or
 		// another replica took us for dead.
-		log.Info("the file for the iPhone is not made any further")
+		log.Info("the file for " + f.phone() + " is not made any further")
 	default:
-		log.Error("the file for the iPhone could not be made", slog.String("error", err.Error()))
+		log.Error("the file for "+f.phone()+" could not be made", slog.String("error", err.Error()))
 	}
-	s.finish(ctx, f, rights)
+	return s.finish(ctx, f, rights)
+}
+
+// isOfSender: whoever sent the file has to send it again.
+func isOfSender(err error) bool {
+	return errors.Is(err, builds.ErrTooLarge) || errors.Is(err, builds.ErrChecksum) || errors.Is(err, builds.ErrBrokenOff)
 }
 
 // largest says what a maker could withdraw.
@@ -258,7 +297,7 @@ func (s *Service) largest(ctx context.Context, makerID string) string {
 // finish stores what became of f, also when the program is about to end. A file that was given up
 // from outside, by its maker or by another replica, is deleted by us: we were at work on it, and
 // what was there before may be deleted already.
-func (s *Service) finish(ctx context.Context, f *File, r Rights) {
+func (s *Service) finish(ctx context.Context, f *File, r Rights) (kept bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if f.State != Ready && f.Bytes > 0 {
@@ -273,13 +312,14 @@ func (s *Service) finish(ctx context.Context, f *File, r Rights) {
 	kept, gone, err := s.Store.Finish(ctx, f, r)
 	if err != nil {
 		// It counts as being made until it was silent for a while, and is then deleted.
-		s.Logger.Warn("what became of a file for the iPhone is not stored", slog.String("file_id", f.ID), slog.String("error", err.Error()))
-		return
+		s.Logger.Warn("what became of a file for a phone is not stored", slog.String("file_id", f.ID), slog.String("error", err.Error()))
+		return false
 	}
 	if !kept {
 		gone = append(gone, f.ID)
 	}
 	s.clear(ctx, gone)
+	return kept
 }
 
 // keepAlive tells the other replicas that f is still being made, and ends the work if they
@@ -323,7 +363,8 @@ func (s *Service) fill(ctx context.Context, f *File, b *builds.Build, size int64
 		return Rights{}, err
 	}
 	// Now it is known which app it is, and how much of the archive that is.
-	if err := s.Store.KeepRoom(ctx, f.ID, app.BundleID, app.Bytes, s.room); err != nil {
+	key, _ := AppKey(builds.PlatformIOS, app.BundleID)
+	if err := s.Store.KeepRoom(ctx, f.ID, key, app.Bytes, s.room); err != nil {
 		return Rights{}, err
 	}
 	f.Bytes = app.Bytes
@@ -377,10 +418,14 @@ func (s *Service) unchanged(from io.ReadSeeker, f *File) error {
 		return fmt.Errorf("read the result: %w", err)
 	}
 	if hex.EncodeToString(sum.Sum(nil)) != f.ResultSHA256 {
-		s.Logger.Error("a result in the store is not the one that the Mac delivered", slog.String("build_id", f.BuildID), slog.String("result", f.Result))
-		return &archive.Problem{Code: archive.Damaged, Detail: "it is not the file any more that the Mac delivered; build it again"}
+		return s.notDelivered(f)
 	}
 	return nil
+}
+
+func (s *Service) notDelivered(f *File) error {
+	s.Logger.Error("a result in the store is not the one that the Mac delivered", slog.String("build_id", f.BuildID), slog.String("result", f.Result))
+	return &archive.Problem{Code: archive.Damaged, Detail: "it is not the file any more that the Mac delivered; build it again"}
 }
 
 type counter struct{ n int64 }

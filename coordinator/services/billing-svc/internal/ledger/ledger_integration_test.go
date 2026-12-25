@@ -673,6 +673,31 @@ func TestWithoutAPriceNothingIsAccepted(t *testing.T) {
 	l.has(t, ws, 100, 0)
 }
 
+func TestAPriceForEachPlatform(t *testing.T) {
+	l := fresh(t, wide)
+	ws := l.funded(t, 100)
+	o := order(ws, 10)
+	o.Platform = "android"
+	if h, err := l.Reserve(t.Context(), o); err != nil || h.Price != minutePrice {
+		t.Fatalf("a build for Android: %+v, %v", h, err)
+	}
+	if _, err := l.pool.Exec(t.Context(), `UPDATE price SET amount = 3 * amount WHERE item = 'android_build_minute'`); err != nil {
+		t.Fatal(err)
+	}
+	for platform, want := range map[string]int64{"": minutePrice, "ios": minutePrice, "android": 3 * minutePrice} {
+		o := order(ws, 1)
+		o.Platform = platform
+		if h, err := l.Reserve(t.Context(), o); err != nil || h.Price != want {
+			t.Errorf("%q: %+v, %v", platform, h, err)
+		}
+	}
+	o = order(ws, 1)
+	o.Platform = "windows"
+	if _, err := l.Reserve(t.Context(), o); !errors.Is(err, ErrNoPrice) {
+		t.Errorf("a platform without a price: %v", err)
+	}
+}
+
 func TestAnOpenHoldKeepsItsPrice(t *testing.T) {
 	l := fresh(t, wide)
 	ws := l.funded(t, 100)

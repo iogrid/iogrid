@@ -51,6 +51,14 @@ func (s *slowQuestions) Installation(ctx context.Context, _ Hash, _ time.Time) (
 
 func (s *slowQuestions) Remove(ctx context.Context, _ Hash) error { return s.ask(ctx) }
 
+func (s *slowQuestions) AddAddress(ctx context.Context, _, _ Hash, _, _ time.Time, _ int) error {
+	return s.ask(ctx)
+}
+
+func (s *slowQuestions) Address(ctx context.Context, _ Hash, _ time.Time) (*File, error) {
+	return s.file, s.ask(ctx)
+}
+
 func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 	return Rights{}, s.ask(ctx)
 }
@@ -58,29 +66,47 @@ func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 func newSlow() (*Service, *slowQuestions) {
 	began := time.Now()
 	store := &slowQuestions{takes: time.Second, file: &File{State: Ready, ProviderID: "mac", Facts: Facts{StartedAt: began}}}
-	return New(Options{Store: store, TrustedSince: func(context.Context, string) (time.Time, error) { return began.Add(-time.Hour), nil }}), store
+	return New(Options{Store: store, Storage: s3artifact.NewInMemory(), TrustedSince: func(context.Context, string) (time.Time, error) { return began.Add(-time.Hour), nil }}), store
 }
 
 // ofStrangers are the calls without an account that ask the database, and how often each does.
 var ofStrangers = map[string]struct {
 	questions int
 	call      func(*Service, context.Context) error
+	platform  string // of the file that the database has
 }{
-	"look": {1, func(s *Service, ctx context.Context) error { _, err := s.Lookup(ctx, NewSecret().Reveal()); return err }},
-	"use": {2, func(s *Service, ctx context.Context) error {
+	"look": {questions: 1, call: func(s *Service, ctx context.Context) error {
+		_, err := s.Lookup(ctx, NewSecret().Reveal())
+		return err
+	}},
+	"use": {questions: 2, call: func(s *Service, ctx context.Context) error {
 		_, err := s.Redeem(ctx, NewSecret().Reveal(), nil)
 		return err
 	}},
-	"rights": {2, func(s *Service, ctx context.Context) error { _, err := s.Rights(ctx, NewSecret().Reveal()); return err }},
-	"current": {1, func(s *Service, ctx context.Context) error {
+	"rights": {questions: 2, call: func(s *Service, ctx context.Context) error {
+		_, err := s.Rights(ctx, NewSecret().Reveal())
+		return err
+	}},
+	"current": {questions: 1, call: func(s *Service, ctx context.Context) error {
 		_, err := s.Current(ctx, NewSecret().Reveal())
 		return err
 	}},
-	"report": {1, func(s *Service, ctx context.Context) error {
+	"report": {questions: 1, call: func(s *Service, ctx context.Context) error {
 		return s.Report(ctx, NewSecret().Reveal(), "installed", "")
 	}},
-	"remove": {1, func(s *Service, ctx context.Context) error { return s.Remove(ctx, NewSecret().Reveal()) }},
-	"file": {1, func(s *Service, ctx context.Context) error {
+	"remove": {questions: 1, call: func(s *Service, ctx context.Context) error { return s.Remove(ctx, NewSecret().Reveal()) }},
+	"address": {questions: 2, platform: "android", call: func(s *Service, ctx context.Context) error {
+		_, err := s.Download(ctx, NewSecret().Reveal())
+		return err
+	}},
+	"file for Android": {questions: 1, call: func(s *Service, ctx context.Context) error {
+		_, _, _, err := s.OpenAddress(ctx, NewSecret().Reveal())
+		if errors.Is(err, ErrLinkExpired) { // the store has none
+			return nil
+		}
+		return err
+	}},
+	"file": {questions: 1, call: func(s *Service, ctx context.Context) error {
 		_, _, err := s.Open(ctx, NewSecret().Reveal(), "another")
 		if errors.Is(err, ErrOtherFile) {
 			return nil
@@ -96,6 +122,7 @@ func TestStrangersStandInOneLine(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
 				s, store := newSlow()
+				store.file.Facts.Platform = c.platform
 				var all sync.WaitGroup
 				many := func(n int, want error) {
 					for range n {
@@ -139,6 +166,7 @@ func TestStrangersHearInTime(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, store := newSlow()
+				store.file.Facts.Platform = c.platform
 				wants := func(when string, want time.Duration) {
 					t.Helper()
 					began := time.Now()
@@ -176,7 +204,7 @@ func TestStrangersHearInTime(t *testing.T) {
 // A question that ends with its caller takes its connection to the database along. Only the use of
 // a link ends so: that one should not count when nobody gets the key.
 func TestStrangersWhoHangUp(t *testing.T) {
-	for what := range ofStrangers {
+	for what, c := range ofStrangers {
 		want := 3 * time.Second
 		if what == "use" {
 			want = time.Second
@@ -184,7 +212,7 @@ func TestStrangersWhoHangUp(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, store := newSlow()
-				store.takes = 3 * time.Second
+				store.takes, store.file.Facts.Platform = 3*time.Second, c.platform
 				ctx, hangUp := context.WithCancel(t.Context())
 				defer hangUp()
 				began := time.Now()
@@ -193,7 +221,7 @@ func TestStrangersWhoHangUp(t *testing.T) {
 					first = 3 * time.Second // the look at the link before
 				}
 				time.AfterFunc(first+time.Second, hangUp)
-				if err := ofStrangers[what].call(s, ctx); !errors.Is(err, context.Canceled) || time.Since(began) != first+want {
+				if err := c.call(s, ctx); !errors.Is(err, context.Canceled) || time.Since(began) != first+want {
 					t.Errorf("%v after %s, want it after %s", err, time.Since(began), first+want)
 				}
 				synctest.Wait()

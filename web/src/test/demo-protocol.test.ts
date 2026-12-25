@@ -19,10 +19,12 @@ interface Vector {
   does: "pass" | "drop" | "close";
   out?: string;
 }
-const { vectors, relay } = JSON.parse(read("docs/contracts/demo-v1/vectors.json")) as {
+const { vectors: common, relay } = JSON.parse(read("docs/contracts/demo-v1/vectors.json")) as {
   vectors: Vector[];
   relay: { name: string; to: "visitor" | "device"; text: string }[];
 };
+const { vectors: ofPhones } = JSON.parse(read("docs/contracts/demo-v1/vectors-platform.json")) as { vectors: Vector[] };
+const vectors = [...common, ...ofPhones];
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!, (b) => parseInt(b, 16)).buffer;
 
 describe("the contract", () => {
@@ -54,12 +56,19 @@ describe("the contract", () => {
     { t: "button", name: "home", n: 4 }, { t: "rotate", to: "landscape", n: 5 }, { t: "restart", n: 6 },
     { t: "direct", try: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },
     { t: "answer", try: 1, ufrag: "ViS/", pwd: "visitor+Visitor/123456", fingerprint: Array(32).fill("B1").join(":") },
-    { t: "way", try: 1, way: "direct" }, { t: "way", try: 1, way: "relay" },
+    { t: "way", try: 1, way: "direct" }, { t: "way", try: 1, way: "relay" }, { t: "button", name: "back" },
   ];
   it.each(sent)("the relay passes on: %j", (m) => {
     const same = vectors.filter((v) => v.from === "visitor" && v.does === "pass" && !v.out && v.text)
       .map((v) => JSON.parse(v.text!) as unknown);
     expect(same).toContainEqual(m);
+  });
+
+  it("a phone that the contract does not know is none here either", () => {
+    const closed = ofPhones.filter((v) => v.from === "device" && v.does === "close");
+    expect(closed.length).toBeGreaterThan(1);
+    // The empty word: the relay ends such a connection, so it never comes here.
+    for (const { text, name } of closed) if (name !== "an empty platform") expect(readMessage(text!), name).toBeNull();
   });
 
   it("the page drops what it does not know", () => {
@@ -263,7 +272,7 @@ describe("words", () => {
   });
 
   it("each refusal that a visitor can get has its sentence", () => {
-    const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large"];
+    const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large", "app_wrong_processor", "app_needs_newer_android"];
     const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);
@@ -286,6 +295,8 @@ describe("words", () => {
     const starting = { ...s, state: "starting" } as const;
     expect(waitingFor(starting)).toBe("A Mac is preparing a fresh machine for you.");
     expect(waitingFor(starting, "booting")).toBe("The simulated iPhone is starting up.");
+    expect(waitingFor({ ...starting, platform: "android" }, "booting")).toBe("The simulated Android phone is starting up.");
+    expect(waitingFor({ ...starting, platform: "watch" }, "booting"), "an unknown word is no iPhone").toBe("The simulated phone is starting up.");
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
     expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");

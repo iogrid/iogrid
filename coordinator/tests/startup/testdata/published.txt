@@ -65,7 +65,10 @@ build-gateway GET /v1/builds/{id}/install-links fault
 build-gateway POST /v1/builds/{id}/install-links fault {}
 build-gateway DELETE /v1/builds/{id}/install-links fault
 build-gateway DELETE /v1/builds/{id}/install-links/{link} fault
+build-gateway PUT /v1/builds/{id}/signed/{name} fault x
 build-gateway POST /v1/install-links/lookup fault {"reference":"{secret}"}
+build-gateway POST /v1/install-links/download fault {"reference":"{secret}"}
+build-gateway GET /v1/install-files/{secret}/{name} fault
 build-gateway POST /v1/installs fault {"reference":"{secret}","attempt":"{secret}"}
 build-gateway GET /v1/installs/current fault
 build-gateway DELETE /v1/installs/current fault

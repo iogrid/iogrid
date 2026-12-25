@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk/apktest"
 )
 
 // kitOf makes a tar.gz of names and contents.
@@ -58,13 +60,13 @@ func TestWriteSource_TheSameEveryTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	var a, b bytes.Buffer
-	if err := errors.Join(writeSource(&a, kit, strings.NewReader("app"), 3), writeSource(&b, kit, strings.NewReader("app"), 3)); err != nil {
+	if err := errors.Join(writeSource(&a, kit, "app/app.zip", strings.NewReader("app"), 3), writeSource(&b, kit, "app/app.zip", strings.NewReader("app"), 3)); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
 		t.Error("not the same bytes")
 	}
-	if err := writeSource(io.Discard, kit, strings.NewReader("ap"), 3); err == nil {
+	if err := writeSource(io.Discard, kit, "app/app.zip", strings.NewReader("ap"), 3); err == nil {
 		t.Error("an app that is too short was accepted")
 	}
 	z, _ := gzip.NewReader(&a)
@@ -112,6 +114,55 @@ func TestSimulatorApp(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidApp(t *testing.T) {
+	lib := func(processor string) apktest.File {
+		return apktest.File{Name: "lib/" + processor + "/libshop.so", Content: []byte("code")}
+	}
+	with := func(change func(*apktest.App)) []byte {
+		a := apktest.Shop
+		change(&a)
+		return a.Unsigned()
+	}
+	for name, c := range map[string]struct {
+		file []byte
+		want string // the name of the app, or the code of the refusal
+	}{
+		"no native code":                {apktest.Shop.Unsigned(), "Shop"},
+		"signed":                        {apktest.NewKey("maker").Sign(apktest.Shop.Unsigned()), "Shop"},
+		"native code for the phone too": {apktest.Shop.Unsigned(lib("armeabi-v7a"), lib("arm64-v8a"), lib("x86_64")), "Shop"},
+		"only for older phones":         {apktest.Shop.Unsigned(lib("armeabi-v7a")), "app_wrong_processor"},
+		"only for an emulator on a PC":  {apktest.Shop.Unsigned(lib("x86_64")), "app_wrong_processor"},
+		"from Android 14 on":            {with(func(a *apktest.App) { a.MinSDK = 34 }), "Shop"},
+		"from Android 15 on":            {with(func(a *apktest.App) { a.MinSDK = 35 }), "app_needs_newer_android"},
+		"a debug variant":               {with(func(a *apktest.App) { a.Debuggable = true }), "Shop"},
+		"signs that change a line":      {with(func(a *apktest.App) { a.Label = "a\u202eb\nc" }), "ab c"},
+		"a part of an app":              {with(func(a *apktest.App) { a.Split = "config.de" }), "no_app"},
+		"no archive":                    {[]byte("hello"), "no_app"},
+		"an archive without an app":     {apktest.Archive(apktest.File{Name: "a.txt", Content: []byte("x")}), "no_app"},
+	} {
+		got, err := androidApp(bytes.NewReader(c.file), int64(len(c.file)))
+		var no *Refusal
+		if errors.As(err, &no) {
+			got = no.Code
+		} else if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got != c.want {
+			t.Errorf("%s: %q %v, want %q", name, got, err, c.want)
+		}
+	}
+	// A store that is away is no fault of the app.
+	var no *Refusal
+	if _, err := androidApp(away{}, 1000); err == nil || errors.As(err, &no) {
+		t.Errorf("the store is away: %v", err)
+	}
+}
+
+type away struct{}
+
+func (away) Read([]byte) (int, error)       { return 0, errors.New("the store is away") }
+func (away) Seek(int64, int) (int64, error) { return 0, errors.New("the store is away") }
 
 func TestNew_RefusesAddressesThatCannotBeRight(t *testing.T) {
 	for _, u := range []string{"", "iogrid.example/demo", "http:///demo", "https://host/demo#x", "https://host/demo?x=1", "https://me:pw@host/demo", "ftp://host/demo"} {

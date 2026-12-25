@@ -17,7 +17,7 @@ from typing import Literal
 
 from typing_extensions import NotRequired, TypedDict
 
-WorkloadType = Literal["BANDWIDTH", "DOCKER", "GPU", "IOS_BUILD"]
+WorkloadType = Literal["BANDWIDTH", "DOCKER", "GPU", "IOS_BUILD", "ANDROID_BUILD"]
 WorkloadPriority = Literal["LOW", "NORMAL", "HIGH"]
 ErrorCode = Literal[
     "INVALID_ARGUMENT",

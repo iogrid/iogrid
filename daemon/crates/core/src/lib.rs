@@ -115,17 +115,21 @@ pub struct DaemonConfig {
     /// How this Mac builds iOS apps for others: `off`, `tart` or `native`.
     #[serde(default)]
     pub ios_runner: iogrid_workload_ios::RunnerChoice,
-    /// iOS builds at the same time: 1, or 2, which is Apple's limit for VMs.
+    /// Whether this Mac also builds Android apps for others, each in a virtual machine with
+    /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
+    #[serde(default)]
+    pub android_builds: bool,
+    /// Builds at the same time: 1, or 2, which is Apple's limit for VMs with macOS.
     #[serde(default = "default_ios_max_builds")]
     pub ios_max_builds: usize,
-    /// How many VM images the daemon keeps, 50 to 85 GB each.
+    /// How many VM images the daemon keeps, 50 to 85 GB each (for Android: 8 GB).
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
     /// Builds also run while nobody has told the address of this home, which they could
     /// reach then. For an owner who knows whose apps his Mac builds.
     #[serde(default)]
     pub ios_without_home_address: bool,
-    /// No iOS build starts with less free disk space than this, in GB.
+    /// No build starts with less free disk space than this, in GB.
     #[serde(default = "default_ios_min_free_gb")]
     pub ios_min_free_gb: u64,
     /// Keep the machine awake while the daemon runs. macOS only, and only on
@@ -234,6 +238,7 @@ impl Default for DaemonConfig {
             heartbeat_secs: 5,
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
+            android_builds: false,
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
             ios_without_home_address: false,
@@ -264,7 +269,7 @@ impl DaemonConfig {
         })
     }
 
-    /// What the iOS builds on this machine get.
+    /// What the builds on this machine get.
     pub fn ios_settings(&self) -> iogrid_workload_ios::Settings {
         iogrid_workload_ios::Settings::new(
             self.state_dir.clone(),
@@ -273,6 +278,7 @@ impl DaemonConfig {
             self.ios_min_free_gb,
             host::HostFacts::read().for_builds(),
         )
+        .with_android(self.android_builds)
     }
 
     /// Load config from disk; if missing, write defaults and return them.
@@ -417,13 +423,10 @@ impl iogrid_scheduler::IdleSource for PlatformIdleSource {
 
 /// Workload-type slugs this daemon advertises in its `DaemonHello`: every
 /// paired daemon takes `BANDWIDTH`, and a Mac whose owner allows a runner that
-/// works there takes `IOS_BUILD` too (`iogrid_workload_ios::runner_for`).
-pub fn eligible_workload_types(builds_ios: bool) -> Vec<String> {
-    let mut types = vec!["BANDWIDTH".to_string()];
-    if builds_ios {
-        types.push("IOS_BUILD".to_string());
-    }
-    types
+/// works there takes its `builds` too (`iogrid_workload_ios::Runner::workload_types`).
+pub fn eligible_workload_types(builds: &[&str]) -> Vec<String> {
+    let types = ["BANDWIDTH"].iter().chain(builds);
+    types.map(|t| (*t).to_string()).collect()
 }
 
 /// Supervisor — owns the tokio runtime and subsystem joinset.
@@ -433,13 +436,14 @@ pub struct Supervisor {
     scheduler: SchedulerHandle,
     filter: Arc<InMemoryFilter>,
     /// The one guard that every path of customer traffic asks: the proxy tunnels, the VPN
-    /// exit and the virtual machines of iOS builds.
+    /// exit and the virtual machines of builds.
     guard: Arc<iogrid_routing::EgressGuard>,
     bridge: BridgeState,
     runners: WorkloadRouterRunners,
-    /// The runner for iOS builds, until the poller takes it.
+    /// The runner for builds, until the poller takes it.
     ios: Option<iogrid_workload_ios::Runner>,
-    builds_ios: bool,
+    /// What it builds, as workload types.
+    builds: Vec<&'static str>,
     shutdown: Arc<tokio::sync::Notify>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
@@ -472,7 +476,10 @@ impl Supervisor {
         let ios = iogrid_workload_ios::runner_for(config.ios_runner, &settings);
         let ios_builds = match &ios {
             Err(_) if host_macos_major() == 0 => String::new(),
-            Err(why) if config.ios_runner == iogrid_workload_ios::RunnerChoice::Off => {
+            Err(why)
+                if config.ios_runner == iogrid_workload_ios::RunnerChoice::Off
+                    && !config.android_builds =>
+            {
                 why.to_string()
             }
             Err(why) => format!("none: {why}"),
@@ -483,7 +490,7 @@ impl Supervisor {
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
         let paused = scheduler.clone();
         let ios = ios.ok().map(|r| r.pause_when(move || why_paused(&paused)));
-        let builds_ios = ios.is_some();
+        let builds = ios.as_ref().map(|r| r.workload_types());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
             .with_scheduler(scheduler.clone())
@@ -534,7 +541,7 @@ impl Supervisor {
             bridge,
             runners,
             ios,
-            builds_ios,
+            builds: builds.unwrap_or_default(),
             shutdown: Arc::new(tokio::sync::Notify::new()),
             dispatch_cancel: None,
             build_poller: None,
@@ -777,7 +784,7 @@ impl Supervisor {
                 Ok(())
             });
         }
-        let runs = eligible_workload_types(self.builds_ios);
+        let runs = eligible_workload_types(&self.builds);
         let (offer, offered_types) = tokio::sync::watch::channel(types_on_offer(&runs, false));
         tasks.spawn(keep_offer_current(runs, guard.known(), offer));
 
@@ -855,8 +862,8 @@ impl Supervisor {
                     // Phase 0: every paired daemon advertises BANDWIDTH so
                     // the proxy-gateway SOCKS5 path can route customer
                     // traffic, as long as it knows its home's address (see
-                    // `types_on_offer`). IOS_BUILD is added when this Mac has a
-                    // runner its owner allows. workloads-svc's scheduler hard-
+                    // `types_on_offer`). IOS_BUILD and ANDROID_BUILD are added when
+                    // this Mac has a runner its owner allows. workloads-svc's scheduler hard-
                     // filters `ios_build` to providers that both advertise the
                     // type AND report Platform=macos, so non-Macs that somehow
                     // advertised it would still be rejected. (DOCKER/GPU get
@@ -885,7 +892,7 @@ impl Supervisor {
                     let report = capability_report::CapabilityReport {
                         coordinator_base_url: self.config.coordinator_url.clone(),
                         provider_id: self.config.provider_id.clone(),
-                        supported_types: eligible_workload_types(self.builds_ios),
+                        supported_types: eligible_workload_types(&self.builds),
                         host_macos_version: host_macos_major(),
                         host: host::HostFacts::read(),
                     };
@@ -1489,20 +1496,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
+        assert!(!cfg.android_builds);
         cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Tart;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("ios_runner = \"tart\""));
+        // A yes to the one is none to the other.
+        assert!(body.contains("android_builds = false"));
         std::fs::write(&path, body.replace("\"tart\"", "\"auto\"")).unwrap();
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
     }
 
     #[test]
-    fn eligible_types_follow_the_ios_runner() {
-        assert_eq!(eligible_workload_types(false), ["BANDWIDTH"]);
-        assert_eq!(eligible_workload_types(true), ["BANDWIDTH", "IOS_BUILD"]);
+    fn eligible_types_follow_the_runner() {
+        assert_eq!(eligible_workload_types(&[]), ["BANDWIDTH"]);
+        assert_eq!(
+            eligible_workload_types(&["IOS_BUILD", "ANDROID_BUILD"]),
+            ["BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"]
+        );
     }
 
     #[test]
@@ -1525,6 +1538,7 @@ mod tests {
         let mut cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Native;
         cfg.keep_awake = true;
+        cfg.android_builds = true;
         cfg.ios_max_builds = 2;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
@@ -1532,20 +1546,23 @@ mod tests {
         assert!(body.contains("ios_runner = \"native\"") && body.contains("keep_awake = true"));
         let old: String = body
             .lines()
-            .filter(|l| !l.starts_with("ios_") && !l.starts_with("keep_awake"))
+            .filter(|l| {
+                let new = ["ios_", "android_", "keep_awake"];
+                !new.iter().any(|begin| l.starts_with(begin))
+            })
             .map(|l| format!("{l}\n"))
             .collect();
         std::fs::write(&path, old).unwrap();
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
-        assert!(!cfg.keep_awake);
+        assert!(!cfg.keep_awake && !cfg.android_builds);
     }
 
     #[tokio::test]
     async fn the_proxy_is_on_offer_only_while_the_homes_address_is_known() {
         let (home, known) = tokio::sync::watch::channel(None);
-        let runs = eligible_workload_types(true);
+        let runs = eligible_workload_types(&["IOS_BUILD"]);
         let (offer, mut offered) = tokio::sync::watch::channel(runs.clone());
         let task = tokio::spawn(keep_offer_current(runs.clone(), known, offer));
         let proxy = |types: &Vec<String>| types.iter().any(|t| t == "BANDWIDTH");

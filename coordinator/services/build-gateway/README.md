@@ -9,7 +9,7 @@ This service is one of the two customer-facing entry points in the iogrid coordi
 - **Customer API** for iOS build submission, status, logs, cancel, and artifact retrieval.
 - **Files**: takes the customer's source, hands it to the Mac that has the build, takes the results, all as streams through `workloads-svc` into one S3 bucket.
 - **Secrets** of a build: encrypted at rest, handed over once, masked in the log, deleted at the end.
-- **Apps for iPhones** (`internal/install`, [ADR 0005](../../../docs/adr/0005-install-links.md)): makes the one file that an iPhone installs, a link to it that works once, and hands the file to whoever has used the link.
+- **Apps for phones** (`internal/install`, [ADR 0005](../../../docs/adr/0005-install-links.md)): makes the one file that an iPhone installs, a link to it that works once, and hands the file to whoever has used the link. For Android it takes back the app that its maker has signed, and the page behind the link gets an address from which the browser of the phone fetches it. `internal/apk` reads an APK and checks its signature.
 - **Webhook fan-out** for premium-tier customers — HMAC-SHA256-signed events on every status transition.
 - **Build-time metering** — emits one event per terminal build to `iogrid.metering.build.v1` for `billing-svc` to aggregate.
 
@@ -32,19 +32,22 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
 | `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
-| `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on an iPhone. |
+| `PUT` | `/v1/builds/{id}/signed/{result}` | Takes back an app for Android that its maker has signed, with `X-Iogrid-Sha256`. `{result}` is the name of the result without a signature. Anything else than that result with a signature is `422`. |
+| `POST` | `/v1/builds/{id}/install-links` | A link that installs the app of the build on a phone. `409 not_signed` for an app for Android that nobody has signed. |
 | `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
-| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
+| `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on phones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 | `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `DELETE …/{link}` ends one. |
 | `POST` | `/v1/demos`, `/v1/demos/{id}/state` | The visitor's page: starts a demo with the reference of a link, asks where it stands. No API key. |
 
-Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
+Without an API key, for the phone; every answer has `Cache-Control: no-store`:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. The one call here that the website's page makes from the browser. |
+| `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. This call and the next one the website's page makes from the browser. |
+| `POST` | `/v1/install-links/download` | Android: gives an address of the file, good for ten minutes. A link gives five. |
+| `GET`, `HEAD` | `/v1/install-files/{address}/{name}.apk` | Android: the file. Supports `Range`. The address is a secret and in no log and no trace here (`SecretPaths` in `shared/server`); the edge must not write it down either. |
 | `POST` | `/v1/installs` | Uses a link up and gives the key of the installation. |
 | `GET` | `/v1/installs/current` | With that key as Bearer: what the iPhone has, and until when we know of it. Before each renewal. |
 | `POST` | `/v1/installs/events` | The helper reports that the app was installed or renewed. May be repeated. |
@@ -93,7 +96,7 @@ Notes:
 - `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
 - `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
 - `lease_secs` is optional: the customer promises to ask for the build at least that often, and it is cancelled when they do not. Without it nobody has to ask.
-- Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
+- Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values. Names in `env_vars` may NOT start with `DEMO_` either: by those a machine knows the order of a demo.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
 
 ### Submit response (202 Accepted)
@@ -178,6 +181,7 @@ One bucket, which has to exist:
 builds/<build_id>/source/<random>.tar.gz      ← from the customer, deleted at the end of the build
 builds/<build_id>/results/<random>/App.ipa    ← from the Mac, kept 3 days
 installs/<file_id>/app.ipa                    ← made here for iPhones, kept while a link or an installation needs it
+installs/<file_id>/app.apk                    ← for Android, as its maker or the build has signed it; a signed one that was sent back stays at least 3 days
 ```
 
 The random part keeps a repeated upload from changing a file that is being read. Which file counts is written in the build's row. The log is in PostgreSQL and is kept as long as the results. Without a store the service runs and refuses the builds that need one.
@@ -200,9 +204,10 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
-| `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the iPhones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
-| `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for iPhones, `https://<host>` and nothing more. Its page is the only one that may read the answer to `/v1/install-links/lookup`. |
-| `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept. |
+| `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the phones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for phones, `https://<host>` and nothing more. Its page is the only one that may read the answers to `/v1/install-links/lookup` and `/download`. |
+| `BUILD_GATEWAY_PUBLIC_BASE_URL` | `https://build.iogrid.org` | This service as a phone reaches it, `https://<host>` and nothing more. It stands in front of the addresses from which an Android phone fetches its app; the page takes only one at its own `IOGRID_BUILD_URL`. |
+| `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept, and a signed app that no link needs. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |
 
 ## Internal architecture

@@ -1,11 +1,13 @@
 package builds
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,9 +99,53 @@ func (s *Service) maskNote(ctx context.Context, b *Build, note string) string {
 	}
 	values, err := s.secrets(ctx, b)
 	if err != nil {
-		return "(the Mac's remark is left out: it cannot be checked for secrets)"
+		return "(the " + b.host() + "'s remark is left out: it cannot be checked for secrets)"
 	}
 	return newMasker(values).mask(storable(note))
+}
+
+// signingKey reports whether a secret is a key that signs an Android app, or the password of
+// one. We never take such a key (docs/contracts/builds-v1, section keys). This stops a
+// mistake and is no wall: a command can load what it likes.
+func signingKey(name, value string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	for _, word := range []string{"keystore", "jks", "storepassword", "keypassword"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	return isKeyStore(value)
+}
+
+// isKeyStore reports whether a value is a key store in base64: one as keytool writes them today
+// (PKCS #12), or an old one of Java.
+func isKeyStore(value string) bool {
+	value = strings.Join(strings.Fields(value[:min(len(value), 200)]), "")
+	if strings.HasPrefix(value, "/u3+7Q") {
+		return true
+	}
+	// What stands before something that is no base64 counts: the file is cut here.
+	b, _ := base64.StdEncoding.DecodeString(value[:min(len(value), 64)])
+	begins := func(with ...byte) bool {
+		if !bytes.HasPrefix(b, with) {
+			return false
+		}
+		b = b[len(with):]
+		return true
+	}
+	sequence := func() bool {
+		if !begins(0x30) || len(b) == 0 {
+			return false
+		}
+		n := 1 // the length is one byte, or this says how many come
+		if b[0] > 0x80 {
+			n += int(b[0] & 0x7f)
+		}
+		b = b[min(n, len(b)):]
+		return true
+	}
+	// PFX (RFC 7292): the version 3, and then a content of PKCS #7. Nothing else begins so.
+	return sequence() && begins(2, 1, 3) && sequence() && begins(6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 7)
 }
 
 // masker holds the texts that must not be seen: every secret, and every line of

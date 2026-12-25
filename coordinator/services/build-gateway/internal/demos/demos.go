@@ -1,8 +1,9 @@
-// Package demos lets a person without an iPhone try an app in the browser (ADR 0006).
+// Package demos lets a person without the phone for it try an app in the browser (ADR 0006,
+// and ADR 0007 for Android).
 //
-// The maker of an app makes a link to a finished simulator build. A visitor who opens it
-// starts a demo: an order (a build, package builds) with our script, whose VM shows the
-// app. This package owns the links, the demos, their limits and their ends. The picture
+// The maker of an app makes a link to a finished build, one for the simulator or an APK. A
+// visitor who opens it starts a demo: an order (a build, package builds) with our script, whose
+// VM shows the app. This package owns the links, the demos, their limits and their ends. The picture
 // and the touches never come here: demo-gateway passes them on, and tells what it sees
 // with [Service.Hold].
 //
@@ -105,6 +106,7 @@ var (
 	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
 	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
 	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
+	errNoAPK       = &Refusal{"no_app", "no result of this build is an APK"}
 	ErrBuildOpen   = &Refusal{"build_not_ready", "the build has not succeeded"}
 	ErrManyLinks   = &Refusal{"too_many_links", "the build has enough links; end one of them first"}
 	ErrOneLink     = &Refusal{"one_at_a_time", "another link of yours is being made at the moment, try again"}
@@ -113,6 +115,10 @@ var (
 	ErrOver        = &Refusal{"over", "the demo is over"}
 	ErrLost        = &Refusal{"lost", "another pod has the demo by now"}
 	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
+
+	// For Android.
+	ErrWrongProcessor = &Refusal{"app_wrong_processor", "the app has native code, but none for arm64-v8a, the processor of the phone"}
+	ErrNeedsNewer     = &Refusal{"app_needs_newer_android", "the app needs a newer Android than 14, the one of the phone"}
 )
 
 // Limits of demos. A 0 stands for "not set" and takes the default. None of them counts the
@@ -177,6 +183,8 @@ type Options struct {
 	PageURL, DeviceURL string
 	// Kit is the program of the device, a tar.gz with run.sh at its top.
 	Kit []byte
+	// KitAndroid is the one for apps for Android. Without it there are no demos of those.
+	KitAndroid []byte
 	// Direct lets a visitor and his machine look for a direct way to each other, with the servers in
 	// Stun (host:port), which see the addresses of both. The owner of a Mac has a switch of his own.
 	Direct bool
@@ -213,7 +221,7 @@ type Service struct {
 	on        bool
 	page      string
 	deviceURL string
-	kit       []kitFile
+	kits      map[string][]kitFile // by the platform of the app
 	direct    bool
 	stun      []string
 	limits    Limits
@@ -248,9 +256,17 @@ func New(o Options) (*Service, error) {
 		}
 	}
 	s.page, s.deviceURL = o.PageURL, strings.TrimRight(o.DeviceURL, "/")
-	var err error
-	if s.kit, err = readKit(o.Kit); err != nil {
-		return nil, fmt.Errorf("demos: the program of the device: %w", err)
+	raw := map[string][]byte{builds.PlatformIOS: o.Kit}
+	if o.KitAndroid != nil {
+		raw[builds.PlatformAndroid] = o.KitAndroid
+	}
+	s.kits = map[string][]kitFile{}
+	for platform, r := range raw {
+		kit, err := readKit(r)
+		if err != nil {
+			return nil, fmt.Errorf("demos: the program of the device for %s: %w", platform, err)
+		}
+		s.kits[platform] = kit
 	}
 	if o.Direct {
 		if err := checkStun(o.Stun); err != nil {
@@ -264,7 +280,13 @@ func New(o Options) (*Service, error) {
 // EnsureSchema creates what is missing, like store.Postgres.EnsureSchema and under the
 // same lock. No table refers to that of the builds: a foreign key would lock it.
 func (s *Service) EnsureSchema(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	// In a transaction of its own: it takes the strongest lock on the table, and with a second one
+	// in hand it and a request on another pod could wait for each other.
+	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios'`)
+	if err != nil {
+		return fmt.Errorf("demos: ensure schema: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
 SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     id                TEXT PRIMARY KEY,
@@ -274,6 +296,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     made_by           TEXT NOT NULL,
     artifact          TEXT NOT NULL,
     app               TEXT NOT NULL,
+    platform          TEXT NOT NULL DEFAULT 'ios',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at        TIMESTAMPTZ NOT NULL,
     starts_left       INT NOT NULL CHECK (starts_left >= 0),

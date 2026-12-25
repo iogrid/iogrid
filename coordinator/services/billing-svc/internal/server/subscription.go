@@ -241,7 +241,7 @@ const (
 
 // workloadTypeFromText maps usage_event.workload_type — the short TEXT
 // names the metering consumer persists (DOCKER | GPU | IOS_BUILD |
-// BANDWIDTH, plus variants like BANDWIDTH_VPN) — onto the common
+// ANDROID_BUILD | BANDWIDTH, plus variants like BANDWIDTH_VPN) — onto the common
 // WorkloadType enum the wire contract uses.
 func workloadTypeFromText(t string) commonv1.WorkloadType {
 	switch {
@@ -253,6 +253,8 @@ func workloadTypeFromText(t string) commonv1.WorkloadType {
 		return commonv1.WorkloadType_WORKLOAD_TYPE_GPU
 	case strings.HasPrefix(t, "IOS_BUILD"):
 		return commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
+	case strings.HasPrefix(t, "ANDROID_BUILD"):
+		return commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
 	default:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
 	}
@@ -271,6 +273,8 @@ func typePrefixFromEnum(t commonv1.WorkloadType) string {
 		return "GPU"
 	case commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD:
 		return "IOS_BUILD"
+	case commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
+		return "ANDROID_BUILD"
 	default:
 		return ""
 	}

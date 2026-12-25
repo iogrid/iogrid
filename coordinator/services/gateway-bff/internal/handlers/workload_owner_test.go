@@ -110,9 +110,9 @@ func TestSubmitWorkload_NothingOfOursFromTheCustomer(t *testing.T) {
 	}
 }
 
-// An iOS build goes to build-gateway, which has the limits and the bill; the
+// A build of an app goes to build-gateway, which has the limits and the bill; the
 // answer names it. Everything else is passed on.
-func TestSubmitWorkload_NoIOSBuild(t *testing.T) {
+func TestSubmitWorkload_NoBuild(t *testing.T) {
 	var got *workloadsv1.Workload
 	api := newAPI(t, &clients.Set{Workloads: &mockWorkloads{
 		submit: func(_ context.Context, r *workloadsv1.SubmitWorkloadRequest) (*workloadsv1.SubmitWorkloadResponse, error) {
@@ -121,6 +121,7 @@ func TestSubmitWorkload_NoIOSBuild(t *testing.T) {
 		},
 	}})
 	const build = `"iosBuild":{"repoUrl":"https://example.org/x.git","buildCommand":"true"}`
+	const android = `"androidBuild":{"source":"BUILD_SOURCE_GIT","repoUrl":"https://example.org/x.git","buildCommand":"true"}`
 	for _, c := range []struct {
 		what, workload string
 		want           int
@@ -129,6 +130,9 @@ func TestSubmitWorkload_NoIOSBuild(t *testing.T) {
 		{"the type as a number", `"type":4,` + build, http.StatusBadRequest},
 		{"an iOS build that says it is a container", `"type":"WORKLOAD_TYPE_DOCKER",` + build, http.StatusBadRequest},
 		{"an iOS build without its payload", `"type":"WORKLOAD_TYPE_IOS_BUILD"`, http.StatusBadRequest},
+		{"an Android build", `"type":"WORKLOAD_TYPE_ANDROID_BUILD",` + android, http.StatusBadRequest},
+		{"an Android build that says it is a container", `"type":"WORKLOAD_TYPE_DOCKER",` + android, http.StatusBadRequest},
+		{"an Android build without its payload", `"type":"WORKLOAD_TYPE_ANDROID_BUILD"`, http.StatusBadRequest},
 		{"a container", `"type":"WORKLOAD_TYPE_DOCKER","docker":{"image":"example.org/x"}`, http.StatusCreated},
 		{"bandwidth", `"type":"WORKLOAD_TYPE_BANDWIDTH","bandwidth":{"targetUrl":"https://example.org/"}`, http.StatusCreated},
 		{"GPU", `"type":"WORKLOAD_TYPE_GPU","gpu":{"image":"example.org/x"}`, http.StatusCreated},

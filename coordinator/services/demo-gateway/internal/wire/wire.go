@@ -103,13 +103,17 @@ type (
 		Scale  float64 `json:"scale"`
 		Codec  string  `json:"codec"`
 		Device string  `json:"device"`
+		// Platform is there only if the device has said it. Without it the phone is an iPhone.
+		Platform string `json:"platform,omitempty"`
 	}
 )
 
 var (
 	phases  = []string{"down", "move", "up"}
+	buttons = []string{"home", "back"}
 	keys    = []string{"enter", "delete", "tab", "escape", "arrow-up", "arrow-down", "arrow-left", "arrow-right"}
 	turns   = []string{"portrait", "landscape"}
+	phones  = []string{"ios", "android"}
 	states  = []string{"booting", "installing", "launching", "running", "app_stopped"}
 	isH264  = regexp.MustCompile(`^avc1\.[0-9A-Fa-f]{6}$`).MatchString
 	jpegTag = "jpeg"
@@ -173,7 +177,7 @@ func (f fields) does(kind Kind) (*Short, error) {
 	case Key:
 		return f.word(Key, "key", keys)
 	case Button:
-		return f.word(Button, "name", []string{"home"})
+		return f.word(Button, "name", buttons)
 	case Rotate:
 		return f.word(Rotate, "to", turns)
 	}
@@ -205,6 +209,9 @@ func FromDevice(raw []byte) (*Short, error) {
 		m := helloOut{T: Hello}
 		if !f.get("width", &m.Width) || !f.get("height", &m.Height) || !f.get("scale", &m.Scale) || !f.get("codec", &m.Codec) || !f.get("device", &m.Device) ||
 			min(m.Width, m.Height) < 1 || max(m.Width, m.Height) > maxSide || m.Scale < 0.1 || m.Scale > 10 || m.Codec != jpegTag && !isH264(m.Codec) {
+			return nil, ErrBroken
+		}
+		if f["platform"] != nil && (!f.get("platform", &m.Platform) || !slices.Contains(phones, m.Platform)) {
 			return nil, ErrBroken
 		}
 		m.Device = printable(m.Device, maxName, "")

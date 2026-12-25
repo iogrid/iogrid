@@ -1,0 +1,12 @@
+#!/bin/bash
+# iogrid-phone: the Android phone of this machine (docs/contracts/builds-v1, section 5).
+# This file only keeps the place of that program: without it there is no phone in the image, and
+# exit code 3 says so, as the contract wants it. Builds need none.
+case "${1:-}" in
+  start | picture | film | stop)
+    echo "iogrid-phone: there is no phone in this image" >&2
+    exit 3
+    ;;
+esac
+echo "usage: iogrid-phone start [--width N --height N --dpi N --fps N] | picture FILE | film start FILE | film stop | stop" >&2
+exit 2

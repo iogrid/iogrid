@@ -8,20 +8,22 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
-// The calls of a Mac about its iOS builds. The contract is in
-// docs/adr/0003-ios-build-delivery.md.
+// The calls of a Mac about its builds. The contract is in docs/adr/0003-ios-build-delivery.md,
+// and for Android in docs/contracts/builds-v1.
 
 // maxJSON limits the body of a status report or of a batch of log lines. The program on a Mac
 // sends up to 320 KB of lines at once, some of them escaped, and a note as long as it is.
@@ -43,13 +45,27 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	m.Protocol, _ = strconv.Atoi(q.Get("protocol"))
 	m.MaxBuilds, _ = strconv.Atoi(q.Get("max_builds"))
 	m.Protocol, m.MaxBuilds = min(max(m.Protocol, 0), 1000), min(max(m.MaxBuilds, 0), 1000)
-	m.CannotBuild = ownWords(q.Get("cannot_build"))
-	if m.CannotFetch = ownWords(q.Get("cannot_fetch")); m.CannotFetch != "" {
-		m.Images = imageNames(q.Get("images"))
+	m.CannotBuild, m.CannotFetch = ownWords(q.Get("cannot_build")), ownWords(q.Get("cannot_fetch"))
+	m.Images, m.CannotStart = imageNames(q.Get("images")), imageNames(q.Get("cannot_start"))
+	// Missing is iOS, for good: a program from before Android says nothing. An empty list
+	// is one that takes nothing.
+	m.Platforms = []string{store.PlatformIOS}
+	if q.Has("platforms") {
+		m.Platforms = []string{}
+		for _, p := range strings.Split(q.Get("platforms"), ",") {
+			if (p == store.PlatformIOS || p == store.PlatformAndroid) && !slices.Contains(m.Platforms, p) {
+				m.Platforms = append(m.Platforms, p)
+			}
+		}
 	}
-	m.CannotStart = imageNames(q.Get("cannot_start"))
+	if mib, err := strconv.Atoi(q.Get("memory_mib")); err == nil {
+		m.MemoryMiB = min(max(mib, 0), maxMemoryMiB)
+	}
 	return m
 }
+
+// maxMemoryMiB is more than any Mac has.
+const maxMemoryMiB = 16 << 20
 
 // maxImages is more than fit on a Mac.
 const maxImages = 50
@@ -98,34 +114,9 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 		}
 		out := make([]map[string]any, 0, len(handovers))
 		for _, h := range handovers {
-			b := h.Build.IOSBuild
-			if b == nil {
-				continue
+			if a := assignment(m, h); a != nil {
+				out = append(out, a)
 			}
-			a := map[string]any{
-				"attempt_id":          h.Attempt.ID,
-				"workload_id":         h.Build.ID,
-				"deadline":            h.Attempt.Deadline,
-				"repo_url":            b.RepoURL,
-				"git_ref":             b.GitRef,
-				"build_command":       b.BuildCommand,
-				"tart_image":          b.TartImage,
-				"upload_url":          b.UploadURL,
-				"artifact_guest_path": b.ArtifactGuestPath,
-				"artifact_bucket":     b.ArtifactBucket,
-				"artifact_prefix":     b.ArtifactPrefix,
-				"cpu":                 b.CPU,
-			}
-			if m.Protocol >= 2 {
-				a["native_allowed"] = h.NativeAllowed
-			}
-			if h.Job != nil {
-				a["protocol"] = 2
-				for k, v := range h.Job {
-					a[k] = v
-				}
-			}
-			out = append(out, a)
 		}
 		body := map[string]any{"provider_id": m.ProviderID, "count": len(out), "assignments": out}
 		if m.Protocol >= 2 {
@@ -135,6 +126,54 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store") // it may hold secrets
 		_ = json.NewEncoder(w).Encode(body)
 	}
+}
+
+// assignment is an attempt as the program of the Mac reads it.
+func assignment(m store.Mac, h dispatcher.Handover) map[string]any {
+	a := map[string]any{
+		"attempt_id":  h.Attempt.ID,
+		"workload_id": h.Build.ID,
+		"deadline":    h.Attempt.Deadline,
+	}
+	if h.Job != nil {
+		a["protocol"] = 2
+		for k, v := range h.Job {
+			a[k] = v
+		}
+	}
+	switch b, ios := h.Build.AndroidBuild, h.Build.IOSBuild; {
+	case b != nil:
+		a["repo_url"], a["git_ref"], a["build_command"] = b.RepoURL, b.GitRef, b.BuildCommand
+		a["image"], a["cpu"], a["memory_mib"] = b.Image, b.CPU, b.MemoryMiB
+		// These mean the machine of the iPhone, whoever put them into the job.
+		delete(a, "tart_image")
+		delete(a, "xcode_version")
+	case ios != nil:
+		for k, v := range map[string]any{
+			"repo_url":            ios.RepoURL,
+			"git_ref":             ios.GitRef,
+			"build_command":       ios.BuildCommand,
+			"tart_image":          ios.TartImage,
+			"image":               ios.TartImage,
+			"upload_url":          ios.UploadURL,
+			"artifact_guest_path": ios.ArtifactGuestPath,
+			"artifact_bucket":     ios.ArtifactBucket,
+			"artifact_prefix":     ios.ArtifactPrefix,
+			"cpu":                 ios.CPU,
+		} {
+			if _, inJob := h.Job[k]; !inJob {
+				a[k] = v
+			}
+		}
+	default:
+		return nil
+	}
+	// Not from the job: what the Mac runs is what this service has placed.
+	a["platform"] = h.Build.Platform()
+	if m.Protocol >= 2 {
+		a["native_allowed"] = h.NativeAllowed
+	}
+	return a
 }
 
 // What the Mac may ask again in a moment, whatever the other service has said: 503.
@@ -206,7 +245,7 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		var back bool
 		var err error
 		if in.Retry && st == store.StatusFailed {
-			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, cmp.Or(note, "the Mac gave the build back"))
+			back, err = deps.Dispatcher.GiveBack(r.Context(), a.WorkloadID, a.ID, cmp.Or(note, "the "+wl.Host()+" gave the build back"))
 		}
 		if err == nil && !back {
 			// A Mac that wants to give the build back, although it came back before: the
@@ -293,7 +332,7 @@ func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
 		}
 		switch err := deps.Dispatcher.CheckTrust(r.Context(), wl, a.ProviderID); {
 		case errors.Is(err, store.ErrInvalidState):
-			http.Error(w, "this Mac is not trusted", http.StatusForbidden)
+			http.Error(w, "this "+wl.Host()+" is not trusted", http.StatusForbidden)
 		case err != nil:
 			w.Header().Set("Retry-After", "10")
 			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("%w: %s: %w", errTrustUnknown, a.ProviderID, err))

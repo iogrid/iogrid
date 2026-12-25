@@ -11,6 +11,7 @@ coordinator/shared/publicnet/publicnet.go address 1 | the range of the 6to4 rela
 demo-device/internal/wire/direct.go address 1 | the range of the 6to4 relays, from the standard
 coordinator/shared/publicnet/publicnet_test.go address 19 | borders of public ranges are what the test is about
 daemon/crates/routing/src/egress.rs address 28 | which addresses are public is what the tests are about
+daemon/crates/workload-ios/src/android.rs address 1 | no address: the four numbers of a version of Java
 daemon/scripts/exit-rules-net.py address 2 | the public internet of a test network without a way out
 infra/dynadot/iogrid-org-records.json address 11 | the DNS records of iogrid.org, public by nature
 infra/k8s/gateways/gateway.yaml address 1 | the address in those records, given to the load balancer

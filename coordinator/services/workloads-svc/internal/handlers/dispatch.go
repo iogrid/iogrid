@@ -44,7 +44,7 @@ type DispatchHandler struct {
 	// static pool.
 	ProviderEndpointTemplate string
 
-	// BuildGateway forwards iOS-build status updates to the build-gateway's
+	// BuildGateway forwards the status updates of builds to the build-gateway's
 	// internal callback API. nil == not configured (no BUILD_GATEWAY_INTERNAL_URL);
 	// status updates are then only persisted locally and never reach the
 	// customer-facing build record. Set in main.go from
@@ -336,7 +336,7 @@ func (h *DispatchHandler) receive(
 					slog.String("error", err.Error()))
 				continue
 			}
-			if w.Type == store.TypeIOSBuild {
+			if w.IsBuild() {
 				if !h.reportBuild(ctx, wid, uuidString(u.GetAttemptId()), providerID, s, u.GetNote(), result) {
 					continue
 				}
@@ -346,7 +346,7 @@ func (h *DispatchHandler) receive(
 					_ = h.Store.SetWorkloadResult(ctx, wid, result)
 				}
 			}
-			// Forward iOS-build status updates to the build-gateway so the
+			// Forward the status updates of builds to the build-gateway so the
 			// customer-facing build record advances (running/succeeded/...).
 			// The build_id label is stamped on submission by the gateway;
 			// non-build workloads (bandwidth/docker/gpu) carry no build_id
@@ -445,7 +445,7 @@ func (h *DispatchHandler) AckAssignment(
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
-	if w.Type == store.TypeIOSBuild {
+	if w.IsBuild() {
 		// Same rules as for any other report on a build (#843): not after it has
 		// ended, and declining it ends it instead of freeing it for another Mac.
 		st := store.StatusRunning

@@ -75,7 +75,7 @@ build, but not in lists.
 
 A value needs at least 4 characters: a shorter one cannot be masked without making
 the log unreadable. Names are those of environment variables (`[A-Za-z_][A-Za-z0-9_]*`),
-the prefix `IOGRID_` is reserved, and a name is either in `env_vars` or in
+the prefix `IOGRID_` is reserved, in `env_vars` also `DEMO_`, and a name is either in `env_vars` or in
 `secrets`. All values together: 256 KiB. At most 100 secrets, with 1000 lines in all:
 each log line is searched for every one of them. A file is best sent as one line of
 base64.

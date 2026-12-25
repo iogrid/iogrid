@@ -51,11 +51,13 @@ func (s *Service) Run(ctx context.Context) {
 
 // expire ends what nobody else can: demo-gateway ends its sessions by itself, but not
 // when it is gone. Whoever waits in the line does not lose his place by that: his page cannot
-// come back before the lease is over, so his time to do it begins there.
+// come back before the lease is over, so his time to do it begins there. Without the program for
+// Android nobody waits for such a phone any more, but whoever has one keeps it.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
-    WHEN NOT $1 THEN 'switched_off'
+    WHEN NOT $1 OR NOT $7 AND ordered_at IS NULL
+         AND (SELECT platform FROM build_gateway_demo_links l WHERE l.id = link_id) = 'android' THEN 'switched_off'
     WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
     WHEN picture_at + $2::interval < now() THEN 'time_over'
     WHEN GREATEST(viewer_seen_at, lease_until) + CASE WHEN order_id IS NULL THEN $3::interval ELSE $6::interval END < now() THEN 'left'
@@ -63,7 +65,8 @@ SELECT id, CASE
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $5::interval < now() THEN 'no_machine'
   END AS why
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.Run+s.limits.Lease, s.limits.away(false), s.limits.StartWithin, s.limits.WaitFor, s.limits.away(true))
+		s.on, s.limits.Run+s.limits.Lease, s.limits.away(false), s.limits.StartWithin, s.limits.WaitFor, s.limits.away(true),
+		s.kits[builds.PlatformAndroid] != nil)
 	if err != nil {
 		return err
 	}
@@ -200,7 +203,7 @@ UPDATE build_gateway_demos SET claimed_until = now() + interval '10 seconds', re
 func final(err error) bool {
 	var no *Refusal
 	var wrong *builds.ErrValidation
-	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, store.ErrNotFound) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) ||
+	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, store.ErrNotFound) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) || errors.Is(err, builds.ErrPlatformOff) ||
 		errors.Is(err, builds.ErrTooMuchStored) || errors.Is(err, builds.ErrTooLarge)
 }
 

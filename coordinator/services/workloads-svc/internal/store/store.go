@@ -10,6 +10,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -29,6 +30,14 @@ const (
 	TypeDocker    = "docker"
 	TypeGPU       = "gpu"
 	TypeIOSBuild  = "ios_build"
+	// TypeAndroidBuild is a build or a demo for Android (docs/contracts/builds-v1).
+	TypeAndroidBuild = "android_build"
+)
+
+// The platforms of a build. A provider names those that it takes in its poll.
+const (
+	PlatformIOS     = "ios"
+	PlatformAndroid = "android"
 )
 
 // Status mirrors workloads/v1.WorkloadStatus.
@@ -73,45 +82,116 @@ type Workload struct {
 	Docker    *DockerSpec
 	GPU       *GPUSpec
 	IOSBuild  *IOSBuildSpec
+	// AndroidBuild says what build-gateway demands in fields. A label means nothing for it.
+	AndroidBuild *AndroidBuildSpec
 
 	Result *Result
 
-	// GivenBack counts the Macs that began this iOS build and disappeared, NotBegun
+	// GivenBack counts the Macs that began this build and disappeared, NotBegun
 	// those that had it and did not begin. GivenBackAt is when either happened last.
 	GivenBack, NotBegun int
 	GivenBackAt         time.Time
 }
 
-// Round counts the Macs that had this iOS build before the one that has it now, whether
+// Round counts the Macs that had this build before the one that has it now, whether
 // they had begun or not. The build-gateway knows by it which files and times still count.
 func (w *Workload) Round() int { return w.GivenBack + w.NotBegun }
 
-// What build-gateway demands for an iOS build travels as labels (ADR 0003).
+// IsBuild: it waits in the queue that the Macs poll, and only build-gateway may submit it.
+func (w *Workload) IsBuild() bool { return w.Type == TypeIOSBuild || w.Type == TypeAndroidBuild }
+
+// Platform is that of a build.
+func (w *Workload) Platform() string {
+	if w.Type == TypeAndroidBuild {
+		return PlatformAndroid
+	}
+	return PlatformIOS
+}
+
+// BuildImage is the image of the machine for a build.
+func (w *Workload) BuildImage() string {
+	switch {
+	case w.AndroidBuild != nil:
+		return w.AndroidBuild.Image
+	case w.IOSBuild != nil:
+		return w.IOSBuild.TartImage
+	}
+	return ""
+}
+
+// Host is what a customer reads for the computer that has his build.
+func (w *Workload) Host() string {
+	if w.Type == TypeAndroidBuild {
+		return "machine"
+	}
+	return "Mac"
+}
+
+// iosBuildMiB is what the machine of an iPhone build has. Its order does not say it.
+const iosBuildMiB = 8192
+
+// BuildMemoryMiB is the memory of the machine for a build.
+func (w *Workload) BuildMemoryMiB() int {
+	if w.AndroidBuild != nil {
+		return int(w.AndroidBuild.MemoryMiB)
+	}
+	return iosBuildMiB
+}
+
+// What build-gateway demands for an iOS build travels as labels (ADR 0003), and for an
+// Android build in its fields.
 
 // NeedsTrustedMac: only a Mac that an administrator marked may get the build.
-func (w *Workload) NeedsTrustedMac() bool { return w.Labels["needs_trusted_mac"] == "true" }
+func (w *Workload) NeedsTrustedMac() bool {
+	if w.Type == TypeAndroidBuild {
+		return w.AndroidBuild == nil || !w.AndroidBuild.AnyOwner
+	}
+	return w.Labels["needs_trusted_mac"] == "true"
+}
 
-// NeedsVM: it brings a signing certificate, which goes into a VM only.
-func (w *Workload) NeedsVM() bool { return w.Labels["needs_vm"] == "true" }
+// NeedsVM: it never runs outside a VM. For an iPhone build that is so when it brings a
+// signing certificate, for an Android build always.
+func (w *Workload) NeedsVM() bool {
+	return w.Type == TypeAndroidBuild || w.Labels["needs_vm"] == "true"
+}
 
 // Demo: it is the machine of a demo in the browser (ADR 0006), see dispatcher.DemosWait.
-func (w *Workload) Demo() bool { return w.Labels["demo"] == "true" }
+func (w *Workload) Demo() bool {
+	if w.Type == TypeAndroidBuild {
+		return w.AndroidBuild != nil && w.AndroidBuild.Demo
+	}
+	return w.Labels["demo"] == "true"
+}
 
-// HasSecrets: what its Mac says in its own words may hold one of them.
-func (w *Workload) HasSecrets() bool { return w.Labels["has_secrets"] == "true" }
+// HasSecrets: what its Mac says in its own words may hold one of them. An Android order
+// does not say it, only that it has private code or secrets.
+func (w *Workload) HasSecrets() bool {
+	if w.Type == TypeAndroidBuild {
+		return w.NeedsTrustedMac()
+	}
+	return w.Labels["has_secrets"] == "true"
+}
 
 // Timeout is how long the build may take from the "running" report of its Mac to the
 // final one. The Mac ends it then.
 func (w *Workload) Timeout() time.Duration {
-	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); err == nil && s > 0 {
+	if w.AndroidBuild != nil && w.AndroidBuild.TimeoutSecs > 0 {
+		return time.Duration(w.AndroidBuild.TimeoutSecs) * time.Second
+	}
+	if s, err := strconv.Atoi(w.Labels["timeout_secs"]); w.Type != TypeAndroidBuild && err == nil && s > 0 {
 		return time.Duration(s) * time.Second
 	}
 	return 2 * time.Hour // the most that the build-gateway allows
 }
 
-// Mac is a provider that polls for iOS builds.
+// Mac is a provider that polls for builds.
 type Mac struct {
 	ProviderID string
+	// Platforms are those that it takes; nil if it did not say, which is iOS alone.
+	Platforms []string
+	// MemoryMiB is the most memory that it can give to one more machine now; 0 if it did
+	// not say. Only an Android build asks for it.
+	MemoryMiB int
 	// Protocol is what its program understands: 2 is ADR 0003, below that it knows
 	// only the fields from before.
 	Protocol int
@@ -124,7 +204,9 @@ type Mac struct {
 	CannotBuild string
 	// CannotFetch says why it cannot load another image than Images now.
 	CannotFetch string
-	Images      []string
+	// Images are those that are ready there. A program that takes no Android builds names
+	// them only with CannotFetch.
+	Images []string
 	// CannotStart are images with which it begins no build now. The Mac names them, and
 	// the dispatcher adds others.
 	CannotStart []string
@@ -134,6 +216,14 @@ type Mac struct {
 	OwnerUserID string
 	// MacOS is the major version, 0 if unknown.
 	MacOS uint32
+}
+
+// Takes reports whether the provider takes builds for a platform.
+func (m Mac) Takes(platform string) bool {
+	if m.Platforms == nil {
+		return platform == PlatformIOS
+	}
+	return slices.Contains(m.Platforms, platform)
 }
 
 type BandwidthSpec struct {
@@ -184,6 +274,23 @@ type IOSBuildSpec struct {
 	BootTimeoutSecs   uint32
 }
 
+// AndroidBuildSpec is AndroidBuildRequest of the proto. The store keeps no secret: they come
+// from build-gateway when a Mac gets the build.
+type AndroidBuildSpec struct {
+	// Upload: the customer sent the source to build-gateway. Else it is cloned from RepoURL.
+	Upload       bool
+	RepoURL      string
+	GitRef       string
+	BuildCommand string
+	Image        string
+	CPU          uint32
+	MemoryMiB    uint32
+	TimeoutSecs  uint32
+	// AnyOwner: public code without secrets, so also for a Mac that is not trusted.
+	AnyOwner bool
+	Demo     bool
+}
+
 type Result struct {
 	TerminalStatus string // succeeded|failed|timed_out|cancelled
 	ExitCode       int32
@@ -220,7 +327,7 @@ type Assignment struct {
 	LastSeenAt time.Time
 }
 
-// BuildAttempt is an attempt at an iOS build, with the image that the build needs.
+// BuildAttempt is an attempt at a build, with the image that the build needs.
 type BuildAttempt struct {
 	*Assignment
 	Image string
@@ -267,11 +374,11 @@ type Store interface {
 	GetAssignment(ctx context.Context, id string) (*Assignment, error)
 	UpdateAssignment(ctx context.Context, a *Assignment) error
 	AssignmentsForWorkload(ctx context.Context, workloadID string) ([]*Assignment, error)
-	// DeliverAssignments returns the live iOS-build attempts of a provider, oldest
+	// DeliverAssignments returns the live build attempts of a provider, oldest
 	// first. That is for its poll (#705): each of them counts as delivered from
 	// then on, and the poll as a sign of life (#843).
 	DeliverAssignments(ctx context.Context, providerID string) ([]*Assignment, error)
-	// LastBuildAttempts returns up to n attempts of a provider at iOS builds, the
+	// LastBuildAttempts returns up to n attempts of a provider at builds, the
 	// newest first.
 	LastBuildAttempts(ctx context.Context, providerID string, n int) ([]BuildAttempt, error)
 	// ClaimBuild writes a, the attempt with which a provider gets the queued build
@@ -294,9 +401,9 @@ type Store interface {
 	// When fn returns an error nothing is written. fn must not call the store.
 	UpdateAttempt(ctx context.Context, workloadID, attemptID string,
 		fn func(w *Workload, a *Assignment) (*Assignment, error)) error
-	// ListLiveIOSBuilds returns every iOS build that is not terminal, in the order
+	// ListLiveBuilds returns every build that is not terminal, in the order
 	// of the queue: what the dispatcher has to look after (#843).
-	ListLiveIOSBuilds(ctx context.Context) ([]*Workload, error)
+	ListLiveBuilds(ctx context.Context) ([]*Workload, error)
 
 	AppendEvent(ctx context.Context, e Event) error
 	SubscribeWorkloadEvents(workloadID string) (<-chan Event, func())
@@ -445,7 +552,7 @@ func (m *memStore) CancelWorkload(ctx context.Context, id, reason string) error 
 
 // cancelWorkload is CancelWorkload for both stores. The workload and its live
 // attempt end together: a cancelled build is no longer handed to a polling
-// daemon, and a late report on it is refused. An iOS build that ran ends at the last
+// daemon, and a late report on it is refused. A build that ran ends at the last
 // sign of life of its Mac: until then the customer pays.
 func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 	err := s.UpdateAttempt(ctx, id, "", func(w *Workload, a *Assignment) (*Assignment, error) {
@@ -462,7 +569,7 @@ func cancelWorkload(ctx context.Context, s Store, id, reason string) error {
 		if a == nil || a.LatestStatus.Terminal() {
 			return nil, nil
 		}
-		if w.Type == TypeIOSBuild && !w.StartedAt.IsZero() && a.LastSeenAt.Before(now) {
+		if w.IsBuild() && !w.StartedAt.IsZero() && a.LastSeenAt.Before(now) {
 			w.FinishedAt = a.LastSeenAt
 			if w.FinishedAt.Before(w.StartedAt) {
 				w.FinishedAt = w.StartedAt
@@ -545,13 +652,13 @@ func (m *memStore) DeliverAssignments(_ context.Context, providerID string) ([]*
 	return out, nil
 }
 
-// liveOf returns the live iOS-build attempts of a provider. The caller has the lock.
+// liveOf returns the live build attempts of a provider. The caller has the lock.
 func (m *memStore) liveOf(providerID string) []*Assignment {
 	var out []*Assignment
 	for _, a := range m.assignments {
 		w := m.workloads[a.WorkloadID]
 		if a.ProviderID == providerID && !a.LatestStatus.Terminal() && w != nil &&
-			w.Type == TypeIOSBuild && (w.Status == StatusDispatched || w.Status == StatusRunning) {
+			w.IsBuild() && (w.Status == StatusDispatched || w.Status == StatusRunning) {
 			out = append(out, a)
 		}
 	}
@@ -563,13 +670,9 @@ func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int
 	defer m.mu.RUnlock()
 	out := []BuildAttempt{}
 	for _, a := range m.assignments {
-		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.Type == TypeIOSBuild {
+		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() {
 			cp := *a
-			b := BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()}
-			if w.IOSBuild != nil {
-				b.Image = w.IOSBuild.TartImage
-			}
-			out = append(out, b)
+			out = append(out, BuildAttempt{Assignment: &cp, Image: w.BuildImage(), Started: !w.StartedAt.IsZero()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
@@ -580,7 +683,7 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w := m.workloads[a.WorkloadID]
-	if w == nil || w.Type != TypeIOSBuild || w.Status != StatusQueued || len(m.liveOf(a.ProviderID)) >= max {
+	if w == nil || !w.IsBuild() || w.Status != StatusQueued || len(m.liveOf(a.ProviderID)) >= max {
 		return ErrInvalidState
 	}
 	for _, old := range m.assignments {
@@ -663,12 +766,12 @@ func (m *memStore) UpdateAttempt(_ context.Context, workloadID, attemptID string
 	return nil
 }
 
-func (m *memStore) ListLiveIOSBuilds(_ context.Context) ([]*Workload, error) {
+func (m *memStore) ListLiveBuilds(_ context.Context) ([]*Workload, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []*Workload{}
 	for _, w := range m.workloads {
-		if w.Type == TypeIOSBuild && !w.Status.Terminal() {
+		if w.IsBuild() && !w.Status.Terminal() {
 			cp := *w
 			out = append(out, &cp)
 		}

@@ -217,11 +217,19 @@ type Build struct {
 	WithdrawDue bool `json:"-"`
 }
 
+// The platforms of a build. An order without one is for the iPhone.
+const (
+	PlatformIOS     = "ios"
+	PlatformAndroid = "android"
+)
+
 // Job is the part of a build that the release before ADR 0003 does not know. The
 // store keeps it apart from the rest, because a pod of that release writes the
 // rest back without the fields it does not know.
 type Job struct {
-	Source string `json:"source"`
+	// Platform is never empty. It is here and not in the rest, or an old pod would lose it.
+	Platform string `json:"platform"`
+	Source   string `json:"source"`
 	// SourceKey is the uploaded source in the store. It is there from the beginning of
 	// the upload, and SourceSHA256 from its end. Empty for a clone, before the upload,
 	// and once the object is deleted after the end of the build.
@@ -275,6 +283,15 @@ type Job struct {
 
 // NeedsTrustedMac: private code and secrets go to trusted Macs only.
 func (b *Build) NeedsTrustedMac() bool { return b.Source == SourceUpload || b.HasSecrets }
+
+// host is what the customer reads for the computer that builds: an Android build runs on
+// any kind.
+func (b *Build) host() string {
+	if b.Platform == PlatformAndroid {
+		return "machine"
+	}
+	return "Mac"
+}
 
 // BillableMinutes is the wall-clock duration the build occupied a provider,
 // rounded up to the nearest whole minute. Used by the metering hook. It is at least one,

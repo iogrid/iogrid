@@ -1,5 +1,5 @@
-// Package archive checks an .ipa or .zip that a build returns, before anybody can
-// download it.
+// Package archive checks an .ipa, .apk, .aab or .zip that a build returns, before anybody
+// can download it.
 //
 // The build ran in the hands of the customer or of a dependency of theirs, and what it
 // returns is unpacked elsewhere: on a phone, on the Mac that signs it, by a scanner. A
@@ -53,6 +53,18 @@ const (
 
 	// TooManyRights is said by the package install: no archive has the rights of its app.
 	TooManyRights = "package_too_many_rights"
+
+	// These are for an app for Android, and said by the packages apk and install.
+	NotSigned           = "package_not_signed"
+	SignatureTooOld     = "package_signature_too_old"
+	DebugKey            = "package_debug_key"
+	Debuggable          = "package_debuggable"
+	TargetTooOld        = "package_target_too_old"
+	PartOfAnApp         = "package_split"
+	IsBundle            = "package_is_bundle"
+	ResourcesCompressed = "package_resources_compressed"
+	NotTheBuild         = "package_not_the_build"
+	KeyChanged          = "package_key_changed"
 )
 
 var texts = map[string]string{
@@ -71,6 +83,17 @@ var texts = map[string]string{
 	Damaged:        "it is not whole",
 	SigningTool:    "it has the identifier of a tool that signs apps",
 	TooManyRights:  "its .entitlements files name more rights than an app has",
+
+	NotSigned:           "it has no signature that Android takes",
+	SignatureTooOld:     "it only has the oldest kind of signature, and new phones do not take that; sign it with apksigner, after zipalign",
+	DebugKey:            "it is signed with the key of a debug variant, so it is only for the phone of its maker",
+	Debuggable:          "it is a debug variant, so it is only for the phone of its maker",
+	TargetTooOld:        "it was made for a version of Android so old that new phones refuse it",
+	PartOfAnApp:         "it is only a part of an app",
+	IsBundle:            "it is a bundle for the Play Store, and a phone installs only an APK",
+	ResourcesCompressed: "its resources.arsc is packed or lies at a wrong place, and new phones do not take that; run zipalign before apksigner",
+	NotTheBuild:         "it is not the file that the build returned, with a signature and nothing else",
+	KeyChanged:          "it is signed with another key than this app was until now",
 }
 
 // Problem says what is wrong with the archive. Any other error of Check says that the
@@ -165,13 +188,22 @@ func check(most limits, f io.ReadSeeker, size int64, app bool) error {
 	return c.files(entries, listStart)
 }
 
+// CheckAndroid reads the whole .apk or .aab, size bytes long: see android.go.
+func CheckAndroid(f io.ReadSeeker, size int64) error { return checkAndroid(usual, f, size) }
+
 type checker struct {
 	f       io.ReadSeeker
 	size    uint64
 	app     bool
+	android bool
+	signed  uint64 // where the signature of Android begins, 0 if there is none
 	most    limits
 	damaged string        // the word for a file that cannot be unpacked, NotAnApp if empty
 	inflate io.ReadCloser // used again for each file
+
+	// look gets the content of each file that is no link, as the one of the method file. It may
+	// be nil.
+	look func(e *entry, content io.Reader)
 }
 
 // broken is a file that cannot be unpacked, or is another one then.
@@ -416,9 +448,13 @@ func oldName(raw string) string {
 // does, so an app with Info.plist and info.plist is another one there than on the Mac
 // where somebody looked through it.
 func paths(entries []entry) error {
-	kinds := make(map[string]kind, len(entries))
 	fold := cases.Fold()
-	onDisk := func(name string) string { return norm.NFC.String(fold.String(norm.NFD.String(name))) }
+	return pathsOn(entries, func(name string) string { return norm.NFC.String(fold.String(norm.NFD.String(name))) })
+}
+
+// pathsOn is paths for a disk that takes two names for one if onDisk is the same for both.
+func pathsOn(entries []entry, onDisk func(name string) string) error {
+	kinds := make(map[string]kind, len(entries))
 	for i := range entries {
 		e := &entries[i]
 		names := []string{onDisk(e.path)}
@@ -481,7 +517,11 @@ func (c *checker) files(entries []entry, listStart uint64) error {
 // checked reads e. If it is a link, it also looks where that leads.
 func (c *checker) checked(r *bufio.Reader, e *entry, room uint64) error {
 	if e.kind != link {
-		return c.file(r, e, room, nil, nil)
+		var look func(io.Reader)
+		if c.look != nil {
+			look = func(content io.Reader) { c.look(e, content) }
+		}
+		return c.file(r, e, room, nil, look)
 	}
 	var target bytes.Buffer
 	if err := c.file(r, e, room, nil, func(content io.Reader) { _, _ = target.ReadFrom(content) }); err != nil {
@@ -553,13 +593,19 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64, packedTo *bufio.W
 		return c.broken(e)
 	}
 
-	behind := problem(Ambiguous, "something stands behind %.100q", e.raw)
-	if room-e.packed > longestDesc {
+	behind, most := problem(Ambiguous, "something stands behind %.100q", e.raw), uint64(longestDesc)
+	if c.android {
+		most += longestFilling
+	}
+	if room-e.packed > most {
 		return behind // before it is read: it can be as long as the archive
 	}
 	d, err := read(r, room-e.packed)
 	if err != nil {
 		return err
+	}
+	if c.android {
+		d = unfilled(d, e, c.signed == e.start+fileLen+names+extras+e.packed+uint64(len(d)))
 	}
 	if !later && len(d) == 0 || later && e.described(d) {
 		return nil
@@ -589,8 +635,8 @@ func (e *entry) described(d []byte) bool {
 // as one with an app for the Mac, may have links that stay inside.
 func (c *checker) link(e *entry, target string) error {
 	dir := path.Dir(e.path)
-	if c.app || inPhoneApp(e.path) {
-		return problem(UnsafePath, "the link %.100q, and an app for iOS has none", e.raw)
+	if c.app || c.android || inPhoneApp(e.path) {
+		return problem(UnsafePath, "the link %.100q, and an app for a phone has none", e.raw)
 	}
 	// Up only at the beginning: after a name it depends on where that leads.
 	parts, up := strings.Split(target, "/"), 0

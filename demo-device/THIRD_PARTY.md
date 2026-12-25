@@ -16,3 +16,12 @@ The program `demo-device` contains [github.com/coder/websocket](https://github.c
 logging and randutil (MIT), with [google/uuid](https://github.com/google/uuid) and [wlynxg/anet](https://github.com/wlynxg/anet)
 (both BSD-3-Clause); and the standard library of Go with `golang.org/x/crypto`, `net`, `sys` and `time` (BSD-3-Clause).
 The versions are in `go.mod`.
+
+For a phone with Android there is more. The programs `demo-device` and `iogrid-phone` for Linux contain
+[github.com/ebitengine/purego](https://github.com/ebitengine/purego) (Apache-2.0). With it they open
+[OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause) as Debian 13 builds it, `libopenh264.so.8`: a file beside the programs, unchanged,
+known by its checksum (`internal/h264/fetch.sh`). It is not the binary for which Cisco pays the licence of the patents on H.264.
+
+The names of the hidden calls in `android/src/org/iogrid/phone/Phone.java`, and what each one takes, are from the sources of Android 14
+([frameworks/base](https://android.googlesource.com/platform/frameworks/base/), `android-14.0.0_r29`, Apache-2.0). No code of it is here.
+Android itself is not here either: each machine fetches its image (ADR 0007).

@@ -30,7 +30,7 @@ type Message struct {
 	ID    int     `json:"id"`
 	Text  string  `json:"text"`
 	Key   string  `json:"key"`
-	Name  string  `json:"name"` // button: home
+	Name  string  `json:"name"` // button: home, back
 	To    string  `json:"to"`   // rotate: portrait, landscape
 	Want  string  `json:"want"` // codec: h264, jpeg
 	Kbps  int     `json:"kbps"`
@@ -61,18 +61,30 @@ type Form struct {
 	Codec  string `json:"codec"`
 }
 
-// Hello comes first. direct: this device can be reached directly, and the owner of the machine has nothing
-// against it.
-func Hello(f Form, scale float64, device string, direct bool) []byte {
+// Device is what does not change while it is there.
+type Device struct {
+	Name  string
+	Scale float64 // how many points of the picture one point of the phone has
+	// Direct: it can be reached directly, and the owner of the machine has nothing against it.
+	Direct bool
+	// Platform is Android or, without a word, an iPhone.
+	Platform string
+}
+
+const Android = "android"
+
+// Hello comes first.
+func Hello(f Form, d Device) []byte {
 	return write(struct {
-		T      string  `json:"t"`
-		Width  int     `json:"width"`
-		Height int     `json:"height"`
-		Scale  float64 `json:"scale"`
-		Codec  string  `json:"codec"`
-		Device string  `json:"device"`
-		Direct bool    `json:"direct,omitempty"`
-	}{"hello", f.Width, f.Height, scale, f.Codec, device, direct})
+		T        string  `json:"t"`
+		Width    int     `json:"width"`
+		Height   int     `json:"height"`
+		Scale    float64 `json:"scale"`
+		Codec    string  `json:"codec"`
+		Device   string  `json:"device"`
+		Direct   bool    `json:"direct,omitempty"`
+		Platform string  `json:"platform,omitempty"`
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform})
 }
 
 func State(state string) []byte {

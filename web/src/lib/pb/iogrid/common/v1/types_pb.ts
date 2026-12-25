@@ -50,6 +50,15 @@ export enum WorkloadType {
    * @generated from enum value: WORKLOAD_TYPE_IOS_BUILD = 4;
    */
   IOS_BUILD = 4,
+
+  /**
+   * Android build, or an Android app that a visitor tries in the browser. Runs in a Linux
+   * machine of its own (docs/adr/0007). A type of its own, and no label on the one above: a
+   * service or a program that does not know it refuses it, and does not build it for an iPhone.
+   *
+   * @generated from enum value: WORKLOAD_TYPE_ANDROID_BUILD = 5;
+   */
+  ANDROID_BUILD = 5,
 }
 // Retrieve enum metadata with: proto3.getEnumType(WorkloadType)
 proto3.util.setEnumType(WorkloadType, "iogrid.common.v1.WorkloadType", [
@@ -58,6 +67,7 @@ proto3.util.setEnumType(WorkloadType, "iogrid.common.v1.WorkloadType", [
   { no: 2, name: "WORKLOAD_TYPE_DOCKER" },
   { no: 3, name: "WORKLOAD_TYPE_GPU" },
   { no: 4, name: "WORKLOAD_TYPE_IOS_BUILD" },
+  { no: 5, name: "WORKLOAD_TYPE_ANDROID_BUILD" },
 ]);
 
 /**

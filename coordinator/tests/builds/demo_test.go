@@ -91,11 +91,16 @@ func demo(t *testing.T, w *world) {
 	r := w.tool(t, dir, nil, "--result", "build/*.app", "--command",
 		"mkdir -p build/Shop.app; echo '<plist>iPhoneSimulator</plist>' > build/Shop.app/Info.plist; echo app > build/Shop.app/Shop")
 	r.exits(t, 0)
-	id := r.id(t)
+	shows(t, w, m, r.id(t), "ios")
+}
 
-	var link struct{ ID, URL string }
+// shows lets a stranger try the app of the build id on m, which has room for one machine and
+// has nothing to do.
+func shows(t *testing.T, w *world, m *mac, id, platform string) {
+	t.Helper()
+	var link struct{ ID, URL, Platform string }
 	code, body := w.ask(t, w.apiKey, "POST", "/"+id+"/demo-links", "")
-	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil {
+	if err := json.Unmarshal([]byte(body), &link); code != 201 || err != nil || link.Platform != platform {
 		t.Fatalf("link: %d %s", code, body)
 	}
 	if code, body := w.ask(t, w.foreignKey, "POST", "/"+id+"/demo-links", ""); code != 404 {
@@ -173,7 +178,13 @@ func demo(t *testing.T, w *world) {
 		write(t, p.vm, "go", "")
 		p.exits(t, 0)
 	}
-	until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
+	until("the app", func(_ bool, m map[string]any) bool {
+		if m["t"] == "demo" && m["platform"] != platform {
+			t.Errorf("before the app: %v", m)
+		}
+		// The page has a button for Back where the device says that it is an Android.
+		return m["t"] == "hello" && (m["platform"] == "android") == (platform == "android")
+	})
 	shown := 0
 	until("a picture that moves", func(picture bool, _ map[string]any) bool {
 		if picture {
@@ -185,11 +196,11 @@ func demo(t *testing.T, w *world) {
 	// The machine is one of a build, on the Mac that is trusted, and the maker sees it.
 	var list struct {
 		Builds []struct {
-			ID, Status string
+			ID, Status, Platform string
 		}
 	}
 	_, body = w.ask(t, w.apiKey, "GET", "", "")
-	if err := json.Unmarshal([]byte(body), &list); err != nil || list.Builds[0].ID == id || list.Builds[0].Status != "running" {
+	if err := json.Unmarshal([]byte(body), &list); err != nil || list.Builds[0].ID == id || list.Builds[0].Status != "running" || list.Builds[0].Platform != platform {
 		t.Fatalf("builds of the maker: %s", body)
 	}
 	order := list.Builds[0].ID

@@ -15,12 +15,12 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::images::{
-    gb, in_words, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, MAKING,
-    NOT_STARTED,
+    gb, in_words, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, NOT_STARTED,
 };
 use crate::logs::Masker;
 use crate::mac::{self, output};
 use crate::place::Place;
+use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::lock;
 use crate::vm_host::Running;
 
@@ -38,6 +38,8 @@ pub(crate) const BASE: &str = "ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
                                f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a";
 /// The macOS in it.
 const MACOS: u32 = 26;
+/// The virtual machine in which it is made.
+const MAKING: &str = Platform::Ios.making();
 /// Space that a finished image takes, and the most that is needed on the way: Apple's
 /// download of the platform lies beside the platform for a while.
 pub(crate) const GB: u64 = 50;
@@ -152,15 +154,15 @@ impl Xcode {
 }
 
 /// One thing that is done in the VM.
-struct Step {
+pub(crate) struct Step {
     /// How the record calls it.
-    id: &'static str,
-    what: String,
-    script: String,
+    pub(crate) id: &'static str,
+    pub(crate) what: String,
+    pub(crate) script: String,
     /// It loads something, so that a second try can help.
-    loads: bool,
+    pub(crate) loads: bool,
     /// The [`RECIPE`] in which it came or changed. An older image has to do it.
-    since: u32,
+    pub(crate) since: u32,
 }
 
 /// Before a step that loads something: else the owner would read what a program makes of
@@ -503,7 +505,7 @@ async fn pods(images: &Images, place: &Place, report: &Report) -> Result<Pods, B
 }
 
 /// What the machine of an image may not reach. An error says why none can start.
-async fn blocked(images: &Images) -> Result<mac::Blocked, Broken> {
+pub(crate) async fn blocked(images: &Images) -> Result<mac::Blocked, Broken> {
     let tools = &images.tools;
     mac::protection(tools)?;
     let ports = mac::versions(tools).await?;
@@ -525,9 +527,8 @@ async fn in_a_copy<T>(
     let work = async {
         let copy = ["clone", &image.name, MAKING];
         images.call(&copy, crate::tart::CLONE_LIMIT).await?;
-        let cpus = images.cpus.to_string();
-        let memory = crate::tart::MEMORY;
-        let set = ["set", MAKING, "--memory", memory, "--cpu", &cpus];
+        let (cpus, memory) = (images.cpus.to_string(), IPHONE_MIB.to_string());
+        let set = ["set", MAKING, "--memory", &memory, "--cpu", &cpus];
         images.call(&set, mac::ASK).await?;
         let mut run = images.run_vm(MAKING, blocked, None).await?;
         let place = images.boots(MAKING, &mut run).await?;
@@ -643,7 +644,9 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
             ..old.record
         }
     } else {
-        let base = images.pull(BASE, "the base with macOS", report).await?;
+        let base = images
+            .pull(Platform::Ios, BASE, "the base with macOS", report)
+            .await?;
         let record = Record {
             xcode: xcode.version.clone(),
             build: xcode.build.clone(),
@@ -672,7 +675,7 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
         steps.retain(|s| s.id != PHONE_STEP);
     }
     record.write(&folder)?;
-    images.forget_downloads().await?;
+    images.forget_downloads(Platform::Ios).await?;
 
     let alone = images.place_for_the_making(report).await?;
     // No build runs now, so these are copies from a try that was killed.
@@ -727,8 +730,8 @@ async fn in_the_vm(
     record: &mut Record,
     report: &Report,
 ) -> Result<(), Broken> {
-    let cpus = images.cpus.to_string();
-    let size = ["--cpu", &cpus, "--memory", crate::tart::MEMORY];
+    let (cpus, memory) = (images.cpus.to_string(), IPHONE_MIB.to_string());
+    let size = ["--cpu", &cpus, "--memory", &memory];
     let set = [
         &["set", MAKING, "--random-mac", "--disk-size", DISK][..],
         &size[..],
@@ -747,29 +750,7 @@ async fn in_the_vm(
             record.cold = false;
             record.write(&images.vm(MAKING))?;
         }
-        report.now(&format!("the image: {}", step.what));
-        let begun = Instant::now();
-        let tries = if step.loads { TRIES } else { 1 };
-        for n in 1.. {
-            let words = match images.step(&place, &step.script, report).await? {
-                Ok(_) => break,
-                Err(words) => words,
-            };
-            if n >= tries {
-                return Err(Broken::Off(format!("{} failed: {words}", step.what)));
-            }
-            report.say(&format!("{} failed, trying again: {words}", step.what));
-            tokio::time::sleep(images.limits.again).await;
-        }
-        record.done.push(step.id.into());
-        record.write(&images.vm(MAKING))?;
-        let free = mac::free_gb(&images.tools.df, &images.state_dir, mac::ASK).await?;
-        let size = gb(taken(images.vm(MAKING)).await);
-        report.say(&format!(
-            "{}: {}; the image has {size} GB, {free} GB are free on this Mac",
-            step.what,
-            since(begun)
-        ));
+        images.do_step(MAKING, &place, step, record, report).await?;
     }
     sizes(images, &place, record, report).await?;
     record.pods = Some(pods(images, &place, report).await?.why_not);
@@ -816,6 +797,42 @@ async fn sizes(
 }
 
 impl Images {
+    /// Do a step in the VM `making` and write down that it is done. Returns what it said.
+    pub(crate) async fn do_step(
+        &self,
+        making: &str,
+        place: &Place,
+        step: &Step,
+        record: &mut Record,
+        report: &Report,
+    ) -> Result<String, Broken> {
+        report.now(&format!("the image: {}", step.what));
+        let begun = Instant::now();
+        let mut tries = 1;
+        let said = loop {
+            let words = match self.step(place, &step.script, report).await? {
+                Ok(said) => break said,
+                Err(words) => words,
+            };
+            if !step.loads || tries >= TRIES {
+                return Err(Broken::Off(format!("{} failed: {words}", step.what)));
+            }
+            tries += 1;
+            report.say(&format!("{} failed, trying again: {words}", step.what));
+            tokio::time::sleep(self.limits.again).await;
+        };
+        record.done.push(step.id.into());
+        record.write(&self.vm(making))?;
+        let free = mac::free_gb(&self.tools.df, &self.state_dir, mac::ASK).await?;
+        let size = gb(taken(self.vm(making)).await);
+        report.say(&format!(
+            "{}: {}; the image has {size} GB, {free} GB are free on this Mac",
+            step.what,
+            since(begun)
+        ));
+        Ok(said)
+    }
+
     /// End the VM of an image. Not `tart stop`: what is written has to be on the disk.
     async fn shut_down(&self, place: &Place, run: Running, report: &Report) {
         let _ = self
@@ -826,7 +843,7 @@ impl Images {
 
     /// Run a script in a VM and show the owner what it says. `Ok(Err)` has its last
     /// words, and an error means that nobody knows how it ended.
-    async fn step(
+    pub(crate) async fn step(
         &self,
         place: &Place,
         script: &str,
@@ -877,7 +894,7 @@ async fn prove(
 ) -> Result<(), Broken> {
     report.now("the image: trying it in a copy");
     // The next start deletes it if this program is killed here.
-    let copy = images.vm_name(Uuid::new_v4());
+    let copy = images.vm_name(Platform::Ios, Uuid::new_v4());
     let name = copy.as_str();
     images
         .call(&["clone", MAKING, name], crate::tart::CLONE_LIMIT)

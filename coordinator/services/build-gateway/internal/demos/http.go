@@ -165,6 +165,7 @@ var statusOf = map[*Refusal]int{
 	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
 	ErrWorkspace: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,
 	ErrNoApp: http.StatusUnprocessableEntity, ErrTooLarge: http.StatusUnprocessableEntity,
+	ErrWrongProcessor: http.StatusUnprocessableEntity, ErrNeedsNewer: http.StatusUnprocessableEntity,
 }
 
 // fail answers with the code of a Refusal. All those that are not in statusOf are 409.

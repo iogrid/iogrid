@@ -1,7 +1,7 @@
 /**
  * Starts what an install link needs: build-gateway on an empty database, this website, and an
- * edge with TLS in front of both, each on its own address as in public. The Mac is this test: it
- * gives a small app back. Who knows the Macs (providers-svc) is a stand-in.
+ * edge with TLS in front of both, each on its own address as in public. The machine that builds is
+ * this test: it gives a small app back. Who knows the machines (providers-svc) is a stand-in.
  *
  * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the database `journey_install` is
  * dropped) and scripts/with-s3.sh around it; `pnpm install --frozen-lockfile` and `pnpm build`
@@ -9,7 +9,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
@@ -37,6 +37,7 @@ async function begin() {
     execFileSync("go", args, { cwd, env: { ...process.env, GOWORK: "off", CGO_ENABLED: "0" }, stdio: ["ignore", "pipe", "inherit"] });
   go(["build", "-o", path.join(tmp, "build-gateway"), "./cmd/build-gateway"], gateway);
   go(["build", "-o", path.join(tmp, "make-app"), "./internal/archive/apptest/make-app"], gateway);
+  go(["build", "-o", path.join(tmp, "make-apk"), "./internal/apk/apktest/make-apk"], gateway);
   // Go brings a program that makes a certificate, into the folder where it runs.
   const goroot = go(["env", "GOROOT"], gateway).toString().trim();
   go(["run", path.join(goroot, "src/crypto/tls/generate_cert.go"), "--host=localhost", "--ecdsa-curve=P256"], tmp);
@@ -78,6 +79,8 @@ async function begin() {
       BUILD_GATEWAY_S3_ACCESS_KEY_ID: "test",
       BUILD_GATEWAY_S3_SECRET_ACCESS_KEY: "test-secret",
       BUILD_GATEWAY_INSTALL_BASE_URL: site,
+      BUILD_GATEWAY_PUBLIC_BASE_URL: outside,
+      BUILD_GATEWAY_ANDROID: "on",
     }, "/readyz"),
     // As it runs in public today: all that needs a sign-in leads to /beta.
     web: ((app) =>
@@ -120,11 +123,64 @@ async function begin() {
     const rows = await sql.unsafe(`UPDATE build_gateway_install_links SET ${what} WHERE reference_hash = $1 RETURNING id`, [hash]);
     if (rows.length !== 1) throw new Error(`${rows.length} links changed`);
   };
+  const sha256 = (file: Buffer) => createHash("sha256").update(file).digest("hex");
+
+  /** A build that has ended, with this one result. */
+  const finished = async (order: object, result: string, file: Buffer) => {
+    const all = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", ...order };
+    const { build_id: id } = (await (await call("POST", "/v1/builds", JSON.stringify(all))).json()) as { build_id: string };
+    const status = (state: string) => call("POST", `/internal/v1/builds/${id}/status`, JSON.stringify({ status: state, provider_id: MAC }));
+    await status("running");
+    await call("PUT", `/internal/v1/builds/${id}/artifacts/${result}`, file, {
+      "X-Iogrid-Sha256": sha256(file),
+      "X-Iogrid-Given-Back": "0",
+      "X-Iogrid-Provider-Id": MAC,
+      "X-Iogrid-Attempt-Id": "a",
+    });
+    await status("succeeded");
+    return id;
+  };
+
+  /** A link to the app of a build, as its maker gets it. */
+  const linkTo = async (id: string) => {
+    const links = `/v1/builds/${id}/install-links`;
+    const made = await eventually("the file for the phone", async () => {
+      const r = await call("POST", links);
+      return r.status === 201 && ((await r.json()) as { link: string; expires_at: string });
+    });
+    const url = made.link;
+    return {
+      url,
+      until: new Date(made.expires_at),
+      reference: new URL(url).hash.slice(1),
+      /** What the app that installs does. */
+      use: async () => (await call("POST", "/v1/installs", JSON.stringify({ reference: new URL(url).hash.slice(1) }))).status,
+      takeBack: () => call("DELETE", links),
+      expire: () => change(url, "expires_at = now() - interval '1 second'"),
+      /** The same link for an app of somebody else. The server does not make this kind yet, but it knows it. */
+      share: async () => {
+        await change(url, "kind = 'invitation'");
+        return url.replace("/install/b#", "/install/i#");
+      },
+    };
+  };
+
+  /** A finished build of an app for Android that nobody has signed, and a folder with what it returned. */
+  const unsigned = async (name: string, packageName: string, megabytes = 1) => {
+    const folder = path.join(tmp, packageName);
+    mkdirSync(folder);
+    execFileSync(path.join(tmp, "make-apk"), [folder, name, packageName, "1.4.0", String(megabytes)]);
+    const app = readFileSync(path.join(folder, "unsigned.apk"));
+    const id = await finished({ platform: "android", build_command: "./gradlew assembleRelease" }, "app-release-unsigned.apk", app);
+    return { id, folder };
+  };
 
   return {
     ...all,
     site,
     outside,
+    apiKey,
+    unsigned,
     front,
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
@@ -133,38 +189,28 @@ async function begin() {
 
     /** A finished build of an app for iPhones, and a link to it as its maker gets it. */
     async link(name: string, bundleId: string, { version = "1.0", megabytes = 1 } = {}) {
-      const order = { git_url: "https://example.com/app.git", git_ref: "main", build_command: "make", artifact_paths: ["build/*"] };
-      const { build_id: id } = (await (await call("POST", "/v1/builds", JSON.stringify(order))).json()) as { build_id: string };
-      const status = (state: string) => call("POST", `/internal/v1/builds/${id}/status`, JSON.stringify({ status: state, provider_id: MAC }));
-      await status("running");
       const app = execFileSync(path.join(tmp, "make-app"), [name, bundleId, version, String(megabytes)], { maxBuffer: 1 << 30 });
-      await call("PUT", `/internal/v1/builds/${id}/artifacts/App.xcarchive.zip`, app, {
-        "X-Iogrid-Sha256": createHash("sha256").update(app).digest("hex"),
-        "X-Iogrid-Given-Back": "0",
-        "X-Iogrid-Provider-Id": MAC,
-        "X-Iogrid-Attempt-Id": "a",
-      });
-      await status("succeeded");
-      const links = `/v1/builds/${id}/install-links`;
-      const made = await eventually("the file for the iPhone", async () => {
-        const r = await call("POST", links);
-        return r.status === 201 && ((await r.json()) as { link: string; expires_at: string });
-      });
-      const url = made.link;
-      return {
-        url,
-        until: new Date(made.expires_at),
-        reference: new URL(url).hash.slice(1),
-        /** What the app that installs does. */
-        use: async () => (await call("POST", "/v1/installs", JSON.stringify({ reference: new URL(url).hash.slice(1) }))).status,
-        takeBack: () => call("DELETE", links),
-        expire: () => change(url, "expires_at = now() - interval '1 second'"),
-        /** The same link for an app of somebody else. The server does not make this kind yet, but it knows it. */
-        share: async () => {
-          await change(url, "kind = 'invitation'");
-          return url.replace("/install/b#", "/install/i#");
-        },
-      };
+      return linkTo(await finished({ artifact_paths: ["build/*"] }, "App.xcarchive.zip", app));
+    },
+
+    /**
+     * The same for Android. The build knows no key: its maker signs the app and sends it back. A
+     * test version is signed in the build, as Gradle does it.
+     */
+    async android(name: string, packageName: string, { megabytes = 1, test = false } = {}) {
+      if (test) {
+        const folder = path.join(tmp, packageName);
+        mkdirSync(folder);
+        execFileSync(path.join(tmp, "make-apk"), [folder, name, packageName, "1.4.0", String(megabytes), "test"]);
+        const file = readFileSync(path.join(folder, "signed.apk"));
+        return { ...(await linkTo(await finished({ platform: "android", build_command: "./gradlew assembleDebug" }, "app-debug.apk", file))), file };
+      }
+      const { id, folder } = await unsigned(name, packageName, megabytes);
+      const signed = readFileSync(path.join(folder, "signed.apk"));
+      const early = await call("POST", `/v1/builds/${id}/install-links`).then(() => "a link", String);
+      if (!early.includes("409") || !early.includes("not_signed")) throw new Error(`a link for an app without a signature: ${early}`);
+      await call("PUT", `/v1/builds/${id}/signed/app-release-unsigned.apk`, signed, { "X-Iogrid-Sha256": sha256(signed) });
+      return { ...(await linkTo(id)), file: signed };
     },
   };
 }

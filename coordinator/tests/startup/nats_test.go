@@ -365,6 +365,7 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	p, address := startPeers(t)
 	build, proxy := find(t, w, "build-gateway", suffix, addr), findProxy(t, w, suffix, addr, address, workspace)
 	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
+	build.env["BUILD_GATEWAY_ANDROID"] = "on"
 	if n%2 == 0 { // without Valkey it has to work too
 		proxy.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
 	}
@@ -394,8 +395,10 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 		case "build-gateway":
 			build.start(t, name)
 			build.ready(t)
-			id := finishBuild(t, build, buildProvider)
-			want[id] = fmt.Sprintf("IOS_BUILD %s %s", workspace, buildProvider)
+			for platform, workload := range map[string]string{"ios": "IOS_BUILD", "android": "ANDROID_BUILD"} {
+				id := finishBuild(t, build, platform, buildProvider)
+				want[id] = fmt.Sprintf("%s %s %s 1 ", workload, workspace, buildProvider)
+			}
 		case "proxy-gateway":
 			proxy.start(t, name)
 			proxy.ready(t)
@@ -434,11 +437,16 @@ func usageArrives(t *testing.T, billing *run, want map[string]string) {
 
 func submitBuild(t *testing.T, r *run) (id string) {
 	t.Helper()
+	return submitBuildFor(t, r, "ios")
+}
+
+func submitBuildFor(t *testing.T, r *run, platform string) (id string) {
+	t.Helper()
 	var answer struct {
 		ID string `json:"build_id"`
 	}
 	body := r.post(t, "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"],
-		`{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"xcodebuild"}`)
+		`{"platform":"`+platform+`","git_url":"https://example.com/app.git","git_ref":"main","build_command":"make"}`)
 	if err := json.Unmarshal(body, &answer); err != nil || answer.ID == "" {
 		t.Fatalf("no build id (%v) in %s", err, body)
 	}
@@ -446,9 +454,9 @@ func submitBuild(t *testing.T, r *run) (id string) {
 }
 
 // finishBuild has a build submitted, started and ended, and returns its id.
-func finishBuild(t *testing.T, r *run, provider string) string {
+func finishBuild(t *testing.T, r *run, platform, provider string) string {
 	t.Helper()
-	id := submitBuild(t, r)
+	id := submitBuildFor(t, r, platform)
 	for _, status := range []string{"running", "succeeded"} {
 		r.post(t, "/internal/v1/builds/"+id+"/status", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"],
 			fmt.Sprintf(`{"status":%q,"provider_id":%q}`, status, provider))

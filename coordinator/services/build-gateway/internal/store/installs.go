@@ -23,7 +23,7 @@ const installSchema = `
 -- The files for iPhones, each made out of one result of a build. They are not in
 -- build_gateway_files: a pod of the release before would take them there for what a stopped
 -- transfer has left, and delete them. bytes is also the room that is kept for a file while it
--- is being made. bundle_id is in small letters, and empty until the app was looked at. rights
+-- is being made. bundle_id is an install.AppKey, and empty until the app was looked at. rights
 -- can be some 100 KB long and is read only by who shows it. 'stopping' is one that its maker has
 -- taken back while it was being made: whoever is at work on it deletes it. A row that is gone and
 -- has no bytes has no object any more, and says for a moment why.
@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_install_files (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_build_gateway_install_files_one
     ON build_gateway_install_files (build_id, result) WHERE state <> 'gone';
 CREATE INDEX IF NOT EXISTS idx_build_gateway_install_files_app ON build_gateway_install_files (workspace_id, bundle_id);
+-- Until when it stays although no link needs it: an app for Android that its maker has signed.
+ALTER TABLE build_gateway_install_files ADD COLUMN IF NOT EXISTS keep_until TIMESTAMPTZ;
 
 -- mark is what an iPhone knows a maker by, the same for ever. It opens nothing, and it is no
 -- hash because it has to be given out again.
@@ -98,6 +100,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_build_gateway_installations_own
 CREATE INDEX IF NOT EXISTS idx_build_gateway_installations_file ON build_gateway_installations (file_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_installations_link ON build_gateway_installations (link_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_installations_seen ON build_gateway_installations (last_seen_at);
+
+-- The addresses from which a browser fetches an app for Android, each for some minutes.
+CREATE TABLE IF NOT EXISTS build_gateway_install_addresses (
+    address_hash    BYTEA PRIMARY KEY,
+    reference_hash  BYTEA NOT NULL REFERENCES build_gateway_install_links (reference_hash) ON DELETE CASCADE,
+    created_at      TIMESTAMPTZ NOT NULL,
+    expires_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_install_addresses_link ON build_gateway_install_addresses (reference_hash);
+
+-- What the newest version of an app for Android was signed with. A phone takes a new version only
+-- with the same certificate, so its maker hears of another one. app is an install.AppKey.
+CREATE TABLE IF NOT EXISTS build_gateway_app_certificates (
+    workspace_id  TEXT NOT NULL,
+    app           TEXT NOT NULL,
+    sha256        TEXT NOT NULL,
+    seen_at       TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (workspace_id, app)
+);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_app_certificates_seen ON build_gateway_app_certificates (seen_at);
 `
 
 var _ install.Store = (*Postgres)(nil)
@@ -195,9 +217,9 @@ SELECT EXISTS (SELECT 1 FROM build_gateway_install_files WHERE workspace_id = $1
 		stored, created = f, true
 		_, err = tx.Exec(ctx, `
 INSERT INTO build_gateway_install_files
-       (id, build_id, result, result_sha256, workspace_id, provider_id, attempt_id, state, bytes, facts, made_at, touched_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'making', $8, $9, $10, $10)`,
-			f.ID, f.BuildID, f.Result, f.ResultSHA256, f.WorkspaceID, f.ProviderID, f.AttemptID, f.Bytes, facts, f.MadeAt)
+       (id, build_id, result, result_sha256, workspace_id, provider_id, attempt_id, state, bytes, facts, made_at, touched_at, keep_until)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'making', $8, $9, $10, $10, $11)`,
+			f.ID, f.BuildID, f.Result, f.ResultSHA256, f.WorkspaceID, f.ProviderID, f.AttemptID, f.Bytes, facts, f.MadeAt, orNull(f.KeepUntil))
 		return err
 	})
 	if err != nil {
@@ -206,8 +228,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, 'making', $8, $9, $10, $10)`,
 	return stored, created, nil
 }
 
+func orNull(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
 // KeepRoom implements install.Store.
-func (s *Postgres) KeepRoom(ctx context.Context, id, bundleID string, bytes int64, may func(install.Usage) error) error {
+func (s *Postgres) KeepRoom(ctx context.Context, id, app string, bytes int64, may func(install.Usage) error) error {
 	return failed("keep room", pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockRoom(ctx, tx); err != nil {
 			return err
@@ -215,7 +244,7 @@ func (s *Postgres) KeepRoom(ctx context.Context, id, bundleID string, bytes int6
 		var maker string
 		err := tx.QueryRow(ctx, `
 UPDATE build_gateway_install_files SET bundle_id = $2, bytes = $3, touched_at = $4 WHERE id = $1 AND state = 'making' RETURNING workspace_id`,
-			id, strings.ToLower(bundleID), bytes, s.now()).Scan(&maker)
+			id, app, bytes, s.now()).Scan(&maker)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return install.ErrNoFile
 		}
@@ -277,30 +306,44 @@ func (s *Postgres) Finish(ctx context.Context, f *install.File, r install.Rights
 	now := s.now()
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if f.State == install.Ready {
-			// Those before it, of the same app of the same maker.
+			// Those before it, of the same app of the same maker, or made of the same result.
 			const before = `
-SELECT o.id FROM build_gateway_install_files o JOIN build_gateway_install_files f ON o.workspace_id = f.workspace_id AND o.bundle_id = f.bundle_id
+SELECT o.id FROM build_gateway_install_files o JOIN build_gateway_install_files f ON o.workspace_id = f.workspace_id
+   AND (o.bundle_id = f.bundle_id OR o.build_id = f.build_id AND o.result = $3)
  WHERE f.id = $2 AND f.state = 'making' AND o.id <> f.id AND o.state = 'ready'`
-			if err := endLinks(ctx, tx, install.Replaced, now, `file_id IN (`+before+`)`, f.ID); err != nil {
+			if err := endLinks(ctx, tx, install.Replaced, now, `file_id IN (`+before+`)`, f.ID, f.Result); err != nil {
 				return err
 			}
 			if err := lockMaker(ctx, tx, f.WorkspaceID); err != nil {
 				return err
 			}
 			rows, err := tx.Query(ctx, `
-UPDATE build_gateway_install_files f SET state = 'gone', refusal_code = 'replaced' WHERE id IN (`+before+`) AND `+notNeeded+` RETURNING id`, now, f.ID)
+UPDATE build_gateway_install_files f SET state = 'gone', refusal_code = 'replaced' WHERE id IN (`+before+`) AND `+notNeeded+` RETURNING id`, now, f.ID, f.Result)
 			if err != nil {
 				return err
 			}
 			if gone, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 				return err
 			}
+			// A word about the same result from before its maker had signed it.
+			if _, err := tx.Exec(ctx, `
+UPDATE build_gateway_install_files SET state = 'gone' WHERE build_id = $1 AND result = $2 AND id <> $3 AND state = 'refused'`, f.BuildID, f.Result, f.ID); err != nil {
+				return err
+			}
+			if a := f.Facts.Android; a != nil {
+				app, _ := install.AppKey(f.Platform(), f.Facts.App.BundleID)
+				if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_app_certificates (workspace_id, app, sha256, seen_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (workspace_id, app) DO UPDATE SET sha256 = excluded.sha256, seen_at = excluded.seen_at`, f.WorkspaceID, app, a.Certificate, now); err != nil {
+					return err
+				}
+			}
 		}
 		tag, err := tx.Exec(ctx, `
 UPDATE build_gateway_install_files
-   SET state = $2, bytes = $3, sha256 = $4, facts = $5, rights = $6, refusal_code = $7, refusal_detail = $8, made_at = $9, touched_at = $9
+   SET state = $2, bytes = $3, sha256 = $4, facts = $5, rights = $6, refusal_code = $7, refusal_detail = $8, made_at = $9, touched_at = $9, result = $10
  WHERE id = $1 AND state = 'making'`,
-			f.ID, string(f.State), f.Bytes, f.SHA256, facts, rights, refusal.Code, strings.ToValidUTF8(strings.ReplaceAll(refusal.Detail, "\x00", ""), "?"), now)
+			f.ID, string(f.State), f.Bytes, f.SHA256, facts, rights, refusal.Code, strings.ToValidUTF8(strings.ReplaceAll(refusal.Detail, "\x00", ""), "?"), now, f.Result)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = install.ErrNoFile // and the ones before it stay as they are
 		}
@@ -329,6 +372,84 @@ UPDATE build_gateway_install_links l SET ended_at = $1, end_reason = '`+string(w
 func lockMaker(ctx context.Context, tx pgx.Tx, makerID string) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM build_gateway_makers WHERE workspace_id = $1 FOR UPDATE`, makerID)
 	return err
+}
+
+// Certificate implements install.Store.
+func (s *Postgres) Certificate(ctx context.Context, makerID, app string) (sum string, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT sha256 FROM build_gateway_app_certificates WHERE workspace_id = $1 AND app = $2`, makerID, app).Scan(&sum)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return sum, failed("read the certificate of an app", err)
+}
+
+// AddAddress implements install.Store. The lock on the link lets one address after the other be
+// counted.
+func (s *Postgres) AddAddress(ctx context.Context, link, address install.Hash, at, until time.Time, most int) error {
+	return failed("add an address", pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var used, over bool
+		var end install.End
+		var fileID *string
+		err := tx.QueryRow(ctx, `
+SELECT redeemed_at IS NOT NULL, expires_at <= $2, COALESCE(end_reason, ''), file_id FROM build_gateway_install_links WHERE reference_hash = $1 FOR UPDATE`,
+			link[:], at).Scan(&used, &over, &end, &fileID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return install.ErrLinkUnknown
+		case err != nil:
+			return err
+		case used:
+			return install.ErrLinkUsed
+		case end != "":
+			return end.Link()
+		case over, fileID == nil:
+			return install.ErrLinkExpired
+		}
+		if _, err := oneFile(ctx, tx, `f.id = $1 AND f.state = 'ready' FOR SHARE`, *fileID); errors.Is(err, install.ErrNoFile) {
+			return install.ErrLinkExpired
+		} else if err != nil {
+			return err
+		}
+		var given int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM build_gateway_install_addresses WHERE reference_hash = $1`, link[:]).Scan(&given); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_install_addresses (address_hash, reference_hash, created_at, expires_at) VALUES ($1, $2, $3, $4)`, address[:], link[:], at, until); err != nil {
+			return err
+		}
+		if given+1 < most {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_install_links SET redeemed_at = $2 WHERE reference_hash = $1`, link[:], at)
+		return err
+	}))
+}
+
+// Address implements install.Store.
+func (s *Postgres) Address(ctx context.Context, address install.Hash, at time.Time) (*install.File, error) {
+	var over bool
+	var end install.End
+	var fileID *string
+	err := s.pool.QueryRow(ctx, `
+SELECT a.expires_at <= $2, COALESCE(l.end_reason, ''), l.file_id
+  FROM build_gateway_install_addresses a JOIN build_gateway_install_links l ON l.reference_hash = a.reference_hash WHERE a.address_hash = $1`, address[:], at).
+		Scan(&over, &end, &fileID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, install.ErrLinkUnknown
+	case err != nil:
+		return nil, failed("read an address", err)
+	case end != "":
+		return nil, end.Link()
+	case over, fileID == nil:
+		return nil, install.ErrLinkExpired
+	}
+	f, err := oneFile(ctx, s.pool, `f.id = $1 AND f.state = 'ready'`, *fileID)
+	if errors.Is(err, install.ErrNoFile) {
+		return nil, install.ErrLinkExpired
+	}
+	return f, failed("read the file of an address", err)
 }
 
 // Rights implements install.Store.
@@ -442,6 +563,12 @@ SELECT 1 FROM build_gateway_install_links WHERE id = $1 AND maker_id = $2 AND bu
 		if err := endLinks(ctx, tx, install.Withdrawn, at, `id = $2`, id); err != nil {
 			return err
 		}
+		// A link that has given out all its addresses has no end, so these end by themselves.
+		if _, err := tx.Exec(ctx, `
+UPDATE build_gateway_install_addresses SET expires_at = $2
+ WHERE expires_at > $2 AND reference_hash IN (SELECT reference_hash FROM build_gateway_install_links WHERE id = $1)`, id, at); err != nil {
+			return err
+		}
 		if err := lockMaker(ctx, tx, makerID); err != nil {
 			return err
 		}
@@ -549,7 +676,7 @@ SELECT redeemed_at IS NOT NULL, COALESCE(end_reason, '') FROM build_gateway_inst
 		} else if err != nil {
 			return err
 		}
-		bundleID := strings.ToLower(l.File.Facts.App.BundleID)
+		bundleID, _ := install.AppKey(l.File.Platform(), l.File.Facts.App.BundleID)
 		if l.Kind == install.KindOwn {
 			if _, err := tx.Exec(ctx, `
 UPDATE build_gateway_installations SET ended_at = $3, end_reason = 'replaced'
@@ -649,6 +776,12 @@ const notNeeded = `state = 'ready'
    AND NOT EXISTS (SELECT 1 FROM build_gateway_install_links l WHERE l.file_id = f.id AND l.redeemed_at IS NULL AND l.ended_at IS NULL AND l.expires_at > $1)
    AND NOT EXISTS (SELECT 1 FROM build_gateway_installations i WHERE i.file_id = f.id AND i.ended_at IS NULL)`
 
+// notWaitedFor holds for a file at $1 that nobody is fetching, and that its maker has not signed
+// lately. A newer version takes the place of such a file all the same.
+const notWaitedFor = `(f.keep_until IS NULL OR f.keep_until <= $1)
+   AND NOT EXISTS (SELECT 1 FROM build_gateway_install_addresses a JOIN build_gateway_install_links l ON l.reference_hash = a.reference_hash
+                    WHERE l.file_id = f.id AND a.expires_at > $1)`
+
 // Collect implements install.Store.
 func (s *Postgres) Collect(ctx context.Context, at time.Time, most int) ([]string, error) {
 	silentSince, refusedBefore, madeBefore := install.CollectTimes(at)
@@ -661,7 +794,7 @@ UPDATE build_gateway_install_files SET state = 'gone'
 		// First the locks, then the decision: a statement sees only what was there when it
 		// began, and a link that was added while the first one waited has to count.
 		rows, err := tx.Query(ctx, `
-SELECT f.id FROM build_gateway_install_files f WHERE made_at < $2 AND `+notNeeded+` FOR UPDATE SKIP LOCKED`, at, madeBefore)
+SELECT f.id FROM build_gateway_install_files f WHERE made_at < $2 AND `+notNeeded+` AND `+notWaitedFor+` FOR UPDATE SKIP LOCKED`, at, madeBefore)
 		if err != nil {
 			return err
 		}
@@ -669,7 +802,7 @@ SELECT f.id FROM build_gateway_install_files f WHERE made_at < $2 AND `+notNeede
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE build_gateway_install_files f SET state = 'gone' WHERE id = ANY($2) AND `+notNeeded, at, ids)
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_install_files f SET state = 'gone' WHERE id = ANY($2) AND `+notNeeded+` AND `+notWaitedFor, at, ids)
 		return err
 	})
 	if err != nil {
@@ -718,6 +851,9 @@ DELETE FROM build_gateway_install_links WHERE reference_hash IN (
      AND NOT EXISTS (SELECT 1 FROM build_gateway_installations i WHERE i.link_id = l.id AND i.ended_at IS NULL)
    ORDER BY reference_hash FOR UPDATE)`, before); err != nil {
 		return failed("forget old links", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_app_certificates WHERE seen_at < $1`, before); err != nil {
+		return failed("forget old certificates", err)
 	}
 	_, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_installations WHERE last_seen_at < $1`, before)
 	return failed("forget old installations", err)

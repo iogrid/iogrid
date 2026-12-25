@@ -37,9 +37,13 @@ func checksum(r *http.Request) string {
 
 // serveFile answers with f, or with the part of it that a Range header asks for.
 func serveFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, name, sum string) {
-	h := w.Header()
 	// Never the type of the content: it comes from a build and is opened in a browser.
-	h.Set("Content-Type", "application/octet-stream")
+	serveAs(w, r, f, "application/octet-stream", name, sum)
+}
+
+func serveAs(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, contentType, name, sum string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	h.Set(checksumHeader, sum)

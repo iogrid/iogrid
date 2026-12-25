@@ -1,7 +1,7 @@
 // Package workloadclient is the build-gateway's adapter onto workloads-svc.
 //
 // The gateway never talks to providers directly — it asks workloads-svc to
-// dispatch an IosBuildRequest to a matching Mac provider, and learns about
+// dispatch a build to a provider that can do it, and learns about
 // progress from the same service via the events stream.
 //
 // In production this is a Connect-Go client against
@@ -39,8 +39,10 @@ type SubmitRequest struct {
 	// May be empty for service-tier keys.
 	SubmittedByUserID string
 	// TartImage is the Cirrus Labs macOS image slug the provider must
-	// spawn (e.g. "ghcr.io/cirruslabs/macos-sequoia-xcode:16.2").
+	// spawn (e.g. "ghcr.io/cirruslabs/macos-sequoia-xcode:16.2"). Empty for Android.
 	TartImage string
+	// Android is the machine of a build for Android, nil for one for the iPhone.
+	Android *Machine
 	// GitURL and GitRef are what the VM clones and checks out. Empty with Upload.
 	GitURL string
 	GitRef string
@@ -59,6 +61,12 @@ type SubmitRequest struct {
 	Demo bool
 	// TimeoutSecs is builds.Job.TimeoutSecs.
 	TimeoutSecs int
+}
+
+// Machine is what a build for Android gets.
+type Machine struct {
+	Image          string
+	CPU, MemoryMiB uint32
 }
 
 // SubmitResponse carries back the workloads-svc-assigned attempt id.
@@ -276,7 +284,7 @@ func (m *InMemory) Cancel(_ context.Context, buildID, _ string) error {
 
 // ConnectClient is the production Dispatcher: it submits builds to
 // workloads-svc over Connect-Go (iogrid.workloads.v1.WorkloadSubmissionService)
-// as an IosBuildRequest workload, and asks workloads-svc to cancel them.
+// as an IosBuildRequest or AndroidBuildRequest, and asks workloads-svc to cancel them.
 //
 // The seam between the gateway's build id and the workloads-svc workload id is
 // the "build_id" label: we stamp it on every submitted Workload so that when
@@ -301,7 +309,7 @@ func NewConnect(baseURL string, httpClient connect.HTTPClient) *ConnectClient {
 }
 
 // Submit implements Dispatcher: translates the build-shaped SubmitRequest into
-// an IosBuildRequest workload and submits it to workloads-svc. The returned
+// a workload and submits it to workloads-svc. The returned
 // AttemptID is read from the dispatched_attempt_id label workloads-svc stamps
 // on the response Workload after the scheduler picks a provider.
 func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse, error) {
@@ -314,44 +322,14 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 		ctx = cc
 	}
 
-	labels := map[string]string{
-		// build_id is the routing key for the status forwarder.
-		"build_id": req.BuildID,
-		// workloads-svc ends a build whose Mac does not.
-		"timeout_secs": strconv.Itoa(req.TimeoutSecs),
+	wl := iosWorkload(req)
+	if req.Android != nil {
+		wl = androidWorkload(req)
 	}
-	if req.Upload {
-		labels["source"] = "upload"
-	}
-	if req.NeedsTrustedMac {
-		labels["needs_trusted_mac"] = "true"
-	}
-	if req.NeedsVM {
-		labels["needs_vm"] = "true"
-	}
-	if req.HasSecrets {
-		labels["has_secrets"] = "true"
-	}
-	if req.Demo {
-		labels["demo"] = "true"
-	}
-	wl := &workloadsv1.Workload{
-		// The build id is also the workload id (#843): a second Submit finds
-		// the first one, and Lookup and Cancel can name the workload.
-		Id:       &commonv1.UUID{Value: workloadID(req.BuildID)},
-		Type:     commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
-		Priority: workloadsv1.WorkloadPriority_WORKLOAD_PRIORITY_NORMAL,
-		Labels:   labels,
-		Payload: &workloadsv1.Workload_IosBuild{
-			IosBuild: &workloadsv1.IosBuildRequest{
-				TartImage:     req.TartImage,
-				BuildCommands: []string{req.BuildCommand},
-				RepoUrl:       req.GitURL,
-				GitRef:        req.GitRef,
-				BuildCommand:  req.BuildCommand,
-			},
-		},
-	}
+	// The build id is also the workload id (#843): a second Submit finds
+	// the first one, and Lookup and Cancel can name the workload.
+	wl.Id = &commonv1.UUID{Value: workloadID(req.BuildID)}
+	wl.Priority = workloadsv1.WorkloadPriority_WORKLOAD_PRIORITY_NORMAL
 	if req.WorkspaceID != "" {
 		wl.WorkspaceId = &commonv1.UUID{Value: req.WorkspaceID}
 	}
@@ -384,6 +362,60 @@ func (c *ConnectClient) Submit(ctx context.Context, req SubmitRequest) (SubmitRe
 		}
 	}
 	return SubmitResponse{AttemptID: attemptID, Understood: out.Labels["understands_protocol"] == "2"}, nil
+}
+
+func iosWorkload(req SubmitRequest) *workloadsv1.Workload {
+	labels := map[string]string{
+		// build_id is the routing key for the status forwarder.
+		"build_id": req.BuildID,
+		// workloads-svc ends a build whose Mac does not.
+		"timeout_secs": strconv.Itoa(req.TimeoutSecs),
+	}
+	if req.Upload {
+		labels["source"] = "upload"
+	}
+	if req.NeedsTrustedMac {
+		labels["needs_trusted_mac"] = "true"
+	}
+	if req.NeedsVM {
+		labels["needs_vm"] = "true"
+	}
+	if req.HasSecrets {
+		labels["has_secrets"] = "true"
+	}
+	if req.Demo {
+		labels["demo"] = "true"
+	}
+	return &workloadsv1.Workload{
+		Type:   commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
+		Labels: labels,
+		Payload: &workloadsv1.Workload_IosBuild{
+			IosBuild: &workloadsv1.IosBuildRequest{
+				TartImage:     req.TartImage,
+				BuildCommands: []string{req.BuildCommand},
+				RepoUrl:       req.GitURL,
+				GitRef:        req.GitRef,
+				BuildCommand:  req.BuildCommand,
+			},
+		},
+	}
+}
+
+// androidWorkload says in fields what iosWorkload says in labels.
+func androidWorkload(req SubmitRequest) *workloadsv1.Workload {
+	b := &workloadsv1.AndroidBuildRequest{
+		Source: workloadsv1.BuildSource_BUILD_SOURCE_GIT, RepoUrl: req.GitURL, GitRef: req.GitRef, BuildCommand: req.BuildCommand,
+		Image: req.Android.Image, Cpu: req.Android.CPU, MemoryMib: req.Android.MemoryMiB,
+		TimeoutSecs: uint32(req.TimeoutSecs), AnyOwner: !req.NeedsTrustedMac, Demo: req.Demo,
+	}
+	if req.Upload {
+		b.Source = workloadsv1.BuildSource_BUILD_SOURCE_UPLOAD
+	}
+	return &workloadsv1.Workload{
+		Type:    commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD,
+		Labels:  map[string]string{"build_id": req.BuildID},
+		Payload: &workloadsv1.Workload_AndroidBuild{AndroidBuild: b},
+	}
 }
 
 // workloadID is the build id in the canonical UUID form workloads-svc stores.

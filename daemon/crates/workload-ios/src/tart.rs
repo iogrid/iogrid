@@ -10,15 +10,14 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::images::{vms_of_builds, Image, Images, Job, MAKING};
+use crate::images::{vms_of_builds, Image, Images, Job};
 use crate::logs::{Logs, Masker};
 use crate::mac::{self, Blocked};
 use crate::place::Place;
+use crate::platform::Platform;
 use crate::vm_host::{Order, Running};
-use crate::{scripts, Settings, PREFIX};
+use crate::Settings;
 
-/// Memory of a VM, in MB.
-pub(crate) const MEMORY: &str = "8192";
 /// A macOS guest does not start with fewer.
 pub(crate) const FEWEST_CPUS: usize = 4;
 pub(crate) const CLONE_LIMIT: Duration = Duration::from_secs(600);
@@ -101,8 +100,9 @@ pub(crate) struct Offer {
     pub(crate) cannot_fetch: Option<String>,
     /// Images with which no VM starts here, while the Mac can do it with others.
     pub(crate) cannot_start: Vec<String>,
-    /// Why a simulator starts later in a build than it could, for the owner.
-    pub(crate) slow: Option<String>,
+    /// Why a simulator starts later in a build than it could, and why there is no Android
+    /// phone, for the owner.
+    pub(crate) slow: Vec<String>,
 }
 
 /// Why this Mac can build nothing now.
@@ -175,6 +175,14 @@ struct Starts {
     none: Option<Trouble>,
 }
 
+/// How large a VM is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Size {
+    /// 0 for the fewest.
+    pub(crate) cpus: u32,
+    pub(crate) memory_mib: u64,
+}
+
 #[derive(Debug)]
 pub(crate) struct Tart {
     pub(crate) images: Images,
@@ -235,9 +243,9 @@ impl Tart {
     }
 
     /// The VM for a build. It is not there yet.
-    pub(crate) fn vm(&self, build: Uuid) -> Vm {
+    pub(crate) fn vm(&self, platform: Platform, build: Uuid) -> Vm {
         Vm {
-            name: self.images.vm_name(build),
+            name: self.images.vm_name(platform, build),
             run: None,
             blocked: None,
             at_once: false,
@@ -259,18 +267,10 @@ impl Tart {
     /// An error says why no VM can start now.
     pub(crate) async fn ready(&self) -> Result<Offer, NotReady> {
         self.can_start().await?;
-        let here = self.images.here_for_builds().await;
+        let here = self.images.offered_now().await;
         let job = self.images.job();
         if here.is_empty() {
-            let none = |why| format!("this Mac has no image yet: {why}");
-            return Err(match (job, self.images.pausing().pop()) {
-                (Some(job), _) => NotReady::Preparing(none(job)),
-                (None, Some(why)) => NotReady::Trouble(none(why)),
-                (None, None) => match self.images.wanted().await {
-                    Err(why) => NotReady::Trouble(none(why)),
-                    Ok(_) => NotReady::Preparing(none("it begins to get one".into())),
-                },
-            });
+            return Err(self.without_image(job).await);
         }
         let (free, needed) = (self.free_gb().await?, self.images.min_free_gb);
         if free < needed {
@@ -288,8 +288,29 @@ impl Tart {
             images: self.images.names_of(&here),
             cannot_fetch: Some(job.unwrap_or_else(|| "this Mac has only these images".into())),
             cannot_start: self.images.names_of(failed),
-            slow: here.iter().find_map(|i| i.record.slow_words()),
+            slow: here.iter().filter_map(|i| i.record.slow_words()).collect(),
         })
+    }
+
+    /// Why there is no image at all, for the first platform that has a reason. The Mac is
+    /// getting ready if one of them can have its image.
+    async fn without_image(&self, job: Option<String>) -> NotReady {
+        let none = |why| format!("this Mac has no image yet: {why}");
+        if let Some(job) = job {
+            return NotReady::Preparing(none(job));
+        }
+        let mut trouble = None;
+        for platform in self.images.platforms.iter().copied() {
+            let why = match self.images.pausing(platform).pop() {
+                Some(why) => why,
+                None => match self.images.wanted(platform).await {
+                    Err(why) => why,
+                    Ok(_) => return NotReady::Preparing(none("it begins to get one".into())),
+                },
+            };
+            trouble.get_or_insert(why);
+        }
+        NotReady::Trouble(none(trouble.unwrap_or_default()))
     }
 
     async fn free_gb(&self) -> Result<u64, String> {
@@ -302,12 +323,16 @@ impl Tart {
         if images.job().is_some() || self.can_start().await.is_err() {
             return None;
         }
-        let wanted = images.wanted().await.ok().flatten();
-        if let Some(job) = wanted.filter(|job| !images.pauses(job)) {
-            return Some(job);
+        for platform in images.platforms.iter().copied() {
+            // What stands in the way of one is none of the other's business.
+            let job = images.wanted(platform).await.ok().flatten();
+            if let Some(job) = job.filter(|job| !images.pauses(job)) {
+                return Some(job);
+            }
         }
-        // They would only fail while no VM starts here.
-        if self.trouble().is_some() {
+        // They would only fail while no VM starts here, and only builds for the iPhone have
+        // something of them.
+        if self.trouble().is_some() || !images.platforms.contains(&Platform::Ios) {
             return None;
         }
         images.to_better().await
@@ -340,7 +365,7 @@ impl Tart {
         if !due {
             return None;
         }
-        let there = self.images.here();
+        let there = self.images.offered();
         let mut starts = lock(&self.starts);
         let Starts { good, failed, none } = &mut *starts;
         // One that is gone says nothing any more.
@@ -368,7 +393,7 @@ impl Tart {
     pub(crate) async fn start(
         &self,
         image: &Image,
-        cpus: u32,
+        size: Size,
         vm: &mut Vm,
         logs: &Logs,
     ) -> Result<Place, String> {
@@ -378,7 +403,7 @@ impl Tart {
         let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
         vm._place = Some(self.images.place_for_a_build()?);
         vm._awake = mac::awake(tools);
-        let place = self.boot(image, cpus, vm, &blocked, logs).await;
+        let place = self.boot(image, size, vm, &blocked, logs).await;
         vm.blocked = Some(blocked);
         match &place {
             Ok(_) => {
@@ -388,7 +413,7 @@ impl Tart {
                 starts.none = None;
             }
             Err(why) => {
-                let only = self.images.here().iter().all(|i| i.name == image.name);
+                let only = self.images.offered().iter().all(|i| i.name == image.name);
                 self.did_not_start(&image.name, why, only);
             }
         }
@@ -430,7 +455,7 @@ impl Tart {
     async fn boot(
         &self,
         image: &Image,
-        cpus: u32,
+        size: Size,
         vm: &mut Vm,
         blocked: &Blocked,
         logs: &Logs,
@@ -444,9 +469,9 @@ impl Tart {
             let clone = ["clone", &image.name, name];
             images.call(&clone, CLONE_LIMIT).await?;
         }
-        let cpus = (cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
-        let cpus = cpus.to_string();
-        let set = ["set", name, "--memory", MEMORY, "--cpu", &cpus];
+        let cpus = (size.cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
+        let (cpus, memory) = (cpus.to_string(), size.memory_mib.to_string());
+        let set = ["set", name, "--memory", &memory, "--cpu", &cpus];
         images.call(&set, COMMAND_LIMIT).await?;
 
         logs.say("starting the virtual machine");
@@ -477,8 +502,10 @@ impl Tart {
             let _nobody_makes_one = images.place_for_a_build()?;
             images.sweep().await;
             // A VM outlives a program that is killed. The next job goes on with its disk.
-            if images.vm(MAKING).exists() {
-                images.stop(MAKING).await;
+            for making in [Platform::Ios.making(), Platform::Android.making()] {
+                if images.vm(making).exists() {
+                    images.stop(making).await;
+                }
             }
             lock(&images.left).extend(vms_of_builds(&images.home));
             *looked = true;
@@ -498,9 +525,9 @@ impl Tart {
 
 /// What builds and the making of an image do with VMs.
 impl Images {
-    pub(crate) fn vm_name(&self, build: Uuid) -> VmName {
+    pub(crate) fn vm_name(&self, platform: Platform, build: Uuid) -> VmName {
         VmName {
-            name: format!("{PREFIX}{build}"),
+            name: format!("{}{build}", platform.prefix()),
             left: Arc::clone(&self.left),
         }
     }
@@ -525,20 +552,23 @@ impl Images {
         self.starter.start(&Order::new(name, blocked, xcode)).await
     }
 
-    /// Wait until a VM answers, and give it name servers: without them it finds nothing.
+    /// Wait until a VM answers, and give it what it needs before anything else, name servers
+    /// above all: without them it finds nothing.
     pub(crate) async fn boots(&self, name: &str, run: &mut Running) -> Result<Place, String> {
         let place = self.answers(name, run).await?;
         let mut last = String::new();
         let no_secrets = Masker::default();
         let line = |_, l: &[u8]| last = String::from_utf8_lossy(l).trim().to_string();
-        let set_up = place.run(scripts::name_servers(), &no_secrets, line);
+        let platform = Platform::of_vm(name).unwrap_or_default();
+        let (what, script) = platform.set_up(&self.linux);
+        let set_up = place.run(&script, &no_secrets, line);
         let why = match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
             Ok(Ok(0)) => return Ok(place),
             Ok(Ok(code)) => format!("exit {code}, {last}"),
             Ok(Err(e)) => e,
             Err(_) => "it was not ready in time".into(),
         };
-        Err(format!("the network of the virtual machine: {why}"))
+        Err(format!("{what} of the virtual machine: {why}"))
     }
 
     async fn answers(&self, name: &str, run: &mut Running) -> Result<Place, String> {

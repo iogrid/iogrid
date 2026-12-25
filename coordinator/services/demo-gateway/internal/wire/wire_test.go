@@ -11,7 +11,13 @@ import (
 
 // The examples of the contract, which the page and the program of the device use too.
 func TestVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../docs/contracts/demo-v1/vectors.json")
+	vectors(t, "vectors.json", 40)
+	vectors(t, "vectors-platform.json", 9)
+}
+
+func vectors(t *testing.T, name string, atLeast int) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../../../docs/contracts/demo-v1/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,19 +28,21 @@ func TestVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	stun := []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
-	ours := map[string][]byte{"ways": MayTry(true, stun), "ways, no more": MayTry(false, stun), "direct": Try(1, stun), "way": ByRelay(1), "gone": Simple(Gone).Out}
-	for _, m := range file.Relay {
-		if string(ours[m.Name]) != m.Text {
-			t.Errorf("the relay says %s, want %s", ours[m.Name], m.Text)
+	if name == "vectors.json" { // what the relay itself says is the same for both kinds of phone
+		stun := []string{"stun.cloudflare.com:3478", "stun.l.google.com:19302"}
+		ours := map[string][]byte{"ways": MayTry(true, stun), "ways, no more": MayTry(false, stun), "direct": Try(1, stun), "way": ByRelay(1), "gone": Simple(Gone).Out}
+		for _, m := range file.Relay {
+			if string(ours[m.Name]) != m.Text {
+				t.Errorf("the relay says %s, want %s", ours[m.Name], m.Text)
+			}
+			delete(ours, m.Name)
 		}
-		delete(ours, m.Name)
+		if len(ours) > 0 {
+			t.Errorf("not in the contract: %q", ours)
+		}
 	}
-	if len(ours) > 0 {
-		t.Errorf("not in the contract: %q", ours)
-	}
-	if len(file.Vectors) < 40 {
-		t.Fatalf("only %d vectors", len(file.Vectors))
+	if len(file.Vectors) < atLeast {
+		t.Fatalf("only %d vectors in %s", len(file.Vectors), name)
 	}
 	for _, v := range file.Vectors {
 		in, want := v.Text, v.Out
@@ -98,6 +106,9 @@ func TestBroken(t *testing.T) {
 			t.Errorf("%s: %v %v", name, m, err)
 		}
 	}
+	if m, err := FromDevice([]byte(`{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x","platform":null}`)); !errors.Is(err, ErrBroken) {
+		t.Errorf("null for the platform: %v %v", m, err)
+	}
 	if _, err := ReadPicture(make([]byte, MaxPicture+1)); !errors.Is(err, ErrBroken) {
 		t.Error("a picture that is too large was taken")
 	}
@@ -160,7 +171,8 @@ func TestViewerKey(t *testing.T) {
 
 // Whatever comes in, nothing panics, and what goes out can be read again and stays as it is.
 func FuzzShort(f *testing.F) {
-	for _, s := range []string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a\u2028"}`, `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"}`, `{}`, `[`,
+	for _, s := range []string{`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`, `{"t":"text","text":"a\u2028"}`, `{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x"}`,
+		`{"t":"hello","width":1,"height":1,"scale":1,"codec":"jpeg","device":"x","platform":"android"}`, `{}`, `[`,
 		`{"t":"restart","n":1}`, `{"t":"candidate","try":1,"ip":"::ffff:198.51.100.9","port":50000}`, `{"t":"way","try":1,"way":"relay"}`} {
 		f.Add([]byte(s))
 	}

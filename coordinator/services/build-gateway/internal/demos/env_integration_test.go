@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk/apktest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -43,6 +44,8 @@ type env struct {
 	files  *s3artifact.InMemory
 	limits Limits
 	off    bool
+	// android: there are demos of apps for Android too.
+	android bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -67,7 +70,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory()}
-	e.builds = builds.NewService(builds.Options{Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
+	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
@@ -78,9 +81,13 @@ func newEnv(t *testing.T) *env {
 // pod is a build-gateway that has just started: it remembers nothing.
 func (e *env) pod() *Service {
 	e.t.Helper()
+	var kitAndroid []byte
+	if e.android {
+		kitAndroid = kitOf(e.t, "run.sh", "echo android", "bin/phone", "the other program")
+	}
 	s, err := New(Options{
 		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kitOf(e.t, "run.sh", "echo run", "bin/device", "the program"), Limits: e.limits, Logger: slog.New(slog.DiscardHandler),
+		Kit: kitOf(e.t, "run.sh", "echo run", "bin/device", "the program"), KitAndroid: kitAndroid, Limits: e.limits, Logger: slog.New(slog.DiscardHandler),
 		Direct: true, Stun: []string{"stun.example:3478"},
 	})
 	if err != nil {
@@ -129,8 +136,13 @@ func appZip(platform string, extra ...string) string {
 // built returns a build of the workspace that has succeeded with these results.
 func (e *env) built(workspace string, results ...string) *builds.Build {
 	e.t.Helper()
-	b, err := e.builds.Submit(bg, workspace, "maker", "", builds.SubmitRequest{
-		GitURL: "https://example.com/app.git", GitRef: "main", BuildCommand: "make", ArtifactPaths: []string{"build/*.app"}})
+	return e.builtFor("", workspace, results...)
+}
+
+func (e *env) builtFor(platform, workspace string, results ...string) *builds.Build {
+	e.t.Helper()
+	b, err := e.builds.Submit(bg, workspace, "maker", "", builds.SubmitRequest{Platform: platform,
+		GitURL: "https://example.com/app.git", GitRef: "main", BuildCommand: "make", ArtifactPaths: []string{"build/**"}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -154,6 +166,18 @@ func (e *env) mac(id string, st builds.Status) *builds.Build {
 	now := time.Now()
 	e.macs.SetState(id, workloadclient.State{Status: string(st), StartedAt: now})
 	return b
+}
+
+// linkAndroid makes a link to an app for Android, in the workspace of the maker.
+func (e *env) linkAndroid() (*Link, string) {
+	e.t.Helper()
+	b := e.builtFor(builds.PlatformAndroid, maker, "app-release-unsigned.apk", string(apktest.Shop.Unsigned()))
+	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, reference, _ := strings.Cut(l.URL, "#")
+	return l, reference
 }
 
 // link makes a link and returns its reference. Each workspace is that of another person.

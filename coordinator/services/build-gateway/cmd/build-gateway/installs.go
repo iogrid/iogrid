@@ -20,29 +20,38 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// buildInstalls makes what brings apps to iPhones (ADR 0005). Without a database or an object
+// buildInstalls makes what brings apps to phones (ADR 0005). Without a database or an object
 // store there is none, and the routes say so: a link that a restart forgets is worse than no
 // link.
 func buildInstalls(st builds.Store, storage s3artifact.Storage, svc *builds.Service, limits builds.Limits, logger *slog.Logger) *install.Service {
 	db, ok := st.(install.Store)
 	if !ok || storage == nil {
-		logger.Warn("apps cannot be brought to an iPhone", slog.Bool("database", ok), slog.Bool("object_store", storage != nil))
+		logger.Warn("apps cannot be brought to a phone", slog.Bool("database", ok), slog.Bool("object_store", storage != nil))
 		return nil
 	}
 	return install.New(install.Options{
 		Store: db, Builds: svc, Storage: storage,
 		TrustedSince: trustedSince(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
-		Limits:       install.Limits{CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_INSTALL_MB") << 20, StoredBytes: limits.StoredBytes},
-		Logger:       logger,
+		Limits: install.Limits{CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_INSTALL_MB") << 20, StoredBytes: limits.StoredBytes,
+			KeepSigned: time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour},
+		Logger: logger,
 	})
 }
 
-// installBase is the address in front of /install/b in a link.
+// installBase is the address in front of /install/b in a link, and publicBase the one of this
+// service as a phone reaches it.
 func installBase(logger *slog.Logger) string {
-	base, ok := asOrigin(cmp.Or(os.Getenv("BUILD_GATEWAY_INSTALL_BASE_URL"), "https://iogrid.org"))
+	return originEnv(logger, "BUILD_GATEWAY_INSTALL_BASE_URL", "https://iogrid.org")
+}
+
+func publicBase(logger *slog.Logger) string {
+	return originEnv(logger, "BUILD_GATEWAY_PUBLIC_BASE_URL", "https://build.iogrid.org")
+}
+
+func originEnv(logger *slog.Logger, name, otherwise string) string {
+	base, ok := asOrigin(cmp.Or(os.Getenv(name), otherwise))
 	if !ok {
-		logger.Error("refusing to start: BUILD_GATEWAY_INSTALL_BASE_URL must be https://<host> and nothing more")
-		os.Exit(1)
+		refuse(logger, name+" must be https://<host> and nothing more")
 	}
 	return base
 }

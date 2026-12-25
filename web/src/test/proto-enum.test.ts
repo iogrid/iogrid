@@ -52,6 +52,7 @@ describe("protoEnumName", () => {
   it("maps numeric WorkloadType tags to canonical names", () => {
     expect(protoEnumName(1, WorkloadTypeNames)).toBe("WORKLOAD_TYPE_BANDWIDTH");
     expect(protoEnumName(4, WorkloadTypeNames)).toBe("WORKLOAD_TYPE_IOS_BUILD");
+    expect(protoEnumName(5, WorkloadTypeNames)).toBe("WORKLOAD_TYPE_ANDROID_BUILD");
   });
 });
 

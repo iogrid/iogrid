@@ -69,6 +69,8 @@ func TestBuilds(t *testing.T) {
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
 		{"LargeFiles", largeFiles},
 		{"DemoInTheBrowser", demo},
+		{"AndroidApp", androidApp},
+		{"AndroidDemoInTheBrowser", androidDemo},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
 	}
@@ -569,7 +571,7 @@ func action(t *testing.T, w *world) {
 		"PATH=" + bin + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + t.TempDir(), "RELEASES_URL=" + release.URL, "TOOL_VERSION=v9.9.9",
 		"IOGRID_BUILD_COMMAND=mkdir out\nprintf '%s %s' \"$A\" \"$B\" > App\npython3 -m zipfile -c out/App.ipa App\necho \"$B\"", "IOGRID_BUILD_RESULTS=out/*.ipa\n",
 		"IOGRID_BUILD_ENV=A=one two\n", "IOGRID_BUILD_SECRETS=B=" + strings.Repeat("x", 20) + "\n",
-		"PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true",
+		"PLATFORM=ios", "PROJECT_DIR=app", "OUTPUT_DIR=results", "TIMEOUT=10m", "GITHUB_ACTIONS=true",
 	}
 	bad := w.program(t, dir, append(env, "TOOL_SHA256="+strings.Repeat("0", 64)), "bash", script)
 	bad.exits(t, 125)
@@ -604,14 +606,21 @@ func action(t *testing.T, w *world) {
 		t.Error("a program that the action starts gets the API key or a secret")
 	}
 	// What the test sets here, a workflow can only set with an input.
-	inputs, err := os.ReadFile(filepath.Join(filepath.Dir(script), "action.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"COMMAND: ${{ inputs.command }}", "RESULTS: ${{ inputs.results }}", "ENV: ${{ inputs.env }}",
-		"SECRETS: ${{ inputs.secrets }}", "ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}"} {
-		if !strings.Contains(string(inputs), " IOGRID_BUILD_"+name+"\n") {
-			t.Errorf("action.yml does not set IOGRID_BUILD_%s", name)
+	for _, name := range []string{"ios-build", "build"} {
+		inputs, err := os.ReadFile(filepath.Join(filepath.Dir(script), "..", name, "action.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, set := range []string{"IOGRID_BUILD_COMMAND: ${{ inputs.command }}", "IOGRID_BUILD_RESULTS: ${{ inputs.results }}", "IOGRID_BUILD_ENV: ${{ inputs.env }}",
+			"IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}", "IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}",
+			"PROJECT_DIR: ${{ inputs.project-directory }}", "OUTPUT_DIR: ${{ inputs.output-directory }}", "XCODE_VERSION: ${{ inputs.xcode-version }}",
+			"TIMEOUT: ${{ inputs.timeout }}", "MAX_WAIT: ${{ inputs.max-wait }}", "TOOL_VERSION: ${{ inputs.version }}", "TOOL_SHA256: ${{ inputs.sha256 }}"} {
+			if !strings.Contains(string(inputs), " "+set+"\n") {
+				t.Errorf("the action %s does not set %s", name, set)
+			}
+		}
+		if (name == "build") != strings.Contains(string(inputs), " PLATFORM: ${{ inputs.platform }}\n") {
+			t.Errorf("the action %s and the platform", name)
 		}
 	}
 }

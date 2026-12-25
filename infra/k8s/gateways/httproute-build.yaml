@@ -22,7 +22,7 @@ spec:
         - path:
             # With ^ and $: some gateways look for it anywhere in the path.
             type: RegularExpression
-            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
+            value: "^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$"
         - path:
             type: RegularExpression
             value: "^/v1/demos(/[^/]+/state)?$"
@@ -30,8 +30,13 @@ spec:
             type: Exact
             value: /v1/xcode-versions
         - path:
-            type: Exact
-            value: /v1/install-links/lookup
+            type: RegularExpression
+            value: "^/v1/install-links/(lookup|download)$"
+        - path:
+            # An app for Android. The first part is a secret for ten minutes: whatever writes
+            # down requests here must leave these paths out.
+            type: RegularExpression
+            value: "^/v1/install-files/[^/]+/[^/]+$"
         - path:
             # One for all five: older versions of this API take eight matches in a rule.
             type: RegularExpression

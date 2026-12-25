@@ -1,9 +1,9 @@
 //go:build integration
 
-// Package builds tests the whole way of an iOS build (docs/adr/0003) with the real
-// programs: the iogrid command, the services on a real Postgres and a real S3 server
+// Package builds tests the whole way of a build for the iPhone (docs/adr/0003) and for
+// Android (0007) with the real programs: the iogrid command, the services on a real Postgres and a real S3 server
 // behind the rules of the public edge, and iogridd on the "Mac". Only what is not
-// ours is a stand-in: Tart and the programs of macOS
+// ours is a stand-in: Tart, the programs of macOS and of Linux and Google's kit
 // (daemon/crates/workload-ios/stand-in), and what billing-svc is told. Nothing here
 // needs a Mac: the "build" is a shell command.
 //
@@ -197,6 +197,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(w.identity.kill)
 	w.identity.start(t, w.bin)
 	w.customer = w.user(t)
+	kit := w.kit(t) // the made-up device plays both phones
 	w.gateway.env = append([]string{
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "PROVIDERS_SVC_URL=" + w.providers.url(),
 		"IDENTITY_SVC_URL=" + w.identity.url(), "IDENTITY_INTERNAL_TOKEN=" + identityToken, "BILLING_SVC_URL=" + billing.URL,
@@ -205,7 +206,8 @@ func newWorld(t *testing.T) *world {
 		"BUILD_GATEWAY_SECRETS_KEY=" + random() + random(), "BUILD_GATEWAY_REAP_INTERVAL=1s",
 		"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
-		"BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + w.kit(t),
+		"BUILD_GATEWAY_DEMOS=on", "BUILD_GATEWAY_DEMO_PAGE_URL=" + website + "/demo", "BUILD_GATEWAY_DEMO_KIT=" + kit,
+		"BUILD_GATEWAY_ANDROID=on", "BUILD_GATEWAY_DEMO_KIT_ANDROID=" + kit,
 		"BUILD_GATEWAY_DEMO_DEVICE_URL=" + strings.Replace(w.front.build, "https://", "wss://", 1), "DEMO_GATEWAY_TOKEN=" + demoToken,
 	}, common...)
 	w.demos.env = []string{"BUILD_GATEWAY_URL=" + w.gateway.url(), "DEMO_GATEWAY_TOKEN=" + demoToken,
@@ -246,7 +248,7 @@ func (w *world) compile(t *testing.T) {
 		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
 		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
 		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../../demo-device/internal/made-up-device",
-		"iogrid": "../../../cmd/iogrid",
+		"make-apk": "../../services/build-gateway/internal/apk/apktest/make-apk", "iogrid": "../../../cmd/iogrid",
 	} {
 		builds[name] = func() error {
 			build := exec.Command("go", "build", "-o", filepath.Join(w.bin, name), ".")
@@ -400,6 +402,7 @@ func call(t *testing.T, client *http.Client, method, address, token, body string
 // view is a build as the customer sees it.
 type view struct {
 	Status        string
+	Platform      string
 	StatusNote    string `json:"status_note"`
 	ExitCode      int    `json:"exit_code"`
 	QueuePosition int    `json:"queue_position"`

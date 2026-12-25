@@ -156,6 +156,7 @@ export type WorkloadType =
   | "WORKLOAD_TYPE_DOCKER"
   | "WORKLOAD_TYPE_GPU"
   | "WORKLOAD_TYPE_IOS_BUILD"
+  | "WORKLOAD_TYPE_ANDROID_BUILD"
   | "WORKLOAD_TYPE_UNSPECIFIED";
 
 export interface AuditEvent {
@@ -337,6 +338,7 @@ export interface CapabilityInventory {
   supported_workload_types?: string[];
   gpu_enabled?: boolean;
   ios_build_enabled?: boolean;
+  android_build_enabled?: boolean;
 }
 
 /**

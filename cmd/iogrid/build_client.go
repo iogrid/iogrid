@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// buildClient speaks the API for iOS builds. The contract is in
-// docs/adr/0003-ios-build-delivery.md.
+// buildClient speaks the API for builds. The contract is in docs/adr/0003-ios-build-delivery.md,
+// and what Android adds in docs/contracts/builds-v1.
 type buildClient struct {
 	base, apiKey string
 	http         *http.Client
@@ -42,6 +42,7 @@ func newBuildClient(base, apiKey string, say func(string, ...any)) *buildClient 
 
 type buildView struct {
 	ID            string     `json:"id"`
+	Platform      string     `json:"platform"`
 	Status        string     `json:"status"`
 	StatusNote    string     `json:"status_note"`
 	ExitCode      int        `json:"exit_code"`
@@ -84,7 +85,7 @@ func (e *apiError) again() bool {
 	switch e.code {
 	case "transfer_broke_off", "checksum_mismatch":
 		return true
-	case "no_object_store", "no_secrets_key", "store_full": // 5xx, but nothing that passes soon
+	case "no_object_store", "no_secrets_key", "store_full", "platform_off": // 5xx, but nothing that passes soon
 		return false
 	}
 	return e.status == http.StatusTooManyRequests || e.status == http.StatusRequestTimeout || e.status >= 500
@@ -201,6 +202,7 @@ func (c *buildClient) call(ctx context.Context, what, method, path string, in, o
 }
 
 type buildRequest struct {
+	Platform      string            `json:"platform,omitempty"` // an older service does not know it
 	Source        string            `json:"source"`
 	BuildCommand  string            `json:"build_command"`
 	XcodeVersion  string            `json:"xcode_version,omitempty"`
@@ -327,7 +329,7 @@ func (c *buildClient) follow(ctx context.Context, id string, out io.Writer) erro
 				At   time.Time `json:"at"`
 			}
 			if data != "" && json.Unmarshal([]byte(data), &line) == nil {
-				if strings.HasPrefix(line.Text, "[iogrid] ") && !line.At.IsZero() { // the Mac says what it does
+				if strings.HasPrefix(line.Text, "[iogrid] ") && !line.At.IsZero() { // the provider's program says what it does
 					line.Text = line.At.Local().Format(time.TimeOnly) + " " + line.Text
 				}
 				if _, err := fmt.Fprintln(out, line.Text); err != nil {

@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
 
@@ -27,6 +29,7 @@ type Link struct {
 	BuildID    string     `json:"build_id"`
 	Artifact   string     `json:"artifact"`
 	App        string     `json:"app"`
+	Platform   string     `json:"platform"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  time.Time  `json:"expires_at"`
 	StartsLeft int        `json:"starts_left"`
@@ -37,8 +40,11 @@ type Link struct {
 
 const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region. So does a visitor whose browser is connected straight to the Mac."
 
+// linkNoteAndroid says nothing about the place: that phone has none.
+const linkNoteAndroid = "Every server that the app calls sees the address of the line at which the phone's machine stands, and so its region. So does a visitor whose browser is connected straight to that machine."
+
 // CreateLink makes a link to the app that a build returned. artifact names the result;
-// it may be empty if there is only one app for the simulator among them.
+// it may be empty if there is only one app among them that the phone can show.
 func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, artifact string) (*Link, error) {
 	if !s.on {
 		return nil, ErrOff
@@ -46,6 +52,9 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 	b, err := s.builds.Get(ctx, workspaceID, buildID)
 	if err != nil {
 		return nil, err
+	}
+	if s.kits[b.Platform] == nil {
+		return nil, ErrOff
 	}
 	if b.Status != builds.StatusSucceeded {
 		return nil, ErrBuildOpen
@@ -64,15 +73,18 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 		return nil, err
 	}
 	reference, hash := newKey()
-	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, StartsLeft: s.limits.LinkStarts}
+	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform, StartsLeft: s.limits.LinkStarts}
+	if b.Platform == builds.PlatformAndroid {
+		l.Note = linkNoteAndroid
+	}
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		if err := s.mayLink(ctx, tx, b.ID); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, expires_at, starts_left)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval, $9) RETURNING created_at, expires_at`,
-			l.ID, hash, b.ID, workspaceID, userID, l.Artifact, l.App, s.limits.LinkLife, l.StartsLeft).Scan(&l.CreatedAt, &l.ExpiresAt)
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::interval, $10) RETURNING created_at, expires_at`,
+			l.ID, hash, b.ID, workspaceID, userID, l.Artifact, l.App, l.Platform, s.limits.LinkLife, l.StartsLeft).Scan(&l.CreatedAt, &l.ExpiresAt)
 	})
 	if err != nil {
 		return nil, err
@@ -138,13 +150,13 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, build_id, artifact, app, created_at, expires_at, starts_left, ended_at, ended_why
+SELECT id, build_id, artifact, app, platform, created_at, expires_at, starts_left, ended_at, ended_why
   FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (l Link, err error) {
-		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.CreatedAt, &l.ExpiresAt, &l.StartsLeft, &l.EndedAt, &l.EndedWhy)
+		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &l.ExpiresAt, &l.StartsLeft, &l.EndedAt, &l.EndedWhy)
 		return l, err
 	})
 	if links == nil {
@@ -194,7 +206,7 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_
 	return nil
 }
 
-// findApp returns the result that is an app for the simulator, and the name of the app.
+// findApp returns the result that is an app for the phone of a demo, and the name of the app.
 func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, string, error) {
 	select {
 	case s.reads <- struct{}{}:
@@ -202,27 +214,34 @@ func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string)
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	ending, kind, read, none := ".zip", "an app for the simulator", simulatorApp, ErrNoApp
+	if b.Platform == builds.PlatformAndroid {
+		ending, kind, read, none = ".apk", "an APK for this phone", androidApp, errNoAPK
+	}
 	var found *builds.Artifact
 	var app string
 	for i := range b.Artifacts {
 		a := &b.Artifacts[i]
-		if artifact != "" && a.Name != artifact || !strings.HasSuffix(strings.ToLower(a.Name), ".zip") {
+		if artifact != "" && a.Name != artifact || !strings.HasSuffix(strings.ToLower(a.Name), ending) {
 			continue
 		}
 		_, f, err := s.builds.OpenResult(ctx, b.WorkspaceID, b.ID, a.Name)
 		if err != nil {
 			return nil, "", err
 		}
-		name, err := simulatorApp(f, a.SizeBytes)
+		name, err := read(f, a.SizeBytes)
 		_ = f.Close()
-		if err != nil && ctx.Err() == nil && !errors.Is(err, errNotAnApp) {
-			return nil, "", err
-		}
-		if err != nil {
+		var no *Refusal
+		switch {
+		case errors.As(err, &no):
+			none = no
 			continue
-		}
-		if found != nil {
-			return nil, "", &Refusal{ErrNoApp.Code, fmt.Sprintf(`more than one result is an app for the simulator: name one with "artifact", for example %q`, found.Name)}
+		case errors.Is(err, errNotAnApp):
+			continue
+		case err != nil:
+			return nil, "", err
+		case found != nil:
+			return nil, "", &Refusal{ErrNoApp.Code, fmt.Sprintf(`more than one result is %s: name one with "artifact", for example %q`, kind, found.Name)}
 		}
 		found, app = a, name
 	}
@@ -230,7 +249,7 @@ func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string)
 	case found == nil && len(b.Artifacts) == 0:
 		return nil, "", ErrAppGone
 	case found == nil:
-		return nil, "", ErrNoApp
+		return nil, "", none
 	case found.SizeBytes > s.limits.App:
 		return nil, "", &Refusal{ErrTooLarge.Code, fmt.Sprintf("%s: it may have %d MB", ErrTooLarge.Text, s.limits.App>>20)}
 	}
@@ -280,6 +299,31 @@ func simulatorApp(f io.ReadSeeker, size int64) (string, error) {
 		return "", errNotAnApp
 	}
 	return shown(app), nil
+}
+
+// The phone with Android of a demo (docs/adr/0007).
+const (
+	phoneProcessor = "arm64-v8a"
+	phoneSDK       = 34
+)
+
+// androidApp returns the name of the app in the APK, or a Refusal if the phone cannot show it.
+func androidApp(f io.ReadSeeker, size int64) (string, error) {
+	a, err := apk.Read(f, size)
+	var bad *archive.Problem
+	switch {
+	case errors.As(err, &bad):
+		return "", &Refusal{ErrNoApp.Code, "no result of this build is an APK that a phone takes: " + bad.Error()}
+	case err != nil:
+		return "", err
+	case a.Part:
+		return "", &Refusal{ErrNoApp.Code, "the APK is only a part of an app: build one that has all of it"}
+	case !a.RunsOn(phoneProcessor):
+		return "", ErrWrongProcessor
+	case a.MinSDK > phoneSDK:
+		return "", ErrNeedsNewer
+	}
+	return shown(a.Name), nil
 }
 
 // shown makes a name of the maker fit for the page of a stranger.

@@ -1,6 +1,7 @@
 // Command build-gateway is the iogrid coordinator entrypoint for the build-gateway microservice.
 //
-// Customer-facing iOS-CI gateway: receives build jobs, schedules to Mac providers.
+// Customer-facing gateway for builds of iPhone and Android apps: receives build jobs and
+// schedules them to providers.
 //
 // The binary boots a chi router on $LISTEN_ADDR (default :8080) with
 // /healthz, /readyz, /metrics, and the service-specific routes mounted via
@@ -69,8 +70,15 @@
 //	BUILD_GATEWAY_INSTALL_BASE_URL  the site with the page behind a link to install
 //	                                an app, default https://iogrid.org. That page
 //	                                may read what such a link is for.
+//	BUILD_GATEWAY_PUBLIC_BASE_URL   this service as a phone reaches it, default
+//	                                https://build.iogrid.org. An Android phone
+//	                                fetches its app from there.
 //	BUILD_GATEWAY_RETENTION_DAYS    how long results and logs are kept,
 //	                                default 3.
+//	BUILD_GATEWAY_ANDROID           on or off (default): whether builds for Android are
+//	                                taken. On only when every pod of build-gateway,
+//	                                workloads-svc and billing-svc knows them. Off
+//	                                refuses new ones; those that we have go on.
 //	WORKLOADS_SVC_URL               when set, the gateway dispatches builds
 //	                                to workloads-svc over Connect-Go (the
 //	                                REAL provider path) instead of the
@@ -181,7 +189,8 @@ func main() {
 		logger.Info("grid provider payout-wallet resolution enabled", slog.String("providers_svc", provURL))
 	}
 
-	storage, limits := buildStorage(ctx, logger), buildLimits(logger)
+	storage, limits, android := buildStorage(ctx, logger), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
+	logger.Info("builds for Android", slog.Bool("on", android))
 	svc := builds.NewService(builds.Options{
 		Store:           st,
 		Dispatcher:      disp,
@@ -195,6 +204,7 @@ func main() {
 		ProviderWallets: providerWalletResolver,
 		Metering:        buildMeteringEmitter(logger),
 		Logger:          logger,
+		Android:         android,
 	})
 
 	// Build reconciler (#843) and stale-build reaper (#811): reads the state of
@@ -217,6 +227,7 @@ func main() {
 		Logger:        logger,
 		Installs:      installs,
 		InstallBase:   installBase(logger),
+		PublicBase:    publicBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
 	mountDemos := buildDemos(ctx, logger, pool, svc, validator)
@@ -230,6 +241,7 @@ func main() {
 		// internal/server sets its own.
 		LongLivedStreams: true,
 		LargerBodies:     server.LargerBodies,
+		SecretPaths:      server.SecretPaths,
 	})
 	// A transfer that Run has cut off still tells the store and the count. Run takes 5 of the
 	// 35 seconds that Kubernetes leaves (45, of which its hook takes 10).

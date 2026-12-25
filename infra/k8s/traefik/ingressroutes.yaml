@@ -385,10 +385,12 @@ spec:
   - kind: Rule
     match: >-
       Host(`build.iogrid.org`) && (
-      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
+      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
       || PathRegexp(`^/v1/demos(/[^/]+/state)?$`)
       || Path(`/v1/xcode-versions`)
       || Path(`/v1/install-links/lookup`)
+      || Path(`/v1/install-links/download`)
+      || PathRegexp(`^/v1/install-files/[^/]+/[^/]+$`)
       || Path(`/v1/installs`)
       || Path(`/v1/installs/events`)
       || Path(`/v1/installs/current`)

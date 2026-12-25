@@ -8,6 +8,8 @@
 //	home   after the Home button
 //	wide   after a turn
 //
+// With an .apk for its app it is a phone with Android: Back leads to `start`, and Home does nothing.
+//
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
 //
@@ -107,6 +109,7 @@ type device struct {
 	opened  <-chan time.Time // the app starts again, and is there then
 	visitor row              // what he does, one after the other
 	between row              // what the two ways have to say
+	android bool
 }
 
 type step func(context.Context) error
@@ -209,7 +212,8 @@ func run() error {
 	ctx, cancelTime := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
 	defer cancelTime()
 
-	d := &device{parts: parts, name: "start", kind: "h264", asked: "h264", begun: time.Now(), visitor: newRow(), between: newRow()}
+	d := &device{parts: parts, name: "start", kind: "h264", asked: "h264", begun: time.Now(), visitor: newRow(), between: newRow(),
+		android: filepath.Ext(app) == ".apk"}
 	d.ways = direct.New(reached{d}, func(format string, args ...any) { log.Printf("made-up device: "+format, args...) })
 	defer d.ways.Close()
 	if d.conn, err = connect(ctx, os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), d.ways.Heard); err != nil {
@@ -300,7 +304,11 @@ func (d *device) hello(ctx context.Context) error {
 	if p == nil {
 		return fmt.Errorf("the recording has no part %q in %s", d.name, d.kind)
 	}
-	return d.say(ctx, wire.Hello(p.Form, 1, "Made-up iPhone", direct.Allowed()))
+	phone := wire.Device{Name: "Made-up iPhone", Scale: 1, Direct: direct.Allowed()}
+	if d.android {
+		phone.Name, phone.Platform = "Made-up Android", wire.Android
+	}
+	return d.say(ctx, wire.Hello(p.Form, phone))
 }
 
 func (d *device) say(ctx context.Context, message []byte) error {
@@ -377,7 +385,14 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 	case "text", "key":
 		return d.to(ctx, "typed")
 	case "button":
-		return errors.Join(d.to(ctx, "home"), d.keyboard(ctx, false))
+		if (m.Name == "back") != d.android {
+			return nil // the button of the other kind of phone
+		}
+		to := "home"
+		if d.android {
+			to = "start"
+		}
+		return errors.Join(d.to(ctx, to), d.keyboard(ctx, false))
 	case "restart":
 		d.opened = time.After(opensFor)
 		return errors.Join(d.say(ctx, wire.State("launching")), d.keyboard(ctx, false))
