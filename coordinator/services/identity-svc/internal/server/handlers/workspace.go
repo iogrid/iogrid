@@ -440,7 +440,10 @@ func (h *WorkspaceHandler) AddMember(
 		Role:        memberRole,
 	}
 	if err := h.Store.AddMember(ctx, nil, m); err != nil {
-		return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		if errors.Is(err, store.ErrTaken) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("already a member of this workspace"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&identityv1.AddMemberResponse{
 		Membership: membershipToProto(*m),
@@ -477,9 +480,10 @@ func (h *WorkspaceHandler) RemoveMember(
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		// store.RemoveMember returns a plain error for "last OWNER"; map
-		// that case to FailedPrecondition.
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		if errors.Is(err, store.ErrOnlyOwner) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&identityv1.RemoveMemberResponse{}), nil
 }
@@ -554,7 +558,10 @@ func (h *WorkspaceHandler) UpdateMemberRole(
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		if errors.Is(err, store.ErrOnlyOwner) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&identityv1.UpdateMemberRoleResponse{
 		Membership: membershipToProto(*m),
@@ -581,6 +588,18 @@ func (h *WorkspaceHandler) MountWorkspaceJSON(r chi.Router) {
 		r.Patch("/{id}/members/{userID}", h.jsonUpdateMemberRole)
 		r.Delete("/{id}/members/{userID}", h.jsonRemoveMember)
 	})
+}
+
+// jsonMembership answers 403 to who is not a member.
+func (h *WorkspaceHandler) jsonMembership(w http.ResponseWriter, r *http.Request, workspace, user uuid.UUID) (*store.WorkspaceMember, bool) {
+	m, err := h.Store.GetMembership(r.Context(), nil, workspace, user)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	case err != nil:
+		writeFault(w, r, err)
+	}
+	return m, err == nil
 }
 
 func workspaceToJSON(w *store.Workspace) map[string]any {
@@ -623,7 +642,7 @@ func (h *WorkspaceHandler) jsonCreateWorkspace(w http.ResponseWriter, r *http.Re
 	}
 	var req createWorkspaceJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -643,7 +662,7 @@ func (h *WorkspaceHandler) jsonCreateWorkspace(w http.ResponseWriter, r *http.Re
 	}
 	ws := &store.Workspace{OwnerUserID: userID, Name: name, Plan: plan}
 	if err := h.Store.CreateWorkspace(r.Context(), nil, ws); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, workspaceToJSON(ws))
@@ -660,9 +679,8 @@ func (h *WorkspaceHandler) jsonGetWorkspace(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	m, err := h.Store.GetMembership(r.Context(), nil, id, userID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	m, ok := h.jsonMembership(w, r, id, userID)
+	if !ok {
 		return
 	}
 	ws, err := h.Store.GetWorkspace(r.Context(), nil, id)
@@ -671,7 +689,7 @@ func (h *WorkspaceHandler) jsonGetWorkspace(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	body := workspaceToJSON(ws)
@@ -687,7 +705,7 @@ func (h *WorkspaceHandler) jsonListWorkspaces(w http.ResponseWriter, r *http.Req
 	}
 	workspaces, roles, err := h.Store.ListWorkspacesForUser(r.Context(), nil, userID, 50, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(workspaces))
@@ -715,9 +733,8 @@ func (h *WorkspaceHandler) jsonUpdateWorkspace(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	m, err := h.Store.GetMembership(r.Context(), nil, id, userID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	m, ok := h.jsonMembership(w, r, id, userID)
+	if !ok {
 		return
 	}
 	if roleRank(m.Role) < roleRank(store.RoleAdmin) {
@@ -726,7 +743,7 @@ func (h *WorkspaceHandler) jsonUpdateWorkspace(w http.ResponseWriter, r *http.Re
 	}
 	var req updateWorkspaceJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
 	plan := store.WorkspacePlan(strings.ToUpper(req.Plan))
@@ -742,7 +759,7 @@ func (h *WorkspaceHandler) jsonUpdateWorkspace(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, workspaceToJSON(ws))
@@ -759,9 +776,8 @@ func (h *WorkspaceHandler) jsonDeleteWorkspace(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	m, err := h.Store.GetMembership(r.Context(), nil, id, userID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	m, ok := h.jsonMembership(w, r, id, userID)
+	if !ok {
 		return
 	}
 	if m.Role != store.RoleOwner {
@@ -777,7 +793,7 @@ func (h *WorkspaceHandler) jsonDeleteWorkspace(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -794,13 +810,12 @@ func (h *WorkspaceHandler) jsonListMembers(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if _, err := h.Store.GetMembership(r.Context(), nil, id, userID); err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	if _, ok := h.jsonMembership(w, r, id, userID); !ok {
 		return
 	}
 	rows, err := h.Store.ListMembers(r.Context(), nil, id, 50, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -826,9 +841,8 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	cm, err := h.Store.GetMembership(r.Context(), nil, wsID, callerID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	cm, ok := h.jsonMembership(w, r, wsID, callerID)
+	if !ok {
 		return
 	}
 	if roleRank(cm.Role) < roleRank(store.RoleAdmin) {
@@ -837,12 +851,12 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 	}
 	var req addMemberJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
 	email, err := mail.Address(strings.ToLower(req.UserEmail))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "user_email: "+err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", fmt.Errorf("user_email: %w", err))
 		return
 	}
 	role := store.Role(strings.ToUpper(req.Role))
@@ -857,7 +871,7 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 	}
 	identifiers, err := h.Store.FindIdentifiersByEmail(r.Context(), nil, email)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	var targetUserID uuid.UUID
@@ -875,7 +889,7 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 			InvitedBy:    callerID,
 		}
 		if err := h.Store.CreateInvite(r.Context(), nil, inv); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeFault(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -892,7 +906,11 @@ func (h *WorkspaceHandler) jsonAddMember(w http.ResponseWriter, r *http.Request)
 		Role:        role,
 	}
 	if err := h.Store.AddMember(r.Context(), nil, m); err != nil {
-		writeError(w, http.StatusConflict, "already_exists", err.Error())
+		if errors.Is(err, store.ErrTaken) {
+			writeError(w, http.StatusConflict, "already_exists", "already a member of this workspace")
+			return
+		}
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -924,9 +942,8 @@ func (h *WorkspaceHandler) jsonUpdateMemberRole(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	cm, err := h.Store.GetMembership(r.Context(), nil, wsID, callerID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	cm, ok := h.jsonMembership(w, r, wsID, callerID)
+	if !ok {
 		return
 	}
 	if roleRank(cm.Role) < roleRank(store.RoleAdmin) {
@@ -935,7 +952,7 @@ func (h *WorkspaceHandler) jsonUpdateMemberRole(w http.ResponseWriter, r *http.R
 	}
 	var req updateMemberRoleJSONReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
 		return
 	}
 	role := store.Role(strings.ToUpper(req.Role))
@@ -955,7 +972,7 @@ func (h *WorkspaceHandler) jsonUpdateMemberRole(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusNotFound, "not_found", "member not found")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "failed_precondition", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "failed_precondition", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -982,9 +999,8 @@ func (h *WorkspaceHandler) jsonRemoveMember(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	cm, err := h.Store.GetMembership(r.Context(), nil, wsID, callerID)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "permission_denied", "not a member")
+	cm, ok := h.jsonMembership(w, r, wsID, callerID)
+	if !ok {
 		return
 	}
 	if callerID != uID {
@@ -998,7 +1014,7 @@ func (h *WorkspaceHandler) jsonRemoveMember(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotFound, "not_found", "member not found")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "failed_precondition", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "failed_precondition", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

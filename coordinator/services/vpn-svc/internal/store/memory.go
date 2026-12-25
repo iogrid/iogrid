@@ -70,7 +70,7 @@ func (m *Memory) GetSession(ctx context.Context, sessionID uuid.UUID) (*Session,
 	defer m.mu.RUnlock()
 	session, exists := m.sessions[sessionID]
 	if !exists {
-		return nil, fmt.Errorf("session %s not found", sessionID)
+		return nil, fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	return session, nil
 }
@@ -81,7 +81,7 @@ func (m *Memory) UpdateSessionState(ctx context.Context, sessionID uuid.UUID, st
 	defer m.mu.Unlock()
 	session, exists := m.sessions[sessionID]
 	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	session.State = state
 	session.LastActivityAt = time.Now()
@@ -94,7 +94,7 @@ func (m *Memory) UpdateSessionMetrics(ctx context.Context, sessionID uuid.UUID, 
 	defer m.mu.Unlock()
 	session, exists := m.sessions[sessionID]
 	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	session.BytesIn = bytesIn
 	session.BytesOut = bytesOut
@@ -110,7 +110,7 @@ func (m *Memory) TerminateSession(ctx context.Context, sessionID uuid.UUID, exit
 	defer m.mu.Unlock()
 	session, exists := m.sessions[sessionID]
 	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	now := time.Now()
 	session.TerminatedAt = &now
@@ -172,7 +172,7 @@ func (m *Memory) ConfirmWorkingCandidate(ctx context.Context, sessionID uuid.UUI
 	defer m.mu.Unlock()
 	session, exists := m.sessions[sessionID]
 	if !exists {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	if candidate != nil {
 		candidate.IsPreferred = true
@@ -265,7 +265,7 @@ func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (u
 		}
 	}
 	if len(healthy) == 0 {
-		return uuid.Nil, fmt.Errorf("no healthy providers in region %s", region)
+		return uuid.Nil, fmt.Errorf("region %s: %w", region, ErrNoProvider)
 	}
 	// Simple round-robin: pick the one with fewest sessions
 	selected := healthy[0]
@@ -413,7 +413,7 @@ func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint s
 		}
 	}
 	if selected == nil {
-		return uuid.Nil, "", fmt.Errorf("no healthy providers across regions")
+		return uuid.Nil, "", ErrNoProvider
 	}
 	selected.SessionCount++
 	return selected.ID, selected.Region, nil
@@ -457,7 +457,7 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 		}
 	}
 	if selected == nil {
-		return uuid.Nil, fmt.Errorf("no alternate healthy provider in region %s (excluded %d)", region, len(exclude))
+		return uuid.Nil, fmt.Errorf("region %s without %d: %w", region, len(exclude), ErrNoProvider)
 	}
 	selected.SessionCount++
 	return selected.ID, nil
@@ -469,7 +469,7 @@ func (m *Memory) UpdateProviderHealth(ctx context.Context, providerID uuid.UUID,
 	defer m.mu.Unlock()
 	provider, exists := m.providers[providerID]
 	if !exists {
-		return fmt.Errorf("provider %s not found", providerID)
+		return fmt.Errorf("provider %s: %w", providerID, ErrNotFound)
 	}
 	provider.Status = status
 	provider.LastSeenAt = lastSeen
@@ -564,7 +564,7 @@ func (m *Memory) MarkSessionBilled(ctx context.Context, sessionID uuid.UUID) err
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	if session.BilledAt != nil {
 		return nil
@@ -748,7 +748,7 @@ func (m *Memory) PersistSessionPeerConfig(ctx context.Context, sessionID uuid.UU
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionID]
 	if !ok {
-		return fmt.Errorf("session %s not found", sessionID)
+		return fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
 	session.ProviderWgPublicKey = peerPubKey
 	// Endpoint isn't a top-level field on Session; the mobile flow

@@ -79,7 +79,7 @@ func TestInstallLinksForASignedInCustomer(t *testing.T) {
 		"one of several":          {path, "a login", `{"workspace_id":"` + mine + `","file":"A.ipa"}`, membership{of: mine}, 202, `{"file":"A.ipa"}`},
 		"nobody":                  {path, "", `{"workspace_id":"` + mine + `"}`, membership{of: mine}, 401, ""},
 		"of others":               {path, "a login", `{"workspace_id":"` + other + `"}`, membership{of: mine}, 403, ""},
-		"nobody can say":          {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{err: errors.New("away")}, 503, ""},
+		"nobody can say":          {path, "a login", `{"workspace_id":"` + mine + `"}`, membership{err: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, 503, ""},
 		"no workspace":            {path, "a login", `{}`, membership{of: mine}, 400, ""},
 		"a workspace as path":     {path, "a login", `{"workspace_id":"../x"}`, membership{of: mine}, 400, ""},
 		"no body":                 {path, "a login", ``, membership{of: mine}, 400, ""},

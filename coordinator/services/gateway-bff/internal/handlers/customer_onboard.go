@@ -154,7 +154,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 	var body CustomerOnboardRequest
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	// We intentionally do NOT lowercase here — the handle is part of the
@@ -194,10 +194,10 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 	wsID, err := a.CustomerOnboardStore.Reserve(handle, userID)
 	if err != nil {
 		if errors.Is(err, ErrHandleTaken) {
-			writeError(w, http.StatusConflict, "conflict", err.Error())
+			writeFailure(w, r, http.StatusConflict, "conflict", err)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 
@@ -217,7 +217,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := a.APIKeyStore.Create(r.Context(), wsID, label)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 

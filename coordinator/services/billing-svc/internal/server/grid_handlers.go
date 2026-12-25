@@ -3,7 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -19,7 +19,6 @@ type GridDeps struct {
 	// BuildMeter settles iOS-build provider earnings (#700/#707). nil
 	// disables /v1/grid/build-end (returns 503).
 	BuildMeter *grid.BuildMeter
-	Logger     *slog.Logger
 }
 
 // mountGrid attaches the /v1/grid routes to the router. Called from server.Mount.
@@ -45,7 +44,7 @@ func (g *GridDeps) handleBuildEnd(w http.ResponseWriter, r *http.Request) {
 	}
 	var in grid.BuildInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		writeFailure(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
 	row, err := g.BuildMeter.Settle(r.Context(), in)
@@ -55,13 +54,7 @@ func (g *GridDeps) handleBuildEnd(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"settled": false, "reason": "no consumption"})
 			return
 		}
-		if g.Logger != nil {
-			g.Logger.Warn("grid: build settle failed",
-				slog.String("build_id", in.BuildID.String()),
-				slog.String("attempt_id", in.AttemptID.String()),
-				slog.String("error", err.Error()))
-		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, fmt.Errorf("grid: settle build %s, attempt %s: %w", in.BuildID, in.AttemptID, err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -92,17 +85,12 @@ func (g *GridDeps) handleSessionEnd(w http.ResponseWriter, r *http.Request) {
 	}
 	var in grid.Input
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		writeFailure(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
 	row, err := g.Meter.Settle(r.Context(), in)
 	if err != nil {
-		if g.Logger != nil {
-			g.Logger.Warn("grid: settle failed",
-				slog.String("session_id", in.SessionID.String()),
-				slog.String("error", err.Error()))
-		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, fmt.Errorf("grid: settle session %s: %w", in.SessionID, err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

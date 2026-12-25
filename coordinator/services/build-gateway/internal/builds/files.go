@@ -149,8 +149,9 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 		return n, io.EOF
 	case err != nil:
 		// Not err itself: a sender that goes away is an io.ErrUnexpectedEOF, which
-		// the S3 client takes for the regular end of a stream.
-		c.end = fmt.Errorf("%w: %s", ErrBrokenOff, err)
+		// the S3 client takes for the regular end of a stream. And its text names an
+		// address of ours, which the sender would read.
+		c.end = ErrBrokenOff
 	case c.waited > slowGrace && float64(c.n) < c.waited.Seconds()*minSpeed:
 		c.end = fmt.Errorf("%w: slower than %d KB a second", ErrBrokenOff, minSpeed>>10)
 	default:

@@ -16,19 +16,20 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1/antiabusev1connect"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/handler"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Mount attaches the antiabuse-svc routes onto the shared chi router.
 // Pass a fully-wired *handler.Service; nil skips RPC routes (legacy
 // /v1 stub still mounted so smoke tests keep working).
-func Mount(r chi.Router, svc *handler.Service, opts ...connect.HandlerOption) {
+func Mount(r chi.Router, svc *handler.Service) {
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/", indexHandler)
 	})
 	if svc == nil {
 		return
 	}
-	path, h := antiabusev1connect.NewAbuseFilterServiceHandler(svc, opts...)
+	path, h := antiabusev1connect.NewAbuseFilterServiceHandler(svc, connect.WithInterceptors(fault.Interceptor()))
 	r.Mount(path, h)
 }
 

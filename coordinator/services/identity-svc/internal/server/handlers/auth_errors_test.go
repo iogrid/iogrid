@@ -26,6 +26,7 @@ import (
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/siws"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // authCalls makes the calls of one user and keeps what the service logs.
@@ -36,9 +37,12 @@ type authCalls struct {
 	log bytes.Buffer
 }
 
-func newAuthCalls(o auth.Options, challenges siws.ChallengeStore) *authCalls {
+func newAuthCalls(t testing.TB, o auth.Options, challenges siws.ChallengeStore) *authCalls {
 	c := &authCalls{r: chi.NewRouter(), me: uuid.New()}
 	o.Logger = slog.New(slog.NewTextHandler(&c.log, nil))
+	before := slog.Default()
+	slog.SetDefault(o.Logger)
+	t.Cleanup(func() { slog.SetDefault(before) })
 	c.svc = auth.New(o).WithSiwsChallenges(challenges)
 	New(c.svc, o.Store, o.Logger).Mount(c.r)
 	return c
@@ -59,14 +63,16 @@ func (c *authCalls) callWith(ctx context.Context, method, path, body string) (co
 }
 
 // isOurs checks an answer to a call that failed through no fault of the caller:
-// it says what to do and not why, and the log has one line about it, without what
-// the caller has sent.
+// it says what to do and not why, and the log has one line about it with the number that the
+// caller has, without what the caller has sent.
 func (c *authCalls) isOurs(t *testing.T, code int, errCode, message, advice string, secrets ...string) {
 	t.Helper()
-	if code != http.StatusServiceUnavailable || errCode != "unavailable" || message != advice {
-		t.Errorf("%d %s %q, want 503 and %q", code, errCode, message, advice)
-	}
 	log := c.log.String()
+	_, number, _ := strings.Cut(strings.TrimSuffix(message, ")"), " (fault ")
+	if code != http.StatusServiceUnavailable || errCode != "unavailable" || !strings.Contains(message, advice) ||
+		len(number) != 8 || !strings.Contains(log, "fault="+number+" ") {
+		t.Errorf("%d %s %q, want 503, %q and a number of the log:\n%s", code, errCode, message, advice, log)
+	}
 	if n := strings.Count(log, "level=ERROR"); n != 1 || !strings.Contains(log, "route=/v1/") {
 		t.Errorf("%d errors in the log, want one with the route:\n%s", n, log)
 	}
@@ -120,26 +126,26 @@ func TestAFaultOfOursIsNoRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newAuthCalls(auth.Options{
+	c := newAuthCalls(t, auth.Options{
 		Store:        store.New(away),
 		Google:       withGoogle,
 		Apple:        auth.NewAppleValidator(auth.NewJWKSCache("https://apple.example/keys", 0, noInternet{})),
 		AppleSubSalt: []byte("salt"),
 	}, &siws.RedisChallengeStore{Client: valkey})
 	for _, call := range []struct{ method, path, body, advice string }{
-		{http.MethodPost, "/v1/auth/magic-link/complete", `{"token":"` + aToken + `"}`, tryAgain},
-		{http.MethodGet, "/v1/auth/magic-link/complete?token=" + aToken, "", tryAgain},
-		{http.MethodPost, "/v1/auth/step-up/complete", `{"magic_link_token":"` + aToken + `"}`, tryAgain},
-		{http.MethodPost, "/v1/auth/refresh", `{"refresh_token":"` + aToken + `"}`, tryAgain},
-		{http.MethodPost, "/v1/auth/sign-out", `{"refresh_token":"` + aToken + `"}`, tryAgain},
-		{http.MethodPost, "/v1/auth/google/start", `{}`, tryAgain},
-		{http.MethodPost, "/v1/auth/google/complete", `{"code":"` + aToken + `","state":"s"}`, startAgain},
-		{http.MethodGet, "/v1/auth/google/callback?state=s&code=" + aToken, "", startAgain},
-		{http.MethodPost, "/v1/auth/siws/start", `{"wallet_address":"` + aWallet + `"}`, tryAgain},
-		{http.MethodPost, "/v1/auth/siws/complete", `{"wallet_address":"` + aWallet + `","signature":"s"}`, startAgain},
-		{http.MethodPost, "/v1/identity/apple-signin", `{"identity_token":"` + appleToken() + `"}`, tryAgain},
-		{http.MethodDelete, "/v1/wallets/" + aWallet, "", tryAgain},
-		{http.MethodDelete, "/v1/sessions/" + uuid.NewString(), "", tryAgain},
+		{http.MethodPost, "/v1/auth/magic-link/complete", `{"token":"` + aToken + `"}`, fault.TryAgain},
+		{http.MethodGet, "/v1/auth/magic-link/complete?token=" + aToken, "", fault.TryAgain},
+		{http.MethodPost, "/v1/auth/step-up/complete", `{"magic_link_token":"` + aToken + `"}`, fault.TryAgain},
+		{http.MethodPost, "/v1/auth/refresh", `{"refresh_token":"` + aToken + `"}`, fault.TryAgain},
+		{http.MethodPost, "/v1/auth/sign-out", `{"refresh_token":"` + aToken + `"}`, fault.TryAgain},
+		{http.MethodPost, "/v1/auth/google/start", `{}`, fault.TryAgain},
+		{http.MethodPost, "/v1/auth/google/complete", `{"code":"` + aToken + `","state":"s"}`, fault.StartAgain},
+		{http.MethodGet, "/v1/auth/google/callback?state=s&code=" + aToken, "", fault.StartAgain},
+		{http.MethodPost, "/v1/auth/siws/start", `{"wallet_address":"` + aWallet + `"}`, fault.TryAgain},
+		{http.MethodPost, "/v1/auth/siws/complete", `{"wallet_address":"` + aWallet + `","signature":"s"}`, fault.StartAgain},
+		{http.MethodPost, "/v1/identity/apple-signin", `{"identity_token":"` + appleToken() + `"}`, fault.TryAgain},
+		{http.MethodDelete, "/v1/wallets/" + aWallet, "", fault.TryAgain},
+		{http.MethodDelete, "/v1/sessions/" + uuid.NewString(), "", fault.TryAgain},
 	} {
 		t.Run(call.method+call.path, func(t *testing.T) {
 			code, errCode, message := c.call(call.method, call.path, call.body)
@@ -180,7 +186,7 @@ func TestARefusalSaysWhy(t *testing.T) {
 		{method: http.MethodPost, path: "/v1/identity/apple-signin", body: `{"identity_token":"x"}`, code: 401, errCode: "unauthenticated", says: "token invalid",
 			o: auth.Options{Apple: withApple, AppleSubSalt: []byte("salt")}},
 	} {
-		c := newAuthCalls(call.o, siws.NewMemoryChallengeStore())
+		c := newAuthCalls(t, call.o, siws.NewMemoryChallengeStore())
 		code, errCode, message := c.call(call.method, call.path, call.body)
 		if code != call.code || errCode != call.errCode || !strings.Contains(message, call.says) {
 			t.Errorf("%s %s %s: %d %s %q, want %d %s and %q", call.method, call.path, call.body, code, errCode, message, call.code, call.errCode, call.says)
@@ -202,7 +208,7 @@ func TestARefusalSaysWhy(t *testing.T) {
 		"invalid signature":                {func(c *authCalls) uuid.UUID { return c.me }, func(string) string { return siws.EncodeSignature(make([]byte, ed25519.SignatureSize)) }},
 		"user_id does not match challenge": {func(*authCalls) uuid.UUID { return uuid.New() }, func(m string) string { return siws.EncodeSignature(ed25519.Sign(priv, []byte(m))) }},
 	} {
-		c := newAuthCalls(auth.Options{}, siws.NewMemoryChallengeStore())
+		c := newAuthCalls(t, auth.Options{}, siws.NewMemoryChallengeStore())
 		started, err := c.svc.StartSiwsBinding(t.Context(), by.who(c), wallet)
 		if err != nil {
 			t.Fatal(err)

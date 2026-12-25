@@ -45,7 +45,7 @@ func (a *API) SetMyPreferredLandingRole(w http.ResponseWriter, r *http.Request) 
 	// Buffer the body — small JSON object; safe to read fully.
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 
@@ -56,7 +56,7 @@ func (a *API) SetMyPreferredLandingRole(w http.ResponseWriter, r *http.Request) 
 		bytes.NewReader(body),
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	upstream.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
@@ -65,7 +65,7 @@ func (a *API) SetMyPreferredLandingRole(w http.ResponseWriter, r *http.Request) 
 
 	resp, err := fwd.HTTPClient.Do(upstream)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "identity_svc_unreachable", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()

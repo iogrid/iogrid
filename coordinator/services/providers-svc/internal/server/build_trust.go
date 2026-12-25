@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -26,7 +27,7 @@ type buildTrust struct {
 func getBuildTrust(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := st.GetProvider(r.Context(), chi.URLParam(r, "id"))
-		answerBuildTrust(w, p, err)
+		answerBuildTrust(w, r, p, err)
 	}
 }
 
@@ -47,18 +48,19 @@ func putBuildTrust(st store.Store) http.HandlerFunc {
 			return
 		}
 		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason)
-		answerBuildTrust(w, p, err)
+		answerBuildTrust(w, r, p, err)
 	}
 }
 
-func answerBuildTrust(w http.ResponseWriter, p *store.Provider, err error) {
+func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
 	case errors.Is(err, store.ErrNotTrustable):
 		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated or not paired")
 	case err != nil:
-		svcauth.Error(w, http.StatusInternalServerError, "internal", "the mark could not be read or written")
+		a := fault.New(r, err, fault.TryAgain)
+		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
 		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID}
 		if out.Trusted {

@@ -64,7 +64,7 @@ func (a *API) StartOffRamp(w http.ResponseWriter, r *http.Request) {
 	}
 	var body startOffRampBody
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	if strings.TrimSpace(body.ProviderName) == "" {
@@ -109,7 +109,7 @@ func (a *API) GetOffRampStatus(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode == http.StatusOK {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+			writeFault(w, r, err)
 			return
 		}
 		var row struct {
@@ -150,13 +150,13 @@ func (a *API) HandleOffRampWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, sharedserver.BodyStatus(err), "bad_request", err.Error())
+		writeFailure(w, r, sharedserver.BodyStatus(err), "bad_request", err)
 		return
 	}
 	upstreamURL := a.OffRamp.BaseURL + "/v1/offramp/webhook/" + provider
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL, bytes.NewReader(body))
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -172,7 +172,7 @@ func (a *API) HandleOffRampWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.OffRamp.HTTP.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -196,21 +196,21 @@ func (p *OffRampProxy) do(w http.ResponseWriter, r *http.Request, method, path s
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "encode_error", err.Error())
+			writeFault(w, r, err)
 			return nil, false
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(r.Context(), method, upstreamURL, bodyReader)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+		writeFault(w, r, err)
 		return nil, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_error", err.Error())
+		writeFault(w, r, err)
 		return nil, false
 	}
 	return resp, true

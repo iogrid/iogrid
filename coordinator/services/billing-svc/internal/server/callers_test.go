@@ -30,7 +30,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	r := chi.NewRouter()
 	Mount(Deps{
 		Store: store.New(pool), Grid: &GridDeps{},
-		Credit:  &CreditDeps{ServiceToken: "token", Logger: log, Ledger: ledger.New(pool, ledger.Limits{})},
+		Credit:  &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{})},
 		Callers: workload.NewReceiver(workload.BillingSvc, log),
 	})(r)
 

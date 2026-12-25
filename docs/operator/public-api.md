@@ -11,6 +11,8 @@ has a copy, and believes who the user is), add its caller to the service's
 `guard.go`, and add it here and in the script. A route without a rule in
 `guard.go` takes the service token only. A new gateway-bff handler that takes an
 id or a map from the client goes into [its own table](#gateway-bff-what-a-login-may-reach).
+Each method also stands in `coordinator/tests/startup/testdata/published.txt`, with
+what it answers while the databases are away.
 
 ## Credentials
 
@@ -33,6 +35,28 @@ While providers-svc cannot be reached, the other services go on with the last
 key they got, for up to 15 minutes.
 The client certificate from pairing is not used: TLS ends at the edge, and
 providers-svc makes a new CA at every start.
+
+## What an answer says about a fault
+
+An answer never has the text of an error that a driver, a library or another
+service has written: such a text may name a host, an address, a user or a table. A
+caller hears what is wrong with his request in our own words (4xx). Everything
+else is a fault, and the answer is one sentence with a number:
+
+    this did not work just now, and it is not your fault: please try again in a moment (fault 3f9a01c2)
+
+- **503**, in Connect `unavailable`: something that the service asks, for example
+  its database, gives no answer. The same call may work in a moment.
+- **500**, in Connect `internal`: the fault is in the service.
+
+To find the reason, search the logs of the service for the number: one line has it
+as `fault`, with the route and the whole error. A fault that a service behind
+gateway-bff has answered keeps its number, so the line stands in the log of that service.
+
+`coordinator/shared/fault` decides this for every service, in JSON and in Connect.
+`TestNoAnswerSaysWhatIsInside` (`coordinator/tests/startup`) asks every published
+method while the databases, Valkey, NATS or the other services are away, and looks
+for such words in the answers.
 
 ## api.iogrid.org
 

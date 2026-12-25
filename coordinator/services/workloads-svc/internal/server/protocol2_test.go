@@ -106,7 +106,7 @@ func TestProtocol2(t *testing.T) {
 	check("source of another Mac", code, body, 403, "another provider")
 	trustErr = errors.New("providers-svc is away")
 	code, body = call("GET", macA, "/"+attempt+"/source", "")
-	check("source, trust not known", code, body, 503, "")
+	check("source, trust not known", code, body, 503, "(fault ")
 	trusted[macA], trustErr = false, nil
 	code, body = call("GET", macA, "/"+attempt+"/source", "")
 	check("source, not trusted any more", code, body, 403, "not trusted")
@@ -126,7 +126,7 @@ func TestProtocol2(t *testing.T) {
 	// A line that did not arrive is reported to the Mac, which then sends it again.
 	fwd.logErr = errors.New("the build-gateway is away")
 	code, body = call("POST", macA, "/"+attempt+"/logs", `{"lines":["x"]}`)
-	check("log, gateway away", code, body, 502, "")
+	check("log, gateway away", code, body, 503, "(fault ")
 	fwd.logErr = handlers.ErrBuildOver
 	code, body = call("POST", macA, "/"+attempt+"/logs", `{"lines":["x"]}`)
 	check("log, build over", code, body, 409, "")

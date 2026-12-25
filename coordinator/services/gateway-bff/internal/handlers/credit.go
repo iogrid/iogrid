@@ -54,7 +54,7 @@ func (a *API) Ledger(path string) http.HandlerFunc {
 		if r.Method != http.MethodGet {
 			var in ledgerCall
 			if err := decodeJSON(r, &in); err != nil {
-				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 				return
 			}
 			if in.By != "" {
@@ -65,7 +65,7 @@ func (a *API) Ledger(path string) http.HandlerFunc {
 			in.By = admin.UserID().String()
 			raw, err := json.Marshal(in)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, "internal", err.Error())
+				writeFault(w, r, err)
 				return
 			}
 			body = bytes.NewReader(raw)
@@ -78,14 +78,14 @@ func (a *API) Ledger(path string) http.HandlerFunc {
 		}
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimRight(fwd.BaseURL, "/")+to, body)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeFault(w, r, err)
 			return
 		}
 		req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := fwd.HTTPClient.Do(req)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "billing_unavailable", "billing-svc did not answer")
+			writeFault(w, r, err)
 			return
 		}
 		defer resp.Body.Close()

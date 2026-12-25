@@ -40,11 +40,17 @@ const (
 	ExitReasonInnerIPReclaimed = "inner_ip_reclaimed"
 )
 
+// ErrNotFound is returned for a session, a provider or an escrow that is not there.
+var ErrNotFound = errors.New("not found")
+
+// ErrNoProvider is returned by the calls that select a provider when none is healthy.
+var ErrNoProvider = errors.New("no healthy provider")
+
 // ErrSessionNotLive is returned by the calls that hand a session to a
 // provider daemon when there is no live session to act on (see Session.Live),
 // or when it is no longer the one the caller meant. The caller must open a
 // new session, or poll again, instead of waiting for a peer.
-var ErrSessionNotLive = errors.New("not found, terminated, expired or reassigned")
+var ErrSessionNotLive = fmt.Errorf("%w, terminated, expired or reassigned", ErrNotFound)
 
 // Store defines the interface for VPN session and ICE candidate persistence.
 type Store interface {

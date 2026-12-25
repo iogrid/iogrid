@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // AppleIssuer is the constant `iss` claim Apple sets on every
@@ -104,7 +106,7 @@ var ErrAppleTokenInvalid = errors.New("apple identity token invalid")
 
 // ErrAppleUnavailable is returned by Validate when Apple's keys could not be
 // read, so that nobody knows whether the token is good.
-var ErrAppleUnavailable = errors.New("apple: its keys cannot be read just now")
+const ErrAppleUnavailable = fault.Away("apple: its keys cannot be read just now")
 
 // Validate parses + verifies the supplied identity token and returns
 // the structured claims when it passes. The nonce parameter is the

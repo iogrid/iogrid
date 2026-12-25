@@ -24,6 +24,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/status"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -122,9 +123,9 @@ func slosHandler(cat *slo.Catalogue) http.HandlerFunc {
 // The otelcol container picks up the file change and hot-reloads its
 // pipelines. Returns 204 on success; 5xx on render error.
 func reloadHandler(cfg config.Config) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if err := collector.WriteAtomic(cfg); err != nil {
-			http.Error(w, fmt.Sprintf("collector reload: %v", err), http.StatusInternalServerError)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("collector reload: %w", err))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -140,10 +141,10 @@ func collectorConfigHandler(cfg config.Config) http.HandlerFunc {
 			*login = "masked"
 		}
 	}
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		out, err := collector.Build(cfg)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("render: %v", err), http.StatusInternalServerError)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("render: %w", err))
 			return
 		}
 		w.Header().Set("Content-Type", "text/yaml")

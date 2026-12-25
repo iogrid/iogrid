@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -28,14 +27,14 @@ import (
 //
 //	403 workspace_forbidden — authenticated but not a member
 //	404 workspace_not_found — workspace does not exist
-//	503 workspace_guard_unavailable — identity-svc unreachable (fail
+//	503, 500 — identity-svc did not answer, or could not tell (fail
 //	    CLOSED: an authz check that can't run must deny)
-func (a *API) requireWorkspaceAccess(ctx context.Context, w http.ResponseWriter, wsID uuid.UUID) bool {
+func (a *API) requireWorkspaceAccess(w http.ResponseWriter, r *http.Request, wsID uuid.UUID) bool {
 	if a.Workspaces == nil {
 		writeError(w, http.StatusServiceUnavailable, "workspace_guard_unavailable", "workspace membership check unavailable")
 		return false
 	}
-	_, err := a.Workspaces.GetWorkspace(ctx, &identityv1.GetWorkspaceRequest{
+	_, err := a.Workspaces.GetWorkspace(r.Context(), &identityv1.GetWorkspaceRequest{
 		Id: &commonv1.UUID{Value: wsID.String()},
 	})
 	if err == nil {
@@ -49,7 +48,7 @@ func (a *API) requireWorkspaceAccess(ctx context.Context, w http.ResponseWriter,
 	default:
 		// Includes Unavailable/timeouts: fail closed — an authz check
 		// that can't run must deny, not wave through.
-		writeError(w, http.StatusServiceUnavailable, "workspace_guard_unavailable", "workspace membership check failed")
+		writeFault(w, r, err)
 	}
 	return false
 }

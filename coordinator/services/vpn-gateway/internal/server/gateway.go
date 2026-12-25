@@ -25,6 +25,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -36,6 +37,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-gateway/internal/session"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-gateway/internal/tier"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-gateway/internal/wgconfig"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Gateway bundles the in-process state needed by every HTTP handler.
@@ -156,7 +158,7 @@ func (g *Gateway) admitHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	pk, err := customer.DecodePubKey(req.PubKey)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid pubkey: "+err.Error())
+		writeFailure(w, r, http.StatusBadRequest, fmt.Errorf("invalid pubkey: %w", err))
 		return
 	}
 	c, ok := g.Customers.ByPubKey(pk)
@@ -274,7 +276,7 @@ func (g *Gateway) renderConfigHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	plat, err := wgconfig.ParsePlatform(req.Platform)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	art, err := wgconfig.Render(wgconfig.Inputs{
@@ -289,7 +291,7 @@ func (g *Gateway) renderConfigHandler(w http.ResponseWriter, r *http.Request) {
 		Platform:           plat,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeFailure(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+art.Filename+"\"")
@@ -309,4 +311,11 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// writeFailure answers r when err came of it. status is for an error about what the caller
+// has sent. package fault says which one that is, and what the others become.
+func writeFailure(w http.ResponseWriter, r *http.Request, status int, err error) {
+	a := fault.Of(r, status, "", err)
+	writeError(w, a.Status, a.Message)
 }

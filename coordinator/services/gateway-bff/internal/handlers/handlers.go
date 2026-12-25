@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // API is the wired HTTP surface. Constructed once at process boot and
@@ -168,6 +169,19 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errResp{Code: code, Message: msg})
 }
 
+// writeFailure answers r when err came of it. status and code are for an error about what
+// the caller has sent. package fault says which one that is, and what the others become.
+func writeFailure(w http.ResponseWriter, r *http.Request, status int, code string, err error) {
+	a := fault.Of(r, status, code, err)
+	writeError(w, a.Status, a.Code, a.Message)
+}
+
+// writeFault answers r when err came of it and is not about what the caller has sent.
+func writeFault(w http.ResponseWriter, r *http.Request, err error) {
+	a := fault.New(r, err, fault.TryAgain)
+	writeError(w, a.Status, a.Code, a.Message)
+}
+
 // decodeJSON deserialises the request body into out. Returns an
 // HTTP-status-appropriate error envelope on failure.
 func decodeJSON(r *http.Request, out any) error {
@@ -227,10 +241,11 @@ func httpStatusForConnect(err error) int {
 }
 
 // writeUpstreamError translates a downstream error into the matching
-// REST status + JSON envelope.
-func writeUpstreamError(w http.ResponseWriter, err error) {
+// REST status + JSON envelope. A fault keeps the words and the number that
+// the service gave it; one on the way to the service gets its own.
+func writeUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	status := httpStatusForConnect(err)
-	code := "upstream_error"
+	var code string
 	switch status {
 	case http.StatusBadRequest:
 		code = "bad_request"
@@ -244,14 +259,11 @@ func writeUpstreamError(w http.ResponseWriter, err error) {
 		code = "conflict"
 	case http.StatusTooManyRequests:
 		code = "rate_limited"
-	case http.StatusServiceUnavailable:
-		code = "unavailable"
-	case http.StatusGatewayTimeout:
-		code = "timeout"
 	case http.StatusNotImplemented:
-		code = "unimplemented"
+		writeError(w, status, "unimplemented", "this is not there yet")
+		return
 	}
-	writeError(w, status, code, err.Error())
+	writeFailure(w, r, status, code, err)
 }
 
 // parseUUIDParam pulls a UUID URL param and writes a 400 if it's

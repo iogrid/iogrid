@@ -25,10 +25,10 @@ import (
 
 const billingCacheTTL = 60 * time.Second
 
-// errInvalidKey is returned for any non-valid key (revoked, unknown, expired,
-// or RPC failure — we fail closed so a transient billing-svc outage never
-// lets traffic through unverified). Don't differentiate to the caller —
-// log on the server side; client just sees 401.
+// errInvalidKey is returned for a key that billing-svc knows is not valid (revoked,
+// unknown, expired): 401, without the reason. While billing-svc does not say, nobody gets
+// in either, but that is another error: the key may be good, and 401 would end a session
+// that a second try keeps.
 var errInvalidKey = errors.New("invalid api key")
 
 // BillingValidator authenticates raw API keys against billing-svc.ValidateApiKey.
@@ -76,7 +76,7 @@ func (v *BillingValidator) Validate(ctx context.Context, apiKey string) (string,
 		ApiKey: apiKey,
 	}))
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: %v", errInvalidKey, err)
+		return "", "", "", fmt.Errorf("billing-svc does not say what an API key is worth: %w", err)
 	}
 	r := resp.Msg
 	if !r.GetValid() || r.GetSuspended() {

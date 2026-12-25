@@ -52,6 +52,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
@@ -192,7 +193,7 @@ func (h *handlers) internalUpdateStatus(w http.ResponseWriter, r *http.Request) 
 	buildID := chi.URLParam(r, "id")
 	var body internalStatusBody
 	if err := decodeJSON(r, &body); err != nil {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	if body.Status == "" {
@@ -223,7 +224,7 @@ func (h *handlers) internalAppendLog(w http.ResponseWriter, r *http.Request) {
 	buildID := chi.URLParam(r, "id")
 	var body internalLogBody
 	if err := decodeJSON(r, &body); err != nil {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	lines := body.Lines
@@ -295,7 +296,7 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	var body submitBody
 	if err := decodeJSON(r, &body); err != nil {
-		bodyError(w, err)
+		bodyError(w, r, err)
 		return
 	}
 	// Premium-tier gate on webhooks — only "pro" and "enterprise" plans
@@ -478,7 +479,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // bodyError answers a request whose body cannot be read. The command asks again after a 408,
 // and takes a 400 as the last word.
-func bodyError(w http.ResponseWriter, err error) {
+func bodyError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code := sharedserver.BodyStatus(err), "invalid_body"
 	switch status {
 	case http.StatusRequestTimeout:
@@ -486,7 +487,8 @@ func bodyError(w http.ResponseWriter, err error) {
 	case http.StatusRequestEntityTooLarge:
 		code = "too_large"
 	}
-	writeError(w, status, code, err.Error())
+	a := fault.Of(r, status, code, err)
+	writeError(w, a.Status, a.Code, a.Message)
 }
 
 func notFound(w http.ResponseWriter) {
@@ -550,10 +552,13 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 		w.Header().Set("Retry-After", "10")
 		writeError(w, http.StatusServiceUnavailable, "busy", err.Error())
 	default:
-		// The text may name hosts of ours: it is for our log.
-		h.deps.Logger.Error("request failed", slog.String("method", r.Method),
-			slog.String("path", r.URL.Path), slog.String("error", err.Error()))
-		writeError(w, http.StatusInternalServerError, "internal_error", "the request failed on our side, try again")
+		a := fault.New(r, err, fault.TryAgain)
+		code := "internal_error"
+		if a.Code == fault.Unavailable {
+			code = a.Code
+			w.Header().Set("Retry-After", "10")
+		}
+		writeError(w, a.Status, code, a.Message)
 	}
 }
 

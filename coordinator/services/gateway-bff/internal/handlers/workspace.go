@@ -67,7 +67,7 @@ func (a *API) ListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Workspaces.ListWorkspaces(r.Context(), &identityv1.ListWorkspacesRequest{})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -85,7 +85,7 @@ func (a *API) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Plan string `json:"plan"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	plan := planFromString(body.Plan)
@@ -94,7 +94,7 @@ func (a *API) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Plan: plan,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
@@ -115,7 +115,7 @@ func (a *API) GetWorkspace(w http.ResponseWriter, r *http.Request) {
 		Id: &commonv1.UUID{Value: id.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -137,7 +137,7 @@ func (a *API) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Plan string `json:"plan"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Workspaces.UpdateWorkspace(r.Context(), &identityv1.UpdateWorkspaceRequest{
@@ -146,7 +146,7 @@ func (a *API) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Plan: planFromString(body.Plan),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -170,7 +170,7 @@ func (a *API) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	// request and identity-svc returns step_up_required.
 	if r.Body != nil && r.ContentLength > 0 {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, http.ErrBodyReadAfterClose) {
-			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 			return
 		}
 	}
@@ -179,7 +179,7 @@ func (a *API) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		StepUpToken: body.StepUpToken,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -200,7 +200,7 @@ func (a *API) ListMembers(w http.ResponseWriter, r *http.Request) {
 		WorkspaceId: &commonv1.UUID{Value: id.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -222,7 +222,7 @@ func (a *API) AddMember(w http.ResponseWriter, r *http.Request) {
 		Role      string `json:"role"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Workspaces.AddMember(r.Context(), &identityv1.AddMemberRequest{
@@ -231,7 +231,7 @@ func (a *API) AddMember(w http.ResponseWriter, r *http.Request) {
 		Role:        roleFromString(body.Role),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
@@ -257,7 +257,7 @@ func (a *API) RemoveMember(w http.ResponseWriter, r *http.Request) {
 		UserId:      &commonv1.UUID{Value: uID.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -282,7 +282,7 @@ func (a *API) UpdateMemberRole(w http.ResponseWriter, r *http.Request) {
 		Role string `json:"role"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	resp, err := a.Workspaces.UpdateMemberRole(r.Context(), &identityv1.UpdateMemberRoleRequest{
@@ -291,7 +291,7 @@ func (a *API) UpdateMemberRole(w http.ResponseWriter, r *http.Request) {
 		Role:        roleFromString(body.Role),
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

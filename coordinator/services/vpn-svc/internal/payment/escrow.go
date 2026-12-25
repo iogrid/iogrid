@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Decimals is the $GRID decimal precision (9). Mirrors the constant in
@@ -126,6 +128,9 @@ func ConsumedForBytes(bytes uint64) uint64 {
 // below the required minimum. The handler renders this as HTTP 402.
 var ErrInsufficientBalance = errors.New("payment: insufficient $GRID balance")
 
+// ErrUnread is returned when the chain does not say what the wallet holds.
+const ErrUnread = fault.Away("payment: the balance cannot be read just now")
+
 // ErrNonceReplay is returned when (wallet, nonce) has been seen within
 // NonceTTL. The handler renders this as HTTP 409.
 var ErrNonceReplay = errors.New("payment: nonce replay")
@@ -178,7 +183,9 @@ type Service struct {
 //	ErrSigInvalid           → 401
 //	ErrInsufficientBalance  → 402
 //	ErrNonceReplay          → 409
-//	other                   → 500
+//	ErrUnread               → 503
+//	of the store            → 500 or 503
+//	other                   → 400
 func (s *Service) Authorize(
 	ctx context.Context,
 	sessionID, customerID uuid.UUID,
@@ -244,7 +251,7 @@ func (s *Service) Authorize(
 	// Balance check (server-authoritative — never trust the client).
 	bal, err := s.Balances.GRIDAtomicBalance(ctx, auth.WalletAddress)
 	if err != nil {
-		return nil, fmt.Errorf("payment: balance fetch: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrUnread, err)
 	}
 	if bal < MinEscrowAtomic {
 		return nil, fmt.Errorf("%w: have %d atomic, need %d",

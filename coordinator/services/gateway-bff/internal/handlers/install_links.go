@@ -43,7 +43,7 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 		File        string `json:"file"`
 	}
 	if err := decodeJSON(r, &in); server.Late(err) {
-		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
+		writeFailure(w, r, http.StatusRequestTimeout, "late_body", err)
 		return
 	} else if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", `the body must be {"workspace_id": "...", "file": "..."}; "file" may be left out`)
@@ -87,7 +87,7 @@ func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, 
 		return
 	}
 	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
-	if !ok || !a.requireWorkspaceAccess(r.Context(), w, workspace) {
+	if !ok || !a.requireWorkspaceAccess(w, r, workspace) {
 		return
 	}
 	fwd := a.Clients.BuildsRaw
@@ -98,14 +98,14 @@ func (a *API) installLinks(w http.ResponseWriter, r *http.Request, workspaceID, 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method,
 		strings.TrimRight(fwd.BaseURL, "/")+"/internal/v1/workspaces/"+workspace.String()+"/builds/"+id+"/install-links"+rest, bytes.NewReader(body))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := fwd.HTTPClient.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "build_gateway_unreachable", "build-gateway did not answer")
+		writeFault(w, r, err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()

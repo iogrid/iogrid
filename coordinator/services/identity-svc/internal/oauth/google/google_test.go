@@ -73,11 +73,13 @@ func TestDiscoveryOnUse(t *testing.T) {
 // A store that is away and a Google that is away say nothing about the caller. A
 // state that nobody knows and a code that Google refuses do.
 func TestWhatIsNoFaultOfTheCaller(t *testing.T) {
-	answer := http.StatusBadRequest
+	answer, says := http.StatusBadRequest, `{"error":"invalid_grant"}`
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
-			http.Error(w, `{"error":"invalid_grant"}`, answer)
+			w.Header().Set("Content-Type", "application/json") // as Google does
+			w.WriteHeader(answer)
+			_, _ = fmt.Fprint(w, says)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -113,7 +115,9 @@ func TestWhatIsNoFaultOfTheCaller(t *testing.T) {
 	}
 	refused("a state that nobody knows", c, "state", true)
 	refused("a code that Google refuses", c, started(), true)
-	answer = http.StatusBadGateway
+	says = `{"error":"invalid_client"}`
+	refused("Google does not know us", c, started(), false)
+	answer, says = http.StatusBadGateway, "{}"
 	refused("Google is away", c, started(), false)
 	srv.Config.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	refused("Google hangs up", c, started(), false)

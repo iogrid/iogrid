@@ -11,6 +11,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -68,7 +69,8 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 					return
 				}
 				if err != nil {
-					svcauth.Error(w, http.StatusInternalServerError, "internal", "lookup failed")
+					a := fault.New(r, err, fault.TryAgain)
+					svcauth.Error(w, a.Status, a.Code, a.Message)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")

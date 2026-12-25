@@ -433,7 +433,7 @@ func (d *D) TryAssign(ctx context.Context, w *store.Workload) (*Assignment, erro
 				CreatedAt:       time.Now().UTC(),
 				Deadline:        attempt.Deadline,
 				LatestStatus:    store.StatusRejected,
-				RejectionReason: "send failed: " + err.Error(),
+				RejectionReason: "send failed",
 			})
 			continue
 		}

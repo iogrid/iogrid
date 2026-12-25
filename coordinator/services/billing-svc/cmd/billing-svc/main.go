@@ -132,7 +132,6 @@ func main() {
 	gridDeps := &server.GridDeps{
 		Meter:      &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
 		BuildMeter: &grid.BuildMeter{St: gridStore, Metrics: gridMetrics},
-		Logger:     logger.With(slog.String("subsystem", "grid")),
 	}
 
 	credit := ledger.New(pool, cfg.CreditLimits)
@@ -144,7 +143,7 @@ func main() {
 		Tax:     taxGen,
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
-		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger), Logger: logger},
+		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger)},
 		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 

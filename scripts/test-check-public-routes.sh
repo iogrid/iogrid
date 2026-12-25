@@ -350,4 +350,33 @@ expect fail "an IngressRouteTCP" "IngressRouteTCP extra leads to a service" \
 expect pass "the one of proxy-gateway" ", 0 wrong" \
   '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {routes: [{services: [{name: proxy-gateway}]}]}}'
 
+# TestNoAnswerSaysWhatIsInside asks what stands in its list. gateway-bff compares its own part.
+if out="$(python3 - "$SCRIPTS" <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+
+scripts = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("check", scripts / "check-public-routes.py")
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+listed = {}
+for line in (scripts.parent / "coordinator/tests/startup/testdata/published.txt").read_text().splitlines():
+    if line and not line.startswith("#"):
+        service, _, path = line.split(" ")[:3]
+        listed.setdefault(service, set()).add(path.split("?")[0])
+published = {service: set(paths) for (_, service), paths in check.PUBLISHED.items()}
+wrong = [f"{service}: {path} is published and not in published.txt, or the other way round"
+         for service in sorted((published.keys() | listed.keys()) - {"gateway-bff"})
+         for path in sorted(published.get(service, set()) ^ listed.get(service, set()))]
+sys.exit("\n".join(wrong) or 0)
+PY
+)" 2>&1; then
+  echo "PASS  every published path has a call in tests/startup/testdata/published.txt"
+else
+  echo "FAIL  the published paths and tests/startup/testdata/published.txt differ"
+  printf '%s\n' "$out"
+  fail=1
+fi
+
 exit "$fail"

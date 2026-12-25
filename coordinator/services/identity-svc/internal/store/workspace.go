@@ -253,8 +253,11 @@ func (s *Store) AddMember(ctx context.Context, q Querier, m *WorkspaceMember) er
 		INSERT INTO workspace_members (workspace_id, user_id, role)
 		VALUES ($1, $2, $3)
 		RETURNING joined_at`, m.WorkspaceID, m.UserID, string(m.Role))
-	return row.Scan(&m.JoinedAt)
+	return takenOr(row.Scan(&m.JoinedAt))
 }
+
+// ErrOnlyOwner is returned instead of leaving a workspace without an owner.
+var ErrOnlyOwner = errors.New("identity-svc: this is the only OWNER; transfer ownership first")
 
 // UpdateMemberRole mutates the role. ErrNotFound when the row is gone.
 // Refuses to move the last OWNER out of OWNER — the workspace MUST
@@ -282,7 +285,7 @@ func (s *Store) UpdateMemberRole(ctx context.Context, q Querier, workspaceID, us
 			return nil, err
 		}
 		if currentRole == string(RoleOwner) && role != RoleOwner {
-			return nil, fmt.Errorf("cannot demote the only OWNER; transfer ownership first")
+			return nil, ErrOnlyOwner
 		}
 	}
 	tag, err := q.Exec(ctx, `
@@ -321,7 +324,7 @@ func (s *Store) RemoveMember(ctx context.Context, q Querier, workspaceID, userID
 			return err
 		}
 		if ownerCount <= 1 {
-			return fmt.Errorf("cannot remove the only OWNER; transfer ownership first")
+			return ErrOnlyOwner
 		}
 	}
 	tag, err := q.Exec(ctx, `

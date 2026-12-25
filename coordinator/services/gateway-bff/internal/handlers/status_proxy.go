@@ -61,12 +61,12 @@ func (a *API) proxyStatusFeed(w http.ResponseWriter, r *http.Request, path strin
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "status feed request build failed")
+		writeFault(w, r, err)
 		return
 	}
 	resp, err := statusProxyClient.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_unavailable", "status feed unreachable")
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()

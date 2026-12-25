@@ -71,3 +71,6 @@ type lateError struct{}
 
 func (lateError) Error() string { return "the body of the request did not arrive in time" }
 func (lateError) Unwrap() error { return os.ErrDeadlineExceeded }
+
+// ForCaller is for package fault: the words are ours.
+func (lateError) ForCaller() bool { return true }

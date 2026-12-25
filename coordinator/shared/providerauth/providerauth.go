@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -104,7 +105,7 @@ func Authenticate(w http.ResponseWriter, r *http.Request, keys KeyFunc) (string,
 		svcauth.Error(w, http.StatusUnauthorized, "unauthenticated",
 			"a valid provider credential is required; upgrade iogridd and pair this host")
 	default:
-		svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "provider credential could not be checked")
+		svcauth.Error(w, http.StatusServiceUnavailable, fault.Unavailable, fault.New(r, err, fault.TryAgain).Message)
 	}
 	return "", false
 }

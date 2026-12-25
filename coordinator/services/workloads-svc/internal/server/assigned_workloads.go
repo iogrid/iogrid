@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -26,12 +28,12 @@ import (
 const maxJSON = 4 << 20
 
 // bodyError answers a request whose body cannot be read.
-func bodyError(w http.ResponseWriter, err error) {
-	status, text := sharedserver.BodyStatus(err), "invalid body"
-	if status != http.StatusBadRequest {
-		text = err.Error()
+func bodyError(w http.ResponseWriter, r *http.Request, err error) {
+	if status := sharedserver.BodyStatus(err); status != http.StatusBadRequest {
+		fault.Text(w, r, status, err)
+		return
 	}
-	http.Error(w, text, status)
+	http.Error(w, "invalid body", http.StatusBadRequest)
 }
 
 // macFromQuery reads what the Mac says about itself in its poll. A program from
@@ -91,8 +93,7 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
 		active, handovers, err := deps.Dispatcher.Poll(r.Context(), m)
 		if err != nil {
-			deps.logger().Error("poll failed", slog.String("provider_id", m.ProviderID), slog.String("error", err.Error()))
-			http.Error(w, "list assignments failed", http.StatusInternalServerError)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
 			return
 		}
 		out := make([]map[string]any, 0, len(handovers))
@@ -136,6 +137,12 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	}
 }
 
+// What the Mac may ask again in a moment, whatever the other service has said: 503.
+const (
+	errNotPassedOn  = fault.Away("the build-gateway did not take it")
+	errTrustUnknown = fault.Away("nobody says whether the Mac is trusted")
+)
+
 // ownAttempt returns the attempt in the path with its build. If it is not the
 // Mac's, or not live unless ended is allowed, it answers the request itself and
 // returns nil.
@@ -149,7 +156,7 @@ func ownAttempt(deps Deps, w http.ResponseWriter, r *http.Request, ended bool) (
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, "assignment not found", http.StatusNotFound)
 	case err != nil:
-		http.Error(w, "assignment lookup failed", http.StatusInternalServerError)
+		fault.Text(w, r, http.StatusInternalServerError, err)
 	case a.ProviderID != chi.URLParam(r, "providerID"):
 		http.Error(w, "assignment belongs to another provider", http.StatusForbidden)
 	case !ended && (a.LatestStatus.Terminal() || wl.Status.Terminal()):
@@ -173,7 +180,7 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in statusReq
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			bodyError(w, err)
+			bodyError(w, r, err)
 			return
 		}
 		st := store.Status(in.Status)
@@ -212,8 +219,7 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			deps.logger().Error("status not stored", slog.String("attempt_id", a.ID), slog.String("error", err.Error()))
-			http.Error(w, "store status failed", http.StatusInternalServerError)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("status of attempt %s not stored: %w", a.ID, err))
 			return
 		}
 		// Best effort: the build-gateway reads back what it misses (#843), also that
@@ -245,7 +251,7 @@ func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in logReq
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			bodyError(w, err)
+			bodyError(w, r, err)
 			return
 		}
 		// Coalesce text + lines into one ordered batch.
@@ -266,11 +272,7 @@ func assignedWorkloadLogsHandler(deps Deps) http.HandlerFunc {
 				return
 			}
 			if err != nil {
-				deps.logger().Warn("poll log forward to build-gateway failed",
-					slog.String("build_id", buildID),
-					slog.String("attempt_id", a.ID),
-					slog.String("error", err.Error()))
-				http.Error(w, "the build service is not available", http.StatusBadGateway)
+				fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("%w: log of build %s, attempt %s: %w", errNotPassedOn, buildID, a.ID, err))
 				return
 			}
 			forwarded = len(lines)
@@ -294,7 +296,7 @@ func assignedWorkloadSourceHandler(deps Deps) http.HandlerFunc {
 			http.Error(w, "this Mac is not trusted", http.StatusForbidden)
 		case err != nil:
 			w.Header().Set("Retry-After", "10")
-			http.Error(w, "it could not be checked whether this Mac is trusted", http.StatusServiceUnavailable)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("%w: %s: %w", errTrustUnknown, a.ProviderID, err))
 		default:
 			deps.serveFile(w, r, a, wl, "source")
 		}

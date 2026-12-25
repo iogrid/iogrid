@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/tax"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -88,8 +90,9 @@ func Mount(d Deps) func(chi.Router) {
 		// Connect-RPC: ApiKeyService — proxy-gateway + build-gateway
 		// call ValidateApiKey on the hot path; gateway-bff calls
 		// Create/List/Revoke on behalf of authenticated users.
+		faults := connect.WithInterceptors(fault.Interceptor())
 		apiKeys := NewApiKeyHandler(d.Store)
-		path, hh := billingv1connect.NewApiKeyServiceHandler(apiKeys)
+		path, hh := billingv1connect.NewApiKeyServiceHandler(apiKeys, faults)
 		r.Mount(path, countKeyCalls(d.Callers, hh))
 
 		// Connect-RPC: EarningsService — headline-card surface for
@@ -97,7 +100,7 @@ func Mount(d Deps) func(chi.Router) {
 		// GET /api/v1/provide/earnings/summary, GET /payout-method,
 		// PUT /payout-method routes onto these RPCs.
 		earnings := NewEarningsHandler(d.Store)
-		ePath, eh := billingv1connect.NewEarningsServiceHandler(earnings)
+		ePath, eh := billingv1connect.NewEarningsServiceHandler(earnings, faults)
 		r.Mount(ePath, eh)
 
 		// Connect-RPC: SubscriptionService — GetSubscription backs
@@ -108,7 +111,7 @@ func Mount(d Deps) func(chi.Router) {
 		// invoices/cancel remain Unimplemented via the embedded stub
 		// until Stripe wiring lands.
 		subs := NewSubscriptionHandler(d.Store, d.Stripe)
-		sPath, sh := billingv1connect.NewSubscriptionServiceHandler(subs)
+		sPath, sh := billingv1connect.NewSubscriptionServiceHandler(subs, faults)
 		r.Mount(sPath, sh)
 
 		// $GRID — session-end (#597), build-end (#700), balance. Mounted
@@ -178,7 +181,7 @@ func (h *handlers) getSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, sub)
@@ -198,7 +201,7 @@ func (h *handlers) createCheckoutSession(w http.ResponseWriter, r *http.Request)
 	}
 	var req checkoutReq
 	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if h.deps.Stripe == nil {
@@ -208,10 +211,10 @@ func (h *handlers) createCheckoutSession(w http.ResponseWriter, r *http.Request)
 	url, err := h.deps.Stripe.CreateCheckoutSession(r.Context(), workspaceID, req.Tier, req.SuccessURL, req.CancelURL)
 	if err != nil {
 		if stripeapi.IsStripeDisabled(err) {
-			writeErr(w, http.StatusServiceUnavailable, err.Error())
+			writeErr(w, http.StatusServiceUnavailable, "stripe disabled")
 			return
 		}
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"checkout_url": url})
@@ -229,7 +232,7 @@ func (h *handlers) createPortalSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var req portalReq
 	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if h.deps.Stripe == nil {
@@ -238,7 +241,7 @@ func (h *handlers) createPortalSession(w http.ResponseWriter, r *http.Request) {
 	}
 	url, err := h.deps.Stripe.CreatePortalSession(r.Context(), workspaceID, req.ReturnURL)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"portal_url": url})
@@ -254,7 +257,7 @@ func (h *handlers) listInvoices(w http.ResponseWriter, r *http.Request) {
 	offset := intParam(r, "offset", 0)
 	invs, err := h.deps.Store.ListInvoicesByWorkspace(r.Context(), workspaceID, limit, offset)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"invoices": invs})
@@ -271,11 +274,11 @@ func (h *handlers) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeErr(w, sharedserver.BodyStatus(err), err.Error())
+		writeFailure(w, r, sharedserver.BodyStatus(err), err)
 		return
 	}
 	if err := h.deps.Stripe.HandleWebhook(r.Context(), body, r.Header.Get("Stripe-Signature")); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -298,7 +301,7 @@ func (h *handlers) taxGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req taxReq
 	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if h.deps.Tax == nil {
@@ -307,7 +310,7 @@ func (h *handlers) taxGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.deps.Tax.GenerateAndPersist(r.Context(), userID, tax.Period{Year: req.Year, Quarter: req.Quarter}, req.CashCents, req.TokenCents)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -334,6 +337,19 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// writeFailure answers r when err came of it. status is for an error about what the caller
+// has sent. package fault says which one that is, and what the others become.
+func writeFailure(w http.ResponseWriter, r *http.Request, status int, err error) {
+	a := fault.Of(r, status, "", err)
+	writeErr(w, a.Status, a.Message)
+}
+
+// writeFault answers r when err came of it and is not about what the caller has sent.
+func writeFault(w http.ResponseWriter, r *http.Request, err error) {
+	a := fault.New(r, err, fault.TryAgain)
+	writeErr(w, a.Status, a.Message)
 }
 
 func decodeJSON(r io.Reader, dst any) error {

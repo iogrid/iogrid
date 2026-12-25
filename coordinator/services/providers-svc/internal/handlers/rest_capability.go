@@ -22,7 +22,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -72,7 +71,7 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		writeBodyError(w, err)
+		writeBodyError(w, r, err)
 		return
 	}
 
@@ -100,12 +99,7 @@ func (h *RegistrationHandler) CapabilityReportREST(w http.ResponseWriter, r *htt
 	}
 
 	if _, err := h.UpdateCapabilityInventory(r.Context(), connect.NewRequest(req)); err != nil {
-		var ce *connect.Error
-		if errors.As(err, &ce) {
-			writeJSONError(w, connectCodeToHTTP(ce.Code()), ce.Message())
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writePairingError(w, r, err)
 		return
 	}
 

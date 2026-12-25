@@ -162,14 +162,16 @@ func TestConnect_CacheExpiry(t *testing.T) {
 	}
 }
 
+// Nobody gets in while billing-svc does not say what a key is worth, and the key is not called
+// a bad one.
 func TestConnect_RPCError_FailClosed(t *testing.T) {
 	svc := &fakeBillingSvc{err: connect.NewError(connect.CodeUnavailable, errors.New("billing down"))}
 	v, stop := startFakeBilling(svc)
 	defer stop()
 
-	_, err := v.Validate(context.Background(), "sk_rpc_fail")
-	if !errors.Is(err, ErrInvalidKey) {
-		t.Fatalf("expected fail-closed ErrInvalidKey on RPC error, got %v", err)
+	customer, err := v.Validate(context.Background(), "sk_rpc_fail")
+	if customer != nil || err == nil || errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("got %+v, %v", customer, err)
 	}
 }
 

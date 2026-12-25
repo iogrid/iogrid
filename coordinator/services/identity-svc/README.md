@@ -107,7 +107,9 @@ one line in the log. Nothing of such a call is kept, so its link or refresh toke
 as good as before; only a connection that breaks during the commit itself can use it
 up. A SIWS challenge, and the state and code of a sign-in with Google, are good for one
 Complete only, whatever comes of it: begin again. The Connect calls, which gateway-bff
-makes, answer such a fault with `internal`.
+makes, answer such a fault with `unavailable`. What went wrong here is a 500, or
+`internal`. Both have a number that stands in the log beside the reason
+([public API](../../../docs/operator/public-api.md#what-an-answer-says-about-a-fault)).
 
 Plus the Connect-RPC handler at `/iogrid.identity.v1.WorkspaceService/*`
 for service-to-service calls (gateway-bff, billing-svc).

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
@@ -172,11 +172,8 @@ func (f *HTTPBuildGatewayForwarder) ServeFile(w http.ResponseWriter, r *http.Req
 			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() == nil {
-				slog.Warn("file of a build not passed on", slog.String("build_id", from.BuildID), slog.String("error", err.Error()))
-			}
 			w.Header().Set("Retry-After", "15")
-			http.Error(w, "the build service is not available", http.StatusBadGateway)
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("file of build %s not passed on: %w", from.BuildID, err))
 		},
 	}
 	proxy.ServeHTTP(w, r)

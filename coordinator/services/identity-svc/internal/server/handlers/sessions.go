@@ -170,7 +170,7 @@ func (h *AuthHandler) jsonListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := h.Store.ListSessionsForUser(r.Context(), nil, userID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	currentSID, _ := authmw.AuthedSessionID(r.Context())
@@ -203,7 +203,7 @@ func (h *AuthHandler) jsonRevokeSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.revokeOwnedSessionTx(r.Context(), userID, sessionID); err != nil {
-		writeRevokeSessionError(w, err)
+		writeRevokeSessionError(w, r, err)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
@@ -323,16 +323,16 @@ func mapRevokeSessionError(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
-func writeRevokeSessionError(w http.ResponseWriter, err error) {
+func writeRevokeSessionError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		writeFailure(w, r, http.StatusNotFound, "not_found", err)
 		return
 	}
 	if errors.Is(err, errCannotRevokeCurrent) {
-		writeError(w, http.StatusConflict, "cannot_revoke_current", err.Error())
+		writeFailure(w, r, http.StatusConflict, "cannot_revoke_current", err)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	writeFault(w, r, err)
 }
 
 // --- SIWS wallet binding (Connect-RPC) ---------------------------------
@@ -494,7 +494,7 @@ func (h *AuthHandler) UnbindWallet(
 
 // mapSiwsError translates auth/siws sentinels into Connect codes so
 // the BFF can surface 400 / 401 / 403 / 412 distinctly. Anything else
-// becomes CodeInternal so the operator sees the raw error in logs.
+// is a fault, which fault.Interceptor turns into the answer.
 func mapSiwsError(err error) error {
 	switch {
 	case err == nil:
@@ -515,6 +515,9 @@ func mapSiwsError(err error) error {
 		strings.Contains(msg, "does not match challenge") ||
 		strings.Contains(msg, "anonymous bind requires") {
 		return connect.NewError(connect.CodePermissionDenied, err)
+	}
+	if _, refusal := errors.AsType[auth.Refusal](err); refusal {
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
 }

@@ -49,7 +49,7 @@ func (h *handlers) startOffRamp(w http.ResponseWriter, r *http.Request) {
 	}
 	var req startOffRampReq
 	if err := decodeJSON(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	uid, err := uuid.Parse(req.UserID)
@@ -66,11 +66,7 @@ func (h *handlers) startOffRamp(w http.ResponseWriter, r *http.Request) {
 		ReturnURL:     req.ReturnURL,
 	})
 	if err != nil {
-		if errors.Is(err, offramp.ErrUnknownProvider) {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -98,7 +94,7 @@ func (h *handlers) getOffRampStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, offRampRowToJSON(row))
@@ -133,21 +129,21 @@ func (h *handlers) offRampWebhook(w http.ResponseWriter, r *http.Request) {
 	providerName := chi.URLParam(r, "providerName")
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeErr(w, sharedserver.BodyStatus(err), err.Error())
+		writeFailure(w, r, sharedserver.BodyStatus(err), err)
 		return
 	}
 	sig := signatureForProvider(providerName, r.Header)
 	_, err = h.deps.OffRamp.HandleWebhook(r.Context(), providerName, body, sig)
 	if errors.Is(err, offramp.ErrUnknownProvider) {
-		writeErr(w, http.StatusNotFound, err.Error())
+		writeFailure(w, r, http.StatusNotFound, err)
 		return
 	}
 	if errors.Is(err, offramp.ErrInvalidSignature) {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeFailure(w, r, http.StatusUnauthorized, err)
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeFailure(w, r, http.StatusBadRequest, err)
 		return
 	}
 	w.WriteHeader(http.StatusOK)

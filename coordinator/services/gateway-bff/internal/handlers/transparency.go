@@ -127,7 +127,7 @@ func (a *API) PublishTransparencyReport(w http.ResponseWriter, r *http.Request) 
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read_body", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "read_body", err)
 		return
 	}
 	defer r.Body.Close()
@@ -137,11 +137,11 @@ func (a *API) PublishTransparencyReport(w http.ResponseWriter, r *http.Request) 
 		Quarter int `json:"quarter"`
 	}
 	if err := json.Unmarshal(body, &meta); err != nil {
-		writeError(w, http.StatusBadRequest, "decode", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "decode", err)
 		return
 	}
 	if err := a.Transparency.Put(meta.Year, meta.Quarter, body); err != nil {
-		writeError(w, http.StatusBadRequest, "store", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "store", err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{

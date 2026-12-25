@@ -53,7 +53,7 @@ func TestWorkspaceGuard_DeniesNonMember(t *testing.T) {
 	api := newAPI(t, nil)
 	api.Workspaces = allowAllWorkspaces{denyAll: true}
 	w := httptest.NewRecorder()
-	if api.requireWorkspaceAccess(context.Background(), w, uuid.New()) {
+	if api.requireWorkspaceAccess(w, httptest.NewRequest("GET", "/", nil), uuid.New()) {
 		t.Fatalf("expected denial for non-member")
 	}
 	if w.Code != http.StatusForbidden {
@@ -65,7 +65,7 @@ func TestWorkspaceGuard_FailsClosedWithoutClient(t *testing.T) {
 	api := newAPI(t, nil)
 	api.Workspaces = nil
 	w := httptest.NewRecorder()
-	if api.requireWorkspaceAccess(context.Background(), w, uuid.New()) {
+	if api.requireWorkspaceAccess(w, httptest.NewRequest("GET", "/", nil), uuid.New()) {
 		t.Fatalf("expected fail-closed denial")
 	}
 	if w.Code != http.StatusServiceUnavailable {
