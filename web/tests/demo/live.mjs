@@ -20,11 +20,15 @@ const begun = Date.now();
 const say = (what) => console.log(`+${((Date.now() - begun) / 1000).toFixed(1)} s ${what}`);
 
 const browser = await chromium.launch({ channel: "chromium" });
-const page = await (await browser.newContext()).newPage();
-page.on("pageerror", (e) => say(`the page: ${e.message}`));
+const context = await browser.newContext();
+context.on("weberror", (e) => say(`the page: ${e.error().message}`));
+const first = await context.newPage();
+/** The window with the phone, as soon as it is open. */
+let page;
+let cdp;
 
 // When the pictures arrive, on either way, and when he touches: all by the clock of the page.
-await page.addInitScript(() => {
+await context.addInitScript(() => {
   const seen = { relay: [], direct: [], touched: 0, lines: [] };
   window.seen = seen;
   window.WebSocket = class extends WebSocket {
@@ -54,12 +58,9 @@ await page.addInitScript(() => {
     return play.call(this);
   };
 });
-const cdp = await page.context().newCDPSession(page);
-await cdp.send("Network.enable");
 /** So much in a hundred of what goes directly is lost. It holds for a line that begins after the first call. */
 const lose = (packetLoss) =>
   cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 1, downloadThroughput: -1, uploadThroughput: -1, packetLoss });
-await lose(0);
 
 const middle = (all) => {
   const s = [...all].sort((a, b) => a - b).map(Math.round);
@@ -71,9 +72,8 @@ async function until(want, most) {
   for (const end = Date.now() + most; Date.now() < end; await sleep(20)) if ((await way()) === want) return true;
   return false;
 }
-const glass = page.getByRole("application");
 const place = async (x, y) => {
-  const box = await glass.boundingBox();
+  const box = await page.getByRole("application").boundingBox();
   return [box.x + x * box.width, box.y + y * box.height];
 };
 
@@ -134,8 +134,12 @@ const line = () =>
 
 const report = { chromium: browser.version() };
 try {
-  await page.goto(link);
-  await page.getByRole("button", { name: "Start" }).click();
+  await first.goto(link);
+  [page] = await Promise.all([first.waitForEvent("popup"), first.getByRole("button", { name: "Open", exact: true }).click()]);
+  cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await lose(0);
+  const glass = page.getByRole("application");
   const waits = page.getByRole("button", { name: "Stop waiting" });
   let before = "";
   let waited = Date.now(); // the last time that the page did
@@ -175,7 +179,8 @@ try {
     say("and now it does again"); // the last try has just come to nothing: the next one is a minute later
     report.direct_again = await until("direct", 90_000);
   }
-  await page.getByRole("button", { name: /^End( the demo)?$/ }).click();
+  await page.getByRole("button", { name: /Menu$/ }).click();
+  await page.getByRole("button", { name: "End the demo" }).click();
   await page.getByRole("button", { name: "End it" }).click();
   await sleep(3_000);
 } catch (e) {

@@ -77,7 +77,7 @@ export class PretendPhone {
     private readonly page: Page,
     private readonly cdp: CDPSession,
   ) {
-    this.now = { state: "starting", app: "Corner shop", platform, waited_seconds: 1, start_up_to_seconds: 240, away_seconds: 90, idle_seconds: 900 };
+    this.now = { state: "starting", app: "Corner shop", platform, waited_seconds: 1, start_up_to_seconds: 240 };
   }
 
   static async start(browser: Browser, platform: Platform): Promise<PretendPhone> {

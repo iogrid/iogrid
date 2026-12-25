@@ -74,7 +74,7 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 | What | Where it is | How long |
 |---|---|---|
 | Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | until the maker ends the link, or as long as he has set |
-| Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser in the tab, on a phone also outside of it until the end | one demo |
+| Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser in the tab, and with the link also outside of it until the end | one demo |
 | Key of the device, 256 bits | a sealed secret of the order; `Authorization` of its socket. Stored as SHA-256 | one demo, once |
 
 Nothing secret is in a path, a query or a sub-protocol, because those are written to logs on the way. Hashes without a salt
@@ -159,14 +159,28 @@ without a touch, and stops the page.
 - The time counts from the last sign of him, a message or the answer to a ping, not from when the relay notices that the line is dead. A page
   that was hidden for more than 20 s connects anew when it is seen again, and says that he is here.
 - A browser that closes the connection itself (1000, 1001) has closed the page or loads it again: then 30 s are enough in the line.
-- When a phone needs its memory, it ends the whole browser, and the tab comes back without what it knew. So on a phone, which is what a
-  finger is used with, the key of the demo is in `localStorage` too, until the demo is over and for an hour at most. The page finds it with the link or
-  without. On a computer it is not: that one can belong to several people, and the next one would find the app with what was typed.
+- When a phone needs its memory, it ends the whole browser, and the tab comes back without what it knew. And because a closed page ends nothing,
+  somebody has to be able to come back to what he has closed. So the key of the demo is in `localStorage` too, next to the link that began it, and
+  goes when the service says that the demo is over. On a phone, which is what a finger is used with, the page finds it with the link or without.
+  On a computer only with the same link: that one can belong to several people, and the next one must not find the app with what was typed by
+  opening `/demo`. The price: who has the same link and the same browser profile does find it. Another browser does not, and reads that the link
+  is in use.
 
 *Rejected:* a hidden video that keeps the screen on where the lock is refused. It works against what the owner of the phone has set.
 Not tried on a real iPhone yet: that Safari behaves so is INFERRED from Apple's documents. In Safari 26.5 of a simulated
 iPhone Start, the picture, a tap inside the app and the phone on its side work with a finger (MEASURED, 25 December 2026). The lock of the screen and a
 tab that iOS throws away were not tried there.
+
+**A visitor with a computer** gets a window of its own for the phone, in the phone's shape and as high as the screen allows.
+
+- It is opened in the click on "Open", because a browser stops a window that opens later. Its address is `/demo?window`: no link and no key.
+  Both are in `sessionStorage`, of which a browser gives a new window its own copy, so a window that is loaded again finds its phone.
+- The window has no way back into the page (`opener` is cut at once). The two talk over a `BroadcastChannel` with a random name, which no other
+  website can hear: how the phone stands, and the key of the demo, so that the page can open it again after the window was closed. Never the link.
+- One of the two shows the phone, never both. The page says that the phone is in its own window, and has "Bring it to the front" and "End the demo".
+- Where the browser refuses the window, or gives a tab, the phone stands in the page at full height.
+
+*Rejected:* `noopener`. The page would not learn whether the browser has refused the window, and could not bring it to the front.
 
 ### 7. Limits, so that builds do not suffer
 
