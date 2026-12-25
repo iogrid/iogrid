@@ -73,9 +73,10 @@ func (l *Ledger) earn(ctx context.Context, tx pgx.Tx, h Hold, run Run) (*Refusal
 
 func other(said, known *uuid.UUID) bool { return said != nil && *said != *known }
 
-// reverse takes back what a build earned, whole, for a refund. It refuses when the earning
-// is in a payout: what an owner was paid is never taken from him.
-func reverse(ctx context.Context, tx pgx.Tx, build string) (*Refusal, error) {
+// paidOut refuses the refund of a build whose earning is in a payout: what an owner was paid
+// is never taken from him. In every other case the entry of the refund takes the earning back,
+// whole (earning_refunded in the migration 0013).
+func paidOut(ctx context.Context, tx pgx.Tx, build string) (*Refusal, error) {
 	// A payout that takes this build holds the row until it is written.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM earning WHERE build_id = $1 FOR UPDATE`, build); err != nil {
 		return nil, err
@@ -89,8 +90,7 @@ func reverse(ctx context.Context, tx pgx.Tx, build string) (*Refusal, error) {
 		return &Refusal{Code: AlreadyPaidOut, Message: "the owner of the Mac was paid for this build, or is being paid. " +
 			"To help the customer, give him credit"}, nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE earning SET reversed_at = clock_timestamp() WHERE build_id = $1`, build)
-	return nil, err
+	return nil, nil
 }
 
 // StopPayouts keeps an owner from being paid, or ends that. He goes on earning.
