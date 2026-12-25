@@ -28,8 +28,6 @@ type HTTP struct {
 	Token string
 }
 
-const maxBody = 4 << 10
-
 // Mount adds the routes:
 //
 //	POST   /v1/builds/{id}/demo-links         make a link (API key)
@@ -47,7 +45,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Delete("/v1/builds/{id}/demo-links/{link}", h.endLink)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(limit, sharedserver.BodyWithin(5*time.Second), h.fromPage)
+		r.Use(limit, h.fromPage)
 		for path, call := range map[string]http.HandlerFunc{"/v1/demos": h.start, "/v1/demos/{id}/state": h.state} {
 			r.Post(path, call)
 			r.Options(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -193,7 +191,7 @@ func (h HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func decode(r *http.Request, into any) error {
-	d := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	return d.Decode(into)
 }

@@ -28,6 +28,7 @@ func (e *env) api() http.Handler {
 	v.Add("key-of-maker", auth.Identity{WorkspaceID: maker, UserID: "maker"})
 	v.Add("key-of-other", auth.Identity{WorkspaceID: other, UserID: "other"})
 	r := chi.NewRouter()
+	r.Use(sharedserver.BodySize(server.LargerBodies))
 	HTTP{Service: e.pod(), Validator: v, Origins: []string{"https://site.example"}, Token: relayToken}.Mount(r)
 	server.New(server.Deps{Service: e.builds, Validator: v, DispatchToken: "dispatch"})(r)
 	return r
@@ -89,13 +90,15 @@ func TestHTTP(t *testing.T) {
 	if code, _, head := (call{"POST", "/v1/demos", start, map[string]string{"Origin": "https://evil.example"}}).to(h); code != 403 || head.Get("Access-Control-Allow-Origin") != "" {
 		t.Errorf("another website: %d %v", code, head)
 	}
-	for _, body := range []string{"", "[]", `{"reference":1}`, `{"reference":"x","more":1}`, `{"reference":"` + strings.Repeat("x", 5000) + `"}`} {
+	for _, body := range []string{"", "[]", `{"reference":1}`, `{"reference":"x","more":1}`} {
 		if code, _, _ := (call{"POST", "/v1/demos", body, page}).to(h); code != 400 {
 			t.Errorf("%.40q: %d", body, code)
 		}
 	}
-	if code, got, _ := (call{"POST", "/v1/demos", `{"reference":"nothing"}`, page}).to(h); code != 404 || got["error"] != "link_unknown" {
-		t.Errorf("%d %v", code, got)
+	for _, no := range []string{"nothing", strings.Repeat("x", 60<<10)} {
+		if code, got, _ := (call{"POST", "/v1/demos", `{"reference":"` + no + `"}`, page}).to(h); code != 404 || got["error"] != "link_unknown" {
+			t.Errorf("%.40q: %d %v", no, code, got)
+		}
 	}
 	code, demo, head := call{"POST", "/v1/demos", start, page}.to(h)
 	if code != 201 || demo["state"] != "waiting" || demo["app"] != "Shop" || head.Get("Cache-Control") != "no-store" {
@@ -144,14 +147,30 @@ func TestHTTP(t *testing.T) {
 	}
 }
 
-// Every visitor arrives with the same address of our own entry (measured). 12 of them, each
-// with a link of his own, must all get in.
-func TestHTTP_BodiesHaveATimeLimit(t *testing.T) {
-	h := newEnv(t).api()
-	w := &deadline{ResponseRecorder: httptest.NewRecorder()}
-	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/demos", strings.NewReader(`{"link":"x"}`)))
-	if left := time.Until(w.read); left < 4*time.Second || left > 5*time.Second {
-		t.Errorf("the body of a visitor has %s, want 5 s", left)
+// The routes of the demos take what every route takes, and have no other limit of their own.
+func TestHTTP_HowLargeABodyMayBe(t *testing.T) {
+	e := newEnv(t)
+	h := e.api()
+	_, reference := e.link(maker)
+	b := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator"))
+	key := map[string]map[string]string{"maker": bearer("key-of-maker"), "relay": bearer(relayToken)}
+	for _, c := range []struct {
+		path, body string
+		header     map[string]string
+		code       int // of a body that is just small enough
+	}{
+		{"/v1/builds/" + b.ID + "/demo-links", `{"artifact":"Shop.app.zip"}`, key["maker"], 201},
+		{"/internal/v1/demos/" + strings.Repeat("0", 32) + "/hold", `{"relay":"a:1"}`, key["relay"], 404},
+		{"/v1/demos/" + strings.Repeat("0", 32) + "/state", `{}`, nil, 404},
+		{"/v1/demos", `{"reference":"` + reference + `"}`, nil, 201}, // after the one that was too large: it used nothing up
+	} {
+		full := strings.Repeat(" ", 64<<10-len(c.body)) + c.body
+		if code, got, _ := (call{"POST", c.path, " " + full, c.header}).to(h); code != 413 || got["error"] != "too_large" {
+			t.Errorf("%s with more than 64 KB: %d %v", c.path, code, got)
+		}
+		if code, got, _ := (call{"POST", c.path, full, c.header}).to(h); code != c.code {
+			t.Errorf("%s with 64 KB: %d %v, want %d", c.path, code, got, c.code)
+		}
 	}
 }
 
@@ -182,17 +201,8 @@ type late struct{}
 
 func (late) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 
-// deadline remembers until when the body may be read.
-type deadline struct {
-	*httptest.ResponseRecorder
-	read time.Time
-}
-
-func (d *deadline) SetReadDeadline(t time.Time) error {
-	d.read = t
-	return nil
-}
-
+// Every visitor arrives with the same address of our own entry (measured). 12 of them, each
+// with a link of his own, must all get in.
 func TestHTTP_VisitorsWithOneAddress(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}

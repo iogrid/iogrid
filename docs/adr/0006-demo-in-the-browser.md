@@ -199,7 +199,8 @@ any of them can use is shared, and only a flood of calls lets one of them shut t
   builds keep theirs. Up to 2000 calls wait for one of the four, up to 3 s, in the order in which they came; whoever is one too many
   hears `503 busy` at once. So who calls faster than the four can answer, some thousand times a second, does keep visitors out for as
   long as he goes on. He does not reach the demos that run or begin: the keys that `demo-gateway` asks about have 2 places of their
-  own. The body of such a call has 5 s.
+  own. The body of a call has 64 KB and 20 s, as at most routes of the service, and a start takes its place only when it is
+  there.
 - **Sockets without a key:** 100 in each pod. When one more comes, the one that has been silent the longest has to go, at once and
   without the word that a WebSocket ends with: waiting for its answer would keep thousands of them in a flood. The page
   shows its key at once, so 100 silent sockets do not keep it out. Whoever wants to has to open 100 new ones within the one round

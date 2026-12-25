@@ -186,6 +186,7 @@ func table(t *testing.T) []service {
 				// The way from pod to pod has a listener of its own.
 				outside := r.health
 				r.health = pods
+				r.sizes(t, nil)
 				r.guarded(t, "GET", "/internal/v1/demos/"+strings.Repeat("0", 32)+"/view", "Authorization", "Bearer "+r.value["DEMO_GATEWAY_TOKEN"], "")
 				r.health = outside
 			},

@@ -23,6 +23,52 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
 )
 
+// The listener for the other pods waits for no body longer, and takes none larger, than the one
+// for the outside.
+func TestInternal_Bodies(t *testing.T) {
+	p := newEnv(t).pod()
+	path := "/internal/v1/demos/" + demoID + "/view"
+	for _, length := range []bool{true, false} {
+		for size, want := range map[int]int{64 << 10: http.StatusUnauthorized, 64<<10 + 1: http.StatusRequestEntityTooLarge} {
+			var body io.Reader = strings.NewReader(strings.Repeat(" ", size))
+			if !length {
+				body = io.MultiReader(body) // the client cannot ask this one
+			}
+			req, err := http.NewRequest("GET", "http://"+p.Self+path, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != want {
+				t.Errorf("%d bytes (their number is told: %v): %s, want %d", size, length, res.Status, want)
+			}
+		}
+	}
+
+	conn, err := net.Dial("tcp", p.Self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	begin := time.Now()
+	_ = conn.SetReadDeadline(begin.Add(100 * second))
+	if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("a body that never comes: %v", err)
+	}
+	_ = res.Body.Close()
+	if took := time.Since(begin); took < firstWithin*second {
+		t.Errorf("a body that never comes had only %s", took)
+	}
+}
+
 // The same demo with both sockets in one pod, and with one in another pod.
 func TestDemo(t *testing.T) {
 	for _, pods := range []int{1, 2} {

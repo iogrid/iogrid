@@ -26,6 +26,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -154,6 +155,9 @@ func (h *Hub) Public(r chi.Router) {
 // pod stops: the visitor of a demo that goes on here may have to connect again.
 func (h *Hub) Internal() http.Handler {
 	r := chi.NewRouter()
+	// As Run of shared/server has them for the other listener. The time stands first, because
+	// BodySize itself reads a body that does not say its length.
+	r.Use(sharedserver.BodyWithin(h.seconds(firstWithin)), sharedserver.BodySize(nil))
 	r.Get("/internal/v1/demos/{id}/{as}", h.passedOn)
 	return r
 }
