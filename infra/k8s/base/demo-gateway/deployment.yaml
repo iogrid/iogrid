@@ -32,6 +32,12 @@ spec:
         app.kubernetes.io/component: gateway
       annotations:
         prometheus.io/scrape: "true"
+        # Bumped by .github/workflows/coordinator-ci.yml on every
+        # push to main so the rolling update fires even when the
+        # image digest is cache-identical. Treated as an opaque
+        # ISO-8601 string by the deploy-bot — do not hand-edit
+        # unless you intend to roll the pods. Refs #335.
+        kubectl.kubernetes.io/restartedAt: "2026-12-25T06:06:29Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -49,7 +55,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demo-gateway
-          image: harbor.openova.io/iogrid/demo-gateway:latest
+          image: harbor.openova.io/iogrid/demo-gateway@sha256:8c3a0b15691c66e5b781fd6e18e9f65457a033320b4d6d4293884e677420881f
           imagePullPolicy: Always
           ports:
             - name: http
