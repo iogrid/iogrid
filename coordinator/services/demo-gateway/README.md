@@ -9,6 +9,10 @@ It has no database and writes nothing down. `build-gateway` owns the links, the 
 limits and the orders; this service asks it who may connect, and tells it when a picture came
 and when somebody left. Pictures, touches, keys and text are never in a log, a metric or a trace.
 
+The two may also find a direct way to each other. Then the pictures go past this service, and it only lets them find each
+other and counts (`internal/relay/direct.go`). What the visitor does still comes here, and so does the end: when one of the two
+sockets is gone, the direct way is too. No address is in a log or a metric.
+
 | Listener | Path | Who |
 |---|---|---|
 | `:8080` | `/v1/demos/{id}/view` | the visitor's browser: `Origin` on the list, his key in the first message |

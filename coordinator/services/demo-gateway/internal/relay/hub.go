@@ -91,8 +91,8 @@ type Hub struct {
 }
 
 type counters struct {
-	ended, pictures *prometheus.CounterVec
-	bytes           prometheus.Counter
+	ended, pictures, tries             *prometheus.CounterVec
+	bytes, directPictures, directBytes prometheus.Counter
 }
 
 // New makes a Hub.
@@ -108,6 +108,10 @@ func New(o Options) (*Hub, error) {
 			ended:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_demos_ended_total", Help: "Demos that ended in this pod, by reason."}, []string{"reason"}),
 			pictures: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_pictures_total", Help: "Pictures: sent, dropped for a slow visitor, or of the wrong kind."}, []string{"result"}),
 			bytes:    prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_picture_bytes_total", Help: "Bytes of the pictures that were sent."}),
+			tries: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "demo_gateway_direct_tries_total",
+				Help: "Tries of a direct way: begun, direct (the visitor sees the picture), failed before that, or lost after it. One that ends with its visitor is neither."}, []string{"result"}),
+			directPictures: prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_direct_pictures_total", Help: "Pictures that went directly, as the devices say."}),
+			directBytes:    prometheus.NewCounter(prometheus.CounterOpts{Name: "demo_gateway_direct_picture_bytes_total", Help: "Bytes of the pictures that went directly, as the devices say."}),
 		}}
 	if o.Registerer != nil {
 		gauge := func(name, help string, v func() int) prometheus.Collector {
@@ -117,7 +121,7 @@ func New(o Options) (*Hub, error) {
 				return float64(v())
 			})
 		}
-		for _, c := range []prometheus.Collector{h.count.ended, h.count.pictures, h.count.bytes,
+		for _, c := range []prometheus.Collector{h.count.ended, h.count.pictures, h.count.bytes, h.count.tries, h.count.directPictures, h.count.directBytes,
 			gauge("demo_gateway_demos", "Demos that this pod has.", func() int { return len(h.sessions) }),
 			gauge("demo_gateway_sockets", "Sockets of visitors and devices, those passed on included.", func() int { return h.sockets }),
 			gauge("demo_gateway_strangers", "Visitors who have not shown a key yet.", func() int { return len(h.strangers) }),
