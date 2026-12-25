@@ -46,4 +46,9 @@ an alarm says so. The address may hold a key: no log and no error names it.
 
 The tests of `internal/payer` need PostgreSQL (`DATABASE_URL`) and the tag `integration`;
 `scripts/go-integration.sh` runs them with those of every other service. The chain is the stand-in
-of `internal/fakechain`. Nothing here has run against a real validator yet.
+of `internal/fakechain`. `TestARealNode` asks a real node of the test network the questions of a
+round, and sends nothing. It runs by hand:
+
+```bash
+SOLANA_REAL_NODE=https://api.devnet.solana.com SOLANA_REAL_TOKEN=<the token> go test -run TestARealNode -v ./internal/chain/
+```

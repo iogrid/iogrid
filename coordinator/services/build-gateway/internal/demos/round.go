@@ -53,7 +53,9 @@ func (s *Service) Run(ctx context.Context) {
 // when it is gone. Whoever waits in the line does not lose his place by that: his page cannot
 // come back before the lease is over, so his time to do it begins there. Who has an order keeps his
 // phone also with a closed page: its maker pays for it, and ends it. No row here counts how long
-// a phone has run. Without the program for
+// a phone has run. But when nobody has ever come (the answer to the start was lost, and the key with
+// it) nobody should pay: viewer_seen_at is still the moment of the start then, and only then, because
+// Hold and StateFor write down each first visit. Without the program for
 // Android nobody waits for such a phone any more, but whoever has one keeps it.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
@@ -62,6 +64,7 @@ SELECT id, CASE
          AND (SELECT platform FROM build_gateway_demo_links l WHERE l.id = link_id) = 'android' THEN 'switched_off'
     WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
     WHEN order_id IS NULL AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
+    WHEN viewer_seen_at = created_at AND created_at + $2::interval < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
   END AS why
