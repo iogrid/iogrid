@@ -211,8 +211,7 @@ for (const [name, platform, options] of PHONES) {
     const menu = page.getByRole("dialog", { name: "Corner shop" });
     await expect(page.getByRole("timer"), "no clock").toHaveCount(0);
     await expect(menu.getByRole("button", { name: "End the demo" }), "found without a search").toBeInViewport({ ratio: 1 });
-    await expect(menu.getByText("If you close this page, the demo ends soon after.")).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText(/goes on until/), "not true yet").toHaveCount(0);
+    await expect(menu.getByText("If you only close this page, the phone goes on: open the same link in this browser to come back.")).toBeInViewport({ ratio: 1 });
     await expect(menu.getByRole("button", { name: "Full screen" }), "it is there already, or never").toHaveCount(0);
     await page.waitForTimeout(400); // it slides in
     await keep(page, `${name}-4-menu`);
@@ -409,9 +408,8 @@ test("the page is loaded again while he waits, and the question can be seen", as
   await end();
 });
 
-test("the way back of an Android phone is the app's, and the last minute shows itself", async ({ browser }) => {
+test("the way back of an Android phone is the app's, and a question to him is there to tap", async ({ browser }) => {
   const phone = await PretendPhone.start(browser, "android");
-  phone.now.left_seconds = 63;
   const { page, cdp, start, end } = await visitor(browser, phone, PHONES[3]![2]);
   await start();
   const back = async () => {
@@ -430,13 +428,11 @@ test("the way back of an Android phone is the app's, and the last minute shows i
   await back();
   await expect(menu).toBeHidden();
   await expect(glass(page), "he is still there").toBeVisible();
-  await expect(dot(page)).toHaveText(/^0:5\d$/);
-  await keep(page, "android-last-minute");
   phone.tell({ t: "warning", reason: "idle", seconds: 30 });
   await expect(page.getByRole("button", { name: "I am still here" })).toBeInViewport({ ratio: 1 });
   await keep(page, "android-nobody-touches-it");
   await accessible(page, "the warning");
-  phone.tell({ ...phone.now, t: "demo", state: "ended", reason: "idle" });
+  phone.tell({ ...phone.now, t: "demo", state: "ended", reason: "idle", idle_seconds: 900 });
   await expect(page.getByRole("heading", { name: "The demo has ended." })).toBeVisible();
   await expect(page.getByText(/nobody touched it for 15 minutes/)).toBeVisible();
   await expect(page.getByRole("banner"), "the website is back").toBeVisible();

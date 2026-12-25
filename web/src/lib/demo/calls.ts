@@ -114,6 +114,8 @@ export function lostOne(reference?: string): Memory | undefined {
 export function takeReference(): string | undefined {
   const { hash } = window.location;
   if (!hash) return undefined;
-  window.history.replaceState(window.history.state, "", window.location.pathname);
+  // The framework keeps the address in its state too.
+  const state = JSON.stringify(window.history.state).split(hash).join("");
+  window.history.replaceState(JSON.parse(state), "", window.location.pathname);
   return referenceIn(hash) ?? "";
 }

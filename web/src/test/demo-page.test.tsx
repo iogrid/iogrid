@@ -190,6 +190,13 @@ describe("a link to a demo", () => {
     expect(window.location.hash, "and it leaves the address again").toBe("");
   });
 
+  it("the link stays in nothing that the history of the browser holds, and the framework keeps its own state", () => {
+    window.history.replaceState({ tree: ["", `/demo#${REFERENCE}`], n: 1 }, "", `/demo#${REFERENCE}`);
+    render(<Demo buildUrl="https://build.example" />);
+    expect(window.location.hash).toBe("");
+    expect(window.history.state).toEqual({ tree: ["", "/demo"], n: 1 });
+  });
+
   it("back at a demo that is over he can open a new one. Who was told of his demo hears that it is gone", async () => {
     sessionStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d1", key: "k" }));
     open("");

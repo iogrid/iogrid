@@ -49,6 +49,7 @@ export function Before(props: BeforeProps) {
 /** On a phone, and in the window of its own: as if the app lay there already. The wait that follows has the same face (full-view.tsx). */
 function Front({ ready, onStart, apart, onApart }: BeforeProps) {
   const how = React.useRef<HTMLDialogElement>(null);
+  // What he holds in his hand is asked only when he reads it: our server draws this too.
   const [reads, setReads] = React.useState(false);
   const address = React.useId();
   return (
@@ -83,7 +84,7 @@ function Front({ ready, onStart, apart, onApart }: BeforeProps) {
           <Address />
           <Apart ready={ready} apart={apart} onApart={onApart} />
           <h3 className="mt-6 font-semibold">What happens</h3>
-          <Steps begin={isPhone() ? "You tap Open." : "You press Open."} />
+          <Steps begin={reads && !isPhone() ? "You press Open." : "You tap Open."} />
           <h3 className="mt-6 font-semibold">Good to know</h3>
           <GoodToKnow />
           {/* Plain links, as in the frame of the website (visitor-page.tsx). */}

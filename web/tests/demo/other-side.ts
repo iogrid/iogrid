@@ -254,7 +254,7 @@ export class OtherSide {
   private hears(m: ToServer): void {
     switch (m.t) {
       case "view":
-        this.tell({ t: "demo", state: "running", app: "Shop", waited_seconds: 5, left_seconds: 600 });
+        this.tell({ t: "demo", state: "running", app: "Shop", waited_seconds: 5 });
         this.play();
         this.tell({ t: "state", state: "running" });
         if (this.ways) this.allow(true);

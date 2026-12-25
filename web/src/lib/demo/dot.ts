@@ -13,6 +13,8 @@ export interface Spot {
 
 /** A stripe beside the picture that is so wide holds the button. */
 const FITS = 28;
+/** And no farther from the picture than this: on a wide screen nobody would find it. */
+const FROM_PICTURE = 40;
 /** From the edge of the screen to the middle of the button. */
 const FROM_EDGE = 20;
 /** The corners of phones are round: so far from the side, the lowest line is seen on each of them. */
@@ -27,7 +29,7 @@ const LOWEST = 17;
 export function restsAt(room: Size, shape: number): Spot {
   const beside = (room.width - Math.min(room.width, room.height * shape)) / 2;
   const below = (room.height - Math.min(room.height, room.width / shape)) / 2;
-  if (beside >= FITS) return { x: room.width - beside / 2, y: room.height * 0.6 };
+  if (beside >= FITS) return { x: room.width - Math.max(beside / 2, beside - FROM_PICTURE), y: room.height * 0.6 };
   if (below >= FITS) return { x: room.width - FROM_CORNER, y: room.height - below / 2 };
   return { x: room.width - FROM_CORNER, y: room.height - LOWEST };
 }

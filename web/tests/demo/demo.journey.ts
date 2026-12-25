@@ -1,15 +1,16 @@
 /**
  * The whole way of a visitor who does not have the phone (ADR 0006): he opens a link, presses
- * Start, sees the picture move, taps and sees the change. Everything is real but the Mac and
+ * Open, sees the picture move, taps and sees the change. Everything is real but the Mac and
  * what it shows (stage.ts).
  */
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { chromium, devices, expect, test, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 
 import { freePort } from "../../../scripts/free-port.mjs";
+import { dot, ends, lines, openPhone, press, starts } from "./pages";
 import { startStage, type Stage } from "./stage";
 
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
@@ -49,21 +50,6 @@ const hasColour = (page: Page, part: keyof typeof COLOURS) =>
     }, `the picture of "${part}"`)
     .toBe(true);
 
-/** A phone has nothing but the app on its screen: all else lies behind one button. */
-const dot = (page: Page) => page.getByRole("button", { name: /^(.* left\. )?Menu$/ });
-const menu = async (page: Page) => {
-  if (await dot(page).isVisible()) await dot(page).click();
-};
-const press = async (page: Page, name: string) => {
-  await menu(page);
-  await page.getByRole("button", { name, exact: true }).click();
-};
-const starts = (page: Page) => page.getByRole("button", { name: /^(Start|Open)$/ });
-const ends = async (page: Page) => {
-  await press(page, "End the demo");
-  await page.getByRole("button", { name: "End it" }).click();
-};
-
 /** The notice over the old picture. A screen reader has the same words in a place of its own. */
 const opens = (page: Page) => page.locator("p:not([role])", { hasText: /^The app is opening\.$/ });
 
@@ -84,15 +70,16 @@ async function accessible(page: Page, what: string) {
 const keep = (page: Page, name: string) =>
   process.env.DEMO_PICTURES ? page.screenshot({ path: path.join(process.env.DEMO_PICTURES, `${name}.png`) }) : undefined;
 
-/** Everything that the page must never do is looked at during the whole visit. */
+/** Everything that the page and the window with the phone must never do is looked at during the whole visit. */
 async function visitor(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
-  const page = await context.newPage();
-  return { context, page, wrong: await watch(page) };
+  const wrong: string[] = [];
+  context.on("page", (page) => watch(page, wrong));
+  await context.addInitScript(countsTheLocks);
+  return { context, page: await context.newPage(), wrong };
 }
 
-async function watch(page: Page) {
-  const wrong: string[] = [];
+function watch(page: Page, wrong: string[]) {
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
     // The first is about this test, which looks into the canvas. The second is what Chromium
@@ -106,17 +93,17 @@ async function watch(page: Page) {
     const { origin, hash, href } = new URL(r.url());
     if (![stage.site, stage.outside].includes(origin) || (hash && !r.isNavigationRequest())) wrong.push(`asked ${href}`);
   });
-  // Which locks on the screen the page has, for as long as this document lives.
-  await page.addInitScript(() => {
-    const all: WakeLockSentinel[] = [];
-    const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
-    navigator.wakeLock.request = async (what) => {
-      all.push(await ask(what));
-      return all.at(-1)!;
-    };
-    Object.assign(window, { held: () => all.filter((l) => !l.released).length });
-  });
-  return wrong;
+}
+
+/** Runs in the page: which locks on the screen it has, for as long as this document lives. */
+function countsTheLocks() {
+  const all: WakeLockSentinel[] = [];
+  const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
+  navigator.wakeLock.request = async (what) => {
+    all.push(await ask(what));
+    return all.at(-1)!;
+  };
+  Object.assign(window, { held: () => all.filter((l) => !l.released).length });
 }
 
 /**
@@ -137,7 +124,10 @@ async function phoneThatLocks() {
     await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: true, screenOrientation });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await cdp.send("Emulation.setUserAgentOverride", { userAgent });
-    return { page, cdp, wrong: await watch(page) };
+    const wrong: string[] = [];
+    watch(page, wrong);
+    await page.addInitScript(countsTheLocks);
+    return { page, cdp, wrong };
   };
   const behind = await context.newPage();
   return { tab, behind, off: () => browser.close().then(() => started.close()) };
@@ -150,25 +140,30 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
   phone: devices["Pixel 7"],
 })) {
   test(`a visitor on a ${name}`, async ({ browser }) => {
-    const { context, page, wrong } = await visitor(browser, options);
+    const visit = await visitor(browser, options);
+    const { context, wrong } = visit;
+    let { page } = visit;
     const link = await stage.link();
     const reference = link.split("#")[1]!;
     const before = stage.asked.length;
     await page.goto(link);
-    const start = starts(page);
-    await expect(start).toBeEnabled();
-    await expect(start, "seen without scrolling").toBeInViewport();
+    await expect(starts(page)).toBeEnabled();
+    await expect(starts(page), "seen without scrolling").toBeInViewport();
     expect(page.url()).toBe(`${stage.site}/demo`);
-    expect(stage.asked.slice(before), "before Start nothing is asked").toEqual([]);
+    expect(stage.asked.slice(before), "before he opens it nothing is asked").toEqual([]);
     await accessible(page, "the start");
     await keep(page, `${name}-1-start`);
 
-    await start.click();
+    // From here on `page` is where the phone is.
+    const first = page;
+    page = await openPhone(first);
+    const itself = page === first;
+    if (!itself) await expect(first.getByRole("heading", { name: "The phone is open in its own window." })).toBeVisible();
     await expect(page.getByRole("status").first()).toHaveText(/next in line|free Mac/);
     await expect(page.getByRole("progressbar", { name: "Start of the demo" })).toBeVisible();
     await expect(page.locator("[aria-current=step]")).toHaveText(/In line|Fresh machine/);
     await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
-    await expect(page.getByText(options.isMobile ? "Stay on this page: it keeps your screen on." : /^Leave this page open\./)).toBeVisible();
+    await expect(page.getByText(options.isMobile ? "Stay on this page: it keeps your screen on." : /^Leave this open\./)).toBeVisible();
     await accessible(page, "while it waits");
     await keep(page, `${name}-2-waiting`);
 
@@ -177,13 +172,9 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await expect(page).toHaveTitle(/^Shop is ready/);
     await hasColour(page, "start");
     await isLive(page);
-    if (!options.isMobile) {
-      const icons = await page.getByRole("group", { name: "iPhone" }).locator("svg").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().width));
-      expect(icons, "each button has room for its icon").toEqual([16, 16, 16, 16, 16]);
-    }
     // The keyboard is where it is needed.
     await expect(screen(page)).toBeFocused();
-    await expect(page.getByRole("button", { name: "Back" }), "an iPhone has none").toHaveCount(0);
+    if (!itself) await expect(first).toHaveTitle(/^Shop is ready/);
     await accessible(page, "while it runs");
     await keep(page, `${name}-3-running`);
 
@@ -201,14 +192,13 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     // Typing. On a phone he asks for his own keyboard: the app's is in the picture.
     const waitsForText = page.getByText("The app is waiting for text.");
     await tap(0.5, 0.8);
-    if (options.isMobile) {
+    if (itself) {
       await press(page, "Use your own keyboard");
       await expect(waitsForText).toBeVisible();
       await page.getByLabel("Type into the app").pressSequentially("hi");
       await hasColour(page, "typed");
       await page.getByRole("button", { name: "Close the text field" }).tap();
     } else {
-      await expect(waitsForText).toBeVisible();
       await screen(page).press("h");
       await hasColour(page, "typed");
     }
@@ -263,10 +253,6 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await press(page, "Turn");
     await hasColour(page, "wide");
     expect((await shows(page)).size).toBe("874x402");
-    if (!options.isMobile) {
-      const frame = await screen(page).evaluate((c) => c.parentElement!.offsetHeight - c.offsetHeight);
-      expect(frame, "the frame turns with the picture").toBeLessThan(30);
-    }
     await keep(page, `${name}-5-turned`);
     await press(page, "Turn");
     await hasColour(page, "start");
@@ -287,23 +273,26 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     // Somebody else with the same link waits for his turn.
     const other = await visitor(browser);
     await other.page.goto(link);
-    await other.page.getByRole("button", { name: "Start" }).click();
-    await expect(other.page.getByRole("heading", { name: "Someone is using this link right now." })).toBeVisible();
+    for (const where of [await openPhone(other.page), other.page]) {
+      await expect(where.getByRole("heading", { name: "Someone is using this link right now." })).toBeVisible();
+    }
     await other.context.close();
 
     await press(page, "End the demo");
     await accessible(page, "the question before the end");
     await page.getByRole("button", { name: "End it" }).click();
-    await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
-    await expect.poll(() => keepsTheScreenOn(page), "the lock ends with the demo").toBe(false);
-    await accessible(page, "the end");
-    await keep(page, `${name}-7-end`);
+    await expect(first.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
+    if (itself) await expect.poll(() => keepsTheScreenOn(page), "the lock ends with the demo").toBe(false);
+    else await expect.poll(() => page.isClosed(), "its window is not needed any more").toBe(true);
+    await accessible(first, "the end");
+    await keep(first, `${name}-7-end`);
     expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
 
     expect(wrong, "what the page must not do").toEqual([]);
     const logs = stage.log() + mac.said() + stage.asked.join("\n");
-    const viewerKey = await page.evaluate(() => sessionStorage.getItem("iogrid-demo"));
-    expect(viewerKey).toBe(JSON.stringify({ reference }));
+    const left = await first.evaluate(() => JSON.parse(sessionStorage.getItem("iogrid-demo")!) as Record<string, string>);
+    expect(Object.keys(left), "no key of the demo that is over").toEqual(itself ? ["reference"] : ["reference", "own"]);
+    expect(left.reference).toBe(reference);
     for (const secret of [reference, mac.key]) expect(logs).not.toContain(secret);
     await context.close();
   });
@@ -397,7 +386,9 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
   phone: { ...devices["Pixel 7"], colorScheme: "dark" },
 })) {
   test(`an app for Android has the button of its phone, on a ${name}`, async ({ browser }) => {
-    const { context, page, wrong } = await visitor(browser, options);
+    const visit = await visitor(browser, options);
+    const { context, wrong } = visit;
+    let { page } = visit;
     await page.goto(await stage.link("android"));
     await expect(starts(page), "seen without scrolling").toBeInViewport();
     const lacks = page.getByText("This Android phone has no Google services:");
@@ -406,8 +397,9 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       await expect(page.getByText("A simulated Android phone has no Google services:"), "he can know it before he tries").toBeVisible();
       await page.keyboard.press("Escape");
     }
-    await starts(page).click();
-    if (!options.isMobile) await expect(lacks, "he knows it before he tries").toBeVisible();
+    const first = page;
+    page = await openPhone(first);
+    await expect(page.getByRole("progressbar")).toBeVisible();
     await accessible(page, "while an Android phone is waited for");
     await keep(page, `${name}-20-android-waiting`);
 
@@ -415,24 +407,17 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await expect(screen(page)).toBeVisible({ timeout: 30_000 });
     await hasColour(page, "start");
     await isLive(page);
-    if (options.isMobile) {
-      await keep(page, `${name}-21-android-app`);
-      await dot(page).tap();
-    } else {
-      const buttons = page.getByRole("group", { name: "Android phone" }).getByRole("button");
-      await expect(buttons).toHaveText(["Back", "Turn", "Two fingers", "Tap with keys", "Start the app again", "End the demo"]);
-      const sizes = await buttons.evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => r.width >= 44 && r.height >= 44));
-      expect(sizes, "large enough for a finger").toEqual(Array(6).fill(true));
-    }
+    await keep(page, `${name}-21-android-app`);
+    await dot(page).click();
+    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Start the app again"]);
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");
     await keep(page, `${name}-21-android-running`);
 
     // Into the app and back.
-    const back = page.getByRole("button", { name: "Back", exact: true });
+    await page.keyboard.press("Escape");
     if (options.isMobile) {
-      await page.keyboard.press("Escape");
       await screen(page).tap();
       await hasColour(page, "tapped");
       await page.goBack(); // what his phone does when he goes back
@@ -445,20 +430,23 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
       // First with the mouse, then with the keys alone.
       await screen(page).click();
       await hasColour(page, "tapped");
-      await back.click();
+      await press(page, "Back");
       await hasColour(page, "start");
+      await expect(screen(page), "he goes on in the app").toBeFocused();
       await screen(page).click();
       await hasColour(page, "tapped");
-      await screen(page).focus();
       await page.keyboard.press("Tab");
-      await expect(back, "the first one after the screen").toBeFocused();
+      await expect(dot(page), "the first one after the screen").toBeFocused();
+      await page.keyboard.press("Enter");
+      const back = page.getByRole("button", { name: "Back", exact: true });
+      for (let i = 0; i < 5 && !(await back.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+      await expect(back).toBeFocused();
       await page.keyboard.press("Enter");
       await hasColour(page, "start");
-      await expect(back, "so that he can press it again").toBeFocused();
     }
 
     await ends(page);
-    await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
+    await expect(first.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
     expect(await mac.ended).toBe(0);
     expect(wrong).toEqual([]);
     await context.close();
@@ -467,18 +455,20 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
 test("a browser without WebCodecs gets JPEG", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser);
-  await page.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder"));
+  await context.addInitScript(() => Reflect.deleteProperty(window, "VideoDecoder"));
   await page.goto(await stage.link());
-  await page.getByRole("button", { name: "Start" }).click();
+  const phone = await openPhone(page);
   const mac = await stage.mac();
-  await hasColour(page, "start");
-  await isLive(page);
-  await screen(page).click();
-  await hasColour(page, "tapped");
-  // The machine is gone, and he is told so.
+  await hasColour(phone, "start");
+  await isLive(phone);
+  await screen(phone).click();
+  await hasColour(phone, "tapped");
+  // The machine is gone, and he is told so, wherever he looks.
   mac.signal("SIGKILL");
-  await expect(page.getByRole("heading", { name: "The machine stopped responding." })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start again" })).toBeVisible();
+  for (const where of [phone, page]) {
+    await expect(where.getByRole("heading", { name: "The machine stopped responding." })).toBeVisible();
+    await expect(where.getByRole("button", { name: "Start again" })).toBeVisible();
+  }
   expect(wrong).toEqual([]);
   await context.close();
 });
@@ -524,18 +514,29 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
 });
 
 test("only with the keyboard, and without movement", async ({ browser }) => {
-  const { context, page, wrong } = await visitor(browser, { reducedMotion: "reduce", colorScheme: "dark" });
-  await page.goto(await stage.link());
-  const press = async (name: string, key = "Enter") => {
-    const goal = page.getByRole("button", { name, exact: true });
+  const { context, page: first, wrong } = await visitor(browser, { reducedMotion: "reduce", colorScheme: "dark" });
+  await first.goto(await stage.link());
+  let page = first;
+  const goTo = async (goal: Locator, key = "Enter") => {
     await expect(goal).toBeEnabled();
     for (let i = 0; i < 20 && !(await goal.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
     await expect(goal).toBeFocused();
-    const ring = await goal.evaluate((e) => getComputedStyle(e).boxShadow !== "none" || getComputedStyle(e).outlineStyle !== "none");
-    expect(ring, `${name} shows that it has the focus`).toBe(true);
+    // In the menu the whole line has the ring.
+    const ring = await goal.evaluate((e) =>
+      [e, e.closest("div")!].map((x) => getComputedStyle(x)).some((s) => (s.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*(, )?)+$/.test(s.boxShadow)) || s.outlineStyle !== "none"),
+    );
+    expect(ring, "it shows that it has the focus").toBe(true);
     await page.keyboard.press(key);
   };
-  await press("Start");
+  const press = async (name: string, key = "Enter") => {
+    await goTo(dot(page), key);
+    const line = page.getByRole("dialog").getByRole("button", { name, exact: true });
+    if (!(await line.isVisible())) await goTo(page.getByRole("dialog").locator("summary"));
+    await goTo(line, key);
+  };
+  const window = first.waitForEvent("popup");
+  await goTo(starts(first));
+  page = await window;
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   const mac = await stage.mac();
   await expect(screen(page)).toBeFocused();
@@ -543,7 +544,8 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-8-dark");
   await page.keyboard.type("x");
   await hasColour(page, "typed");
-  await press("Start the app again", "Space"); // Tab leaves the screen
+  await press("Start the app again", "Space"); // Tab leaves the screen, and the menu gives it back
+  await expect(screen(page)).toBeFocused();
   await expect(opens(page)).toBeInViewport({ ratio: 1 });
   await accessible(page, "while the app opens, in the dark");
   await hasColour(page, "start");
@@ -566,22 +568,26 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
   await keep(page, "computer-11-keys");
   await page.keyboard.press("Enter");
   await hasColour(page, "tapped");
+  await press("Use a text field");
   await expect(page.getByText("The app is waiting for text."), "the tap was where the point is").toBeVisible();
+  await expect(page.getByLabel("Type into the app")).toBeFocused();
+  await goTo(page.getByRole("button", { name: "Close the text field" }));
   await press("Start the app again", "Space");
   await hasColour(page, "start");
-  for (let i = 0; i < 20 && !(await screen(page).evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Shift+Tab");
   await expect(screen(page)).toBeFocused();
   await page.keyboard.press("Shift+ArrowUp");
   await hasColour(page, "tapped");
   await page.keyboard.type("y");
   await hasColour(page, "typed");
+  await goTo(dot(page));
+  await page.keyboard.press("Escape");
+  await expect(dot(page), "the menu gives the focus back").toBeFocused();
   await press("End the demo");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "End the demo" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "End it" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await press("End the demo");
+  await goTo(page.getByRole("button", { name: "End it" }));
+  await expect(first.getByRole("heading", { name: "You have ended the demo." })).toBeFocused();
   await mac.ended;
   expect(wrong).toEqual([]);
   await context.close();
@@ -590,7 +596,7 @@ test("only with the keyboard, and without movement", async ({ browser }) => {
 test("with the few colours of the browser a button is still one", async ({ browser }) => {
   const { context, page } = await visitor(browser, { forcedColors: "active" });
   await page.goto(await stage.link());
-  const start = page.getByRole("button", { name: "Start" });
+  const start = starts(page);
   await expect(start).toBeEnabled();
   expect(await start.evaluate((e) => getComputedStyle(e).borderTopWidth)).toBe("1px");
   await keep(page, "computer-12-forced-colours");
@@ -602,10 +608,11 @@ test("a link that cannot work", async ({ browser }) => {
   await page.goto(`${stage.site}/demo`);
   await expect(page.getByRole("heading", { name: "This link is incomplete." })).toBeVisible();
   await page.goto(`${stage.site}/demo#${"x".repeat(43)}`);
-  await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByRole("heading", { name: "This link does not work." })).toBeVisible();
-  await accessible(page, "a link that does not work");
-  await keep(page, "computer-9-unknown-link");
+  for (const where of [await openPhone(page), page]) {
+    await expect(where.getByRole("heading", { name: "This link does not work." })).toBeVisible();
+    await accessible(where, "a link that does not work");
+    await keep(where, `computer-9-unknown-link-${where === page ? "page" : "window"}`);
+  }
   // The answer of 404 is written into the console by the browser itself.
   expect(wrong.filter((w) => !w.includes("404"))).toEqual([]);
   // The other pages have nothing of this one, and nothing leads to it yet.
