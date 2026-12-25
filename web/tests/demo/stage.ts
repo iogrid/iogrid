@@ -27,24 +27,55 @@ const services = path.join(root, "coordinator/services");
 
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 
-export const startStage = (settings: Record<string, string> = {}) => onFreePorts(() => begin(settings));
+/** `inner`: the direct way takes the addresses of this machine. Without it, it needs real STUN servers. */
+export const startStage = (settings: Record<string, string> = {}, inner = true) => onFreePorts(() => begin(settings, inner));
 
-async function begin(settings: Record<string, string>) {
+/** This website as in its image. It takes `outside` for the address of the two services. */
+function website(port: number, tmp: string, outside: string) {
+  const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
+  return new Service("web", port, { file: process.execPath, args, cwd }, {
+    PORT: String(port),
+    HOSTNAME: "127.0.0.1",
+    AUTH_URL: `http://localhost:${port}`,
+    AUTH_TRUST_HOST: "true",
+    AUTH_SECRET: randomBytes(24).toString("hex"),
+    IOGRID_BUILD_URL: outside,
+  }, "/healthz");
+}
+
+/** Only the website, for a test that stands in for all the rest. It needs `pnpm build`, and nothing else. */
+export const startWebsite = (outside: string) =>
+  onFreePorts(async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
+    const port = await freePort();
+    const web = website(port, tmp, outside);
+    const stop = async () => {
+      await web.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    };
+    await web.start().catch(async (err: unknown) => {
+      await stop();
+      throw err;
+    });
+    return { site: `http://localhost:${port}`, log: () => web.log(), stop };
+  });
+
+async function begin(settings: Record<string, string>, inner: boolean) {
   const s3 = process.env.BUILD_GATEWAY_TEST_S3_ENDPOINT;
   if (!s3) throw new Error("run this behind scripts/with-s3.sh");
   const tmp = mkdtempSync(path.join(tmpdir(), "demo-"));
-  const program = (service: string, pkg: string, to: string) =>
-    execFileSync("go", ["build", "-o", to, pkg], {
-      cwd: path.join(services, service),
+  const program = (folder: string, pkg: string, to: string) =>
+    execFileSync("go", ["build", ...(inner ? ["-tags", "demo_inner"] : []), "-o", to, pkg], {
+      cwd: path.join(root, folder),
       env: { ...process.env, GOWORK: "off", CGO_ENABLED: "0" },
       stdio: "inherit",
     });
-  program("build-gateway", "./cmd/build-gateway", path.join(tmp, "build-gateway"));
-  program("demo-gateway", "./cmd/demo-gateway", path.join(tmp, "demo-gateway"));
+  program("coordinator/services/build-gateway", "./cmd/build-gateway", path.join(tmp, "build-gateway"));
+  program("coordinator/services/demo-gateway", "./cmd/demo-gateway", path.join(tmp, "demo-gateway"));
 
   const kit = path.join(tmp, "kit");
   mkdirSync(kit);
-  program("demo-gateway", "./internal/made-up-device", path.join(kit, "made-up-device"));
+  program("demo-device", "./internal/made-up-device", path.join(kit, "made-up-device"));
   for (const f of ["run.sh", "recording.bin"]) copyFileSync(path.join(services, "demo-gateway/testdata", f), path.join(kit, f));
   execFileSync("tar", ["-czf", path.join(tmp, "kit.tar.gz"), "-C", kit, "."]);
 
@@ -85,6 +116,7 @@ async function begin(settings: Record<string, string>) {
       BUILD_GATEWAY_DEMO_PAGE_URL: `${site}/demo`,
       BUILD_GATEWAY_DEMO_DEVICE_URL: outside.replace("http", "ws"),
       BUILD_GATEWAY_DEMO_KIT: path.join(tmp, "kit.tar.gz"),
+      BUILD_GATEWAY_DEMO_STUN: "stun.invalid:3478", // nobody outside is asked
       ...settings,
     }),
     demos: run("demo-gateway", demos, {
@@ -93,17 +125,7 @@ async function begin(settings: Record<string, string>) {
       BUILD_GATEWAY_URL: `http://127.0.0.1:${builds}`,
       DEMO_GATEWAY_ORIGINS: site,
     }),
-    web: (() => {
-      const { site: cwd, args } = layOut(path.join(root, "web"), path.join(tmp, "web"));
-      return new Service("web", web, { file: process.execPath, args, cwd }, {
-        PORT: String(web),
-        HOSTNAME: "127.0.0.1",
-        AUTH_URL: site,
-        AUTH_TRUST_HOST: "true",
-        AUTH_SECRET: randomBytes(24).toString("hex"),
-        IOGRID_BUILD_URL: outside,
-      }, "/healthz");
-    })(),
+    web: website(web, tmp, outside),
   };
   const front = await startEdge(edge, { builds, demos });
 
@@ -156,8 +178,8 @@ async function begin(settings: Record<string, string>) {
       return link.url;
     },
 
-    /** The Mac takes the next order, and runs its script until the end. */
-    async mac() {
+    /** The Mac takes the next order, and runs its script until the end. `owner`: what he has set on it. */
+    async mac(owner: Record<string, string> = {}) {
       type Order = { id: string; status: string };
       let order: Order | undefined;
       let job = { env: {} as Record<string, string>, secrets: {} as Record<string, string>, source_sha256: "" };
@@ -177,13 +199,13 @@ async function begin(settings: Record<string, string>) {
       execFileSync("tar", ["-xzf", `${dir}.tar.gz`, "-C", dir]);
       await status(id, "running");
       await sleep(1500); // the machine starts
-      const child = spawn("bash", ["demo/run.sh"], { cwd: dir, env: { ...process.env, ...job.env, ...job.secrets } });
+      const child = spawn("bash", ["demo/run.sh"], { cwd: dir, env: { ...process.env, ...owner, ...job.env, ...job.secrets } });
       let said = "";
       child.stdout.on("data", (d) => (said += d));
       child.stderr.on("data", (d) => (said += d));
       const ended = new Promise<number>((done) => child.once("exit", (code) => done(code ?? -1)));
       void ended.then((code) => status(id, code === 0 ? "succeeded" : "failed", code).catch(() => {}));
-      return { ended, kill: () => child.kill("SIGKILL"), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
+      return { ended, signal: (s: NodeJS.Signals) => child.kill(s), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
     },
   };
 }

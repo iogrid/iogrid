@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -30,7 +30,6 @@ import (
 type AddressHandler struct {
 	store store.Store
 	known homeaddr.Known
-	log   *slog.Logger
 
 	mu     sync.Mutex
 	counts map[string]*ownerCount
@@ -49,19 +48,21 @@ type ownerCount struct {
 }
 
 // NewAddressHandler returns the handler. known are the carrier NATs that the
-// operator has named; log may be nil.
-func NewAddressHandler(s store.Store, known homeaddr.Known, log *slog.Logger) *AddressHandler {
-	if log == nil {
-		log = slog.Default()
-	}
-	return &AddressHandler{store: s, known: known, log: log, counts: map[string]*ownerCount{}}
+// operator has named.
+func NewAddressHandler(s store.Store, known homeaddr.Known) *AddressHandler {
+	return &AddressHandler{store: s, known: known, counts: map[string]*ownerCount{}}
 }
 
 func (h *AddressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	address := server.ClientIP(r.Header, r.RemoteAddr)
-	if !h.ofOneHome(r, address) {
+	one, err := h.ofOneHome(r, address)
+	if err != nil {
+		writeFailure(w, r, http.StatusServiceUnavailable, fmt.Errorf("tell a home its address: %w", err))
+		return
+	}
+	if !one {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": "the address of this home cannot be told now",
@@ -71,19 +72,15 @@ func (h *AddressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"address": address})
 }
 
-func (h *AddressHandler) ofOneHome(r *http.Request, address string) bool {
+func (h *AddressHandler) ofOneHome(r *http.Request, address string) (bool, error) {
 	if _, err := netip.ParseAddr(address); err != nil {
-		return false
+		return false, nil
 	}
 	if h.known.Contains(address) {
-		return true
+		return true, nil
 	}
 	owners, err := h.owners(r.Context(), address)
-	if err != nil {
-		h.log.Warn("telling a home its address failed", slog.String("error", err.Error()))
-		return false
-	}
-	return owners < homeaddr.Shared
+	return owners < homeaddr.Shared, err
 }
 
 // owners returns how many owners' providers stand under address.

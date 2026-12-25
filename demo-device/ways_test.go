@@ -140,7 +140,16 @@ func TestDirectWay(t *testing.T) {
 			t.Fatal("the relay still gets pictures")
 		}
 	}
-	h.picture()
+	for len(h.him.Pictures) > 0 {
+		<-h.him.Pictures
+	}
+	h.send(`{"t":"keyframe"}`) // that is for him, too
+	for !h.picture().Key {
+	}
+	time.Sleep(100 * time.Millisecond)
+	if slices.ContainsFunc(h.since(n), isPicture) {
+		t.Error("the relay gets a key frame that goes directly")
+	}
 
 	// What he does comes over both ways and is done once. Codec and quality are asked through the relay.
 	for _, m := range []string{

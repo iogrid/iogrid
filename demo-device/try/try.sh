@@ -1,6 +1,7 @@
 #!/bin/bash
 # On a Mac: the whole device, as in the order of a demo, against a stand-in for the relay and the
-# visitor. bash try.sh; the results are in build/. No key, no network. Made by: bash kit.sh --try <folder>
+# visitor. bash try.sh; the results are in build/. No key; of the network only two STUN servers, for the direct way.
+# Made by: bash kit.sh --try <folder>
 # In an order: bash try.sh || true. A command that ends red brings no results back.
 # bash try.sh prepare: only what has to be right before a phone starts: compile, link, cover. Then: bash try.sh go
 # NEW_PHONE=1 bash try.sh go: the second run is with a phone that never ran. The simulated iPhone of the first run is deleted

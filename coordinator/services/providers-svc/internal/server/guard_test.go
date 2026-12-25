@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -34,6 +33,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/ca"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
@@ -349,7 +349,7 @@ func TestAddressOfManyHomesIsNotTold(t *testing.T) {
 		if code, body := ask(""); code != http.StatusServiceUnavailable {
 			t.Errorf("%d %s", code, body)
 		}
-		broken.err = errors.New("the database is away")
+		broken.err = fault.Away("the database is away")
 		for range 2 {
 			if told(home) {
 				t.Error("told without a look at the others")

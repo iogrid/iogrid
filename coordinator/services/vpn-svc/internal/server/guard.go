@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -99,6 +100,10 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			mine = func(s *store.Session) bool { return s.CustomerID == customer }
 		}
 		s, err := st.GetSession(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			respondFault(w, r, err)
+			return false
+		}
 		if err != nil || !mine(s) {
 			// The same answer for both, so that nobody can probe for ids.
 			svcauth.Error(w, http.StatusNotFound, "not_found", "session not found")
@@ -133,10 +138,13 @@ func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, boo
 		return uuid.Nil, false
 	}
 	if key := apiKey(r); key != "" {
-		if _, customer, _, err := a.Customers.Validate(r.Context(), key); err == nil {
-			if id, err := uuid.Parse(customer); err == nil && id != uuid.Nil {
-				return id, true
-			}
+		_, customer, _, err := a.Customers.Validate(r.Context(), key)
+		if err != nil && !errors.Is(err, errInvalidKey) {
+			respondFault(w, r, err)
+			return uuid.Nil, false
+		}
+		if id, idErr := uuid.Parse(customer); err == nil && idErr == nil && id != uuid.Nil {
+			return id, true
 		}
 	}
 	svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "a valid API key is required")
@@ -157,7 +165,7 @@ func apiKey(r *http.Request) string {
 func countProviders(w http.ResponseWriter, r *http.Request, st store.Store, region string) {
 	ps, err := st.GetProvidersInRegion(r.Context(), region)
 	if err != nil {
-		svcauth.Error(w, http.StatusInternalServerError, "internal", "failed to list providers")
+		respondFault(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

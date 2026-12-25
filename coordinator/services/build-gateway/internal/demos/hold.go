@@ -46,6 +46,11 @@ type HoldAnswer struct {
 	RunSeconds  int `json:"run_seconds"`
 	// LeaseSeconds is how long the pod may go on without another answer.
 	LeaseSeconds int `json:"lease_seconds"`
+
+	// Direct: the two may look for a direct way to each other, with these STUN servers (host:port).
+	// It comes with each renewal, so switching it off counts for the demos that run, too.
+	Direct bool     `json:"direct,omitempty"`
+	Stun   []string `json:"stun,omitempty"`
 }
 
 // Hold gives the lease of a demo to one pod, renews it, and takes down what that pod has
@@ -55,6 +60,7 @@ func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAn
 	answer := &HoldAnswer{
 		IdleSeconds: seconds(s.limits.Idle), RunSeconds: seconds(s.limits.Run),
 		LeaseSeconds: seconds(s.limits.Lease),
+		Direct:       s.direct, Stun: s.stun,
 	}
 	if req.Relay == "" || req.End != "" && !ofRelay[req.End] {
 		return nil, ErrNoDemo

@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 [ $# -gt 0 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
 
 build() { # <package> <to>
-  (cd "$here" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$2" "$1")
+  (cd "$here" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ${inner:+-tags "$inner"} -trimpath -buildvcs=false -ldflags='-s -w' -o "$2" "$1")
 }
 
 # fill <folder>: what the machine of the demo gets as demo/
@@ -23,6 +23,7 @@ fill() {
 
 if [ "$1" = --try ]; then
   to="$(mkdir -p "$2" && cd "$2" && pwd)"
+  inner=demo_inner # the visitor of the direct way is on the same Mac
   fill "$to/demo"
   build ./try "$to/try"
   (cd "$here" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go test -c -trimpath -ldflags='-s -w' -o "$to/phone.test" .)

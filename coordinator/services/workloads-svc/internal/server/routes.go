@@ -22,6 +22,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -81,10 +82,10 @@ func Mount(deps Deps) func(chi.Router) {
 		limit := connect.WithReadMaxBytes(4 << 20)
 		for _, mount := range []func() (string, http.Handler){
 			func() (string, http.Handler) {
-				return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub, limit, connect.WithInterceptors(onlyBuildGateway))
+				return workloadsv1connect.NewWorkloadSubmissionServiceHandler(sub, limit, connect.WithInterceptors(fault.Interceptor(), onlyBuildGateway))
 			},
 			func() (string, http.Handler) {
-				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, limit, connect.WithInterceptors(ownFrames{deps.Store, deps.Log}))
+				return workloadsv1connect.NewWorkloadDispatchServiceHandler(disp, limit, connect.WithInterceptors(fault.Interceptor(), ownFrames{deps.Store, deps.Log}))
 			},
 		} {
 			path, h := mount()

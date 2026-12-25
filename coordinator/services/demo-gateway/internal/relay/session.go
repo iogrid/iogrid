@@ -36,6 +36,9 @@ type session struct {
 	mu       sync.Mutex
 	viewer   *viewer
 	device   *device
+	viewers  int  // that there were
+	direct   bool // the direct way is switched on (direct.go)
+	stun     []string
 	hello    []byte // the last ones, for a visitor who comes again
 	stateMsg []byte
 	keyboard []byte
@@ -57,15 +60,21 @@ type session struct {
 }
 
 type viewer struct {
-	conn *socket
-	line *line
-	bye  bool // his browser has closed the connection itself
+	conn   *socket
+	line   *line
+	number int  // each comes after the ones before
+	bye    bool // his browser has closed the connection itself
+
+	may     bool // he was told that he may try the direct way
+	try     try
+	fingers map[int]*wire.Short // that are down; under the lock of the device
 }
 
 type device struct {
 	conn *socket
 	ask  chan struct{}        // for a key frame
 	why  websocket.StatusCode // it broke the rules, and has to hear this code, whoever closes
+	listener
 }
 
 func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session {
@@ -76,6 +85,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
+	s.may(a)
 	return s
 }
 
@@ -121,6 +131,11 @@ func (s *session) loop() {
 			renew = now.Add(s.hub.Second)
 		case s.tell(a.State):
 			return
+		default:
+			s.mu.Lock()
+			s.may(a)
+			s.sayWays()
+			s.mu.Unlock()
 		}
 	}
 }
@@ -322,14 +337,16 @@ func (s *session) askKey() {
 func (s *session) serveViewer(ctx context.Context, conn *socket) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	v := &viewer{conn: conn, line: newLine(s.hub.Second)}
+	v := &viewer{conn: conn, line: newLine(s.hub.Second), fingers: map[int]*wire.Short{}}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		_ = conn.Close(websocket.StatusServiceRestart, "")
 		return
 	}
-	old := s.viewer
+	old, d := s.viewer, s.device
+	s.viewers++
+	v.number = s.viewers
 	s.viewer, s.shown, s.warned = v, changes(s.state), ""
 	s.toViewer(stateMessage(s.state), false)
 	for _, m := range [][]byte{s.hello, s.stateMsg, s.keyboard} {
@@ -337,11 +354,16 @@ func (s *session) serveViewer(ctx context.Context, conn *socket) {
 			s.toViewer(m, false)
 		}
 	}
+	s.sayWays()
 	s.askKey()
 	s.wake()
 	s.mu.Unlock()
 	if old != nil {
 		old.line.end(wire.CloseReplaced)
+		if d != nil {
+			// Not only when his browser has answered: as long as the pictures go to him directly this one gets none.
+			go s.gone(ctx, d, old)
+		}
 	}
 
 	written := make(chan struct{})
@@ -411,12 +433,12 @@ func (s *session) firstPicture() {
 // to close with, 0 when the connection is gone.
 func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCode {
 	pace := rate.NewLimiter(rate.Limit(visitorRate/s.hub.Second.Seconds()), visitorRate)
-	fingers := map[int]*wire.Short{} // that are down
-	var to *device                   // who knows of them
 	defer func() {
-		for _, m := range fingers {
-			x, y := wire.Place(m)
-			s.toDevice(ctx, to, wire.Up(m.Finger, x, y))
+		s.mu.Lock()
+		d := s.device
+		s.mu.Unlock()
+		if d != nil {
+			s.gone(ctx, d, v)
 		}
 	}()
 	for {
@@ -457,23 +479,17 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.touched = time.Now()
 			d = nil
 		case wire.Quality, wire.Codec: // the page does that by itself
-		case wire.Direct, wire.Answer, wire.Candidate, wire.Way:
-			d = nil // this relay has not said that they may try (wire.Ways)
+		case wire.Direct, wire.Answer, wire.Candidate, wire.Way: // and so does it these
+			if m.Out = s.fromHim(v, m); m.Out == nil {
+				d = nil
+			}
 		default:
 			s.touched = time.Now()
 		}
 		s.mu.Unlock()
-		if d == nil {
-			continue
+		if d != nil {
+			s.hand(ctx, d, v, m)
 		}
-		if m.Kind == wire.Touch {
-			if to = d; m.Phase == "up" {
-				delete(fingers, m.Finger)
-			} else {
-				fingers[m.Finger] = m
-			}
-		}
-		s.toDevice(ctx, d, m.Out)
 	}
 }
 
@@ -552,11 +568,12 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 		if m == nil || !hello && m.Kind != wire.Hello {
 			continue
 		}
-		switch m.Kind {
-		case wire.Offer, wire.Candidate, wire.Way, wire.Sent:
-			continue // nobody has asked for them (wire.Ways)
-		}
 		s.mu.Lock()
+		if aside(m.Kind) {
+			s.fromIt(m)
+			s.mu.Unlock()
+			continue
+		}
 		if !hello {
 			if s.closed || s.leave {
 				s.mu.Unlock()
@@ -576,12 +593,14 @@ func (s *session) readDevice(ctx context.Context, d *device, late *time.Timer) w
 		switch m.Kind {
 		case wire.Hello:
 			s.hello, s.jpeg = m.Out, m.JPEG
+			d.direct.Store(m.Direct)
 		case wire.State:
 			s.stateMsg = m.Out
 		case wire.Keyboard:
 			s.keyboard = m.Out
 		}
 		s.toViewer(m.Out, m.Kind == wire.Hello)
+		s.sayWays()
 		s.mu.Unlock()
 	}
 }
@@ -593,7 +612,7 @@ func (s *session) fromDevice(p *wire.Picture) {
 		s.hub.count.pictures.WithLabelValues("wrong").Inc()
 		return
 	}
-	if s.viewer == nil {
+	if s.viewer == nil || s.viewer.try.direct { // he has it already
 		return
 	}
 	dropped, ask := s.viewer.line.picture(p)

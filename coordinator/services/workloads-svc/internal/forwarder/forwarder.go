@@ -280,7 +280,7 @@ func (p *tunnelPipe) OnTunnelData(payload []byte) {
 		p.log.Debug("forwarder TCP write failed",
 			slog.String("attempt_id", p.attemptID),
 			slog.String("error", err.Error()))
-		p.closeWithReason("tcp_write_failed: " + err.Error())
+		p.closeWithReason("tcp_write_failed")
 	}
 }
 
@@ -299,7 +299,8 @@ func (p *tunnelPipe) OnTunnelClose(reason string) {
 	}
 }
 
-// closeWithReason both closes the local side AND notifies the daemon.
+// closeWithReason both closes the local side AND notifies the daemon. The daemon is not ours:
+// the text of an error, which names addresses of ours, is for the log.
 func (p *tunnelPipe) closeWithReason(reason string) {
 	p.closeOnce.Do(func() {
 		_ = p.dispConn.SendTunnelClose(p.attemptID, reason)
@@ -320,7 +321,7 @@ func (p *tunnelPipe) pumpInbound() {
 				p.log.Debug("forwarder SendTunnelData failed",
 					slog.String("attempt_id", p.attemptID),
 					slog.String("error", sendErr.Error()))
-				p.closeWithReason("send_failed: " + sendErr.Error())
+				p.closeWithReason("send_failed")
 				return
 			}
 		}
@@ -335,7 +336,10 @@ func (p *tunnelPipe) pumpInbound() {
 				return
 			default:
 			}
-			p.closeWithReason("tcp_read_failed: " + err.Error())
+			p.log.Debug("forwarder TCP read failed",
+				slog.String("attempt_id", p.attemptID),
+				slog.String("error", err.Error()))
+			p.closeWithReason("tcp_read_failed")
 			return
 		}
 	}

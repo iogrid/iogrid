@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -43,19 +44,19 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		Label       string `json:"label"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	wsID, ok := parseUUIDParam(w, body.WorkspaceID, "workspace_id")
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	k, err := a.APIKeyStore.Create(r.Context(), wsID, body.Label)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, k)
@@ -73,12 +74,12 @@ func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	keys, err := a.APIKeyStore.List(r.Context(), wsID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
@@ -100,7 +101,7 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	if err := a.APIKeyStore.Delete(r.Context(), wsID, id); err != nil {
@@ -108,7 +109,7 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "api key not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -175,7 +176,7 @@ func (a *API) GetCustomerUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	req := &billingv1.ListUsageRequest{
@@ -187,7 +188,7 @@ func (a *API) GetCustomerUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Clients.Billing.ListUsage(r.Context(), req)
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, usageListResponse{Rows: usageRecordsToRows(resp.GetUsage())})
@@ -224,7 +225,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 		Workload json.RawMessage `json:"workload"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	if len(body.Workload) == 0 || string(body.Workload) == "null" {
@@ -233,7 +234,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	}
 	workload := &workloadsv1.Workload{}
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body.Workload, workload); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "workload: "+err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", fmt.Errorf("workload: %w", err))
 		return
 	}
 	if workload.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || workload.GetIosBuild() != nil {
@@ -245,7 +246,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	for key := range workload.GetLabels() {
@@ -261,7 +262,7 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 		Workload: workload,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	// Which provider got it, and with what token, is for the platform only.
@@ -292,7 +293,7 @@ func (a *API) ListWorkloads(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	resp, err := a.Clients.Workloads.ListWorkloads(r.Context(), &workloadsv1.ListWorkloadsRequest{
@@ -300,7 +301,7 @@ func (a *API) ListWorkloads(w http.ResponseWriter, r *http.Request) {
 		Page:        &commonv1.PageRequest{PageSize: 50},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(resp.GetWorkloads()))
@@ -334,7 +335,7 @@ func (a *API) StreamWorkloadEvents(w http.ResponseWriter, r *http.Request) {
 		Id: &commonv1.UUID{Value: id.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	wsID, err := uuid.Parse(got.GetWorkload().GetWorkspaceId().GetValue())
@@ -342,7 +343,7 @@ func (a *API) StreamWorkloadEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "workload not found")
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	sse.Handler(sse.ProducerFunc(func(ctx context.Context, lastEventID string, emit func(sse.Event) error) error {
@@ -402,7 +403,7 @@ func (a *API) ListCustomerVPNSessions(w http.ResponseWriter, r *http.Request) {
 	url := a.VPNSvcBaseURL + "/v1/vpn/customers/" + customerID + "/sessions"
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "request_build", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	if a.Clients != nil {
@@ -414,7 +415,7 @@ func (a *API) ListCustomerVPNSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "vpn_svc_unreachable", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -452,7 +453,7 @@ func (a *API) GetCustomerBalance(w http.ResponseWriter, r *http.Request) {
 	ctx := clients.WithCallerClaims(r.Context(), claims)
 	wresp, err := a.Clients.Auth.ListBoundWallets(ctx, &identityv1.ListBoundWalletsRequest{})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	var wallet string
@@ -474,7 +475,7 @@ func (a *API) GetCustomerBalance(w http.ResponseWriter, r *http.Request) {
 		"/v1/grid/balance?wallet=" + url.QueryEscape(wallet)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstream, nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "request_build", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	client := a.HTTPClient
@@ -483,7 +484,7 @@ func (a *API) GetCustomerBalance(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "billing_svc_unreachable", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()

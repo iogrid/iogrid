@@ -1,0 +1,382 @@
+// made-up-device stands in for the program that shows an iPhone app (docs/contracts/demo-v1),
+// so that everything around it can be tested without a Mac. It takes the same settings from
+// the order, plays a recording, and answers what a visitor does with another part of it:
+//
+//	start  the app, something moves
+//	tapped after a tap
+//	typed  after a text or a key
+//	home   after the Home button
+//	wide   after a turn
+//
+// A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
+// what the visitor does meanwhile is done after it.
+//
+// The direct way to the visitor is the real one (internal/direct). For a browser on the same machine
+// this program and demo-gateway have to be built with the tag demo_inner.
+//
+// The recording is coordinator/services/demo-gateway/testdata/recording.bin, made by
+// web/tests/demo/record.mjs. It has each part in H.264 and JPEG.
+// What the visitor does is printed as a number of events, never as itself: the maker of an
+// app can read the log.
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/iogrid/iogrid/demo-device/internal/direct"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
+)
+
+// opensFor is how long the app needs to start again. A Mac was measured with 3 to 11 s.
+const opensFor = 5 * time.Second
+
+type part struct {
+	Name string `json:"name"`
+	wire.Form
+	FPS   int   `json:"fps"`
+	Sizes []int `json:"sizes"`
+	Keys  []int `json:"keys"` // which of them are key frames; the first one is
+
+	frames [][]byte
+}
+
+// The file is one line of JSON, then the pictures one after the other.
+func open(file string) (map[string]*part, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	head, data, ok := bytes.Cut(raw, []byte("\n"))
+	var parts []*part
+	if err := json.Unmarshal(head, &parts); err != nil || !ok {
+		return nil, fmt.Errorf("%s is no recording: %w", file, err)
+	}
+	all := map[string]*part{}
+	for _, p := range parts {
+		for _, size := range p.Sizes {
+			if size > len(data) {
+				return nil, fmt.Errorf("%s is cut off", file)
+			}
+			p.frames = append(p.frames, data[:size])
+			data = data[size:]
+		}
+		all[p.Name+" "+p.kind()] = p
+	}
+	return all, nil
+}
+
+func (p *part) kind() string {
+	if p.Codec == "jpeg" {
+		return "jpeg"
+	}
+	return "h264"
+}
+
+// device is what the visitor sees. Only the loop in run touches it: all others put a step into one of its rows.
+type device struct {
+	conn  *websocket.Conn
+	ways  *direct.Ways
+	parts map[string]*part
+	name  string
+	kind  string // that goes out
+	asked string // by the page: h264, jpeg
+	goes  direct.Way
+	next  int
+	shown uint32
+	begun time.Time
+	did   int
+
+	opened  <-chan time.Time // the app starts again, and is there then
+	visitor row              // what he does, one after the other
+	between row              // what the two ways have to say
+}
+
+type step func(context.Context) error
+
+// row lets nobody wait who puts something into it.
+type row struct {
+	mu   sync.Mutex
+	all  []step
+	more chan struct{}
+}
+
+func newRow() row { return row{more: make(chan struct{}, 1)} }
+
+func (r *row) put(s step) {
+	r.mu.Lock()
+	r.all = append(r.all, s)
+	r.mu.Unlock()
+	r.wake()
+}
+
+func (r *row) wake() {
+	select {
+	case r.more <- struct{}{}:
+	default:
+	}
+}
+
+// do takes the next step, after a word from more.
+func (r *row) do(ctx context.Context) error {
+	r.mu.Lock()
+	s := r.all[0]
+	r.all = r.all[1:]
+	left := len(r.all)
+	r.mu.Unlock()
+	if left > 0 {
+		r.wake()
+	}
+	return s(ctx)
+}
+
+// reached is what the direct way needs of a phone (direct.Phone).
+type reached struct{ d *device }
+
+func (r reached) Do(m wire.Message) {
+	r.d.visitor.put(func(ctx context.Context) error { return r.d.answer(ctx, m) })
+}
+func (r reached) Rate(int) {} // the recording is as it is
+
+func (r reached) Say(message []byte) {
+	r.d.between.put(func(ctx context.Context) error { return r.d.say(ctx, message) })
+}
+
+func (r reached) KeyFrame() {
+	r.d.between.put(func(context.Context) error {
+		r.d.next = 0
+		return nil
+	})
+}
+
+func (r reached) Way(to direct.Way) {
+	r.d.between.put(func(ctx context.Context) error {
+		r.d.goes = to
+		if to == direct.Direct {
+			return nil
+		}
+		return r.d.paint(ctx)
+	})
+}
+
+func main() {
+	log.SetFlags(0)
+	if err := run(); err != nil {
+		log.Fatal("made-up device: ", err)
+	}
+}
+
+func run() error {
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	parts, err := open(cmp.Or(os.Getenv("DEMO_RECORDING"), filepath.Join(filepath.Dir(program), "recording.bin")))
+	if err != nil {
+		return err
+	}
+	app := os.Getenv("DEMO_APP")
+	if info, err := os.Stat(app); err != nil || info.Size() == 0 {
+		return fmt.Errorf("DEMO_APP: there is no app at %q", app)
+	}
+	seconds, err := strconv.Atoi(os.Getenv("DEMO_SECONDS"))
+	if err != nil {
+		return errors.New("DEMO_SECONDS is not a number")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	ctx, cancelTime := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
+	defer cancelTime()
+
+	d := &device{parts: parts, name: "start", kind: "h264", asked: "h264", begun: time.Now(), visitor: newRow(), between: newRow()}
+	d.ways = direct.New(reached{d}, func(format string, args ...any) { log.Printf("made-up device: "+format, args...) })
+	defer d.ways.Close()
+	if d.conn, err = connect(ctx, os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), d.ways.Heard); err != nil {
+		return err
+	}
+	defer func() { _ = d.conn.CloseNow() }()
+	log.Print("made-up device: connected")
+	if err := errors.Join(d.hello(ctx), d.say(ctx, wire.State("running"))); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			_, raw, err := d.conn.Read(ctx)
+			if err != nil {
+				ended <- err
+				return
+			}
+			m, err := wire.Read(raw)
+			if err != nil {
+				ended <- err
+				return
+			}
+			if !d.ways.Relayed(m) {
+				reached{d}.Do(m)
+			}
+		}
+	}()
+	tick := time.NewTimer(0)
+	for {
+		does := d.visitor.more
+		if d.opened != nil {
+			does = nil // one thing after the other
+		}
+		var err error
+		select {
+		case err := <-ended:
+			log.Printf("made-up device: over after %d pictures and %d events", d.shown, d.did)
+			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+				return nil
+			}
+			return err
+		case <-does:
+			err = d.visitor.do(ctx)
+		case <-d.between.more:
+			err = d.between.do(ctx)
+		case <-d.opened:
+			d.opened = nil
+			err = errors.Join(d.to(ctx, "start"), d.say(ctx, wire.State("running")))
+		case <-tick.C:
+			err = d.show(ctx)
+			tick.Reset(time.Second / time.Duration(d.part().FPS))
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// connect tries again when the entry does not answer. An answer that says no is final.
+func connect(ctx context.Context, url, key string, heard func()) (*websocket.Conn, error) {
+	for try := 1; ; try++ {
+		conn, res, err := websocket.Dial(ctx, url, &websocket.DialOptions{
+			Subprotocols: []string{wire.Protocol}, HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
+			OnPingReceived: func(context.Context, []byte) bool {
+				heard()
+				return true
+			}})
+		if err == nil {
+			conn.SetReadLimit(wire.MaxMessage)
+			return conn, nil
+		}
+		if res != nil && res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests || try == 10 {
+			return nil, err
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (d *device) part() *part { return d.parts[d.name+" "+d.kind] }
+
+func (d *device) hello(ctx context.Context) error {
+	p := d.part()
+	if p == nil {
+		return fmt.Errorf("the recording has no part %q in %s", d.name, d.kind)
+	}
+	return d.say(ctx, wire.Hello(p.Form, wire.Device{Name: "Made-up iPhone", Scale: 1, Direct: direct.Allowed()}))
+}
+
+func (d *device) say(ctx context.Context, message []byte) error {
+	return d.conn.Write(ctx, websocket.MessageText, message)
+}
+
+// paint goes on from a key frame in what the page has asked for, and directly always in H.264.
+func (d *device) paint(ctx context.Context) error {
+	kind := d.asked
+	if d.goes != direct.Relay {
+		kind = "h264"
+	}
+	d.next = 0
+	if kind == d.kind {
+		return nil
+	}
+	if d.parts[d.name+" "+kind] == nil {
+		d.name = "start"
+	}
+	d.kind = kind
+	return d.hello(ctx)
+}
+
+// show sends the next picture. Each part begins with a key frame and goes round.
+func (d *device) show(ctx context.Context) error {
+	p := d.part()
+	i := d.next % len(p.frames)
+	d.next = i + 1
+	d.shown++
+	kind, key := byte(wire.JPEG), true
+	if d.kind == "h264" {
+		kind, key = wire.H264, slices.Contains(p.Keys, i)
+		d.ways.Show(direct.Picture{Key: key, At: time.Now(), Data: p.frames[i]})
+	}
+	if d.goes == direct.Direct {
+		return nil
+	}
+	return d.conn.Write(ctx, websocket.MessageBinary, wire.Picture(kind, key, d.shown, uint64(time.Since(d.begun).Microseconds()), p.frames[i]))
+}
+
+// to goes on with another part of the recording.
+func (d *device) to(ctx context.Context, name string) error {
+	before := d.part()
+	if d.parts[name+" "+d.kind] == nil {
+		name = "tapped" // the recording has fewer parts in JPEG
+	}
+	d.name, d.next = name, 0
+	if after := d.part(); after == nil || before.Form != after.Form {
+		return d.hello(ctx)
+	}
+	return nil
+}
+
+func (d *device) answer(ctx context.Context, m wire.Message) error {
+	if !slices.Contains([]string{"codec", "keyframe", "quality"}, m.T) { // his page says those by itself
+		d.did++
+	}
+	switch m.T {
+	case "touch":
+		if m.Phase != "up" {
+			return nil
+		}
+		// A tap into the lower part of the app is one into its text field.
+		return errors.Join(d.to(ctx, "tapped"), d.say(ctx, wire.Keyboard(m.Y > 0.7)))
+	case "text", "key":
+		return d.to(ctx, "typed")
+	case "button":
+		return errors.Join(d.to(ctx, "home"), d.say(ctx, wire.Keyboard(false)))
+	case "restart":
+		d.opened = time.After(opensFor)
+		return errors.Join(d.say(ctx, wire.State("launching")), d.say(ctx, wire.Keyboard(false)))
+	case "rotate":
+		if m.To == "landscape" {
+			return d.to(ctx, "wide")
+		}
+		return d.to(ctx, "start")
+	case "codec":
+		d.asked = m.Want
+		return d.paint(ctx)
+	case "keyframe":
+		d.next = 0
+	}
+	return nil
+}

@@ -91,6 +91,14 @@ func (l *line) short(data []byte, fresh bool) bool {
 	return true
 }
 
+// rest: the pictures go another way now. The next one here has to be a key frame.
+func (l *line) rest() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dropPictures()
+	l.needKey = true
+}
+
 // end lets the short messages go out, then closes with the code. The first code counts.
 func (l *line) end(code websocket.StatusCode) {
 	l.mu.Lock()

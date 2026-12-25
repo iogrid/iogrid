@@ -20,10 +20,14 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp/codecs"
+	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
+
+// Network is that of this machine. A test puts a made-up one here.
+var Network transport.Net
 
 // Picture is one that has arrived as a whole.
 type Picture struct {
@@ -85,6 +89,7 @@ func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 	log := logging.NewDefaultLoggerFactory()
 	log.Writer = nowhere{}
 	s := webrtc.SettingEngine{LoggerFactory: log}
+	s.SetNet(Network)
 	s.SetICECredentials(v.end.Ufrag, v.end.Pwd)
 	s.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	s.SetIncludeLoopbackCandidate(wire.InnerToo)

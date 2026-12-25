@@ -206,7 +206,7 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 | **gateway-bff** | Web BFF | Backend-for-Frontend for the management plane: aggregates calls across services, handles real-time SSE/WebSocket streams to web clients |
 | **proxy-gateway** | Customer-facing proxy | SOCKS5/HTTP CONNECT entry on `proxy.iogrid.org:443`, TLS termination, dispatches to providers via providers-svc |
 | **build-gateway** | Customer-facing iOS-CI | Receives build jobs and their source, passes them to Mac providers through workloads-svc, keeps source, results and logs ([ADR 0003](./adr/0003-ios-build-delivery.md)). Owns the links to demos in the browser, their limits and their orders ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
-| **demo-gateway** | The sockets of a demo | Passes the picture of an app from the machine that runs it to a visitor's browser, and his touches back. Keeps nothing ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
+| **demo-gateway** | The sockets of a demo | Passes the picture of an app from the machine that runs it to a visitor's browser, and his touches back. Lets the two find a direct way to each other (WebRTC), and is the way back when there is none. Keeps nothing ([ADR 0006](./adr/0006-demo-in-the-browser.md)) |
 | **vpn-svc** | VPN sessions | Consumer-VPN session bring-up (incl. `POST /v1/vpn/sessions/mobile`), per-session inner-IP allocation, quota/entitlement |
 | **vpn-gateway** | Customer-facing VPN | VPN data-plane ingress; consumes from the same opted-in residential provider pool |
 

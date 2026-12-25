@@ -35,7 +35,7 @@ type Link struct {
 	EndedWhy string `json:"ended_why,omitempty"`
 }
 
-const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region."
+const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region. So does a visitor whose browser is connected straight to the Mac."
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
 // it may be empty if there is only one app for the simulator among them.

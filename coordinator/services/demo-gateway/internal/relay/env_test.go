@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/control"
 	"github.com/iogrid/iogrid/coordinator/services/demo-gateway/internal/wire"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 const (
@@ -56,7 +56,7 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	defer g.mu.Unlock()
 	g.calls++
 	if g.away {
-		return nil, errors.New("no answer")
+		return nil, fault.Away("no answer")
 	}
 	a := g.answer
 	if g.anyDemo {
@@ -194,6 +194,7 @@ type end struct {
 	code     websocket.StatusCode
 	closed   chan struct{}
 	slow     atomic.Bool
+	deaf     atomic.Bool // reads one more message, and then none
 }
 
 func dial(p *pod, path string, h http.Header) (*websocket.Conn, *http.Response, error) {
@@ -234,6 +235,9 @@ func (c *end) read() {
 	for {
 		if c.slow.Load() {
 			time.Sleep(20 * time.Millisecond)
+		}
+		for c.deaf.Load() {
+			time.Sleep(time.Millisecond)
 		}
 		kind, raw, err := c.conn.Read(bg)
 		c.mu.Lock()
