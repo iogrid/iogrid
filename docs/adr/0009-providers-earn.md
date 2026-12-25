@@ -139,7 +139,7 @@ The chain knows no "once". So: **at least once, with a message that the chain it
 2. **Look before you sign again.** A second attempt is allowed only when the first can never count: the chain's *final* height is past its last block, **and** a node that still has all blocks since the first attempt does not know the signature, **and** two looks at least a minute apart say so. A node that is more than ten minutes behind, or behind what another node has shown us, is refused. A node that does not know
    its past, or that is another chain, is no witness: the payout waits, and an alarm is raised after an hour.
 3. **The database keeps the rule**, not the programmer: one open attempt for a payout (unique index), none after a paid one, none for a withdrawn one.
-4. **One worker at a time** by a lock of the database. That saves work; the rule does not hang on it: two workers that both wake up end at the unique index. A new worker waits for 300 blocks, twice the life of a transaction, before its first signature: whatever the one before it sent last is final or dead by then.
+4. **One worker at a time** by a lock of the database. That saves work; the rule does not hang on it: two workers that both wake up end at the unique index. A new worker waits for 300 blocks, twice the life of a transaction, before its first signature: whatever the one before it sent last is final or dead by then. It counts them from the first final block that was *made* after its start, because the node may be behind.
 5. **Paid** is a payout whose transfer is final on the chain. One that the chain refuses (the wallet cannot take the token), three times, comes back: its builds are payable again, once, and the owner is told on his page.
 
 *Rejected:* our own number inside the transfer and a search for it (nodes do not have to answer such a search). Sending through several nodes with a new signature each (#856: paid twice). A nonce account (one more thing to hold and to lose; the last block does it).
@@ -148,6 +148,12 @@ The chain knows no "once". So: **at least once, with a message that the chain it
 
 The ledger goes back, the chain does not. A payout that was sent after the copy is gone from the ledger, and its builds look payable. So the service keeps the wallet's own history against its attempts: **every transfer out of the wallet that no attempt names stops all payouts** and raises an alarm, before anything is signed.
 It looks before every round that signs and at least every hour, from its last look on, with the hour before read twice, and it signs nothing when the node does not reach back so far. An operator enters what the chain shows as paid; then it goes on ([RUNBOOKS, section 10](../RUNBOOKS.md#10-paying-the-owners-of-macs)).
+
+A restore while the service works is the worse case: between two of its rounds a payout that it has just signed is open again. So it keeps its newest attempt in its memory, outside of the database, and looks for it at the start of each round and in the very statement that writes the next attempt. Not there: nothing goes out until a person starts it again. Started again it knows nothing, waits for the 300 blocks of section 8, and finds what is missing in the wallet's history.
+
+**A transaction that nobody can read.** Anyone can send something to the wallet, also in a form that our node does not give out. The service cannot tell whether our key signed it, so it signs nothing, and the alarm names the transaction. A person looks it up in the explorer and enters it with one line; the payouts go on. *Rejected:* to pass over it (a payout that the books lost could hide there), and to trust the list of names that some nodes give in its place (they are not signed for).
+
+*Rejected:* a counter of our own in a file or in the cluster. It is one more store to keep and to restore, and after a start the history of the wallet says the same and nobody can take it back.
 
 ## STRIDE for what is new
 
@@ -164,6 +170,7 @@ It looks before every round that signs and at least every hour, from its last lo
 | | The key leaks | one pod, one file, no shell, no way in; a wallet with a few days in it; never in a log |
 | **D** | Many small payouts eat the fees; a node lies or is silent | the smallest payout; no answer means wait, never pay again |
 | | An owner closes his token account after every payout and keeps the rent, or sets a new wallet each time | rent once for a wallet, once in 30 days for an owner, a limit of the day for all |
+| | A stranger sends the wallet a transaction that cannot be read | the payouts wait, the alarm names it, one line of an operator passes it |
 | | The wallet that sends has no SOL left | an alarm while there is still enough for 50 accounts; then the payouts wait |
 | **E** | The paying service is taken over | it can send what its wallet holds, and nothing else: no mint, no ledger, no other secret |
 

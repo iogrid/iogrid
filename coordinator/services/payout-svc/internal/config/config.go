@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 )
@@ -24,6 +25,8 @@ type Config struct {
 	Mint    string
 	// Genesis names the one network on which this service signs.
 	Genesis string
+	// Site is our web address, as it stands in what an owner signs for his wallet.
+	Site string
 
 	OwnerPerDay    int64
 	AllPerDay      int64
@@ -66,6 +69,14 @@ func Load() (*Config, error) {
 	}
 	if c.Listen == "" {
 		c.Listen = ":8080"
+	}
+	if web := required("WEB_BASE_URL"); web != "" {
+		address, err := url.Parse(web)
+		if err != nil || address.Host == "" {
+			bad = append(bad, fmt.Errorf("WEB_BASE_URL=%q is not an address such as https://iogrid.example", web))
+		} else {
+			c.Site = address.Host
+		}
 	}
 	if len(bad) > 0 {
 		return nil, errors.Join(bad...)

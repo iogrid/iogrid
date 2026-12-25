@@ -2,6 +2,7 @@ package payer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -130,7 +131,7 @@ func (t *turn) pay(ctx context.Context, id uuid.UUID, final chain.Tip) error {
 	if err != nil || a == nil {
 		return err
 	}
-	switch v := a.check(); {
+	switch v := a.check(t.set.Site); {
 	case v.wrong != "":
 		t.alarm(ctx, "payout "+id.String(), "A payout was approved that is not right, and it is not sent: "+v.wrong+".")
 		return nil
@@ -178,17 +179,24 @@ func (t *turn) pay(ctx context.Context, id uuid.UUID, final chain.Tip) error {
 		return err
 	}
 	// Written before it is sent: whatever is lost from here on, these bytes and no others go
-	// out until the chain has decided about them.
+	// out until the chain has decided about them. Not into books that were taken back since the
+	// round began: the next round says so.
 	var attempt int64
 	err = t.db.QueryRow(ctx, `
 		INSERT INTO payout_attempt (payout_id, sender, wallet, account, amount, opens, lamports, genesis,
 		                            signature, raw, first_slot, first_height, last_height)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+		WHERE $14::bigint = 0 OR EXISTS (SELECT FROM payout_attempt WHERE id = $14 AND signature = $15) RETURNING id`,
 		id, t.chain.Wallet(), a.wallet, account.Address, a.amount, !account.There, lamports, t.chain.Genesis(),
-		signed.Signature, signed.Raw, signed.First.Slot, signed.First.Height, signed.Last).Scan(&attempt)
+		signed.Signature, signed.Raw, signed.First.Slot, signed.First.Height, signed.Last,
+		t.last.id, t.last.signature).Scan(&attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("the books have lost the payout before it")
+	}
 	if err != nil {
 		return err
 	}
+	t.last.id, t.last.signature = attempt, signed.Signature
 	return t.send(ctx, attempt, signed.Raw)
 }
 

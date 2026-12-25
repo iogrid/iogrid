@@ -9,6 +9,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/payoutwallet"
 )
 
+const site = "iogrid.test"
+
 // good is an approval of two builds, as the ledger writes it.
 func good(t *testing.T) approval {
 	t.Helper()
@@ -23,7 +25,7 @@ func good(t *testing.T) approval {
 	minute.id, minute.amount, minute.charged, minute.price = "b", 425_000_000, 500_000_000, 500_000_000
 	return approval{id: uuid.New(), owner: owner, wallet: address, amount: 25_925_000_000, network: "devnet",
 		now: wallet{address: address, network: "devnet", number: "7", usable: true,
-			signature: payoutwallet.Base58(ed25519.Sign(key, []byte(payoutwallet.Text(owner, address, "devnet", "7"))))},
+			signature: payoutwallet.Base58(ed25519.Sign(key, []byte(payoutwallet.Text(site, owner, address, "devnet", "7"))))},
 		builds: []build{hour, minute}}
 }
 
@@ -59,9 +61,12 @@ func TestAnApprovalIsReadAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := good(t)
 			c.change(&a)
-			if got := a.check(); got != c.want {
+			if got := a.check(site); got != c.want {
 				t.Errorf("it says %+v, want %+v", got, c.want)
 			}
 		})
+	}
+	if got, want := good(t).check("another.test"), (verdict{wrong: "its owner did not sign for the wallet"}); got != want {
+		t.Errorf("signed for another site: it says %+v, want %+v", got, want)
 	}
 }

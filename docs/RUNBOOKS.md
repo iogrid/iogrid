@@ -1266,7 +1266,7 @@ A replay is recorded in the stream `AUDIT` for 90 days before it is done. The re
 
 ## 10. Paying the owners of Macs
 
-An owner of a Mac earns 85 % of every charged build ([ADR 0009](./adr/0009-providers-earn.md)). `billing-svc` keeps the earnings and approves one payout for an owner and a day; `payout-svc` alone holds a key and sends it, in test GRID on Solana's test network. **Both are off:** `IOGRID_PAYOUTS` is `off`, and `payout-svc` has no replica. The earnings and the wallets are kept all the same, and nothing is lost by waiting.
+An owner of a Mac earns 85 % of every charged build ([ADR 0009](./adr/0009-providers-earn.md)). `billing-svc` keeps the earnings and approves the payouts, for each owner in the rhythm `IOGRID_PAYOUT_EVERY` and never two at a time; `payout-svc` alone holds a key and sends them, in test GRID on Solana's test network. **Both are off:** `IOGRID_PAYOUTS` is `off`, and `payout-svc` has no replica. The earnings and the wallets are kept all the same, and nothing is lost by waiting.
 
 In this section:
 
@@ -1301,7 +1301,9 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | Alarm | What it means, and what to do |
 |---|---|
 | Nothing goes out: the paying wallet signed a transaction that no payout names | The database went back ([10.4](#104-after-a-restore-of-the-database)), or somebody else has the key. Not restored: stop `payout-svc`, move what is left in the wallet to a new one, and find out how |
-| Nothing goes out: the books say … and the chain says something else | A payout stands as paid and the chain refused it, or the other way round. Look the transaction up. Nothing in our code writes that, so somebody changed the books by hand |
+| Nothing goes out: the books say … and the chain says something else | Look the transaction up. **`lost`, and it arrived:** the node said twice that it has every block and does not know the transaction, and that was wrong. Use another node. Is the payout still open, enter it with `sql "SELECT payout_seen('<transaction>', '<payout id>', '<your name>')"`; was it paid with a second one, it went out twice: the same line with `NULL` instead of the payout. **`paid`, and it failed, or `failed`, and it arrived:** nothing in our code writes that, so somebody changed the books by hand |
+| Nothing goes out: the books have lost a payout that was signed … | The database was taken back while `payout-svc` worked. [10.4](#104-after-a-restore-of-the-database), from step 1 |
+| No round … transactions that name the paying wallet cannot be read … | Anybody can send such a one, and the service cannot see who signed it. Look each one up in the explorer. **Our wallet is not among its signers:** `sql "SELECT payout_seen('<transaction>', NULL, '<your name>')"`, and the payouts go on by themselves. It is: the first row of this table. The same words for a transaction that the explorer shows as an ordinary one: the node is at fault, use another one |
 | Nothing goes out: the node … does not reach back to … | `payout-svc` stood still for longer than the node remembers. Use a node with a longer past in `SOLANA_RPC_URL`. Without one, compare the wallet's history in an explorer with `payout_attempt` yourself, and then enter a look as in step 5 |
 | Nothing goes out: … (about the token) | The key of the paying wallet has a right over the token, or the token is another one than expected. Give it a key of its own |
 | The node of the payouts serves another chain … | `SOLANA_RPC_URL` and `IOGRID_PAYOUT_GENESIS` do not belong together |
@@ -1310,11 +1312,12 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | The paying wallet runs low on SOL, or on GRID · … has too little for a payout | Fill it. The payouts wait and go on by themselves |
 | The fees of today are used up · payout-svc has sent as much today as it may | The rest goes tomorrow. Look first whether so many payouts are right |
 | A payout is larger than payout-svc may send in a day | `IOGRID_PAYOUT_OWNER_PER_DAY` of `billing-svc` is higher than the one of `payout-svc`. Both are set on purpose: the lower one counts |
-| A payout was approved that is not right, and it is not sent | A row of `owner_payout` that `billing-svc` does not write. Take it for a break-in until you know better |
+| A payout was approved that is not right, and it is not sent | The alarm says what is wrong. "Its owner did not sign for the wallet": is `WEB_BASE_URL` the same in `billing-svc-config` and in the manifest of `payout-svc`, and what it was when he signed? Anything else is a row of `owner_payout` that `billing-svc` does not write. Take it for a break-in until you know better |
 | The chain would refuse a payout, and it came back to its owner | His wallet cannot take the token now, for example because he closed or froze its account. His page says so, and the amount is payable again |
 | The payouts of … have reached the limit … for all owners | The rest is paid on the next day. If so much is right, raise the limit in both services; if not, stop the owners |
 | The share of build … is more than an owner gets in a day | One build ran for very long, for example a phone that stayed open for days. The other builds of its owner are paid. Look at the build. If it is right, raise `IOGRID_PAYOUT_OWNER_PER_DAY` in both services; if not, refund it |
 | Payout … was approved more than a day ago and is not paid | `payout-svc` is off, or waits for one of the reasons above |
+| … owner(s) of Macs have earned enough for a payout for more than a day and got none | Nothing was approved for them. Is the limit of the day for all used up every day, raise it in both services. If not, the log of `billing-svc` says why its run fails |
 
 ### 10.3 Stopping
 
@@ -1324,12 +1327,12 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 
 ### 10.4 After a restore of the database
 
-The books went back and the chain did not. Payouts of the lost time look unpaid. `payout-svc` sees their transactions and stops with an alarm; until everything is entered, it sends nothing.
+The books went back and the chain did not. Payouts of the lost time look unpaid, and what the owners did in that time is gone too: wallets that they set or changed, payouts that you stopped, builds that were refunded.
 
-1. `IOGRID_PAYOUTS: "off"`, and restart `billing-svc`, so that no second payout is approved for the same builds.
-2. For each transaction in the alarm, look it up in the explorer: the wallet, the amount and the day. An alarm names one transaction; the wallet's own page in the explorer shows them all.
-3. Does the payout still stand in the books, open? `sql "SELECT id, day, wallet, amount FROM owner_payout WHERE paid_at IS NULL AND returned_at IS NULL"`. Then `sql "SELECT payout_seen('<transaction>', '<payout id>', '<your name>')"` enters it as paid.
-4. Is the payout gone as well? The owner is in `sql "SELECT DISTINCT owner_user_id FROM payout_wallet WHERE wallet = '<wallet>'"`. Enter the payout with his oldest payable builds up to the amount, as `billing-svc` had chosen them. `<amount>` is in the smallest part, 1 GRID = 1000000000. When less was payable in the books than was sent, the builds of the rest are lost too and nothing can be paid twice for them. When none was, the lines fail and change nothing: enter the transaction as in step 5.
+1. **Before the restore**, or at once when it has already happened: `kubectl -n iogrid scale deployment/payout-svc --replicas=0`, `IOGRID_PAYOUTS: "off"`, and restart `billing-svc`. `payout-svc` notices a restore by itself and stops with an alarm; do not count on it, and leave it at 0 until everything below is entered.
+2. After the restore: the page of the paying wallet in the explorer shows all its transactions. Take those since the time of the copy, the oldest first, and leave out what the books have: `sql "SELECT signature FROM payout_attempt UNION SELECT signature FROM payout_known"`. For each of the others write down the wallet, the amount and the time. One that failed moved nothing: enter it as in step 5.
+3. Does its payout still stand in the books, open? `sql "SELECT id, created_at, wallet, amount FROM owner_payout WHERE paid_at IS NULL AND returned_at IS NULL"`. It is the same one only when the wallet **and** the amount agree and it was approved before the transaction. Then `sql "SELECT payout_seen('<transaction>', '<payout id>', '<your name>')"` enters it as paid.
+4. Is the payout gone as well? The owner is in `sql "SELECT DISTINCT owner_user_id FROM payout_wallet WHERE wallet = '<wallet>'"`; when the wallet is gone too, enter the transaction as in step 5 and write to its owner before you go on: his builds look unpaid. Enter the payout with his oldest payable builds up to the amount, as `billing-svc` had chosen them. `<amount>` is in the smallest part, 1 GRID = 1000000000, and `<day>` the day of the transaction. When less was payable in the books than was sent, the builds of the rest are lost too and nothing can be paid twice for them. The lines fail and change nothing when nothing was payable (then as in step 5), and when a payout of this owner is still open: an owner has one at a time, so end that one first, as in step 3 or with `sql "SELECT payout_return('<payout id>', 'the database was restored')"`.
    ```sql
    BEGIN;
    WITH builds AS (
@@ -1342,11 +1345,13 @@ The books went back and the chain did not. Payouts of the lost time look unpaid.
      SELECT '<owner>', '<day>', '<wallet>', sum(amount), 'devnet' FROM builds RETURNING id
    )
    INSERT INTO owner_payout_item (payout_id, build_id, amount) SELECT p.id, build_id, builds.amount FROM p, builds;
-   SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout WHERE owner_user_id = '<owner>' AND day = '<day>';
+   SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
+    WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
    COMMIT;
    ```
-5. A transaction that is no payout at all (you moved GRID yourself): `sql "SELECT payout_seen('<transaction>', NULL, '<your name>')"`.
-6. Close the alarm. When no new one comes within two minutes, everything is explained: `IOGRID_PAYOUTS: devnet`, and restart `billing-svc`.
+5. A transaction that no payout can be entered for: `sql "SELECT payout_seen('<transaction>', NULL, '<your name>')"`.
+6. Stop again who was stopped, refund again what was refunded, and tell the owners that a wallet set since the copy has to be set again: an open or a new payout goes to the wallet that the books know now.
+7. Close the alarms and set `payout-svc` to 1 replica. It holds the whole history against the books once more before it signs anything, and an alarm names what was forgotten. None after ten minutes: `IOGRID_PAYOUTS: devnet`, and restart `billing-svc`.
 
 ### 10.5 Another key
 

@@ -2,7 +2,9 @@ package payer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/payout-svc/internal/chain"
@@ -99,6 +101,8 @@ func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var unread []string
+	var why error
 	for _, b := range books {
 		if b.known {
 			continue
@@ -113,6 +117,11 @@ func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 			return false, nil
 		}
 		ours, err := t.chain.OwnSignature(ctx, b.signature)
+		if errors.Is(err, chain.ErrUnread) {
+			// The others are read all the same, so that one look names every one of them.
+			unread, why = append(unread, b.signature), err
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
@@ -124,6 +133,10 @@ func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 		if err := t.exec(ctx, `INSERT INTO payout_known (signature) VALUES ($1)`, b.signature); err != nil {
 			return false, err
 		}
+	}
+	if len(unread) > 0 {
+		return false, fmt.Errorf("transactions that name the paying wallet cannot be read (%w). Whose they are the public explorer shows; "+
+			"how to go on: docs/RUNBOOKS.md, section 10.2, \"unread\". They are: %s", why, strings.Join(unread[:min(len(unread), 20)], ", "))
 	}
 	return true, t.exec(ctx, `
 		INSERT INTO payout_look (slot)

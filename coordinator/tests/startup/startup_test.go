@@ -234,7 +234,7 @@ func table(t *testing.T) []service {
 		{
 			// No table: billing-svc makes them. Without them, and without a node, it pays nobody and runs on.
 			name: "payout-svc", database: true, secrets: []string{"SOLANA_RPC_URL"},
-			env: map[string]string{"IOGRID_PAYOUT_KEY_PATH": payingKey(t, tmp),
+			env: map[string]string{"IOGRID_PAYOUT_KEY_PATH": payingKey(t, tmp), "WEB_BASE_URL": "https://web.invalid",
 				"IOGRID_PAYOUT_GENESIS":   "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
 				"GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
 		},

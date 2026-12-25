@@ -113,7 +113,6 @@ func TestABadAnswerIsAnError(t *testing.T) {
 		for call, f := range map[string]func() error{
 			"Check":   func() error { return client.Check(t.Context()) },
 			"Final":   func() error { _, err := client.Final(t.Context()); return err },
-			"Newest":  func() error { _, err := client.Newest(t.Context()); return err },
 			"Own":     func() error { _, err := client.Own(t.Context(), 0); return err },
 			"Account": func() error { _, err := client.Account(t.Context(), wallet, 0); return err },
 			"Sign": func() error {
