@@ -284,6 +284,10 @@ test("a computer shows the link for the camera of the iPhone, another phone send
     expect(said).not.toMatch(/paste the link there|not an iPhone/);
     expect(await moved(page)).toEqual([]);
     await looksRight(page, "computer");
+    // Where the system sets the colours there are no shadows. So the ring around a button has to be a line.
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("solid");
     expect(wrong).toEqual([]);
     await context.close();
   }

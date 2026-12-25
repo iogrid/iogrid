@@ -3,7 +3,7 @@ import * as React from "react";
 import { Logo } from "@/components/marketing-rich/Nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 
-const target = "inline-flex min-h-11 min-w-11 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const target = "inline-flex min-h-11 min-w-11 items-center rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
 
 /**
  * The frame of a page for whoever has a link. The visitor is a stranger to us, so these pages

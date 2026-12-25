@@ -262,6 +262,23 @@ describe("a link that is over", () => {
   });
 });
 
+describe("two links in one tab", () => {
+  it("does not take the late answer for the first one as one for the second", async () => {
+    let late = (_: Response) => {};
+    answer = () => new Promise((r) => (late = r));
+    await open(`#${REFERENCE}`);
+    answer = () => json(200, { ...app, name: "Another App" });
+    const other = "o".repeat(43);
+    window.history.replaceState(null, "", `/install/b#${other}`);
+    act(() => void window.dispatchEvent(new HashChangeEvent("hashchange")));
+    await settle();
+    late(refuse(410, "link_used")());
+    await settle();
+    expect(text()).toContain("AppAnother App");
+    expect(window.location.hash).toBe(`#${other}`);
+  });
+});
+
 describe("without an answer", () => {
   const BUSY = "We cannot look at your link at the moment. This page tries again by itself.";
 
