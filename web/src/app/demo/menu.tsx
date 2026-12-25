@@ -35,7 +35,7 @@ export interface MenuProps {
 export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu(props, ref) {
   const { app, state, route, android, two, keys } = props;
   const own = React.useRef<HTMLDialogElement>(null);
-  React.useImperativeHandle(ref, () => own.current!);
+  React.useImperativeHandle(ref, () => own.current!, []);
   /** The sheet goes first: what is chosen may put the focus somewhere. */
   const then = (chosen: () => void) => () => {
     own.current!.close();

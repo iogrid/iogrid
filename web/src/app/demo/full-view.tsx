@@ -150,7 +150,7 @@ export function FullView(props: Props) {
   React.useLayoutEffect(() => {
     if (!full) return;
     for (const dialog of [menu.current, question.current]) {
-      if (!dialog?.open) continue;
+      if (!dialog?.open) continue; // the first time the question is not even there
       dialog.close();
       dialog.showModal();
     }

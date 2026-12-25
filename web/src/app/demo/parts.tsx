@@ -184,7 +184,7 @@ export function End({ text = "End the demo", className, onEnd }: { text?: string
 /** Before the end: the next demo has to wait for a machine again. */
 export const Question = React.forwardRef<HTMLDialogElement, { onEnd(): void; onClose(): void }>(function Question({ onEnd, onClose }, ref) {
   const dialog = React.useRef<HTMLDialogElement>(null);
-  React.useImperativeHandle(ref, () => dialog.current!);
+  React.useImperativeHandle(ref, () => dialog.current!, []);
   const title = React.useId();
   return (
     <dialog

@@ -30,7 +30,7 @@ const STAY_EVERY = 10_000;
 /** The screen of the phone. */
 export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
-  React.useImperativeHandle(ref, () => own.current!);
+  React.useImperativeHandle(ref, () => own.current!, []);
   const surface = React.useRef<HTMLDivElement>(null);
   const help = React.useId();
   const [pair, setPair] = React.useState<Point[]>([]);
