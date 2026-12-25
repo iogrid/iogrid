@@ -434,16 +434,18 @@ func TestPace_Device(t *testing.T) {
 
 // However often a visitor asks, the device hears it once a second.
 func TestPace_KeyFrames(t *testing.T) {
+	const second = time.Second // a slow machine must not make many of them right
 	e := newEnv(t)
 	begin := time.Now()
-	p := e.pod()
+	p := e.pod(func(o *Options) { o.Second = second })
 	v, d := e.running(p, p)
 	for range 100 {
 		v.send(`{"t":"keyframe"}`)
+		time.Sleep(2 * time.Millisecond) // else several of them are one for the relay
 	}
 	v.send(`{"t":"restart"}`)
 	e.eventually("what came after them", d.has("restart"))
-	time.Sleep(2 * second)
+	time.Sleep(3 * second / 2)
 	n := strings.Count(strings.Join(d.all(), ""), "keyframe")
 	if most := int(time.Since(begin)/second) + 1; n < 2 || n > most {
 		t.Errorf("the device was asked %d times, at most %d are right", n, most)
