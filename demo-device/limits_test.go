@@ -211,7 +211,7 @@ func pinged(t *testing.T, line func(net.Listener) net.Listener) (d *demo, conn, 
 			}
 		}
 	}()
-	go func() { end <- d.read(t.Context(), conn) }()
+	go func() { ways, _ := d.reach(); end <- d.read(t.Context(), conn, ways) }()
 	return d, conn, relay, end
 }
 

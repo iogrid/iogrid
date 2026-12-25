@@ -19,13 +19,19 @@ interface Vector {
   does: "pass" | "drop" | "close";
   out?: string;
 }
-const { vectors } = JSON.parse(read("docs/contracts/demo-v1/vectors.json")) as { vectors: Vector[] };
+const { vectors, relay } = JSON.parse(read("docs/contracts/demo-v1/vectors.json")) as {
+  vectors: Vector[];
+  relay: { name: string; to: "visitor" | "device"; text: string }[];
+};
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!, (b) => parseInt(b, 16)).buffer;
 
 describe("the contract", () => {
   const passed = vectors.filter((v) => v.from === "device" && v.does === "pass");
   it.each(passed.filter((v) => v.text))("the page reads: $name", ({ text, out }) => {
     expect(readMessage(out ?? text!)).toEqual(JSON.parse(out ?? text!));
+  });
+  it.each(relay.filter((v) => v.to === "visitor"))("the page reads from the relay: $name", ({ text }) => {
+    expect(readMessage(text)).toEqual(JSON.parse(text));
   });
   it.each(passed.filter((v) => v.hex))("the page reads: $name", ({ hex, out }) => {
     const raw = bytes(out ?? hex!);
@@ -44,6 +50,11 @@ describe("the contract", () => {
     { t: "key", key: "enter" }, { t: "key", key: "arrow-left" }, { t: "button", name: "home" },
     { t: "rotate", to: "landscape" }, { t: "restart" }, { t: "quality", kbps: 1500 }, { t: "codec", want: "jpeg" },
     { t: "keyframe" }, { t: "text", text: 'Grüße "1" <b> 👋' },
+    { t: "touch", phase: "down", x: 0.5, y: 0.25, id: 0, n: 1 }, { t: "text", text: "hello", n: 4294967295 }, { t: "key", key: "enter", n: 3 },
+    { t: "button", name: "home", n: 4 }, { t: "rotate", to: "landscape", n: 5 }, { t: "restart", n: 6 },
+    { t: "direct", try: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },
+    { t: "answer", try: 1, ufrag: "ViS/", pwd: "visitor+Visitor/123456", fingerprint: Array(32).fill("B1").join(":") },
+    { t: "way", try: 1, way: "direct" }, { t: "way", try: 1, way: "relay" },
   ];
   it.each(sent)("the relay passes on: %j", (m) => {
     const same = vectors.filter((v) => v.from === "visitor" && v.does === "pass" && !v.out && v.text)
@@ -53,7 +64,8 @@ describe("the contract", () => {
 
   it("the page drops what it does not know", () => {
     for (const raw of ["", "x", "null", "[]", "1", '{"t":"run"}', '{"t":"toString"}', '{"t":"keyboard"}', '{"t":"demo","state":"running"}',
-      '{"t":"hello","width":0,"height":1,"codec":"jpeg","device":""}']) {
+      '{"t":"hello","width":0,"height":1,"codec":"jpeg","device":""}', '{"t":"ways"}', '{"t":"ways","direct":true}',
+      '{"t":"ways","direct":true,"stun":[1]}', '{"t":"offer","try":1}', '{"t":"way","try":1,"way":"x"}', '{"t":"candidate","try":1,"ip":"x"}']) {
       expect(readMessage(raw), raw).toBeNull();
     }
     expect(readPicture(new ArrayBuffer(16))).toBeNull();
