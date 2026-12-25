@@ -37,7 +37,7 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
         remember(m);
       }
       const lost = m.id ? undefined : lostOne(m.reference);
-      if (lost) remember((m = lost));
+      if (lost) remember((m = { ...lost, apart: m.apart ?? lost.apart }));
       setApart(m.apart ?? false);
       if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
       // This tab has a demo and was loaded again, or the phone had thrown it away.
