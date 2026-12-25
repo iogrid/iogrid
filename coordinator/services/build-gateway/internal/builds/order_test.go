@@ -218,6 +218,35 @@ func TestOrder_WhatIsNotSetIsNotInTheFingerprint(t *testing.T) {
 	}
 }
 
+// The order tool names the reports of an Android build itself. For the service they are the
+// customer's own words: the same tool sends the same order again, and an older one another.
+func TestOrder_TheReportsBelongToIt(t *testing.T) {
+	order := func(onFailure ...string) builds.SubmitRequest {
+		req := androidRequest()
+		req.Key, req.ArtifactPathsOnFailure = "k-1", onFailure
+		return req
+	}
+	reports := []string{"**/build/reports/**", "**/build/test-results/**/*.xml"}
+	for name, c := range map[string]struct {
+		first, again []string
+		want         error
+	}{
+		"the same tool":              {reports, reports, nil},
+		"the tool from before":       {nil, nil, nil},
+		"one tool, then the other":   {nil, reports, builds.ErrKeyReused},
+		"the reports, then none":     {reports, nil, builds.ErrKeyReused},
+		"the reports, then only one": {reports, reports[:1], builds.ErrKeyReused},
+	} {
+		e := newRestartEnv(t)
+		e.android = true
+		first := e.submitted(t, order(c.first...))
+		got, err := e.submit2("ws-1", order(c.again...))
+		if !errors.Is(err, c.want) || err == nil && got.ID != first.ID || len(e.disp.Submissions()) != 1 {
+			t.Errorf("%s: %+v, %v, submitted %d times", name, got, err, len(e.disp.Submissions()))
+		}
+	}
+}
+
 // An order that names no platform is one for iOS, also for its key.
 func TestOrder_TheSameForItsPlatform(t *testing.T) {
 	e := newRestartEnv(t)

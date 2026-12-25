@@ -135,9 +135,11 @@ exit $code
   letters, and nobody unpacks it onto a disk that takes them for the same.
 - The default patterns and what they find: section `results`.
 - **When the command fails** or its time is over, nothing of this comes back. For that case an order has patterns of its own, `artifact_paths_on_failure`, on both platforms, and what
-  they find is `artifacts_on_failure` in the build ([ADR 0003](../../adr/0003-ios-build-delivery.md#4-results), "When a build fails"). For Android their default is
-  `**/build/reports/**` and `**/build/test-results/**/*.xml`: without them nobody sees the film of a test that failed. There is no default for an order with `artifact_paths: []`,
-  which wants nothing back, and none for an iPhone. A folder that matches comes as one zip, as for results.
+  they find is `artifacts_on_failure` in the build ([ADR 0003](../../adr/0003-ios-build-delivery.md#4-results), "When a build fails"). The service adds none, on
+  either platform: bringing the files takes time that the customer pays, so an order that does not name them ends as it did before there were any. Over the API, whoever wants the
+  reports of the tests of an Android project names `**/build/reports/**` and `**/build/test-results/**/*.xml`. The order tool does that itself from `v0.1.6-cli` on, unless its
+  user names other patterns or says `--no-results`: without the reports nobody sees the film of a test that failed. For the `Idempotency-Key` they are part of the order like
+  everything else in it. A folder that matches comes as one zip, as for results.
 - **What a Mac signs about an Android build** ([ADR 0003](../../adr/0003-ios-build-delivery.md#android-build-v1), "Android build, v1") says that these files came from this order and this
   source. It is not the signature inside an APK or AAB: that one is made by the owner of the app, with a key that we never see.
 - **We never take a key that signs an app.** The server refuses it among the `secrets`, by the name and by the beginning of the value (section `keys`). The order tool

@@ -497,6 +497,7 @@ type service struct {
 	refused string   // why it does not take an order
 	onFile  func()   // called when a file of a failed build is asked for
 	keys    []string // the Idempotency-Key of each order
+	orders  []string // and what stood in it
 	ended   chan struct{}
 	always  map[string]int // the answer to these calls
 
@@ -540,13 +541,14 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch what {
 	case "POST /v1/builds":
-		s.keys = append(s.keys, r.Header.Get("Idempotency-Key"))
+		order, _ := io.ReadAll(r.Body)
+		s.keys, s.orders = append(s.keys, r.Header.Get("Idempotency-Key")), append(s.orders, string(order))
 		if first {
 			answer(502, nil)
 			return
 		}
 		s.got = buildRequest{}
-		if err := json.NewDecoder(r.Body).Decode(&s.got); err != nil {
+		if err := json.Unmarshal(order, &s.got); err != nil {
 			s.t.Error(err)
 		}
 		if s.older && s.got.ArtifactPathsOnFailure != nil {

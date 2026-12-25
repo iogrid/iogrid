@@ -28,8 +28,8 @@ inputs:
   results-on-failure:
     description: |
       Patterns of files to bring back when the command fails or runs into its time limit,
-      one in each line. Default for Android: the reports and test results where Gradle puts
-      them. For the iPhone nothing; name for example build/*.xcresult. They lie beside the
+      one in each line. Left empty for Android, the tool names the reports and test results
+      where Gradle puts them. For the iPhone nothing; name for example build/*.xcresult. They lie beside the
       results, in the folder output-directory with "-on-failure" at its end, and change
       nothing about how the job ends. After the time limit one that was still being written
       is not complete. Fetch them with "if: failure()". Needs v0.1.6-cli of the tool or a

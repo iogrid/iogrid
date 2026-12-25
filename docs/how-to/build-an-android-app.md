@@ -32,7 +32,7 @@ The app is then in `iogrid-results/`, mostly as `app-release-unsigned.apk`. With
 | The machine | Debian 13 for arm64, with JDK 17, Node 22, Git and Google's Android kit (`ANDROID_HOME`). There is no choice of versions in the order: your Gradle files name them, and Gradle fetches what is missing |
 | What comes back | without `--result`, below every `build/` folder: `.apk` and `.aab`, `mapping.txt`, the reports and the results of tests. A folder comes as a `.zip`, and of two files with one name the second is called `2-…` |
 | At most 50 files | with more the build fails. The results of tests are one file for each test class: with many of them name what you want, such as `--result '**/build/outputs/apk/**/*.apk' --result '**/build/reports/**'` |
-| When it fails | the reports and results of tests come back all the same, beside the results in `iogrid-results-on-failure/`. `--result-on-failure` names others, `--no-results` wants none. The tool does this from `v0.1.6-cli` on |
+| When it fails | the reports and results of tests come back all the same, beside the results in `iogrid-results-on-failure/`. `--result-on-failure` names others, `--no-results` wants none. The tool does this from `v0.1.6-cli` on; an older one brings nothing. Over the API nothing comes that the order does not name: `"artifact_paths_on_failure": ["**/build/reports/**", "**/build/test-results/**/*.xml"]` |
 | Not for Android | `--xcode`, and `xcode_version` and `signing_team_id` in the API: `400 validation_failed` |
 
 **A key that signs the app is refused** among the secrets (`400 validation_failed`), and the tool does not send a key store
