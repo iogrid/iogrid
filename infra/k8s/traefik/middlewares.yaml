@@ -86,6 +86,20 @@ spec:
     replacement: https://iogrid.org${1}
 
 ---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-www-to-apex
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+spec:
+  redirectRegex:
+    permanent: true
+    regex: ^https?://www\.iogrid\.org(/.*)?$
+    replacement: https://iogrid.org${1}
+
+---
 # The two redirects of releases.iogrid.org. "provider-latest" is a release whose
 # files installer-ci.yml replaces with every new version.
 apiVersion: traefik.io/v1alpha1
