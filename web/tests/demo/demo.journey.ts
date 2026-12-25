@@ -132,7 +132,9 @@ async function phoneThatLocks() {
   const tab = async () => {
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
-    await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: true });
+    // Held upright: without a word of it the screen lies on its side, as that of the machine does.
+    const screenOrientation = { type: "portraitPrimary", angle: 0 } as const;
+    await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: true, screenOrientation });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await cdp.send("Emulation.setUserAgentOverride", { userAgent });
     return { page, cdp, wrong: await watch(page) };

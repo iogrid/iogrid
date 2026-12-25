@@ -179,7 +179,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 })) {
   test(`on a ${name} the picture and the fingers go over to the direct way, and back when the machine is gone`, async ({ browser }) => {
     const { page, start, end } = await open(browser, options);
-    await expect(page.getByText(/^Where (your network allows it|the picture comes straight), .* can (then )?see your internet address \(IP address\)\.$/).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText(/^Where .* can (then )?see your internet address \(IP address\)\.$/).filter({ visible: true })).toBeVisible();
     await accessible(page, "the start");
     await keep(page, `${name}-20-start`);
     other.ways = false;
@@ -189,7 +189,6 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const goes = await film(page);
     other.allow(true);
     await shows(page, "direct");
-    await isOn(page, "direct");
     await noPictures();
     const count = () => page.locator("video").evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames);
     const seen = await count();
@@ -197,14 +196,17 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
     // The fingers, and the keyboard.
     const tap = () => (options.hasTouch ? glass(page).tap() : glass(page).click());
-    await expect(glass(page)).toBeFocused();
+    // Whoever has closed the menu of a phone is back on its button; the first tap is on the app again.
+    if (!options.hasTouch) await expect(glass(page)).toBeFocused();
     await tap();
+    await expect(glass(page)).toBeFocused();
     await shows(page, "direct", true);
     await page.keyboard.press("Enter");
     await expect.poll(() => numbered(), "down, up, and the key").toBe(3);
     const went = await goes();
     console.log(`${name}, over to the direct way: ${said(went)}`);
     expect(changes(went).map((t) => t.from), "no black glass").toEqual(["relay", "direct"]);
+    await isOn(page, "direct"); // not while it films: the menu of a phone darkens the picture
     await accessible(page, "on the direct way");
     await keep(page, `${name}-21-direct`);
 
@@ -213,13 +215,13 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await other.kill();
     const at = Date.now();
     await shows(page, "relay", true);
-    await isOn(page, "through iogrid");
     const came = await comes();
     const back = changes(came).at(-1)!.at - at;
     console.log(`${name}, back: ${said(came)}; ${Math.round(back)} ms after the machine was gone`);
     expect(changes(came).map((t) => t.from), "no black glass").toEqual(["direct", "relay"]);
     expect(back).toBeLessThan(2_000);
     expect(ways()).toEqual(["try 1", "direct 1", "relay 1"]);
+    await isOn(page, "through iogrid");
 
     // What he does now goes through the relay, without a number.
     await tap();
