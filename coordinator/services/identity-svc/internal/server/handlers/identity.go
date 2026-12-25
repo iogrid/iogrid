@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1/identityv1connect"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // IdentityHandler implements identityv1connect.IdentityServiceHandler.
@@ -181,7 +183,7 @@ func (h *IdentityHandler) EnsureIdentifier(
 	if kind == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("kind required"))
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Msg.GetVerifiedEmail()))
+	email, _ := mail.Forms(strings.ToLower(strings.TrimSpace(req.Msg.GetVerifiedEmail())))
 	subject := strings.TrimSpace(req.Msg.GetSubject())
 	if email == "" && subject == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("verified_email or subject required"))
@@ -198,8 +200,9 @@ func (h *IdentityHandler) EnsureIdentifier(
 	}
 	for i := range existing {
 		e := existing[i]
+		known, _ := mail.Forms(e.Email)
 		if (subject != "" && e.Subject == subject) ||
-			(subject == "" && strings.EqualFold(e.Email, email)) {
+			(subject == "" && strings.EqualFold(known, email)) {
 			return connect.NewResponse(&identityv1.EnsureIdentifierResponse{
 				Identifier: identifiersToProto([]store.Identifier{e})[0],
 				Created:    false,
@@ -207,6 +210,14 @@ func (h *IdentityHandler) EnsureIdentifier(
 		}
 	}
 
+	// The table holds each address once, but would take its other form too.
+	others, err := h.Store.FindIdentifiersByEmail(ctx, nil, email)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	if email != "" && slices.ContainsFunc(others, func(o store.Identifier) bool { return o.Kind == kind }) {
+		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("identity-svc: this address is an identifier already"))
+	}
 	ident := &store.Identifier{
 		UserID:   userID,
 		Kind:     kind,

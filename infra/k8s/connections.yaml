@@ -54,10 +54,12 @@ connections:
   - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts"}
 
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
+  # Before each mail with a sign-in link: without it none leaves.
+  - {from: admin, to: identity-svc, port: 8080, token: shown, at: "admin/src/lib/sign-in-mail.ts"}
   - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
   # The operator names the mail server, which may run in the same cluster.
-  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/auth.ts"}
+  - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
 
   - {from: gateway-bff, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/gateway-bff/internal/config/config.go"}
   - {from: gateway-bff, to: providers-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/config/config.go"}

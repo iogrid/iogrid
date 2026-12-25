@@ -1,9 +1,12 @@
 package ratelimit
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,7 +89,7 @@ func TestMiddleware_Authed429(t *testing.T) {
 	authed.now = func() time.Time { return now }
 	anon.now = func() time.Time { return now }
 
-	mw := Middleware(authed, anon)
+	mw := Middleware(authed, anon, anon, slog.Default())
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	c := &auth.Claims{}
@@ -116,7 +119,7 @@ func TestMiddleware_AnonByIP(t *testing.T) {
 	authed.now = func() time.Time { return now }
 	anon.now = func() time.Time { return now }
 
-	mw := Middleware(authed, anon)
+	mw := Middleware(authed, anon, authed, slog.Default())
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	r := httptest.NewRequest("GET", "/", nil)
@@ -139,11 +142,15 @@ func TestMiddleware_InventedAddressesAreOneClient(t *testing.T) {
 	anon := New(1, 3, time.Minute)
 	now := time.Unix(0, 0)
 	anon.now = func() time.Time { return now }
-	handler := Middleware(New(1, 1, time.Minute), anon)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	unknown := New(1, 100, time.Minute)
+	handler := Middleware(New(1, 1, time.Minute), anon, unknown, slog.Default())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
 	passed := 0
 	for i := range 10 {
 		invented := fmt.Sprintf("198.51.100.%d", i)
+		if i%2 == 1 { // to get at the larger limit
+			invented = fmt.Sprintf("10.42.0.%d", i)
+		}
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("X-Real-IP", invented)
 		r.Header.Set("X-Forwarded-For", invented+", 203.0.113.7")
@@ -153,8 +160,57 @@ func TestMiddleware_InventedAddressesAreOneClient(t *testing.T) {
 			passed++
 		}
 	}
-	if passed != 3 || anon.Size() != 1 {
-		t.Fatalf("%d of 10 requests passed a limit of 3, %d clients counted", passed, anon.Size())
+	if passed != 3 || anon.Size() != 1 || unknown.Size() != 0 {
+		t.Fatalf("%d of 10 requests passed a limit of 3, %d clients counted, %d without an address", passed, anon.Size(), unknown.Size())
+	}
+}
+
+// When the entry in front does not pass the caller's address on, all of them
+// have one common limit, and none gets another one by inventing an address.
+func TestMiddleware_CallersWithoutAnAddress(t *testing.T) {
+	var out bytes.Buffer
+	now := time.Unix(0, 0)
+	limiter := func(burst int) *Limiter {
+		l := New(1, burst, time.Minute)
+		l.now = func() time.Time { return now }
+		return l
+	}
+	authed, anon, unknown := limiter(1), limiter(3), limiter(20)
+	handler := Middleware(authed, anon, unknown, slog.New(slog.NewTextHandler(&out, nil)))(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	passed := func(n int, peer string, header func(i int) http.Header) (passed int) {
+		for i := range n {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr, r.Header = peer, header(i)
+			w := httptest.NewRecorder()
+			if handler.ServeHTTP(w, r); w.Code == http.StatusOK {
+				passed++
+			} else if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+				t.Errorf("%d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+			}
+		}
+		return passed
+	}
+	got := passed(5, "10.42.0.9:4711", func(int) http.Header { return http.Header{} })
+	got += passed(5, "[fd00::9]:4711", func(int) http.Header { return http.Header{} })
+	got += passed(20, "10.42.0.9:4711", func(i int) http.Header {
+		invented := fmt.Sprintf("198.51.100.%d", i)
+		return http.Header{"X-Forwarded-For": {invented + ", 10.42.0.1"}, "X-Real-Ip": {invented}}
+	})
+	if got != 20 || unknown.Size() != 1 || anon.Size() != 0 {
+		t.Errorf("%d of 30 requests passed a limit of 20, counted as %d callers and %d with an address", got, unknown.Size(), anon.Size())
+	}
+	if lines := strings.Count(out.String(), "\n"); lines != 1 {
+		t.Errorf("%d lines in the log, want 1:\n%s", lines, out.String())
+	}
+	// Whoever has an address keeps their own limit, whatever the others do. The
+	// addresses of one IPv6 network are one caller.
+	for _, address := range []string{"203.0.113.7", "2001:db8:1:2::%x", "2001:db8:1:3::%x"} {
+		if got := passed(10, "10.42.0.9:4711", func(i int) http.Header {
+			return http.Header{"X-Forwarded-For": {strings.Replace(address, "%x", fmt.Sprintf("%x", i), 1)}}
+		}); got != 3 {
+			t.Errorf("%s: %d of 10 requests passed a limit of 3", address, got)
+		}
 	}
 }
 

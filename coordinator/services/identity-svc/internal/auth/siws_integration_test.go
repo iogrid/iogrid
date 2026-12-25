@@ -59,6 +59,7 @@ func TestSiwsHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	bundle, err := svc.CompleteMagicLink(context.Background(), token, req)
@@ -123,6 +124,7 @@ func TestSiwsReplayBlocked(t *testing.T) {
 	if _, err := svc.RequestMagicLink(context.Background(), "replay@example.com", "", "", store.IntentSignIn); err != nil {
 		t.Fatal(err)
 	}
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	bundle, err := svc.CompleteMagicLink(context.Background(), token, req)
@@ -155,6 +157,7 @@ func TestSiwsUnbindRemoves(t *testing.T) {
 	svc, sender := newTestService(t, pool)
 
 	_, _ = svc.RequestMagicLink(context.Background(), "carol@example.com", "", "", store.IntentSignIn)
+	svc.Wait()
 	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	bundle, _ := svc.CompleteMagicLink(context.Background(), token, req)
