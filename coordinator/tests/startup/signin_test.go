@@ -82,9 +82,10 @@ func signIn(t *testing.T, identity *run, mails <-chan string, email string) stri
 // keeps running while the signing key changes twice: from key files to a secret,
 // and to another secret.
 func TestTokenOfASignIn(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	identity, bff := find(t, w, "identity-svc", "signin", "127.0.0.1:1"), find(t, w, "gateway-bff", "signin", "127.0.0.1:1")
-	identity.withValkey(t, w.valkey.admin.Options().Addr, 1)
+	identity.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
 	host, port, mails := mailbox(t)
 	identity.env["SMTP_HOST"], identity.env["SMTP_PORT"], identity.env["SMTP_STARTTLS"] = host, port, "false"
 	const pair = services + "/identity-svc/internal/auth/fixtures/jwt_test"
