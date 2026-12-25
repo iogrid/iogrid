@@ -55,13 +55,13 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 }
 
 // used is what an open hold is charged if b ends now, or for b as it ended. That is never less than
-// what the slices of a phone have charged.
+// what the slices of a phone have charged, and nothing more on somebody's own Mac.
 func (b *Build) used(now time.Time) credit.Amount {
 	if !b.HoldsCredit() {
 		return 0
 	}
 	minutes := b.Hold.EarnedMinutes
-	if b.StartedAt != nil && (b.Hold.End == "" || b.Hold.End == EndCharged) {
+	if b.StartedAt != nil && !b.onOwnMac() && (b.Hold.End == "" || b.Hold.End == EndCharged) {
 		if b.FinishedAt != nil {
 			now = *b.FinishedAt
 		}

@@ -158,8 +158,8 @@ func TestEarn_OwnerNotKnownAtFirst(t *testing.T) {
 	}
 }
 
-// A phone on somebody's own Mac costs him nothing, neither while it runs nor at its end. The same
-// when a pod of the release before has settled nothing and only the slices know the owner.
+// A phone on somebody's own Mac costs him nothing, neither while it runs nor at its end, also
+// when the owner is known only then.
 func TestEarn_OnHisOwnMac(t *testing.T) {
 	for name, before := range map[string]bool{"known from the first slice": true, "known only at the end": false} {
 		t.Run(name, func(t *testing.T) {
@@ -173,6 +173,13 @@ func TestEarn_OnHisOwnMac(t *testing.T) {
 			if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || (e.stored(t, id).Hold.Owner != "") != before {
 				t.Fatalf("while it runs: %+v", h)
 			}
+			used := credit.Amount(0)
+			if !before {
+				used = 25 * credittest.Price // as far as we know then
+			}
+			if got := e.balance(t); got.Used != used || got.Balance != have-used {
+				t.Errorf("while it runs he has %+v, want %d used", got, used)
+			}
 			*away = before
 			e.report(t, id, builds.StatusSucceeded, 0)
 			e.left(t, have)
@@ -183,21 +190,17 @@ func TestEarn_OnHisOwnMac(t *testing.T) {
 	}
 }
 
-// Whom nobody can pay, no slice names: a Mac that nobody owns any more, and a key without a person.
+// A Mac that nobody owns any more: nobody earns, and the question is asked once.
 func TestEarn_NobodyToPay(t *testing.T) {
-	for name, who := range map[string][2]string{"nobody's Mac": {"", buyer}} {
-		t.Run(name, func(t *testing.T) {
-			e := newRestartEnv(t)
-			_, asked := e.owned(who[0])
-			id := e.phoneOf(t, who[1])
-			e.runs(t, id, 25*time.Minute)
-			if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || *asked != 1 {
-				t.Fatalf("while it runs: %+v, asked %d times", h, *asked)
-			}
-			e.report(t, id, builds.StatusSucceeded, 0)
-			e.wantCharged(t, id, 25)
-		})
+	e := newRestartEnv(t)
+	_, asked := e.owned("")
+	id := e.phoneOf(t, buyer)
+	e.runs(t, id, 25*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || *asked != 1 {
+		t.Fatalf("while it runs: %+v, asked %d times", h, *asked)
 	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 25)
 }
 
 // The Mac fell silent and the phone went to another one. What the slices charged for the first

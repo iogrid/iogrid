@@ -80,6 +80,8 @@ func TestBuilds(t *testing.T) {
 		{"OwnMac", ownMac},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
+		{"PhoneEarnsWhileItRuns", phoneEarns},
+		{"PhoneOnOwnMac", phoneOnOwnMac},
 		// The last one: it looks at what all the others left behind.
 		{"Books", books},
 	} {
