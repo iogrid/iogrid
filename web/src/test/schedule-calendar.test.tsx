@@ -7,17 +7,19 @@ import {
   calendarWindowsToBitmasks,
 } from "@/components/dashboard/schedule-calendar";
 
+// `hidden` leaves out the question whether a parent hides a button: for 168 of them
+// that is most of the time of these tests.
 describe("ScheduleCalendar", () => {
   it("renders 7 rows × 24 toggleable cells = 168 buttons", () => {
     render(<ScheduleCalendar value={new Array(7).fill(0)} onChange={() => {}} />);
-    expect(screen.getAllByRole("button")).toHaveLength(7 * 24);
+    expect(screen.getAllByRole("button", { hidden: true })).toHaveLength(7 * 24);
   });
 
   it("toggles a cell via mousedown", () => {
     const onChange = vi.fn();
     render(<ScheduleCalendar value={new Array(7).fill(0)} onChange={onChange} />);
     // Mon 0:00 — first button.
-    fireEvent.mouseDown(screen.getAllByRole("button")[0]);
+    fireEvent.mouseDown(screen.getAllByRole("button", { hidden: true })[0]);
     expect(onChange).toHaveBeenCalled();
     const next = onChange.mock.calls[0][0] as number[];
     expect(next[0] & 1).toBe(1);

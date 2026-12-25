@@ -62,6 +62,8 @@ The admin app uses port `3001` in dev (web/ uses `3000`) so both can run side-by
 | `DATABASE_URL` | Postgres DSN for the tables of NextAuth (users, linked accounts, sign-in links). Missing tables are created at start. May be the database of web/. |
 | `PGSSLMODE` / `PGSSLROOTCERT` | As in libpq, when the address has no `sslmode` / `sslrootcert`: `disable`, `prefer` (default), `require`, `verify-ca`, `verify-full`. |
 
+A request has a size and a time to arrive: [`web/README.md`](../web/README.md#the-size-of-a-request).
+
 Every secret can also come from a file (`X_FILE`, `DATABASE_BINDING_DIR`): [`docs/RUNBOOKS.md` §5](../docs/RUNBOOKS.md#secrets-as-files).
 
 In the cluster these come from `infra/k8s/base/admin`. Which Secret holds which key: [`docs/runbooks/2026-05-24-admin-auth-bootstrap.md`](../docs/runbooks/2026-05-24-admin-auth-bootstrap.md).

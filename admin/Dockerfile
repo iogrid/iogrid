@@ -33,7 +33,9 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 # Takes the secrets from mounted files, before the app is loaded.
 COPY --from=build /app/settings-from-files.cjs ./
+# Gives every request a size and a time, below the app.
+COPY --from=build /app/request-size.cjs /app/larger-bodies.cjs ./
 
 USER iogrid
 EXPOSE 3000
-CMD ["node", "-r", "./settings-from-files.cjs", "server.js"]
+CMD ["node", "-r", "./settings-from-files.cjs", "-r", "./request-size.cjs", "server.js"]
