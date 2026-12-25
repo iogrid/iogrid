@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { handlers } from "@/lib/auth";
+import { withStatus } from "@/lib/sign-in-mail";
 
 /**
  * Asking for the session does not renew it either, see `src/middleware.ts`:
@@ -9,7 +10,7 @@ import { handlers } from "@/lib/auth";
 const reading =
   (handler: (request: NextRequest) => Promise<Response>) =>
   async (request: NextRequest) => {
-    const answer = await handler(request);
+    const answer = withStatus(await handler(request));
     if (request.nextUrl.pathname === "/api/auth/session") {
       answer.headers.delete("set-cookie");
     }

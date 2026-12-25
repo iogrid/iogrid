@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // SignIn is a person whom a provider has just identified. The provider has
@@ -78,8 +79,11 @@ func (s *Service) SignInUser(ctx context.Context, in SignIn) (*store.User, bool,
 // userForSignIn finds or creates the user of a sign-in. Every way to sign in
 // ends here, on the API and on the website, so that one proven address is one
 // user. It never looks at users.primary_email: a person can write any address
-// there.
+// there. A domain with letters outside ASCII is written down with these letters,
+// and found in both of its forms. Where both have a user from an earlier time, it
+// is the one who signed in last, for both.
 func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (signedIn, error) {
+	in.Email, _ = sharedmail.Forms(in.Email)
 	if in.Subject != "" {
 		known, err := s.Store.FindIdentifierBySubject(ctx, tx, in.Kind, in.Subject)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -99,6 +103,7 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 	var user *store.User
 	var joinedBy string
 	for _, email := range append([]string{in.Email}, in.OtherEmails...) {
+		email, _ = sharedmail.Forms(email)
 		identifiers, err := s.Store.FindIdentifiersByEmail(ctx, tx, email)
 		if err != nil {
 			return signedIn{}, err
@@ -120,7 +125,7 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 				if email == in.Email {
 					return signedIn{}, ErrAddressTaken
 				}
-			default:
+			case user == nil:
 				user, joinedBy = owner, email
 			}
 		}

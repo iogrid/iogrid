@@ -1,7 +1,7 @@
 /**
  * What the sign-in page says for the `error` in its address: a type of NextAuth
- * or one of our own, MailNotSent and AddressNotProven. web/ and admin/ have the
- * same copy.
+ * or one of our own, MailNotSent, TooManyLinks and AddressNotProven. web/ and
+ * admin/ have the same copy.
  */
 export function signInMessage(error: string | undefined): string | undefined {
   switch (error) {
@@ -11,6 +11,8 @@ export function signInMessage(error: string | undefined): string | undefined {
       return "This sign-in link was already used or is too old. Ask for a new one.";
     case "MailNotSent":
       return "We could not send you a sign-in link. Please check the address and try again in a few minutes.";
+    case "TooManyLinks":
+      return "Too many sign-in links were asked for, so we have not sent another one. Please try again in an hour. If you have a link in a mail, it still works.";
     case "AddressNotProven":
       return "We cannot sign you in: your organization has not given us a verified email address of yours. Ask its administrator to check it, then sign in again.";
     case "AccessDenied":
@@ -23,15 +25,15 @@ export function signInMessage(error: string | undefined): string | undefined {
 
 /**
  * Asks for a sign-in link and returns the page to go to. When there is none
- * (the address, the database, the mail server), NextAuth logs why, and either
- * throws or answers with an address of ours that has an `error` in it.
+ * (the address, the database, the mail server, a limit), NextAuth logs why, and
+ * either throws or answers with an address of ours that has an `error` in it.
  */
 export async function afterMail(
   callbackUrl: string,
   send: () => Promise<string>,
 ): Promise<string> {
   const url = await send().catch(() => "?error");
-  return /[?&]error\b/.test(url)
-    ? `/account?${new URLSearchParams({ callbackUrl, error: "MailNotSent" })}`
-    : url;
+  if (!/[?&]error\b/.test(url)) return url;
+  const error = /[?&]error=TooManyLinks\b/.test(url) ? "TooManyLinks" : "MailNotSent";
+  return `/account?${new URLSearchParams({ callbackUrl, error })}`;
 }

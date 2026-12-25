@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -289,11 +288,9 @@ func (a *API) requestMagicLink(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.Auth.RequestMagicLink(r.Context(), req.Email, req.ReturnTo, server.ClientIP(r.Header, r.RemoteAddr), store.IntentSignIn)
 	if err != nil {
-		if strings.Contains(err.Error(), "too many") {
-			writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
-			return
+		if !writeTooManyMails(w, err) {
+			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		}
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -427,11 +424,14 @@ func (a *API) requestStepUp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing bearer token")
 		return
 	}
-	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); errors.Is(err, mail.ErrNotOneAddress) {
-		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	if err := a.Auth.RequestStepUp(r.Context(), userID, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
+		switch {
+		case writeTooManyMails(w, err):
+		case errors.Is(err, mail.ErrNotOneAddress):
+			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"magic_link_sent": true})

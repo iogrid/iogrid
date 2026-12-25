@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,8 +56,9 @@ export function SignInPanel({
 
       {message ? (
         <p
+          key={randomUUID()} // a new element each time, or a screen reader is silent when it says the same again
           role="alert"
-          className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          className="mt-6 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-foreground"
         >
           {message}
         </p>
