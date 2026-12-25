@@ -39,7 +39,9 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
 | `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on phones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
-| `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `DELETE …/{link}` ends one. |
+| `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `PUT …/{link}` gives one other limits, `DELETE …/{link}` ends it. |
+| `GET` | `/v1/demos` | The phones in the browser that run at the workspace's cost, whoever started them. |
+| `DELETE` | `/v1/demos/{id}` | Ends one of them. |
 | `POST` | `/v1/demos`, `/v1/demos/{id}/state` | The visitor's page: starts a demo with the reference of a link, asks where it stands. No API key. |
 
 Without an API key, for the phone; every answer has `Cache-Control: no-store`:

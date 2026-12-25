@@ -63,15 +63,16 @@ type Reason string
 
 const (
 	EndedByVisitor Reason = "ended_by_visitor"
-	Left           Reason = "left"         // the visitor's connection is gone
-	Idle           Reason = "idle"         // no touch and no key for a while
-	TimeOver       Reason = "time_over"    // a demo lasts so long and no longer
-	DeviceLost     Reason = "device_lost"  // the machine is gone
-	StartFailed    Reason = "start_failed" // no picture came
-	NoMachine      Reason = "no_machine"   // no Mac took the order in time
-	LinkEnded      Reason = "link_ended"   // by the maker of the app
-	SwitchedOff    Reason = "switched_off" // by an operator, for all
-	Interrupted    Reason = "interrupted"  // the pod with the session is gone
+	Left           Reason = "left"           // the visitor went while he was in the line
+	Idle           Reason = "idle"           // no touch and no key for as long as the maker of the link says
+	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
+	TimeOver       Reason = "time_over"      // of old: a demo had ten minutes. Nothing gives it any more
+	DeviceLost     Reason = "device_lost"    // the machine is gone
+	StartFailed    Reason = "start_failed"   // no picture came
+	NoMachine      Reason = "no_machine"     // no Mac took the order in time
+	LinkEnded      Reason = "link_ended"     // by the maker of the app
+	SwitchedOff    Reason = "switched_off"   // by an operator, for all
+	Interrupted    Reason = "interrupted"    // the pod with the session is gone
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -102,7 +103,7 @@ var (
 	ErrNoStart     = &Refusal{"app_does_not_start", "the app did not start three times in a row, so its link has ended"}
 	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
 	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
-	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running, or were started today"}
+	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running"}
 	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
 	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
 	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
@@ -121,24 +122,21 @@ var (
 	ErrNeedsNewer     = &Refusal{"app_needs_newer_android", "the app needs a newer Android than 14, the one of the phone"}
 )
 
-// Limits of demos. A 0 stands for "not set" and takes the default. None of them counts the
+// Limits of demos. A 0 stands for "not set" and takes the default. They protect the machines, and
+// none of them ends a phone that shows its picture: that runs until somebody ends it, or until a
+// limit that its own maker has set, see OwnLimits. None of them counts the
 // address of a visitor: our entries hide it, so all visitors can come with the same one,
 // and a limit on it would let one of them shut out the others.
 type Limits struct {
-	LinkLife        time.Duration
-	LinkStarts      int
 	LinksPerBuild   int
 	OpenPerSpace    int           // of a workspace, and also of a person, see person
-	DayPerSpace     int           // the same for the starts of a day
 	Open            int           // in all, those that wait included
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
-	Run             time.Duration // from the first picture
-	Idle            time.Duration
-	VisitorAway     time.Duration // while he is in the line, see away
+	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
@@ -147,28 +145,14 @@ type Limits struct {
 
 func (l Limits) orDefaults() Limits {
 	return Limits{
-		LinkLife: cmp.Or(l.LinkLife, 7*24*time.Hour), LinkStarts: cmp.Or(l.LinkStarts, 20),
-		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5),
-		OpenPerSpace:  cmp.Or(l.OpenPerSpace, 2), DayPerSpace: cmp.Or(l.DayPerSpace, 100),
+		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
 		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
-		Run: cmp.Or(l.Run, 10*time.Minute), Idle: cmp.Or(l.Idle, 2*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
 		step: cmp.Or(l.step, 30*time.Second),
 	}
-}
-
-// away is how long a visitor may be away and still find what he left. A phone that nobody touches
-// locks itself and stops the page, so this has to be time enough to look at it again. In the line
-// it costs nothing, because nobody gets a Mac who is not here (claim). With an order it is as long
-// as a demo runs without a touch: a Mac works for nobody no longer than that.
-func (l Limits) away(ordered bool) time.Duration {
-	if ordered {
-		return min(l.VisitorAway, l.Idle)
-	}
-	return l.VisitorAway
 }
 
 // Options of New.
@@ -282,7 +266,8 @@ func New(o Options) (*Service, error) {
 func (s *Service) EnsureSchema(ctx context.Context) error {
 	// In a transaction of its own: it takes the strongest lock on the table, and with a second one
 	// in hand it and a request on another pod could wait for each other.
-	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios'`)
+	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios',
+  ADD COLUMN IF NOT EXISTS idle_seconds INT`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -302,7 +287,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     starts_left       INT NOT NULL CHECK (starts_left >= 0),
     failed_starts     INT NOT NULL DEFAULT 0, -- in a row
     ended_at          TIMESTAMPTZ,
-    ended_why         TEXT NOT NULL DEFAULT '' -- '': by its maker
+    ended_why         TEXT NOT NULL DEFAULT '', -- '': by its maker
+    idle_seconds      INT           -- NULL: a phone may stand untouched
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 

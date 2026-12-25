@@ -40,6 +40,8 @@ needs the tag `demo_inner` in both programs, or their addresses count for nothin
 
 ## A roll-out
 
-A pod that is told to stop takes no new socket. It goes on with the demos that have a device for
-up to `DEMO_GATEWAY_STOP_MINUTES`, and closes the others with 1012, so that the page connects to
-the new pod. `terminationGracePeriodSeconds` of the pod has to be a minute longer than that and the `preStop` hook.
+A pod that is told to stop takes no new socket. It goes on with the demos that have a device, and
+closes the others with 1012, so that the page connects to the new pod. It is gone when its last demo
+has ended, after `DEMO_GATEWAY_STOP_MINUTES` (seven days) at the latest: a phone that still runs then
+is cut off. `terminationGracePeriodSeconds` of the pod has to be a minute longer than that and the
+`preStop` hook. To make one stop sooner, end its phones: their owners see them in `GET /v1/demos`.

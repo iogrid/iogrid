@@ -21,13 +21,14 @@ try an app. The visitor is a stranger without an account. The machine stands in 
 ### 1. A demo is an order
 
 A demo is an ordinary order of `build-gateway` in the workspace that made the link: source (the app, and our script), one
-secret (the key of the device), a time limit, a VM of its own that is deleted afterwards, trusted Macs only. The programs on
+secret (the key of the device), a VM of its own that is deleted afterwards, trusted Macs only. The programs on
 the Macs are not changed. *Rejected:* a kind of workload of its own. It would need its own line, limits, isolation and bill.
 
 - `needs_vm` is always set: not even the owner of a Mac runs a demo of his own app without a VM, for the visitor is a stranger.
 - It is metered like each build, in the maker's workspace, because it is one. `Job.DemoID` names the demo: the ledger of
   [ADR 0004](./0004-paying-for-builds.md) can give demos a price or a budget of their own there.
-- The results of a build are kept as long as a link to it lives (7 days instead of 3), and count as stored for the maker.
+- Unlike a build it has no time limit (section 6).
+- The results of a build are kept as long as a link to it lives, and count as stored for the maker.
 
 ### 2. Two services
 
@@ -42,7 +43,7 @@ Why the sockets are not in `build-gateway`:
 - **Trust.** That process holds the key of the customers' secrets, the login of the database and of the object store. The
   parser of binary messages from strangers does not belong beside them. `demo-gateway` has one token for one call.
 - **Roll-out.** Each push to `main` rolls every service (READ `coordinator-ci.yml`). A stream ends 5 s after the signal to
-  stop (READ `shared/server`), and a demo lasts 10 minutes. `demo-gateway` waits 12 minutes, `build-gateway` need not.
+  stop (READ `shared/server`), and a demo lasts as long as its owner wants. `demo-gateway` waits for days, `build-gateway` need not.
 - **Load.** 10 demos at 3 Mbit/s are 30 Mbit/s in and 30 out. That takes nothing from the uploads of builds here, and the
   memory is bounded: at most about 5 MiB per demo (a line of 2 MiB, and one message of 1 MiB in each hand), 50 MiB for 10.
 
@@ -72,7 +73,7 @@ passed on again: if the holder has changed meanwhile, both ends connect anew.
 
 | What | Where it is | How long |
 |---|---|---|
-| Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | 7 days, 20 starts |
+| Reference of the link, 256 random bits | in the part after `#`, which a browser sends to nobody; in the body of `POST /v1/demos`. Stored as SHA-256 | until the maker ends the link, or as long as he has set |
 | Key of the visitor, 256 bits | in an answer, then in the first message of the socket. Stored as SHA-256; in the browser in the tab, on a phone also outside of it until the end | one demo |
 | Key of the device, 256 bits | a sealed secret of the order; `Authorization` of its socket. Stored as SHA-256 | one demo, once |
 
@@ -101,12 +102,28 @@ second at most, so his own connection slows him down. A device that takes nothin
 
 ### 6. How a demo ends
 
+**A demo has no time limit** (decided 25 December 2026). Whoever made the link pays for each minute, so he may have as many as he pays
+for. Until then a demo ended 10 minutes after the first picture, after 2 minutes without a touch, and half a minute after its page was
+closed; a link lived for 7 days and 20 starts, and a workspace had 100 starts a day. All of that is gone as a default. Three kinds of
+limits stay, and nothing else ends a phone that shows its picture:
+
+- what the maker of a link sets for this link, and nobody for him: an end after so many seconds without a touch, a number of starts, a last day;
+- what protects the machines: a start that never shows a picture, a Mac or a session that is lost, the size of an app, and section 7;
+- his own end: `GET /v1/demos` lists the phones that run at his cost, `DELETE /v1/demos/{id}` ends one.
+
+A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
+leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field.
+
+An order needs a number for its time. "No limit" is 63072000 seconds there, two years, in `timeout_secs`, `DEMO_SECONDS` and the lease: programs
+that are on the Macs today take any number, and 0 means a limit of their own to them. *Rejected:* a word of its own for it. Every Mac would have
+to have a new program first. `workloads-svc` takes the number for demos only.
+
 | Reason | When |
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
-| `left` | he has closed the page and did not open it again within 30 s, or was away for longer than he may be: 5 minutes in the line, 2 with a Mac |
-| `idle` | 2 minutes without a touch or a key. The warning has a button "I am still here" (WCAG 2.2.1) |
-| `time_over` | 10 minutes after the first picture |
+| `ended_by_maker` | the one who pays has ended it from the list of his phones |
+| `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: never |
+| `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
 | `device_lost` | the device's socket or its order ended |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
@@ -115,16 +132,16 @@ second at most, so his own connection slows him down. A device that takes nothin
 | `interrupted` | the pod with the session is gone |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
-it has ended, so no failure leaves a machine running longer than the time limit of the order. The link gets its start back when
+it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when
 no picture came, for three reasons only: `no_machine`, `switched_off` and `interrupted`. All others can be brought about again and
-again: by a visitor who leaves, or keeps away until the time is over; by an app that is broken; by a maker who has no room for the
-order. With such a start for nothing one link could use machines without end, which its maker pays, or in minutes all the starts
-that he has for a day. The price: a start that fails by a fault of ours costs the link one of its 20 too, and the page does not
-promise it back.
+again: by a visitor who leaves; by an app that is broken; by a maker who has no room for the
+order. With such a start for nothing one link could use machines without end, which its maker pays, although he has set a number of starts. The
+price: a start that fails by a fault of ours costs the link one of them too, and the page does not promise it back.
 
-**Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, up to 11 minutes. The
+**Roll-out of `demo-gateway`:** a pod that is told to stop goes on with demos that have a device, for up to seven days. The
 others are closed with code 1012, and the page connects again at once, to the new pod. **A crash** ends its demos with
-`interrupted`; the device's key is spent, so the page offers a new start. Whoever still waits in the line keeps his place: the page
+`interrupted`; the device's key is spent, so the page offers a new start. So does the end of the seven days: a device cannot move to another
+pod yet. Whoever still waits in the line keeps his place: the page
 connects again, and his time to do so begins with the end of the old lease. The same holds when the database was away for a while.
 
 **A visitor with a phone** is the first one who opens most links, and his way has to work. A phone locks itself after half a minute
@@ -132,15 +149,13 @@ without a touch, and stops the page.
 
 - The page keeps the screen on from the click on "Start" to the end (Screen Wake Lock), and asks for that again when it comes back. A
   phone may refuse it, to save power for example. Then the page tells him to touch it now and then.
-- He may be away: 5 minutes in the line, and 2 minutes once a Mac works for him, which is as long as a demo runs without a touch. So a
-  Mac works for nobody no longer than before he had a phone in his hand. The page says that time, and has it from `build-gateway`.
+- He may be away for 5 minutes in the line. The page says that time, and has it from `build-gateway`. Once a Mac works for him he may be away
+  for as long as he likes.
 - In the line it costs nothing, because nobody gets a Mac who is away. His place is kept, others go first, and he is the next one when
-  he is back. Who is away the relay knows after half a minute, so whoever leaves in the very minute in which his turn comes has only the
-  2 minutes.
+  he is back.
 - The time counts from the last sign of him, a message or the answer to a ping, not from when the relay notices that the line is dead. A page
   that was hidden for more than 20 s connects anew when it is seen again, and says that he is here.
-- A browser that closes the connection itself (1000, 1001) has closed the page or loads it again: then 30 s are enough. So the machine
-  of a tab that was closed is deleted as soon as ever.
+- A browser that closes the connection itself (1000, 1001) has closed the page or loads it again: then 30 s are enough in the line.
 - When a phone needs its memory, it ends the whole browser, and the tab comes back without what it knew. So on a phone, which is what a
   finger is used with, the key of the demo is in `localStorage` too, until the demo is over and for an hour at most. The page finds it with the link or
   without. On a computer it is not: that one can belong to several people, and the next one would find the app with what was typed.
@@ -157,11 +172,12 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | Limit | Default | Answer |
 |---|---|---|
 | on or off, for the whole function | off | `503 switched_off`; running demos end within 5 s of the new setting |
-| links per build; life; starts per link | 5; 7 days; 20 | `409 too_many_links`; `410 link_expired`, `link_used_up` |
+| links per build | 5 | `409 too_many_links` |
+| last day and starts of a link | none; its maker can set them | `410 link_expired`, `link_used_up` |
 | links that a workspace makes at a time | 1 in each pod | `429 one_at_a_time` |
 | starts in a row without a picture, on a Mac | 3, then the link has ended | `410 app_does_not_start` |
 | open demos per link | 1 | `409 already_running` |
-| open demos per workspace, and per person who made their links; starts a day, also of each | 2; 100 | `429 too_many_for_workspace` |
+| open demos per workspace, and per person who made their links | 2 | `429 too_many_for_workspace` |
 | open demos in all, those that wait included | 20 | `503 busy` |
 | **orders of demos at a time** | 1 | the visitor waits in the line and sees his place among the visitors |
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |
@@ -180,7 +196,8 @@ all his workspaces: anybody can make any number of those, and they bring him nei
 owner of the key with which the link was made; when we do not know him, the workspace counts alone. So a visitor waits for one demo
 of each other maker, not for all that they start again and again, and his place in the line can go up by one when somebody comes who
 had no turn yet. It is still one place: an app that never shows a picture has it for 15 minutes, so behind two of them he hears
-after 30 that there was no Mac, and is the next one when he starts again. When an order is refused because its maker has too many
+after 30 that there was no Mac, and is the next one when he starts again. And a phone that runs has it until it is ended: with one
+place nobody else gets a phone in that time, which more places cure, not a limit. When an order is refused because its maker has too many
 builds, that demo goes behind all the others, and the next one of the same maker does not go with it. When a fault of ours prevents
 it, that demo keeps its turn and is tried again 10 s later: the fault would hit the next one too. A demo that has its order keeps
 the place, so nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody
@@ -226,7 +243,7 @@ no third-party script, and takes the reference out of the address bar before any
 One place is out of its reach: the browser's own history, on the disk of the visitor, keeps the address of the first load with the
 reference (MEASURED: it is in the history file of Chromium). So whoever uses the same browser profile later can start the link as long as it lives. He gets
 a fresh machine and nothing of the first demo. A reference that works once would prevent it, and a link that is opened again on
-another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it instead.
+another day would be dead; `DELETE` ends it instead, or the last day and the number of starts that the maker has set.
 
 ### 9. Threats (STRIDE)
 
@@ -242,7 +259,7 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
 | D | one stranger closes demos for all | no limit on an address, and no shared count that he can use up: section 7 |
-| D | a link is spread and burns the maker's minutes | 20 starts, one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once |
+| D | a link is spread and burns the maker's minutes | one at a time, 2 per workspace and maker, three failed ones in a row end the link, `DELETE` ends it at once; a number of starts, a last day and an end without a touch, when the maker sets them |
 | D | demos take the only Mac | section 7 |
 | E | a breach of `demo-gateway` | it has no database, no store, no key of a customer, and may connect to two services |
 
@@ -290,7 +307,7 @@ time (1.2 s) instead of ICE's own; one row of commands over two channels by sequ
 - **The device offers.** It knows what it sends, so all numbers in the description are fixed by the contract. The page's part is ICE and a certificate.
 - **Each touch goes over both ways** with one number, and the device does it once. *Rejected:* only directly, with answers and a second try: then
   what was on the way when the direct way died has to be found out and sent again, and the relay would have to believe somebody that a visitor is
-  there. Cost: about 100 bytes a touch at the relay. So the 2 minutes without a touch are counted where they always were.
+  there. Cost: about 100 bytes a touch at the relay. So the time without a touch is counted where it always was.
 - **The data channel sends nothing twice.** A lost packet would hold up all touches behind it, for a second with SCTP. The copy that comes
   through the relay is sooner.
 - **H.264 Constrained Baseline on both ways,** from one encoder. It is the one profile that each browser has to take (RFC 7742, 6.2). Firefox
@@ -341,7 +358,7 @@ in a log or a metric.
 | D | the machine is made to send packets at somebody else | 8 addresses a try that the visitor names, 32 with those from which a packet with the password came (its sender can be made up), 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
 | D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
 | D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
-| D | the visitor goes on without the relay when his time is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
+| D | the visitor goes on without the relay when the demo is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
 | E | a fault in the library for WebRTC | it runs in the machine that is there for this one demo, beside the app of a stranger, and holds no secret: the key of the device is spent by then. `demo-gateway` has none of it |
 
 **What we looked up,** on 25 December 2026:
@@ -419,9 +436,8 @@ the demo stays on the relay there and works.
 - The program for the device (`demo-device/`, 4.5 MB packed) is built into the image of `build-gateway`, so the two always fit together, and a
   new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 4.5 MB (2.7 before the direct way). The program
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
-- One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
-- While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to
-  12 minutes, at worst 25 (15 without a picture, then 10 with one).
+- One more service to run: 32 MiB at rest, one replica, up to seven days to stop while phones run.
+- While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: until the phone is ended.
 - The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. Measured on a real Mac, from
   the order to the first picture: 219 s, and about 60 s when the image of the VM holds an iPhone that was started once. The page
   says at which step it is and how long a start can take: all but one of the last ten took no longer. Until there are ten it says

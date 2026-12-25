@@ -721,6 +721,38 @@ func TestBuild_TimesOutWhenLiveProviderNeverReports(t *testing.T) {
 	}
 }
 
+// A phone in the browser has no time limit (ADR 0006): build-gateway sends the number that
+// stands for it, and while its Mac is heard no clock of this service ends the phone. It has
+// to stay possible to end it.
+func TestBuild_PhoneWithoutALimit(t *testing.T) {
+	const noTimeLimit = 2 * 365 * 24 * 60 * 60 // builds.NoTimeLimit of build-gateway
+	for name, order := range map[string]func(e *buildEnv, d *D) (*store.Workload, *store.Assignment){
+		"iPhone": func(e *buildEnv, d *D) (*store.Workload, *store.Assignment) {
+			w := e.submit(d, "demo=true", fmt.Sprintf("timeout_secs=%d", noTimeLimit))
+			return w, e.take(d, "mac-1", w)
+		},
+		"Android": func(e *buildEnv, d *D) (*store.Workload, *store.Assignment) {
+			w := e.android(d, 4096, func(s *store.AndroidBuildSpec) { s.TimeoutSecs, s.Demo = noTimeLimit, true })
+			return w, e.poll(d, e.androidMac("mac-1", 1, 12288))[0].Attempt
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			w, a := order(e, d)
+			e.report(d, a, store.StatusRunning)
+			for e.elapsed < 90*24*time.Hour { // a build ends after 24 hours at the latest
+				e.elapsed += 10 * time.Minute
+				e.seen(d, a)
+				e.sweep(d)
+			}
+			e.want(w, store.StatusRunning)
+			e.report(d, a, store.StatusSucceeded)
+			e.want(w, store.StatusSucceeded)
+		})
+	}
+}
+
 // After an outage every "last seen" is old. The providers get the time to
 // report before anything is given up.
 func TestBuild_NothingGivenUpRightAfterRestart(t *testing.T) {
