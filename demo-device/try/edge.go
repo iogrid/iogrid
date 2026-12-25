@@ -358,8 +358,10 @@ func (v *visitor) edges() (any, error) {
 		var bad []string
 		signs := 0
 		starts := slices.Clone(from)
-		// 40 and 52 points from a long side: behind the strip where it is thin, in it where iOS's switches are.
-		for _, glass := range [][2]float64{{0.1, 0.01}, {0.13, 0.15}, {0.1, 0.55}, {0.1, 0.99}, {0.9, 0.01}, {0.9, 0.45}, {0.87, 0.85}, {0.9, 0.99}} {
+		// 37 points from a long side is right behind the strip where it is thin, 52 in it where iOS's switches are, 62 right behind it
+		// there; and 61 from the top.
+		for _, glass := range [][2]float64{{0.092, 0.01}, {0.13, 0.15}, {0.154, 0.15}, {0.092, 0.205}, {0.092, 0.55}, {0.092, 0.99},
+			{0.908, 0.01}, {0.908, 0.45}, {0.908, 0.795}, {0.846, 0.85}, {0.87, 0.85}, {0.908, 0.99}, {0.9, 0.07}} {
 			starts = append(starts, start{fmt.Sprintf("glass %v", glass), p.inPicture(glass[0], glass[1])})
 		}
 		for _, one := range starts {

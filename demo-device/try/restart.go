@@ -66,23 +66,28 @@ func (v *visitor) restarted(shot string) (said string, right bool) {
 	state := v.state()
 	v.mu.Unlock()
 	runs := time.Now()
-	v.shot(shot)
-	touched := time.Now()
+	pictured := make(chan struct{})
+	go func() {
+		defer close(pictured)
+		v.shot(shot)
+	}()
 	var heard float64
-	for end := touched.Add(20 * time.Second); time.Now().Before(end) && heard == 0; {
+	lost := -1 // so many taps nobody has heard
+	for end := runs.Add(20 * time.Second); time.Now().Before(end) && heard == 0; lost++ {
 		if e, ok := v.hears(v.tap(0.5, 0.3), "down", 400*time.Millisecond); ok {
 			heard = e.time().Sub(at).Seconds()
 		}
 	}
-	late := time.Since(touched).Seconds()
+	late := time.Since(runs).Seconds()
+	<-pictured
 	if heard == 0 {
 		return fmt.Sprintf("he hears %q after %.1f s, and the app hears NO touch in 20 s", state, runs.Sub(at).Seconds()), false
 	}
 	if took := runs.Sub(at); took > 5*time.Second || late > 1.5 {
 		v.logOf(shot, time.Since(at)+2*time.Second)
 	}
-	return fmt.Sprintf("he hears %q after %.1f s, the first touch is heard %.1f s after he pressed", state, runs.Sub(at).Seconds(), heard),
-		state == "running" && late <= 1.5
+	return fmt.Sprintf("he hears %q after %.1f s, the first touch is heard %.1f s after he pressed, taps before it that nobody heard: %d", state, runs.Sub(at).Seconds(), heard, lost),
+		state == "running" && lost == 0
 }
 
 // logOf keeps what the home screen of iOS did in this time: it is the one that shows an app.
