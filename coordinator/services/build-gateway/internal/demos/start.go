@@ -134,7 +134,9 @@ SELECT count(*), GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FI
 	return nil
 }
 
-// StateFor answers a visitor who shows the key of his demo.
+// StateFor answers a visitor who shows the key of his demo. Whoever asks has got it, so he has come
+// (see expire), also when no socket gets through to him. It says no more than that: his place in the
+// line, and a Mac for him, take a socket.
 func (s *Service) StateFor(ctx context.Context, id, viewerKey string) (*State, error) {
 	if !isKey(viewerKey) {
 		return nil, ErrNoDemo
@@ -145,7 +147,11 @@ func (s *Service) StateFor(ctx context.Context, id, viewerKey string) (*State, e
 	}
 	defer leave()
 	var known bool
-	err = s.pool.QueryRow(ctx, `SELECT TRUE FROM build_gateway_demos WHERE id = $1 AND viewer_key_sha256 = $2`, id, hashOf(viewerKey)).Scan(&known)
+	err = s.pool.QueryRow(ctx, `
+WITH came AS (
+  UPDATE build_gateway_demos SET viewer_seen_at = created_at + interval '1 microsecond'
+   WHERE id = $1 AND viewer_key_sha256 = $2 AND viewer_seen_at = created_at)
+SELECT TRUE FROM build_gateway_demos WHERE id = $1 AND viewer_key_sha256 = $2`, id, hashOf(viewerKey)).Scan(&known)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
