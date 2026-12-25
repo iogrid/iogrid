@@ -140,6 +140,10 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 		t.Errorf("the builds of the payout: %v", page)
 	}
 
+	refunded := newBuild()
+	run(refunded, "10", uuid.NewString())
+	call(200, "POST", hold(refunded)+"/refund", `{"by":"op","reason":"x"}`)
+
 	// What the older call for one Mac counted before: usage in cents, and builds of the trial.
 	for _, sql := range []string{
 		`INSERT INTO usage_event (workspace_id, provider_id, workload_id, workload_type, quantity, cost_cents, recorded_at)

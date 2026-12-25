@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,6 +154,16 @@ func TestWhatAnOwnerEarns(t *testing.T) {
 }
 
 // Without an owner nothing is lost and nothing is paid: a later call can name him, once.
+// What does not divide stays with us: the shares never add up to more than was charged.
+func TestTheShareIsRoundedDown(t *testing.T) {
+	l := fresh(t, wide)
+	ws, owner := l.funded(t, 100), uuid.New()
+	l.exec(t, `UPDATE price SET amount = 333_333_333`)
+	l.charged(t, ws, uuid.New(), owner, time.Minute)
+	want := Sum{Builds: 1, Amount: 283_333_333} // of 283,333,333.05
+	l.shows(t, owner, want, map[string]Sum{Payable: want})
+}
+
 func TestAnOwnerWhoIsNotKnownYet(t *testing.T) {
 	l := fresh(t, wide)
 	ws, owner, orderedBy, mac := l.funded(t, 1000), uuid.New(), uuid.New(), uuid.New()
@@ -381,6 +392,7 @@ func TestTheDatabaseGuardsTheEarnings(t *testing.T) {
 		// The build of another owner, one that is in a payout, a part of one, more than the builds.
 		payout(owner, foreign, 4_250_000_000, 4_250_000_000),
 		payout(owner, inPayout, 4_250_000_000, 4_250_000_000),
+		payout(owner, free, 1, 1),
 		payout(owner, free, 8_500_000_000, 1),
 		payout(owner, free, 8_500_000_001, 8_500_000_000),
 		// No build at all, and one that is added later.
@@ -411,6 +423,13 @@ func TestTheDatabaseGuardsTheEarnings(t *testing.T) {
 			t.Errorf("the database took %s", sql)
 		}
 	}
+
+	// Without the check of each build a build still cannot be in two payouts.
+	l.exec(t, `ALTER TABLE owner_payout_item DISABLE TRIGGER payout_item_guard`)
+	if _, err := l.pool.Exec(t.Context(), strings.Replace(payout(owner, inPayout, 4_250_000_000, 4_250_000_000), "1999", "1998", 1)); err == nil {
+		t.Error("the database took a build into two payouts")
+	}
+	l.exec(t, `ALTER TABLE owner_payout_item ENABLE TRIGGER payout_item_guard`)
 }
 
 // What the guards would never let through is found by the daily look at the books.
