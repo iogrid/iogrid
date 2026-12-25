@@ -670,7 +670,9 @@ async fn a_wait_for_a_build_that_is_over_says_why() {
     mac.write("free-gb", "39");
     let service = Service::new(vec![build(ONE, "echo begins")]).await;
     let _program = mac.start(RunnerKind::Tart, &service);
-    service.hears(ONE, "begins").await;
+    // At once, and not when its patience is at an end.
+    let hears = tokio::time::timeout(PATIENCE / 2, service.hears(ONE, "begins"));
+    hears.await.unwrap();
 }
 
 // ---- builds in a VM ----

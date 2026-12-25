@@ -537,8 +537,8 @@ root_writes_nothing() {
     local names='if test -d "\$1"; then ls -A "\$1" 2>/dev/null \|\| echo /unreadable; else echo /none; fi'
     local same='one=\$\(cksum <"\$1"\) && two=\$\(cksum <"\$2"\) && test "\$one" = "\$two" && echo yes'
     local whose='stat -f "%u %Lp" "\$1" 2>/dev/null'
-    whose+='|way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
-    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[des])?( /[^ ]*){1,2}"
+    whose+='|left=40 way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
+    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[desL])?( /[^ ]*){1,2}"
     local loads='/bin/sh -c set -eu PATH=.*'
     local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown _iogrid:_iogrid $state"
     if grep '^sudo ' "$MAC/calls" | grep -F "$state" | grep -v '^sudo -u _iogrid ' \

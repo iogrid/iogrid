@@ -279,7 +279,7 @@ go() {
 # Root asks what is in a folder of the person, and does nothing there.
 root_stays_out() {
     local asks='test "\$1" "\$2" && echo yes|cat "\$1" 2>/dev/null|one=\$\(cksum <"\$1"\) && two=.*'
-    asks+='|\{ test -L "\$1" && stat -c .*|way\(\) \{ .* \} way "\$1"|cd "\$1" 2>/dev/null && pwd -P'
+    asks+='|\{ test -L "\$1" && stat -c .*|left=40 way\(\) \{ .* \} way "\$1"|cd "\$1" 2>/dev/null && pwd -P'
     asks+='|if test -d "\$1"; then ls -A "\$1" 2>/dev/null .*'
     if grep -F "$(sed 's|$|/|' "$L/persons")" "$L/by-root" | grep -vE "^sh -c ($asks) printf \. " \
         | grep -vE '^cat [^ ]*/config\.toml *$'; then
@@ -601,7 +601,9 @@ for folder in to-later/iogrid to-later to-nothing circle; do
         *) reason="$L/opt/$folder is a link, and what it leads to is not there. .*sudo rm '$L/opt/$folder'" ;;
     esac
     grep -q "$reason" "$work/out" || fail "$folder: it does not say what to do"
-    [ ! -e "$L/opt/mine/later" ] && [ ! -e "$L/opt/later" ] || fail "$folder: it makes a folder there"
+    for made in "$L/opt/mine/later" "$L/opt/later"; do
+        [ ! -e "$made" ] || fail "$folder: it makes $made"
+    done
 done
 # By now the person can change a folder above the one that the service has: not even an update.
 mkdir "$L/opt/plain"

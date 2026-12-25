@@ -1035,6 +1035,12 @@ esac
         link("roots/x", "of-501/to-root");
         link("of-501/to-root", "roots/there-and-back");
         assert_eq!(whose("roots/there-and-back"), Whose::Account(501, 1501));
+        // And one whose end is not there yet: he can make it.
+        link("of-501/later", "roots/to-later");
+        link("of-501/round", "of-501/circle");
+        link("of-501/circle", "of-501/round");
+        assert_eq!(whose("roots/to-later"), Whose::Account(501, 1501));
+        assert_eq!(whose("of-501/circle"), Whose::Account(501, 1501));
         // What it really asks.
         assert_eq!(Mac::default().whose(Path::new("/etc/passwd")), Whose::Root);
         std::fs::create_dir(test.path("all")).unwrap();
