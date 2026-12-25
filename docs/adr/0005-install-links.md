@@ -126,7 +126,8 @@ read it, with `history.replaceState`, and must not load anything from others.
   version, with a new link), `410 link_withdrawn`. A body without a whole reference is
   `link_unknown` too, and no error repeats a piece of it.
 - `408 late_body`: the body did not arrive within 20 seconds. Nothing is used up, and the same request may
-  come again. It is a word of its own so that nobody takes a good link for unknown.
+  come again. It is a word of its own so that nobody takes a good link for unknown. A call that needs no body
+  may answer it as well, if one begins and does not end. It has done nothing then: what is done says `204`.
 - `413 too_large`: the body has more than 64 KB. Nothing is used up here either.
 - `attempt` is a secret in the same form that the helper draws by itself for this one use of the link. It may be
   left out; one in a wrong form is `400 invalid_attempt`, and nothing is used up.
@@ -162,7 +163,8 @@ signed anew. So the helper comes back every few days, for years, with the one ke
 1. It asks `current`. `200`: the app may be renewed, with the file that `statement` names. `410 replaced` or
    `410 withdrawn`: not any more, as with every call with this key, and that does not change again.
 2. It takes the file, from the iPhone or once more from us, signs it and installs it.
-3. It reports `renewed`, and repeats that until it has an answer.
+3. It reports `renewed`, and repeats that until it has an answer: `204`, or a word of ours with a status from 400
+   to 499 other than `408` and `429`. The same holds for `DELETE`.
 
 - **How long we know it.** Any call with the key is a sign of life, and `known_until` is 12 months after the last
   one. There is no other end: a row that is used every week is there after ten years, with its link and its file.
@@ -193,7 +195,7 @@ signed anew. So the helper comes back every few days, for years, with the one ke
 | A lost answer | **An idempotent request**: the client brings the secret by which we know the request again, and the key follows from it. So there is no answer that we would have to keep | the usual stored answer of an idempotency key, which would be the installation key itself in our database; a key that the helper confirms with a second call, which can get lost as well |
 | How the helper hears of news | **It asks, and the answer is the whole state**, not what has changed since. An iPhone sleeps, so nobody can be sure to reach it; whoever slept for a month has missed nothing. One question a week costs less than any line. No `ETag` on `current`: the answer is some hundred bytes, and a `304` would cost the same question at the database | server-sent events or a long poll: a line that iOS cuts soon after the helper has left the screen and that ends with every new version of ours, for news that come once in some weeks |
 | How we hear of the iPhone | **At least once, with an idempotent receiver**: the helper repeats a report until it has an answer. A report says what is so and not what has changed, so the same one twice, or two in the wrong order, do no harm, and it needs no key by which we would know a repeated one | a stored list of reports, which would say when somebody uses the iPhone, and which nobody reads |
-| The app is removed | **Delete the row**. Then nothing is left of the installation, and the second `DELETE` is as good as the first. It locks this one row and then no other, so it fits the order below | a third way to end beside `replaced` and `withdrawn`, which a pod of the release before would not know, and which would keep a row for a year that nobody asks for |
+| The app is removed | **Delete the row**. Then nothing is left of the installation but the row of its link, which says when it was used, and the second `DELETE` is as good as the first. It locks this one row and then no other, so it fits the order below | a third way to end beside `replaced` and `withdrawn`, which a pod of the release before would not know, and which would keep a row for a year that nobody asks for |
 | **Order** | Locks always in the order link, maker, file, installation, and several links in the order of their hashes; so it is for the clearing-up as well. Uses of links of *one* maker go one after the other, those of different makers do not touch each other. A unique index allows one installation in force per maker and app, whatever the program does | one lock for all; serializable transactions with retries |
 | The file | **A lasting job with a lease**: a row in the database says that it is being made, the pod renews it every 5 seconds, and after 5 minutes of silence another one starts anew. Its result counts only while the lease is its own | a queue: whoever waits is a person at a screen, and the next request starts the job again anyway |
 | Room | **Reserved before the work**, under the same lock as the files of builds, once it is known which app it is and how large its file becomes | counting afterwards, when the store is full already |
@@ -314,7 +316,7 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 | | Our database gets out | Only hashes of references and keys, and nothing of an attempt. The marks are readable, and open nothing |
 | | A cache in between keeps an answer | `no-store` on all, also on `401`, `404` and `405` |
 | | The preview of a messenger uses the link up | It does not get the part behind `#`; and only `POST /v1/installs` uses a link |
-| | Try keys until one is known | 256 random bits. `DELETE` says `204` to every key in the right form, so it does not even tell |
+| | Try keys until one is known | 256 random bits. The other calls say `401` to every key that is not in force and has not ended, whatever its form; `DELETE` says `204` to every one in the right form |
 | | Read out of our records when somebody uses the iPhone | One time per installation, moved once a day at most. A report is not kept |
 | **D**enial of service | Many requests | Limits per link and per installation key, body at most 64 KB. An unknown reference costs one indexed read, one in a wrong form none, and all calls without an account share 4 of the 10 connections to the database. No open call reads anything that a build can make long; with the largest list of rights and 32 callers at once a process stays below 100 MB. *Left over:* a flood makes the installs slower as long as it lasts (section 4). Only the entry can end it, and nothing there does today |
 | | Stop the installs of others | No limit goes by the address or by unknown links. Each maker has room for sure, and the makers take turns, in making and in clearing up. Who begins files and takes them back has one at a time, and what is left of it goes at once. *Left over:* two makers who fill the common part leave the others 100 MB each |
