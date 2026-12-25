@@ -186,8 +186,13 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID uuid.UUID `json:"workspace_id"`
 		APIKey      string    `json:"api_key"` // its id, or its name in the settings of build-gateway
 		TimeoutSecs int       `json:"timeout_secs"`
+		Platform    string    `json:"platform"` // ios (also without it) or android
 	}
 	if !ok || !read(w, r, &in) {
+		return
+	}
+	if !slices.Contains([]string{"", "ios", "android"}, in.Platform) {
+		badRequest(w, `platform must be "ios" or "android"`)
 		return
 	}
 	if in.WorkspaceID == uuid.Nil || !plain(longestName, in.APIKey) || in.TimeoutSecs < 1 || in.TimeoutSecs > 86400 {
@@ -195,7 +200,7 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
-		BuildID: id, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
+		BuildID: id, Platform: in.Platform, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
 		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second),
 	})
 	d.answer(w, toJSON(h), err)

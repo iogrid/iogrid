@@ -25,7 +25,8 @@ public final class Types {
     BANDWIDTH,
     DOCKER,
     GPU,
-    IOS_BUILD;
+    IOS_BUILD,
+    ANDROID_BUILD;
   }
 
   /** Scheduler urgency hint among queued jobs. */

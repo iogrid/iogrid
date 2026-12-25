@@ -52,7 +52,7 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 	}
 
 	rr := postCapabilities(t, h, p.ID, map[string]any{
-		"supported_types":    []string{"BANDWIDTH", "IOS_BUILD"},
+		"supported_types":    []string{"BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"},
 		"gpu_enabled":        false,
 		"ios_build_enabled":  true,
 		"host_macos_version": 14,
@@ -71,7 +71,7 @@ func TestCapabilityReportREST_RefreshesStaleRecord(t *testing.T) {
 	if got.Capabilities.HostMacosVersion != 14 {
 		t.Fatalf("host_macos_version = %d, want 14", got.Capabilities.HostMacosVersion)
 	}
-	wantTypes := map[string]bool{"bandwidth": true, "ios_build": true}
+	wantTypes := map[string]bool{"bandwidth": true, "ios_build": true, "android_build": true}
 	if len(got.Capabilities.SupportedTypes) != len(wantTypes) {
 		t.Fatalf("supported_types = %v, want bandwidth+ios_build", got.Capabilities.SupportedTypes)
 	}

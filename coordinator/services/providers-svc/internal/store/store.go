@@ -82,7 +82,7 @@ type NetworkInfo struct {
 
 // Capability is the persisted projection of providers/v1.CapabilityInventory.
 type Capability struct {
-	SupportedTypes  []string // e.g. "bandwidth", "docker", "gpu", "ios_build"
+	SupportedTypes  []string // e.g. "bandwidth", "docker", "gpu", "ios_build", "android_build"
 	GPUEnabled      bool
 	IOSBuildEnabled bool
 	// HostMacosVersion is the provider's host macOS MAJOR version (14 =

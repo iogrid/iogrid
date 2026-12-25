@@ -9,7 +9,7 @@
 // OpenAPI spec, then mirror it here. Drift between this file and the
 // OpenAPI spec is caught by the contract tests in test/contract.test.ts.
 
-export type WorkloadType = 'BANDWIDTH' | 'DOCKER' | 'GPU' | 'IOS_BUILD';
+export type WorkloadType = 'BANDWIDTH' | 'DOCKER' | 'GPU' | 'IOS_BUILD' | 'ANDROID_BUILD';
 export type WorkloadPriority = 'LOW' | 'NORMAL' | 'HIGH';
 
 export interface Money {

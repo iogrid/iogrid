@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -145,7 +146,8 @@ func usageRecordsToRows(records []*billingv1.UsageRecord) []usageRow {
 			bytes = u.GetQuantity()
 		case commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
 			commonv1.WorkloadType_WORKLOAD_TYPE_GPU,
-			commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD:
+			commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
+			commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
 			compute = u.GetQuantity()
 		}
 		bucket := ""
@@ -236,9 +238,11 @@ func (a *API) SubmitWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "workload: "+err.Error())
 		return
 	}
-	if workload.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD || workload.GetIosBuild() != nil {
+	isBuild := slices.Contains([]commonv1.WorkloadType{
+		commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD, commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD}, workload.GetType())
+	if isBuild || workload.GetIosBuild() != nil || workload.GetAndroidBuild() != nil {
 		writeError(w, http.StatusBadRequest, "bad_request",
-			"iOS builds are submitted to https://build.iogrid.org: POST /v1/builds with an API key")
+			"builds of iPhone and Android apps are submitted to https://build.iogrid.org: POST /v1/builds with an API key")
 		return
 	}
 	wsID, ok := parseUUIDParam(w, workload.GetWorkspaceId().GetValue(), "workload.workspace_id")

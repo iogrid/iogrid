@@ -122,6 +122,8 @@ func workloadTypeSlug(t commonv1.WorkloadType) string {
 		return "gpu"
 	case commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD:
 		return "ios_build"
+	case commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
+		return "android_build"
 	default:
 		return ""
 	}
@@ -137,6 +139,8 @@ func slugToWorkloadType(s string) commonv1.WorkloadType {
 		return commonv1.WorkloadType_WORKLOAD_TYPE_GPU
 	case "ios_build":
 		return commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD
+	case "android_build":
+		return commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD
 	default:
 		return commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED
 	}

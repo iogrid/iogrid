@@ -6,10 +6,11 @@ import "time"
 type WorkloadType string
 
 const (
-	WorkloadTypeBandwidth WorkloadType = "BANDWIDTH"
-	WorkloadTypeDocker    WorkloadType = "DOCKER"
-	WorkloadTypeGPU       WorkloadType = "GPU"
-	WorkloadTypeIOSBuild  WorkloadType = "IOS_BUILD"
+	WorkloadTypeBandwidth    WorkloadType = "BANDWIDTH"
+	WorkloadTypeDocker       WorkloadType = "DOCKER"
+	WorkloadTypeGPU          WorkloadType = "GPU"
+	WorkloadTypeIOSBuild     WorkloadType = "IOS_BUILD"
+	WorkloadTypeAndroidBuild WorkloadType = "ANDROID_BUILD"
 )
 
 // WorkloadPriority hints scheduler urgency among queued jobs.
