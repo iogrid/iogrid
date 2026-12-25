@@ -1,14 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, Power, RefreshCw, RotateCw, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, X, type LucideIcon } from "lucide-react";
 
 import type { DemoState } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
-import { NOT_IN_THE_ANDROID_PHONE } from "@/lib/demo/words";
+import { NOT_IN_THE_ANDROID_PHONE, untilWhen } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
-import { Countdown } from "./parts";
+import { End, Status } from "./parts";
 
 export interface MenuProps {
   app: string;
@@ -48,21 +48,13 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
       onClick={(e) => e.target === e.currentTarget && own.current!.close()}
       className="mx-auto mb-0 mt-auto max-h-[88dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 border-border bg-background p-0 text-foreground backdrop:bg-neutral-900/50"
     >
-      <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+      <div className="px-3 pt-3">
         <div className="flex items-start justify-between gap-3 pl-3">
           <div className="min-w-0 py-1">
             <h2 id={title} className="truncate text-lg font-semibold tracking-tight">
               {app}
             </h2>
-            <p className="text-sm text-muted-foreground">
-              {state?.left_seconds !== undefined && (
-                <>
-                  <Countdown from={state.left_seconds} at={state.at} /> left <span aria-hidden="true">·</span>{" "}
-                </>
-              )}
-              <span className="sr-only">Connection: </span>
-              {route === "direct" ? "direct" : "through iogrid"}
-            </p>
+            <Status state={state} route={route} />
           </div>
           <button type="button" aria-label="Close the menu" onClick={() => own.current!.close()} className={cn(press, "flex h-11 w-11 shrink-0 items-center justify-center")}>
             <X aria-hidden="true" className="h-5 w-5" />
@@ -88,9 +80,13 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
               onClick={then(() => props.onKeys(!keys))}
             />
           </details>
-          <Entry icon={Power} name="End the demo" line="Deletes the machine, with everything in it." onClick={then(props.onEnd)} />
         </div>
-        {android && <p className="px-3 pb-2 pt-1 text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}
+        {android && <p className="px-3 pb-3 pt-1 text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}
+      </div>
+      {/* Always in view, however little of the rest there is room for. */}
+      <div className="sticky bottom-0 border-t border-border bg-background px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <End className="w-full" onEnd={then(props.onEnd)} />
+        <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state)}</p>
       </div>
     </dialog>
   );
@@ -110,17 +106,23 @@ interface EntryProps {
 function Entry({ icon: Icon, name, line, on, onClick }: EntryProps) {
   const id = React.useId();
   return (
-    <button type="button" aria-label={name} aria-describedby={id} aria-pressed={on} onClick={onClick} className={cn(press, "flex min-h-14 w-full items-center gap-4 px-3 py-2 text-left")}>
+    <div className="relative flex min-h-14 items-center gap-4 rounded-lg px-3 py-2 hover:bg-muted active:bg-muted has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
       <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
-      <span className="min-w-0">
-        <span className="block font-medium">
+      <div className="min-w-0">
+        {/* Only the name is the button's own text, and all of the row presses it. */}
+        <button type="button" aria-describedby={id} aria-pressed={on} onClick={onClick} className="block text-left font-medium outline-none after:absolute after:inset-0">
           {name}
-          {on && <span className="text-primary"> (on)</span>}
-        </span>
-        <span id={id} className="block text-sm text-muted-foreground">
+          {on && (
+            <span aria-hidden="true" className="text-primary">
+              {" "}
+              (on)
+            </span>
+          )}
+        </button>
+        <p id={id} className="text-sm text-muted-foreground">
           {line}
-        </span>
-      </span>
-    </button>
+        </p>
+      </div>
+    </div>
   );
 }

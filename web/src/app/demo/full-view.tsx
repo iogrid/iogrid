@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { Dot } from "./dot";
 import { Menu } from "./menu";
-import { End, Notice, TypeField, Waiting, Warning, type WaitingProps } from "./parts";
+import { End, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } from "./parts";
 
 /** The whole screen, and nothing of a website (globals.css, visitor-page.tsx). */
 export function Stage({ of, children }: { of: "app" | "wait"; children: React.ReactNode }) {
@@ -206,21 +206,4 @@ export function FullView(props: Props) {
       />
     </Stage>
   );
-}
-
-/** The seconds that are left, in the last minute. Before that the page has nothing to draw anew for it. */
-function useLast(state?: { left_seconds?: number; at: number }): number | undefined {
-  const [last, setLast] = React.useState<number>();
-  const until = state?.left_seconds === undefined ? undefined : state.at + state.left_seconds * 1000;
-  React.useEffect(() => {
-    if (until === undefined) return setLast(undefined);
-    const look = () => {
-      const left = (until - Date.now()) / 1000;
-      setLast(left > 60 ? undefined : Math.max(Math.ceil(left), 0));
-    };
-    look();
-    const t = setInterval(look, 1000);
-    return () => clearInterval(t);
-  }, [until]);
-  return last;
 }

@@ -1,5 +1,5 @@
 /** The page of a visitor, with a made-up service. web/tests/demo has the real one. */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -384,7 +384,7 @@ describe("on a phone the app has the whole screen", () => {
     const menu = sheet();
     await press("Menu");
     expect(menu.open).toBe(true);
-    expect(menu).toHaveTextContent("10:00 left");
+    expect(menu, "no clock").toHaveTextContent(/^ShopConnection: through iogrid/);
     expect(buttons()).toEqual([
       "Menu", "Close the menu", "Turn", "Use your own keyboard", "Start the app again", "Move the menu button",
       "Two fingers", "Tap with keys", "End the demo",
@@ -470,14 +470,19 @@ describe("on a phone the app has the whole screen", () => {
     expect(turned()).toHaveLength(2);
   });
 
-  it("the time shows in the last minute only", async () => {
+  it("the time shows only near an end that the service has named", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     await begin();
-    say({ t: "demo", ...demo, state: "running", left_seconds: 62 });
-    expect(buttons()).toEqual(["Menu"]);
+    say({ t: "demo", ...demo, state: "running" });
     act(() => void vi.advanceTimersByTime(3000));
-    expect(buttons()).toEqual(["0:59 left. Menu"]);
-    expect(screen.getByRole("button", { name: "0:59 left. Menu" })).toHaveTextContent("0:59");
+    expect(buttons()).toEqual(["Menu"]);
+    say({ t: "demo", ...demo, state: "running", left_seconds: 122 });
+    expect(buttons()).toEqual(["Menu"]);
+    expect(within(sheet()).queryByRole("timer", { hidden: true })).toBeNull();
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(buttons()).toEqual(["1:59 left. Menu"]);
+    expect(screen.getByRole("button", { name: "1:59 left. Menu" })).toHaveTextContent("1:59");
+    expect(within(sheet()).getByRole("timer", { hidden: true })).toHaveTextContent("1:59");
     say({ t: "warning", reason: "time_over", seconds: 30 });
     expect(screen.getByRole("alert")).toHaveTextContent("Time is almost up. The demo ends in 30 seconds.");
     vi.useRealTimers();
@@ -954,7 +959,9 @@ describe("the direct way", () => {
     await press("Start");
     await allowed();
     expect(tries()).toEqual([1]);
-    expect(screen.getByRole("timer").parentElement).toHaveTextContent(/left · Connection: through iogrid$/);
+    expect(screen.getByText("Connection:").parentElement, "and no clock").toHaveTextContent(/^Connection: through iogrid$/);
+    say({ t: "demo", ...demo, state: "running", left_seconds: 90 });
+    expect(screen.getByRole("timer").parentElement).toHaveTextContent(/^1:30 left · Connection: through iogrid$/);
     // The next connection is a new one for the relay, and nobody has allowed it there yet.
     lose();
     say({ t: "ways", direct: true, stun: [] });

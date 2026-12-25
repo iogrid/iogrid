@@ -23,13 +23,14 @@ import {
   phoneOf,
   waitingFor,
   type Words,
+  untilWhen,
 } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
 
 import { FullView, THE_APP } from "./full-view";
-import { Countdown, End, Notice, Question, Switch, TypeField, Waiting, Warning } from "./parts";
+import { End, Notice, Question, Status, Switch, TypeField, Waiting, Warning } from "./parts";
 import { Phone } from "./phone";
 
 interface Props {
@@ -297,13 +298,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
           <FocusedHeading className="min-w-0 truncate text-xl font-semibold tracking-tight">
             {title}
           </FocusedHeading>
-          {picture && state?.left_seconds !== undefined && (
-            <p className="shrink-0 text-sm text-muted-foreground">
-              <Countdown from={state.left_seconds} at={state.at} /> left <span aria-hidden="true">·</span>{" "}
-              <span className="sr-only">Connection: </span>
-              {route === "direct" ? "direct" : "through iogrid"}
-            </p>
-          )}
+          {picture && <Status state={state} route={route} className="shrink-0" />}
         </div>
         <Notices onTop={picture}>
           {offline && <Notice>{offline}</Notice>}
@@ -322,6 +317,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       {picture ? (
         <Tools
           tell={tell}
+          state={state}
           phone={phoneOf(hello)}
           android={hello !== undefined && platformOf(hello) === "android"}
           wide={wide}
@@ -375,6 +371,7 @@ function Notices({ onTop, children }: { onTop: boolean; children: React.ReactNod
 /** The buttons and the text field. */
 function Tools(props: {
   tell(m: ToServer): void;
+  state?: DemoState;
   /** What the phone is called. */
   phone: string;
   /** Its own button to go back is not in the picture: that is the app, and nothing else of the phone. */
@@ -389,7 +386,7 @@ function Tools(props: {
   onRestart(): void;
   onEnd(): void;
 }) {
-  const { tell, phone, android, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
+  const { tell, state, phone, android, wide, keyboard, two, onTwo, keys, keysHelp, onKeys, onRestart, onEnd } = props;
   return (
     <div className="space-y-5 lg:col-start-2">
       <div>
@@ -411,8 +408,9 @@ function Tools(props: {
           <Button variant="secondary" size="lg" className="col-span-2" onClick={onRestart}>
             <RefreshCw aria-hidden="true" className="h-4 w-4" /> Start the app again
           </Button>
-          <End text="End" onEnd={onEnd} className="col-span-2" />
+          <End onEnd={onEnd} className="col-span-2" />
         </div>
+        <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state)}</p>
         {/* A screen reader says it when it changes, and again with the screen. */}
         <p id={keysHelp} role="status" className="text-sm [&:not(:empty)]:mt-3">
           {keys &&

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Fingers } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, readMessage, readPicture, textMessages, typed, type ToServer } from "@/lib/demo/protocol";
-import { REASONS, REFUSALS, clock, startTakes, waitingFor } from "@/lib/demo/words";
+import { REASONS, REFUSALS, clock, startTakes, untilWhen, waitingFor } from "@/lib/demo/words";
 
 const root = path.resolve(__dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -321,6 +321,15 @@ describe("words", () => {
     // The routes themselves say it, not demos.go.
     start.push(read("coordinator/services/build-gateway/internal/demos/http.go").match(/StatusRequestTimeout, "([a-z_]+)"/)![1]!);
     expect(Object.keys(REFUSALS).filter((c) => !["link_incomplete", "offline", "failed"].includes(c)).sort()).toEqual(start.sort());
+  });
+
+  it("the phone goes on until its visitor ends it, unless the service has named an end", () => {
+    const [on, closes] = [/goes on until you end it/, /If you close this page, the demo ends soon after/];
+    expect(untilWhen({ away_seconds: 300 })).toMatch(on);
+    expect(untilWhen({ away_seconds: 300 })).toMatch(closes);
+    expect(untilWhen({ away_seconds: 300, left_seconds: 90 }), "a promise that is not true").not.toMatch(on);
+    expect(untilWhen({ away_seconds: 300, left_seconds: 90 })).toMatch(closes);
+    expect(untilWhen({}), "a service that does not end it says nothing").not.toMatch(closes);
   });
 
   it("the state while waiting says only what was measured", () => {

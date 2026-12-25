@@ -190,7 +190,7 @@ function Intro({ ready, asking, onStart, apart, onApart }: IntroProps) {
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">
         <li>You press Start. Nothing happens before that.</li>
         <li>You wait for a free Mac, and see how many people and other jobs are ahead of you. Then the Mac prepares a fresh machine for you. This can take a few minutes.</li>
-        <li>You use the app, and can look up how much time is left. The demo ends earlier if nobody touches the app for a while.</li>
+        <li>You use the app. When you are done, press “End the demo”.</li>
         <li>The machine is deleted, along with everything you typed. We do not store the picture or your touches.</li>
       </ol>
 

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { isPhone } from "@/lib/demo/calls";
 import type { Progress } from "@/lib/demo/progress";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
+import type { Route } from "@/lib/demo/ways";
 import { A_WAIT_ENDS, NOT_IN_THE_ANDROID_PHONE, WHAT_A_BUILD_IS, clock, startTakes, stayHere } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,48 @@ export function Countdown({ from, at, up = false }: { from: number; at: number; 
     <span role="timer" className="tabular-nums">
       {clock(up ? from + gone : from - gone)}
     </span>
+  );
+}
+
+/** From here on the page says how much time is left. Before that a demo has no clock. */
+const LAST = 120;
+
+/**
+ * The seconds that are left, near an end that the service has named. It names none for a demo that
+ * goes on until its visitor ends it.
+ */
+export function useLast(state?: { left_seconds?: number; at: number }): number | undefined {
+  const [last, setLast] = React.useState<number>();
+  const until = state?.left_seconds === undefined ? undefined : state.at + state.left_seconds * 1000;
+  React.useEffect(() => {
+    if (until === undefined) return setLast(undefined);
+    const look = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      setLast(left > LAST ? undefined : Math.max(left, 0));
+    };
+    look();
+    const t = setInterval(look, 1000);
+    return () => clearInterval(t);
+  }, [until]);
+  return last;
+}
+
+/** Near the end how much time is left, and always which way the picture comes. */
+export function Status({ state, route, className }: { state?: DemoState & { at: number }; route: Route; className?: string }) {
+  const last = useLast(state);
+  return (
+    <p className={cn("text-sm text-muted-foreground", className)}>
+      {last !== undefined && (
+        <>
+          <span role="timer" className="tabular-nums">
+            {clock(last)}
+          </span>{" "}
+          left <span aria-hidden="true">·</span>{" "}
+        </>
+      )}
+      <span className="sr-only">Connection: </span>
+      {route === "direct" ? "direct" : "through iogrid"}
+    </p>
   );
 }
 
@@ -155,7 +198,7 @@ export function TypeField({ tell, wanted, full = false }: { tell(m: ToServer): v
   );
 }
 
-export function End({ text, className, onEnd }: { text: string; className?: string; onEnd(): void }) {
+export function End({ text = "End the demo", className, onEnd }: { text?: string; className?: string; onEnd(): void }) {
   return (
     <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
       <Power aria-hidden="true" className="h-4 w-4" /> {text}

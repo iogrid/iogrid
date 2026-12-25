@@ -21,7 +21,7 @@ export const REASONS: Record<string, Words> = {
   ended_by_visitor: say("You have ended the demo.", "The machine is being deleted, along with everything you typed."),
   left: say("The demo has ended.", "You were away for too long, or your connection was lost. Please start again, and stay on this page until the app is ready."),
   idle: say("The demo has ended.", nobody("a while")),
-  time_over: say("Time is up.", "All demos are the same length. The machine is being deleted, along with everything you typed."),
+  time_over: say("Time is up.", "This demo had a set end. The machine is being deleted, along with everything you typed."),
   device_lost: say("The machine stopped responding.", "We lost contact with the Mac that was running the app. That was not your fault. Please start again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
@@ -34,6 +34,15 @@ export const REASONS: Record<string, Words> = {
 export function ended({ reason, idle_seconds: idle }: Pick<DemoState, "reason" | "idle_seconds">): Words {
   if (reason === "idle" && idle) return { ...REASONS.idle!, text: nobody(long(idle)) };
   return REASONS[reason ?? ""] ?? REFUSALS.failed!;
+}
+
+/**
+ * Beside "End the demo". Only a demo without a set end goes on until he ends it, and only a service
+ * that says how long his page may be away ends it when the page is closed.
+ */
+export function untilWhen({ left_seconds: left, away_seconds: away }: Partial<DemoState> = {}): string {
+  const on = left === undefined ? "The phone goes on until you end it." : "That deletes the phone, with everything in it.";
+  return away ? `${on} If you close this page, the demo ends soon after.` : on;
 }
 
 /** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
