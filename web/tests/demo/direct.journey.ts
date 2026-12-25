@@ -29,8 +29,14 @@ test.beforeEach(async () => {
 test.afterEach(() => other.stop());
 
 const glass = (page: Page) => page.getByRole("application", { name: "Screen of Shop" });
-const isOn = (page: Page, way: "direct" | "through iogrid") =>
-  expect(page.locator("p", { has: page.getByRole("timer") }).first(), "the page says which way it is").toContainText(`Connection: ${way}`);
+/** On a phone it stands in the menu. */
+const isOn = async (page: Page, way: "direct" | "through iogrid") => {
+  const menu = page.getByRole("button", { name: /^(.* left\. )?Menu$/ });
+  const phone = await menu.isVisible();
+  if (phone) await menu.tap();
+  await expect(page.locator("p", { hasText: "Connection:" }), "the page says which way it is").toContainText(`Connection: ${way}`);
+  if (phone) await page.getByRole("button", { name: "Close the menu" }).tap();
+};
 
 /** A picture of the page for a person to look at. */
 const keep = (page: Page, name: string) =>
@@ -62,13 +68,14 @@ async function open(browser: Browser, options: BrowserContextOptions = {}) {
   );
   await page.routeWebSocket(/\/v1\/demos\/d1\/view$/, (socket) => other.meet(socket));
   await page.goto(`${web.site}/demo#${REFERENCE}`);
-  await expect(page.getByRole("button", { name: "Start" })).toBeEnabled();
+  const begin = page.getByRole("button", { name: /^(Start|Open)$/ });
+  await expect(begin).toBeEnabled();
   const end = async () => {
     await context.close();
     expect(wrong, "what the page must not do").toEqual([]);
   };
   const start = async () => {
-    await page.getByRole("button", { name: "Start" }).click();
+    await begin.click();
     await expect(glass(page)).toBeVisible();
   };
   return { page, start, end };
@@ -172,7 +179,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 })) {
   test(`on a ${name} the picture and the fingers go over to the direct way, and back when the machine is gone`, async ({ browser }) => {
     const { page, start, end } = await open(browser, options);
-    await expect(page.getByText(/^Where your network allows it, .* can then see your internet address \(IP address\)\.$/)).toBeVisible();
+    await expect(page.getByText(/^Where (your network allows it|the picture comes straight), .* can (then )?see your internet address \(IP address\)\.$/)).toBeVisible();
     await accessible(page, "the start");
     await keep(page, `${name}-20-start`);
     other.ways = false;

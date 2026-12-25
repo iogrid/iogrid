@@ -43,7 +43,11 @@ async function visitor(browser: Browser, phone: PretendPhone, options: BrowserCo
   const context = await browser.newContext(options);
   const page = await context.newPage();
   // Safari on an iPhone has no full screen for a page. Chromium has, also under that name.
-  if (options.userAgent!.includes("iPhone")) await page.addInitScript(() => Reflect.deleteProperty(Element.prototype, "requestFullscreen"));
+  if (options.userAgent!.includes("iPhone"))
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Element.prototype, "requestFullscreen");
+      Reflect.deleteProperty(Document.prototype, "fullscreenEnabled");
+    });
   const wrong: string[] = [];
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
   page.on("console", (m) => {
@@ -188,6 +192,7 @@ for (const [name, platform, options] of PHONES) {
     await expect(menu.getByRole("button", { name: "End the demo" }), "found without a search").toBeInViewport({ ratio: 1 });
     await expect(menu.getByText("If you close this page, the demo ends soon after.")).toBeInViewport({ ratio: 1 });
     await expect(page.getByText(/goes on until/), "not true yet").toHaveCount(0);
+    await expect(menu.getByRole("button", { name: "Full screen" }), "it is there already, or never").toHaveCount(0);
     await page.waitForTimeout(400); // it slides in
     await keep(page, `${name}-4-menu`);
     await accessible(page, "the menu");
