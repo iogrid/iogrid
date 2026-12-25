@@ -103,8 +103,8 @@ A second proxy in front of Traefik, for example a CDN, adds one more entry: set
 and homes cannot learn their own address. The number is that of the proxies that
 add an entry: a balancer that only passes the connection on adds none and does
 not count. From providers of three owners under
-one address on, providers-svc tells none of these homes an address, so that they
-go off offer, and logs `provider.shared_address`. A carrier's NAT, which many
+one public address on, providers-svc tells none of these homes an address, so that
+they go off offer, and logs `provider.shared_address`. A carrier's NAT, which many
 homes really share, is named in `CARRIER_NAT_ADDRESSES`
 (`infra/k8s/base/providers-svc/configmap.yaml`).
 

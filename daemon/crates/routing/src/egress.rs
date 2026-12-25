@@ -756,16 +756,18 @@ impl EgressGuard {
             server,
             way,
         } = seen;
-        if let Some(wrong) = addresses.iter().find(|a| !is_outside(**a, server)) {
-            return Err(format!("it sees {wrong}, which is not this home's"));
-        }
         let now = self.network.source(server);
         let now = now.map_err(|e| format!("no way to {server}: {e}"))?;
         let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
-        home.outside.retain(|known| !addresses.contains(known));
-        home.outside.extend(addresses);
+        let (own, wrong): (Vec<_>, Vec<_>) =
+            addresses.into_iter().partition(|a| is_outside(*a, server));
+        home.outside.retain(|known| !own.contains(known));
+        home.outside.extend(own); // also when the answer as a whole does not count
         let too_many = home.outside.len().saturating_sub(MAX_OUTSIDE);
         home.outside.drain(..too_many);
+        if let Some(wrong) = wrong.first() {
+            return Err(format!("it sees {wrong}, which is not this home's"));
+        }
         if home.dropped != dropped || now != way {
             return Err("this machine's network changed meanwhile".into());
         }
@@ -1557,9 +1559,12 @@ mod tests {
             assert_eq!(guard.refusal(own.into()), Some("own_address"));
             assert!(guard.with_home(|home| home.outside.contains(&own)));
         }
-        // An inside address beside a good one: the answer counts for nothing.
-        let inside = Ipv4Addr::new(10, 42, 0, 1);
-        assert!(guard.remember(seen(vec![OUTSIDE, inside]), now).is_err());
+        // Beside an inside address: the answer does not open the home, but the
+        // good one in it is refused from now on.
+        let third = Ipv4Addr::new(80, 6, 7, 8);
+        let inside = Ipv4Addr::new(100, 64, 1, 2);
+        assert!(guard.remember(seen(vec![third, inside]), now).is_err());
+        assert_eq!(guard.refusal(third.into()), Some("own_address"));
     }
 
     #[tokio::test]
