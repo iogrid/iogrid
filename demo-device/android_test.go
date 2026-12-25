@@ -10,6 +10,8 @@ import (
 	"image/jpeg"
 	"log"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -330,5 +332,31 @@ func TestPlatformVectors(t *testing.T) {
 	}
 	if read != len(hellos)+2 {
 		t.Errorf("%d examples of the contract are for this side, and %d were read", len(hellos)+2, read)
+	}
+}
+
+// The trial for a real phone (try/android), against the made-up one: so its time on a real machine goes into the phone and not into the
+// trial. It takes minutes, so it runs only when it is asked for.
+func TestAndroidTrial(t *testing.T) {
+	if os.Getenv("TRIAL") == "" {
+		t.Skip("NOT RUN: TRIAL is not set")
+	}
+	withVideo(t)
+	phone, folder := madeup.New(t), t.TempDir()
+	try := filepath.Join(folder, "try")
+	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/android").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, said)
+	}
+	self, err := os.Executable()
+	must(t, err)
+	cmd := exec.Command(try, phone.File(madeup.APK{Package: "org.iogrid.probe", Start: ".Main", Signed: true}), folder, self)
+	cmd.Env = append(os.Environ(), "AS_DEMO_DEVICE="+phone.Folder, "AS_DEMO_PROGRAMS="+phone.Programs())
+	said, err := cmd.CombinedOutput()
+	t.Logf("%v\n%s", err, said)
+	if err != nil {
+		t.Fail()
+	}
+	if films, _ := filepath.Glob(filepath.Join(folder, "visitor-*.mp4")); len(films) == 0 {
+		t.Error("no film")
 	}
 }

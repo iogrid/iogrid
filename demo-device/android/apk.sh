@@ -1,12 +1,12 @@
 #!/bin/bash
-# bash android/apk.sh <file.apk>: what we put into a phone with Android, from the sources beside this script.
+# bash android/apk.sh <file.apk>: what we put into a phone with Android, from the sources beside this script. SOURCES=<folder>: another app.
 #
 # Without Gradle, with three of the tools of an Android kit that is there (ANDROID_HOME) and a JDK. The kit is Google's and stays where it
 # is: nothing of it gets into the file. The key that signs it is made for this one file and thrown away, so an app of the same name
 # can never take its place.
 set -euo pipefail
 apk=${1:?usage: apk.sh <file.apk>}
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "${SOURCES:-$(dirname "$0")}" && pwd)
 : "${ANDROID_HOME:?no Android kit}"
 newest() { find "$ANDROID_HOME/$1" -mindepth 1 -maxdepth 1 -name "$2" | sort -V | tail -1; }
 tools=$(newest build-tools '3[4-9].*')
@@ -16,8 +16,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/classes" "$work/dex"
-javac -Xlint:all,-options -Werror --release 11 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$here"/src/org/iogrid/phone/*.java
-"$tools/d8" --release --min-api 34 --lib "$platform" --output "$work/dex" "$work"/classes/org/iogrid/phone/*.class
+javac -Xlint:all,-options -Werror --release 17 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$here"/src/org/iogrid/*/*.java
+"$tools/d8" --release --min-api 34 --lib "$platform" --output "$work/dex" "$work"/classes/org/iogrid/*/*.class
 "$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" -o "$work/plain.apk"
 (cd "$work/dex" && jar --update --file "$work/plain.apk" --no-manifest --date=2026-01-01T00:00:00Z classes.dex)
 "$tools/zipalign" -f 4 "$work/plain.apk" "$work/aligned.apk"

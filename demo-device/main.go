@@ -26,6 +26,9 @@ import (
 // grace is how much longer than the demo this program can run.
 var grace = 60 * time.Second // another one in tests
 
+// besides is the folder with what belongs to this program, when that is not its own. Only a test has one.
+var besides string
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("demo ")
@@ -90,6 +93,9 @@ func fromEnvironment() (settings, int, error) {
 		return s, 0, err
 	}
 	s.sources = filepath.Dir(program)
+	if besides != "" {
+		s.sources = besides
+	}
 	s.reports = "build" // where an order looks for its results
 	return s, seconds, nil
 }

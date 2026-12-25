@@ -17,7 +17,6 @@ trap 'rm -rf "$work"' EXIT
 curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 120 -o "$work/$name" "https://deb.debian.org/debian/pool/main/o/openh264/$name"
 echo "$sum  $work/$name" | sha256sum --check --quiet
 cd "$work"
-ar x "$name"
-tar -xf data.tar.*
+dpkg-deb --extract "$name" .
 install -m 0644 "$(find usr/lib -name 'libopenh264.so.8' -exec readlink -f {} +)" "$to/libopenh264.so.8"
 install -m 0644 usr/share/doc/libopenh264-8/copyright "$to/openh264-copyright.txt"

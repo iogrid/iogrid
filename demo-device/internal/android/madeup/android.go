@@ -48,6 +48,8 @@ func adb(args []string) error {
 		fmt.Println("device")
 	case "install":
 		return install(args[len(args)-1])
+	case "logcat":
+		fmt.Print(asks("probe") + "\n")
 	case "exec-out":
 		fmt.Print("\x89PNG and the rest")
 	case "shell":
@@ -93,8 +95,17 @@ func shell(script string, root bool) error {
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
 			err = say("runs", "")
+		case what == "am start -n":
+			_, way, _ := strings.Cut(line, "--es way ")
+			err = probeDoes(strings.Fields(way)[0], line)
 		case strings.HasPrefix(what, "am start"):
 			err = start(strings.Trim(last, "'"))
+		case what == "dumpsys window |":
+			fmt.Printf("  mCurrentFocus=Window{1 u0 %s}\n", asks("front"))
+		case what == "ip route show":
+			fmt.Println("default via 192.0.2.1")
+		case what == "ip -o -4":
+			fmt.Println("inet 192.0.2.7")
 		case what == "cmd package list":
 			for _, name := range names(last) {
 				fmt.Println("package:" + name)
@@ -143,6 +154,11 @@ func start(activity string) error {
 	name, class, _ := strings.Cut(activity, "/")
 	if strings.HasPrefix(class, ".") {
 		class = name + class
+	}
+	if name == probe && asks("runs") != name { // else it goes on as it was
+		if err := errors.Join(probeSays("begins"), probeSays("field 0.5 0.1"), say("moves", "")); err != nil {
+			return err
+		}
 	}
 	return errors.Join(say("runs", name), say("front", name+"/"+class))
 }
@@ -247,10 +263,14 @@ func (g glass) paint() (width, height, stride int, pixels []byte) {
 		if at == [2]float64{} {
 			continue
 		}
+		mark := []byte{255, 255, 255, 255}
+		if strings.HasPrefix(g.front, probe) {
+			mark = []byte{200, 40, 40, 255}
+		}
 		for y := range 40 {
 			for x := range 40 {
 				if row, column := int(at[1]*float64(height))+y, int(at[0]*float64(width))+x; row < height && column < width {
-					copy(pixels[row*stride+4*column:], []byte{255, 255, 255, 255})
+					copy(pixels[row*stride+4*column:], mark)
 				}
 			}
 		}
@@ -269,7 +289,7 @@ func eye() error {
 		return err
 	}
 	var mu sync.Mutex
-	now, room, app := glass{}, true, ""
+	now, room, app, written := glass{}, true, "", ""
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -290,9 +310,21 @@ func eye() error {
 					now.fingers[finger] = [2]float64{}
 				}
 				_ = note("eye: %s", lines.Text())
+				if app == probe {
+					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
+				}
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
+				if app == probe {
+					switch words[1] {
+					case "66":
+						written += "<enter>"
+					case "67":
+						written = written[:len(written)-1]
+					}
+					_ = errors.Join(probeSays("key %s", words[1]), probeSays("text %s", written))
+				}
 				if words[1] == "4" && asks("deep") == "" {
 					_ = say("front", "org.iogrid.phone/org.iogrid.phone.Home")
 				}
@@ -300,6 +332,10 @@ func eye() error {
 				now.number++
 				text, _ := hex.DecodeString(words[1])
 				_ = note("eye: text %s", text)
+				if app == probe {
+					written += string(text)
+					_ = probeSays("text %s", written)
+				}
 			}
 			mu.Unlock()
 		}
@@ -318,6 +354,10 @@ func eye() error {
 			return errors.New("exit 137")
 		}
 		mu.Lock()
+		probeBack()
+		if asks("moves") != "" {
+			now.number++
+		}
 		if is := asks("front"); is != front && is != "" {
 			front = is
 			fmt.Println("front " + front)

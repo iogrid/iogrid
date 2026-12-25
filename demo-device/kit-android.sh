@@ -1,0 +1,67 @@
+#!/bin/bash
+# bash kit-android.sh <kit.tar.gz>          the kit that build-gateway puts into the order of a demo of an Android app
+# bash kit-android.sh --phone <file.tar.gz> iogrid-phone with its files, for the machines of Android orders: unpack it into a folder,
+#                                           and link <folder>/iogrid-phone to a place on the PATH
+# bash kit-android.sh --try <folder>        both, and a trial of them in such a machine (try/android/try.sh)
+#
+# Runs on Linux for Intel with Go and a JDK. Google's kit comes from ANDROID_HOME, or it is fetched (android/kit.sh); nothing of it gets
+# into the files.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+[ $# -gt 0 ] || { sed -n '2,5p' "$0" >&2; exit 2; }
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+build() { # <package> <to>
+  (cd "$here" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$2" "$1")
+}
+
+# What the phone needs beside the program that starts it.
+if [ -z "${ANDROID_HOME:-}" ]; then
+  bash "$here/android/kit.sh" "$work/google"
+  export ANDROID_HOME="$work/google"
+fi
+mkdir "$work/beside"
+build ./cmd/inside "$work/beside/inside"
+bash "$here/android/apk.sh" "$work/beside/phone.apk"
+bash "$here/internal/h264/fetch.sh" arm64 "$work/beside"
+chmod 0644 "$work/beside/phone.apk"
+
+fill() { # <folder> <package> <name of the program>
+  mkdir -p "$1/licenses"
+  build "$2" "$1/$3"
+  cp -p "$work/beside/"{inside,phone.apk,libopenh264.so.8} "$1/"
+  install -m 0644 "$here/THIRD_PARTY.md" "$1/"
+  install -m 0644 "$here"/licenses/* "$work/beside/openh264-copyright.txt" "$1/licenses/"
+}
+
+pack() { # <folder> <file>
+  (cd "$1" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --format=ustar -cf - -- *) | gzip -9 -n > "$2"
+}
+
+demo() { # <folder>: what the machine of the demo gets as demo/
+  fill "$1" . demo-device
+  install -m 0755 "$here/run.sh" "$1/run.sh"
+}
+
+case "$1" in
+  --phone)
+    [ $# = 2 ] || exit 2
+    fill "$work/phone" ./cmd/iogrid-phone iogrid-phone
+    pack "$work/phone" "$2"
+    ;;
+  --try)
+    [ $# = 2 ] || exit 2
+    to="$(mkdir -p "$2" && cd "$2" && pwd)"
+    demo "$to/demo"
+    fill "$to/phone" ./cmd/iogrid-phone iogrid-phone
+    build ./try/android "$to/try"
+    SOURCES="$here/try/android/probe" bash "$here/android/apk.sh" "$to/probe.apk"
+    install -m 0755 "$here/try/android/try.sh" "$to/try.sh"
+    ;;
+  -*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+  *)
+    demo "$work/demo"
+    pack "$work/demo" "$1"
+    ;;
+esac
