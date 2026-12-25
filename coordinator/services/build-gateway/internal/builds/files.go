@@ -711,7 +711,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 // nil ends that.
 func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
 	_, err := s.store.Update(ctx, id, func(b *Build) error {
-		if until != nil && b.PurgedAt != nil {
+		if until != nil && (b.Purging || b.PurgedAt != nil) {
 			return ErrNoSuchFile
 		}
 		b.KeepUntil = until
@@ -744,7 +744,25 @@ func (s *Service) Purge(ctx context.Context) error {
 	}
 }
 
+var errKept = errors.New("a link needs the results")
+
+// purge deletes the files of a build. Since it was listed somebody may have made a link that needs
+// them. So the build says first that they go, in one step with a last look at KeepUntil: Keep
+// comes before that step or is refused.
 func (s *Service) purge(ctx context.Context, b *Build) error {
+	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if curr.KeepUntil != nil && curr.KeepUntil.After(s.now()) {
+			return errKept
+		}
+		curr.Purging = true
+		return nil
+	})
+	if errors.Is(err, errKept) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if s.storage != nil {
 		if err := s.storage.DeletePrefix(ctx, objectPrefix(b.ID)); err != nil {
 			return err
@@ -755,7 +773,7 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	if err := errors.Join(s.store.Release(ctx, objectPrefix(b.ID)), s.store.DeleteLogs(ctx, b.ID)); err != nil {
 		return err
 	}
-	_, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+	_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 		now := s.now()
 		curr.PurgedAt = &now
 		if len(curr.Artifacts) > 0 {

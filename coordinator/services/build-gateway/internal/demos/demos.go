@@ -119,8 +119,8 @@ type Limits struct {
 	LinkLife        time.Duration
 	LinkStarts      int
 	LinksPerBuild   int
-	OpenPerSpace    int
-	DayPerSpace     int
+	OpenPerSpace    int           // of a workspace, and also of a person, see person
+	DayPerSpace     int           // the same for the starts of a day
 	Open            int           // in all, those that wait included
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
@@ -189,6 +189,7 @@ type Service struct {
 	limits    Limits
 	calls     chan struct{} // a place for each call of a visitor
 	waiting   atomic.Int64  // calls of visitors that have or want one
+	checks    chan struct{} // a place for each key that demo-gateway asks about, see Hold
 	reads     chan struct{} // one: the names of the files in one archive can take 100 MB
 	keeping   chan struct{} // one: see keep
 	making    sync.Map      // the workspaces for which this pod makes a link at the moment
@@ -205,7 +206,7 @@ func New(o Options) (*Service, error) {
 		o.Logger = slog.Default()
 	}
 	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
-	s.calls = make(chan struct{}, s.limits.Calls)
+	s.calls, s.checks = make(chan struct{}, s.limits.Calls), make(chan struct{}, 2)
 	s.reads, s.keeping = make(chan struct{}, 1), make(chan struct{}, 1)
 	if !o.On {
 		return s, nil
@@ -250,6 +251,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     id                 TEXT PRIMARY KEY,
     link_id            TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
     workspace_id       TEXT NOT NULL,
+    person             TEXT NOT NULL, -- who made its link: see person
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
     status             TEXT NOT NULL DEFAULT 'waiting',
@@ -259,6 +261,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     builds_before_next INT, -- and how many a later order would wait for
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
+    refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     ordered_at         TIMESTAMPTZ, -- its order has all that it needs
     begun_at           TIMESTAMPTZ, -- a Mac has it
@@ -283,20 +286,33 @@ CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demo
 }
 
 // enter takes a place for a call of a visitor. Strangers share a few connections to the
-// database, so that however many they are, the builds have the others. And few of them wait: each
-// takes memory of the program that has the builds, for 3 s when the database is slow.
+// database, so that however many they are, the builds have the others. Not all of them wait: each
+// takes memory of the program that has the builds, for 3 s when the database is slow. But as many
+// as get their turn in that time: whoever is turned away at once is back at once, and then only
+// chance lets somebody with a real link in.
 func (s *Service) enter(ctx context.Context) (leave func(), err error) {
-	if s.waiting.Add(1) > int64(50*s.limits.Calls) {
+	if s.waiting.Add(1) > int64(waitPerCall*s.limits.Calls) {
 		s.waiting.Add(-1)
 		return nil, ErrBusy
 	}
+	free, err := place(ctx, s.calls)
+	if err != nil {
+		s.waiting.Add(-1)
+		return nil, err
+	}
+	return func() { free(); s.waiting.Add(-1) }, nil
+}
+
+const waitPerCall = 500
+
+// place waits up to 3 s for one of the places.
+func place(ctx context.Context, places chan struct{}) (leave func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	select {
-	case s.calls <- struct{}{}:
-		return func() { <-s.calls; s.waiting.Add(-1) }, nil
+	case places <- struct{}{}:
+		return func() { <-places }, nil
 	case <-ctx.Done():
-		s.waiting.Add(-1)
 		return nil, ErrBusy
 	}
 }

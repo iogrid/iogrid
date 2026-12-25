@@ -32,7 +32,7 @@ func TestDemo_WholeWay(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	d := e.start(reference)
-	if d.State.State != Waiting || d.Place != 1 || d.Machine || d.App != "Shop" || d.Typical != 0 {
+	if d.State.State != Waiting || d.Place != 1 || d.Machine || d.App != "Shop" || d.UpTo != 240 {
 		t.Fatalf("%+v", d)
 	}
 	e.round()
@@ -289,10 +289,145 @@ func TestStart_LimitOfADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, "a fourth of one workspace", again(), ErrWorkspace)
+	_, reference = e.linkBy("a colleague", maker)
+	refused(t, "a fourth of one workspace, by somebody else", again(), ErrWorkspace)
+	_, reference = e.linkBy("somebody in "+maker, other)
+	refused(t, "a fourth of one person, in another workspace", again(), ErrWorkspace)
 	e.sql(`UPDATE build_gateway_demos SET created_at = created_at - interval '25 hours'`)
 	if err := again(); err != nil {
 		t.Errorf("a day later: %v", err)
 	}
+}
+
+// One person has made ten workspaces and opens the pages of 20 links in them. They bring him no more
+// than one workspace does: the visitor of somebody else gets a place, and the next turn but one.
+func TestStart_WorkspacesBringNeitherPlacesNorTurns(t *testing.T) {
+	e := newEnv(t)
+	var his []string
+	for i := range 20 {
+		_, r := e.linkBy("one person", fmt.Sprintf("33333333-3333-4333-8333-%012d", i%10))
+		his = append(his, r)
+	}
+	open := func() (ids []string) {
+		for _, r := range his {
+			d, err := e.pod().Start(bg, r)
+			if err == nil {
+				ids = append(ids, d.ID)
+			} else if !errors.Is(err, ErrRunning) {
+				refused(t, "one more of his", err, ErrWorkspace)
+			}
+		}
+		return ids
+	}
+	if n := len(open()); n != 2 {
+		t.Errorf("he has %d places, want 2 as in one workspace", n)
+	}
+	_, foreign := e.link(other)
+	d := e.start(foreign)
+	if d.Place != 2 {
+		t.Errorf("the visitor of somebody else has the place %d, want 2", d.Place)
+	}
+	e.round()
+	first := one[string](e, `SELECT id FROM build_gateway_demos WHERE order_id IS NOT NULL`)
+	if first == d.ID {
+		t.Fatal("whoever came first is not the first: this test shows nothing")
+	}
+	if err := e.pod().end(bg, first, EndedByVisitor); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(e.order(first), builds.StatusCancelled)
+	if err := e.pod().follow(bg); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(open()); n != 1 {
+		t.Errorf("he has %d places again, want the one that is free", n)
+	}
+	if st := e.state(d); st.Place != 1 {
+		t.Errorf("one of his is over, and the visitor of somebody else has the place %d", st.Place)
+	}
+	e.round()
+	if e.order(d.ID) == "" {
+		t.Error("the turn went to him a second time")
+	}
+}
+
+// The other way round: the people of one workspace share its places and its turns.
+func TestStart_PeopleOfOneWorkspaceShareIt(t *testing.T) {
+	e := newEnv(t)
+	_, a := e.linkBy("a", maker)
+	_, b := e.linkBy("b", maker)
+	_, c := e.linkBy("c", maker)
+	first, second := e.start(a), e.start(b)
+	_, err := e.pod().Start(bg, c)
+	refused(t, "a third of one workspace", err, ErrWorkspace)
+	_, foreign := e.link(other)
+	d := e.start(foreign)
+	if d.Place != 2 || e.state(second).Place != 3 {
+		t.Errorf("the places %d and %d, want 2 for the visitor of somebody else and 3 for the second of the workspace", d.Place, e.state(second).Place)
+	}
+	e.round()
+	if st := e.state(first); st.Place != 1 || !st.Machine {
+		t.Errorf("it is his turn, and he reads %+v", st)
+	}
+	if err := e.pod().end(bg, first.ID, EndedByVisitor); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(e.order(first.ID), builds.StatusCancelled)
+	e.round()
+	e.round()
+	if e.order(d.ID) == "" || e.order(second.ID) != "" {
+		t.Error("the workspace has two turns, one after the other")
+	}
+}
+
+// One person has a demo in two workspaces, and in the first of them a colleague had the last turn.
+// The next order goes to the one that reads "place 1".
+func TestStart_ThePlaceSaysWhoseTurnItIs(t *testing.T) {
+	e := newEnv(t)
+	_, colleagues := e.linkBy("colleague", maker)
+	before := e.start(colleagues)
+	e.round()
+	order := e.order(before.ID)
+	if order == "" {
+		t.Fatal("the colleague had no turn: this test shows nothing")
+	}
+	if err := e.pod().end(bg, before.ID, EndedByVisitor); err != nil {
+		t.Fatal(err)
+	}
+	e.mac(order, builds.StatusCancelled)
+	if err := e.pod().follow(bg); err != nil {
+		t.Fatal(err)
+	}
+	_, here := e.linkBy("one person", maker)
+	_, there := e.linkBy("one person", other)
+	first, second := e.start(here), e.start(there)
+	if a, b := e.state(first).Place, e.state(second).Place; a != 1 || b != 2 {
+		t.Fatalf("the places %d and %d", a, b)
+	}
+	e.round()
+	if e.order(first.ID) == "" || e.order(second.ID) != "" {
+		t.Error("the turn went to somebody who reads place 2")
+	}
+}
+
+// A key may have no owner that we know. Two of those are not one person.
+func TestStart_WithoutAPersonTheWorkspaceCounts(t *testing.T) {
+	e := newEnv(t)
+	var first *Started
+	for i := range 4 {
+		_, r := e.linkBy("", []string{maker, other}[i/2])
+		if d := e.start(r); i == 0 {
+			first = d
+		} else if i == 2 && d.Place != 2 {
+			t.Errorf("the first of the other workspace has the place %d, want 2", d.Place)
+		}
+	}
+	if st := e.state(first); st.Place != 1 {
+		t.Errorf("%+v", st)
+	}
+	_, r := e.linkBy("", maker)
+	_, err := e.pod().Start(bg, r)
+	refused(t, "a third of one workspace", err, ErrWorkspace)
 }
 
 // Somebody tries references all the time, and another one holds the lock of the starts up.
@@ -429,11 +564,11 @@ func TestLine(t *testing.T) {
 		}
 	}
 	// The maker of the second one has too many builds, so the third one goes first.
-	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE id = $1`, demos[1].ID)
+	e.sql(`UPDATE build_gateway_demos SET refused_at = now() WHERE id = $1`, demos[1].ID)
 	if a, b := e.state(demos[1]).Place, e.state(demos[2]).Place; a != 3 || b != 2 {
 		t.Errorf("the one that was refused has place %d and the other one %d, want 3 and 2", a, b)
 	}
-	e.sql(`UPDATE build_gateway_demos SET claimed_until = '-infinity' WHERE id = $1`, demos[1].ID)
+	e.sql(`UPDATE build_gateway_demos SET refused_at = '-infinity' WHERE id = $1`, demos[1].ID)
 	// The first one goes. Its order still has the Mac, so the next one waits for that.
 	for _, why := range []Reason{Left, EndedByVisitor} {
 		if err := e.pod().end(bg, demos[0].ID, why); err != nil {
@@ -656,7 +791,7 @@ func TestLine_ARefusedOneHoldsNoneOfHisOwnUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := e.start(his)
-	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE id = '` + refused.ID + `'`)
+	e.sql(`UPDATE build_gateway_demos SET refused_at = now() WHERE id = '` + refused.ID + `'`)
 	again := e.start(foreign)
 	if a, b := e.state(again).Place, e.state(refused).Place; a != 1 || b != 2 {
 		t.Errorf("they have the places %d and %d, want 1 and 2: the refused one goes behind", a, b)
@@ -669,6 +804,68 @@ func TestLine_ARefusedOneHoldsNoneOfHisOwnUp(t *testing.T) {
 	if e.order(second.ID) == "" {
 		t.Error("whoever had a turn goes before one who had none")
 	}
+}
+
+// faulty is our own side while something is wrong with it.
+type faulty struct {
+	Builds
+	err error
+}
+
+func (f faulty) Submit(context.Context, string, string, string, builds.SubmitRequest) (*builds.Build, error) {
+	return nil, f.err
+}
+
+// Our database, or another part of ours, was away in the moment in which a visitor had his turn.
+// He is still the next one, before all who come meanwhile, also when a pod was stopped at it.
+func TestLine_AFaultOfOursCostsNoTurn(t *testing.T) {
+	for what, turn := range map[string]func(e *env){
+		"a fault": func(e *env) {
+			s := e.pod()
+			s.builds = faulty{s.builds, errors.New("it is away")}
+			if err := s.Round(bg); err != nil {
+				t.Fatal(err)
+			}
+			e.eventually("it was tried", func() bool { return s.sending.Load() == 0 })
+		},
+		"a pod that was stopped": func(e *env) {
+			if _, ok, err := e.pod().claim(bg); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		},
+	} {
+		e := newEnv(t)
+		_, his := e.link(maker)
+		_, foreign := e.link(other)
+		first := e.start(his)
+		turn(e)
+		if e.order(first.ID) != "" || !one[bool](e, `SELECT claimed_until > now() FROM build_gateway_demos`) {
+			t.Fatalf("%s: he has an order, or it was not tried: this test shows nothing", what)
+		}
+		second := e.start(foreign)
+		if a, b := e.state(first).Place, e.state(second).Place; a != 1 || b != 2 {
+			t.Errorf("%s: they have the places %d and %d, want 1 and 2", what, a, b)
+		}
+		e.round()
+		if e.order(second.ID) != "" {
+			t.Errorf("%s: somebody else goes first while it is tried again", what)
+		}
+		e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE claimed_until > now()`) // later
+		e.round()
+		if e.order(first.ID) == "" || e.order(second.ID) != "" {
+			t.Errorf("%s: it was his turn", what)
+		}
+	}
+}
+
+// A demo that keeps its turn must not keep it for something that never works.
+func TestLine_WhatNeverWorksEnds(t *testing.T) {
+	e := newEnv(t)
+	l, his := e.link(maker)
+	d := e.start(his)
+	e.sql(`DELETE FROM build_gateway_builds WHERE id = $1`, l.BuildID) // a database that was set back
+	e.round()
+	e.ended(d, StartFailed)
 }
 
 // Every way in which a demo ends without demo-gateway, and what happens to its order and
@@ -1231,8 +1428,8 @@ func TestHold_StrangersWait(t *testing.T) {
 	d := e.start(reference)
 	a := e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
 	s := e.pod()
-	for range s.limits.Calls {
-		s.calls <- struct{}{}
+	for range cap(s.checks) {
+		s.checks <- struct{}{}
 	}
 	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
 	defer cancel()
@@ -1242,11 +1439,48 @@ func TestHold_StrangersWait(t *testing.T) {
 	if _, err := s.Hold(bg, d.ID, HoldRequest{Relay: "a:1", Epoch: a.Epoch, Viewer: true}); err != nil {
 		t.Errorf("a renewal: %v", err)
 	}
-	<-s.calls
-	for range 2 * s.limits.Calls { // each gives its place back
+	<-s.checks
+	for range s.limits.Calls { // however many call at the other door
+		s.calls <- struct{}{}
+	}
+	for range 2 * cap(s.checks) { // each gives its place back
 		if _, err := s.Hold(bg, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(unknown)}); !errors.Is(err, ErrNoDemo) {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Many keys at a time while the database is slow. They have two of its ten connections, beside the
+// four of the visitors, and the builds have the others.
+func TestHold_KeysShareTwoConnections(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	slow, err := e.pool.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = slow.Rollback(bg) }()
+	if _, err := slow.Exec(bg, `SELECT 1 FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := e.pod()
+	ctx, cancel := context.WithCancel(bg)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	for range 20 {
+		wg.Go(func() {
+			_, _ = s.Hold(ctx, d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+		})
+	}
+	used := func() int32 { return e.pool.Stat().AcquiredConns() - 1 }
+	e.eventually("they ask", func() bool { return used() >= 2 })
+	for range 20 {
+		if n := used(); n != 2 {
+			t.Fatalf("they have %d connections", n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -1263,7 +1497,7 @@ func TestStart_FewStrangersWait(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(bg)
 	defer cancel()
-	most := int64(50 * s.limits.Calls)
+	most := int64(waitPerCall * s.limits.Calls)
 	for range most - int64(s.limits.Calls) {
 		go func() { _, _ = s.enter(ctx) }()
 	}
@@ -1299,8 +1533,11 @@ func TestOrder_AFullWorkspaceHoldsNobodyUp(t *testing.T) {
 	}
 	e.sql(`UPDATE build_gateway_demos SET claimed_until = now() - interval '1 second' WHERE claimed_until > now()`) // 10 s later
 	e.round()
-	if e.order(second.ID) == "" {
+	if e.order(second.ID) == "" || e.order(first.ID) != "" {
 		t.Error("the demo of another customer still waits")
+	}
+	if a, b := e.state(first).Place, e.state(second).Place; a != 2 || b != 1 {
+		t.Errorf("they have the places %d and %d, want 2 and 1", a, b)
 	}
 }
 
@@ -1530,19 +1767,43 @@ func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 	}
 }
 
-// The time that the page tells is measured: the middle of the last starts, or nothing. The
-// time in which builds of others went first is not in it: that is different each time.
-func TestTypicalStart(t *testing.T) {
+// How long a start can take comes from the last ten, but for the longest of them. Until there are
+// ten nobody hears less than what a new machine takes. The time in which builds of others went first
+// is not in it: that is different each time.
+func TestHowLongAStartCanTake(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}
-	for _, secs := range []int{100, 300, 200} {
-		_, r := e.link(maker)
-		d := e.start(r)
-		e.sql(`UPDATE build_gateway_demos SET ordered_at = now() - interval '1 hour', begun_at = now() - make_interval(secs => $2), picture_at = now(), status = 'ended', order_done = TRUE WHERE id = $1`, d.ID, secs)
-	}
 	_, r := e.link(maker)
-	if d := e.start(r); d.Typical != 200 || d.OfStarts != 3 {
-		t.Errorf("%+v", d)
+	d := e.start(r)
+	n := 0
+	started := func(seconds ...int) {
+		for _, s := range seconds {
+			n++
+			e.sql(`INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, status, order_done, ordered_at, begun_at, picture_at)
+SELECT 'old' || $1::int, link_id, workspace_id, person, '', 'ended', TRUE, now() - interval '1 hour', p - make_interval(secs => $2), p
+  FROM (SELECT *, now() - interval '1 day' + $1::int * interval '1 minute' AS p FROM build_gateway_demos WHERE id = $3) d`, n, s, d.ID)
+		}
+	}
+	for _, c := range []struct {
+		starts []int
+		want   int
+	}{
+		{nil, 240},
+		{[]int{60, 60, 60}, 240}, // the image was prepared: too few to say so
+		{[]int{400}, 400},        // longer than we thought is true at once
+		{[]int{61, 62, 63, 64, 65}, 400},
+		{[]int{66}, 66},                   // ten, and the 400 is the longest of them
+		{[]int{500, 450}, 450},            // and now it is not any more
+		{slices.Repeat([]int{70}, 9), 70}, // what was before the last ten is forgotten
+	} {
+		started(c.starts...)
+		if got := e.state(d).UpTo; got != c.want {
+			t.Errorf("after %d starts, the last ones %v: up to %d s, want %d", n, c.starts, got, c.want)
+		}
+	}
+	e.running(d)
+	if got := e.state(d).UpTo; got != 0 {
+		t.Errorf("it runs, and he hears that the start can take %d s", got)
 	}
 }
 

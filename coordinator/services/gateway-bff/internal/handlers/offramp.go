@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // OffRampProxy is the thin BFF surface that forwards /api/v1/offramp/*
@@ -147,9 +148,9 @@ func (a *API) HandleOffRampWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "provider_name required")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "read body")
+		writeError(w, sharedserver.BodyStatus(err), "bad_request", err.Error())
 		return
 	}
 	upstreamURL := a.OffRamp.BaseURL + "/v1/offramp/webhook/" + provider

@@ -155,10 +155,15 @@ func (e *env) mac(id string, st builds.Status) *builds.Build {
 	return b
 }
 
-// link makes a link and returns its reference.
+// link makes a link and returns its reference. Each workspace is that of another person.
 func (e *env) link(workspace string) (*Link, string) {
 	e.t.Helper()
-	l, err := e.pod().CreateLink(bg, workspace, "maker", e.built(workspace, "Shop.app.zip", appZip("iPhoneSimulator")).ID, "")
+	return e.linkBy("somebody in "+workspace, workspace)
+}
+
+func (e *env) linkBy(person, workspace string) (*Link, string) {
+	e.t.Helper()
+	l, err := e.pod().CreateLink(bg, workspace, person, e.built(workspace, "Shop.app.zip", appZip("iPhoneSimulator")).ID, "")
 	if err != nil {
 		e.t.Fatal(err)
 	}

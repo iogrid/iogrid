@@ -74,6 +74,13 @@ type Deps struct {
 	Transport http.RoundTripper
 }
 
+// LargerBodies are the routes that take more than the usual size of a body.
+var LargerBodies = map[string]int64{
+	"POST /api/v1/webhooks/offramp/{providerName}": 1 << 20, // as billing-svc
+	// The owner of a home pastes the addresses that it does not serve: 1 MB is 40,000 of them.
+	"POST /api/v1/provide/schedule": 1 << 20,
+}
+
 // Mount builds the routes from the supplied Deps. Pass the returned
 // function as shared.server.Options.Mount.
 func Mount(deps Deps) func(chi.Router) {

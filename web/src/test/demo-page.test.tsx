@@ -331,10 +331,10 @@ describe("a demo", () => {
   });
 
   it("says what happens while the machine starts", () => {
-    say({ t: "demo", ...demo, state: "starting", typical_start_seconds: 240, typical_of_starts: 20 });
+    say({ t: "demo", ...demo, state: "starting", start_up_to_seconds: 240 });
     say({ t: "state", state: "installing" });
     expect(screen.getByRole("status")).toHaveTextContent("The app is being installed.");
-    expect(screen.getByText(/last 20 starts took about 4 minutes/)).toBeVisible();
+    expect(screen.getByText("The start can take up to 4 minutes.")).toBeVisible();
   });
 
   it("says how many builds are before him, and shows no work where there is none", () => {

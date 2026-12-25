@@ -180,9 +180,12 @@ func (s *Service) promote(ctx context.Context) error {
 		if final(err) {
 			err = s.end(ctx, c.id, StartFailed)
 		} else {
-			// The next one a little later, by whichever pod: the maker may have too many
-			// builds, or the store may be away.
-			_, err = s.pool.Exec(ctx, `UPDATE build_gateway_demos SET claimed_until = now() + interval '10 seconds' WHERE id = $1`, c.id)
+			// The next one a little later, by whichever pod. If the maker has too many builds,
+			// others go first. Anything else is a fault of ours, our database is away for
+			// example, and hits whoever is next: that does not cost him his turn.
+			_, err = s.pool.Exec(ctx, `
+UPDATE build_gateway_demos SET claimed_until = now() + interval '10 seconds', refused_at = CASE WHEN $2 THEN now() ELSE refused_at END WHERE id = $1`,
+				c.id, errors.Is(err, builds.ErrTooManyBuilds))
 		}
 		if err != nil {
 			s.log.Warn("demo not given back", slog.String("demo_id", c.id), slog.String("error", err.Error()))
@@ -192,11 +195,12 @@ func (s *Service) promote(ctx context.Context) error {
 }
 
 // final reports whether the next try to send an order would end in the same way. The files of
-// a maker without room stay for days, and an order without its source has the only place.
+// a maker without room stay for days, and an order without its source has the only place. So has
+// a demo that keeps its turn: a build that is not there, in a database that was set back, is final.
 func final(err error) bool {
 	var no *Refusal
 	var wrong *builds.ErrValidation
-	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) ||
+	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, store.ErrNotFound) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) ||
 		errors.Is(err, builds.ErrTooMuchStored) || errors.Is(err, builds.ErrTooLarge)
 }
 

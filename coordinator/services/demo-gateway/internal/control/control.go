@@ -52,17 +52,16 @@ type Request struct {
 
 // State is where the demo stands, as the visitor reads it.
 type State struct {
-	State    string `json:"state"`
-	App      string `json:"app"`
-	Reason   string `json:"reason,omitempty"`
-	Place    int    `json:"place,omitempty"`
-	Machine  bool   `json:"machine,omitempty"`
-	Builds   *int   `json:"builds_before,omitempty"`
-	Waited   int    `json:"waited_seconds"`
-	Typical  int    `json:"typical_start_seconds,omitempty"`
-	OfStarts int    `json:"typical_of_starts,omitempty"`
-	Left     int    `json:"left_seconds,omitempty"`
-	Away     int    `json:"away_seconds,omitempty"`
+	State   string `json:"state"`
+	App     string `json:"app"`
+	Reason  string `json:"reason,omitempty"`
+	Place   int    `json:"place,omitempty"`
+	Machine bool   `json:"machine,omitempty"`
+	Builds  *int   `json:"builds_before,omitempty"`
+	Waited  int    `json:"waited_seconds"`
+	UpTo    int    `json:"start_up_to_seconds,omitempty"`
+	Left    int    `json:"left_seconds,omitempty"`
+	Away    int    `json:"away_seconds,omitempty"`
 }
 
 // Ended is the State of a demo that is over.

@@ -59,8 +59,11 @@ func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAn
 	if req.Relay == "" || req.End != "" && !ofRelay[req.End] {
 		return nil, ErrNoDemo
 	}
-	if req.Epoch == 0 { // a socket whose key may be wrong; a renewal never waits behind those
-		leave, err := s.enter(ctx)
+	// A socket whose key may be wrong. A renewal never waits behind those, and none of them behind
+	// the calls of strangers at POST /v1/demos: a device that is not let in ends its demo. They need
+	// no limit here, demo-gateway asks about a few at a time.
+	if req.Epoch == 0 {
+		leave, err := place(ctx, s.checks)
 		if err != nil {
 			return nil, err
 		}

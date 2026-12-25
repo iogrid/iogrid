@@ -42,7 +42,6 @@ func (a *API) CreateInstallLink(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID string `json:"workspace_id"`
 		File        string `json:"file"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := decodeJSON(r, &in); server.Late(err) {
 		writeError(w, http.StatusRequestTimeout, "late_body", err.Error())
 		return

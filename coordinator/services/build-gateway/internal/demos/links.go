@@ -21,7 +21,9 @@ import (
 type Link struct {
 	ID string `json:"id"`
 	// URL is there once, in the answer that makes the link: only a hash of it is stored.
-	URL        string     `json:"url,omitempty"`
+	URL string `json:"url,omitempty"`
+	// Note is there once too: what its maker has to know before he gives the link away.
+	Note       string     `json:"note,omitempty"`
 	BuildID    string     `json:"build_id"`
 	Artifact   string     `json:"artifact"`
 	App        string     `json:"app"`
@@ -32,6 +34,8 @@ type Link struct {
 	// EndedWhy is there when its maker did not end it himself: app_does_not_start.
 	EndedWhy string `json:"ended_why,omitempty"`
 }
+
+const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region."
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
 // it may be empty if there is only one app for the simulator among them.
@@ -60,7 +64,7 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 		return nil, err
 	}
 	reference, hash := newKey()
-	l := &Link{ID: newID(), URL: s.page + "#" + reference, BuildID: b.ID, Artifact: found.Name, App: app, StartsLeft: s.limits.LinkStarts}
+	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, StartsLeft: s.limits.LinkStarts}
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		if err := s.mayLink(ctx, tx, b.ID); err != nil {
 			return err

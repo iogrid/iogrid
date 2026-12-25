@@ -21,6 +21,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
@@ -51,6 +52,7 @@ func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHook
 	v.Add("api-key-pro-2", auth.Identity{WorkspaceID: "ws-pro-2", Plan: "pro"})
 
 	r := chi.NewRouter()
+	r.Use(sharedserver.BodySize(server.LargerBodies))
 	mount := server.New(server.Deps{
 		Service:       svc,
 		Validator:     v,

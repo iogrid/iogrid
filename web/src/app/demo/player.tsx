@@ -21,8 +21,8 @@ import {
   WHAT_A_BUILD_IS,
   clock,
   isKept,
+  startTakes,
   stayHere,
-  typical,
   waitingFor,
   type Words,
 } from "@/lib/demo/words";
@@ -319,7 +319,7 @@ function Waiting({ state, happens, held }: { state?: DemoState & { at: number };
             You have waited <Countdown from={state.waited_seconds} at={state.at} up />.
           </p>
           <p className="mt-1 text-muted-foreground">
-            {typical(state)} {state.state === "waiting" && A_WAIT_ENDS}
+            {startTakes(state)} {state.state === "waiting" && A_WAIT_ENDS}
           </p>
         </>
       )}

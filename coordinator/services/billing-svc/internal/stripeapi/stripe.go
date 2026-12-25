@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -359,11 +358,6 @@ func ptrIfNonEmpty(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// ReadBody is exported so the HTTP layer can drain & feed the verifier.
-func ReadBody(r io.Reader, max int64) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(r, max))
 }
 
 // ErrStripeDisabledHTTPStatus is the recommended status code for the

@@ -116,6 +116,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 		p.installs[i] = install.New(install.Options{Store: st, Builds: p.builds, Storage: p.files, TrustedSince: p.trustedSince, Limits: limits, Now: p.now, Logger: logger})
 		t.Cleanup(func() { _ = p.installs[i].Close(ctx) })
 		r := chi.NewRouter()
+		r.Use(sharedserver.BodySize(server.LargerBodies))
 		server.New(p.deps(i, v, logger))(r)
 		p.pods[i] = httptest.NewServer(r)
 		t.Cleanup(p.pods[i].Close)
@@ -399,11 +400,16 @@ func TestUnknownIsNotUsed(t *testing.T) {
 		"with an =": refBody(good + "="), "a line break": refBody(good[:20] + `\n` + good[20:]),
 		// The last character has two bits that mean nothing. Another spelling is no reference.
 		"another spelling": refBody(good[:42] + last[good[42]]),
-		"unknown":          refBody(install.NewSecret().Reveal()), "very long": refBody(strings.Repeat("A", 1<<20)),
+		"unknown":          refBody(install.NewSecret().Reveal()), "very long": refBody(strings.Repeat("A", 60<<10)),
 	} {
 		for _, path := range []string{"/v1/install-links/lookup", "/v1/installs"} {
 			p.wants(name+" at "+path, 404, "link_unknown", "POST", path, "", body)
 		}
+	}
+	// What is longer than any reference could be has a word of its own, and uses nothing up.
+	for path, key := range map[string]string{"/v1/install-links/lookup": "", "/v1/installs": "", linksOf(build): "key-of-ada",
+		"/internal/v1/workspaces/ada/builds/" + build + "/install-links": serviceToken} {
+		p.wants("too large at "+path, 413, "too_large", "POST", path, key, refBody(good)+strings.Repeat(" ", 64<<10))
 	}
 	ends := func(when string) {
 		t.Helper()
@@ -541,7 +547,7 @@ func TestNoSecretInARecord(t *testing.T) {
 	var router chi.Router
 	mounted := make(chan struct{})
 	go func() {
-		ended <- sharedserver.Run(ctx, sharedserver.Options{ServiceName: "build-gateway", ListenAddr: address, Logger: logger, LongLivedStreams: true,
+		ended <- sharedserver.Run(ctx, sharedserver.Options{ServiceName: "build-gateway", ListenAddr: address, Logger: logger, LongLivedStreams: true, LargerBodies: server.LargerBodies,
 			Mount: func(r chi.Router) { server.New(p.deps(0, v, logger))(r); router = r; close(mounted) }})
 	}()
 	<-mounted

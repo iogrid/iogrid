@@ -267,7 +267,9 @@ type Job struct {
 	StoreFailed map[string]string `json:"-"`
 	// GivenBack is what workloadclient.State says, as far as it is known here.
 	GivenBack int `json:"-"`
-	// PurgedAt is when results and log were deleted.
+	// Purging: they are being deleted, nobody can keep them any more. PurgedAt is when that
+	// was done.
+	Purging  bool       `json:"-"`
 	PurgedAt *time.Time `json:"-"`
 }
 

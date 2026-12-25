@@ -21,8 +21,8 @@ export interface DemoState {
   /** How many builds go before him. Not there: nobody knows. */
   builds_before?: number;
   waited_seconds: number;
-  typical_start_seconds?: number;
-  typical_of_starts?: number;
+  /** So long a start can take, once a Mac works for him. Until the first picture. */
+  start_up_to_seconds?: number;
   left_seconds?: number;
   /** So long the page may be away, and his place or his demo is kept. */
   away_seconds?: number;

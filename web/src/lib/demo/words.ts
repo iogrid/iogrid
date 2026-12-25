@@ -36,7 +36,7 @@ export const REFUSALS: Record<string, Words> = {
   ),
   link_used_up: say("This link is used up.", "It has been started as often as it may be. Ask for a new one.", false),
   app_gone: say("The app is not there any more.", "Its maker has to build it again and give you a new link.", false),
-  already_running: say("Somebody is using this link now.", "One person at a time can use a link. If that was you in another tab, close it and wait half a minute."),
+  already_running: say("Somebody is using this link now.", "One person at a time can use a link. If that was you on another page, go on there, or wait five minutes."),
   too_many_for_workspace: say("Too many demos of this maker.", "Too many are running now, or were started today. Please try again later."),
   busy: say("Too many people are here now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),
@@ -54,9 +54,9 @@ export const UNHEARD = say(
   "We have no answer yet, perhaps because the connection is lost. The machine is deleted within two minutes, with everything that you typed.",
 );
 
-/** The states of the device while there is no picture. No step has a time that it surely keeps. */
+/** The states of the device while there is no picture. How long all of them can take: startTakes. */
 const STEPS: Record<string, string> = {
-  booting: "The simulated iPhone starts. That can take a few minutes.",
+  booting: "The simulated iPhone starts.",
   installing: "The app is being installed.",
   launching: "The app opens.",
   running: "The first picture is on its way.",
@@ -105,17 +105,10 @@ export function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** "about 4 minutes", for a length that was measured. */
-export function about(seconds: number): string {
-  if (seconds < 90) return `about ${Math.max(10, Math.round(seconds / 10) * 10)} seconds`;
-  return `about ${Math.round(seconds / 60)} minutes`;
-}
-
-/** How long it takes, only if that was measured. */
-export function typical(s: DemoState): string {
-  const { typical_start_seconds: seconds, typical_of_starts: starts } = s;
-  if (!seconds || !starts) return "We have not measured yet how long it takes, so we do not name a time.";
-  return starts === 1
-    ? `The last start took ${about(seconds)}, once its machine was there.`
-    : `Half of the last ${starts} starts took ${about(seconds)} or less, once the machine was there.`;
+/** How long it can take, in whole minutes and never less than the server says. */
+export function startTakes({ state, start_up_to_seconds: seconds }: DemoState): string {
+  if (!seconds) return "";
+  const minutes = Math.ceil(seconds / 60);
+  const upTo = `can take up to ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`;
+  return state === "waiting" ? `Once a Mac works for you, the start ${upTo}` : `The start ${upTo}`;
 }

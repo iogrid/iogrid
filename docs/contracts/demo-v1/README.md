@@ -49,12 +49,13 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 ## From the relay to the visitor
 
-- `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"typical_start_seconds":240,"typical_of_starts":20,"away_seconds":300}`:
+- `{"t":"demo","state":"waiting","app":"Shop","place":2,"builds_before":3,"waited_seconds":12,"start_up_to_seconds":240,"away_seconds":300}`:
   where the demo stands, whenever that changes. `state` is `waiting`, `starting`, `running` or `ended`; `left_seconds` while it
   runs; `reason` at the end. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
   for a Mac; `builds_before` = how many builds have to end before a Mac is his: the one that it has now included, and of
   several Macs that all have one only the first that ends. When a Mac has his order the state is `starting`. Without that field nobody
-  knows. `typical_start_seconds` counts from the begin on a Mac. `away_seconds`: so long his page may be away, and he does not
+  knows. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
+  last ten took no longer, and until there are ten it is at least 240. `away_seconds`: so long his page may be away, and he does not
   lose his place or his demo; 30 s when it closes the connection itself with 1000 or 1001. The same comes from `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, by `idle` or `time_over`. `none`: it does not any more.
 

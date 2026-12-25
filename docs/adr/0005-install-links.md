@@ -137,6 +137,7 @@ gives:
   `link_unknown` too, and no error repeats a piece of it.
 - `408 late_body`: the body did not arrive within 20 seconds. Nothing is used up, and the same request may
   come again. It is a word of its own so that nobody takes a good link for unknown.
+- `413 too_large`: the body has more than 64 KB. Nothing is used up here either.
 - `attempt` is a secret in the same form that the helper draws by itself for this one use of the link. It may be
   left out; one in a wrong form is `400 invalid_attempt`, and nothing is used up.
 - `maker` is empty for now. Nobody has checked the name of a maker yet, and a claimed one

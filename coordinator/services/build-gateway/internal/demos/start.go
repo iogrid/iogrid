@@ -23,10 +23,9 @@ type State struct {
 	Builds *int `json:"builds_before,omitempty"`
 	// Waited is how long ago he pressed "Start".
 	Waited int `json:"waited_seconds"`
-	// Typical is the middle of what the last starts took, from the begin on a Mac to the
-	// picture, and OfStarts how many those are. Without any there is no number.
-	Typical  int `json:"typical_start_seconds,omitempty"`
-	OfStarts int `json:"typical_of_starts,omitempty"`
+	// UpTo is how long a start can take, from the begin on a Mac to the first picture. It is
+	// there as long as he waits for that.
+	UpTo int `json:"start_up_to_seconds,omitempty"`
 	// Left is how long a running demo still lasts.
 	Left int `json:"left_seconds,omitempty"`
 	// Away is how long the visitor may be away, and his place or his demo is kept.
@@ -67,13 +66,13 @@ func (s *Service) Start(ctx context.Context, reference string) (*Started, error)
 	var viewer []byte
 	d.ViewerKey, viewer = newKey()
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
-		var workspace, why string
+		var workspace, who, why string
 		var live bool
 		var left, open int
 		err := tx.QueryRow(ctx, `
-SELECT workspace_id, app, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
+SELECT workspace_id, `+person+`, app, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
        (SELECT count(*) FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended')
-  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &d.App, &live, &why, &left, &open)
+  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &who, &d.App, &live, &why, &left, &open)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
@@ -88,14 +87,14 @@ SELECT workspace_id, app, ended_at IS NULL AND expires_at > now(), ended_why, st
 		case left == 0:
 			return ErrLinkUsedUp
 		}
-		if err := s.room(ctx, tx, workspace); err != nil {
+		if err := s.room(ctx, tx, workspace, who); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left - 1 WHERE id = $1`, link); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, viewer_key_sha256) VALUES ($1, $2, $3, $4)`, d.ID, link, workspace, viewer)
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256) VALUES ($1, $2, $3, $4, $5)`, d.ID, link, workspace, who, viewer)
 		return err
 	})
 	if err != nil {
@@ -110,19 +109,24 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, viewer_key_sha256) V
 	return d, nil
 }
 
+// person is who made a link: the user, or the owner of the key that made it. Anybody can make any
+// number of workspaces, so what has a limit for each workspace has the same one for each person.
+// Without a user it is the workspace: two such keys are not one person.
+const person = `COALESCE(NULLIF(made_by, ''), workspace_id)`
+
 // room counts what is open and what was started in the last day. The order of the checks
 // is that of who can do something about it.
-func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace string) error {
-	var all, openSpace, daySpace int
+func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace, who string) error {
+	var all, open, day int
 	if err := tx.QueryRow(ctx, `
 SELECT count(*) FILTER (WHERE status <> 'ended'),
-       count(*) FILTER (WHERE status <> 'ended' AND workspace_id = $1),
-       count(*) FILTER (WHERE workspace_id = $1)
-  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace).Scan(&all, &openSpace, &daySpace); err != nil {
+       GREATEST(count(*) FILTER (WHERE status <> 'ended' AND workspace_id = $1), count(*) FILTER (WHERE status <> 'ended' AND person = $2)),
+       GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FILTER (WHERE person = $2))
+  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace, who).Scan(&all, &open, &day); err != nil {
 		return err
 	}
 	switch l := s.limits; {
-	case openSpace >= l.OpenPerSpace, daySpace >= l.DayPerSpace:
+	case open >= l.OpenPerSpace, day >= l.DayPerSpace:
 		return ErrWorkspace
 	case all >= l.Open:
 		return ErrBusy
@@ -169,13 +173,13 @@ func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, er
 	st := &State{}
 	var before, left int
 	var ordered bool
-	// The line is that of claim: whoever has an order, and then as they are claimed.
+	// The line is that of claim: whoever has an order, and then as they get one.
 	err := q.QueryRow(ctx, `
 WITH me AS (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.id = $1)
 SELECT d.status, d.reason, l.app, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
        (SELECT count(*) FROM me, (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.status <> 'ended') o
          WHERE me.order_id IS NULL AND o.id <> me.id
-           AND (o.order_id IS NOT NULL OR (o.claimed_until, o.round, o.served, o.created_at, o.id) < (me.claimed_until, me.round, me.served, me.created_at, me.id))),
+           AND (o.order_id IS NOT NULL OR (o.refused_at, o.round, o.served, o.created_at, o.id) < (me.refused_at, me.round, me.served, me.created_at, me.id))),
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
@@ -201,9 +205,19 @@ SELECT d.status, d.reason, l.app, d.order_id IS NOT NULL, d.ordered_at IS NOT NU
 	case Waiting:
 		st.Place = before + 1
 	}
+	// All but one of the last ten starts took no longer than this.
+	var starts int
 	err = q.QueryRow(ctx, `
-SELECT count(*), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
+SELECT count(*), COALESCE(percentile_disc(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
   FROM (SELECT picture_at, begun_at FROM build_gateway_demos
-         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 20) t`).Scan(&st.OfStarts, &st.Typical)
+         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 10) t`).Scan(&starts, &st.UpTo)
+	if starts < 10 {
+		st.UpTo = max(st.UpTo, freshStart)
+	}
 	return st, err
 }
+
+// freshStart is what a start takes on a Mac whose machine has never started an iPhone, in
+// seconds: 219 were measured. Few starts say nothing about the next one, so until there are ten
+// nobody hears less.
+const freshStart = 240

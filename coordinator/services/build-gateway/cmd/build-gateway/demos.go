@@ -27,7 +27,8 @@ import (
 //	BUILD_GATEWAY_DEMO_ORDERS        demos with a machine at a time, default 1.
 //	BUILD_GATEWAY_DEMO_OPEN          open demos in all, with those that wait, default 20.
 //	BUILD_GATEWAY_DEMO_PER_WORKSPACE, _PER_WORKSPACE_DAY
-//	                                 open ones, and starts in a day; default 2 and 100.
+//	                                 open ones, and starts in a day; default 2 and 100. Also
+//	                                 of each person who makes links, in all his workspaces.
 //	BUILD_GATEWAY_DEMO_LINK_DAYS, _LINK_STARTS, _LINKS_PER_BUILD
 //	                                 of a link; default 7, 20 and 5.
 //	BUILD_GATEWAY_DEMO_MINUTES, _IDLE_SECONDS, _START_MINUTES, _WAIT_MINUTES
