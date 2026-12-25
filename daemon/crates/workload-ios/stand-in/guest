@@ -204,9 +204,25 @@ case "$name" in
       printf '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n'
     done ;;
   ruby)
-    ruby_starts ;;
+    ruby_starts
+    # With ~/json-3 an image has that gem beside the json of Ruby, and with ~/no-json nothing
+    # helps.
+    case "$*" in
+      *'require "active_support/json"'*)
+        if [ -e "$HOME/json-3" ] || [ -e "$HOME/no-json" ]; then
+          echo "a warning of Ruby" >&2
+          echo "unknown keyword: quirks_mode (ArgumentError)" >&2
+          exit 1
+        fi ;;
+    esac ;;
   gem)
     ruby_starts
+    if [ "$1 $2" = "uninstall json" ]; then
+      [ -e "$HOME/json-3" ] || { echo "Gem 'json' is not installed"; exit; }
+      rm "$HOME/json-3"
+      echo "Successfully uninstalled json-3.0.2"
+      exit
+    fi
     finds || { echo "ERROR:  Could not find a valid gem 'cocoapods'" >&2; exit 2; }
     touch "$HOME/pod" ;;
   pod)

@@ -567,6 +567,16 @@ so do the libraries of Homebrew that Ruby is linked against.
   15 uses them. If the program only cannot see which Xcode is there, for example while the App
   Store replaces it, it looks again later and fetches nothing. And nothing is fetched while an
   image that was begun is younger than its two days, or its base would be lost for it.
+- **One look into a ready-made image.** Such an image is what its maker put into it, and a
+  gem in it can keep CocoaPods from working: version 3 of `json` beside the version of Ruby,
+  which Active Support does not know. So the program starts a copy once, for less than a
+  minute, and lets the Active Support of CocoaPods write and read JSON. If it cannot, that
+  version goes, and if it can then, the copy takes the place of the image. What counts is
+  whether it works, not which version is there, and an image in which it works stays as it
+  was fetched. It is the image that is repaired and not each build, which would wait for it
+  every time. Images that are there get the look too. Whatever it brings, builds use the
+  image; if CocoaPods does not work in it, `iogridd ios-image list` and the log say why. An
+  image that a Mac makes gets the same look while it is made.
 - **Which versions a Mac can build** the service learns with each poll: the images that are
   there, and why no other can come (`images`, `cannot_fetch`, ADR 0003 section 3). An image
   made here is reported under the name that the service has for this version of Xcode.

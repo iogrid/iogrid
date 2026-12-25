@@ -123,7 +123,7 @@ fn line(images: &Images, image: &Image) -> String {
         format!("Xcode {}, {}", r.xcode, r.from)
     };
     let folder = images.vm(&image.name);
-    let slow = r.slow_words().map(|w| format!("; {w}"));
-    let slow = slow.unwrap_or_default();
-    format!("{what}: {} GB in {}{slow}", r.gb, folder.display())
+    let known = [r.slow_words(), r.pods_words()].into_iter().flatten();
+    let known: String = known.map(|w| format!("; {w}")).collect();
+    format!("{what}: {} GB in {}{known}", r.gb, folder.display())
 }

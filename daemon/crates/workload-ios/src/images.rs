@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::mac::{self, Outside, Tools};
-use crate::make::{NoXcode, Xcode, BASE, GB, MOST_GB, RECIPE, RENEWED_GB};
+use crate::make::{NoXcode, Xcode, BASE, GB, LOOK_GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
 use crate::tart::{lock, Limits, NotReady};
 use crate::vm_host::Starter;
@@ -155,6 +155,9 @@ pub(crate) struct Record {
     /// Why a build waits longer for a simulator than it could.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) slow: String,
+    /// What keeps CocoaPods from working in it. Empty: it works. `None`: nobody has looked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pods: Option<String>,
     /// Space it took when it was new, in GB.
     pub(crate) gb: u64,
     /// The steps that are done while it is being made.
@@ -188,6 +191,16 @@ impl Record {
         (!self.slow.is_empty()).then(words)
     }
 
+    /// What the owner has to know about CocoaPods.
+    pub(crate) fn pods_words(&self) -> Option<String> {
+        match self.pods.as_deref() {
+            Some("") => None,
+            Some(why) => Some(format!("CocoaPods does not work in it: {why}")),
+            None if self.made_here() => None,
+            None => Some("nobody has looked yet whether CocoaPods works in it".into()),
+        }
+    }
+
     /// Made here with this Xcode, and not older.
     pub(crate) fn is_of(&self, xcode: &Xcode) -> bool {
         self.build == xcode.build && !self.is_older()
@@ -200,7 +213,7 @@ pub(crate) struct Image {
     /// The name of its folder. A copy that is made later has another one.
     pub(crate) name: String,
     pub(crate) record: Record,
-    used: SystemTime,
+    pub(crate) used: SystemTime,
 }
 
 /// What brings an image.
@@ -210,6 +223,8 @@ pub(crate) enum Job {
     Make(Xcode),
     /// Fetch a ready-made one.
     Fetch(Ready),
+    /// Look into a ready-made one that is here, see [`crate::make::look`].
+    Look(Ready),
 }
 
 impl Job {
@@ -218,6 +233,7 @@ impl Job {
         match self {
             Self::Make(x) => format!("{} {}", x.version, x.build),
             Self::Fetch(r) => r.pinned(),
+            Self::Look(r) => format!("look into {}", r.pinned()),
         }
     }
 
@@ -225,6 +241,7 @@ impl Job {
         match self {
             Self::Make(x) => format!("making the image for Xcode {}", x.version),
             Self::Fetch(r) => format!("fetching the image for Xcode {}", r.xcode),
+            Self::Look(r) => format!("looking into the image for Xcode {}", r.xcode),
         }
     }
 }
@@ -468,6 +485,30 @@ impl Images {
         })
     }
 
+    /// The ready-made image if it is here and nobody has looked into it, see
+    /// [`crate::make::look`].
+    fn unseen(&self, ready: &Ready) -> Option<Image> {
+        let is_it = |i: &Image| i.record.from == ready.pinned() && i.record.pods.is_none();
+        self.here().into_iter().find(is_it)
+    }
+
+    /// The job for such an image, if there is one and it can be done now.
+    async fn to_look_into(&self) -> Option<Job> {
+        let unseen = |r: &&Ready| self.unseen(r).is_some();
+        let job = Job::Look(*self.catalog.iter().find(unseen)?);
+        let can = self.nothing_begun().is_ok() && self.room_for(&job).await.is_ok();
+        can.then_some(job)
+    }
+
+    /// The image that a job brings to its next version. Builds use it until then.
+    fn before(&self, job: &Job) -> Option<Image> {
+        match job {
+            Job::Make(xcode) => self.to_renew(xcode),
+            Job::Fetch(_) => None,
+            Job::Look(ready) => self.unseen(ready),
+        }
+    }
+
     /// Why that is not possible now.
     pub(crate) async fn stays_older(&self) -> Option<String> {
         let xcode = Xcode::of_this_mac(self, &self.tools.xcode).await.ok()?;
@@ -492,17 +533,17 @@ impl Images {
         match Xcode::of_this_mac(self, &self.tools.xcode).await {
             Ok(xcode) => {
                 if here.iter().any(|i| i.record.is_of(&xcode)) {
-                    return Ok(None);
+                    return Ok(self.to_look_into().await);
                 }
                 let job = Job::Make(xcode);
                 return match self.room_for(&job).await {
                     Ok(()) => Ok(Some(job)),
                     // It goes on with what it has.
-                    Err(_) if !here.is_empty() => Ok(None),
+                    Err(_) if !here.is_empty() => Ok(self.to_look_into().await),
                     Err(why) => Err(why),
                 };
             }
-            Err(_) if !here.is_empty() => return Ok(None),
+            Err(_) if !here.is_empty() => return Ok(self.to_look_into().await),
             Err(NoXcode::Unknown(why)) => return Err(why),
             Err(NoXcode::None(_)) => self.nothing_begun()?,
         }
@@ -546,7 +587,7 @@ impl Images {
         // A clock that was put back says nothing.
         let waits = last.is_ok_and(|t| t.elapsed().is_ok_and(|age| age < BEGUN_WAITS));
         match Record::read(&folder) {
-            Some(r) if waits => Err(format!(
+            Some(r) if waits && r.made_here() => Err(format!(
                 "the image for Xcode {} ({}) is begun and waits two days for that Xcode",
                 r.xcode, r.build
             )),
@@ -556,14 +597,12 @@ impl Images {
 
     /// Is there enough space for a job and, afterwards, for a build?
     pub(crate) async fn room_for(&self, job: &Job) -> Result<(), String> {
-        let old = match job {
-            Job::Make(xcode) => self.to_renew(xcode),
-            Job::Fetch(_) => None,
-        };
+        let old = self.before(job);
         let (most, in_the_end, name) = match job {
             Job::Make(_) if old.is_some() => (RENEWED_GB, RENEWED_GB, BASE.into()),
             Job::Make(_) => (MOST_GB, GB, BASE.into()),
             Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
+            Job::Look(r) => (LOOK_GB, LOOK_GB, r.pinned()),
         };
         let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
         let free = mac::free_gb(&self.tools.df, &self.state_dir, mac::ASK).await?;
@@ -770,11 +809,12 @@ impl Images {
         let there = self.here().into_iter().find(|i| match job {
             Job::Make(xcode) => i.record.is_of(xcode),
             Job::Fetch(ready) => i.record.from == ready.pinned(),
+            Job::Look(ready) => i.record.from == ready.pinned() && i.record.pods.is_some(),
         });
         if let Some(image) = there {
             return Ok(image);
         }
-        if matches!(job, Job::Fetch(_)) {
+        if !matches!(job, Job::Make(_)) {
             self.nothing_begun()?;
         }
         let report = Report {
@@ -791,6 +831,10 @@ impl Images {
                 match job {
                     Job::Make(xcode) => crate::make::make(self, xcode, &report).await,
                     Job::Fetch(ready) => self.fetch_ready(ready, &report).await,
+                    Job::Look(ready) => match self.unseen(ready) {
+                        Some(image) => crate::make::look(self, &image, &report).await,
+                        None => Err(Broken::Off("the image is gone".into())),
+                    },
                 }
             })
             .await
@@ -800,11 +844,7 @@ impl Images {
             self.failed(broken, Some(job)).await;
             let last = self.failure().unwrap_or_default();
             let tries = last.times;
-            let old = match job {
-                Job::Make(xcode) => self.to_renew(xcode),
-                Job::Fetch(_) => None,
-            };
-            let most = match old {
+            let most = match self.before(job) {
                 Some(_) if last.for_good > 0 => MOST_TRIES_AGAIN,
                 Some(_) => MOST_TRIES_RENEWED,
                 None if self.steps_done() > 0 => MOST_TRIES_BEGUN,
@@ -867,7 +907,7 @@ impl Images {
         let making = Record::read(&self.vm(MAKING));
         let same = match job {
             Job::Make(xcode) => making.is_some_and(|r| r.build == xcode.build),
-            Job::Fetch(_) => false,
+            Job::Fetch(_) | Job::Look(_) => false,
         };
         if self.vm(MAKING).exists() {
             // It still runs if this program was killed.
@@ -901,8 +941,8 @@ impl Images {
         let mut images = self.here();
         // One that is made again takes the place of the old one of its version.
         let same = |i: &Image| i.record.xcode == new.record.xcode && i.name != new.name;
-        let made_here = new.record.made_here();
-        let replaced = images.extract_if(.., |i| made_here && same(i));
+        let replaces = |i: &Image| new.record.made_here() || i.record.from == new.record.from;
+        let replaced = images.extract_if(.., |i| same(i) && replaces(i));
         let mut old: Vec<Image> = replaced.collect();
         images.retain(|i| i.name != new.name);
         old.extend(images.into_iter().skip(self.keep.saturating_sub(1)));
@@ -926,6 +966,14 @@ impl Images {
     pub(crate) async fn sweep(&self) {
         // It was killed when the new image had its name and the old one was not gone yet.
         let here = self.here();
+        for old in here.iter().filter(|i| i.record.pods.is_none()) {
+            let seen = |i: &Image| i.record.from == old.record.from && i.record.pods.is_some();
+            if !old.record.made_here() && here.iter().any(seen) {
+                if let Err(why) = self.delete(&old.name).await {
+                    tracing::warn!(why, "cannot delete an image that has a new version");
+                }
+            }
+        }
         for old in here.iter().filter(|i| i.record.is_older()) {
             let newer = |i: &Image| i.record.build == old.record.build && !i.record.is_older();
             if here.iter().any(newer) {
@@ -967,6 +1015,7 @@ impl Images {
 
     // ---- fetching ----
 
+    /// Fetch a ready-made image and look into it.
     async fn fetch_ready(&self, ready: &Ready, report: &Report) -> Result<Image, Broken> {
         let what = format!("the image for Xcode {}", ready.xcode);
         let folder = self.pull(&ready.pinned(), &what, report).await?;
@@ -977,7 +1026,15 @@ impl Images {
             gb: gb(taken(folder.clone()).await),
             ..Record::default()
         };
-        self.settle(&folder, record)
+        // It is here from now on, whatever the look brings: it was a big download.
+        let image = self.settle(&folder, record)?;
+        match crate::make::look(self, &image, report).await {
+            Ok(seen) => Ok(seen),
+            Err(broken) => {
+                report.say(broken.why());
+                Ok(image)
+            }
+        }
     }
 
     /// Let builds use the VM in this folder.

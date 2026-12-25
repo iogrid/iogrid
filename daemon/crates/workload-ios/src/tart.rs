@@ -61,6 +61,8 @@ pub(crate) struct Limits {
     /// All that the virtual machines of a new image may take while there is an older one:
     /// no build runs beside them.
     pub(crate) renewal: Duration,
+    /// The look into a ready-made image. No build runs beside it either.
+    pub(crate) look_into: Duration,
     /// A download that brings nothing for so long has broken off.
     pub(crate) stall: Duration,
 }
@@ -82,6 +84,8 @@ impl Default for Limits {
             first_start: Duration::from_secs(900),
             // About seven minutes are expected.
             renewal: Duration::from_secs(1800),
+            // Less than a minute is expected. The VM alone may take ten.
+            look_into: Duration::from_secs(900),
             stall: Duration::from_secs(600),
         }
     }

@@ -21,6 +21,7 @@ use crate::logs::Masker;
 use crate::mac::{self, output};
 use crate::place::Place;
 use crate::tart::lock;
+use crate::vm_host::Running;
 
 /// The version of what an image is made of and how. It goes up with each change that the
 /// images which are there need too: with another [`BASE`], or with a step that has the new
@@ -43,6 +44,8 @@ pub(crate) const MOST_GB: u64 = 62;
 /// The same for an image that is renewed: what the steps since [`RECIPE`] 0 write. The rest
 /// it shares with the old one.
 pub(crate) const RENEWED_GB: u64 = 12;
+/// And for a ready-made one while somebody looks into a copy: what macOS writes in a start.
+pub(crate) const LOOK_GB: u64 = 4;
 /// The disk that a build sees, in GB as Tart counts them. It takes only what is on it.
 const DISK: &str = "90";
 /// What macOS reports of it at least, once it has grown to its size, in KB.
@@ -441,6 +444,109 @@ const PROOF: &str = "xcodebuild -version && xcrun simctl list runtimes | grep '^
                      xcrun simctl list devices available | grep -m 1 iPhone && node --version && \
                      pod --version && ruby -ropenssl -rpsych -rffi -e 1";
 
+/// CocoaPods in an image works only if its Active Support can write and read JSON. The one that
+/// it takes does not know version 3 of the gem `json`, which came into ready-made images beside
+/// the version that belongs to Ruby. So what counts is whether that works, not which versions
+/// are there, and Ruby has its own one when the other is gone.
+const PODS: &str = r##"
+works() {
+  limit 120 ruby -e '
+    begin
+      gem "cocoapods"
+      require "active_support"
+      require "active_support/json"
+      json = ActiveSupport::JSON
+      json.decode(json.encode({ "a" => [1] })) == { "a" => [1] } or raise "it reads JSON wrongly"
+    rescue StandardError, ScriptError => e
+      abort "#{e.message[/.*/]} (#{e.class})"
+    end'
+}
+if why="$(works 2>&1)"; then took 'CocoaPods works'; exit 0; fi
+echo "CocoaPods does not work: $(tail -n 1 <<< "$why")"
+gem uninstall json --version '>= 3' --executables --ignore-dependencies || true
+if why="$(works 2>&1)"; then took '{repaired}'; exit 0; fi
+tail -n 1 <<< "$why"
+exit 1
+"##;
+/// What it says when it has changed the image.
+const PODS_REPAIRED: &str = "CocoaPods works without version 3 of json";
+
+/// Whether CocoaPods works in the VM of an image, and what keeps it from that.
+struct Pods {
+    /// It does since something was taken away.
+    repaired: bool,
+    /// See [`Record::pods`].
+    why_not: String,
+}
+
+async fn pods(images: &Images, place: &Place, report: &Report) -> Result<Pods, Broken> {
+    let script = [CLOCK, &PODS.replace("{repaired}", PODS_REPAIRED)].concat();
+    Ok(match images.step(place, &script, report).await? {
+        Ok(said) => Pods {
+            repaired: said.contains(PODS_REPAIRED),
+            why_not: String::new(),
+        },
+        Err(why) => {
+            tracing::warn!(why, "CocoaPods does not work in an image");
+            Pods {
+                repaired: false,
+                why_not: why,
+            }
+        }
+    })
+}
+
+/// Look once into a ready-made image that is here. What is wrong with it is repaired in a
+/// copy, which then takes its place. Without a repair the image stays as it was fetched, and
+/// builds use it in any case. An error means that nobody could look.
+pub(crate) async fn look(images: &Images, image: &Image, report: &Report) -> Result<Image, Broken> {
+    let tools = &images.tools;
+    mac::protection(tools)?;
+    let ports = mac::versions(tools).await?;
+    images.starter.ready()?;
+    let _alone = images.place_for_the_making(report).await?;
+    // It may be unknown: no stranger's program runs in this machine.
+    let outside = images.outside.addresses().unwrap_or_default();
+    let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
+
+    report.now("the image: looking whether CocoaPods works in it");
+    let work = async {
+        let copy = ["clone", &image.name, MAKING];
+        images.call(&copy, crate::tart::CLONE_LIMIT).await?;
+        let mut run = images.run_vm(MAKING, &blocked, None).await?;
+        let place = images.boots(MAKING, &mut run).await?;
+        let pods = pods(images, &place, report).await?;
+        if pods.repaired {
+            images.shut_down(&place, run, report).await;
+        }
+        Ok(pods)
+    };
+    let limit = images.limits.look_into;
+    let looked = tokio::time::timeout(limit, work).await;
+    let looked = looked.unwrap_or_else(|_| {
+        let why = format!("no answer after {}", in_words(limit));
+        Err(Broken::Off(why))
+    });
+    let mut record = image.record.clone();
+    if let Ok(pods) = &looked {
+        record.pods = Some(pods.why_not.clone());
+        if pods.repaired {
+            return images.settle(&images.vm(MAKING), record);
+        }
+    }
+    let grace = crate::tart::STOP_GRACE;
+    images.delete_vm(&images.home, MAKING, None, grace).await?;
+    looked.map_err(|broken| {
+        let why = broken.why();
+        Broken::Off(format!("nobody could look into the image: {why}"))
+    })?;
+    record.write(&images.vm(&image.name))?;
+    Ok(Image {
+        record,
+        ..image.clone()
+    })
+}
+
 /// Make the image, or go on with it.
 pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Result<Image, Broken> {
     let tools = &images.tools;
@@ -631,16 +737,21 @@ async fn in_the_vm(
             }
         }
     }
+    record.pods = Some(pods(images, &place, report).await?.why_not);
     record.write(&images.vm(MAKING))?;
-    // Not `tart stop`: what is written has to be on the disk.
-    let _ = images
-        .step(&place, "sudo -n /sbin/shutdown -h now", report)
-        .await;
-    images.ends(MAKING, run).await;
+    images.shut_down(&place, run, report).await;
     Ok(())
 }
 
 impl Images {
+    /// End the VM of an image. Not `tart stop`: what is written has to be on the disk.
+    async fn shut_down(&self, place: &Place, run: Running, report: &Report) {
+        let _ = self
+            .step(place, "sudo -n /sbin/shutdown -h now", report)
+            .await;
+        self.ends(MAKING, run).await;
+    }
+
     /// Run a script in a VM and show the owner what it says. `Ok(Err)` has its last
     /// words, and an error means that nobody knows how it ended.
     async fn step(
