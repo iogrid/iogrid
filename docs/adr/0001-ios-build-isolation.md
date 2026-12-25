@@ -550,6 +550,9 @@ so do the libraries of Homebrew that Ruby is linked against.
   seven minutes are expected and half an hour is the most, then the try is over and builds
   have their turn. After three failed tries it rests for a day, and then there is one try
   after each pause of 1, 2, 4 and 8 days.
+- **After an update of Xcode** the Mac makes the first image for the new version from the base,
+  with all downloads. Its image for the version before stays good for builds, but they wait too
+  while the VM of the new one runs, and for this making there is no half hour.
 - **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
   macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
 - **One making or download at a time,** and it belongs to the program, not to a build. A
