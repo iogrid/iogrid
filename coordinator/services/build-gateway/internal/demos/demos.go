@@ -22,6 +22,9 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,8 +176,33 @@ type Options struct {
 	// (wss://host).
 	PageURL, DeviceURL string
 	// Kit is the program of the device, a tar.gz with run.sh at its top.
-	Kit    []byte
+	Kit []byte
+	// Direct lets a visitor and his machine look for a direct way to each other, with the servers in
+	// Stun (host:port), which see the addresses of both. The owner of a Mac has a switch of his own.
+	Direct bool
+	Stun   []string
 	Limits Limits
+}
+
+// The servers in Stun: each more costs every visitor and every machine a few packets, and some time.
+const mostStun = 4
+
+var isServer = regexp.MustCompile(`^([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\]):([0-9]{1,5})$`).FindStringSubmatch
+
+func checkStun(servers []string) error {
+	if len(servers) == 0 || len(servers) > mostStun {
+		return fmt.Errorf("demos: the direct way needs 1 to %d STUN servers", mostStun)
+	}
+	for _, s := range servers {
+		m := isServer(s)
+		if m == nil {
+			return fmt.Errorf("demos: the STUN server %q is not of the form host:port", s)
+		}
+		if port, _ := strconv.Atoi(m[2]); port < 1 || port > 65535 {
+			return fmt.Errorf("demos: the STUN server %q has no such port", s)
+		}
+	}
+	return nil
 }
 
 // Service is the owner of links and demos.
@@ -186,6 +214,8 @@ type Service struct {
 	page      string
 	deviceURL string
 	kit       []kitFile
+	direct    bool
+	stun      []string
 	limits    Limits
 	calls     chan struct{} // a place for each call of a visitor
 	waiting   atomic.Int64  // calls of visitors that have or want one
@@ -221,6 +251,12 @@ func New(o Options) (*Service, error) {
 	var err error
 	if s.kit, err = readKit(o.Kit); err != nil {
 		return nil, fmt.Errorf("demos: the program of the device: %w", err)
+	}
+	if o.Direct {
+		if err := checkStun(o.Stun); err != nil {
+			return nil, err
+		}
+		s.direct, s.stun = true, slices.Clone(o.Stun)
 	}
 	return s, nil
 }

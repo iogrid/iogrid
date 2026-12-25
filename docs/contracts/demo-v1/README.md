@@ -80,7 +80,7 @@ then everything goes through the relay as before.
 | 3, 4 | both | `{"t":"candidate","try":1,"ip":"203.0.113.7","port":50000}`: where this end may be reached (UDP), as soon as it knows. Up to 8 from each |
 | 5 | visitor | `{"t":"way","try":1,"way":"direct"}`: he **sees** a picture that came directly. Only now the device sends none to the relay any more |
 | end | either, or the relay | `{"t":"way","try":1,"way":"relay"}`: this try is over, whatever it was at. Both close their end, and a try that is over stays over. The device's next picture to the relay is a key frame |
-| | relay to device | `{"t":"gone"}`: the visitor's connection has ended. The device closes its end at once and lifts his fingers |
+| | relay to device | `{"t":"gone"}`: the visitor's connection has ended. The device closes its end at once and lifts his fingers. Only to a device whose `hello` said `direct`: an older one gets an `up` for each finger |
 | | device | `{"t":"sent","try":1,"pictures":150,"bytes":1250000}`: what went directly since the last one, every 5 s and at the end. For the relay's metrics, and it goes no further |
 
 **No SDP is sent.** All in it but those three fields and the candidates is the same each time, and each side writes the other one's

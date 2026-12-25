@@ -324,7 +324,8 @@ in a log or a metric.
 | I | the STUN servers learn who tries when | two addresses and a time, no name and no demo |
 | I | a proxy of the visitor's browser is passed by, because UDP does not go through it | a browser takes only the way that the system uses for everything (INFERRED). **What is left:** whoever hides behind a web proxy without a VPN shows his own address |
 | I | the visitor makes the machine knock at devices in the home; or the device makes his browser do that in his | only addresses of the open internet with a port from 1024 on count, at the relay and again in the machine. The fence of the VM (ADR 0001) stands behind that |
-| D | the machine is made to send packets at somebody else | 8 addresses a try, 10 tries, 7 small packets to each, and nothing more until the other end has answered with the password |
+| D | the machine is made to send packets at somebody else | 8 addresses a try, 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
+| D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
 | D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
 | D | the visitor goes on without the relay when his time is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
 | E | a fault in the library for WebRTC | it runs in the machine that is there for this one demo, beside the app of a stranger, and holds no secret: the key of the device is spent by then. `demo-gateway` has none of it |
@@ -348,9 +349,15 @@ device was reached with none of the page's candidates. From sending a picture to
 and `jitterBufferTarget` 0, and 33 ms without both. A first version also promised the MID header without sending it: Chromium dropped every
 picture. Safari and Firefox are not tried: no build host has them.
 
-**Not met yet.** Only the contract stands: relay, device and page do not use it, no device says `direct`, so all goes through the relay. The operator's
-two settings, the sentence before "Start", the privacy page and the guide come with them, before anybody is shown an address. The switch
-of the owner needs a field in the program on the Mac, which is released later; until then it is on.
+**How the device paces itself** (`demo-device/internal/direct`). Pion's own estimate of the line is not used: this is one stream of pictures from one
+encoder, and what counts is that none waits. So the rate goes down when even the quickest packet of half a second came 60 ms later than the
+quickest of the last seconds (the idea of CoDel, RFC 8289), or when one in ten is lost; and slowly up after 3 s without that. A key
+frame goes out at 2.5 times the rate, not at once. INFERRED from a calculated line, not from a real one: 1,500 kbit/s are used to 97 % with
+a queue of 165 ms at most.
+
+**Not met yet.** The page does not use it, so all goes through the relay. The sentence before "Start", the privacy page and the guide come
+with the page, before anybody is shown an address. The switch of the owner needs a field in the program on the Mac, which is
+released later; until then it is on.
 
 ## Not met yet
 
@@ -368,8 +375,8 @@ of the owner needs a field in the program on the Mac, which is released later; u
 ## Consequences
 
 - `demo-gateway` has no pod and the switch is off until a demo has worked on a real Mac. The page `/demo` exists; nothing links to it.
-- The program for the device (`demo-device/`, 2.7 MB) is built into the image of `build-gateway`, so the two always fit together, and a
-  new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 2.7 MB. The program
+- The program for the device (`demo-device/`, 4.5 MB packed) is built into the image of `build-gateway`, so the two always fit together, and a
+  new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 4.5 MB (2.7 before the direct way). The program
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to

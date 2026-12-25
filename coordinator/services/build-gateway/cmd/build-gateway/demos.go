@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"os"
@@ -24,6 +26,10 @@ import (
 //	                                 Its website is the only one whose pages may start one.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    where the machine connects to (wss://host).
 //	BUILD_GATEWAY_DEMO_KIT           the file with the program for the machine, a tar.gz.
+//	BUILD_GATEWAY_DEMO_DIRECT        on (default) or off: visitor and machine may look for a
+//	                                 direct way to each other, and learn their addresses then.
+//	BUILD_GATEWAY_DEMO_STUN          the servers that help them, host:port, up to four with commas;
+//	                                 default Cloudflare's and Google's.
 //	BUILD_GATEWAY_DEMO_ORDERS        demos with a machine at a time, default 1.
 //	BUILD_GATEWAY_DEMO_OPEN          open demos in all, with those that wait, default 20.
 //	BUILD_GATEWAY_DEMO_PER_WORKSPACE, _PER_WORKSPACE_DAY
@@ -67,12 +73,15 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 			WaitFor:     time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_WAIT_MINUTES")) * time.Minute,
 		},
 	}
+	var err error
+	if o.Direct, o.Stun, err = direct(os.Getenv); err != nil {
+		refuse(logger, err.Error())
+	}
 	token := os.Getenv("DEMO_GATEWAY_TOKEN")
 	if on {
 		if token == "" {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs DEMO_GATEWAY_TOKEN")
 		}
-		var err error
 		if o.Kit, err = os.ReadFile(os.Getenv("BUILD_GATEWAY_DEMO_KIT")); err != nil {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs the file of BUILD_GATEWAY_DEMO_KIT: "+err.Error())
 		}
@@ -85,12 +94,30 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		refuse(logger, err.Error())
 	}
 	go d.Run(ctx) // also when they are off: what runs has to end
-	logger.Info("demos in the browser", slog.Bool("on", on))
+	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("direct", on && o.Direct))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
 	return h.Mount
+}
+
+// usualStun are free, and promise nothing: without them all goes through demo-gateway.
+const usualStun = "stun.cloudflare.com:3478,stun.l.google.com:19302"
+
+// direct reads the two settings of the direct way. New looks at the names of the servers.
+func direct(env func(string) string) (on bool, stun []string, err error) {
+	switch strings.TrimSpace(env("BUILD_GATEWAY_DEMO_DIRECT")) {
+	case "", "on":
+	case "off":
+		return false, nil, nil
+	default:
+		return false, nil, errors.New("BUILD_GATEWAY_DEMO_DIRECT must be on or off")
+	}
+	for s := range strings.SplitSeq(cmp.Or(strings.TrimSpace(env("BUILD_GATEWAY_DEMO_STUN")), usualStun), ",") {
+		stun = append(stun, strings.TrimSpace(s))
+	}
+	return true, stun, nil
 }
 
 func refuse(logger *slog.Logger, why string) {
