@@ -54,8 +54,11 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Message }
 
-// ErrNoPrice means that the table price has no row for a minute of an iOS build.
-var ErrNoPrice = errors.New("ledger: an iOS build has no price")
+// ErrNoPrice means that the table price has no row for a minute of such a build.
+var ErrNoPrice = errors.New("ledger: a build has no price")
+
+// minuteOf names the row of the table price by the platform of the build.
+var minuteOf = map[string]string{"": "ios_build_minute", "ios": "ios_build_minute", "android": "android_build_minute"}
 
 // Limits hold what a key, a workspace and the operators may do.
 type Limits struct {
@@ -170,6 +173,7 @@ func find(ctx context.Context, q querier, build string) (*Hold, error) {
 // Order is what a build asks for.
 type Order struct {
 	BuildID     string
+	Platform    string // "ios", also if it is empty, or "android"
 	WorkspaceID uuid.UUID
 	APIKey      string
 	Minutes     int
@@ -182,7 +186,7 @@ func (l *Ledger) Reserve(ctx context.Context, o Order) (Hold, error) {
 	var out Hold
 	err := l.locked(ctx, o.WorkspaceID, func(tx pgx.Tx, a account) (*Refusal, error) {
 		var price int64
-		err := tx.QueryRow(ctx, `SELECT amount FROM price WHERE item = 'ios_build_minute'`).Scan(&price)
+		err := tx.QueryRow(ctx, `SELECT amount FROM price WHERE item = $1`, minuteOf[o.Platform]).Scan(&price)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNoPrice
 		}

@@ -28,8 +28,8 @@ var (
 		maxAge:   90 * day,
 	}
 	// Billing holds usage until billing-svc has stored it as usage_event rows:
-	// vpn_bytes from vpn-svc, ios_build from build-gateway, bandwidth from
-	// proxy-gateway.
+	// vpn_bytes from vpn-svc, ios_build and android_build from build-gateway,
+	// bandwidth from proxy-gateway.
 	Billing = Stream{
 		name:     "BILLING",
 		subjects: []string{"BILLING.metering.>"},

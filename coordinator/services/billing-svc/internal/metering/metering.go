@@ -11,7 +11,7 @@
 //	    ProviderID    string  // UUID — provider side (optional for
 //	                          //   workloads that don't have a single
 //	                          //   provider, e.g. bandwidth pools)
-//	    WorkloadType  string  // DOCKER | GPU | IOS_BUILD | BANDWIDTH
+//	    WorkloadType  string  // DOCKER | GPU | IOS_BUILD | ANDROID_BUILD | BANDWIDTH
 //	    Quantity      int64   // bytes or seconds
 //	    CostCents     int64   // computed at submission time
 //	    Currency      string  // ISO 4217 — defaults to USD
