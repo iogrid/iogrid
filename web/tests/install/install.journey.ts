@@ -62,6 +62,14 @@ async function visitor(browser: Browser, options: BrowserContextOptions = IPHONE
   return { context, page, wrong };
 }
 
+/** What has the focus, and the line around it where the system sets the colours: there are no shadows then. */
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const e = document.activeElement!;
+    const { outlineStyle, outlineWidth } = getComputedStyle(e);
+    return `${e.getAttribute("aria-label") ?? e.textContent}: ${outlineStyle} ${outlineWidth}`;
+  });
+
 /** What has moved on the page by itself since it was opened. */
 const moved = (page: Page) => page.evaluate(() => (window as unknown as { moved: () => string[] }).moved());
 const text = async (page: Page) => (await page.getByRole("main").innerText()).replace(/\s+/g, " ").trim();
@@ -164,7 +172,7 @@ test("an app of somebody else has its own address and its own words", async ({ b
   const { context, page, wrong } = await visitor(browser);
   await page.goto(url);
   await expect(page.getByText("Their Demo")).toBeVisible();
-  expect(await text(page)).toMatch(/^Somebody shares an app with you This link brings an app of somebody else .* Install it only if you know who sent it to you\. We have checked neither who that is nor the app, even if its name says so\./);
+  expect(await text(page)).toMatch(/^Somebody shares an app with you This link brings an app of somebody else .* Install it only if you know who sent it to you\. We have checked neither who that is nor the app, whatever its name says\./);
   expect(await moved(page)).toEqual([]);
   await looksRight(page, "good-shared");
 
@@ -172,6 +180,12 @@ test("an app of somebody else has its own address and its own words", async ({ b
   await page.goto("about:blank");
   await page.goto(link.url);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Somebody shares an app with you");
+  await link.expire();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const over = `${OVER} It was used already, or its time is over. Ask whoever sent it to you for a new one.`;
+  await expect.poll(() => text(page)).toBe(over);
+  await page.reload();
+  await expect.poll(() => text(page), "after a reload").toBe(over);
   expect(wrong).toEqual([]);
   await context.close();
 });
@@ -284,10 +298,13 @@ test("a computer shows the link for the camera of the iPhone, another phone send
     expect(said).not.toMatch(/paste the link there|not an iPhone/);
     expect(await moved(page)).toEqual([]);
     await looksRight(page, "computer");
-    // Where the system sets the colours there are no shadows. So the ring around a button has to be a line.
     await page.emulateMedia({ forcedColors: "active" });
-    await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("solid");
+    const stops: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("Tab");
+      stops.push(await focused(page));
+    }
+    expect(stops.join()).toMatch(/^iogrid home: solid 2px,.* theme: solid 2px,Copy the link: solid 2px,Privacy: solid 2px,Terms: solid 2px$/);
     expect(wrong).toEqual([]);
     await context.close();
   }
@@ -306,12 +323,14 @@ test("a browser that does not let the page copy gets the link in a field", async
   const link = await stage.link("My Demo", "org.example.copy");
   const { context, page, wrong } = await visitor(browser);
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
-  await page.goto(link.url);
+  await page.goto(`${link.url}).`); // as it can stand in a sentence
   await page.getByRole("button", { name: "Copy the link" }).click();
   const field = page.getByRole("textbox", { name: "The link" });
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(link.url);
   await looksRight(page, "copy-by-hand");
+  await page.emulateMedia({ forcedColors: "active" });
+  expect(await focused(page)).toBe("The link: solid 2px");
   expect(wrong).toEqual([]);
   await context.close();
 });

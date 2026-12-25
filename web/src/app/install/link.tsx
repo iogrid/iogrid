@@ -12,8 +12,9 @@ import { CAUTION, ENDS, HEADS, KEEP_IT, LONGEST_DATE, NEWS, PASTE_IT, SEND_IT, c
 import { cn } from "@/lib/utils";
 import { referenceIn } from "@/lib/visitor-call";
 
-/** Where the browser keeps why a link is over: beside the address, for a reload. */
+/** Where the browser keeps why a link is over, and whose app it was: beside the address, for a reload. */
 const WHY = "iogridLinkIsOver";
+const WHOSE = "iogridLinkWas";
 
 interface Props {
   at: At;
@@ -43,7 +44,7 @@ export function InstallLink(props: Props) {
   const [link, setLink] = React.useState<Link>({ opened: 0 });
 
   const end = React.useCallback((why: string, was?: At) => {
-    window.history.replaceState({ ...window.history.state, [WHY]: why }, "", window.location.pathname);
+    window.history.replaceState({ ...window.history.state, [WHY]: why, [WHOSE]: was }, "", window.location.pathname);
     setLink(({ opened }) => ({ opened, over: why, was }));
   }, []);
 
@@ -51,9 +52,10 @@ export function InstallLink(props: Props) {
     const read = (e?: Event) => {
       const { hash } = window.location;
       const reference = referenceIn(hash);
-      const before: unknown = window.history.state?.[WHY];
+      const { [WHY]: why, [WHOSE]: was } = (window.history.state ?? {}) as Record<string, unknown>;
       if (reference) setLink(({ opened }) => ({ opened: opened + (e ? 1 : 0), reference }));
-      else end(!hash && typeof before === "string" && ENDS.has(before) ? before : "link_unknown");
+      else if (!hash && typeof why === "string" && ENDS.has(why)) end(why, was === "b" || was === "i" ? was : undefined);
+      else end("link_unknown");
     };
     read();
     // Another link in the same tab: only the part behind the # is new, so nothing is loaded.
@@ -202,7 +204,8 @@ function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   return (
     <>
       <dt className="text-muted-foreground">{name}</dt>
-      <dd className="font-medium [overflow-wrap:anywhere]">
+      {/* Many marks on one letter could else pile up over what stands above. */}
+      <dd className="overflow-hidden font-medium [overflow-wrap:anywhere]">
         {children || <span aria-hidden className="inline-block h-4 w-32 max-w-full rounded bg-muted align-middle" />}
       </dd>
     </>

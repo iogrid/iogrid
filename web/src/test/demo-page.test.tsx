@@ -109,6 +109,12 @@ describe("a link to a demo", () => {
     expect(screen.getByRole("status")).toHaveTextContent("You are number 2 in the line.");
   });
 
+  it("does not mind what a messenger has put behind it", async () => {
+    open(`#${REFERENCE}).`);
+    await press("Start");
+    expect(fetched.mock.calls[0]![1].body).toBe(`{"reference":"${REFERENCE}"}`);
+  });
+
   it.each(["", "#", "#short", `#${REFERENCE}x`])("without a whole reference there is no start: %j", async (hash) => {
     open(hash);
     expect(await screen.findByRole("heading", { name: "This link is not complete." })).toBeVisible();

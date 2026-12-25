@@ -24,8 +24,8 @@ export const HEADS: Record<At, Words> = {
 
 /** An own link in the hands of somebody else would work too (ADR 0005, section 5). And a maker can call an app "Checked by iogrid". */
 export const CAUTION: Record<At, string> = {
-  b: "Have you not built an app? Then this link is not for you. Do not install it.",
-  i: "Install it only if you know who sent it to you. We have checked neither who that is nor the app, even if its name says so.",
+  b: "Have you not built an app? Then this link is not for you. Do not install it, whatever its name says.",
+  i: "Install it only if you know who sent it to you. We have checked neither who that is nor the app, whatever its name says.",
 };
 
 export const NOT_WHOLE: Words = {

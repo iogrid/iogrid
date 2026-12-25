@@ -75,10 +75,11 @@ describe("a link that can be used", () => {
     await open(`#${REFERENCE}`);
     expect(heading()).toHaveTextContent("Your app is ready for your iPhone");
     expect(text()).toContain("AppMy Demo");
+    expect(screen.getByText("My Demo").tagName).toBe("BDI"); // a name in Hebrew does not turn what is beside it
     expect(text()).toContain("Size60.0 MB");
     expect(text()).toContain("NeedsiOS 17.0 or later");
     expect(text()).toContain("The app that installs it is not out yet. Keep this link: it is good until Saturday 26 December at 04:07.");
-    expect(text()).toContain("Have you not built an app? Then this link is not for you. Do not install it.");
+    expect(text()).toContain("Have you not built an app? Then this link is not for you. Do not install it, whatever its name says.");
     expect(screen.queryByRole("button", { name: /open/i })).toBeNull();
 
     expect(fetched).toHaveBeenCalledOnce();
@@ -114,9 +115,13 @@ describe("a link that can be used", () => {
     answer = () => json(200, { ...app, kind: "invitation" });
     await open(`#${REFERENCE}`);
     expect(heading()).toHaveTextContent("Somebody shares an app with you");
-    expect(text()).toContain("Install it only if you know who sent it to you. We have checked neither who that is nor the app, even if its name says so.");
+    expect(text()).toContain("Install it only if you know who sent it to you. We have checked neither who that is nor the app, whatever its name says.");
     answer = refuse(410, "link_used");
     await visible(true);
+    await settle();
+    expect(text()).toBe(OVER + FROM_SOMEBODY);
+    cleanup(); // and after a reload, when the address is all that the page has
+    render(<InstallLink at="b" buildUrl="https://build.example" appUrl="" />);
     await settle();
     expect(text()).toBe(OVER + FROM_SOMEBODY);
   });
