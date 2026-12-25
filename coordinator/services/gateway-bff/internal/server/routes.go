@@ -234,6 +234,11 @@ func Mount(deps Deps) func(chi.Router) {
 				// What he earned with all his Macs, from the ledger (ADR 0009).
 				r.Get("/earnings", api.Earnings(""))
 				r.Get("/earnings/builds", api.Earnings("/builds"))
+				// The wallet his share is paid to.
+				r.Get("/earnings/wallet", api.Earnings("/wallet"))
+				r.Post("/earnings/wallet", api.SetWallet)
+				r.Post("/earnings/wallet/ask", api.AskForWallet)
+				r.Post("/earnings/wallet/undo", api.UndoWallet)
 				// payout-method is the user's election
 				// (CASH_USDC | FREE_VPN | CHARITY | UNSPECIFIED).
 				r.Get("/payout-method", api.GetProviderPayoutMethod)
