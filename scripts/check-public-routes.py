@@ -110,7 +110,7 @@ PUBLISHED = {
         "/v1/install-files/{secret}/{name}", # for Android: whoever has the address has the file, for ten minutes
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
-        "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}/state",
+        "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}", "/v1/demos/{id}/state",
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }

@@ -778,6 +778,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
+// KeepForGood is the time for Keep that never comes: something shows the results that has no
+// last day itself.
+var KeepForGood = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+
 // Keep keeps the results of a build at least until then, also after the retention time.
 // nil ends that.
 func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {

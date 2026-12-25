@@ -28,9 +28,8 @@ type State struct {
 	// UpTo is how long a start can take, from the begin on a Mac to the first picture. It is
 	// there as long as he waits for that.
 	UpTo int `json:"start_up_to_seconds,omitempty"`
-	// Left is how long a running demo still lasts.
-	Left int `json:"left_seconds,omitempty"`
-	// Away is how long the visitor may be away, and his place or his demo is kept.
+	// Away is how long the visitor may be away and keeps his place. It is there as long as he has
+	// none of a phone: from its order on a closed page ends nothing.
 	Away int `json:"away_seconds,omitempty"`
 }
 
@@ -118,19 +117,16 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_s
 // Without a user it is the workspace: two such keys are not one person.
 const person = `COALESCE(NULLIF(made_by, ''), workspace_id)`
 
-// room counts what is open and what was started in the last day. The order of the checks
-// is that of who can do something about it.
+// room counts what is open. The order of the checks is that of who can do something about it.
 func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace, who string) error {
-	var all, open, day int
+	var all, open int
 	if err := tx.QueryRow(ctx, `
-SELECT count(*) FILTER (WHERE status <> 'ended'),
-       GREATEST(count(*) FILTER (WHERE status <> 'ended' AND workspace_id = $1), count(*) FILTER (WHERE status <> 'ended' AND person = $2)),
-       GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FILTER (WHERE person = $2))
-  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace, who).Scan(&all, &open, &day); err != nil {
+SELECT count(*), GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FILTER (WHERE person = $2))
+  FROM build_gateway_demos WHERE status <> 'ended'`, workspace, who).Scan(&all, &open); err != nil {
 		return err
 	}
 	switch l := s.limits; {
-	case open >= l.OpenPerSpace, day >= l.DayPerSpace:
+	case open >= l.OpenPerSpace:
 		return ErrWorkspace
 	case all >= l.Open:
 		return ErrBusy
@@ -175,7 +171,7 @@ var (
 
 func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, error) {
 	st := &State{}
-	var before, left int
+	var before int
 	var ordered bool
 	// The line is that of claim: whoever has an order, and then as they get one.
 	err := q.QueryRow(ctx, `
@@ -187,10 +183,9 @@ SELECT d.status, d.reason, l.app, l.platform, d.order_id IS NOT NULL, d.ordered_
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
-       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int,
-       COALESCE(extract(epoch FROM d.picture_at + $2::interval - now())::int, 0)
-  FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id, s.limits.Run).
-		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &left)
+       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int
+  FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id).
+		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &ordered, &st.Machine, &before, &st.Builds, &st.Waited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
@@ -201,10 +196,11 @@ SELECT d.status, d.reason, l.app, l.platform, d.order_id IS NOT NULL, d.ordered_
 	if st.State == Ended {
 		return st, nil
 	}
-	st.Away = seconds(s.limits.away(ordered))
+	if !ordered {
+		st.Away = seconds(s.limits.VisitorAway)
+	}
 	switch st.State {
 	case Running:
-		st.Left = max(left, 0)
 		return st, nil
 	case Waiting:
 		st.Place = before + 1

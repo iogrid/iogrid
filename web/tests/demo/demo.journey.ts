@@ -13,15 +13,17 @@ import { freePort } from "../../../scripts/free-port.mjs";
 import { dot, ends, lines, openPhone, press, starts } from "./pages";
 import { startStage, type Stage } from "./stage";
 
+/** No phone ends by itself. The maker of these links wants it after the shortest time without a touch. */
+const FORGOTTEN = { idle_seconds: 60 };
+
 /** The colour of the bar at the top of each part of the recording (record.mjs). */
 const COLOURS = { start: "66,87,245", tapped: "18,128,92", typed: "138,75,0", wide: "109,40,217" };
 
 let stage: Stage;
 test.beforeAll(async () => {
   test.setTimeout(300_000);
-  // The end of the time comes with its warning soon enough to be seen here.
   // The way through the relay. Both ways: both-ways.journey.ts.
-  stage = await startStage({ BUILD_GATEWAY_DEMO_IDLE_SECONDS: "50", BUILD_GATEWAY_DEMO_DIRECT: "off" });
+  stage = await startStage({ BUILD_GATEWAY_DEMO_DIRECT: "off" });
 });
 test.afterAll(() => stage?.stop());
 // eslint-disable-next-line no-empty-pattern
@@ -144,7 +146,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const visit = await visitor(browser, options);
     const { context, wrong } = visit;
     let { page } = visit;
-    const link = await stage.link();
+    const link = await stage.link("ios", FORGOTTEN);
     const reference = link.split("#")[1]!;
     const before = stage.asked.length;
     await page.goto(link);
@@ -265,7 +267,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
     // Nobody touches it, and a button is enough to stay.
     const stay = page.getByRole("button", { name: "I am still here" });
-    await expect(stay).toBeVisible({ timeout: 30_000 });
+    await expect(stay).toBeVisible({ timeout: 40_000 });
     await accessible(page, "the warning");
     await keep(page, `${name}-6-warning`);
     await stay.click();
@@ -319,7 +321,7 @@ test("a phone that locks itself finds its place and its demo again", async () =>
     await cdp.send("Page.setWebLifecycleState", { state: "active" });
     await page.bringToFront();
   };
-  const link = await stage.link();
+  const link = await stage.link("ios", FORGOTTEN);
   await page.goto(link);
   await starts(page).click();
   await expect(page.getByText("Stay on this page, and touch it now and then to keep your screen on.")).toBeVisible();
@@ -339,10 +341,10 @@ test("a phone that locks itself finds its place and its demo again", async () =>
   await expect(screen(page)).toBeVisible({ timeout: 5_000 });
   await hasColour(page, "start");
 
-  // While it runs. It would end 50 s after the first picture, but he is back, and that is enough.
+  // While it runs. It would end 60 s after the first picture, but he is back, and that is enough.
   await locked(35, stage.lines.die);
   await isLive(page);
-  await sleep(18_000);
+  await sleep(28_000);
   await isLive(page);
 
   // The warning is where he looks, and the picture stays where it is.
