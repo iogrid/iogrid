@@ -11,6 +11,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
@@ -28,7 +29,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	r := chi.NewRouter()
 	server.New(server.Deps{
 		Validator: keys, DispatchToken: "dispatch", ServiceToken: "s3cret", Logger: log, Callers: workload.NewReceiver(workload.BuildGateway, log),
-		Service: builds.NewService(builds.Options{Store: store.NewInMemory(nil), Dispatcher: workloadclient.NewInMemory(nil), Logger: log}),
+		Service: builds.NewService(builds.Options{Store: store.NewInMemory(nil), Dispatcher: workloadclient.NewInMemory(nil), Credit: credittest.New(), Logger: log}),
 	})(r)
 	const id = "0123456789abcdef0123456789abcdef"
 	const door = "/internal/v1/builds/" + id

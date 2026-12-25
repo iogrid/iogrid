@@ -134,7 +134,7 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 	e := newEnv(t)
 	app := appZip("iPhoneSimulator")
 	make := func(b *builds.Build, artifact string) error {
-		_, err := e.pod().CreateLink(bg, maker, "maker", b.ID, artifact)
+		_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact)
 		return err
 	}
 	refused(t, "an app for a real iPhone", make(e.built(maker, "Shop.app.zip", appZip("iPhoneOS")), ""), ErrNoApp)
@@ -151,7 +151,7 @@ func TestLink_OnlyForAnAppOfTheSimulator(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, "a build that has not ended", make(b, ""), ErrBuildOpen)
-	if _, err := e.pod().CreateLink(bg, other, "x", two.ID, "b.app.zip"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, err := e.pod().CreateLink(bg, by(other, "x"), two.ID, "b.app.zip"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("the build of another workspace: %v", err)
 	}
 	e.limits.App = 100
@@ -175,12 +175,12 @@ func TestLink_ReadsOneArchiveAtATime(t *testing.T) {
 	s.reads <- struct{}{} // somebody else reads
 	short, cancel := context.WithTimeout(bg, 300*time.Millisecond)
 	defer cancel()
-	if _, err := s.CreateLink(short, maker, "maker", b.ID, ""); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.CreateLink(short, by(maker, "maker"), b.ID, ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a link while another archive is read: %v", err)
 	}
 	<-s.reads
 	for range 2 {
-		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+		if _, err := s.CreateLink(bg, by(maker, "maker"), b.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,28 +195,28 @@ func TestLink_OneCustomerDoesNotHoldUpTheOthers(t *testing.T) {
 	s.reads <- struct{}{} // an archive is read
 	first := make(chan error, 1)
 	go func() {
-		_, err := s.CreateLink(bg, maker, "maker", b.ID, "")
+		_, err := s.CreateLink(bg, by(maker, "maker"), b.ID, "")
 		first <- err
 	}()
 	e.eventually("he waits", func() bool { _, waits := s.making.Load(maker); return waits })
 	short, cancel := context.WithTimeout(bg, 5*time.Second)
 	defer cancel()
-	_, err := s.CreateLink(short, maker, "maker", b.ID, "")
+	_, err := s.CreateLink(short, by(maker, "maker"), b.ID, "")
 	refused(t, "a second one at the same moment", err, ErrOneLink)
 	<-s.reads
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
 	for range 4 {
-		if _, err := s.CreateLink(bg, maker, "maker", b.ID, ""); err != nil {
+		if _, err := s.CreateLink(bg, by(maker, "maker"), b.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.reads <- struct{}{}
-	_, err = s.CreateLink(short, maker, "maker", b.ID, "")
+	_, err = s.CreateLink(short, by(maker, "maker"), b.ID, "")
 	refused(t, "a sixth, while an archive is read", err, ErrManyLinks)
 	<-s.reads
-	if _, err := s.CreateLink(bg, other, "other", foreign.ID, ""); err != nil {
+	if _, err := s.CreateLink(bg, by(other, "other"), foreign.ID, ""); err != nil {
 		t.Error(err)
 	}
 }
@@ -1081,7 +1081,7 @@ func TestLinkKeepsTheApp(t *testing.T) {
 	if kept() {
 		t.Error("kept after the end of the link")
 	}
-	_, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+	_, err := e.pod().CreateLink(bg, by(maker, "maker"), l.BuildID, "")
 	refused(t, "a link to an app that is gone", err, ErrAppGone)
 }
 
@@ -1110,7 +1110,7 @@ func TestLinkKeepsTheApp_WhenAnotherOneEnds(t *testing.T) {
 	var next *Link
 	go func() {
 		var err error
-		next, err = e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+		next, err = e.pod().CreateLink(bg, by(maker, "maker"), l.BuildID, "")
 		made <- err
 	}()
 	e.eventually("the new link is there", func() bool {
@@ -1140,7 +1140,7 @@ func TestKeep_ManyAtOnce(t *testing.T) {
 	defer few.Close()
 	s := e.pod()
 	s.pool = few
-	s.builds = builds.NewService(builds.Options{Store: store.NewPostgres(few, nil), Dispatcher: e.macs, Storage: e.files, Logger: slog.New(slog.DiscardHandler)})
+	s.builds = builds.NewService(builds.Options{Store: store.NewPostgres(few, nil), Dispatcher: e.macs, Storage: e.files, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	begin := time.Now()
 	var wg sync.WaitGroup
 	for range 30 {
@@ -1253,7 +1253,7 @@ func TestLink_EndsWhenItsAppDoesNotStart(t *testing.T) {
 	if until := kept(); until == nil || !until.Equal(l.ExpiresAt) {
 		t.Errorf("the app is kept until %v, want %v", until, l.ExpiresAt)
 	}
-	next, err := e.pod().CreateLink(bg, maker, "maker", l.BuildID, "")
+	next, err := e.pod().CreateLink(bg, by(maker, "maker"), l.BuildID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1640,7 +1640,7 @@ func TestOrder_TheMakerDoesNotChooseTheMachine(t *testing.T) {
 	if b, err := e.builds.Get(bg, maker, b.ID); err != nil || b.XcodeVersion != "27.3" {
 		t.Fatalf("%+v %v", b, err)
 	}
-	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "")
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

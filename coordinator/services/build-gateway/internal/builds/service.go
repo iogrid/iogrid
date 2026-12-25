@@ -655,6 +655,8 @@ type statusUpdate struct {
 	withdraw bool
 	// onlyFrom, if set, is the only status the update applies to.
 	onlyFrom Status
+	// end is what becomes of the credit of a build that ends free, "" for EndFree.
+	end HoldEnd
 }
 
 // charged reports whether the customer pays for a build that has just ended, for the time
@@ -777,7 +779,7 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 			// The outbox: it is stored together with the status, so no end is without it.
 			pays := charged(curr, u.abandoned)
 			if curr.Hold != nil {
-				curr.Hold.End = EndFree
+				curr.Hold.End = cmp.Or(u.end, EndFree)
 				if pays {
 					curr.Hold.End = EndCharged
 				}

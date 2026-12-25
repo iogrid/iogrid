@@ -63,7 +63,7 @@ func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {
 		bodyError(w, r, err)
 		return
 	}
-	l, err := h.Service.CreateLink(r.Context(), id.WorkspaceID, id.UserID, chi.URLParam(r, "id"), body.Artifact)
+	l, err := h.Service.CreateLink(r.Context(), id, chi.URLParam(r, "id"), body.Artifact)
 	if err != nil {
 		h.fail(w, r, err)
 		return

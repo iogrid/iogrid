@@ -81,7 +81,7 @@ func startPods(t *testing.T, number int, env ...string) []pod {
 			"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 			"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
 			"BUILD_GATEWAY_STATIC_API_KEY=" + apiKey, "BUILD_GATEWAY_STATIC_WORKSPACE=ada", "BUILD_GATEWAY_DISPATCH_TOKEN=" + dispatchToken,
-			"IOGRID_SERVICE_TOKEN=" + serviceToken, "PROVIDERS_SVC_URL=" + macs.URL, "BUILD_GATEWAY_INSTALL_BASE_URL=https://example.org",
+			"IOGRID_SERVICE_TOKEN=" + serviceToken, "PROVIDERS_SVC_URL=" + macs.URL, "BILLING_SVC_URL=" + macs.URL, "BUILD_GATEWAY_INSTALL_BASE_URL=https://example.org",
 			"GORACE=halt_on_error=1"}, env...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

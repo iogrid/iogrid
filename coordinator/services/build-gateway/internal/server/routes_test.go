@@ -16,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -47,6 +48,7 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 		Store:      st,
 		Dispatcher: disp,
 		Storage:    storage,
+		Credit:     credittest.New(),
 		Webhooks:   rec,
 		Sealer:     sealer,
 		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},

@@ -69,6 +69,7 @@ const (
 	DeviceLost     Reason = "device_lost"  // the machine is gone
 	StartFailed    Reason = "start_failed" // no picture came
 	NoMachine      Reason = "no_machine"   // no Mac took the order in time
+	NoCredit       Reason = "no_credit"    // the maker of the link cannot pay for the machine
 	LinkEnded      Reason = "link_ended"   // by the maker of the app
 	SwitchedOff    Reason = "switched_off" // by an operator, for all
 	Interrupted    Reason = "interrupted"  // the pod with the session is gone
@@ -80,7 +81,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // givenBack: the link gets its start back, if there was no picture. Only for what neither a
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
-// StartFailed, and so does a maker without room, within seconds.
+// StartFailed, and so does a maker without room, or as NoCredit one who cannot pay, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
@@ -282,7 +283,7 @@ func New(o Options) (*Service, error) {
 func (s *Service) EnsureSchema(ctx context.Context) error {
 	// In a transaction of its own: it takes the strongest lock on the table, and with a second one
 	// in hand it and a request on another pod could wait for each other.
-	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios'`)
+	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios', ADD COLUMN IF NOT EXISTS made_with TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -294,6 +295,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     build_id          TEXT NOT NULL,
     workspace_id      TEXT NOT NULL,
     made_by           TEXT NOT NULL,
+    made_with         TEXT NOT NULL DEFAULT '', -- the name of his key, which pays: see payer
     artifact          TEXT NOT NULL,
     app               TEXT NOT NULL,
     platform          TEXT NOT NULL DEFAULT 'ios',
@@ -320,7 +322,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     builds_before_next INT, -- and how many a later order would wait for
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
-    refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds
+    refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds, or no credit until one ends
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     ordered_at         TIMESTAMPTZ, -- its order has all that it needs
     begun_at           TIMESTAMPTZ, -- a Mac has it

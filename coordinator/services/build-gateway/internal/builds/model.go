@@ -241,6 +241,9 @@ type HoldEnd string
 const (
 	EndFree    HoldEnd = "free"
 	EndCharged HoldEnd = "charged"
+	// EndNotGood is free as well: before a machine had the build, its credit was frozen or the
+	// key that ordered it revoked.
+	EndNotGood HoldEnd = "not_good"
 )
 
 // The platforms of a build. An order without one is for the iPhone.

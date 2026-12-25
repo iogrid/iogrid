@@ -3,13 +3,15 @@ package builds_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -65,37 +67,42 @@ type restartEnv struct {
 	limits builds.Limits
 	// android switches builds for Android on.
 	android bool
-	mu      sync.Mutex
-	paid    []gridsettle.BuildSettleInput
+	credit  *credittest.Ledger
 	meter   *metering.InMemory
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
 	cancelReason                                         string
-	// What billing-svc and the wallet lookups answer. A settlement counts as
-	// received (paid) even with an error: the answer may be all that got lost.
-	settleErr, customerWalletErr, providerWalletErr error
 }
 
-func (e *restartEnv) SettleBuild(_ context.Context, in gridsettle.BuildSettleInput) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.paid = append(e.paid, in)
-	return e.settleErr
-}
-
-func (e *restartEnv) ResolveWallet(context.Context, string) (string, error) {
-	if e.customerWalletErr != nil {
-		return "", e.customerWalletErr
+// wantCharged checks what a build has cost: minutes for its Mac, once, and that both sides
+// say the same. 0 is a build that ended free. The minutes of a charged one are counted; if that
+// was said several times, it is the same event, which counts once by its key.
+func (e *restartEnv) wantCharged(t *testing.T, id string, minutes int) {
+	t.Helper()
+	b, err := e.store.GetByIDInternal(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return "customer", nil
-}
-
-func (e *restartEnv) ResolveProviderWallet(_ context.Context, id string) (string, error) {
-	if id == "" || e.providerWalletErr != nil {
-		return "", e.providerWalletErr
+	h := e.credit.Hold(id)
+	if h == nil || h.Open || h.Changes != 2 || h.ChargedMinutes != minutes || h.Charged != credittest.Price*credit.Amount(minutes) {
+		t.Fatalf("billing-svc has %+v, want %d minutes charged once", h, minutes)
 	}
-	return "provider", nil
+	if b.Hold == nil || b.Hold.Open || b.Hold.Hold != h.Hold || b.SettleDue != nil {
+		t.Fatalf("the build has %+v (due %v), billing-svc %+v", b.Hold, b.SettleDue, h.Hold)
+	}
+	var counted []metering.Event
+	for _, ev := range e.meter.Events() {
+		if ev.BuildID == id && !slices.Contains(counted, ev) {
+			counted = append(counted, ev)
+		}
+	}
+	if minutes == 0 && (len(counted) != 0 || h.ProviderID != "") {
+		t.Fatalf("a free build: counted %+v, paid to %q", counted, h.ProviderID)
+	}
+	if minutes != 0 && (len(counted) != 1 || int(counted[0].BillableMinutes) != minutes || h.ProviderID != b.ProviderID) {
+		t.Fatalf("counted %+v and paid to %q, want %d minutes of %s once", counted, h.ProviderID, minutes, b.ProviderID)
+	}
 }
 
 // restartDispatcher is workloads-svc with the hooks of restartEnv.
@@ -143,6 +150,7 @@ func newRestartEnv(t *testing.T) *restartEnv {
 	return &restartEnv{
 		clock: clock, store: newRestartStore(t, clock.Now),
 		disp: workloadclient.NewInMemory(clock.Now), meter: metering.NewInMemory(), files: s3artifact.NewInMemory(),
+		credit: credittest.New(),
 		limits: builds.Limits{Source: 1 << 20, Result: 1 << 20},
 	}
 }
@@ -150,9 +158,8 @@ func newRestartEnv(t *testing.T) *restartEnv {
 func (e *restartEnv) gateway() *builds.Service {
 	return builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
-		Webhooks: webhook.NewRecorder(), Metering: e.meter, GridSettle: e, Now: e.clock.Now,
-		Wallets: e, ProviderWallets: e, Sealer: testSealer, Limits: e.limits,
-		Android: e.android,
+		Webhooks: webhook.NewRecorder(), Metering: e.meter, Credit: e.credit, Now: e.clock.Now,
+		Sealer: testSealer, Limits: e.limits, Android: e.android,
 	})
 }
 
@@ -161,8 +168,12 @@ const queuedID = "0123456789abcdef0123456789abcdef"
 // queued stores a build that no gateway got to dispatch.
 func (e *restartEnv) queued(t *testing.T) {
 	t.Helper()
+	hold, err := e.credit.Reserve(context.Background(), credit.Order{BuildID: queuedID, WorkspaceID: "ws-1", APIKey: "key-1", TimeoutSecs: 3600})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := e.store.Create(context.Background(), &builds.Build{
-		ID: queuedID, WorkspaceID: "ws-1", SubmittedByUserID: "u-1", CustomerWallet: "customer",
+		ID: queuedID, WorkspaceID: "ws-1", SubmittedByUserID: "u-1", Hold: &builds.Hold{Open: true, Hold: *hold, APIKey: "key-1"},
 		GitURL: "https://github.com/example/app.git", GitRef: "main", XcodeVersion: "16.2", BuildCommand: "make",
 	}, 1); err != nil {
 		t.Fatal(err)
@@ -233,12 +244,7 @@ func TestRestart_MissedOutcomeSettlesOnce(t *testing.T) {
 	if got.Status != builds.StatusSucceeded || got.ProviderID != "mac-1" || !got.StartedAt.Equal(started) {
 		t.Fatalf("build = %+v", got)
 	}
-	if len(e.paid) != 1 || len(e.meter.Events()) != 1 {
-		t.Fatalf("settled %d times, metered %d times, want once each", len(e.paid), len(e.meter.Events()))
-	}
-	if e.paid[0].ProviderWallet != "provider" || e.paid[0].AttemptID != b.ProviderAttemptID {
-		t.Fatalf("settled %+v", e.paid[0])
-	}
+	e.wantCharged(t, b.ID, 7)
 }
 
 func TestRestart_MissedOutcomeIsBilledByProviderTime(t *testing.T) {
@@ -250,10 +256,7 @@ func TestRestart_MissedOutcomeIsBilledByProviderTime(t *testing.T) {
 		Status: "succeeded", ProviderID: "mac-1", StartedAt: started, FinishedAt: started.Add(7 * time.Minute),
 	})
 	e.reconcile(t, b.ID)
-	want := gridsettle.BillableToAtomic(7, gridsettle.DefaultRatePerMinuteAtomic)
-	if len(e.paid) != 1 || e.paid[0].ConsumedAtomic != want {
-		t.Fatalf("settled %+v, want one settlement of 7 minutes", e.paid)
-	}
+	e.wantCharged(t, b.ID, 7)
 }
 
 // Only the "running" report got lost; the final one is pushed as usual.
@@ -266,10 +269,7 @@ func TestRestart_FinalPushWithoutRunningIsStillBilled(t *testing.T) {
 	if _, err := e.gateway().UpdateStatus(context.Background(), b.ID, builds.StatusFailed, "", "mac-1", 65); err != nil {
 		t.Fatal(err)
 	}
-	want := gridsettle.BillableToAtomic(5, gridsettle.DefaultRatePerMinuteAtomic)
-	if len(e.paid) != 1 || e.paid[0].ConsumedAtomic != want {
-		t.Fatalf("settled %+v, want one settlement of 5 minutes", e.paid)
-	}
+	e.wantCharged(t, b.ID, 5)
 }
 
 // The "running" report got lost, and at the final push the start cannot be looked
@@ -314,10 +314,7 @@ func TestRestart_FinalPushWithoutStartIsNotLost(t *testing.T) {
 				}
 				e.clock.Advance(2 * time.Minute)
 			}
-			want := gridsettle.BillableToAtomic(20, gridsettle.DefaultRatePerMinuteAtomic)
-			if len(e.paid) != 1 || e.paid[0].ConsumedAtomic != want || len(e.meter.Events()) != 1 {
-				t.Fatalf("%s, database away=%v: settled %+v, metered %+v, want 20 minutes once", st, dbAway, e.paid, e.meter.Events())
-			}
+			e.wantCharged(t, b.ID, 20)
 		}
 	}
 }
@@ -362,20 +359,6 @@ func TestRestart_QueuedBuildIsSubmittedAgain(t *testing.T) {
 			subs[0].BuildCommand != "make" || subs[0].TartImage == "" {
 			t.Fatalf("known=%v: submissions = %+v", known, subs)
 		}
-	}
-}
-
-// billing-svc refuses an empty attempt id, so it must never be sent.
-func TestRestart_SettlesWithoutAttemptID(t *testing.T) {
-	e := newRestartEnv(t)
-	const id = "0123456789abcdef0123456789abcdef"
-	if err := e.store.Create(context.Background(), &builds.Build{ID: id, WorkspaceID: "ws-1", CustomerWallet: "customer"}, 1); err != nil {
-		t.Fatal(err)
-	}
-	e.disp.SetState(id, workloadclient.State{Status: "succeeded", StartedAt: e.clock.Now(), FinishedAt: e.clock.Now().Add(time.Minute)})
-	e.reconcile(t, id)
-	if len(e.paid) != 1 || e.paid[0].AttemptID != id {
-		t.Fatalf("settled %+v", e.paid)
 	}
 }
 
@@ -433,12 +416,10 @@ func TestRestart_AbandonedBuildIsNeverPaid(t *testing.T) {
 			t.Fatalf("%s: late report: err = %v, want ErrInvalidTransition", name, err)
 		}
 		e.clock.Advance(time.Hour)
-		if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt != nil || got.WithdrawDue {
+		if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt == nil || got.WithdrawDue {
 			t.Fatalf("%s: not finished with: %+v", name, got)
 		}
-		if len(e.paid) != 0 || len(e.meter.Events()) != 0 {
-			t.Fatalf("%s: paid %+v, metered %+v", name, e.paid, e.meter.Events())
-		}
+		e.wantCharged(t, b.ID, 0)
 	}
 }
 
@@ -558,9 +539,7 @@ func (e *restartEnv) wantCancelled(t *testing.T, submissions int) {
 		}
 		e.clock.Advance(2 * time.Minute)
 	}
-	if len(e.paid) != 0 || len(e.meter.Events()) != 0 {
-		t.Fatalf("paid %+v, metered %+v", e.paid, e.meter.Events())
-	}
+	e.wantCharged(t, queuedID, 0)
 	if open, err := e.store.ListOpen(context.Background()); err != nil || len(open) != 0 {
 		t.Fatalf("still open: %+v, %v", open, err)
 	}
@@ -661,104 +640,55 @@ func TestSubmit_WithdrawalIsRetried(t *testing.T) {
 	}
 }
 
-// billing-svc is away when the build ends. The settlement is repeated until it
-// is accepted, and always with the same key and amount, by which billing-svc
-// recognises one that it had received already.
-func TestSettlement_IsRetriedUntilAccepted(t *testing.T) {
-	e := newRestartEnv(t)
-	e.settleErr = errors.New("connection reset")
-	b := e.finished(t)
-	if len(e.paid) != 1 {
-		t.Fatalf("settled %d times at the end of the build, want 1", len(e.paid))
-	}
-	e.reconcile(t, b.ID)
-	if len(e.paid) != 1 {
-		t.Fatal("tried again at once")
-	}
-	for i := 2; i <= 4; i++ {
-		e.clock.Advance(time.Minute)
-		if got := e.reconcile(t, b.ID); got.SettleDue == nil || got.SettledAt != nil || len(e.paid) != i {
-			t.Fatalf("round %d: due %v, settled %v, %d tries", i, got.SettleDue, got.SettledAt, len(e.paid))
-		}
-	}
-	e.settleErr = nil
-	e.clock.Advance(time.Minute)
-
-	// Several replicas do this at once: one of them settles.
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		pod := e.gateway()
-		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = pod.ReapStale(context.Background(), 0) }()
-	}
-	wg.Wait()
-	for i := 0; i < 3; i++ {
-		if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt == nil || got.Status != builds.StatusSucceeded {
-			t.Fatalf("build = %+v", got)
-		}
-		e.clock.Advance(time.Hour)
-	}
-	if len(e.paid) != 5 {
-		t.Fatalf("%d tries, want 5", len(e.paid))
-	}
-	want := gridsettle.BuildSettleInput{
-		BuildID: b.ID, AttemptID: b.ProviderAttemptID, CustomerWallet: "customer", ProviderWallet: "provider", ProviderID: "mac-1",
-		EscrowedAtomic: gridsettle.BillableToAtomic(7, gridsettle.DefaultRatePerMinuteAtomic),
-		ConsumedAtomic: gridsettle.BillableToAtomic(7, gridsettle.DefaultRatePerMinuteAtomic),
-	}
-	for i, got := range e.paid {
-		if got != want {
-			t.Errorf("try %d: %+v, want %+v", i+1, got, want)
-		}
-	}
-}
-
-// The outcome is read back and settled before the gateway has noted the attempt
-// id. When that comes in late, the settlement keeps the key it was sent with, or
-// billing-svc would take the repetition for a second one.
-func TestSettlement_KeyDoesNotChange(t *testing.T) {
-	e := newRestartEnv(t)
-	e.queued(t)
-	e.clock.Advance(2 * time.Minute)
-	e.settleErr = errors.New("timeout")
-	e.disp.OnSubmit(func(workloadclient.SubmitRequest, string) {
-		if _, err := e.gateway().UpdateStatus(context.Background(), queuedID, builds.StatusRunning, "", "mac-1", 0); err != nil {
-			t.Error(err)
-		}
-		e.clock.Advance(time.Minute)
-		if _, err := e.gateway().UpdateStatus(context.Background(), queuedID, builds.StatusSucceeded, "", "mac-1", 0); err != nil {
-			t.Error(err)
-		}
-	})
-	e.reconcile(t, queuedID)
-	e.settleErr = nil
-	e.clock.Advance(time.Minute)
-	e.reconcile(t, queuedID)
-	if len(e.paid) != 2 || e.paid[0] != e.paid[1] || e.paid[0].AttemptID == "" {
-		t.Fatalf("settled %+v", e.paid)
-	}
-}
-
-// Everything restarts together. Without the wallets a settlement would be
-// accepted all the same, but nobody would be paid by it.
-func TestSettlement_WaitsForWallets(t *testing.T) {
-	for _, provider := range []bool{false, true} {
+// billing-svc is away when the build ends, or its answer gets lost. The charge is repeated
+// until it is accepted, always with the same numbers, and counts once.
+func TestCharge_IsRetriedUntilAccepted(t *testing.T) {
+	for _, arrives := range []bool{false, true} {
 		e := newRestartEnv(t)
-		if away := errors.New("unavailable"); provider {
-			e.providerWalletErr = away
-		} else {
-			e.customerWalletErr = away // already when the build is submitted
-		}
+		e.credit.Lose(func(step, _ string, done bool) error {
+			if step == credittest.Close && done == arrives {
+				return errors.New("connection reset")
+			}
+			return nil
+		})
 		b := e.finished(t)
-		e.clock.Advance(time.Minute)
-		if got := e.reconcile(t, b.ID); len(e.paid) != 0 || got.SettleDue == nil {
-			t.Fatalf("provider=%v: settled without a wallet: %+v", provider, e.paid)
+		if n := e.credit.Calls(credittest.Close); n != 1 {
+			t.Fatalf("asked %d times at the end of the build, want 1", n)
 		}
-		e.providerWalletErr, e.customerWalletErr = nil, nil
-		e.clock.Advance(time.Minute)
 		e.reconcile(t, b.ID)
-		if len(e.paid) != 1 || e.paid[0].ProviderWallet != "provider" || e.paid[0].CustomerWallet != "customer" {
-			t.Fatalf("provider=%v: settled %+v", provider, e.paid)
+		if n := e.credit.Calls(credittest.Close); n != 1 {
+			t.Fatal("tried again at once")
+		}
+		for i := 2; i <= 4; i++ {
+			e.clock.Advance(time.Minute)
+			got := e.reconcile(t, b.ID)
+			if n := e.credit.Calls(credittest.Close); got.SettleDue == nil || got.SettledAt != nil || !got.Hold.Open || n != i {
+				t.Fatalf("round %d: due %v, settled %v, credit %+v, %d tries", i, got.SettleDue, got.SettledAt, got.Hold, n)
+			}
+		}
+		e.credit.Lose(nil)
+		e.clock.Advance(time.Minute)
+
+		// Several replicas do this at once: one of them asks.
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			pod := e.gateway()
+			wg.Add(1)
+			go func() { defer wg.Done(); _, _ = pod.ReapStale(context.Background(), 0) }()
+		}
+		wg.Wait()
+		for i := 0; i < 3; i++ {
+			if got := e.reconcile(t, b.ID); got.SettleDue != nil || got.SettledAt == nil || got.Status != builds.StatusSucceeded {
+				t.Fatalf("build = %+v", got)
+			}
+			e.clock.Advance(time.Hour)
+		}
+		if n := e.credit.Calls(credittest.Close); n != 5 {
+			t.Fatalf("%d tries, want 5", n)
+		}
+		e.wantCharged(t, b.ID, 7)
+		if a := e.credit.Alarms(); len(a) != 0 {
+			t.Fatalf("alarms: %v", a)
 		}
 	}
 }

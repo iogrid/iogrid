@@ -37,6 +37,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive/apptest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
@@ -109,7 +110,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 	if err := st.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p.builds = builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Storage: p.files, Logger: logger, Android: true})
+	p.builds = builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Storage: p.files, Credit: credittest.New(), Logger: logger, Android: true})
 	v := auth.NewStaticValidator()
 	v.Add("key-of-ada", auth.Identity{WorkspaceID: "ada", Plan: "free"})
 	v.Add("key-of-bob", auth.Identity{WorkspaceID: "bob", Plan: "free"})

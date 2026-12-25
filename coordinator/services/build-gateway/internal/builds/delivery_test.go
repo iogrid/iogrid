@@ -323,9 +323,10 @@ func TestUpload_BuildWithoutSourceEnds(t *testing.T) {
 	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), -1, strings.NewReader("x")); !errors.Is(err, builds.ErrInvalidTransition) {
 		t.Fatalf("the source after the end: %v", err)
 	}
-	if len(e.disp.Submissions()) != 0 || len(e.paid) != 0 {
-		t.Fatal("it was submitted or paid for")
+	if len(e.disp.Submissions()) != 0 {
+		t.Fatal("it was submitted")
 	}
+	e.wantCharged(t, b.ID, 0)
 }
 
 // The pod is stopped in the middle of an upload: the object is, or will be, in the
@@ -446,7 +447,7 @@ func TestSecrets_WithAnotherKey(t *testing.T) {
 	b := e.submitted(t, secretRequest())
 	pod := builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files, Now: e.clock.Now,
-		Sealer: mustSealer(strings.Repeat("z", 32)),
+		Sealer: mustSealer(strings.Repeat("z", 32)), Credit: e.credit,
 	})
 	if _, err := pod.Job(bg, b.ID); !errors.Is(err, builds.ErrInvalidTransition) {
 		t.Fatalf("err = %v", err)
@@ -461,7 +462,7 @@ func TestSecrets_WithAnotherKey(t *testing.T) {
 
 func TestSubmit_WhatTheInstallationCannotDo(t *testing.T) {
 	e := newRestartEnv(t)
-	bare := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now})
+	bare := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now, Credit: e.credit})
 	withList := validSubmit()
 	withList.ArtifactPaths = []string{"build/*.ipa"}
 	for name, c := range map[string]struct {
@@ -725,9 +726,10 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 			got.Artifacts[0].ProviderID != "mac-2" || got.Artifacts[0].AttemptID != "attempt-2" {
 			t.Fatalf("by report=%v: %+v, %v", byReport, got, err)
 		}
-		if got.ProviderID != "mac-2" || got.BillableMinutes(e.clock.Now()) != 5 || len(e.paid) != 1 {
-			t.Fatalf("by report=%v: %s is paid %d minutes, %d times", byReport, got.ProviderID, got.BillableMinutes(e.clock.Now()), len(e.paid))
+		if got.ProviderID != "mac-2" {
+			t.Fatalf("by report=%v: %s is paid", byReport, got.ProviderID)
 		}
+		e.wantCharged(t, b.ID, 5)
 	}
 }
 
@@ -826,7 +828,7 @@ func TestWhoPays(t *testing.T) {
 		st     workloadclient.State
 		begun  bool
 		took   time.Duration
-		charge int64 // minutes; 0: nothing
+		charge int // minutes; 0: nothing
 	}{
 		"succeeded":                 {workloadclient.State{Status: "succeeded"}, true, 7 * m, 7},
 		"failed":                    {workloadclient.State{Status: "failed", ExitCode: 65}, true, 6*m + 1, 7},
@@ -853,13 +855,7 @@ func TestWhoPays(t *testing.T) {
 			} else {
 				e.reconcile(t, b.ID)
 			}
-			var got int64
-			for _, ev := range e.meter.Events() {
-				got += ev.BillableMinutes
-			}
-			if got != c.charge || len(e.paid) != min(1, int(c.charge)) {
-				t.Errorf("%s, reported=%v: charged %d minutes, want %d; settled %+v", name, reported, got, c.charge, e.paid)
-			}
+			t.Run(fmt.Sprintf("%s, reported=%v", name, reported), func(t *testing.T) { e.wantCharged(t, b.ID, c.charge) })
 		}
 	}
 }
@@ -943,7 +939,7 @@ func TestRetention_OneThatFailsDoesNotStopIt(t *testing.T) {
 	}
 	e.clock.Advance(40 * 24 * time.Hour)
 	pod := builds.NewService(builds.Options{Store: e.store, Dispatcher: e.disp, Now: e.clock.Now,
-		Storage: failingStorage{e.files, []string{ids[0], ids[2]}}})
+		Storage: failingStorage{e.files, []string{ids[0], ids[2]}}, Credit: e.credit})
 	if err := pod.Purge(bg); err == nil || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), ids[2]) {
 		t.Errorf("error = %v", err)
 	}
@@ -1091,7 +1087,7 @@ func TestKeep_WhileItIsPurged(t *testing.T) {
 		kept = e.gateway().Keep(bg, b.ID, &u)
 	}
 	pod := func(store builds.Store, storage s3artifact.Storage) *builds.Service {
-		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage})
+		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage, Credit: e.credit})
 	}
 	if err := pod(&meanwhile{e.store, keep}, e.files).Purge(bg); err != nil || kept != nil || calls != 1 {
 		t.Fatal(err, kept, calls)

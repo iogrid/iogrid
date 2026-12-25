@@ -123,7 +123,7 @@ func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size i
 
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
-	id, link, workspace, user, build, artifact, platform, order string
+	id, link, workspace, user, key, build, artifact, platform, order string
 }
 
 // turn is the place of a demo d in the line: the makers take turns. Those of one workspace are one
@@ -154,12 +154,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, l.made_by, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, '')
+SELECT d.id, d.link_id, d.workspace_id, l.made_by, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, '')
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.build, &c.artifact, &c.platform, &c.order)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -232,8 +232,12 @@ func (c *counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// payer is the key whose limits the orders of a link count for, by the name that billing-svc
+// knows: the one the link was made with. Links from before their orders took credit have none.
+const payer = `COALESCE(NULLIF(l.made_with, ''), 'demo-links:' || l.workspace_id)`
+
 // submit makes the build that is the machine of the demo. It returns "" if the demo has
-// ended meanwhile.
+// ended meanwhile. The maker of the link pays for it, by the way of every build.
 //
 // The version of Xcode is ours, not that of the app: an order for one that no trusted Mac has
 // would wait half an hour for it, with the place that others wait for. And it is the one with
@@ -246,7 +250,7 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 		version = ""
 	}
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
-		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id,
+		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key,
 		EnvVars: map[string]string{
 			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
 			envLimit: strconv.Itoa(seconds(most)),

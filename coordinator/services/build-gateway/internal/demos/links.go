@@ -16,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
 
@@ -45,7 +46,8 @@ const linkNoteAndroid = "Every server that the app calls sees the address of the
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
 // it may be empty if there is only one app among them that the phone can show.
-func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, artifact string) (*Link, error) {
+func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string) (*Link, error) {
+	workspaceID := maker.WorkspaceID
 	if !s.on {
 		return nil, ErrOff
 	}
@@ -82,9 +84,9 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 			return err
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::interval, $10) RETURNING created_at, expires_at`,
-			l.ID, hash, b.ID, workspaceID, userID, l.Artifact, l.App, l.Platform, s.limits.LinkLife, l.StartsLeft).Scan(&l.CreatedAt, &l.ExpiresAt)
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, made_with)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::interval, $10, $11) RETURNING created_at, expires_at`,
+			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, s.limits.LinkLife, l.StartsLeft, maker.KeyName).Scan(&l.CreatedAt, &l.ExpiresAt)
 	})
 	if err != nil {
 		return nil, err

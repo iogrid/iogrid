@@ -165,7 +165,7 @@ func (s *Service) mayStart(ctx context.Context, b *Build) error {
 	s.logger.Warn("job: the credit of this build is not good any more",
 		slog.String("build_id", b.ID), slog.String("reason", why))
 	ended, err := s.applyStatus(ctx, b.ID, statusUpdate{
-		next: StatusRejected, exitCode: -1, withdraw: true, failure: FailureRefused,
+		next: StatusRejected, exitCode: -1, withdraw: true, failure: FailureRefused, end: EndNotGood,
 		note: cmp.Or(notGood[why], "the credit for it is no longer reserved; nothing was charged, order it again"),
 	})
 	if err != nil {
