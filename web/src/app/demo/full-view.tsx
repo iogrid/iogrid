@@ -25,10 +25,11 @@ import { End, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } 
  */
 export function Stage({ of, children }: { of?: "app" | "wait"; children: React.ReactNode }) {
   return (
+    // Clipped, not hidden: a browser scrolls a "hidden" box to a field that gets the focus.
     <div
       data-full={of}
       className={cn(
-        "fixed inset-x-0 top-0 z-50 h-dvh overflow-hidden [container-type:size] [-webkit-tap-highlight-color:transparent]",
+        "fixed inset-x-0 top-0 z-50 h-dvh overflow-clip [container-type:size] [-webkit-tap-highlight-color:transparent]",
         of === "app" ? "select-none bg-black [-webkit-touch-callout:none]" : "bg-background",
       )}
     >

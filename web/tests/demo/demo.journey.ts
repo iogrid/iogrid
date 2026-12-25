@@ -52,7 +52,7 @@ const hasColour = (page: Page, part: keyof typeof COLOURS) =>
 /** A phone has nothing but the app on its screen: all else lies behind one button. */
 const dot = (page: Page) => page.getByRole("button", { name: /^(.* left\. )?Menu$/ });
 const menu = async (page: Page) => {
-  if (await dot(page).isVisible()) await dot(page).tap();
+  if (await dot(page).isVisible()) await dot(page).click();
 };
 const press = async (page: Page, name: string) => {
   await menu(page);

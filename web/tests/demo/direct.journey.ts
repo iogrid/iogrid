@@ -179,7 +179,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 })) {
   test(`on a ${name} the picture and the fingers go over to the direct way, and back when the machine is gone`, async ({ browser }) => {
     const { page, start, end } = await open(browser, options);
-    await expect(page.getByText(/^Where (your network allows it|the picture comes straight), .* can (then )?see your internet address \(IP address\)\.$/)).toBeVisible();
+    await expect(page.getByText(/^Where (your network allows it|the picture comes straight), .* can (then )?see your internet address \(IP address\)\.$/).filter({ visible: true })).toBeVisible();
     await accessible(page, "the start");
     await keep(page, `${name}-20-start`);
     other.ways = false;
