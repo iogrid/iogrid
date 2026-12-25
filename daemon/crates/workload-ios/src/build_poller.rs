@@ -20,6 +20,7 @@ use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
 use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
+use crate::platform::Platform;
 use crate::tart::{NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason};
 
@@ -69,8 +70,10 @@ pub fn spawn_build_poller(
         begun: HashSet::new(),
         running: HashMap::new(),
         reports: HashMap::new(),
+        memory: HashMap::new(),
         trial: None,
         job: None,
+        android: None,
         paused: None,
         home_known: false,
         tasks: JoinSet::new(),
@@ -95,10 +98,15 @@ struct Poller {
     running: HashMap<Uuid, Stop>,
     /// The final reports of the builds that are over here, for a service that has lost one.
     reports: HashMap<Uuid, Value>,
+    /// What the machines of the builds here have or will have, in MiB: also of one that
+    /// waits for its place.
+    memory: HashMap<Uuid, u64>,
     /// A trial start of a virtual machine that runs now.
     trial: Option<Stop>,
     /// An image that is being made or fetched now.
-    job: Option<Stop>,
+    job: Option<(Stop, Job)>,
+    /// Whether this Mac can do what its owner allows for Android. `None`: he does not.
+    android: Option<Result<(), String>>,
     /// Why the owner wants no builds now.
     paused: Option<String>,
     /// See [`crate::mac::Outside::for_a_build`].
@@ -122,7 +130,8 @@ enum Work {
 
 impl Poller {
     async fn run(mut self, on_state: impl Fn(String), mut shutdown: watch::Receiver<bool>) {
-        tracing::info!(url = %self.url, "asking for iOS builds");
+        let types = self.runner.workload_types();
+        tracing::info!(url = %self.url, ?types, "asking for builds");
         tokio::select! {
             biased;
             () = ended(&mut shutdown) => return,
@@ -148,12 +157,13 @@ impl Poller {
             }
             let now = self.state();
             if now != state {
-                tracing::info!(state = %now, "iOS builds");
+                tracing::info!(state = %now, "builds");
                 on_state(now.clone());
                 state = now;
             }
         }
-        for stop in self.running.values().chain(&self.trial).chain(&self.job) {
+        let job = self.job.iter().map(|(stop, _)| stop);
+        for stop in self.running.values().chain(&self.trial).chain(job) {
             stop.now(StopReason::Shutdown);
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
@@ -176,15 +186,16 @@ impl Poller {
                 // Without a report the service hears that it was interrupted.
                 Some(Work::Build(build)) => {
                     self.running.remove(&build);
+                    self.memory.remove(&build);
                     self.reports.extend(report.map(|r| (build, r)));
                 }
                 Some(Work::Trial) => self.trial = None,
                 Some(Work::Job) => {
-                    self.job = None;
-                    if fault.is_some() {
+                    let job = self.job.take().filter(|_| fault.is_some());
+                    if let Some((_, job)) = job {
                         // The next try has its pause, as after every fault.
                         let broken = Broken::Off("a fault of this program".into());
-                        self.runner.tart.images.failed(&broken, None).await;
+                        self.runner.tart.images.failed(&broken, &job).await;
                     }
                 }
                 None => {}
@@ -204,6 +215,11 @@ impl Poller {
             Ok(offer) => (offer, None),
             Err(why) => (Offer::default(), Some(why)),
         };
+        self.android = if self.runner.platforms().contains(&Platform::Android) {
+            Some(self.runner.tart.images.can_do_android().await)
+        } else {
+            None
+        };
         self.check_at = Instant::now() + self.runner.limits.check;
         if self.runner.kind != RunnerKind::Tart {
             return;
@@ -211,7 +227,11 @@ impl Poller {
         if self.paused.is_some() {
             // Whoever pauses his Mac wants his line and his memory back. The job goes on
             // later from where it is.
-            for stop in self.trial.iter().chain(&self.job) {
+            for stop in self
+                .trial
+                .iter()
+                .chain(self.job.iter().map(|(stop, _)| stop))
+            {
                 stop.now(StopReason::Over);
             }
             return;
@@ -231,7 +251,7 @@ impl Poller {
         if self.job.is_none() {
             if let Some(job) = self.runner.tart.job().await {
                 let stop = Stop::default();
-                self.job = Some(stop.clone());
+                self.job = Some((stop.clone(), job.clone()));
                 let runner = Arc::clone(&self.runner);
                 self.spawn(Work::Job, async move {
                     get_an_image(&runner, &job, &stop).await;
@@ -241,7 +261,14 @@ impl Poller {
         }
     }
 
-    async fn poll(&self) -> Result<Assignments, String> {
+    /// The most memory that one more machine can have now, in MiB.
+    fn free_memory(&self) -> u64 {
+        self.runner.host.memory_beside(self.memory.values().sum())
+    }
+
+    /// What this Mac takes now, in the words of the service (ADR 0003 section 3, and
+    /// `docs/contracts/builds-v1`, section 3). A Mac without Android says what it always did.
+    fn query(&self) -> Vec<(&'static str, String)> {
         let runner = match self.runner.kind {
             RunnerKind::Tart => "tart",
             RunnerKind::Native => "native",
@@ -251,6 +278,14 @@ impl Poller {
             ("runner", runner.to_string()),
             ("max_builds", self.runner.max_builds.to_string()),
         ];
+        if let Some(android) = &self.android {
+            let can = |p: &&Platform| **p != Platform::Android || android.is_ok();
+            let platforms = self.runner.platforms().iter().filter(can);
+            let platforms: Vec<&str> = platforms.map(|p| p.word()).collect();
+            query.push(("platforms", platforms.join(",")));
+            query.push(("memory_mib", self.free_memory().to_string()));
+            query.push(("images", self.offer.images.join(",")));
+        }
         if let Some(problem) = &self.problem {
             let why = match problem {
                 // The customer reads that a Mac is being prepared (ADR 0003 section 3).
@@ -261,12 +296,18 @@ impl Poller {
         }
         if let Some(why) = &self.offer.cannot_fetch {
             query.push(("cannot_fetch", why.clone()));
-            query.push(("images", self.offer.images.join(",")));
+            if self.android.is_none() {
+                query.push(("images", self.offer.images.join(",")));
+            }
         }
         if !self.offer.cannot_start.is_empty() {
             query.push(("cannot_start", self.offer.cannot_start.join(",")));
         }
-        let request = self.http.get(&self.url).query(&query);
+        query
+    }
+
+    async fn poll(&self) -> Result<Assignments, String> {
+        let request = self.http.get(&self.url).query(&self.query());
         let response = request.timeout(REQUEST_TIMEOUT).send().await;
         let response = response.and_then(reqwest::Response::error_for_status);
         let answer = response.map_err(|e| e.to_string())?.json().await;
@@ -299,7 +340,14 @@ impl Poller {
             let attempt = self.attempt(build);
             match serde_json::from_value::<Assignment>(value) {
                 Ok(a) => {
-                    tracing::info!(attempt_id = %build, "took an iOS build");
+                    let platform = a.platform.name();
+                    if let Some(why) = self.refusal(&a) {
+                        tracing::error!(attempt_id = %build, platform, why, "gave a build back");
+                        self.only_report(build, End::NotBegun(why));
+                        continue;
+                    }
+                    tracing::info!(attempt_id = %build, platform, "took a build");
+                    self.memory.insert(build, a.memory());
                     // It may need the place, and a trial can wait.
                     if let Some(trial) = &self.trial {
                         trial.now(StopReason::Over);
@@ -308,7 +356,7 @@ impl Poller {
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
                         let end = build_it(&runner, &a, &attempt, &masker, &stop, &free).await;
-                        tracing::info!(attempt_id = %build, "the iOS build is over");
+                        tracing::info!(attempt_id = %build, "the build is over");
                         let body = end.report(&masker)?;
                         report_final(&attempt, &body, &stop).await;
                         Some(body)
@@ -337,6 +385,18 @@ impl Poller {
                 self.only_report(build, End::Stopped(StopReason::Shutdown));
             }
         }
+    }
+
+    /// Why this Mac gives a build back before anything of it has begun.
+    fn refusal(&self, a: &Assignment) -> Option<String> {
+        let refusal = a.refusal(self.runner.platforms());
+        let (needed, free) = (a.memory(), self.free_memory());
+        // As ever, how many builds for the iPhone fit is a matter of their number alone.
+        let much = a.platform == Platform::Android && needed > free;
+        let much = much.then(|| {
+            format!("the build needs {needed} MiB of memory, and this Mac has {free} for it")
+        });
+        refusal.or(much)
     }
 
     fn only_report(&mut self, build: Uuid, end: End) {
@@ -384,7 +444,10 @@ impl Poller {
                 if let Some(job) = self.runner.tart.images.job() {
                     ready += &format!("; {job}");
                 }
-                if let Some(slow) = &self.offer.slow {
+                if let Some(Err(why)) = &self.android {
+                    ready += &format!("; no Android builds: {why}");
+                }
+                for slow in &self.offer.slow {
                     ready += &format!("; {slow}");
                 }
                 if !self.offer.cannot_start.is_empty() {
@@ -463,7 +526,7 @@ async fn build_it(
 /// Report how a build ended until the service has it or does not want it any more
 /// (#843): nobody else knows it. The service ignores a repeated report.
 async fn report_final(attempt: &Attempt, body: &Value, stop: &Stop) {
-    tracing::info!(%body, "reporting how the iOS build ended");
+    tracing::info!(%body, "reporting how the build ended");
     let until = Instant::now() + REPORT_LIMIT;
     let mut tries = 0;
     while let Some(pause) = attempt.status(body).await.pause(tries) {

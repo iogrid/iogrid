@@ -54,6 +54,9 @@ case "$(basename "$0")" in
   tmutil)
     echo "$*" >> "$here/not-in-backup"
     exit ;;
+  arch) # -x86_64 <program>: Rosetta is on this Mac, or not
+    if has no-rosetta; then die "arch: posix_spawnp: true: Bad CPU type in executable"; fi
+    exit ;;
   caffeinate) # -i -s -w <process>
     echo $$ >> "$here/awake"
     hang ;;
@@ -82,6 +85,20 @@ new_vm() {
   cp "$2/config.json" "$2/disk.img" "$2/nvram.bin" "$tart/vms/$1"
   if [ -d "$2/home" ]; then
     cp -a "$2/home" "$tart/vms/$1/home"
+  elif grep -q /debian@ "$2/config.json"; then
+    mkdir -p "$tart/vms/$1/home/bin" "$tart/vms/$1/home/root"
+    for name in git sudo mountpoint mount getent curl apt-get findmnt lsblk growpart df unzip \
+      zip docker modprobe adb apksigner chown dpkg resize2fs sync systemctl udevadm usermod \
+      shutdown; do
+      ln -s "$programs/linux" "$tart/vms/$1/home/bin/$name"
+    done
+    echo "$here/internet" > "$tart/vms/$1/home/internet"
+    if has faults; then cp "$here"/faults/* "$tart/vms/$1/home"; fi
+    # Debian reads what lies in profile.d.
+    {
+      echo "PATH=\"\$HOME/bin:\$PATH\""
+      echo "for f in \"\$HOME\"/root/etc/profile.d/*.sh; do if [ -r \"\$f\" ]; then . \"\$f\"; fi; done"
+    } > "$tart/vms/$1/home/.profile"
   else
     mkdir -p "$tart/vms/$1/home/bin"
     for name in git networksetup sudo ditto tar shasum security plutil uuidgen df chown \
@@ -152,6 +169,7 @@ case "$verb" in
           ln -sfn "${lent%:ro}" "$here/My Shared Files/xcode" ;;
       esac
     done
+    printf '%s\n' "$@" > "$vm/options"
     echo $$ > "$vm/pid"
     if ! has hang-boot; then touch "$vm/ready"; fi
     hang ;;

@@ -1,0 +1,117 @@
+#!/bin/bash
+# Stands in for the programs of the Linux machine for Android orders in the tests of this
+# crate, see `mac`; `guest` does the same for macOS. All that the machine has as its system
+# lies in ~/root, for this computer is a Linux too and must not change. What the programs were
+# asked is in ~/guest-calls; with a file ~/hang-<program> one hangs, and with ~/fail-<program>
+# it fails as often as the number in it says.
+#
+# The internet is the folder $INTERNET, by the last part of an address.
+name="$(basename "$0")"
+root="$HOME/root"
+echo "$name $*" >> "$HOME/guest-calls"
+if [ -e "$HOME/hang-$name" ]; then exec sleep 600; fi
+if [ -e "$HOME/fail-$name" ]; then
+  read -r now < "$HOME/fail-$name"
+  if [ "$now" -gt 0 ]; then
+    echo "$((now - 1))" > "$HOME/fail-$name"
+    echo "$name: it is busy" >&2
+    exit 1
+  fi
+  rm "$HOME/fail-$name"
+fi
+last="${*: -1}"
+internet="$(cat "$HOME/internet" 2> /dev/null)"
+# Its name server would be the Mac, and Softnet closes the Mac to it.
+finds() { grep -qs '^nameserver 1.1.1.1$' "$root/etc/resolv.conf"; }
+program() { # <path>
+  mkdir -p "$(dirname "$root$1")"
+  printf '#!/bin/bash\n%s\n' "$2" > "$root$1"
+  chmod +x "$root$1"
+}
+case "$name" in
+  sudo)
+    [ "$1" = -n ] && shift
+    [ "$1" = -iu ] && shift 2
+    if [ "$1" = env ]; then shift; while [[ "$1" = *=* ]]; do shift; done; fi
+    case "$1" in /sbin/*) set -- "$(basename "$1")" "${@:2}" ;; esac
+    exec "$@" ;;
+  mountpoint)
+    [ -e "$root/mounted" ] ;;
+  mount) # -t <kind> <what> <where>
+    case "$2 $3" in
+      "virtiofs rosetta")
+        # Tart lends it only to a machine that was started with it.
+        grep -qxF -- --rosetta=rosetta "$HOME/../options" || { echo "mount: wrong fs type" >&2; exit 32; }
+        touch "$root/mounted" ;;
+      "binfmt_misc binfmt_misc") mkdir -p "$last" && touch "$last/register" ;;
+    esac ;;
+  getent)
+    finds || exit 2
+    echo "192.0.2.1 $last" ;;
+  curl)
+    finds || { echo "curl: (6) Could not resolve host" >&2; exit 6; }
+    to=
+    while [ $# -gt 1 ]; do
+      if [ "$1" = -o ]; then to="$2"; fi
+      shift
+    done
+    [ -e "$internet/$(basename "$1")" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+    cp "$internet/$(basename "$1")" "$to" ;;
+  apt-get)
+    finds || { echo "E: Failed to fetch" >&2; exit 100; }
+    case " $* " in
+      *" install "*)
+        program /lib/x86_64-linux-gnu/libc.so.6 'echo "GNU C Library"'
+        touch "$root/has-packages" ;;
+    esac ;;
+  findmnt)
+    echo /dev/vda1 ;;
+  lsblk)
+    echo "vda 1" ;;
+  growpart)
+    [ -e "$root/has-packages" ] || { echo "growpart: command not found" >&2; exit 127; }
+    if [ -e "$root/grown" ]; then echo "NOCHANGE: partition 1 is size 1"; exit 1; fi
+    touch "$root/grown" ;;
+  df)
+    gb=20
+    if [ -e "$root/grown" ] && [ -e "$HOME/../disk-gb" ]; then gb=$(cat "$HOME/../disk-gb"); fi
+    echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+    echo "/dev/vda1 $(((gb - 2) * 1000000000 / 1024)) 1 1 1% /" ;;
+  unzip) # -q <archive> -d <folder>, with the rights of the files
+    python3 -I - "$2" "$4" <<< '
+import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for i in z.infolist():
+        path = z.extract(i, sys.argv[2])
+        if i.external_attr >> 16: os.chmod(path, i.external_attr >> 16)' ;;
+  zip) # -qry - <folder>, onto the standard output
+    python3 -I -c '
+import os, sys, tempfile, zipfile
+with tempfile.TemporaryFile() as f:
+    with zipfile.ZipFile(f, "w") as z:
+        for folder, _, files in os.walk(sys.argv[1]):
+            for name in files: z.write(os.path.join(folder, name))
+    f.seek(0); sys.stdout.buffer.write(f.read())' "$last" ;;
+  docker)
+    case "$1" in
+      pull)
+        finds || { echo "docker: no such host" >&2; exit 1; }
+        if [ -e "$internet/no-$(cut -d / -f 1 <<< "$last")" ]; then echo "toomanyrequests" >&2; exit 1; fi
+        echo "$last" >> "$root/pulled" ;;
+      tag) echo "$2" > "$root/tagged-$3" ;;
+      image)
+        [ -e "$root/tagged-$last" ] || { echo "Error: No such image: $last" >&2; exit 1; }
+        echo "phone $(cat "$root/tagged-$last")" ;;
+    esac ;;
+  modprobe)
+    if [ -e "$HOME/no-binder" ]; then echo "modprobe: FATAL: Module binder_linux not found" >&2; exit 1; fi ;;
+  git)
+    if [ "$1" = clone ]; then
+      finds || { echo "fatal: unable to access: Could not resolve host" >&2; exit 128; }
+      mkdir "$last"
+    fi ;;
+  shutdown)
+    kill "$(cat "$HOME/../pid")"
+    rm -f "$HOME/../pid" "$HOME/../ready" "$root/mounted" "$root/proc/sys/fs/binfmt_misc/register" ;;
+  # These have nothing to do here: adb apksigner chown dpkg resize2fs sync systemctl udevadm usermod
+esac

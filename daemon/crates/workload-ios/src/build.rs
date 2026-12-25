@@ -8,6 +8,7 @@ use tokio::sync::Notify;
 use crate::api::{checksum, Answer, Assignment, Attempt, NotTaken, Source};
 use crate::logs::{Logs, Masker};
 use crate::place::Place;
+use crate::platform::Platform;
 use crate::scripts::{self, Pattern, Results};
 use crate::StopReason;
 
@@ -88,14 +89,13 @@ pub(crate) async fn steps(
     let in_vm = matches!(place, Place::Vm { .. });
     let patterns = a.artifact_paths.iter().map(|p| Pattern::parse(p));
     let patterns: Vec<Pattern> = patterns.collect::<Result<_, _>>().map_err(End::Refused)?;
-    let prelude = if in_vm {
-        String::new()
-    } else {
-        scripts::own_xcode(&a.xcode_version)
-    };
+    let mut prelude = a.platform.setting();
+    if !in_vm {
+        prelude += &scripts::own_xcode(&a.xcode_version);
+    }
     let command = scripts::build(&prelude, &a.env, &a.secrets, &a.build_command);
     let command = command.map_err(End::Refused)?;
-    let signing = scripts::signing(&a.secrets);
+    let signing = a.platform.signing(&a.secrets);
     if signing.is_some() && !in_vm {
         let why = "a certificate goes only into a virtual machine, and this Mac builds without";
         return Err(End::NotBegun(why.into()));
@@ -126,7 +126,7 @@ pub(crate) async fn steps(
         if code != 0 || patterns.is_empty() {
             return Ok(End::Exited(code, String::new()));
         }
-        let note = return_results(place, &patterns, attempt, logs).await?;
+        let note = return_results(place, a.platform, &patterns, attempt, logs).await?;
         Ok(End::Exited(0, note))
     };
     tokio::time::timeout(Duration::from_secs(limit), work)
@@ -192,7 +192,7 @@ async fn fetch_source(
     }
     logs.say("fetching the uploaded source");
     let sha256 = download(place, &a.source_sha256, attempt).await?;
-    match run(place, &scripts::unpack(&sha256), logs).await? {
+    match run(place, &scripts::unpack(a.platform, &sha256), logs).await? {
         0 => Ok(()),
         scripts::DAMAGED => Err(End::Fault("the source did not arrive whole".into())),
         _ => Err(End::Refused("the uploaded source is not a tar.gz".into())),
@@ -270,6 +270,7 @@ async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<Stri
 /// Send everything that matches. Returns a remark for the customer.
 async fn return_results(
     place: &Place,
+    platform: Platform,
     patterns: &[Pattern],
     attempt: &Attempt,
     logs: &Logs,
@@ -314,7 +315,7 @@ async fn return_results(
     for (name, result) in results {
         let mut about = None;
         let mut said = Vec::new();
-        let pack = result.pack();
+        let pack = result.pack(platform);
         let packing = place.run(&pack, &nothing, |stream, l| {
             match scripts::packed(l).filter(|_| stream == "stdout") {
                 Some(p) => about = Some(p),
