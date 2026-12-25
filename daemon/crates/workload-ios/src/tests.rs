@@ -4003,7 +4003,12 @@ fn a_mac_carries_as_many_vms_as_its_memory_allows() {
         (9, 64, 16, 2, 7),
         (2, 32, 10, 2, 4),
         (2, 32, 8, 1, 6),
-        (2, 24, 12, 1, 10),
+        (2, 24, 12, 2, 5),
+        (2, 24, 10, 2, 4),
+        // Nobody has asked for two.
+        (1, 24, 12, 1, 10),
+        (2, 23, 12, 1, 10),
+        (2, 16, 12, 1, 10),
         (2, 16, 8, 1, 6),
     ] {
         let s = settings(wanted, memory_gb, cpus);

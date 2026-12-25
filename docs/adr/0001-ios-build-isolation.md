@@ -585,7 +585,7 @@ so do the libraries of Homebrew that Ruby is linked against.
 is passed on. Addendum 4 has the open question about macOS VMs for others.
 
 **Which Macs can build.** Apple Silicon, macOS 15 or newer and at least 16 GB of memory.
-One build at a time below 32 GB of memory, at most two with it. A VM gets 8 GB of memory and
+One build at a time below 24 GB of memory, at most two with it, if the owner wants two. A VM gets 8 GB of memory and
 all processors but two. Free space: 90 GB for the first image made here (50 GB stay taken,
 40 GB have to stay free), 125 GB without Xcode.
 

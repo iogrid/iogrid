@@ -122,7 +122,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 - The VM is deleted after success, failure, time limit and cancellation, and when the
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` are ever deleted.
-- It needs macOS 15 or newer, 16 GB of memory (32 GB for two builds at a time), and Tart
+- It needs macOS 15 or newer, 16 GB of memory (24 GB for two builds at a time), and Tart
   and Softnet in `/usr/local/libexec/iogrid`, where `installer/install.sh` puts them. A Tart
   of the owner is not used and not touched. Nobody has to be signed in.
 - launchd starts each VM, by the service `org.iogrid.vm-host`: macOS gives the keys of its
@@ -144,7 +144,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
-| `ios_max_builds`: 2 only with 32 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
+| `ios_max_builds`: 2 only with 24 GB of memory and 10 processors | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the server does not tell the home's address; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
 | `ios_min_free_gb`: below this no build starts. The first image needs its own size on top | `--ios-min-free-gb` | 40 |

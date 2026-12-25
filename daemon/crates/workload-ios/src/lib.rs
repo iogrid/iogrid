@@ -189,9 +189,9 @@ pub struct Host {
 }
 
 /// Memory that a Mac needs for one VM of 8 GB beside macOS and the owner's programs, and
-/// for two, in GB.
+/// for two, in GB. Two run only if the owner asks for two.
 const MEMORY_FOR_ONE: u64 = 16;
-const MEMORY_FOR_TWO: u64 = 32;
+const MEMORY_FOR_TWO: u64 = 24;
 /// Processors that are left to the owner.
 const CPUS_FOR_THE_OWNER: usize = 2;
 
