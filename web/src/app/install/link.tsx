@@ -27,7 +27,12 @@ interface Link {
   opened: number;
   reference?: string;
   over?: string;
+  /** Whose app it was, if the server had said it before the link was over. A refusal does not say it. */
+  was?: At;
 }
+
+/** The server knows whose app it is. An address that says something else is no reason to believe it. */
+const whose = (found: Found): At => (found.kind === "own" ? "b" : "i");
 
 /**
  * The page behind an install link (ADR 0005, section 6). It looks at the link and never uses
@@ -37,9 +42,9 @@ interface Link {
 export function InstallLink(props: Props) {
   const [link, setLink] = React.useState<Link>({ opened: 0 });
 
-  const end = React.useCallback((why: string) => {
+  const end = React.useCallback((why: string, was?: At) => {
     window.history.replaceState({ ...window.history.state, [WHY]: why }, "", window.location.pathname);
-    setLink(({ opened }) => ({ opened, over: why }));
+    setLink(({ opened }) => ({ opened, over: why, was }));
   }, []);
 
   React.useEffect(() => {
@@ -56,13 +61,13 @@ export function InstallLink(props: Props) {
     return () => window.removeEventListener("hashchange", read);
   }, [end]);
 
-  const words = link.over !== undefined && ENDS.get(link.over)?.(props.at);
+  const words = link.over !== undefined && ENDS.get(link.over)?.(link.was ?? props.at);
   if (words) return <Message key={words.title} title={words.title} text={words.text} />;
   return <Invitation key={link.opened} {...props} reference={link.reference} onOver={end} />;
 }
 
 /** Looks at the link until there is an answer, and again when somebody comes back to the page. */
-function useLook(buildUrl: string, reference: string | undefined, onOver: (why: string) => void) {
+function useLook(buildUrl: string, reference: string | undefined, onOver: (why: string, was?: At) => void) {
   const [found, setFound] = React.useState<Found>();
   const [news, setNews] = React.useState<News>("before");
 
@@ -72,6 +77,7 @@ function useLook(buildUrl: string, reference: string | undefined, onOver: (why: 
     let asking = false;
     let tries = 0;
     let notBefore = 0;
+    let was: At | undefined;
     let next: ReturnType<typeof setTimeout> | undefined;
     setNews("asking");
 
@@ -91,10 +97,11 @@ function useLook(buildUrl: string, reference: string | undefined, onOver: (why: 
       if (gone) return;
       if (answer.ok && answer.value.usable) {
         tries = 0;
+        was = whose(answer.value);
         setFound(answer.value);
         setNews("good");
       } else if (answer.ok || ENDS.has(answer.refused)) {
-        onOver(answer.ok ? "link_used" : answer.refused);
+        onOver(answer.ok ? "link_used" : answer.refused, answer.ok ? whose(answer.value) : was);
       } else {
         const wait = waitFor(tries++, answer.pause);
         if (answer.pause) notBefore = Date.now() + wait;
@@ -122,13 +129,12 @@ const onPhone = "[@media(pointer:fine)]:hidden";
 /** What the script has to do stands there only if there is one. */
 const withScript = "[@media(scripting:none)]:hidden";
 
-function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { reference?: string; onOver: (why: string) => void }) {
+function Invitation({ at, buildUrl, appUrl, reference, onOver }: Props & { reference?: string; onOver: (why: string, was?: At) => void }) {
   const { found, news } = useLook(buildUrl, reference, onOver);
   const [otherDevice, setOtherDevice] = React.useState(false);
   React.useEffect(() => setOtherDevice(!isIPhone(navigator, screen)), []);
 
-  // The server knows whose app it is. An address that says something else is no reason to believe it.
-  const kind: At = found ? (found.kind === "own" ? "b" : "i") : at;
+  const kind = found ? whose(found) : at;
   const until = day(found?.expires_at);
   const link = reference && `${window.location.origin}${window.location.pathname}#${reference}`;
   const code = link && qrPath(link);

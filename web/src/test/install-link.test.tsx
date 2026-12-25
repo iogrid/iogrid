@@ -115,6 +115,10 @@ describe("a link that can be used", () => {
     await open(`#${REFERENCE}`);
     expect(heading()).toHaveTextContent("Somebody shares an app with you");
     expect(text()).toContain("Install it only if you know who sent it to you. We have not checked who that is.");
+    answer = refuse(410, "link_used");
+    await visible(true);
+    await settle();
+    expect(text()).toBe(OVER + FROM_SOMEBODY);
   });
 
   it("does without the two newest fields", async () => {
