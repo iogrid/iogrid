@@ -479,11 +479,23 @@ func TestTheLimitOfAnOwner(t *testing.T) {
 	l.hours(t, l.funded(t, 10_000), owner, 3)
 	l.setUsable(t, owner, newWallet())
 	l.day(t)
-	if p := l.one(t, owner); p.Amount != 2*anHour {
+	p := l.one(t, owner)
+	if p.Amount != 2*anHour {
 		t.Errorf("%+v", p)
 	}
 	if n := l.count(t, `alarm`); n != 0 {
 		t.Errorf("%d alarms", n)
+	}
+
+	// What he got today counts, also when it is paid and the rhythm would let him have more.
+	l.pay(t, p)
+	l.limits.PayoutEvery = 0
+	l.day(t)
+	l.one(t, owner)
+	l.tomorrow(t)
+	l.day(t)
+	if p := l.payouts(t, owner); len(p) != 2 {
+		t.Errorf("on the next day: %+v", p)
 	}
 }
 

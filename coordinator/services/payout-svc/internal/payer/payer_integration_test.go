@@ -467,19 +467,31 @@ const forget = `DELETE FROM payout_attempt; DELETE FROM payout_look; UPDATE owne
 
 // The tables go back to an earlier hour while a worker works. It knows more than they do.
 func TestTheBooksGoBackUnderAWorker(t *testing.T) {
-	for _, when := range []string{"between two rounds", "while a payout is signed"} {
+	const newest = `(SELECT max(id) FROM payout_attempt)`
+	for _, when := range []string{"between two rounds", "while a payout is signed", "just after one was signed", "and its number was given again"} {
 		t.Run(when, func(t *testing.T) {
 			w := fresh(t)
 			payout, wallet, _ := w.one()
 			p := w.worker(nil)
 			w.until(p, func() bool { return w.is(payout) == "paid: paid" })
-			w.net.OnSend(func(int) fakechain.Verdict { w.net.PerCall(1); return fakechain.Verdict{Last: true} })
+			var once sync.Once
+			w.net.OnSend(func(int) fakechain.Verdict {
+				w.net.PerCall(1)
+				if when == "just after one was signed" {
+					once.Do(func() { w.around(`DELETE FROM payout_attempt WHERE id = ` + newest) })
+				}
+				return fakechain.Verdict{Last: true}
+			})
 			second, his, _ := w.one()
-			if when == "between two rounds" {
-				w.until(p, func() bool { return w.is(second) == "open: under way" && len(w.net.Sent()) > 1 })
+			underWay := func() bool { return w.is(second) == "open: under way" && len(w.net.Sent()) > 1 }
+			switch when {
+			case "between two rounds":
+				w.until(p, underWay)
 				w.around(forget)
-			} else {
-				var once sync.Once
+			case "and its number was given again":
+				w.until(p, underWay)
+				w.around(`UPDATE payout_attempt SET signature = reverse(signature) WHERE id = ` + newest)
+			case "while a payout is signed":
 				w.net.OnCall(func(method string) error {
 					if method == "getLatestBlockhash" {
 						once.Do(func() { w.around(forget) })
@@ -497,7 +509,7 @@ func TestTheBooksGoBackUnderAWorker(t *testing.T) {
 			}
 			w.alarmed("books")
 			w.got(wallet, earned)
-			if n := len(w.net.Got(his)); n > 1 || n == 1 && when != "between two rounds" {
+			if n := len(w.net.Got(his)); n > 1 || n == 1 && when == "while a payout is signed" {
 				t.Errorf("the second wallet was paid %d times", n)
 			}
 
@@ -510,7 +522,7 @@ func TestTheBooksGoBackUnderAWorker(t *testing.T) {
 
 // As the next one, but the node that names the newest final block is behind.
 func TestTheWaitIsNotCountedFromAnOldBlock(t *testing.T) {
-	for _, old := range []int{0, 100, 140, 200, 400} {
+	for _, old := range []int{0, 100, 140, 200, 400, -400} { // below 0: only at the first question
 		t.Run(strconv.Itoa(old), func(t *testing.T) {
 			w := fresh(t)
 			w.set.Skew = 0
@@ -519,7 +531,16 @@ func TestTheWaitIsNotCountedFromAnOldBlock(t *testing.T) {
 			w.until(w.worker(nil), func() bool { return len(w.net.Sent()) > 0 })
 			w.net.Advance(20)
 			w.net.PerCall(1)
-			w.net.Old("getEpochInfo finalized", old)
+			w.net.Old("getEpochInfo finalized", max(old, -old))
+			asked := 0
+			w.net.OnCall(func(method string) error {
+				if method == "getEpochInfo" {
+					if asked++; asked > 1 && old < 0 {
+						w.net.Old("", 0)
+					}
+				}
+				return nil
+			})
 			w.around(forget)
 			w.until(w.worker(nil), func() bool {
 				return w.alarms() != "" || strings.HasPrefix(w.is(payout), "paid") || len(w.net.Sent()) > 3
@@ -605,11 +626,11 @@ func TestStrangersDoNotStopThePayouts(t *testing.T) {
 func TestATransactionThatCannotBeRead(t *testing.T) {
 	w := fresh(t)
 	w.set.Late = 0
-	gift := w.net.Gift()
+	first, second := w.net.Gift(), w.net.Gift()
 	w.net.Gift()
 	refused := false
 	w.net.OnCall(func(method string) error {
-		if method == "getTransaction" && !refused { // the newest first, and that is the other one
+		if method == "getTransaction" && !refused { // the newest first, and that is the third
 			refused = true
 			return nil
 		}
@@ -622,12 +643,12 @@ func TestATransactionThatCannotBeRead(t *testing.T) {
 	w.until(w.worker(nil), func() bool { return w.alarms() != "" })
 	w.rounds(w.worker(nil), 20)
 	w.alarmed("unread")
-	if text := w.text(`SELECT text FROM alarm`); !strings.HasSuffix(text, "They are: "+gift) {
-		t.Errorf("the alarm does not name %s: %s", gift, text)
+	if text := w.text(`SELECT text FROM alarm`); !strings.HasSuffix(text, "They are: "+second+", "+first) {
+		t.Errorf("the alarm does not name %s and %s: %s", second, first, text)
 	}
 	w.must(payout, "open")
 	w.sent(0)
-	w.do(`SELECT payout_seen($1, NULL, 'an operator')`, gift)
+	w.do(`SELECT payout_seen(one, NULL, 'an operator') FROM unnest($1::text[]) one`, []string{first, second})
 	w.ends()
 	w.must(payout, "paid: paid")
 	w.got(wallet, earned)

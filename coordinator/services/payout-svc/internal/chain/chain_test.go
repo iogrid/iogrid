@@ -1,6 +1,7 @@
 package chain_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -79,6 +80,35 @@ func TestOnlyForTheTestNetwork(t *testing.T) {
 	net.Become(chain.MainNetwork)
 	if err := client.Check(t.Context()); !errors.Is(err, chain.ErrOtherChain) {
 		t.Errorf("after the node changed its chain it says %v", err)
+	}
+}
+
+// A node that gives out another transaction than the one that was asked for has not answered.
+func TestTheAnswerIsTheTransactionThatWasAskedFor(t *testing.T) {
+	net := fakechain.New(t, 1_000_000_000, 1)
+	net.Advance(200) // the first blocks of the stand-in are old
+	client, err := chain.New(net.URL, net.Genesis(), net.Mint, net.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := client.Sign(t.Context(), chain.Transfer{Wallet: [32]byte{1}, Amount: 1, Opens: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
+			"transaction": []string{base64.StdEncoding.EncodeToString(signed.Raw), "base64"},
+		}})
+	}))
+	defer node.Close()
+	if client, err = chain.New(node.URL, net.Genesis(), net.Mint, net.Key); err != nil {
+		t.Fatal(err)
+	}
+	if own, err := client.OwnSignature(t.Context(), signed.Signature); !own || err != nil {
+		t.Errorf("the one that was asked for: %v, %v", own, err)
+	}
+	if _, err := client.OwnSignature(t.Context(), signed.Signature[1:]); !errors.Is(err, chain.ErrUnread) {
+		t.Errorf("another one: %v", err)
 	}
 }
 

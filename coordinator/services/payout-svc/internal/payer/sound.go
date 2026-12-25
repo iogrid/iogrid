@@ -91,9 +91,10 @@ func (t *turn) history(ctx context.Context, final chain.Tip) (bool, error) {
 	}
 	rows, _ := t.db.Query(ctx, `
 		SELECT s.signature, k.signature IS NOT NULL, a.outcome
-		FROM unnest($1::text[]) AS s(signature)
+		FROM unnest($1::text[]) WITH ORDINALITY AS s(signature, place)
 		LEFT JOIN payout_known k ON k.signature = s.signature
-		LEFT JOIN payout_attempt a ON a.signature = s.signature`, signatures)
+		LEFT JOIN payout_attempt a ON a.signature = s.signature
+		ORDER BY s.place`, signatures) // the newest first, so that an alarm says the same in every round
 	books, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (b book, err error) {
 		err = r.Scan(&b.signature, &b.known, &b.outcome)
 		return b, err
