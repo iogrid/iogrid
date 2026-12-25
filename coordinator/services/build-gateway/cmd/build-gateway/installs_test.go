@@ -9,6 +9,27 @@ import (
 	"time"
 )
 
+// A browser says https://example.org, whatever the setting looks like.
+func TestAsOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://example.org":      "https://example.org",
+		"https://Example.ORG:443":  "https://example.org",
+		"https://example.org:8443": "https://example.org:8443",
+		"https://[2001:db8::1]":    "https://[2001:db8::1]",
+		"http://example.org":       "",
+		"https://example.org/":     "",
+		"https://a@example.org":    "",
+		"https://example.org?x":    "",
+		"https://":                 "",
+		"https://:443":             "",
+		"example.org":              "",
+	} {
+		if got, ok := asOrigin(in); got != want || ok != (want != "") {
+			t.Errorf("%q: %q, %v", in, got, ok)
+		}
+	}
+}
+
 // Only a clear yes with its time makes a Mac a trusted one. What is no clear answer is an
 // error, and then nobody gets a link and none is used up.
 func TestTrustedSince(t *testing.T) {
