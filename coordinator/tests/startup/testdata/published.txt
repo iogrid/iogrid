@@ -115,8 +115,8 @@ gateway-bff GET /api/v1/provide/audit/stream fault
 gateway-bff GET /api/v1/provide/earnings fault
 gateway-bff GET /api/v1/provide/earnings/builds fault
 gateway-bff GET /api/v1/provide/earnings/wallet fault
-gateway-bff POST /api/v1/provide/earnings/wallet fault {"wallet":"w","number":"n","signature":"s"}
-gateway-bff POST /api/v1/provide/earnings/wallet/ask fault {"wallet":"w"}
+gateway-bff POST /api/v1/provide/earnings/wallet 400 {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","number":"n","signature":"s"}
+gateway-bff POST /api/v1/provide/earnings/wallet/ask fault {"wallet":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
 gateway-bff POST /api/v1/provide/earnings/wallet/undo fault {"id":1}
 gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
