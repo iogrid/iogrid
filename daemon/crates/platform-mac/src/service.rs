@@ -672,7 +672,7 @@ esac
             self.put("program", text);
             let (from, to) = (self.path("program"), self.path(name));
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            let copied = Command::new("cp").arg(from).arg(&to).status().unwrap();
+            let copied = Command::new("/bin/cp").arg(from).arg(&to).status().unwrap();
             assert!(copied.success());
             std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
