@@ -1,8 +1,7 @@
 ---
 # proxy-gateway runtime config (NON-secret). Referenced via envFrom in the
-# Deployment. Captured from the live prod Deployment (2026-06-03, #640). The
-# secrets it also needs — DEV_API_KEYS, TLS_KEY_PATH — belong in the
-# proxy-gateway-secrets Secret (operator provided), NOT here.
+# Deployment. It needs no secret of its own beside the service token and the files
+# of its certificate.
 apiVersion: v1
 kind: ConfigMap
 metadata:

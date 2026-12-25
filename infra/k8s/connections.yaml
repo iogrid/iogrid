@@ -43,6 +43,7 @@ connections:
   - {from: edge, to: vpn-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: workloads-svc, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: build-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
+  - {from: edge, to: demo-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: proxy-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-proxy-passthrough.yaml"}
   # Provider machines and VPN customers, once these ports are published.
   - {from: anywhere, to: vpn-svc, port: 3478/UDP, at: "daemon/crates/core/src/vpn_wiring.rs"}
@@ -116,6 +117,10 @@ connections:
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go"}
   # The source and the results of builds, in a bucket of their own.
   - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
+
+  - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go"}
+  # The pod that got a socket passes it on to the one that holds the demo.
+  - {from: demo-gateway, to: demo-gateway, port: 8081, at: "coordinator/services/demo-gateway/internal/relay/pass.go"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
   - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go"}

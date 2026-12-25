@@ -1,0 +1,223 @@
+package demos
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// State is a demo as its visitor sees it. It is also what demo-gateway passes on.
+type State struct {
+	State Status `json:"state"`
+	App   string `json:"app"`
+	// Reason is there once it has ended.
+	Reason Reason `json:"reason,omitempty"`
+	// Place is his place among the visitors, 1 for the one that is next. Machine: it is his
+	// turn, and he waits for a Mac.
+	Place   int  `json:"place,omitempty"`
+	Machine bool `json:"machine,omitempty"`
+	// Builds is how many builds go before him, beside the visitors. nil: nobody knows.
+	Builds *int `json:"builds_before,omitempty"`
+	// Waited is how long ago he pressed "Start".
+	Waited int `json:"waited_seconds"`
+	// UpTo is how long a start can take, from the begin on a Mac to the first picture. It is
+	// there as long as he waits for that.
+	UpTo int `json:"start_up_to_seconds,omitempty"`
+	// Left is how long a running demo still lasts.
+	Left int `json:"left_seconds,omitempty"`
+	// Away is how long the visitor may be away, and his place or his demo is kept.
+	Away int `json:"away_seconds,omitempty"`
+}
+
+// Started is the answer to a visitor who has pressed "Start".
+type Started struct {
+	ID        string `json:"id"`
+	ViewerKey string `json:"viewer_key"`
+	State
+}
+
+// Start begins a demo for whoever has the reference of a link.
+func (s *Service) Start(ctx context.Context, reference string) (*Started, error) {
+	if !s.on {
+		return nil, ErrOff
+	}
+	if !isKey(reference) {
+		return nil, ErrNoLink
+	}
+	leave, err := s.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	// Whoever tries references gets his answer here, before he can hold up those who
+	// have a real one. There is no limit on tries: nobody finds 256 random bits.
+	var link string
+	err = s.pool.QueryRow(ctx, `SELECT id FROM build_gateway_demo_links WHERE reference_sha256 = $1`, hashOf(reference)).Scan(&link)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoLink
+	}
+	if err != nil {
+		return nil, err
+	}
+	d := &Started{ID: newID()}
+	var viewer []byte
+	d.ViewerKey, viewer = newKey()
+	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		var workspace, who, why string
+		var live bool
+		var left, open int
+		err := tx.QueryRow(ctx, `
+SELECT workspace_id, `+person+`, app, ended_at IS NULL AND expires_at > now(), ended_why, starts_left,
+       (SELECT count(*) FROM build_gateway_demos d WHERE d.link_id = l.id AND d.status <> 'ended')
+  FROM build_gateway_demo_links l WHERE id = $1 FOR UPDATE`, link).Scan(&workspace, &who, &d.App, &live, &why, &left, &open)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNoLink
+		case err != nil:
+			return err
+		case why == ErrNoStart.Code:
+			return ErrNoStart
+		case !live:
+			return ErrLinkExpired
+		case open > 0:
+			return ErrRunning
+		case left == 0:
+			return ErrLinkUsedUp
+		}
+		if err := s.room(ctx, tx, workspace, who); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET starts_left = starts_left - 1 WHERE id = $1`, link); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256) VALUES ($1, $2, $3, $4, $5)`, d.ID, link, workspace, who, viewer)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.log.Info("demo started", slog.String("demo_id", d.ID))
+	st, err := s.state(ctx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	d.State = *st
+	return d, nil
+}
+
+// person is who made a link: the user, or the owner of the key that made it. Anybody can make any
+// number of workspaces, so what has a limit for each workspace has the same one for each person.
+// Without a user it is the workspace: two such keys are not one person.
+const person = `COALESCE(NULLIF(made_by, ''), workspace_id)`
+
+// room counts what is open and what was started in the last day. The order of the checks
+// is that of who can do something about it.
+func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace, who string) error {
+	var all, open, day int
+	if err := tx.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE status <> 'ended'),
+       GREATEST(count(*) FILTER (WHERE status <> 'ended' AND workspace_id = $1), count(*) FILTER (WHERE status <> 'ended' AND person = $2)),
+       GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FILTER (WHERE person = $2))
+  FROM build_gateway_demos WHERE created_at > now() - interval '1 day'`, workspace, who).Scan(&all, &open, &day); err != nil {
+		return err
+	}
+	switch l := s.limits; {
+	case open >= l.OpenPerSpace, day >= l.DayPerSpace:
+		return ErrWorkspace
+	case all >= l.Open:
+		return ErrBusy
+	}
+	return nil
+}
+
+// StateFor answers a visitor who shows the key of his demo.
+func (s *Service) StateFor(ctx context.Context, id, viewerKey string) (*State, error) {
+	if !isKey(viewerKey) {
+		return nil, ErrNoDemo
+	}
+	leave, err := s.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	var known bool
+	err = s.pool.QueryRow(ctx, `SELECT TRUE FROM build_gateway_demos WHERE id = $1 AND viewer_key_sha256 = $2`, id, hashOf(viewerKey)).Scan(&known)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoDemo
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.state(ctx, id)
+}
+
+func (s *Service) state(ctx context.Context, id string) (*State, error) {
+	return s.stateIn(ctx, s.pool, id)
+}
+
+// querier is a pool or a transaction.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+var (
+	_ querier = (*pgxpool.Pool)(nil)
+	_ querier = (pgx.Tx)(nil)
+)
+
+func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, error) {
+	st := &State{}
+	var before, left int
+	var ordered bool
+	// The line is that of claim: whoever has an order, and then as they get one.
+	err := q.QueryRow(ctx, `
+WITH me AS (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.id = $1)
+SELECT d.status, d.reason, l.app, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
+       (SELECT count(*) FROM me, (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.status <> 'ended') o
+         WHERE me.order_id IS NULL AND o.id <> me.id
+           AND (o.order_id IS NOT NULL OR (o.refused_at, o.round, o.served, o.created_at, o.id) < (me.refused_at, me.round, me.served, me.created_at, me.id))),
+       CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
+            ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
+                   WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
+       extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int,
+       COALESCE(extract(epoch FROM d.picture_at + $2::interval - now())::int, 0)
+  FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id, s.limits.Run).
+		Scan(&st.State, &st.Reason, &st.App, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoDemo
+	}
+	if err != nil {
+		return nil, err
+	}
+	st.Machine = st.Machine && st.State == Waiting
+	if st.State == Ended {
+		return st, nil
+	}
+	st.Away = seconds(s.limits.away(ordered))
+	switch st.State {
+	case Running:
+		st.Left = max(left, 0)
+		return st, nil
+	case Waiting:
+		st.Place = before + 1
+	}
+	// All but one of the last ten starts took no longer than this.
+	var starts int
+	err = q.QueryRow(ctx, `
+SELECT count(*), COALESCE(percentile_disc(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
+  FROM (SELECT picture_at, begun_at FROM build_gateway_demos
+         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 10) t`).Scan(&starts, &st.UpTo)
+	if starts < 10 {
+		st.UpTo = max(st.UpTo, freshStart)
+	}
+	return st, err
+}
+
+// freshStart is what a start takes on a Mac whose machine has never started an iPhone, in
+// seconds: 219 were measured. Few starts say nothing about the next one, so until there are ten
+// nobody hears less.
+const freshStart = 240

@@ -37,12 +37,14 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
 | `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on iPhones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
+| `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `DELETE …/{link}` ends one. |
+| `POST` | `/v1/demos`, `/v1/demos/{id}/state` | The visitor's page: starts a demo with the reference of a link, asks where it stands. No API key. |
 
 Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. |
+| `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. The one call here that the website's page makes from the browser. |
 | `POST` | `/v1/installs` | Uses a link up and gives the key of the installation. |
 | `GET` | `/v1/installs/current` | With that key as Bearer: what the iPhone has, and until when we know of it. Before each renewal. |
 | `POST` | `/v1/installs/events` | The helper reports that the app was installed or renewed. May be repeated. |
@@ -60,6 +62,8 @@ Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never b
 | `GET` | `/internal/v1/builds/{id}/source` | The source. |
 | `PUT` | `/internal/v1/builds/{id}/artifacts/{name}` | Takes a result. |
 | `POST` | `/internal/v1/builds/{id}/status`, `/logs` | What the Mac reports. |
+
+`POST /internal/v1/demos/{id}/hold` is for `demo-gateway` alone, with `DEMO_GATEWAY_TOKEN`: who may connect, the lease of a demo, and how it ended. All of the demos is in `internal/demos`, their settings are at the top of `cmd/build-gateway/demos.go`.
 
 ### Submit body
 
@@ -197,7 +201,7 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the iPhones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
-| `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for iPhones, `https://<host>` and nothing more. |
+| `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for iPhones, `https://<host>` and nothing more. Its page is the only one that may read the answer to `/v1/install-links/lookup`. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | `3` | How long results and logs are kept. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Standard OTel envvar for trace export. |
 

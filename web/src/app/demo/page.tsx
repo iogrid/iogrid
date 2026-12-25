@@ -1,0 +1,25 @@
+import type { Metadata } from "next";
+
+import { VisitorPage } from "@/components/visitor-page";
+import { buildUrl } from "@/lib/hosts";
+
+import { Demo } from "./demo";
+
+export const metadata: Metadata = {
+  title: "Try an app",
+  description: "Try an iPhone app in the browser, with a link from its maker.",
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
+};
+
+/** Where a link to a demo leads: /demo#<reference> (ADR 0006). */
+export default function DemoPage() {
+  return (
+    <VisitorPage>
+      <Demo buildUrl={buildUrl()} />
+      <noscript>
+        <p className="container-page py-6">This page needs JavaScript to show a live picture.</p>
+      </noscript>
+    </VisitorPage>
+  );
+}

@@ -80,8 +80,11 @@ type persistedJob struct {
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	HasSecrets    bool                `json:"has_secrets,omitempty"`
 	NeedsVM       bool                `json:"needs_vm,omitempty"`
+	DemoID        string              `json:"demo_id,omitempty"`
+	KeepUntil     *time.Time          `json:"keep_until,omitempty"`
 	StoreFailed   map[string]string   `json:"store_failed,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
+	Purging       bool                `json:"purging,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
 
@@ -104,7 +107,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -118,7 +121,7 @@ func (p *persistedJob) toJob() builds.Job {
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
@@ -452,7 +455,8 @@ SELECT record - 'env_vars', job FROM build_gateway_builds
  WHERE status IN `+terminalStatuses+` AND submitted_at < $1
    AND (record->>'finished_at')::timestamptz < $1
    AND NOT COALESCE(job ? 'purged_at', FALSE)
- ORDER BY submitted_at ASC LIMIT $2`, before, limit)
+   AND COALESCE((job->>'keep_until')::timestamptz < $3, TRUE)
+ ORDER BY submitted_at ASC LIMIT $2`, before, limit, s.now())
 }
 
 // Secrets implements Store.

@@ -68,7 +68,7 @@ cd "$REPO_ROOT"
 SERVICES=(
   gateway-bff billing-svc identity-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
-  admin
+  admin demo-gateway
 )
 # With markers of their own. Nobody waits for them: they run months later.
 CRONJOBS=(antiabuse-svc-transparency-report)

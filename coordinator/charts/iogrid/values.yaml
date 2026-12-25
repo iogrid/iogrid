@@ -145,9 +145,34 @@ services:
     image:
       repository: build-gateway
       tag: latest
-    allowFrom: [ingress, workloads-svc, gateway-bff]
+    allowFrom: [ingress, workloads-svc, demo-gateway, gateway-bff]
     allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet, kubernetes-api]
     showsItselfTo: [workloads-svc, billing-svc]
+    # What demo-gateway shows. Needed when BUILD_GATEWAY_DEMOS is on.
+    env:
+      - name: DEMO_GATEWAY_TOKEN
+        valueFrom: {secretKeyRef: {name: demo-gateway-secrets, key: DEMO_GATEWAY_TOKEN, optional: true}}
+  # The sockets of demos in the browser (docs/adr/0006-demo-in-the-browser.md). No pod until
+  # demos are switched on: then one, with the Secret demo-gateway-secrets.
+  demo-gateway:
+    image:
+      repository: demo-gateway
+      tag: latest
+    allowFrom: [ingress, "demo-gateway:8081"]
+    allowTo: [build-gateway, "demo-gateway:8081"]
+    replicaCount: 0
+    # A pod that stops goes on with the demos it has, for DEMO_GATEWAY_STOP_MINUTES (11).
+    terminationGracePeriodSeconds: 720
+    env:
+      - name: POD_IP
+        valueFrom: {fieldRef: {fieldPath: status.podIP}}
+      - name: DEMO_GATEWAY_TOKEN
+        valueFrom: {secretKeyRef: {name: demo-gateway-secrets, key: DEMO_GATEWAY_TOKEN}}
+      # Set these two to the Service of build-gateway in this release, and to your website.
+      - name: BUILD_GATEWAY_URL
+        value: http://iogrid-build-gateway:8080
+      - name: DEMO_GATEWAY_ORIGINS
+        value: https://iogrid.org
 
 # -- The service accounts of `web`, `admin` and `antiabuse-svc-transparency-report`, which are
 # not in this chart, where they are not called like that. They run in the namespace of the

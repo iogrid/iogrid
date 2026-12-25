@@ -20,7 +20,7 @@ import { freePort, isFree, onFreePorts } from "../../../scripts/free-port.mjs";
 const root = path.resolve(__dirname, "../../..");
 
 /** One process that can be stopped and started again at the same address. */
-class Service {
+export class Service {
   private child?: ChildProcess;
   private out = "";
 

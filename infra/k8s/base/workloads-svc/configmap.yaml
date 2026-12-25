@@ -14,4 +14,7 @@ data:
   FORWARDER_LISTEN_ADDR: ":9091"
   # iOS builds on one Mac at a time: 1 or 2 (Apple's limit for macOS VMs).
   WORKLOADS_SVC_BUILDS_PER_MAC: "1"
+  # Demos in the browser go behind every build that waits: `one-mac` = while only one Mac
+  # is connected, `always` or `never`.
+  WORKLOADS_SVC_DEMOS_WAIT: "one-mac"
   WORKLOADS_SVC_PROVIDER_ENDPOINT: "workloads-svc.iogrid.svc.cluster.local:9091"

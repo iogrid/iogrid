@@ -14,6 +14,11 @@
 # file, <name>_FILE. BUILD_GATEWAY_RETENTION_DAYS and the limits BUILD_GATEWAY_MAX_* are
 # not set either: the service has defaults for a bucket of 6 GiB (docs/RUNBOOKS.md, 7.5).
 #
+# Demos in the browser (docs/RUNBOOKS.md, 7.6) are off. To switch them on, the Secret
+# demo-gateway-secrets and a pod of demo-gateway have to be there first: with `on` and
+# without the Secret build-gateway does not start. The program for the machines of demos is
+# in its image (BUILD_GATEWAY_DEMO_KIT, set in the Dockerfile).
+#
 # Each URL turns on a real production path (see cmd/build-gateway/main.go):
 #   WORKLOADS_SVC_URL  -> ConnectClient dispatches builds to workloads-svc (the
 #                         REAL Mac-provider path; empty = in-mem, never reaches
@@ -44,3 +49,6 @@ data:
   BUILD_GATEWAY_STATIC_WORKSPACE: "18c9fd5d-2427-4335-90cb-a024da462edf"
   BUILD_GATEWAY_STATIC_USER: "a7a93576-aebb-453e-bfc5-f9c31514e9da"
   BUILD_GATEWAY_STATIC_PLAN: "enterprise"
+  BUILD_GATEWAY_DEMOS: "off"
+  BUILD_GATEWAY_DEMO_PAGE_URL: "https://iogrid.org/demo"
+  BUILD_GATEWAY_DEMO_DEVICE_URL: "wss://build.iogrid.org"
