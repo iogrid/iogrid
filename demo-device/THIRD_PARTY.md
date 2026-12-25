@@ -11,5 +11,8 @@ of them follow their code, changed. Their licences, and those of the program its
 From the description of the touch message in [idb](https://github.com/facebook/idb) (MIT, `PrivateHeaders/SimulatorApp/Indigo.h`, read
 at `fae388fecb1eeae00f7a44c75d56b431fcb343b5`) we know where the bits of an edge stand in it and what they are. No code of it is here.
 
-The program `demo-device` contains [github.com/coder/websocket](https://github.com/coder/websocket) (ISC) and the
-standard library of Go (BSD-3-Clause).
+The program `demo-device` contains [github.com/coder/websocket](https://github.com/coder/websocket) (ISC); for the direct way
+[Pion](https://github.com/pion): webrtc, ice, dtls, srtp, sctp, sdp, stun, turn, rtp, rtcp, interceptor, datachannel, mdns, transport,
+logging and randutil (MIT), with [google/uuid](https://github.com/google/uuid) and [wlynxg/anet](https://github.com/wlynxg/anet)
+(both BSD-3-Clause); and the standard library of Go with `golang.org/x/crypto`, `net`, `sys` and `time` (BSD-3-Clause).
+The versions are in `go.mod`.
