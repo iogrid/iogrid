@@ -16,7 +16,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/classes" "$work/dex"
-javac -Xlint:all,-options -Werror --release 17 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$here"/src/org/iogrid/*/*.java
+# Java's own classes are not in android.jar, and a phone has fewer than this JDK: with --release 17 Android 14 lacked
+# MappedByteBuffer.clear() while the program ran. All of Java 8 is in every Android that we use.
+javac -Xlint:all,-options -Werror --release 8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$here"/src/org/iogrid/*/*.java
 "$tools/d8" --release --min-api 34 --lib "$platform" --output "$work/dex" "$work"/classes/org/iogrid/*/*.class
 "$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" -o "$work/plain.apk"
 (cd "$work/dex" && jar --update --file "$work/plain.apk" --no-manifest --date=2026-01-01T00:00:00Z classes.dex)

@@ -28,8 +28,8 @@ prepare() {
   sudo -n usermod -aG docker "$(id -un)"
   sudo -n systemctl enable --now docker || return 1
   if ! sudo -n docker image inspect "$image" > /dev/null 2>&1; then
-    for from in docker.io/redroid/redroid mirror.gcr.io/redroid/redroid; do
-      sudo -n docker pull -q "$from@$android" && sudo -n docker tag "$from@$android" "$image" && break
+    for place in docker.io/redroid/redroid mirror.gcr.io/redroid/redroid; do
+      sudo -n docker pull -q "$place@$android" && sudo -n docker tag "$place@$android" "$image" && break
     done
   fi
   sudo -n docker image inspect "$image" > /dev/null || return 1
