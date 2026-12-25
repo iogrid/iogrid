@@ -33,6 +33,7 @@ sed -e "s|=/etc/systemd/system/|=$L/etc/systemd/system/|" \
     -e "s|/run/systemd/system|$L/run/systemd/system|" \
     -e "s#^        /home/\* | /root/\* | /run/\*)#        $L/home/* | $L/root/* | $L/run/*)#" \
     -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
+    -e "s|!= /usr/local/bin |!= $L/usr/local/bin |" \
     "$here/../install.sh" >"$work/install.sh"
 
 # ---- the stand-ins ----
@@ -572,6 +573,12 @@ for how in me sudo; do
         same "$(find "$L/opt/mine" "$L/opt/mine-too" -type f)" "" "$how: what is in the folder of the person"
     done
 done
+# Some systems let a group write in the usual folder of the program. It is the same one by its name.
+chmod 775 "$bin"
+for folder in "$bin" "$bin/"; do
+    go me "IOGRID_BIN_DIR=$folder"
+    same "$rc" 0 "the usual folder of the program by its name"
+done
 # A link of root may lead to another disk, and an update goes on there.
 mkdir -p "$L/opt/disk"
 ln -s "$L/opt/disk" "$L/opt/link"
@@ -581,6 +588,21 @@ for version in 7 8; do
     same "$rc" 0 "a state folder by a link of root, 0.1.$version"
 done
 same "$(cat "$L/opt/disk/iogrid/key.pem")" "its key.pem" "the key on the other disk"
+# But not to a folder that somebody else can still make, nor to one that is not there.
+ln -s "$L/opt/mine/later" "$L/opt/to-later"
+ln -s "$L/opt/later" "$L/opt/to-nothing"
+ln -s "$L/opt/circle" "$L/opt/round"
+ln -s "$L/opt/round" "$L/opt/circle"
+for folder in to-later/iogrid to-later to-nothing circle; do
+    go me "IOGRID_STATE_DIR=$L/opt/$folder"
+    same "$rc" 1 "the state folder is $folder"
+    case "$folder" in
+        */*) reason="Others than root can change $L/opt/mine" ;;
+        *) reason="$L/opt/$folder is a link, and what it leads to is not there. .*sudo rm '$L/opt/$folder'" ;;
+    esac
+    grep -q "$reason" "$work/out" || fail "$folder: it does not say what to do"
+    [ ! -e "$L/opt/mine/later" ] && [ ! -e "$L/opt/later" ] || fail "$folder: it makes a folder there"
+done
 # By now the person can change a folder above the one that the service has: not even an update.
 mkdir "$L/opt/plain"
 go me "IOGRID_STATE_DIR=$L/opt/plain/iogrid"

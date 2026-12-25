@@ -500,8 +500,10 @@ fn way_to(folder: &Path) -> Vec<PathBuf> {
     let above = folder.parent();
     let mut way = above.map(way_to).unwrap_or_default();
     way.push(folder.to_owned());
-    // One that leads in a circle does not exist.
-    if folder.is_symlink() && folder.exists() {
+    // At the end of one that leads to nothing yet somebody can still make something. One that
+    // leads in a circle has no end, and the system says so with another error.
+    let ends = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    if folder.is_symlink() && folder.metadata().map_or_else(ends, |_| true) {
         if let (Some(above), Ok(to)) = (above, folder.read_link()) {
             way.extend(way_to(&above.join(to)));
         }
@@ -637,9 +639,7 @@ esac
                 "usr/bin/pgrep",
                 "usr/sbin/sysadminctl",
             ] {
-                test.put(name, PROGRAM);
-                let mode = std::fs::Permissions::from_mode(0o755);
-                std::fs::set_permissions(test.path(name), mode).unwrap();
+                test.put_program(name, PROGRAM);
             }
             test.put("calls", "");
             test.put("account", account);
@@ -664,6 +664,17 @@ esac
         fn put(&self, name: &str, text: &str) {
             std::fs::create_dir_all(self.path(name).parent().unwrap()).unwrap();
             std::fs::write(self.path(name), text).unwrap();
+        }
+
+        /// What is started is not written by this process: a program that another test
+        /// starts in that moment would hold it open, and then it does not start.
+        fn put_program(&self, name: &str, text: &str) {
+            self.put("program", text);
+            let (from, to) = (self.path("program"), self.path(name));
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            let copied = Command::new("cp").arg(from).arg(&to).status().unwrap();
+            assert!(copied.success());
+            std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
         fn read(&self, name: &str) -> String {
@@ -1058,12 +1069,10 @@ esac
     fn root_takes_nothing_out_of_a_folder_of_a_person_itself() {
         let test = Test::new("");
         let program = test.path("iogridd");
-        test.put(
+        test.put_program(
             "iogridd",
             "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho \"$HOME: $*\" >>calls\nexit \"$(cat code)\"\n",
         );
-        let mode = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&program, mode).unwrap();
         test.put("home/.iogrid/key.pem", "");
         let (home, state) = (test.path("home"), test.path("home/.iogrid"));
         let clean_up = |folder: &Path, is_home, me| {

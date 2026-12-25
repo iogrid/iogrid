@@ -1183,6 +1183,14 @@ echo "$MAC/theirs" >>"$MAC/of-a-person"
 mkdir "$MAC/theirs"
 go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/theirs/iogrid"
 same "$rc" 1 "a state folder below one of the person"
+ln -s "$MAC/theirs/later" "$MAC/to-later"
+for folder in to-later/iogrid to-later; do
+    go me IOGRID_PAIR_CODE=good "IOGRID_STATE_DIR=$MAC/$folder"
+    same "$rc" 1 "a state folder by a link that leads to nothing yet: $folder"
+    grep -q "Others than root can change $MAC/theirs\|$MAC/$folder is a link, and what it leads to is not there" "$work/out" \
+        || fail "$folder: it does not say what to do"
+    [ ! -e "$MAC/theirs/later" ] || fail "$folder: it makes a folder there"
+done
 for folder in "$MAC/private/var/log" "$MAC/Library/Application Support" "$MAC/private/var"; do
     new_mac
     mkdir -p "$folder"
