@@ -35,6 +35,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	browser "github.com/iogrid/iogrid/demo-device/internal/visitor"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -63,8 +64,10 @@ type visitor struct {
 	times   *os.File // of the pictures in it
 	heard   string   // the file of the probe
 	looks   int
-	upright bool         // the app names upright positions only
-	rate    atomic.Int64 // of the line to the relay, in bytes a second; 0 = as quick as it is
+	upright bool             // the app names upright positions only
+	rate    atomic.Int64     // of the line to the relay, in bytes a second; 0 = as quick as it is
+	him     *browser.Visitor // when he has the direct way
+	touched int              // so often since then
 
 	mu       sync.Mutex
 	pictures []picture
@@ -198,7 +201,7 @@ func (v *visitor) run(app string, command []string) error {
 	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"sides", v.sides}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"question", v.question}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
-			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
+			{"moving", v.moving}, {"direct", v.direct}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
 	if only := strings.Fields(os.Getenv("PARTS")); len(only) > 0 {
@@ -227,7 +230,7 @@ func (v *visitor) run(app string, command []string) error {
 		v.results[part.name] = answer
 		raw, _ := json.Marshal(answer)
 		fmt.Fprintf(os.Stderr, "try: %s, %.0f s: %s\n", part.name, time.Since(from).Seconds(), raw)
-		if part.name == "touch" || part.name == "moving" {
+		if part.name == "touch" || part.name == "moving" || part.name == "direct" {
 			fmt.Fprintf(os.Stderr, "VERDICT: LOOK: numbers, %s: %s\n", part.name, raw)
 		}
 		v.save()
@@ -337,7 +340,18 @@ func (v *visitor) send(format string, args ...any) time.Time {
 }
 
 func (v *visitor) touch(phase string, id int, x, y float64) time.Time {
-	return v.send(`{"t":"touch","phase":%q,"x":%.5f,"y":%.5f,"id":%d}`, phase, x, y, id)
+	number := ""
+	if v.him != nil { // both ways, with the same number
+		v.touched++
+		number = fmt.Sprintf(`,"n":%d`, v.touched)
+	}
+	m := fmt.Sprintf(`{"t":"touch","phase":%q,"x":%.5f,"y":%.5f,"id":%d%s}`, phase, x, y, id, number)
+	at := time.Now()
+	if v.him != nil {
+		_ = v.him.Hand(m)
+	}
+	v.send("%s", m)
+	return at
 }
 
 func (v *visitor) tap(x, y float64) time.Time {
