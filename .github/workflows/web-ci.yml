@@ -10,6 +10,7 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/test-free-port.mjs"
+      - "scripts/test-mail-server.mjs"
       - ".github/workflows/web-ci.yml"
     # Avoid an infinite CI loop: the `deploy` job below pushes a commit that
     # rewrites `infra/k8s/base/web/deployment.yaml`. We do NOT want that
@@ -27,6 +28,7 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/test-free-port.mjs"
+      - "scripts/test-mail-server.mjs"
       - ".github/workflows/web-ci.yml"
 
 concurrency:
@@ -89,6 +91,9 @@ jobs:
 
       - name: Test how the tests below get their ports
         run: node ../scripts/test-free-port.mjs
+
+      - name: Test how they read a mail
+        run: node ../scripts/test-mail-server.mjs
 
       - name: Start the built server with its secrets in files
         run: node ../scripts/test-web-from-files.mjs web
