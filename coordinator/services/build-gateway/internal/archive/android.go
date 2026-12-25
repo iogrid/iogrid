@@ -25,21 +25,8 @@ const (
 )
 
 func checkAndroid(most limits, f io.ReadSeeker, size int64) error {
-	c := &checker{f: f, size: uint64(max(size, 0)), android: true, most: most}
-	entries, end, err := c.list()
-	if err != nil {
-		return err
-	}
-	if err := pathsOn(entries, func(name string) string { return name }); err != nil {
-		return err
-	}
-	if c.signed, err = c.signature(end); err != nil {
-		return err
-	}
-	if c.signed > 0 {
-		end = c.signed
-	}
-	return c.files(entries, end)
+	_, err := walkAndroid(most, f, size, nil)
+	return err
 }
 
 // signature finds where the signature begins that ends where the list starts, 0 if there is
