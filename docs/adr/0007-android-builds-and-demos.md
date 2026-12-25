@@ -37,7 +37,9 @@ start is quick. It is never handed on, because redroid holds parts of others who
 
 **`iogrid-android:1` is the name of this machine and no version of its recipe.** A provider gets only orders for an image that it says it has, and services and programs are never new at the
 same moment: with a new name for each recipe one side would wait for the other, and its providers would get no order. The version is known to the provider's program alone and stands in the record of its
-image. When it goes up, the program makes the image anew once no order runs, takes none for the minutes that this needs, and until then builds run in the older one. *Rejected:* a new name with a service that
+image. When it goes up, the program makes the image anew once no order runs, takes none for the minutes that this needs, and until then builds run in the older one.
+While it waits it keeps no order away, because a phone in the browser can run for days. The price: a provider that is never without an order keeps the older image, and
+`iogridd status` says what the new one waits for. *Rejected:* a new name with a service that
 knows both (every later recipe would need a service first, and the old name could never go).
 
 **What it has for apps in JavaScript** (since the second recipe):
@@ -177,8 +179,8 @@ M1 runs no 32-bit code.
 - **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
 - `registered` says `unknown` until we have a key for Google's question about it.
 - Whether a service that builds for others is covered by Google's words "to develop applications" has no sentence in the licence, and no lawyer has been asked.
-- With `WORKLOADS_SVC_DEMOS_WAIT=first` a build can wait 30 minutes for the demos and then for what runs. A demo lasts as long as `BUILD_GATEWAY_DEMO_MINUTES` says: 10 minutes without a setting,
-  up to an hour where the operator allows that. An iPhone build fits beside one demo on 16 GB, so mostly an Android build waits like that.
+- With `WORKLOADS_SVC_DEMOS_WAIT=first` a build can wait 30 minutes for the demos and then for what runs. That can be a phone that stays open: nobody knows when it ends,
+  no phone is ended for a build, and the build says so while it waits (ADR 0003, section 6). An iPhone build fits beside one demo on 16 GB, so mostly an Android build waits like that.
 - Until its program says `machines_mib`, a provider can give the place of a cancelled order to a smaller one that came later (section 4).
 - Registration of a maker, a key made in the phone's browser, more than one phone, sound: later.
 
