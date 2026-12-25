@@ -548,7 +548,8 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 	for _, m := range []Mac{
 		{ProviderID: "says nothing", LastPollAt: now},
 		{ProviderID: "nothing", LastPollAt: now, Platforms: []string{}},
-		{ProviderID: "both", LastPollAt: now, Platforms: []string{PlatformIOS, PlatformAndroid}, MemoryMiB: 12288},
+		{ProviderID: "both", LastPollAt: now, Platforms: []string{PlatformIOS, PlatformAndroid}, MemoryMiB: 12288, SaysMemory: true},
+		{ProviderID: "full", LastPollAt: now, SaysMemory: true},
 	} {
 		if err := s.SaveMac(ctx, &m); err != nil {
 			t.Fatal(err)
@@ -559,12 +560,16 @@ func TestPostgres_AndroidBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	macs, err := s.Macs(ctx, now)
-	if err != nil || len(macs) != 4 {
+	if err != nil || len(macs) != 5 {
 		t.Fatalf("%+v, %v", macs, err)
 	}
 	for _, m := range macs {
-		want := map[string][2]bool{"says nothing": {true, false}, "nothing": {false, false}, "both": {true, true}, "older pod": {true, false}}[m.ProviderID]
+		want := map[string][2]bool{"says nothing": {true, false}, "nothing": {false, false}, "both": {true, true}, "full": {true, false}, "older pod": {true, false}}[m.ProviderID]
 		if m.Takes(PlatformIOS) != want[0] || m.Takes(PlatformAndroid) != want[1] || (m.MemoryMiB == 12288) != (m.ProviderID == "both") {
+			t.Errorf("%+v", m)
+		}
+		// Nothing said is not the same as no memory left: an iPhone order goes only to the first.
+		if says := m.ProviderID == "both" || m.ProviderID == "full"; m.SaysMemory != says && m.ProviderID != "older pod" || m.MemoryMiB < 0 {
 			t.Errorf("%+v", m)
 		}
 	}

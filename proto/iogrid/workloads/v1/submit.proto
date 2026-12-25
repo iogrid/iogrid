@@ -89,9 +89,9 @@ message IosBuildRequest {
   // Path inside the VM holding the produced `.ipa` / `.xcarchive`. Empty
   // means the daemon default (`/Users/admin/build/output.ipa`).
   string artifact_guest_path = 10;
-  // VM CPU cores (daemon clamps to >=1).
+  // VM CPU cores. 0 = not said: as many as the provider gives to one VM.
   uint32 cpu = 11;
-  // VM memory in MiB (daemon clamps to >=2048).
+  // VM memory in MiB. The daemon does not read it: every such VM has 8192.
   uint32 memory_mib = 12;
   // How long to poll `tart ip` before giving up on VM boot (seconds).
   uint32 boot_timeout_secs = 13;

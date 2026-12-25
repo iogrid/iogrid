@@ -38,7 +38,8 @@ func demo(s *store.AndroidBuildSpec) { s.BuildCommand, s.Demo = "bash demo/run.s
 func (e *buildEnv) androidMac(id string, builds, mib int) store.Mac {
 	e.trusted[id] = Trust{Trusted: true}
 	m := newMac(id)
-	m.MaxBuilds, m.Platforms, m.MemoryMiB, m.Images = builds, []string{store.PlatformIOS, store.PlatformAndroid}, mib, []string{androidImage}
+	m.MaxBuilds, m.Platforms, m.Images = builds, []string{store.PlatformIOS, store.PlatformAndroid}, []string{androidImage}
+	m.MemoryMiB, m.SaysMemory = mib, true
 	return m
 }
 
@@ -79,8 +80,11 @@ func TestAndroid_MemoryOfOneAnswer(t *testing.T) {
 		{"behind one for the iPhone, too little", 8192 + 12287, func(e *buildEnv, d *D) []*store.Workload {
 			return []*store.Workload{e.submit(d), e.android(d, 12288, nil)}
 		}, []int{0}},
-		{"one for the iPhone never asks for it", 0, func(e *buildEnv, d *D) []*store.Workload {
-			return []*store.Workload{e.android(d, 4096, nil), e.submit(d)}
+		{"one for the iPhone", 8192, func(e *buildEnv, d *D) []*store.Workload {
+			return []*store.Workload{e.submit(d)}
+		}, []int{0}},
+		{"one for the iPhone, too little", 8191, func(e *buildEnv, d *D) []*store.Workload {
+			return []*store.Workload{e.submit(d), e.android(d, 4096, nil)}
 		}, []int{1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -170,7 +174,7 @@ func TestAndroid_WhatItWaitsFor(t *testing.T) {
 		if strings.Contains(android, "Mac") || android == "" && f != oldMacOS {
 			t.Errorf("for Android %d says %q", f, android)
 		}
-		if ios == "" && f != noMemory {
+		if ios == "" {
 			t.Errorf("for the iPhone %d says nothing", f)
 		}
 	}

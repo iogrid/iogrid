@@ -191,7 +191,7 @@ struct Starts {
 /// How large a VM is.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Size {
-    /// 0 for the fewest.
+    /// 0 when nobody has said it: as many as this Mac gives to one VM.
     pub(crate) cpus: u32,
     pub(crate) memory_mib: u64,
 }
@@ -482,7 +482,11 @@ impl Tart {
             let clone = ["clone", &image.name, name];
             images.call(&clone, CLONE_LIMIT).await?;
         }
-        let cpus = (size.cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
+        let most = images.cpus.max(FEWEST_CPUS);
+        let cpus = match size.cpus as usize {
+            0 => most,
+            asked => asked.clamp(FEWEST_CPUS, most),
+        };
         let (cpus, memory) = (cpus.to_string(), size.memory_mib.to_string());
         let set = ["set", name, "--memory", &memory, "--cpu", &cpus];
         images.call(&set, COMMAND_LIMIT).await?;

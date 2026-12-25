@@ -62,10 +62,15 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 			}
 		}
 	}
-	if mib, err := strconv.Atoi(q.Get("memory_mib")); err == nil {
-		m.MemoryMiB = min(max(mib, 0), maxMemoryMiB)
-	}
+	m.SaysMemory = q.Has("memory_mib")
+	m.MemoryMiB, m.MachinesMiB = mebibytes(q.Get("memory_mib")), mebibytes(q.Get("machines_mib"))
 	return m
+}
+
+// mebibytes is 0 for what is no number.
+func mebibytes(s string) int {
+	mib, _ := strconv.Atoi(s)
+	return min(max(mib, 0), maxMemoryMiB)
 }
 
 // maxMemoryMiB is more than any Mac has.

@@ -119,10 +119,12 @@ pub struct DaemonConfig {
     /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
     #[serde(default)]
     pub android_builds: bool,
-    /// Builds at the same time: 1, or 2, which is Apple's limit for VMs with macOS.
+    /// Builds at the same time, for iOS and Android together: 1, or 2, which is Apple's
+    /// limit for VMs with macOS. The Mac's memory says which two run beside each other.
     #[serde(default = "default_ios_max_builds")]
     pub ios_max_builds: usize,
-    /// How many VM images the daemon keeps, 50 to 85 GB each (for Android: 8 GB).
+    /// How many VM images with macOS the daemon keeps, 50 to 85 GB each. For Android there is
+    /// one, 8 GB.
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
     /// Builds also run while nobody has told the address of this home, which they could
