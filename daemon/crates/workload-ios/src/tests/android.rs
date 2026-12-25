@@ -1131,8 +1131,7 @@ async fn no_image_for_android_is_made_while_an_order_runs() {
         service.hears(attempt, &format!("{platform} begins")).await;
         std::fs::remove_file(mac.path("fail-pull")).unwrap();
         mac.end_the_pause();
-        let waits = "the image waits until the running build is over";
-        let job = || images.job().is_some_and(|now| now.contains(waits));
+        let job = || images.job().is_some_and(|now| now.contains(WAITS));
         wait_for("the job", job).await;
         service.more_polls(5).await;
         assert_eq!(starts_of_the_making(&mac), before, "{platform}");
@@ -1143,6 +1142,58 @@ async fn no_image_for_android_is_made_while_an_order_runs() {
         assert!(starts_of_the_making(&mac) > before, "{platform}");
         program.end().await;
     }
+}
+
+// Nobody knows when a phone ends. The new image waits for it, and nothing else does.
+#[tokio::test]
+async fn beside_a_phone_that_does_not_end_orders_go_on_while_the_new_image_waits() {
+    let (mac, mut settings, old) = a_mac_with_an_older_one(&[Ios, Android]).await;
+    settings.max_builds = 2;
+    settings.host.memory_gb = 24;
+    let before = starts_of_the_making(&mac);
+    let images = Images::new(&settings);
+    mac.write("fail-pull", "the registry says no");
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the first try", || !images.pausing(Android).is_empty()).await;
+    program.says("ready").await;
+    service.give(vec![demo(ONE, UNTIL_GO)]);
+    service.hears(ONE, "android begins").await;
+    std::fs::remove_file(mac.path("fail-pull")).unwrap();
+    mac.end_the_pause();
+    let waits = || images.job().is_some_and(|now| now.contains(WAITS));
+    wait_for("the job", waits).await;
+    // The owner reads it.
+    let owner = format!("building (1 at the moment); {WAITS}");
+    program.says(&owner).await;
+
+    let since = service.seen().polls.len();
+    for n in 1..=6 {
+        let attempt = format!("44444444-4444-4444-8444-44444444444{n}");
+        let next = match n % 2 {
+            0 => order(&attempt, "true"),
+            _ => build(&attempt, "true"),
+        };
+        give_also(&service, next);
+        assert_eq!(service.end_of(&attempt).await["status"], "succeeded");
+        assert!(waits(), "{n}");
+    }
+    let polls = service.seen().polls.split_off(since);
+    let away = polls.iter().find(|p| p.contains("&cannot_build="));
+    assert_eq!(away, None);
+    let phone = format!("iogridd-android-{ONE}");
+    assert!(mac.left().contains(&phone));
+    assert_eq!(starts_of_the_making(&mac), before);
+    assert!(mac.images().contains(&old));
+
+    // Its owner ends it, and the image is made. Now this Mac takes nothing.
+    go(&mac, &phone);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    wait_for("the new image", || !mac.images().contains(&old)).await;
+    let preparing = |p: &String| p.contains("&cannot_build=preparing");
+    assert!(service.seen().polls.iter().any(preparing));
+    program.end().await;
 }
 
 // The program was updated while an image was in the making. What the older one had done would

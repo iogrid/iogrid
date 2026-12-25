@@ -375,8 +375,10 @@ While a build waits, its status is `queued`, with `queue_position` (1 is next) a
 `waiting_reason`. It names the first thing that is in the way on all connected
 Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
 their program is too old, they build without a VM, they have a problem at the
-moment, they have no room for the image, one is being prepared, or all are busy. It waits
-for 24 hours at most, then it ends as `rejected`. If `workloads-svc` cannot be reached when a build is handed
+moment, they have no room for the image, phones in use (ADR 0006) have all places, one is
+being prepared, or all are busy. Of the phones it says no more than that: not whose they are. It waits
+for 24 hours at most, then it ends as `rejected`, and the reason says whether only phones were in the
+way. No phone is ended for a build. If `workloads-svc` cannot be reached when a build is handed
 over to it, the build stays `queued` and is handed over later.
 
 A Mac that has the build and is silent for 15 minutes loses it. A Mac that comes back

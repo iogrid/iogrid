@@ -39,6 +39,9 @@ pub(crate) const NOT_STARTED: &str = "its iPhone has not started yet";
 /// The files without which Tart knows no VM.
 const FILES: [&str; 3] = ["config.json", "disk.img", "nvram.bin"];
 
+/// What a job says while orders run here.
+pub(crate) const WAITS: &str = "the image waits until no build and no phone runs here";
+
 /// Tries in a row that bring nothing, before a job gives its space back.
 const MOST_TRIES: u32 = 10;
 /// The same once an image is begun: two days. What it lacks may be in the hands of Apple
@@ -874,34 +877,23 @@ impl Images {
             let job = self.job();
             NotReady::Preparing(job.unwrap_or_else(|| "it is making an image".into()))
         };
-        // Whoever wants to make one and waits has the next turn, or he would wait as long
-        // as there are builds.
-        let turn = self.open("turn.lock")?;
-        turn.0.try_lock_shared().map_err(|_| making())?;
         let place = self.open("vm.lock")?;
         place.0.try_lock_shared().map_err(|_| making())?;
         Ok(place)
     }
 
-    /// Wait until no build runs.
-    pub(crate) async fn place_for_the_making(&self, report: &Report) -> Result<[Lock; 2], String> {
-        let turn = self.open("turn.lock")?;
+    /// Wait until nothing runs here. It keeps no order away meanwhile: a phone has no end
+    /// that this Mac knows, and orders go on with the images that are here.
+    pub(crate) async fn place_for_the_making(&self, report: &Report) -> Result<Lock, String> {
         let place = self.open("vm.lock")?;
-        for lock in [&turn, &place] {
-            self.wait_for(lock, report).await?;
-        }
-        Ok([turn, place])
-    }
-
-    async fn wait_for(&self, lock: &Lock, report: &Report) -> Result<(), String> {
-        while let Err(e) = lock.0.try_lock() {
+        while let Err(e) = place.0.try_lock() {
             if let TryLockError::Error(e) = e {
                 return Err(e.to_string());
             }
-            report.now("the image waits until the running build is over");
+            report.now(WAITS);
             tokio::time::sleep(self.limits.pause).await;
         }
-        Ok(())
+        Ok(place)
     }
 
     /// Why the last jobs for this platform failed, and when the next ones begin, while it is

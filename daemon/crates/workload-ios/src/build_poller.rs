@@ -529,7 +529,12 @@ impl Poller {
 
     fn state(&self) -> String {
         if !self.running.is_empty() {
-            return format!("building ({} at the moment)", self.running.len());
+            let mut building = format!("building ({} at the moment)", self.running.len());
+            // It may wait for these orders, and a phone can run for days.
+            if let Some(job) = self.runner.tart.images.job() {
+                building += &format!("; {job}");
+            }
+            return building;
         }
         match (&self.problem, self.runner.kind) {
             (Some(problem), _) => format!("cannot build: {}", problem.why()),

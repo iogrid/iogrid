@@ -126,6 +126,7 @@ const (
 	cannotBuild
 	noRoom
 	noMemory
+	phones // it could run the build if no demo ran there, see inTheWay
 	preparing
 	fits
 )
@@ -133,6 +134,10 @@ const (
 // preparingWord begins the cannot_build of a Mac that is getting ready by itself, for
 // example while it makes its image.
 const preparingWord = "preparing: "
+
+// takenByPhones: a phone runs until the one who uses it ends it, so nobody knows when that is.
+// It does not say whose phones they are.
+const takenByPhones = "all places are taken by phones in use"
 
 // waitingFor is what the customer reads about a build that waits.
 func waitingFor(w *store.Workload, f fit) string {
@@ -152,6 +157,7 @@ var waitingForIOS = map[fit]string{
 	cannotBuild: "the Macs that could run it have a problem at the moment",
 	noRoom:      "the Macs that could run it cannot load the image of this Xcode version at the moment",
 	noMemory:    "the Macs that could run it have no memory free for it at the moment",
+	phones:      takenByPhones + "; it starts when one is ended",
 	preparing:   "a Mac is being prepared for builds; it waits until that is done",
 	fits:        "it waits for a free Mac",
 }
@@ -165,6 +171,7 @@ var waitingForAndroid = map[fit]string{
 	cannotBuild: "the machines that could run it have a problem at the moment",
 	noRoom:      "the machines that could run it do not have the image for Android yet",
 	noMemory:    "the connected machines have too little memory for it",
+	phones:      takenByPhones + "; it starts when one is ended",
 	preparing:   "a machine is being prepared for builds; it waits until that is done",
 	fits:        "it waits for a free machine",
 }
@@ -229,8 +236,8 @@ func hasMemory(m store.Mac, w *store.Workload, taken int) bool {
 
 // load is what a Mac has at the moment.
 type load struct {
-	all, builds int // builds are those that are no demo
-	memory      int // MiB of all
+	all, builds     int // builds are those that are no demo
+	memory, ofDemos int // MiB of all, and of the demos among them
 }
 
 // connected returns the Macs that have polled a moment ago, and what each of them has.
@@ -261,7 +268,9 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 		l := loads[mac]
 		l.all++
 		l.memory += w.BuildMemoryMiB()
-		if !w.Demo() {
+		if w.Demo() {
+			l.ofDemos += w.BuildMemoryMiB()
+		} else {
 			l.builds++
 		}
 		loads[mac] = l
@@ -554,17 +563,31 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 	if err != nil {
 		return 0, "", err
 	}
-	macs, _, err := d.connected(ctx)
+	f, err := d.inTheWay(ctx, w)
 	if err != nil {
 		return 0, "", err
 	}
 	// A build that has just left the queue is not in it: then it was the first.
 	place = slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID }) + 1
+	return max(place, 1), waitingFor(w, f), nil
+}
+
+// inTheWay is what fits says about the Mac that comes closest to running w. It is phones where
+// each Mac that could run it has no place for it before a demo ends, whatever builds end there.
+func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
+	macs, loads, err := d.connected(ctx)
+	if err != nil {
+		return noMac, err
+	}
 	best := noMac
 	for _, m := range macs {
-		best = max(best, d.fits(m, w))
+		f, l := d.fits(m, w), loads[m.ProviderID]
+		if f == fits && (l.all-l.builds >= d.room(m) || !hasMemory(m, w, l.ofDemos)) {
+			f = phones
+		}
+		best = max(best, f)
 	}
-	return max(place, 1), waitingFor(w, best), nil
+	return best, nil
 }
 
 // BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
@@ -761,7 +784,7 @@ func (d *D) Sweep(ctx context.Context) error {
 	}
 	sweeping := now.Sub(d.sweepingSince)
 	for _, w := range builds {
-		if err := d.sweepBuild(ctx, w.ID, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
+		if err := d.sweepBuild(ctx, w, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
 			d.Log.Warn("sweep build failed",
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
@@ -771,13 +794,21 @@ func (d *D) Sweep(ctx context.Context) error {
 
 // sweepBuild is Sweep for one build. sweeping is how long this replica has been
 // at it: for that long the daemons have been able to poll and report.
-func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sweeping time.Duration) error {
+func (d *D) sweepBuild(ctx context.Context, listed *store.Workload, now time.Time, sweeping time.Duration) error {
+	workloadID, onlyPhones := listed.ID, false
+	if listed.Status == store.StatusQueued && !now.Before(listed.SubmittedAt.Add(PlaceWithin)) {
+		f, err := d.inTheWay(ctx, listed)
+		if err != nil {
+			return err
+		}
+		onlyPhones = f == phones
+	}
 	var event store.Event
 	err := d.Store.UpdateAttempt(ctx, workloadID, "", func(w *store.Workload, a *store.Assignment) (*store.Assignment, error) {
 		if w.Status.Terminal() {
 			return nil, errUnchanged
 		}
-		a, why := sweepAttempt(w, a, now, sweeping, d.attemptTimeout)
+		a, why := sweepAttempt(w, a, now, sweeping, d.attemptTimeout, onlyPhones)
 		if why == "" {
 			return nil, errUnchanged
 		}
@@ -795,8 +826,9 @@ func (d *D) sweepBuild(ctx context.Context, workloadID string, now time.Time, sw
 }
 
 // sweepAttempt changes w and its newest attempt a if a limit has passed. It returns
-// the attempt if that has changed too, and the reason, "" if nothing has changed.
-func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweeping, attemptTimeout time.Duration) (*store.Assignment, string) {
+// the attempt if that has changed too, and the reason, "" if nothing has changed. onlyPhones: w
+// waits, and nothing but phones in use is in its way.
+func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweeping, attemptTimeout time.Duration, onlyPhones bool) (*store.Assignment, string) {
 	if a != nil && a.LatestStatus.Terminal() && !waiting(w, a) {
 		endWithAttempt(w, a, now)
 		return nil, w.Result.Note
@@ -814,6 +846,10 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		}
 		if sweeping < RestartGrace || now.Before(until) {
 			return nil, ""
+		}
+		if onlyPhones {
+			why = fmt.Sprintf("%d hours after it was submitted %s. That is no fault of the build: submit it again",
+				int(now.Sub(w.SubmittedAt).Hours()), takenByPhones)
 		}
 		return nil, giveUp(w, store.StatusRejected, now, why)
 	}

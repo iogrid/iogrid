@@ -363,3 +363,108 @@ func TestMemory_DemosFirstNotForEver(t *testing.T) {
 		})
 	}
 }
+
+const phonesHaveThem = "all places are taken by phones in use; it starts when one is ended"
+
+// A phone runs until the one who uses it ends it. A build that waits only for that says so. What
+// waits for a build, or for a Mac that has room, says what it said before.
+func TestMemory_OnlyPhonesInTheWay(t *testing.T) {
+	iphone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d) }
+	onIPhone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d, "demo=true") }
+	onAndroid := func(e *buildEnv, d *D) *store.Workload { return e.android(d, 4096, demo) }
+	big := func(e *buildEnv, d *D) *store.Workload { return e.android(d, 12288, nil) }
+	type order = func(e *buildEnv, d *D) *store.Workload
+	const macFree, machineFree = "it waits for a free Mac", "it waits for a free machine"
+	for _, c := range []struct {
+		name   string
+		places int
+		run    []order
+		waits  order
+		why    string
+	}{
+		{"one place, a phone", 1, []order{onIPhone}, iphone, phonesHaveThem},
+		{"one place, a build", 1, []order{iphone}, iphone, macFree},
+		{"two phones on two places", 2, []order{onAndroid, onAndroid}, iphone, phonesHaveThem},
+		{"a place free, its memory with a phone", 2, []order{onIPhone}, iphone, phonesHaveThem},
+		{"the big one beside the smallest phone", 2, []order{onAndroid}, big, phonesHaveThem},
+		{"a phone and a build: the build ends by itself", 2, []order{iphone, onAndroid}, iphone, macFree},
+		{"a phone and a build, and the phone alone is too much", 2, []order{iphone, onAndroid}, big, phonesHaveThem},
+		{"two builds", 2, []order{iphone, func(e *buildEnv, d *D) *store.Workload { return e.android(d, 4096, nil) }}, big, machineFree},
+		{"one phone that waits for another", 2, []order{onIPhone}, onIPhone, phonesHaveThem},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			d.BuildsPerMac, d.DemosWait = c.places, DemosWaitNever
+			e.trusted["mac-1"], e.trusted["mac-2"] = Trust{Trusted: true}, Trust{Trusted: true}
+			mac := e.androidMac("mac-1", c.places, 12288)
+			mac.MachinesMiB = 12288
+			var orders []*store.Workload
+			for _, one := range c.run {
+				orders = append(orders, one(e, d))
+			}
+			for _, a := range e.gets(d, mac, orders...) {
+				e.report(d, a, store.StatusRunning)
+			}
+			for _, w := range orders {
+				mac.MemoryMiB -= w.BuildMemoryMiB()
+			}
+			w := c.waits(e, d)
+			e.gets(d, mac)
+			e.waits(d, w, 1, c.why)
+
+			// A second Mac without a phone: it is that one that the build waits for.
+			other := e.androidMac("mac-2", c.places, 12288)
+			other.MachinesMiB = 12288
+			e.gets(d, other, w)
+		})
+	}
+}
+
+// After 24 hours the line lets it go, as every order. The reason says what was in the way. The
+// phone runs on: nothing here ends it.
+func TestMemory_ADayBehindAPhone(t *testing.T) {
+	const ofPhones = " hours after it was submitted all places are taken by phones in use. " +
+		"That is no fault of the build: submit it again"
+	iphone := func(e *buildEnv, d *D) *store.Workload { return e.submit(d) }
+	for _, c := range []struct {
+		name   string
+		inUse  string // the label of what runs on the Mac
+		order  func(e *buildEnv, d *D) *store.Workload
+		gaveUp time.Duration // when another Mac gives it back, 0 if none does
+		wants  string
+	}{
+		{"a phone", "demo=true", iphone, 0, "24" + ofPhones},
+		{"a phone, an order for Android", "demo=true", func(e *buildEnv, d *D) *store.Workload { return e.android(d, 12288, nil) }, 0, "24" + ofPhones},
+		{"a phone, and another Mac gave it back", "demo=true", iphone, 20 * time.Hour, "28" + ofPhones},
+		{"a build", "demo=false", iphone, 0, "no Mac picked the build up within 24h0m0s; it never started, submit it again"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.twoPlaces(DemosWaitNever)
+			// Two years, in seconds: what never ends by itself.
+			first := e.submit(d, c.inUse, "timeout_secs=63072000")
+			inUse := e.gets(d, e.mac16("mac-1", 12288), first)[0]
+			e.report(d, inUse, store.StatusRunning)
+			w := c.order(e, d)
+			e.sweep(d)
+
+			left := PlaceWithin
+			if c.gaveUp > 0 {
+				e.elapsed, left = c.gaveUp, WaitAgain
+				e.giveBack(d, e.gets(d, e.mac16("mac-2", 12288), w)[0], true)
+			}
+			for _, wait := range []time.Duration{left - time.Minute, 2 * time.Minute} {
+				e.want(w, store.StatusQueued)
+				e.elapsed += wait
+				e.gets(d, e.mac16("mac-1", 4096))
+				e.seen(d, inUse)
+				e.sweep(d)
+			}
+			if got := e.want(w, store.StatusRejected); got.Result.Note != c.wants || !got.Result.Abandoned {
+				t.Errorf("result %+v, want %q", got.Result, c.wants)
+			}
+			e.want(first, store.StatusRunning)
+		})
+	}
+}

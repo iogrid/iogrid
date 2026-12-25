@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::build_poller::{spawn_build_poller, BuildPollerConfig};
-use super::images::{in_words, Broken, Images, Job, Ready, Record};
+use super::images::{in_words, Broken, Images, Job, Ready, Record, WAITS};
 use super::mac::Outside;
 use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
@@ -2608,9 +2608,12 @@ async fn a_look_has_no_build_beside_it() {
     let builds = async {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(mac.count("clone"), 0);
-        // The next turn is that of the look.
-        images.place_for_a_build().unwrap_err();
+        // One more may begin meanwhile, and the look waits for that one too.
+        let another = images.place_for_a_build().unwrap();
         drop(build);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(mac.count("clone"), 0);
+        drop(another);
     };
     let (looked, ()) = tokio::join!(look, builds);
     looked.unwrap();
@@ -3451,24 +3454,11 @@ async fn an_image_is_made_only_while_no_build_runs() {
     mac.has_xcode("26.5", "17F42");
     let images = Images::new(&mac.settings());
     let job = xcode_of(&images).await;
-    let waits = || {
-        images
-            .job()
-            .is_some_and(|j| j.contains("until the running build is over"))
-    };
+    let waits = || images.job().is_some_and(|j| j.contains(WAITS));
     let build_ends = async {
         wait_for("the making", waits).await;
-        // It has the next turn.
-        let NotReady::Preparing(why) = images.place_for_a_build().unwrap_err() else {
-            panic!("it is no trouble")
-        };
-        assert!(why.contains("waits until"), "{why}");
-        let says = || {
-            let seen = service.seen();
-            let last = seen.polls.last().unwrap();
-            last.contains("&cannot_build=preparing%3A+the+image+waits+until")
-        };
-        wait_for("the word for the customer", says).await;
+        // It keeps nobody away while it waits.
+        images.place_for_a_build().unwrap();
         assert!(!mac.read("calls").contains(
             "run --no-graphics --no-clipboard --no-audio \
              --net-softnet-block=@host,224.0.0.0/4,203.0.113.64/27,out proto tcp port 25 --dir"
