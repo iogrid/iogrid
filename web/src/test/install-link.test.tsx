@@ -73,12 +73,12 @@ afterEach(() => {
 describe("a link that can be used", () => {
   it("shows the app, and only looks at the link", async () => {
     await open(`#${REFERENCE}`);
-    expect(heading()).toHaveTextContent("Your app is ready for your iPhone");
+    expect(heading()).toHaveTextContent("Your app is ready for your phone");
     expect(text()).toContain("AppMy Demo");
     expect(screen.getByText("My Demo").tagName).toBe("BDI"); // a name in Hebrew does not turn what is beside it
     expect(text()).toContain("Size60.0 MB");
     expect(text()).toContain("NeedsiOS 17.0 or later");
-    expect(text()).toContain("The app that installs it is not out yet. Keep this link: it is good until Saturday 26 December at 04:07.");
+    expect(text()).toContain("The app that installs it is not out yet. Keep this link: it is good until Saturday 26 December at 04:07. It works once, for one iPhone.");
     expect(text()).toContain("Have you not built an app? Then this link is not for you. Do not install it, whatever its name says.");
     expect(screen.queryByRole("button", { name: /open/i })).toBeNull();
 
@@ -156,7 +156,7 @@ describe("a link that can be used", () => {
   it("says where the app is, once there is a place", async () => {
     await open(`#${REFERENCE}`, "b", "https://store.example/app");
     expect(screen.getByRole("link", { name: "Get the app" })).toHaveAttribute("href", "https://store.example/app");
-    expect(text()).toContain("Then go back to where you found this link and tap it once more. It is good until Saturday 26 December at 04:07.");
+    expect(text()).toContain("Then go back to where you found this link and tap it once more: it is good until Saturday 26 December at 04:07.");
     expect(text()).not.toContain("not out yet");
   });
 });
@@ -292,9 +292,12 @@ describe("without an answer", () => {
     html.innerHTML = renderToStaticMarkup(<InstallLink at="i" buildUrl="https://build.example" appUrl="" />);
     const said = html.textContent!;
     expect(html.querySelector("h1")).toHaveTextContent("Somebody shares an app with you");
-    expect(said).toContain("This link brings an app of somebody else to your iPhone.");
+    expect(said).toContain("This link brings an app of somebody else to your phone.");
+    const visible = html.cloneNode(true) as HTMLElement;
+    visible.querySelectorAll("[aria-hidden]").forEach((e) => e.remove());
+    expect(visible.textContent, "nobody knows yet for which phone").not.toMatch(/iPhone|Android/);
     expect(said).toContain("Keep this link: it is good for 24 hours after it was made.");
-    expect(html.querySelector("noscript")).toHaveTextContent("Without JavaScript this page cannot show the app and cannot copy the link.");
+    expect(html.querySelector("noscript")).toHaveTextContent("Without JavaScript this page cannot show the app, get it or copy the link.");
     expect([...html.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["App", "Size", "Needs"]);
     expect(html.querySelectorAll("dd > [aria-hidden]")).toHaveLength(3);
   });
@@ -397,7 +400,7 @@ describe("on another device", () => {
     await open(`#${REFERENCE}`); // jsdom is no iPhone
     expect(text()).toContain("This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.");
     expect(text()).not.toContain("paste the link there");
-    expect(text()).toContain("Or copy the link, and send it to your iPhone.");
+    expect(text()).toContain("Or copy the link, and send it to your phone.");
     expect(text()).not.toContain("so that you find it again");
     const code = screen.getByRole("img", { name: "QR code of this link", hidden: true });
     expect(code.querySelectorAll("path")).toHaveLength(2);
@@ -406,7 +409,7 @@ describe("on another device", () => {
 
 describe("the preview in a messenger", () => {
   it.each<[At, string]>([
-    ["b", "Your app is ready for your iPhone"],
+    ["b", "Your app is ready for your phone"],
     ["i", "Somebody shares an app with you"],
   ])("is the same for everybody at /install/%s, and names no address", (at, title) => {
     const m = previewOf(at);
