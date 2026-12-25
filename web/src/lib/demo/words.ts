@@ -48,7 +48,7 @@ export const REFUSALS: Record<string, Words> = {
   ),
   link_used_up: say("This link has been used up.", "It has been used the maximum number of times. Ask for a new one.", false),
   app_gone: say("This app is no longer available.", "Its maker has to build it again and give you a new link.", false),
-  already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you on another page, continue there, or wait five minutes."),
+  already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you on another page, continue there, or wait a few minutes."),
   too_many_for_workspace: say("This maker has too many demos.", "Too many are running right now, or too many were started today. Please try again later."),
   busy: say("Too many people are here right now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),
@@ -63,7 +63,7 @@ export const UNKNOWN = say("This demo no longer exists.", "It has ended, and its
 /** He pressed "End", and nobody has said yet that it is so: without him the machine is deleted as well. */
 export const UNHEARD = say(
   "You have ended the demo.",
-  "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted within five minutes, along with everything you typed.",
+  "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted in a few minutes, along with everything you typed.",
 );
 
 /** What the phone is called. */
@@ -128,10 +128,12 @@ export function isKept({ state, away_seconds: away }: DemoState): string {
   return away ? ` We will keep ${state === "waiting" ? "your place" : "your app"} for ${long(away)}.` : "";
 }
 
-/** 0:07, 12:30 */
+/** 0:07, 59:53, 1:02:05 */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const [hours, minutes] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
+  return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(s % 60)}`;
 }
 
 /** For the line, where there is no time left to say: in whole minutes, and never less than the server says. */

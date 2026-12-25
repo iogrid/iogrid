@@ -575,12 +575,16 @@ describe("a phone that was away", () => {
     expect(kept()).toBeNull();
   });
 
-  it("does not look for one that is long over", async () => {
+  it("finds one that lasts an hour after a long wait, but does not look for one that is long over", async () => {
     isPhone();
     open(`#${REFERENCE}`);
     await press("Start");
     thrownAway();
-    vi.useFakeTimers({ now: Date.now() + 61 * 60_000 });
+    vi.useFakeTimers({ now: Date.now() + 110 * 60_000 });
+    open("");
+    expect(Socket.all).toHaveLength(2);
+    thrownAway();
+    vi.setSystemTime(Date.now() + 5 * 60 * 60_000);
     open(`#${REFERENCE}`);
     expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
     expect(kept()).toBeNull();
@@ -905,7 +909,7 @@ describe("a demo", () => {
     expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
     await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
     expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
-    expect(screen.getByText(/not heard back yet.* deleted within five minutes/)).toBeVisible();
+    expect(screen.getByText(/not heard back yet.* deleted in a few minutes/)).toBeVisible();
   });
 
   it("open in another tab: here or there", async () => {

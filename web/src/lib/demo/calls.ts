@@ -26,8 +26,8 @@ export const socketUrl = (base: string, id: string) =>
   `${base.replace(/^http/, "ws")}/v1/demos/${encodeURIComponent(id)}/view`;
 
 const PLACE = "iogrid-demo";
-/** No demo lasts longer, with all the waiting before it. */
-const KEPT_FOR = 60 * 60_000;
+/** No demo lasts longer, with all the waiting before it: how long it may last is a setting of the service. */
+const KEPT_FOR = 3 * 60 * 60_000;
 
 /** What this tab knows. It is gone with the tab, and other tabs do not see it; but see `remember`. */
 export interface Memory {

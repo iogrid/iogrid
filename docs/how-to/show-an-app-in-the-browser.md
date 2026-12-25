@@ -99,7 +99,8 @@ ticks **Send everything through iogrid instead**. The owner of a Mac can switch 
 
 On a phone the page keeps the screen on. Whoever leaves it finds his place in the line again for 5 minutes, and his app for 2.
 
-A demo lasts 10 minutes, and ends after 2 minutes without a touch. A simulated iPhone has no camera, no push messages,
+How long a demo lasts, and after how long without a touch it ends, are settings of the service. The page counts the time
+that is left, and warns him before a demo ends for want of a touch. A simulated iPhone has no camera, no push messages,
 no VPN and no phone calls.
 
 ## Limits and cost

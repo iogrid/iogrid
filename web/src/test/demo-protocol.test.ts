@@ -346,6 +346,6 @@ describe("words", () => {
     expect(startTakes({ ...s, start_up_to_seconds: 61 }), "never less than the truth").toMatch(/up to 2 minutes to start\.$/);
     expect(startTakes({ ...s, start_up_to_seconds: 44 })).toMatch(/up to a minute to start\.$/);
     expect(startTakes(s)).toBe("");
-    expect([clock(7), clock(750), clock(-1)]).toEqual(["0:07", "12:30", "0:00"]);
+    expect([-1, 7, 750, 3593, 3599.6, 3725, 36_000].map(clock)).toEqual(["0:00", "0:07", "12:30", "59:53", "1:00:00", "1:02:05", "10:00:00"]);
   });
 });
