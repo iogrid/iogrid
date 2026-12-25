@@ -14,12 +14,14 @@ const dashboard: ProviderDashboard = {
   } as unknown as ProviderDashboard["state"],
 };
 
+const earnings: { earned: object; paying_out?: object } = { earned: { builds: 2, amount: "7500000000" } };
+
 vi.mock("@/lib/api", () => ({
   browserApi: () => ({
     get: async (path: string) =>
       path === "/api/v1/provide/dashboard"
         ? dashboard
-        : { earned: { builds: 2, amount: "7500000000" } },
+        : earnings,
   }),
 }));
 
@@ -31,12 +33,16 @@ describe("ProvideOverview", () => {
     expect(container).not.toHaveTextContent(/\bcaps?\b/i);
   });
 
-  it("shows what is earned, and says that nothing is paid out yet", async () => {
+  it.each([
+    ["not open", undefined],
+    ["open", { from: "1000000000", every_seconds: 600 }],
+  ])("shows what is earned, and whether it is paid out: %s", async (_, rule) => {
+    earnings.paying_out = rule;
     render(<ProvideOverview />);
     await screen.findByText("7.5 $GRID");
-    expect(screen.getByText("Earned").parentElement!.parentElement).toHaveTextContent(
-      "Paying out is not open yet.",
-    );
+    const card = expect(screen.getByText("Earned").parentElement!.parentElement);
+    card.toHaveTextContent("Your share of the builds.");
+    (rule ? card.not : card).toHaveTextContent("Paying out is not open yet.");
     expect(screen.queryByText(/earnings this month|payouts/i)).toBeNull();
   });
 });

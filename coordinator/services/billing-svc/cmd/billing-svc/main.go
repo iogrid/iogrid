@@ -93,6 +93,10 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("db migrations applied", slog.String("dir", "migrations"))
+	if err := store.GrantPayouts(ctx, pool); err != nil {
+		logger.Error("the rights of payout-svc could not be set", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 
 	st := store.New(pool)
 
