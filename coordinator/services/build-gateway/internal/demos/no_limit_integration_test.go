@@ -346,7 +346,8 @@ func TestHTTP_Phones(t *testing.T) {
 		header map[string]string
 		id     string
 		want   int
-	}{"without a key": {nil, d.ID, 401}, "with the key of somebody else": {foreign, d.ID, 404}, "no such phone": {mine, "x", 404}} {
+	}{"without a key": {nil, d.ID, 401}, "with the key of somebody else": {foreign, d.ID, 404}, "no such phone": {mine, "x", 404},
+		"an id with a zero in it": {mine, "%00", 404}, "an id that is no text": {mine, "%ff", 404}} {
 		if code, _, _ := (call{"DELETE", "/v1/demos/" + c.id, "", c.header}).to(h); code != c.want {
 			t.Errorf("%s: %d, want %d", name, code, c.want)
 		}

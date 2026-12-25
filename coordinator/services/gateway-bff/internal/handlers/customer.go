@@ -123,13 +123,15 @@ func (a *API) DeleteAPIKey(w http.ResponseWriter, r *http.Request) {
 // Passing the raw proto through writeJSON emitted `usage[]` with the wrong
 // per-record fields, so the usage page rendered empty (#635). We remap
 // here: per the proto comment, `quantity` is bytes for BANDWIDTH and
-// seconds for compute workloads, so it's split by type. (computeMillicpu‑
+// seconds for compute workloads, so it's split by type. A build's quantity is
+// its minutes; what they cost is not in here but in the ledger. (computeMillicpu‑
 // Seconds carries the metered seconds; true millicpu weighting needs the
 // rate card and is out of scope here.)
 type usageRow struct {
 	WorkloadType           int32  `json:"workloadType"`
 	Bytes                  string `json:"bytes"`
 	ComputeMillicpuSeconds string `json:"computeMillicpuSeconds"`
+	BuildMinutes           string `json:"buildMinutes"`
 	CostMicros             string `json:"costMicros"`
 	BucketStart            string `json:"bucketStart"`
 }
@@ -141,15 +143,16 @@ type usageListResponse struct {
 func usageRecordsToRows(records []*billingv1.UsageRecord) []usageRow {
 	rows := make([]usageRow, 0, len(records))
 	for _, u := range records {
-		var bytes, compute uint64
+		var bytes, compute, minutes uint64
 		switch u.GetType() {
 		case commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH:
 			bytes = u.GetQuantity()
 		case commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER,
-			commonv1.WorkloadType_WORKLOAD_TYPE_GPU,
-			commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
-			commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
+			commonv1.WorkloadType_WORKLOAD_TYPE_GPU:
 			compute = u.GetQuantity()
+		case commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
+			commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD:
+			minutes = u.GetQuantity()
 		}
 		bucket := ""
 		if ts := u.GetRecordedAt(); ts != nil {
@@ -159,6 +162,7 @@ func usageRecordsToRows(records []*billingv1.UsageRecord) []usageRow {
 			WorkloadType:           int32(u.GetType()),
 			Bytes:                  strconv.FormatUint(bytes, 10),
 			ComputeMillicpuSeconds: strconv.FormatUint(compute, 10),
+			BuildMinutes:           strconv.FormatUint(minutes, 10),
 			CostMicros:             strconv.FormatInt(u.GetCost().GetMicros(), 10),
 			BucketStart:            bucket,
 		})

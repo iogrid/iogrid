@@ -34,7 +34,10 @@ export async function ledger(tmp: string, database: string, token: string) {
     LISTEN_ADDR: `127.0.0.1:${port}`,
     DATABASE_URL: db.href,
     IOGRID_SERVICE_TOKEN: token,
-    IOGRID_CREDIT_BUILDS_PER_HOUR: "1000", // the tests order in minutes what a customer orders in a day
+    // The tests order in minutes what a customer orders in a day, and leave much of it open.
+    IOGRID_CREDIT_BUILDS_PER_HOUR: "1000",
+    IOGRID_CREDIT_OPEN_BUILDS: "1000",
+    IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS: "1000",
   }, "/readyz");
   return {
     service,

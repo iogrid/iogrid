@@ -62,8 +62,8 @@ jobs:
   whole-way:
     name: iOS builds, the whole way
     runs-on: ubuntu-24.04
-    # Eight minutes on sixteen cores; on four, and with nothing in the cache, iogridd alone takes three more.
-    timeout-minutes: 22
+    # Thirteen minutes on sixteen cores (four of them credit that runs out); on four, and with nothing in the cache, iogridd alone takes three more.
+    timeout-minutes: 32
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
@@ -114,4 +114,4 @@ jobs:
           # iogridd is built for this run only.
           CARGO_INCREMENTAL: '0'
           CARGO_PROFILE_DEV_DEBUG: '0'
-        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 18m .
+        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 28m .

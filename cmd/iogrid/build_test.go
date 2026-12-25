@@ -765,7 +765,11 @@ func TestBuild_Cancel(t *testing.T) {
 		{"interrupted while watching", buildOptions{attach: "b1"}, true, exitCancelled, "DELETE /v1/builds/b1/lease"},
 		{"no Mac in time", buildOptions{command: "x", maxWait: 50 * time.Millisecond}, false, exitService, "DELETE /v1/builds/b1"},
 	} {
-		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"})
+		view := buildView{Status: "queued", QueuePosition: 2, WaitingReason: "no trusted Mac is connected"}
+		if c.opts.attach != "" {
+			view.Status = "awaiting_credit" // only who watches it can meet it before its credit is known
+		}
+		s, client, said := startService(t, view)
 		s.hang, s.warning = true, "there may be too little room"
 		c.opts.dir = t.TempDir()
 		write(t, c.opts.dir, "a", "x")
