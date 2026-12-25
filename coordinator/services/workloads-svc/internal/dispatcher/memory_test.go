@@ -178,6 +178,29 @@ func TestMemory_OneThatWaitsForAnotherMac(t *testing.T) {
 	e.gets(d, e.mac16("mac-1", 12288), small)
 }
 
+// The visitor of a demo waits for a build only if there is no memory for him beside it.
+func TestMemory_BuildsBeforeADemo(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		build       func(e *buildEnv, d *D) *store.Workload
+		free, wants int
+	}{
+		{"beside one for the iPhone", func(e *buildEnv, d *D) *store.Workload { return e.submit(d) }, 4096, 0},
+		{"beside a big one for Android", func(e *buildEnv, d *D) *store.Workload { return e.android(d, 12288, nil) }, 0, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.twoPlaces(DemosFirst)
+			e.report(d, e.gets(d, e.mac16("mac-1", 12288), c.build(e, d))[0], store.StatusRunning)
+			e.gets(d, e.mac16("mac-1", c.free))
+			before, next, err := d.BuildsBefore(bg, e.android(d, 4096, demo))
+			if err != nil || before != c.wants || next != c.wants {
+				t.Errorf("before the demo %d and before the next one %d, want %d (%v)", before, next, c.wants, err)
+			}
+		})
+	}
+}
+
 // claimLate lets something happen between what a poll has read and its first claim.
 type claimLate struct {
 	store.Store
