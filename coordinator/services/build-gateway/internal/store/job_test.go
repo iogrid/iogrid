@@ -17,7 +17,7 @@ func TestPersistedJob_EveryFieldSurvives(t *testing.T) {
 		Source: "upload", SourceKey: "k", SourceSHA256: "s", SourceSize: 1, SourceSeenAt: &now, QueuedAt: &now,
 		TimeoutSecs: 2, LeaseSecs: 3, SeenAt: &now, ArtifactPaths: []string{"a"}, ResultsNote: "n", HasSecrets: true, NeedsVM: true, DemoID: "d", KeepUntil: &now,
 		Artifacts:   []builds.Artifact{{Name: "x", SizeBytes: 3, Key: "k", ContentType: "c", SHA256: "s", UploadedAt: now, BuildID: "b", ProviderID: "p", AttemptID: "a", Round: 1}},
-		StoreFailed: map[string]string{"source": "why"}, GivenBack: 1, PurgedAt: &now,
+		StoreFailed: map[string]string{"source": "why"}, GivenBack: 1, Purging: true, PurgedAt: &now,
 	}
 	for v, i := reflect.ValueOf(in), 0; i < v.NumField(); i++ {
 		// SealedSecrets has a table of its own.

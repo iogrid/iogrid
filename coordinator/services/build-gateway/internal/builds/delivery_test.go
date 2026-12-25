@@ -1045,6 +1045,69 @@ func TestLog_LinesAreNumberedWithoutGaps(t *testing.T) {
 	}
 }
 
+// meanwhile calls f once between the list of what is old and the deletion.
+type meanwhile struct {
+	builds.Store
+	f func()
+}
+
+func (s *meanwhile) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
+	list, err := s.Store.ListExpired(ctx, before, limit)
+	if f := s.f; f != nil {
+		s.f = nil
+		f()
+	}
+	return list, err
+}
+
+// duringDelete calls f while the files of a build are deleted.
+type duringDelete struct {
+	*s3artifact.InMemory
+	f func()
+}
+
+func (s duringDelete) DeletePrefix(ctx context.Context, prefix string) error {
+	s.f()
+	return s.InMemory.DeletePrefix(ctx, prefix)
+}
+
+// Somebody makes a link to the app in the moment in which its files are deleted. Either he is
+// first and they stay, or he hears that they are gone: never a link to nothing.
+func TestKeep_WhileItIsPurged(t *testing.T) {
+	e := newRestartEnv(t)
+	b := e.submitted(t, validSubmit())
+	if err := e.result(b.ID, "App.txt", "the app", 0); err != nil {
+		t.Fatal(err)
+	}
+	e.report(t, b.ID, builds.StatusFailed, 1)
+	e.clock.Advance(4 * 24 * time.Hour)
+	until := e.clock.Now().Add(24 * time.Hour)
+	var kept error
+	calls := 0
+	keep := func() { calls++; kept = e.gateway().Keep(bg, b.ID, &until) }
+	pod := func(store builds.Store, storage s3artifact.Storage) *builds.Service {
+		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage})
+	}
+	if err := pod(&meanwhile{e.store, keep}, e.files).Purge(bg); err != nil || kept != nil || calls != 1 {
+		t.Fatal(err, kept, calls)
+	}
+	if got := e.stored(t, b.ID); got.PurgedAt != nil || len(got.Artifacts) != 1 || len(e.files.Keys("")) != 1 {
+		t.Fatalf("a link needs them, and they are gone: %+v, %v", got, e.files.Keys(""))
+	}
+
+	e.clock.Advance(25 * time.Hour)
+	until = e.clock.Now().Add(24 * time.Hour)
+	if err := pod(e.store, duringDelete{e.files, keep}).Purge(bg); err != nil || calls != 2 {
+		t.Fatal(err, calls)
+	}
+	if !errors.Is(kept, builds.ErrNoSuchFile) {
+		t.Errorf("a link to files that are being deleted: %v", kept)
+	}
+	if got := e.stored(t, b.ID); got.PurgedAt == nil || len(e.files.Keys("")) != 0 {
+		t.Errorf("not deleted: %+v, %v", got, e.files.Keys(""))
+	}
+}
+
 // A link to a demo in the browser needs the results for longer than the retention time.
 func TestKeep(t *testing.T) {
 	e := newRestartEnv(t)

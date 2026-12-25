@@ -84,6 +84,7 @@ type persistedJob struct {
 	KeepUntil     *time.Time          `json:"keep_until,omitempty"`
 	StoreFailed   map[string]string   `json:"store_failed,omitempty"`
 	GivenBack     int                 `json:"given_back,omitempty"`
+	Purging       bool                `json:"purging,omitempty"`
 	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
 }
 
@@ -106,7 +107,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -120,7 +121,7 @@ func (p *persistedJob) toJob() builds.Job {
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
