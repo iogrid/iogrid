@@ -450,7 +450,7 @@ func start(ctx context.Context, c *buildClient, o *buildOptions, id *string) err
 	if err != nil {
 		var keys *keyFilesError
 		if errors.As(err, &keys) && o.platform == android {
-			return fmt.Errorf("%w\n  The key that signs your app stays with you: the build returns the app without a\n  signature, and you sign it at home.", err)
+			return fmt.Errorf("%w\n  The key that signs your app stays with you: the build returns the app without a\n  signature, and you sign it at home", err)
 		}
 		return err
 	}

@@ -156,7 +156,7 @@ func TestAndroid_KeysInTheSource(t *testing.T) {
 				t.Errorf("%s: the message shows the password", c.Path)
 			}
 			if src != nil {
-				os.Remove(src.path)
+				_ = os.Remove(src.path)
 			}
 		}
 	}
