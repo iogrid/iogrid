@@ -146,6 +146,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, begun_at IS N
 			if err != nil {
 				return err
 			}
+			s.awake(time.Now()) // the database has answered. workloads-svc may take its time now, and that is no gap
 			switch {
 			case b.Status.Terminal():
 				why := StartFailed

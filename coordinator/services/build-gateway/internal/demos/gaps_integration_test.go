@@ -3,13 +3,16 @@
 package demos
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
@@ -222,4 +225,47 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// slowMacs is a workloads-svc that takes its time.
+type slowMacs struct {
+	workloadclient.Dispatcher
+	takes time.Duration
+}
+
+func (s slowMacs) Lookup(ctx context.Context, id string) (workloadclient.State, error) {
+	select {
+	case <-time.After(s.takes):
+		return s.Dispatcher.Lookup(ctx, id)
+	case <-ctx.Done():
+		return workloadclient.State{}, ctx.Err()
+	}
+}
+
+// Two phones run, and workloads-svc needs long for each question. That is no outage of the database: who has left the line loses his place
+// all the same.
+func TestExpire_SlowRounds(t *testing.T) {
+	e := newEnv(t)
+	e.limits.OpenPerSpace, e.limits.Orders = 9, 9
+	start := func() *Started { _, reference := e.link(maker); return e.start(reference) }
+	for range 2 {
+		e.phone(start())
+	}
+	left := start()
+	e.ago(left.ID, 20*time.Minute)
+
+	e.limits.Lease, e.limits.settle, e.limits.Orders = 4*time.Second, 3*time.Second, 1 // a gap is what is longer than 2 s
+	sealer, err := builds.NewSealer("0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.builds = builds.NewService(builds.Options{Android: true, Store: store.NewPostgres(e.pool, nil), Dispatcher: slowMacs{e.macs, 1200 * time.Millisecond},
+		Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
+	ctx, stop := context.WithTimeout(bg, 30*time.Second)
+	defer stop()
+	go e.pod().Run(ctx)
+	for ctx.Err() == nil && e.state(left).State != Ended {
+		time.Sleep(100 * time.Millisecond)
+	}
+	e.ended(left, Left)
 }
