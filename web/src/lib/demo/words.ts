@@ -1,5 +1,6 @@
 import { platformOf, type Platform } from "@/lib/platform";
 
+import type { Step } from "./progress";
 import type { DemoState } from "./protocol";
 
 /** What the page says. One place, so that each word of the server has a sentence. */
@@ -64,16 +65,17 @@ export const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(
 export const NOT_IN_THE_ANDROID_PHONE =
   "This Android phone has no Google services: signing in with Google, Google Maps and purchases do not work here. A video inside the app can stay black. That is because of this phone, not of the app.";
 
-/** The states of the device while there is no picture. How long all of them can take: startTakes. */
-const STEPS: Record<string, string> = {
+/** The states of the device while there is no picture. */
+const DEVICE: Record<string, string> = {
   installing: "The app is being installed.",
   launching: "The app is opening.",
   running: "The first picture is on its way.",
+  app_stopped: "The first picture is on its way.",
 };
 
 /** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
 export const NOT_THERE: Record<string, string> = {
-  launching: STEPS.launching!,
+  launching: DEVICE.launching!,
   app_stopped: "The app has stopped. Press “Start the app again”.",
 };
 
@@ -81,7 +83,7 @@ export const NOT_THERE: Record<string, string> = {
 export function waitingFor(s: DemoState, device?: string): string {
   if (s.state !== "waiting") {
     if (device === "booting") return `The simulated ${phoneOf(s)} is starting up.`;
-    return (device && STEPS[device]) || "A Mac is preparing a fresh machine for you.";
+    return (device && DEVICE[device]) || "A Mac is preparing a fresh machine for you.";
   }
   const { builds_before: n } = s;
   const builds = n === 1 ? "1 build is ahead of you" : n ? `${n} builds are ahead of you` : "";
@@ -123,10 +125,31 @@ export function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** How long it can take, in whole minutes and never less than the server says. */
-export function startTakes({ state, start_up_to_seconds: seconds }: DemoState): string {
+/** For the line, where there is no time left to say: in whole minutes, and never less than the server says. */
+export function startTakes({ start_up_to_seconds: seconds }: DemoState): string {
   if (!seconds) return "";
   const minutes = Math.ceil(seconds / 60);
-  const upTo = `can take up to ${minutes === 1 ? "a minute" : `${minutes} minutes`} to start.`;
-  return state === "waiting" ? `Once a Mac is working for you, it ${upTo}` : `It ${upTo}`;
+  return `Once a Mac is working for you, it can take up to ${minutes === 1 ? "a minute" : `${minutes} minutes`} to start.`;
 }
+
+/** The steps under the bar. Each reads well before, while and after it happens. */
+export const STEP_NAMES: Record<Step, string> = {
+  line: "In line",
+  machine: "Fresh machine",
+  phone: "Phone starts",
+  install: "App installs",
+  open: "App opens",
+};
+
+/** What a start still takes, as exact as a guess can be. */
+export function timeLeft(seconds: number): string {
+  if (seconds <= 5) return "Almost there";
+  if (seconds <= 50) return `About ${Math.ceil(seconds / 10) * 10} seconds left`;
+  if (seconds <= 75) return "About 1 minute left";
+  return seconds < 105 ? "About 90 seconds left" : `About ${Math.round(seconds / 60)} minutes left`;
+}
+
+/** Instead of a time that would be made up. */
+export const TAKES_LONGER = "This takes longer than usual";
+/** The server ends a start that brings no picture (`start_failed`). */
+export const TELLS_YOU = "If the app does not start, this page tells you.";

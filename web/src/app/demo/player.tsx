@@ -6,10 +6,11 @@ import { ArrowLeft, Hand, Keyboard, Power, RefreshCw, RotateCw } from "lucide-re
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FocusedHeading } from "@/components/visitor-message";
-import { demoState, isPhone, socketUrl } from "@/lib/demo/calls";
+import { demoState, isPhone, keepStart, recall, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Fingers, other, type Point } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
+import { goOn, isLate, type Progress } from "@/lib/demo/progress";
 import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
@@ -19,6 +20,7 @@ import {
   NOT_THERE,
   REASONS,
   REFUSALS,
+  TAKES_LONGER,
   UNHEARD,
   UNKNOWN,
   WHAT_A_BUILD_IS,
@@ -31,7 +33,10 @@ import {
   type Words,
 } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
+import { useTitle } from "@/lib/use-title";
 import { cn } from "@/lib/utils";
+
+import { StartBar } from "./start-bar";
 
 interface Props {
   buildUrl: string;
@@ -61,6 +66,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
+  const [progress, setProgress] = React.useState(() => goOn(recall().start, Date.now(), first));
   /** He wants the app started again, and the device has not answered yet: it may be at something else. */
   const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
@@ -160,6 +166,17 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
     };
   }, [buildUrl, id, viewerKey, apart, tell]);
 
+  React.useEffect(() => {
+    if (picture) return;
+    const look = () => setProgress((was) => goOn(was, Date.now(), state, device));
+    look();
+    const t = setInterval(look, 1000);
+    return () => clearInterval(t);
+  }, [picture, state, device]);
+  React.useEffect(() => {
+    if (progress && progress.step !== recall().start?.step) keepStart(progress);
+  }, [progress]);
+
   // Also when the line comes back.
   React.useEffect(() => {
     if (ending && lost === 0) tell({ t: "end" });
@@ -175,10 +192,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   const app = state?.app ?? "The app";
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
-  React.useEffect(() => {
-    const now = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting";
-    document.title = `${now} — iogrid`;
-  }, [idle, picture, waits, app]);
+  useTitle(idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting");
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -192,6 +206,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
   }, [keys]);
 
   const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
+  const late = progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
   const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
   const wide = hello !== undefined && hello.width > hello.height;
@@ -204,7 +219,11 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       )}
     >
       <p role="status" className="sr-only">
-        {lost > 1 ? "The connection was lost. We are trying again." : picture ? (notThere ?? `${app} is running.`) : happens}
+        {lost > 1
+          ? "The connection was lost. We are trying again."
+          : picture
+            ? (notThere ?? `${app} is running.`)
+            : `${happens}${late ? ` ${TAKES_LONGER}.` : ""}`}
       </p>
 
       <div className="lg:col-start-2">
@@ -234,7 +253,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
         </Notices>
       </div>
 
-      {!picture && <Waiting state={state} happens={happens} held={held} />}
+      {!picture && <Waiting state={state} progress={progress} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
         <Phone ref={canvas} video={video} app={app} tell={tell} opens={picture && now === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
@@ -337,26 +356,24 @@ function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: num
   );
 }
 
-function Waiting({ state, happens, held }: { state?: DemoState & { at: number }; happens: string; held: boolean }) {
+interface WaitingProps {
+  state?: DemoState & { at: number };
+  progress?: Progress;
+  happens: string;
+  held: boolean;
+}
+
+function Waiting({ state, progress, happens, held }: WaitingProps) {
+  const inLine = state?.state === "waiting";
   return (
-    <div className="mt-6 rounded-lg border border-border p-6">
-      <p className="flex items-center gap-3 text-lg font-medium">
-        {/* Only while something is done for him: in the line nothing is. */}
-        {state?.state !== "waiting" && (
-          <span aria-hidden="true" className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
-        )}
-        {happens}
-      </p>
-      {state?.state === "waiting" && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
-      {state && (
-        <>
-          <p className="mt-4">
-            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
-          </p>
-          <p className="mt-1 text-muted-foreground">
-            {startTakes(state)} {state.state === "waiting" && A_WAIT_ENDS}
-          </p>
-        </>
+    <div className="mt-6 rounded-lg border border-border p-4 sm:p-6">
+      <p className="text-lg font-medium">{happens}</p>
+      {inLine && Boolean(state.builds_before) && <p className="mt-1 text-muted-foreground">{WHAT_A_BUILD_IS}</p>}
+      <StartBar progress={progress} />
+      {inLine && (
+        <p className="mt-4 text-sm text-muted-foreground">
+          {startTakes(state)} {A_WAIT_ENDS} You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
+        </p>
       )}
       {state && <p className="mt-4 text-sm">{stayHere(state, isPhone(), held)}</p>}
       {state && platformOf(state) === "android" && <p className="mt-4 text-sm">{NOT_IN_THE_ANDROID_PHONE}</p>}

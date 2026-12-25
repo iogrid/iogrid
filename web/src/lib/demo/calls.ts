@@ -1,5 +1,6 @@
 import { call, isObject, referenceIn } from "@/lib/visitor-call";
 
+import type { Progress } from "./progress";
 import { isDemoState, type DemoState } from "./protocol";
 
 /** The calls of a visitor (docs/how-to/show-an-app-in-the-browser.md). */
@@ -36,6 +37,8 @@ export interface Memory {
   /** The demo that this tab has started. */
   id?: string;
   key?: string;
+  /** How far its start was when the last step began, so that a page that is loaded again does not begin at zero. */
+  start?: Progress;
 }
 
 function read(from: () => Storage): Memory & { at?: number } {
@@ -65,6 +68,18 @@ export function remember(m: Memory): void {
     else if (id && id === read(() => localStorage).id) localStorage.removeItem(PLACE);
   } catch {
     // The browser keeps nothing for this page. Then a reload needs the link again.
+  }
+}
+
+/** Outside of the tab only where this demo is kept already: another tab can have a newer one. */
+export function keepStart(start: Progress): void {
+  const m = { ...recall(), start };
+  try {
+    sessionStorage.setItem(PLACE, JSON.stringify(m));
+    const kept = read(() => localStorage);
+    if (m.id && m.id === kept.id) localStorage.setItem(PLACE, JSON.stringify({ ...kept, start }));
+  } catch {
+    // Then a page that is loaded again begins with the step that is on.
   }
 }
 

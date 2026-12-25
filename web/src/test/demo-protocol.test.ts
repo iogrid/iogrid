@@ -299,12 +299,11 @@ describe("words", () => {
     expect(waitingFor({ ...starting, platform: "watch" }, "booting"), "an unknown word is no iPhone").toBe("The simulated phone is starting up.");
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
-    expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
+    for (const its of ["running", "app_stopped"]) expect(waitingFor(starting, its)).toBe("The first picture is on its way.");
     expect(startTakes({ ...s, start_up_to_seconds: 240 })).toBe("Once a Mac is working for you, it can take up to 4 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 240 })).toBe("It can take up to 4 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 61 }), "never less than the truth").toBe("It can take up to 2 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 44 })).toBe("It can take up to a minute to start.");
-    expect(startTakes(starting)).toBe("");
+    expect(startTakes({ ...s, start_up_to_seconds: 61 }), "never less than the truth").toMatch(/up to 2 minutes to start\.$/);
+    expect(startTakes({ ...s, start_up_to_seconds: 44 })).toMatch(/up to a minute to start\.$/);
+    expect(startTakes(s)).toBe("");
     expect([clock(7), clock(750), clock(-1)]).toEqual(["0:07", "12:30", "0:00"]);
   });
 });

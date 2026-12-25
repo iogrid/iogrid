@@ -74,8 +74,11 @@ a new link.
 
 A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
-first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes
-today. The page says less by itself when the last starts were faster. He taps and swipes with
+first. In the line he also reads for how long he has waited, and how long the start can take: up
+to 4 minutes today, and less by itself when the last starts were faster. Nobody knows how long the
+line takes, so there is no time for it. As soon as a Mac works for him, a bar fills: it names the
+steps (fresh machine, phone starts, app installs, app opens) and says about how long the rest takes.
+Then he taps and swipes with
 the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot

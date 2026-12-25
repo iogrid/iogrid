@@ -347,17 +347,78 @@ describe("a demo", () => {
     say({ t: "demo", ...demo, state: "starting", start_up_to_seconds: 240 });
     say({ t: "state", state: "installing" });
     expect(screen.getByRole("status")).toHaveTextContent("The app is being installed.");
-    expect(screen.getByText("It can take up to 4 minutes to start.")).toBeVisible();
+    expect(screen.queryByText(/4 minutes/), "the bar says it better").toBeNull();
+    expect(screen.queryByRole("timer"), "no clock counts up").toBeNull();
+  });
+
+  /** The bar as a screen reader has it, and the step that is marked. */
+  const bar = () => {
+    const at = screen.getByRole("progressbar", { name: "Start of the demo" });
+    const step = screen.queryAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step");
+    return [at.getAttribute("aria-valuenow"), at.getAttribute("aria-valuetext"), ...step.map((li) => li.textContent)];
+  };
+  const pass = (seconds: number) => act(() => void vi.advanceTimersByTime(seconds * 1000));
+
+  it("has a bar with the step and the time that is left, and says it when that takes longer", async () => {
+    vi.useFakeTimers();
+    say({ t: "demo", ...demo });
+    expect(bar(), "nobody knows how long the line takes").toEqual([null, "In line. The bar starts when a Mac is working for you.", "In line"]);
+    pass(600);
+    expect(bar()[0]).toBeNull();
+    say({ t: "demo", ...demo, state: "starting" });
+    expect(bar()).toEqual(["0", "Fresh machine. About 90 seconds left.", "Fresh machine"]);
+    pass(20);
+    expect(bar()).toEqual(["19", "Fresh machine. About 90 seconds left.", "Fresh machine"]);
+    say({ t: "state", state: "booting" });
+    expect(bar()).toEqual(["34", "Phone starts. About 1 minute left.", "Phone starts"]);
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["In line: done", "Fresh machine: done", "Phone starts", "App installs", "App opens"]);
+    expect(screen.getByRole("status")).toHaveTextContent(/^The simulated iPhone is starting up\.$/);
+    pass(80);
+    expect(bar()[1]).toBe("Phone starts. This takes longer than usual.");
+    expect(screen.getByText(/If the app does not start, this page tells you\./)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(/^The simulated iPhone is starting up\. This takes longer than usual\.$/);
+    expect(Number(bar()[0])).toBeLessThan(95);
+    say({ t: "state", state: "launching" });
+    expect(bar()).toEqual(["95", "App opens. Almost there.", "App opens"]);
+    say({ t: "state", state: "running" });
+    pass(1);
+    expect(bar()[2]).toBe("App opens");
+    vi.useRealTimers();
+    await picture();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("the bar goes on where it was after a reload, and begins anew with another demo", async () => {
+    vi.useFakeTimers();
+    say({ t: "demo", ...demo, platform: "android", state: "starting" });
+    pass(12);
+    say({ t: "state", state: "booting" });
+    pass(7);
+    const before = bar();
+    expect(before).toEqual(["62", "Phone starts. About 20 seconds left.", "Phone starts"]);
+    cleanup();
+    open("");
+    expect(Socket.all).toHaveLength(2);
+    expect(bar(), "before anybody has said a word").toEqual(before);
+    say({ t: "demo", ...demo, platform: "android", state: "starting" });
+    say({ t: "state", state: "booting" });
+    expect(bar()).toEqual(before);
+    say({ t: "demo", ...demo, state: "ended", reason: "device_lost" });
+    vi.useRealTimers();
+    await press("Start again");
+    expect(bar()[0]).toBeNull();
+    expect(screen.getByText("In line")).toBeVisible();
+    say({ t: "demo", ...demo, state: "starting" });
+    expect(bar()[0]).toBe("0");
   });
 
   it("says how many builds are before him, and shows no work where there is none", () => {
-    const works = () => document.querySelector(".animate-pulse");
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 3 });
     expect(screen.getByRole("status")).toHaveTextContent("3 builds are ahead of you.");
     expect(screen.getByText(/A build is an app that a Mac is putting together/)).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Waiting to start Shop");
     expect(document.title).toBe("Waiting for a Mac — iogrid");
-    expect(works()).toBeNull();
+    expect(bar()[0]).toBeNull();
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 0 });
     expect(screen.getByRole("status")).toHaveTextContent("It is your turn. We are waiting for a free Mac.");
     expect(screen.queryByText(/A build is/)).toBeNull();
@@ -365,7 +426,7 @@ describe("a demo", () => {
     say({ t: "demo", ...demo, state: "starting" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shop is starting");
     expect(document.title).toBe("Your demo is starting — iogrid");
-    expect(works()).not.toBeNull();
+    expect(bar()[0]).toBe("0");
     expect(screen.queryByText(/If no Mac becomes free/)).toBeNull();
   });
 
@@ -435,6 +496,19 @@ describe("a demo", () => {
     Object.assign(seen, { offsetTop: 210, width: 390 });
     seen.dispatchEvent(new Event("scroll"));
     expect([pinned.style.transform, pinned.style.width]).toEqual(["translate(0px, 210px)", "390px"]);
+  });
+
+  it("keeps its title when the framework writes the page's own over it, and lets go of it at the end", async () => {
+    const written = (title: string) => act(async () => void (document.title = title));
+    say({ t: "demo", ...demo, app: "Two  spaces", state: "starting" });
+    await written("Try an app — iogrid");
+    expect(document.title).toBe("Your demo is starting — iogrid");
+    await picture({ app: "Two  spaces" }).catch(() => {}); // the picture has the other name
+    await written("Try an app — iogrid");
+    expect(document.title).toBe("Two spaces is ready — iogrid");
+    cleanup();
+    await written("Another page");
+    expect(document.title).toBe("Another page");
   });
 
   it("a warning goes with its connection, and the title has it", () => {

@@ -148,8 +148,8 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
 
     await start.click();
     await expect(page.getByRole("status").first()).toHaveText(/next in line|free Mac/);
-    await expect(page.getByText(/You have been waiting for 0:0[2-9]/)).toBeVisible();
-    await expect(page.getByText(/^(Once a Mac is working for you, it|It) can take up to 4 minutes to start\./)).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: "Start of the demo" })).toBeVisible();
+    await expect(page.locator("[aria-current=step]")).toHaveText(/In line|Fresh machine/);
     await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
     await expect(page.getByText(options.isMobile ? /^Stay on this page: it keeps your screen on\. .* or the demo ends\.$/ : /^Leave this page open\./)).toBeVisible();
     await accessible(page, "while it waits");
@@ -451,8 +451,9 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
   const says = page.getByRole("status").first();
   await expect(says).toHaveText("3 builds are ahead of you.");
   await expect(page).toHaveTitle(/^Waiting for a Mac/);
-  const dot = page.locator(".animate-pulse");
-  await expect(dot, "nothing is done for him yet").toHaveCount(0);
+  const bar = page.getByRole("progressbar");
+  await expect(bar, "nothing is done for him yet").not.toHaveAttribute("aria-valuenow");
+  await expect(page.getByText(/^Once a Mac is working for you, it can take up to 4 minutes to start\. .* You have been waiting for 0:0\d\.$/)).toBeVisible();
   await accessible(page, "with builds before him");
   await keep(page, "phone-13-builds-before");
   tell({ machine: true, builds_before: 1 });
@@ -461,7 +462,8 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
   await expect(says).toHaveText("It is your turn. We are waiting for a free Mac.");
   tell({ state: "starting", place: undefined });
   await expect(says).toHaveText("A Mac is preparing a fresh machine for you.");
-  expect(await dot.evaluate((e) => getComputedStyle(e).animationName), "he wants no movement").toBe("none");
+  await expect(bar).toHaveAttribute("aria-valuenow", /^\d$/);
+  expect(await bar.locator("div").evaluate((e) => getComputedStyle(e).transitionProperty), "he wants no movement").toBe("none");
   const mac = await stage.mac();
   await expect(screen(page)).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "End", exact: true }).click();
