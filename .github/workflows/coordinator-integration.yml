@@ -19,6 +19,8 @@ on:
   pull_request:
     paths:
       - 'coordinator/**'
+      # A test of billing-svc runs the SQL of section 10.4.
+      - 'docs/RUNBOOKS.md'
       # tests/startup compares their grace time with what a service needs to stop.
       - 'infra/k8s/base/*/deployment.yaml'
       - 'scripts/*go-integration*'

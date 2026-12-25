@@ -95,6 +95,11 @@ connections:
   - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"}
 
+  # payout-svc holds the key of the paying wallet. It reads the approved payouts in the database
+  # `billing` and asks a node of the test network. Nobody connects to it, also no collector.
+  - {from: payout-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/payout-svc/cmd/payout-svc/main.go"}
+  - {from: payout-svc, to: internet, port: 443, at: "coordinator/services/payout-svc/internal/chain/chain.go"}
+
   - {from: vpn-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: providers-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: billing-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}

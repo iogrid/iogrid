@@ -93,6 +93,10 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("db migrations applied", slog.String("dir", "migrations"))
+	if err := store.GrantPayouts(ctx, pool); err != nil {
+		logger.Error("the rights of payout-svc could not be set", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 
 	st := store.New(pool)
 
@@ -135,7 +139,8 @@ func main() {
 	}
 
 	credit := ledger.New(pool, cfg.CreditLimits)
-	go credit.Watch(ctx, alarmMail(cfg, logger), logger)
+	operators, owners := mails(cfg, logger)
+	go credit.Watch(ctx, operators, owners, logger)
 
 	deps := server.Deps{
 		Store:   st,
@@ -160,26 +165,30 @@ func main() {
 	}
 }
 
-// alarmMail returns nil when the settings name nobody to write to, or no mail
-// server: the alarms then stand on the first page of the admin console alone.
-func alarmMail(cfg *config.Config, logger *slog.Logger) ledger.Mail {
+// mails returns what writes to the operators and what writes to an owner of Macs. Both are
+// nil when the settings name no mail server, and the first one when they name nobody to
+// write to: the alarms then stand on the first page of the admin console alone.
+func mails(cfg *config.Config, logger *slog.Logger) (ledger.Mail, ledger.MailTo) {
+	sender, err := mail.NewSMTP(cfg.SMTP)
+	if err = errors.Join(cfg.SMTPError, err); err != nil {
+		logger.Error("nobody gets a mail about an alarm or about his wallet", slog.String("error", err.Error()))
+		return nil, nil
+	}
+	owners := func(ctx context.Context, to, subject, text string) error {
+		return sender.Send(ctx, mail.Message{To: to, Subject: subject, TextBody: text})
+	}
 	if cfg.AlarmMailTo == "" {
 		logger.Error("IOGRID_ALARM_MAIL_TO is not set: nobody gets a mail about an alarm")
-		return nil
+		return nil, owners
 	}
 	to, err := netmail.ParseAddress(cfg.AlarmMailTo) // the operators may have written a name with it
 	if err != nil {
 		logger.Error("nobody gets a mail about an alarm: IOGRID_ALARM_MAIL_TO is not one e-mail address")
-		return nil
-	}
-	sender, err := mail.NewSMTP(cfg.SMTP)
-	if err = errors.Join(cfg.SMTPError, err); err != nil {
-		logger.Error("nobody gets a mail about an alarm", slog.String("error", err.Error()))
-		return nil
+		return nil, owners
 	}
 	return func(ctx context.Context, subject, text string) error {
-		return sender.Send(ctx, mail.Message{To: to.Address, Subject: subject, TextBody: text})
-	}
+		return owners(ctx, to.Address, subject, text)
+	}, owners
 }
 
 // buildOffRampService constructs the off-ramp adapter registry from

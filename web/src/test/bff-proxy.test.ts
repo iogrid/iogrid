@@ -109,6 +109,26 @@ describe("proxyToBff (#237)", () => {
     expect(outHeaders["x-iogrid-user-email"]).toBe("alice@example.com");
   });
 
+  it("says when the person signed in, from the session and never from the browser", async () => {
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      lastFetchArgs = { url, init };
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const claimed = { "x-iogrid-signed-in-at": "2026-12-20T10:04:59.000Z" };
+    const ask = () =>
+      proxyToBff(fakeReq("POST", "/api/v1/provide/earnings/wallet/ask", "{}", claimed));
+    const sent = () =>
+      (lastFetchArgs!.init.headers as Record<string, string>)["x-iogrid-signed-in-at"];
+
+    setSession({ id: "u-1", signedInAt: "2026-12-20T10:00:00.000Z" });
+    await ask();
+    expect(sent()).toBe("2026-12-20T10:00:00.000Z");
+
+    setSession({ id: "u-1" });
+    await ask();
+    expect(sent()).toBeUndefined();
+  });
+
   it("re-emits a 204 No Content without crashing (DELETE success path, #676)", async () => {
     // gateway-bff returns 204 on every successful DELETE (api-key revoke,
     // wallet unbind, session revoke, account/workspace delete…). The WHATWG

@@ -1,7 +1,6 @@
 /**
- * GET /api/v1/provide/earnings — same-origin BFF proxy (#237).
- *
- * Forwards `?start=…&end=…&provider_id=…` query params verbatim.
+ * GET /api/v1/provide/earnings: what the user from the login earned with his
+ * machines, by state, and his payouts (docs/adr/0009-providers-earn.md).
  */
 import { NextRequest } from "next/server";
 

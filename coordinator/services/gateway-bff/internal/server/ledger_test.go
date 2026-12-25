@@ -25,7 +25,7 @@ func TestLedgerForOperators(t *testing.T) {
 	}
 	var got []call
 	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := call{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
+		c := call{method: r.Method, path: r.URL.RequestURI(), auth: r.Header.Get("Authorization")}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &c.body)
 		got = append(got, c)
@@ -58,6 +58,12 @@ func TestLedgerForOperators(t *testing.T) {
 			map[string]any{"frozen": false, "reason": "x", "by": admin}},
 		{"close an alarm", "POST", "/alarms/7/close", `{}`, administrator, 409, "/v1/alarms/7/close", map[string]any{"by": admin}},
 		{"balances", "GET", "/credit", "", administrator, 409, "/v1/credit", nil},
+		{"a user reads an owner", "GET", "/earnings/" + id, "", nil, 403, "", nil},
+		{"a user starts his payouts again", "POST", "/earnings/" + id + "/stop", `{"stopped":false}`, nil, 403, "", nil},
+		{"earnings of an owner", "GET", "/earnings/" + id, "", administrator, 409, "/v1/earnings/" + id, nil},
+		{"his builds", "GET", "/earnings/" + id + "/builds?state=paid", "", administrator, 409, "/v1/earnings/" + id + "/builds?state=paid", nil},
+		{"stop his payouts", "POST", "/earnings/" + id + "/stop", `{"stopped":true,"reason":"x"}`, administrator, 409,
+			"/v1/earnings/" + id + "/stop", map[string]any{"stopped": true, "reason": "x", "by": admin}},
 		{"alarms", "GET", "/alarms", "", administrator, 409, "/v1/alarms", nil},
 	} {
 		got = nil
@@ -76,5 +82,50 @@ func TestLedgerForOperators(t *testing.T) {
 		if code != c.want || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %d, billing-svc got %+v; want %d and %+v", c.name, code, got, c.want, want)
 		}
+	}
+}
+
+// An owner reads his own earnings: whom they are of comes from the login, whatever he asks for.
+func TestAnOwnerReadsHisOwnEarnings(t *testing.T) {
+	const owner, other = "44444444-4444-4444-4444-444444444444", "55555555-5555-5555-5555-555555555555"
+	var got []string
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"payable":{"builds":2,"amount":"12.75"}}`)
+	}))
+	defer billing.Close()
+	jwt := anyJWT{}
+	jwt.claims.Subject = owner
+	router := func(fwd clients.IdentityRawForwarder) http.Handler {
+		r := chi.NewRouter()
+		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{BillingRaw: fwd}})(r)
+		return r
+	}
+	r := router(clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()})
+	for _, c := range []struct {
+		method, path, login string
+		want                int
+		to                  string
+	}{
+		{"GET", "/earnings", "a login", 200, "GET /v1/earnings/" + owner},
+		{"GET", "/earnings/builds?state=paid&before=x", "a login", 200, "GET /v1/earnings/" + owner + "/builds?before=x&state=paid"},
+		{"GET", "/earnings/builds?owner=" + other, "a login", 200, "GET /v1/earnings/" + owner + "/builds?owner=" + other},
+		{"GET", "/earnings/" + other, "a login", 404, ""},
+		{"POST", "/earnings/stop", "a login", 404, ""},
+		{"GET", "/earnings", "", 401, ""},
+		{"GET", "/earnings/builds", "", 401, ""},
+	} {
+		got = nil
+		code := send(r, c.method, "/api/v1/provide"+c.path, c.login, "")
+		var want []string
+		if c.to != "" {
+			want = []string{c.to + " Bearer s3cret"}
+		}
+		if code != c.want || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %s: %d, billing-svc got %q; want %d and %q", c.method, c.path, code, got, c.want, want)
+		}
+	}
+	if code := send(router(clients.IdentityRawForwarder{}), "GET", "/api/v1/provide/earnings", "a login", ""); code != 503 {
+		t.Errorf("without billing-svc: %d", code)
 	}
 }

@@ -1,0 +1,149 @@
+package server
+
+import (
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+)
+
+// buildsOnAPage is how many builds one call returns.
+const buildsOnAPage = 50
+
+type sumJSON struct {
+	Builds int   `json:"builds"`
+	Amount int64 `json:"amount,string"`
+}
+
+type earningsJSON struct {
+	Network     string       `json:"network"`
+	Share       int          `json:"share"`
+	Earned      sumJSON      `json:"earned"` // the sum of the five below
+	Held        sumJSON      `json:"held"`
+	Waiting     sumJSON      `json:"waiting"`
+	Payable     sumJSON      `json:"payable"`
+	InPayout    sumJSON      `json:"in_payout"`
+	Paid        sumJSON      `json:"paid"`
+	NextPayable *time.Time   `json:"next_payable_at,omitempty"`
+	Stopped     bool         `json:"stopped"`
+	PayingOut   *ruleJSON    `json:"paying_out,omitempty"` // none: nothing is paid out
+	Payouts     []payoutJSON `json:"payouts"`
+}
+
+type ruleJSON struct {
+	From  int64 `json:"from,string"`
+	Every int   `json:"every_seconds"`
+}
+
+type payoutJSON struct {
+	ID           uuid.UUID  `json:"id"`
+	Wallet       string     `json:"wallet"`
+	Builds       int        `json:"builds"`
+	Amount       int64      `json:"amount,string"`
+	CreatedAt    time.Time  `json:"created_at"`
+	PaidAt       *time.Time `json:"paid_at,omitempty"`
+	Signature    *string    `json:"signature,omitempty"`
+	ReturnedAt   *time.Time `json:"returned_at,omitempty"`
+	ReturnReason string     `json:"return_reason,omitempty"`
+}
+
+type earningJSON struct {
+	BuildID     string     `json:"build_id"`
+	ProviderID  uuid.UUID  `json:"provider_id"`
+	Minutes     int        `json:"minutes"`
+	Amount      int64      `json:"amount,string"`
+	State       string     `json:"state"`
+	ClosedAt    time.Time  `json:"closed_at"`
+	PayableFrom time.Time  `json:"payable_from"`
+	PaidAt      *time.Time `json:"paid_at,omitempty"`
+	Signature   *string    `json:"signature,omitempty"`
+}
+
+func ownerID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "ownerID"))
+	if err != nil || id == uuid.Nil {
+		badRequest(w, "invalid owner id")
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// earnings tells an owner what he earned, and each of his payouts.
+func (d *CreditDeps) earnings(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerID(w, r)
+	if !ok {
+		return
+	}
+	e, err := d.Ledger.EarningsOf(r.Context(), owner)
+	if err != nil {
+		d.answer(w, r, nil, err)
+		return
+	}
+	payouts, err := d.Ledger.PayoutsOf(r.Context(), owner)
+	out := earningsJSON{
+		Network: ledger.Network, Share: ledger.Share, Earned: sumJSON(e.Earned),
+		Held: sumJSON(e.States[ledger.Held]), Waiting: sumJSON(e.States[ledger.Waiting]), Payable: sumJSON(e.States[ledger.Payable]),
+		InPayout: sumJSON(e.States[ledger.InPayout]), Paid: sumJSON(e.States[ledger.Paid]),
+		NextPayable: e.NextPayable, Stopped: e.Stopped, Payouts: []payoutJSON{},
+	}
+	if open, from, every := d.Ledger.PayingOut(); open {
+		out.PayingOut = &ruleJSON{From: from, Every: int(every.Seconds())}
+	}
+	for _, p := range payouts {
+		out.Payouts = append(out.Payouts, payoutJSON(p))
+	}
+	d.answer(w, r, out, err)
+}
+
+// earningBuilds lists the builds of an owner, the newest first: of one state or one
+// payout, and after the build "before".
+func (d *CreditDeps) earningBuilds(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerID(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	which := ledger.Which{State: q.Get("state"), Before: q.Get("before"), Limit: buildsOnAPage + 1}
+	if which.State != "" && !slices.Contains(ledger.States, which.State) || which.Before != "" && !buildIDForm.MatchString(which.Before) {
+		badRequest(w, "no such state, or no id of a build")
+		return
+	}
+	if p := q.Get("payout"); p != "" {
+		id, err := uuid.Parse(p)
+		if err != nil {
+			badRequest(w, "invalid payout id")
+			return
+		}
+		which.Payout = &id
+	}
+	builds, err := d.Ledger.EarningBuilds(r.Context(), owner, which)
+	out := struct {
+		Builds []earningJSON `json:"builds"`
+		More   bool          `json:"more"`
+	}{Builds: []earningJSON{}, More: len(builds) > buildsOnAPage}
+	for _, b := range builds[:min(len(builds), buildsOnAPage)] {
+		out.Builds = append(out.Builds, earningJSON(b))
+	}
+	d.answer(w, r, out, err)
+}
+
+// stopPayouts keeps an owner from being paid, or ends that.
+func (d *CreditDeps) stopPayouts(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerID(w, r)
+	var in struct {
+		said
+		Stopped *bool `json:"stopped"`
+	}
+	if !ok || !read(w, r, &in) || !in.complete(w) {
+		return
+	}
+	if in.Stopped == nil {
+		badRequest(w, `"stopped" is needed: true or false`)
+		return
+	}
+	d.answer(w, r, struct{}{}, d.Ledger.StopPayouts(r.Context(), owner, *in.Stopped, in.By, in.Reason))
+}

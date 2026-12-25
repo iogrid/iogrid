@@ -28,8 +28,7 @@ export interface DemoState {
   waited_seconds: number;
   /** So long a start can take, once a Mac works for him. Until the first picture. */
   start_up_to_seconds?: number;
-  left_seconds?: number;
-  /** So long the page may be away, and his place or his demo is kept. */
+  /** So long the page may be away while he waits, and his place is kept. Without it the phone goes on without the page. */
   away_seconds?: number;
 }
 

@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -127,11 +128,35 @@ func Load() (*Config, error) {
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
 	}
-	wait := getenv("IOGRID_ALARM_EVENT_WAITS", "1h")
-	if d, err := time.ParseDuration(wait); err != nil || d <= 0 {
-		bad = append(bad, fmt.Errorf("IOGRID_ALARM_EVENT_WAITS=%q is not a time such as 90m", wait))
+	duration := func(name, def string) time.Duration {
+		d, err := time.ParseDuration(getenv(name, def))
+		if err != nil || d <= 0 {
+			bad = append(bad, fmt.Errorf("%s=%q is not a time such as 90m", name, os.Getenv(name)))
+		}
+		return d
+	}
+	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
+	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
+	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
+	web, err := url.Parse(cfg.WebBaseURL)
+	if err != nil || web.Host == "" {
+		bad = append(bad, fmt.Errorf("WEB_BASE_URL=%q is not an address such as https://iogrid.example", cfg.WebBaseURL))
 	} else {
-		cfg.EventTooLong = d
+		cfg.CreditLimits.Site = web.Host
+	}
+	switch v := getenv("IOGRID_PAYOUTS", "off"); v {
+	case "off":
+	case ledger.Network:
+		cfg.CreditLimits.Payouts = true
+	default:
+		bad = append(bad, fmt.Errorf("IOGRID_PAYOUTS=%q is neither off nor %s, the only network that a payout goes to", v, ledger.Network))
+	}
+	cfg.CreditLimits.PayoutEvery = duration("IOGRID_PAYOUT_EVERY", "24h")
+	cfg.CreditLimits.PayoutMin = int64(number("IOGRID_PAYOUT_MIN", 10)) * ledger.Grid
+	cfg.CreditLimits.PayoutOwnerPerDay = int64(number("IOGRID_PAYOUT_OWNER_PER_DAY", 1000)) * ledger.Grid
+	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 10000)) * ledger.Grid
+	if l := cfg.CreditLimits; l.PayoutMin > l.PayoutOwnerPerDay || l.PayoutOwnerPerDay > l.PayoutAllPerDay {
+		bad = append(bad, errors.New("IOGRID_PAYOUT_MIN is at most IOGRID_PAYOUT_OWNER_PER_DAY, and that at most IOGRID_PAYOUT_ALL_PER_DAY"))
 	}
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))

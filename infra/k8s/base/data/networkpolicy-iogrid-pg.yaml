@@ -23,6 +23,7 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: telemetry-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: payout-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: iogrid-pg-dump}}
         - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}

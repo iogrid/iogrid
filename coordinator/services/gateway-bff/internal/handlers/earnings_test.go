@@ -16,7 +16,6 @@ import (
 
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
-	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 )
 
 // mockBillingEarnings is the test double for clients.BillingEarningsClient.
@@ -45,45 +44,6 @@ func (m *mockBillingEarnings) SetPayoutMethod(ctx context.Context, req *billingv
 		return &billingv1.SetPayoutMethodResponse{}, nil
 	}
 	return m.setMethod(ctx, req)
-}
-
-// TestGetProviderEarningsSummary_NoProvider verifies that when the caller
-// owns zero paired providers the handler returns a typed-zero envelope
-// with currency "GRID" — NOT a 404 (the bug from #324) and NOT a 200
-// keyed on user_id (the bug from #305).
-func TestGetProviderEarningsSummary_NoProvider(t *testing.T) {
-	set := &clients.Set{
-		ProvidersRegistration: staticRegistration(), // zero providers owned
-		BillingEarnings: &mockBillingEarnings{
-			getSummary: func(_ context.Context, _ *billingv1.GetEarningsSummaryRequest) (*billingv1.GetEarningsSummaryResponse, error) {
-				t.Fatal("billing-svc should not be called when caller owns no provider")
-				return nil, nil
-			},
-		},
-	}
-	api := newAPI(t, set)
-	r := withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/earnings/summary", nil))
-	w := httptest.NewRecorder()
-	api.GetProviderEarningsSummary(w, r)
-	if w.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	body := w.Body.Bytes()
-	// The web protobuf-es client reads proto3-JSON (camelCase). Assert the
-	// raw wire shape carries camelCase keys — a stdlib encoding (snake_case
-	// "total_earned") would render every card undefined ⇒ "0 $GRID" (#633).
-	assertCamelEarningsKeys(t, body)
-	var resp billingv1.GetEarningsSummaryResponse
-	mustReadProtoJSON(t, body, &resp)
-	if resp.Summary == nil || resp.Summary.TotalEarned == nil {
-		t.Fatalf("summary missing TotalEarned: %#v", resp.Summary)
-	}
-	if resp.Summary.TotalEarned.Currency != "GRID" {
-		t.Fatalf("default currency = %q, want GRID", resp.Summary.TotalEarned.Currency)
-	}
-	if resp.Summary.TotalEarned.Micros != 0 {
-		t.Fatalf("micros = %d, want 0", resp.Summary.TotalEarned.Micros)
-	}
 }
 
 // assertCamelEarningsKeys verifies the JSON the BFF emits uses the
@@ -131,61 +91,6 @@ func mustReadProtoJSON(t *testing.T, body []byte, out proto.Message) {
 	t.Helper()
 	if err := protojson.Unmarshal(body, out); err != nil {
 		t.Fatalf("protojson unmarshal: %v: %s", err, body)
-	}
-}
-
-// TestGetProviderEarningsSummary_OwnedProvider verifies the handler
-// forwards the resolved provider_id to billing-svc and passes the
-// response through verbatim.
-func TestGetProviderEarningsSummary_OwnedProvider(t *testing.T) {
-	const pid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	called := false
-	set := &clients.Set{
-		ProvidersRegistration: staticRegistration(&providersv1.Provider{
-			Id:     &commonv1.UUID{Value: pid},
-			Status: providersv1.ProviderStatus_PROVIDER_STATUS_ACTIVE,
-		}),
-		BillingEarnings: &mockBillingEarnings{
-			getSummary: func(_ context.Context, req *billingv1.GetEarningsSummaryRequest) (*billingv1.GetEarningsSummaryResponse, error) {
-				called = true
-				if got := req.GetProviderId().GetValue(); got != pid {
-					t.Fatalf("provider_id = %q, want %q", got, pid)
-				}
-				return &billingv1.GetEarningsSummaryResponse{
-					Summary: &billingv1.EarningsSummary{
-						ProviderId:        &commonv1.UUID{Value: pid},
-						TotalEarned:       &commonv1.Money{Currency: "GRID", Micros: 1_500_000},
-						LifetimeWorkloads: 3,
-					},
-				}, nil
-			},
-		},
-	}
-	api := newAPI(t, set)
-	r := withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/earnings/summary", nil))
-	w := httptest.NewRecorder()
-	api.GetProviderEarningsSummary(w, r)
-	if !called {
-		t.Fatal("billing-svc was not called")
-	}
-	if w.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	body := w.Body.Bytes()
-	assertCamelEarningsKeys(t, body)
-	// Decode the way the web does (proto3-JSON / camelCase). This is the
-	// regression guard for #633: a credited provider (1.5 $GRID, 3
-	// workloads) MUST survive the round-trip, not collapse to zero.
-	var resp billingv1.GetEarningsSummaryResponse
-	mustReadProtoJSON(t, body, &resp)
-	if resp.Summary.GetLifetimeWorkloads() != 3 {
-		t.Fatalf("lifetimeWorkloads = %d, want 3 (body=%s)", resp.Summary.GetLifetimeWorkloads(), body)
-	}
-	if got := resp.Summary.GetTotalEarned().GetMicros(); got != 1_500_000 {
-		t.Fatalf("totalEarned.micros = %d, want 1500000 (body=%s)", got, body)
-	}
-	if got := resp.Summary.GetTotalEarned().GetCurrency(); got != "GRID" {
-		t.Fatalf("totalEarned.currency = %q, want GRID", got)
 	}
 }
 
@@ -378,20 +283,14 @@ func TestSetProviderPayoutMethod_UnknownKind(t *testing.T) {
 	}
 }
 
-// TestEarningsSurface_RequiresAuth locks the auth gate on all three
+// TestEarningsSurface_RequiresAuth locks the auth gate on all four
 // routes (a missing Bearer must return 401 without ever hitting the
 // upstream client).
 func TestEarningsSurface_RequiresAuth(t *testing.T) {
-	api := newAPI(t, &clients.Set{
-		BillingEarnings: &mockBillingEarnings{
-			getSummary: func(_ context.Context, _ *billingv1.GetEarningsSummaryRequest) (*billingv1.GetEarningsSummaryResponse, error) {
-				t.Fatal("should not reach upstream when unauthenticated")
-				return nil, nil
-			},
-		},
-	})
+	api := newAPI(t, &clients.Set{BillingEarnings: &mockBillingEarnings{}})
 	for name, fn := range map[string]http.HandlerFunc{
-		"summary":    api.GetProviderEarningsSummary,
+		"earnings":   api.Earnings(""),
+		"builds":     api.Earnings("/builds"),
 		"get-method": api.GetProviderPayoutMethod,
 		"set-method": api.SetProviderPayoutMethod,
 	} {

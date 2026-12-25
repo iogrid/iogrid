@@ -44,7 +44,11 @@ func (l *Ledger) Raise(ctx context.Context, kind, reference, text string) error 
 // RaiseAgain is for something that goes on. When somebody closed its alarm before at, the
 // alarm is open again, with this text, and is mailed once more.
 func (l *Ledger) RaiseAgain(ctx context.Context, kind, reference, text string, at time.Time) error {
-	_, err := l.pool.Exec(ctx, `
+	return raiseAgain(ctx, l.pool, kind, reference, text, at)
+}
+
+func raiseAgain(ctx context.Context, db execer, kind, reference, text string, at time.Time) error {
+	_, err := db.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text) VALUES ($1, $2, $3)
 		    ON CONFLICT (kind, reference) DO UPDATE
 		   SET text = excluded.text, created_at = excluded.created_at, closed_at = NULL, closed_by = '',
@@ -82,18 +86,33 @@ func (l *Ledger) CloseAlarm(ctx context.Context, id int64, who string) error {
 // Mail sends one text to the operators.
 type Mail func(ctx context.Context, subject, text string) error
 
-// Watch looks at the holds and mails the new alarms, now and once a minute. Every
-// replica does it: what one has done, the others find done. A nil mail sends none.
-func (l *Ledger) Watch(ctx context.Context, mail Mail, log *slog.Logger) {
+// Watch looks at the holds and mails the new alarms, now and once a minute, and checks the
+// books, now and once a day. Every replica does it: what one has done, the others find
+// done. It also approves the payouts and mails the owners of the Macs. A nil mail sends none.
+func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
+	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
+		if time.Since(checked) >= 24*time.Hour {
+			if err := l.checkBooks(ctx); err != nil {
+				log.Error("the books could not be checked", slog.String("error", err.Error()))
+			} else {
+				checked = time.Now()
+			}
+		}
 		if err := l.lookAtHolds(ctx); err != nil {
 			log.Error("the holds could not be looked at", slog.String("error", err.Error()))
+		}
+		if err := errors.Join(l.makePayouts(ctx), l.lookAtPayouts(ctx)); err != nil {
+			log.Error("the payouts could not be made", slog.String("error", err.Error()))
 		}
 		if mail != nil {
 			if err := l.mailAlarms(ctx, mail); err != nil {
 				log.Error("the alarms could not be mailed, they stand on the first page of the admin console",
 					slog.String("error", err.Error()))
 			}
+		}
+		if err := l.mailOwners(ctx, owners); err != nil {
+			log.Error("the owners of the Macs could not be mailed", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():

@@ -128,6 +128,12 @@ expect fail "the worker in the chart" "Deployment iogrid-settlement-worker can p
   "$(deployment iogrid-settlement-worker settlement-worker)"
 expect fail "the payout Secret in any workload" "Deployment web can pay out" \
   "$(deployment web web '{secret: {secretName: iogrid-solana-payout}}')"
+expect fail "the old payout Secret in payout-svc" "Deployment payout-svc can pay out" \
+  "$(deployment payout-svc payout-svc '{secret: {secretName: iogrid-solana-payout}}')"
+expect fail "the key of the paying wallet in another workload" "Deployment billing-svc reads the key of the paying wallet" \
+  "$(deployment billing-svc billing-svc '{secret: {secretName: payout-svc-key}}')"
+expect pass "the key of the paying wallet in payout-svc" ", 0 wrong" \
+  "$billing"$'\n'"$good"$'\n'"$(deployment payout-svc payout-svc '{secret: {secretName: payout-svc-key}}')"
 
 route() { # <match> <services> [<middlewares>]
   printf -- '---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{match: "%s", priority: 1, services: [%s], middlewares: [%s]}]}\n' "$1" "$2" "${3:-}"

@@ -17,7 +17,8 @@ other may touch those headers. An HTTPRoute has a filter for it. No other kind o
 may lead to a service.
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
-names the Secret with the key of the test chain's payer: no service pays out. That web
+names the Secret with the key of the test chain's payer, which can also mint, and that
+only payout-svc names the one of the wallet that pays the owners of Macs. That web
 and identity-svc are both closed or both open (docs/adr/0010-invited-only.md). And
 that the NetworkPolicies in the same file let exactly its callers into billing-svc,
 which must be there when the file has workloads.
@@ -49,7 +50,7 @@ OUTSIDE = {
 SITES = {"web", "admin", "docs-site", "noop@internal"}
 # The services behind the public hosts. proxy-gateway is not one: it speaks TLS and SOCKS5 itself.
 COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "providers", "telemetry", "vpn", "workloads")} | {
-    "gateway-bff", "build-gateway", "demo-gateway"}
+    "gateway-bff", "build-gateway", "demo-gateway", "payout-svc"}
 
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
@@ -125,6 +126,9 @@ OVERLAP = ({s for _, s in PUBLISHED} | {"admin", "proxy-gateway"}) - {"workloads
 
 PAYER_SECRET = "iogrid-solana-payout"
 PAYER = "settlement-worker"
+# docs/adr/0009-providers-earn.md: one small service holds the key that pays, and nothing else.
+WALLET_SECRET = "payout-svc-key"
+WALLET = "payout-svc"
 
 # Who connects to whom. check-network-policies.py checks all of it.
 CONNECTIONS = yaml.safe_load((Path(__file__).resolve().parent.parent / "infra/k8s/connections.yaml").read_text())
@@ -493,6 +497,8 @@ def main(files):
                     wrong("cuts calls when a new version takes over: preStop sleep of 10 s, and 25 s more to end")
             if any(PAYER_SECRET in s for s in strings(spec)) or is_service(obj, PAYER):
                 wrong("can pay out")
+            if any(WALLET_SECRET in s for s in strings(spec)) and not is_service(obj, WALLET):
+                wrong("reads the key of the paying wallet")
             if obj in workloads and is_service(obj, "billing-svc"):
                 if (got := callers(obj, policies, workloads)) != BILLING_CALLERS:
                     wrong(f"lets in {', '.join(sorted(got)) or 'nobody'}, "
