@@ -100,7 +100,7 @@
   },
 
   "keys": {
-    "about": "Secrets of an order. Read by build-gateway and by the order tool, which says it before it sends anything. Refused is a name with keystore, jks, store password or key password in it, in letters of any size and with or without _, and a value that begins as a key store of Java does in base64: /u3+7Q. The same names are fine in an order for the iPhone.",
+    "about": "Secrets of an order. Read by build-gateway and by the order tool, which says it before it sends anything. Refused is a name with keystore, jks, store password or key password in it, in letters of any size and with or without _, and a value that begins as a key store does in base64: an old one of Java (/u3+7Q), or PKCS #12, which keytool writes today (a SEQUENCE of the version 3 and a content of PKCS #7). The same names and values are fine in an order for the iPhone.",
     "cases": [
       {"name": "RELEASE_KEYSTORE", "value": "made-up", "refused": true},
       {"name": "android_keystore_base64", "value": "made-up", "refused": true},
@@ -109,6 +109,11 @@
       {"name": "storePassword", "value": "made-up", "refused": true},
       {"name": "KEY_PASSWORD", "value": "made-up", "refused": true},
       {"name": "SOMETHING_ELSE", "value": "/u3+7QAAAAIAAAAB", "refused": true},
+      {"name": "SOMETHING_ELSE", "value": "MIIKLgIBAzCCCegGCSqGSIb3DQEHAaCCCdkEggnV", "refused": true},
+      {"name": "SOMETHING_ELSE", "value": "MIACAQMwgAYJKoZIhvcNAQcBoIAkgASCA+g=", "refused": true},
+      {"name": "DEPLOY_KEY", "value": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj", "refused": false},
+      {"name": "CA_CHAIN", "value": "MIIKLgYJKoZIhvcNAQcCoIIKHzCCChsCAQE=", "refused": false},
+      {"name": "CA_CERTIFICATE", "value": "MIIDYTCCAkmgAwIBAgIUMA==", "refused": false},
       {"name": "MAPS_API_KEY", "value": "made-up", "refused": false},
       {"name": "NPM_TOKEN", "value": "made-up", "refused": false},
       {"name": "GOOGLE_SERVICES_JSON", "value": "made-up", "refused": false}
