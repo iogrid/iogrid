@@ -288,7 +288,7 @@ func (p *Phone) Stop(ctx context.Context, keep bool) error {
 	_, _ = command.Run(ctx, 10*time.Second, "", "adb", "disconnect", Serial)
 	var stopped error
 	if keep {
-		_, stopped = docker(ctx, time.Minute, "stop", "--time", "20", name)
+		_, stopped = docker(ctx, time.Minute, "stop", "--time", "2", name)
 	}
 	_, err := docker(ctx, time.Minute, "rm", "--force", name)
 	opens(ctx)

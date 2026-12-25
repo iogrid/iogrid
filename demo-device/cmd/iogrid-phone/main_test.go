@@ -92,7 +92,7 @@ func TestPhone(t *testing.T) {
 		t.Errorf("the picture: %v", err)
 	}
 	m.does(0, "stop")
-	m.Has("docker run", "docker stop --time 20 iogrid-phone", "docker rm")
+	m.Has("docker run", "docker stop --time 2 iogrid-phone", "docker rm")
 	m.does(0, "stop")
 	// Nothing of a demo happens to the phone of a customer's test.
 	if slices.ContainsFunc(m.Calls(), func(c string) bool { return strings.Contains(c, "disable-") || strings.Contains(c, "install -r") }) {
