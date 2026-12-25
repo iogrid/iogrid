@@ -93,14 +93,22 @@ func reverse(ctx context.Context, tx pgx.Tx, build string) (*Refusal, error) {
 	return nil, err
 }
 
-// StopPayouts keeps an owner from being paid, or ends that. He goes on earning.
+// StopPayouts keeps an owner from being paid, or ends that. He goes on earning. A payout for
+// which nothing was signed yet is taken back; one that is signed runs to its end.
 func (l *Ledger) StopPayouts(ctx context.Context, owner uuid.UUID, stopped bool, who, why string) error {
-	_, err := l.pool.Exec(ctx, `
-		INSERT INTO owner_payout_stop (owner_user_id, stopped, who, why)
-		SELECT $1, $2, $3, $4
-		 WHERE $2 <> coalesce((SELECT stopped FROM owner_payout_stop WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1), false)`,
-		owner, stopped, who, why)
-	return err
+	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		if err := lockWallet(ctx, tx, owner); err != nil { // no payout is approved meanwhile
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO owner_payout_stop (owner_user_id, stopped, who, why)
+			SELECT $1, $2, $3, $4
+			 WHERE $2 <> coalesce((SELECT stopped FROM owner_payout_stop WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1), false)`,
+			owner, stopped, who, why); err != nil || !stopped {
+			return err
+		}
+		return withdraw(ctx, tx, owner, "your payouts were stopped")
+	})
 }
 
 // Sum is how many builds there are of a state, and what they earned together.

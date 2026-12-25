@@ -77,9 +77,15 @@ type Limits struct {
 
 	EarningAge time.Duration // from the close of a build until what it earned is payable
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
+
+	Payouts           bool // false: no payout is approved
+	PayoutMin         int64
+	PayoutOwnerPerDay int64
+	PayoutAllPerDay   int64 // of all owners together
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013 and 0014.
+// Ledger is the only writer of the tables of the migrations 0011, 0013 and 0014, but for payout_attempt
+// of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool
 	limits Limits

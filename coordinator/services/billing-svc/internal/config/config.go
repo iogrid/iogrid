@@ -137,6 +137,16 @@ func Load() (*Config, error) {
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
 	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
+	switch v := getenv("IOGRID_PAYOUTS", "off"); v {
+	case "off":
+	case ledger.Network:
+		cfg.CreditLimits.Payouts = true
+	default:
+		bad = append(bad, fmt.Errorf("IOGRID_PAYOUTS=%q is neither off nor %s, the only network that a payout goes to", v, ledger.Network))
+	}
+	cfg.CreditLimits.PayoutMin = int64(number("IOGRID_PAYOUT_MIN", 10)) * ledger.Grid
+	cfg.CreditLimits.PayoutOwnerPerDay = int64(number("IOGRID_PAYOUT_OWNER_PER_DAY", 1000)) * ledger.Grid
+	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 10000)) * ledger.Grid
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
 	smtpPort, err := strconv.ParseUint(port, 10, 16)

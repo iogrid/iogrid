@@ -80,6 +80,7 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
 		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour,
+		PayoutMin: 10 * ledger.Grid, PayoutOwnerPerDay: 1000 * ledger.Grid, PayoutAllPerDay: 10_000 * ledger.Grid,
 	}
 	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
 		t.Errorf("without settings: %+v %v", cfg, err)
@@ -93,6 +94,23 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	for _, bad := range []string{"0", "-1", "1.5", "1e3", "ten", "1000000001"} {
 		t.Setenv("IOGRID_CREDIT_OPEN_BUILDS", bad)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_CREDIT_OPEN_BUILDS") {
+			t.Errorf("%q was accepted: %v", bad, err)
+		}
+	}
+}
+
+// Payouts are off until somebody says devnet, and no word opens the main network.
+func TestThePayouts(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
+	for value, on := range map[string]bool{"": false, "off": false, "devnet": true} {
+		t.Setenv("IOGRID_PAYOUTS", value)
+		if cfg, err := Load(); err != nil || cfg.CreditLimits.Payouts != on {
+			t.Errorf("%q: %v %v", value, cfg, err)
+		}
+	}
+	for _, bad := range []string{"on", "true", "mainnet", "mainnet-beta", "Devnet"} {
+		t.Setenv("IOGRID_PAYOUTS", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "IOGRID_PAYOUTS") {
 			t.Errorf("%q was accepted: %v", bad, err)
 		}
 	}
