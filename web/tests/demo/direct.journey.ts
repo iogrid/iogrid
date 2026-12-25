@@ -121,6 +121,9 @@ async function film(page: Page) {
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 640, maxHeight: 640 });
   await expect.poll(() => taken.length).toBeGreaterThan(0);
   return async (): Promise<Taken[]> => {
+    // The film is a little behind the page: what is there now has to be in it.
+    const now = Date.now();
+    await expect.poll(() => taken.at(-1)!.at).toBeGreaterThan(now);
     await cdp.send("Page.stopScreencast");
     const helper = await page.context().browser()!.newPage();
     const bars = await helper.evaluate(
