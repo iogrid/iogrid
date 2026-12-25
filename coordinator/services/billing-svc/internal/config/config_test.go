@@ -79,7 +79,7 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	want := ledger.Limits{
 		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid,
-		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour,
+		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour, Site: "app.iogrid.org",
 	}
 	if cfg, err := Load(); err != nil || cfg.CreditLimits != want {
 		t.Errorf("without settings: %+v %v", cfg, err)

@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -137,6 +138,12 @@ func Load() (*Config, error) {
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
 	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
+	web, err := url.Parse(cfg.WebBaseURL)
+	if err != nil || web.Host == "" {
+		bad = append(bad, fmt.Errorf("WEB_BASE_URL=%q is not an address such as https://iogrid.example", cfg.WebBaseURL))
+	} else {
+		cfg.CreditLimits.Site = web.Host
+	}
 	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
 	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
 	smtpPort, err := strconv.ParseUint(port, 10, 16)
