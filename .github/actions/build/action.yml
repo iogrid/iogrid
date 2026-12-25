@@ -25,6 +25,28 @@ inputs:
       folder. Default for the iPhone: .ipa, .xcarchive and simulator .app under build/. For
       Android: .apk, .aab, mapping.txt and the test reports where Gradle puts them.
     default: ''
+  results-on-failure:
+    description: |
+      Patterns of files to bring back when the command fails or runs into its time limit,
+      one in each line. Default for Android: the reports and test results where Gradle puts
+      them. For the iPhone nothing; name for example build/*.xcresult. They lie beside the
+      results, in the folder output-directory with "-on-failure" at its end, and change
+      nothing about how the job ends. After the time limit one that was still being written
+      is not complete. Fetch them with "if: failure()". Needs v0.1.6-cli of the tool or a
+      newer one: an older one brings nothing and does not say so.
+    default: ''
+  signed-by:
+    description: |
+      The public key of the Mac, as "iogridd signing-key" prints it there; with several,
+      one of them is enough. Then the job fails with exit code 123 unless that Mac has
+      signed the results as those of this build. This is not the signature in an app: an app
+      for Android still comes back without one. A file that is not as signed by the Mac is
+      never stored; others that came before it may be there. The files of results-on-failure
+      are checked in the same way, but there the job ends with the exit code of the command.
+      The key is no secret: write it into the workflow, because a variable that is missing is
+      empty, and an empty input checks nothing. Needs v0.1.6-cli of the tool or a newer one:
+      an older one builds nothing and says that it does not know the option.
+    default: ''
   output-directory:
     description: Where the results go.
     default: iogrid-results
@@ -72,6 +94,7 @@ runs:
         IOGRID_API_KEY: ${{ inputs.api-key }}
         IOGRID_BUILD_COMMAND: ${{ inputs.command }}
         IOGRID_BUILD_RESULTS: ${{ inputs.results }}
+        IOGRID_BUILD_RESULTS_ON_FAILURE: ${{ inputs.results-on-failure }}
         IOGRID_BUILD_ENV: ${{ inputs.env }}
         IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}
         IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}
@@ -81,6 +104,7 @@ runs:
         XCODE_VERSION: ${{ inputs.xcode-version }}
         TIMEOUT: ${{ inputs.timeout }}
         MAX_WAIT: ${{ inputs.max-wait }}
+        SIGNED_BY: ${{ inputs.signed-by }}
         TOOL_VERSION: ${{ inputs.version }}
         TOOL_SHA256: ${{ inputs.sha256 }}
       # exec: when the job is cancelled, the signal has to reach the tool.

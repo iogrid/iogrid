@@ -408,6 +408,15 @@ type view struct {
 	QueuePosition int    `json:"queue_position"`
 	WaitingReason string `json:"waiting_reason"`
 	Artifacts     []artifact
+	OnFailure     []artifact `json:"artifacts_on_failure"`
+	ResultsNote   string     `json:"results_note"`
+	Failure       string
+	Measured      struct {
+		Xcode, MacOS, Image string
+		SourceSHA256        string `json:"source_sha256"`
+		Simulators          []struct{ Name, OS string }
+	}
+	Statement json.RawMessage
 }
 
 type artifact struct {

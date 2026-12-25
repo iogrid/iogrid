@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,7 +61,9 @@ func (w *world) androidMac(t *testing.T, builds int) *mac {
 		}
 	}
 	image := filepath.Join(home, "vms", name)
-	write(t, m.dir, filepath.Join(image, "iogrid.json"), `{"platform":"android","recipe":`+find(`const RECIPE: u32 = (\d+);`)[1]+`}`)
+	base := find(`const BASE: &str = "([^"\\]+)\\\s+([0-9a-f]{64})";`)
+	write(t, m.dir, filepath.Join(image, "iogrid.json"),
+		`{"platform":"android","recipe":`+find(`const RECIPE: u32 = (\d+);`)[1]+`,"from":"`+base[1]+base[2]+`"}`)
 	write(t, m.dir, filepath.Join(image, "home/root/etc/profile.d/iogrid.sh"),
 		"export ANDROID_HOME=\"$HOME/root/opt/android-kit\" ANDROID_SDK_ROOT=\"$HOME/root/opt/android-kit\"\n")
 	if err := os.MkdirAll(filepath.Join(m.dir, image, "home/root/opt/android-kit"), 0o755); err != nil {
@@ -186,6 +189,63 @@ func androidApp(t *testing.T, w *world) {
 	for _, s := range w.services() {
 		s.nothingLeft(t, p.code, p.secret)
 	}
+}
+
+// When the tests of an Android app fail, their reports come back without a word about them in
+// the order, and never the app. The Mac signs what it returns as that of a build for Android.
+func androidTestsFail(t *testing.T, w *world) {
+	m := w.androidMac(t, 1)
+	m.trust(t)
+	m.start(t)
+	p, builds := w.newApp(t)
+	by := m.publicKey(t)
+	tests := `mkdir -p app/build/reports/tests app/build/test-results/debug
+echo it-broke > app/build/reports/tests/index.html
+echo '<testsuite/>' > app/build/test-results/debug/TEST-Shop.xml
+`
+	red := w.tool(t, p.dir, nil, "--platform", "android", "--signed-by", by, "--command", builds+tests+"exit 1")
+	red.exits(t, 1)
+	red.says(t, `exit code 1, failure "command"`)
+	red.says(t, ", as files of a failed build\n")
+	red.says(t, "platform      Android\n")
+	v := w.build(t, red.id(t))
+	var names []string
+	for _, a := range v.OnFailure {
+		names = append(names, a.Name)
+	}
+	slices.Sort(names)
+	if v.Status != "failed" || v.Failure != "command" || len(v.Artifacts) != 0 || !slices.Equal(names, []string{"TEST-Shop.xml", "tests.zip"}) {
+		t.Errorf("build = %+v", v)
+	}
+	if v.Measured.Xcode != "" || v.Measured.MacOS != "" || !strings.Contains(v.Measured.Image, "/debian@sha256:") || len(v.Measured.SourceSHA256) != 64 {
+		t.Errorf("made with %+v", v.Measured)
+	}
+	if got, err := os.ReadFile(filepath.Join(p.dir, "iogrid-results-on-failure", "TEST-Shop.xml")); err != nil || string(got) != "<testsuite/>\n" {
+		t.Errorf("the result of the tests: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.dir, "iogrid-results", "app-debug.apk")); !os.IsNotExist(err) {
+		t.Errorf("the app of a failed build is a result: %v", err)
+	}
+
+	green := w.tool(t, p.dir, nil, "--platform", "android", "--signed-by", by, "--command", builds)
+	green.exits(t, 0)
+	green.says(t, "platform      Android\n")
+	app := filepath.Join(p.dir, "iogrid-results", "app-debug.apk")
+	if came, made := sum(t, app), sum(t, filepath.Join(p.dir, "unsigned.apk")); came != made {
+		t.Errorf("the app came back with the sum %s, it had %s", came, made)
+	}
+	verify := func(want int, says string, args ...string) {
+		t.Helper()
+		got := w.tool(t, p.dir, []string{"IOGRID_API_KEY=", "IOGRID_BUILD_URL=http://127.0.0.1:1"}, append([]string{"verify", "--signed-by", by}, args...)...)
+		got.exits(t, want)
+		got.says(t, says)
+	}
+	verify(0, "platform      Android\n", "--build", green.id(t))
+	verify(0, "as files of a failed build", "--failed", "--build", red.id(t))
+	verify(123, "these are no results", "iogrid-results-on-failure")
+	// The customer signs his app himself, and then it is another file than the Mac has built.
+	write(t, p.dir, "iogrid-results/app-debug.apk", "signed by the customer")
+	verify(123, "app-debug.apk")
 }
 
 // A maker's Android app in the browser of a stranger.

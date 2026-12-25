@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -18,16 +20,19 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	defaultBuildURL = "https://build.iogrid.org"
+	defaultOut      = "iogrid-results"
 	keyHelp         = "https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#the-api-key"
 )
 
 // Exit codes of "iogrid build" besides the one of the build command.
 const (
 	exitUsage     = 2
+	exitUnproven  = 123 // the files are not signed as --signed-by wants it
 	exitTimeout   = 124
 	exitService   = 125 // ioGrid could not do its part, or the tool could not
 	exitCancelled = 130
@@ -37,12 +42,13 @@ const buildUsage = `iogrid build — build an app for the iPhone or for Android 
 
 Usage:
   iogrid build --command CMD [options]
-  iogrid build --attach BUILD_ID [--out DIR]
+  iogrid build --attach BUILD_ID [--out DIR] [--signed-by KEY --nonce VALUE]
+  iogrid build verify --signed-by KEY [DIR]    ("iogrid build verify --help")
 
 It packs the present folder without what .gitignore names, sends it to a trusted Mac
 (for Android to a Linux machine on one), shows the log, and downloads the results. If
-the connection is lost it goes on by itself. Ctrl-C cancels the build, and so does ioGrid when the tool is away for more
-than 5 minutes.
+the connection is lost it goes on by itself. Ctrl-C cancels the build, and so does
+ioGrid when the tool is away for more than 5 minutes.
 
 Options:
   --command CMD         what to run, in the project folder, with bash
@@ -53,7 +59,30 @@ Options:
                         (default: .ipa, .xcarchive and simulator .app under build/; for
                         Android .apk, .aab, mapping.txt and test reports where Gradle puts them)
   --no-results          bring nothing back
-  --out DIR             where the results go (default: iogrid-results)
+  --result-on-failure PATTERN
+                        what to bring back when the command ends with something else than
+                        0 or runs out of time, for example a report of the tests; can be
+                        repeated (default: nothing; for Android the reports and results of
+                        tests where Gradle puts them). A file that does not come changes no
+                        exit code. When the time was over, one that was still being written
+                        is not complete. Nothing comes back of a build that was cancelled
+                        or whose Mac is gone
+  --out DIR             where the results go (default: iogrid-results). What comes back of
+                        a failed build goes beside it, into DIR-on-failure
+  --signed-by KEY       take only results that the Mac with this public key has signed as
+                        those of this build: a file, or the text itself. Can be repeated.
+                        The same holds for the files of a failed build, only that the
+                        exit code stays the one of the command when they are refused.
+                        The key comes from the owner of the Mac, not from this service.
+                        It is not the one in the app, which stays yours to sign.
+                        DIR may then hold nothing but results, and DIR-on-failure
+                        nothing but the files of a failed build
+  --nonce VALUE         --attach with --signed-by needs it: take only what was signed for
+                        the order with this random value. The tool names it when it has
+                        ordered. It has a checksum of the order in it, so the source, the
+                        command and all the rest are compared. If there is none, because
+                        the build was ordered without the tool: --nonce none. Then the
+                        tool shows the order and says that it did not compare it
   --xcode VERSION       see https://build.iogrid.org/v1/xcode-versions (default: latest);
                         not for Android
   --env NAME[=VALUE]    a setting for the build; without a value the one from your
@@ -67,7 +96,9 @@ Options:
   --allow-key-file PATH send this file although it looks like a key or has a token in
                         it; can be repeated
   --detach              end as soon as the source is sent, and print the id of the build.
-                        Nothing but its own limits ends the build then
+                        With --signed-by a second line is the whole command that brings
+                        the results, for a script. Nothing but its own limits ends the
+                        build then
   --attach BUILD_ID     go on with a build that was started before. From then on it
                         does not need the tool any more, and Ctrl-C only ends that
 
@@ -76,16 +107,20 @@ Environment:
                         "iogrid login" is for the VPN and does not work here
   IOGRID_BUILD_URL      another address of the service
   IOGRID_BUILD_COMMAND, IOGRID_BUILD_RESULTS, IOGRID_BUILD_ENV, IOGRID_BUILD_SECRETS,
-  IOGRID_BUILD_ALLOW_KEY_FILES
+  IOGRID_BUILD_ALLOW_KEY_FILES, IOGRID_BUILD_RESULTS_ON_FAILURE
                         the same as the options, one entry in each line; a secret may
                         be NAME=VALUE there
 
-Exit code: that of the command. 124: it ran out of time. 125: ioGrid could not do
-its part. 130: cancelled. 2: wrong use.
+Exit code: that of the command. 123: the results are not signed as --signed-by wants
+it. 124: it ran out of time. 125: ioGrid could not do its part. 130: cancelled.
+2: wrong use.
 `
 
 // usageError is a mistake in how the tool was called.
 type usageError struct{ error }
+
+// Unwrap shows what the flags say: flag.ErrHelp is no mistake.
+func (e usageError) Unwrap() error { return e.error }
 
 func usagef(format string, args ...any) error { return usageError{fmt.Errorf(format, args...)} }
 
@@ -97,11 +132,60 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 type buildOptions struct {
 	command, dir, out, xcode, attach string
 	platform                         string // "android", or "" for the iPhone: only then an older service takes the order
-	results, allow                   listFlag
+	results, onFailure, allow        listFlag
 	env, secrets                     map[string]string
 	noResults, detach                bool
 	inGitHub                         bool // the output is read by a runner of GitHub
 	timeout, maxWait                 time.Duration
+	signedBy                         []macKey
+	// What the tool has ordered and sent, for comparing it with what was signed. For the
+	// nonce see newNonce.
+	orderedID, sentSHA256, nonce string
+	last                         []string // see makeRoom
+	lastSaid                     []byte   // the statement about them
+	lastSaidOnFailure            []byte   // the one in outOnFailure
+}
+
+// outOnFailure is the folder for the files of a failed build. It is not the one of the
+// results: nobody should take them for good ones, and --signed-by lets nothing else in there.
+func (o *buildOptions) outOnFailure() string {
+	out := filepath.Clean(o.out)
+	switch filepath.Base(out) {
+	case ".", "..", string(filepath.Separator):
+		return filepath.Join(out, "on-failure")
+	}
+	return out + "-on-failure"
+}
+
+// noNonce is what somebody says with --attach who has no random value. It has to be said:
+// without the value nobody compares the order, and the exit code is 0 all the same.
+const noNonce = "none"
+
+// attachTo is the command that goes on with the build id, for a person. It names the folder if
+// that is not the usual one, or the results would go there.
+func (o *buildOptions) attachTo(id string) string {
+	line := "iogrid build --attach " + id
+	if o.out != "" && o.out != defaultOut {
+		line += " --out " + quoted(o.out)
+	}
+	if len(o.signedBy) > 0 {
+		line += " --signed-by KEY --nonce " + cmp.Or(o.nonce, noNonce)
+	}
+	return line
+}
+
+// quoted is text as one word of a shell.
+func quoted(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+// attachLine is the whole command, for a shell: with the keys themselves and the folder.
+func (o *buildOptions) attachLine(id string) string {
+	line := "iogrid build --attach " + id + " --out " + quoted(o.out)
+	for _, k := range o.signedBy {
+		line += " --signed-by " + k.line()
+	}
+	return line + " --nonce " + o.nonce
 }
 
 // lines returns the non-empty lines of an environment variable.
@@ -147,19 +231,22 @@ func addLines(to map[string]string, variable string, secret bool) error {
 
 func parseBuild(args []string) (*buildOptions, error) {
 	o := &buildOptions{env: map[string]string{}, secrets: map[string]string{}}
-	var env, secrets listFlag
+	var env, secrets, signedBy listFlag
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.command, "command", os.Getenv("IOGRID_BUILD_COMMAND"), "")
 	fs.StringVar(&o.dir, "dir", ".", "")
-	fs.StringVar(&o.out, "out", "iogrid-results", "")
+	fs.StringVar(&o.out, "out", defaultOut, "")
 	fs.StringVar(&o.xcode, "xcode", "", "")
 	fs.StringVar(&o.platform, "platform", "ios", "")
 	fs.StringVar(&o.attach, "attach", "", "")
 	fs.Var(&o.results, "result", "")
+	fs.Var(&o.onFailure, "result-on-failure", "")
 	fs.Var(&o.allow, "allow-key-file", "")
 	fs.Var(&env, "env", "")
 	fs.Var(&secrets, "secret", "")
+	fs.Var(&signedBy, "signed-by", "")
+	fs.StringVar(&o.nonce, "nonce", "", "")
 	fs.BoolVar(&o.noResults, "no-results", false, "")
 	fs.BoolVar(&o.detach, "detach", false, "")
 	fs.DurationVar(&o.timeout, "timeout", 0, "")
@@ -180,11 +267,21 @@ func parseBuild(args []string) (*buildOptions, error) {
 	default:
 		return nil, usagef("--platform is ios or android")
 	}
+	var err error
+	if o.signedBy, err = macKeys(signedBy); err != nil {
+		return nil, err
+	}
+	withNonce := false
+	fs.Visit(func(f *flag.Flag) { withNonce = withNonce || f.Name == "nonce" })
 	switch {
+	case withNonce && (o.attach == "" || len(o.signedBy) == 0):
+		return nil, usagef("--nonce goes with --attach and --signed-by; for a new build the tool makes the value itself")
 	case o.detach && o.attach != "":
 		return nil, usagef("--detach and --attach exclude each other")
 	case o.detach && o.maxWait != 0:
 		return nil, usagef("--max-wait needs the tool, and --detach ends it")
+	case o.attach != "" && len(o.signedBy) > 0:
+		return o, o.readNonce()
 	case o.attach != "":
 		return o, nil
 	}
@@ -194,13 +291,28 @@ func parseBuild(args []string) (*buildOptions, error) {
 	if len(o.results) == 0 {
 		o.results = lines("IOGRID_BUILD_RESULTS")
 	}
+	if len(o.onFailure) == 0 {
+		o.onFailure = lines("IOGRID_BUILD_RESULTS_ON_FAILURE")
+	}
 	o.allow = append(o.allow, lines("IOGRID_BUILD_ALLOW_KEY_FILES")...)
 	switch {
 	case o.noResults && len(o.results) > 0:
 		return nil, usagef("--no-results and --result exclude each other")
+	case o.noResults && len(o.signedBy) > 0:
+		return nil, usagef("--no-results and --signed-by exclude each other: when all goes well, nothing would come back that the Mac has signed.\n" +
+			"  Name a result that comes then, for example a log")
 	case o.noResults:
 		o.results = listFlag{}
-	case o.platform == android: // without patterns the service has its own
+	case o.platform == android && len(o.signedBy) == 0: // without patterns the service has its own
+	case o.platform == android:
+		// The Mac signs the patterns that it was given, and only what the tool has named can be
+		// compared with them.
+		if len(o.results) == 0 {
+			o.results = slices.Clone(androidResults)
+		}
+		if len(o.onFailure) == 0 {
+			o.onFailure = slices.Clone(androidOnFailure)
+		}
 	case len(o.results) == 0:
 		o.results = listFlag{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}
 	}
@@ -243,10 +355,30 @@ func parseBuild(args []string) (*buildOptions, error) {
 				"  the build returns the app without a signature, and you sign it at home", name)
 		}
 	}
+	if len(o.signedBy) > 0 {
+		// In JSON such a text becomes another one, and that is what the Mac would sign.
+		texts := slices.Concat(listFlag{o.command, o.xcode}, o.results, o.onFailure, slices.Collect(maps.Keys(o.secrets)))
+		for name, value := range o.env {
+			texts = append(texts, name, value)
+		}
+		for _, text := range texts {
+			if !utf8.ValidString(text) {
+				return nil, usagef("%.60q is no UTF-8 text, so the Mac cannot sign it as it is", text)
+			}
+		}
+	}
 	return o, nil
 }
 
 const android = "android"
+
+// What comes back of a build for Android whose order names no patterns: the service has the same
+// (docs/contracts/builds-v1/vectors.json, "results").
+var (
+	androidResults = listFlag{"**/build/outputs/apk/**/*.apk", "**/build/outputs/bundle/**/*.aab",
+		"**/build/outputs/mapping/**/mapping.txt", "**/build/reports/**", "**/build/test-results/**/*.xml"}
+	androidOnFailure = listFlag{"**/build/reports/**", "**/build/test-results/**/*.xml"}
+)
 
 // hostOf is what the texts call the machine that a build of the platform runs on.
 func hostOf(platform string) string {
@@ -256,8 +388,29 @@ func hostOf(platform string) string {
 	return "Mac"
 }
 
+// readNonce reads what --attach was given as --nonce. A part of a value, or one that is
+// forgotten, has no checksum of an order, and the results of any order would do.
+func (o *buildOptions) readNonce() error {
+	const none = "If there is none, because the build was ordered without the tool or the value is lost: --nonce none.\n" +
+		"  Then the tool only shows what was ordered, and you have to compare it"
+	o.nonce = strings.TrimSpace(o.nonce)
+	switch {
+	case o.nonce == noNonce:
+		o.nonce = ""
+	case o.nonce == "":
+		return usagef("--attach with --signed-by needs --nonce VALUE, the value that the tool named when it ordered the build:\n"+
+			"  with it the results are compared with your order. %s", none)
+	case !nonceWithOrder.MatchString(o.nonce):
+		return usagef("--nonce %.90q is not a whole value of the tool: that is 26 characters, a \"-\" and 43 more. Copy it again.\n  %s", o.nonce, none)
+	}
+	return nil
+}
+
 // cmdBuild returns the exit code.
 func cmdBuild(args []string) int {
+	if len(args) > 0 && args[0] == "verify" {
+		return cmdVerify(args[1:])
+	}
 	hide()
 	inGitHub := os.Getenv("GITHUB_ACTIONS") == "true"
 	say := speaker(os.Stderr, inGitHub)
@@ -318,16 +471,41 @@ func stopCommands(log io.Writer) (resume func()) {
 
 func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Writer) int {
 	var id string
+	if len(o.signedBy) > 0 && !o.detach {
+		var err error
+		if o.last, err = makeRoom(o.out); err == nil && len(o.onFailure) > 0 {
+			_, err = makeRoom(o.outOnFailure())
+		}
+		if err != nil {
+			c.say("%v", err)
+			return exitUsage
+		}
+		if o.attach != "" {
+			// Nobody knows yet whether that build has failed. So what a stranger has there ends
+			// nothing here, and is named when files come.
+			_, _ = makeRoom(o.outOnFailure())
+		}
+		o.lastSaid, o.lastSaidOnFailure = statementIn(o.out), statementIn(o.outOnFailure())
+	}
 	b, err := startAndFollow(ctx, c, o, &id, log)
+	if id != "" && !o.detach && (b == nil || len(b.ArtifactsOnFailure) == 0) {
+		o.sayOlder(c, nil)
+	}
 	interrupted := ctx.Err() != nil
 	switch {
 	case err == nil && !interrupted && o.detach:
-		fmt.Fprintln(log, id)
-		c.say("\"iogrid build --attach %s\" shows the build and brings its results", id)
+		lines := id + "\n"
+		if len(o.signedBy) > 0 {
+			lines += o.attachLine(id) + "\n"
+		}
+		// In one write: who takes the first line only closes the pipe behind it, and a second
+		// write would end the tool.
+		fmt.Fprint(log, lines)
+		c.say("\"%s\" shows the build and brings its results", o.attachTo(id))
 		return 0
 	case err == nil && !interrupted:
 	case interrupted && o.attach != "":
-		c.say("the build goes on; \"iogrid build --attach %s\" shows it again", o.attach)
+		c.say("the build goes on; \"%s\" shows it again", o.attachTo(o.attach))
 		return exitCancelled
 	default:
 		var keys *keyFilesError
@@ -346,12 +524,12 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 			return code
 		}
 		if o.attach != "" {
-			c.say("the build goes on without the tool; \"iogrid build --attach %s\" shows it again", id)
+			c.say("the build goes on without the tool; \"%s\" shows it again", o.attachTo(id))
 			return code
 		}
 		if !interrupted && !errors.As(err, &endBuild{}) {
 			// It may well go on, only we do not see it.
-			c.say("\"iogrid build --attach %s\" goes on with the build%s", id, withoutUs(o))
+			c.say("\"%s\" goes on with the build%s", o.attachTo(id), withoutUs(o))
 			return code
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -363,16 +541,29 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 	}
 
 	if err := fetchResults(ctx, c, b, o); err != nil {
-		c.say("%v\n  \"iogrid build --attach %s\" tries it again", err, id)
-		return exitService
+		if !errors.As(err, &unproven{}) {
+			c.say("%v\n  \"%s\" tries it again", err, o.attachTo(id))
+			return exitService
+		}
+		c.say("the results are not accepted: %v", err)
+		o.sayAgain(c, id, err)
+		return exitUnproven
 	}
-	note := ""
+	fetchOnFailure(ctx, c, b, o)
+	b.Measured.describe(c.say)
+	failure, note := "", ""
+	if b.Failure != "" {
+		failure = ", failure: " + b.Failure
+	}
 	if b.StatusNote != "" {
 		note = ": " + b.StatusNote
 	}
-	c.say("the build %s (exit code %d)%s", strings.ReplaceAll(b.Status, "_", " "), b.ExitCode, note)
+	c.say("the build %s (exit code %d%s)%s", strings.ReplaceAll(b.Status, "_", " "), b.ExitCode, failure, note)
 	switch b.Status {
 	case "succeeded":
+		if len(o.signedBy) > 0 {
+			sayOpen(c.say, o.expected().open())
+		}
 		return 0
 	case "timed_out":
 		return exitTimeout
@@ -384,6 +575,14 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 		}
 	}
 	return exitService
+}
+
+// sayAgain says how to look at the build id again, if err may not stay.
+func (o *buildOptions) sayAgain(c *buildClient, id string, err error) {
+	var no unproven
+	if errors.As(err, &no) && no.again {
+		c.say("\"%s\" looks at it again", o.attachTo(id))
+	}
 }
 
 // lease is how long the tool may be away before ioGrid cancels the build. It asks for the
@@ -436,10 +635,12 @@ func start(ctx context.Context, c *buildClient, o *buildOptions, id *string) err
 		return err
 	}
 	// Results of an earlier build are no source.
-	skip := ""
-	if out, err := filepath.Abs(o.out); err == nil {
-		if rel, err := filepath.Rel(dir, out); err == nil && filepath.IsLocal(rel) && rel != "." {
-			skip = filepath.ToSlash(rel)
+	var skip []string
+	for _, out := range []string{o.out, o.outOnFailure()} {
+		if out, err := filepath.Abs(out); err == nil {
+			if rel, err := filepath.Rel(dir, out); err == nil && filepath.IsLocal(rel) && rel != "." {
+				skip = append(skip, filepath.ToSlash(rel))
+			}
 		}
 	}
 	allowed := make([]string, len(o.allow))
@@ -455,19 +656,25 @@ func start(ctx context.Context, c *buildClient, o *buildOptions, id *string) err
 		return err
 	}
 	defer os.Remove(src.path)
-	c.say("packed %d files, %s", src.files, megabytes(src.size))
+	o.sentSHA256 = src.sha256
+	c.say("packed %d files, %s, SHA-256 %s", src.files, megabytes(src.size), src.sha256)
 	order := buildRequest{
 		Platform: o.platform, Source: "upload", BuildCommand: o.command, XcodeVersion: o.xcode, EnvVars: o.env, Secrets: o.secrets,
-		ArtifactPaths: o.results, TimeoutSecs: int(o.timeout / time.Second),
+		ArtifactPaths: o.results, ArtifactPathsOnFailure: o.onFailure, TimeoutSecs: int(o.timeout / time.Second),
 	}
 	if !o.detach {
 		order.LeaseSecs = int(lease / time.Second)
+	}
+	if len(o.signedBy) > 0 {
+		o.nonce = newNonce(o.ordered())
+		order.Nonce = o.nonce
 	}
 	b, err := c.submit(ctx, order)
 	*id = b.BuildID
 	if err != nil {
 		return err
 	}
+	o.orderedID = *id
 	c.say("build %s", *id)
 	if b.Warning != "" {
 		c.say("warning: %s", b.Warning)
@@ -497,9 +704,9 @@ func (n noticed) Write(p []byte) (int, error) {
 	return n.Writer.Write(p)
 }
 
-// showWaiting tells what the build waits for, until a host, a Mac or for Android a machine, has it,
-// and calls cancel if that takes longer than maxWait (0: no limit of ours). Until the build ends it goes on
-// asking, which tells the service that the tool is still there.
+// showWaiting tells what the build waits for, until a host, a Mac or for Android a machine, has
+// it, and calls cancel if that takes longer than maxWait (0: no limit of ours). Until the build
+// ends it goes on asking, which tells the service that the tool is still there.
 func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait time.Duration, begun *atomic.Bool, cancel context.CancelCauseFunc) {
 	since, shown, say := time.Now(), "", c.say
 	quiet := *c // follow tells when the service is away
@@ -563,31 +770,184 @@ func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait t
 var statusEvery, signEvery, lastTry = 5 * time.Second, time.Minute, time.Minute
 
 func fetchResults(ctx context.Context, c *buildClient, b *buildView, o *buildOptions) error {
+	var signed *statement
+	if len(o.signedBy) > 0 {
+		if b.Status != "succeeded" {
+			if len(b.Artifacts) > 0 {
+				c.say("results came back, but a Mac signs them only when the build has succeeded, so none is fetched")
+			} else if b.ResultsNote != "" {
+				c.say("no results: %s", b.ResultsNote)
+			}
+			return nil
+		}
+		var err error
+		if signed, err = checkSigned(b, o); err != nil {
+			return err
+		}
+	}
 	if len(b.Artifacts) == 0 {
 		if b.ResultsNote != "" {
 			c.say("no results: %s", b.ResultsNote)
 		}
 		return nil
 	}
-	_, err := os.Stat(o.out)
-	isNew := errors.Is(err, os.ErrNotExist)
-	if err := os.MkdirAll(o.out, 0o755); err != nil {
+	if err := makeFolder(o.out); err != nil {
 		return err
 	}
-	if isNew {
-		// Git leaves the folder out then, and so do we: these results are no source of the
-		// next build, wherever that puts its own.
-		if err := os.WriteFile(filepath.Join(o.out, ".gitignore"), []byte("*\n"), 0o644); err != nil {
+	if signed != nil {
+		if err := putStatement(o.out, b.Statement, o.last); err != nil {
 			return err
 		}
 	}
 	for _, a := range b.Artifacts {
-		if err := c.download(ctx, b.ID, a, o.out); err != nil {
+		err := c.download(ctx, b.ID, listResults, a, o.out)
+		if signed != nil && errors.Is(err, errDamaged) {
+			return unproven{fmt.Errorf("what the service sends as %s is not the file that the Mac has signed", a.Name), true}
+		}
+		if err != nil {
 			return err
 		}
 		c.say("%s (%s)", filepath.Join(o.out, a.Name), megabytes(a.Size))
 	}
+	if signed != nil {
+		signed.describe(c.say, o.expected().open())
+	}
 	return nil
+}
+
+// putStatement puts what the Mac has signed into dir, whose files come next, in place of last,
+// the files of the build before.
+func putStatement(dir string, raw []byte, last []string) error {
+	// Also what comes again under the same name: if it does not arrive, the old file would
+	// stand beside a statement that does not fit it, and the next try would refuse the folder.
+	for _, name := range last {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	// First, so that after a lost connection the next try knows whose files are there.
+	return os.WriteFile(filepath.Join(dir, statementFile), append(bytes.TrimSpace(raw), '\n'), 0o644)
+}
+
+// makeFolder makes the folder for what comes back, if it is not there.
+func makeFolder(dir string) error {
+	_, err := os.Stat(dir)
+	isNew := errors.Is(err, os.ErrNotExist)
+	if err := os.MkdirAll(dir, 0o755); err != nil || !isNew {
+		return err
+	}
+	// Git leaves the folder out then, and so do we: these files are no source of the next
+	// build, wherever that puts its own.
+	return os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o644)
+}
+
+// fetchOnFailure brings what a failed build has returned for that case. The build has ended
+// as it has: what goes wrong here is one line and changes no exit code.
+func fetchOnFailure(ctx context.Context, c *buildClient, b *buildView, o *buildOptions) {
+	if len(b.ArtifactsOnFailure) == 0 {
+		return
+	}
+	dir := o.outOnFailure()
+	var came []string
+	defer func() { o.sayOlder(c, came) }()
+	var signed *statement
+	var last []string
+	var err error
+	if len(o.signedBy) > 0 {
+		if signed, err = signedFor(b, o, o.expectedOnFailure(b), b.ArtifactsOnFailure); err != nil {
+			c.say("the files of the failed build are not accepted, so none is fetched: %v", err)
+			o.sayAgain(c, b.ID, err)
+			return
+		}
+		if last, err = lookAgain(dir, o.lastSaidOnFailure); err != nil {
+			err = unproven{err, true}
+		}
+	}
+	if err == nil {
+		err = makeFolder(dir)
+	}
+	if err == nil && signed != nil {
+		err = putStatement(dir, b.Statement, last)
+		came = append(came, statementFile)
+	}
+	if err != nil {
+		c.say("the files of the failed build are not fetched: %v", err)
+		o.sayAgain(c, b.ID, err)
+		return
+	}
+	for _, a := range b.ArtifactsOnFailure {
+		err := c.download(ctx, b.ID, listOnFailure, a, dir)
+		if signed != nil && errors.Is(err, errDamaged) {
+			err = errors.New("what the service sends is not the file that the Mac has signed")
+		}
+		switch {
+		case ctx.Err() != nil:
+			c.say("no more files of the failed build are fetched; \"%s\" brings them", o.attachTo(b.ID))
+			return
+		case err != nil:
+			c.say("%q of the failed build is not here: %v", a.Name, err)
+		default:
+			came = append(came, a.Name)
+			c.say("%s (%s), of the failed build", filepath.Join(dir, a.Name), megabytes(a.Size))
+		}
+	}
+	if signed != nil {
+		open := o.expectedOnFailure(b).open()
+		signed.describe(c.say, open)
+		sayOpen(c.say, open)
+	}
+}
+
+// sayOlder names what lies in the folder for files of a failed build and did not come just
+// now, so that nobody takes the pictures of an earlier build for those of this one.
+func (o *buildOptions) sayOlder(c *buildClient, came []string) {
+	dir := o.outOnFailure()
+	entries, _ := os.ReadDir(dir) // mostly there is none
+	var old []string
+	for _, e := range entries {
+		if e.Name() != ".gitignore" && !slices.Contains(came, e.Name()) {
+			old = append(old, fmt.Sprintf("%q", e.Name()))
+		}
+	}
+	if len(old) == 0 {
+		return
+	}
+	more := ""
+	if n := len(old) - 5; n > 0 {
+		old, more = old[:5], fmt.Sprintf(" and %d more", n)
+	}
+	c.say("%s has files that did not come just now, perhaps of another build: %s%s", dir, strings.Join(old, ", "), more)
+}
+
+// describe says what the build was made with, as the Mac has found it. An older one, or one
+// that did not come so far, says nothing.
+func (m *madeWith) describe(say func(string, ...any)) {
+	if m == nil {
+		return
+	}
+	var parts []string
+	add := func(name, version, build string) {
+		if version != "" && build != "" {
+			version += " (" + build + ")"
+		}
+		if version != "" {
+			parts = append(parts, name+" "+version)
+		}
+	}
+	add("Xcode", m.Xcode, m.XcodeBuild)
+	add("iOS SDK", m.IOSSDK, "")
+	add("macOS", m.MacOS, m.MacOSBuild)
+	add("image", m.Image, "")
+	if len(parts) > 0 {
+		say("built with %s", strings.Join(parts, ", "))
+	}
+	byOS := map[string][]string{}
+	for _, s := range m.Simulators {
+		byOS[s.OS] = append(byOS[s.OS], s.Name)
+	}
+	for _, system := range slices.Sorted(maps.Keys(byOS)) {
+		say("simulators with %s: %s", system, strings.Join(byOS[system], ", "))
+	}
 }
 
 func megabytes(n int64) string { return fmt.Sprintf("%.1f MB", float64(n)/1e6) }

@@ -29,6 +29,8 @@ on:
   pull_request:
     paths:
       - 'cmd/iogrid/**'
+      # What a Mac signs: the tests on both sides read it.
+      - 'daemon/crates/workload-ios/testdata/**'
       - 'cmd/adhoc/**'
       - 'cmd/onecert/**'
       - '.gitignore'

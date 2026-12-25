@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -45,10 +46,29 @@ func runGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// unpacked returns the names of the files in a source that was sent.
+func unpacked(t *testing.T, source []byte) (names []string) {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(zr); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+	}
+}
+
 // contents packs dir and returns what is in the archive.
 func contents(t *testing.T, dir, skip string) map[string]*tar.Header {
 	t.Helper()
-	src, err := pack(context.Background(), dir, skip, nil)
+	src, err := pack(context.Background(), dir, []string{skip}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +173,7 @@ func TestPack_FolderWithoutGit(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 3 {
 		t.Fatalf("something was left in the folder: %v", entries)
 	}
-	if _, err := pack(context.Background(), t.TempDir(), "", nil); err == nil {
+	if _, err := pack(context.Background(), t.TempDir(), nil, nil); err == nil {
 		t.Fatal("an empty folder was packed")
 	}
 }
@@ -182,7 +202,7 @@ func TestPack_RefusesKeys(t *testing.T) {
 	for n, c := range fine {
 		write(t, dir, n, c)
 	}
-	_, err := pack(context.Background(), dir, "", []string{"id_ed25519"})
+	_, err := pack(context.Background(), dir, nil, []string{"id_ed25519"})
 	var refused *keyFilesError
 	if !errors.As(err, &refused) {
 		t.Fatalf("err = %v", err)
@@ -201,7 +221,7 @@ func TestPack_RefusesKeys(t *testing.T) {
 			t.Errorf("%s is %s", f.name, f.kind)
 		}
 	}
-	src, err := pack(context.Background(), dir, "", append(want, "id_ed25519"))
+	src, err := pack(context.Background(), dir, nil, append(want, "id_ed25519"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +271,7 @@ func TestPack_RefusesTokens(t *testing.T) {
 	} {
 		write(t, dir, n, text)
 	}
-	_, err := pack(context.Background(), dir, "", []string{"allowed.txt"})
+	_, err := pack(context.Background(), dir, nil, []string{"allowed.txt"})
 	var refused *keyFilesError
 	if !errors.As(err, &refused) {
 		t.Fatalf("err = %v", err)
@@ -271,7 +291,7 @@ func TestPack_RefusesTokens(t *testing.T) {
 	if said := err.Error(); strings.Contains(said, "Zx81") || strings.Contains(said, "ZX81") || strings.Contains(said, "1234") {
 		t.Errorf("the message shows a token:\n%s", said)
 	}
-	src, err := pack(context.Background(), dir, "", append(refused.names(), "allowed.txt"))
+	src, err := pack(context.Background(), dir, nil, append(refused.names(), "allowed.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +405,7 @@ func TestPack_KeyThatIsCommitted(t *testing.T) {
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "add", ".")
 	write(t, dir, ".gitignore", ".env.production\n")
-	_, err := pack(context.Background(), dir, "", nil)
+	_, err := pack(context.Background(), dir, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "git rm --cached") {
 		t.Fatalf("err = %v", err)
 	}
@@ -465,14 +485,23 @@ type service struct {
 	got     buildRequest
 	source  []byte
 	view    buildView
-	hang    bool   // the build never ends
-	begun   bool   // and its log has a line
-	asked   int    // for the state
-	refuse  int    // the answer to the third time
-	enough  func() // called at the tenth
-	warning string // about the room for its results
+	hang    bool     // the build never ends
+	begun   bool     // and its log has a line
+	asked   int      // for the state
+	refuse  int      // the answer to the third time
+	enough  func()   // called at every tenth
+	warning string   // about the room for its results
+	id      string   // what it calls the build that was ordered, if not b1
+	swap    bool     // it sends another file than it says
+	older   bool     // it does not know files of a failed build
+	refused string   // why it does not take an order
+	onFile  func()   // called when a file of a failed build is asked for
+	keys    []string // the Idempotency-Key of each order
 	ended   chan struct{}
 	always  map[string]int // the answer to these calls
+
+	// statement makes what a Mac has signed about the build with this source.
+	statement func(source []byte) json.RawMessage
 }
 
 var (
@@ -511,14 +540,24 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch what {
 	case "POST /v1/builds":
+		s.keys = append(s.keys, r.Header.Get("Idempotency-Key"))
 		if first {
 			answer(502, nil)
 			return
 		}
+		s.got = buildRequest{}
 		if err := json.NewDecoder(r.Body).Decode(&s.got); err != nil {
 			s.t.Error(err)
 		}
-		answer(202, map[string]any{"build_id": "b1", "status": "awaiting_source", "room_left_bytes": 700 << 20, "warning": s.warning})
+		if s.older && s.got.ArtifactPathsOnFailure != nil {
+			answer(400, map[string]string{"error": "invalid_body", "message": `json: unknown field "artifact_paths_on_failure"`})
+			return
+		}
+		if s.refused != "" {
+			answer(400, map[string]string{"error": "invalid_body", "message": s.refused})
+			return
+		}
+		answer(202, map[string]any{"build_id": cmp.Or(s.id, "b1"), "status": "awaiting_source", "room_left_bytes": 700 << 20, "warning": s.warning})
 	case "PUT /v1/builds/b1/source":
 		if first {
 			w.Header().Set("Retry-After", "0")
@@ -532,14 +571,18 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(202, s.view)
 	case "GET /v1/builds/b1":
 		s.asked++
-		if s.asked == 10 && s.enough != nil {
+		if s.asked%10 == 0 && s.enough != nil {
 			s.enough()
 		}
 		if s.asked == 3 && s.refuse != 0 {
 			answer(s.refuse, nil)
 			return
 		}
-		answer(200, s.view)
+		v := s.view
+		if s.statement != nil {
+			v.Statement = s.statement(s.source)
+		}
+		answer(200, v)
 	case "DELETE /v1/builds/b1/lease":
 		answer(200, s.view)
 	case "DELETE /v1/builds/b1":
@@ -580,10 +623,24 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = http.NewResponseController(w).Flush()
 			panic(http.ErrAbortHandler)
 		}
-		if r.Header.Get("Range") == "" {
+		content := app
+		if s.swap {
+			content = bytes.ToUpper(app)
+		} else if r.Header.Get("Range") == "" {
 			s.t.Error("the download began anew")
 		}
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(app))
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
+	case "GET /v1/builds/b1/artifacts-on-failure/run.log":
+		if s.onFile != nil {
+			s.onFile()
+		}
+		content := report
+		if s.swap {
+			content = strings.ToUpper(report)
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(content))
+	case "GET /v1/builds/b1/artifacts-on-failure/gone.log":
+		answer(404, map[string]string{"error": "no_such_file", "message": "no such file"})
 	default:
 		s.t.Errorf("unexpected call: %s", what)
 	}
@@ -738,18 +795,19 @@ func TestBuild_Lease(t *testing.T) {
 	write(t, dir, "a", "x")
 	s, client, said := startService(t, buildView{Status: "running"})
 	s.hang = true
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(500*time.Millisecond, cancel)
-	asked := 0
-	time.AfterFunc(300*time.Millisecond, func() { // the Mac disappears, and the build waits again
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		asked, s.view.Status = s.asked, "queued"
-	})
+	// The questions count and not the time: a busy machine needs long until the first one.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s.enough = func() {
+		if s.view.Status == "queued" {
+			cancel()
+		}
+		s.view.Status = "queued" // the Mac disappears, and the build waits again
+	}
 	runBuild(ctx, client, &buildOptions{dir: dir, command: "x", maxWait: 50 * time.Millisecond}, io.Discard)
 	s.mu.Lock()
-	if s.got.LeaseSecs != 300 || asked < 5 {
-		t.Errorf("a lease of %d s, asked %d times for the running build; said:\n%s", s.got.LeaseSecs, asked, said)
+	if s.got.LeaseSecs != 300 || s.asked < 20 {
+		t.Errorf("a lease of %d s, asked %d times; said:\n%s", s.got.LeaseSecs, s.asked, said)
 	}
 	s.mu.Unlock()
 	if strings.Contains(said.String(), "no Mac has begun") {
@@ -939,7 +997,7 @@ func TestBuild_StalledConnection(t *testing.T) {
 func TestDownload_NameFromTheService(t *testing.T) {
 	c := newBuildClient("http://127.0.0.1:1", "key", func(string, ...any) {})
 	for _, n := range []string{"../x", ".x", "a/b", "", `a\b`} {
-		if err := c.download(context.Background(), "b1", artifact{Name: n}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		if err := c.download(context.Background(), "b1", listResults, artifact{Name: n}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "not allowed") {
 			t.Errorf("%q: %v", n, err)
 		}
 	}

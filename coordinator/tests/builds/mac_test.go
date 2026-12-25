@@ -120,6 +120,16 @@ func (m *mac) run(t *testing.T, args ...string) string {
 	return string(out)
 }
 
+// publicKey is what "iogridd signing-key > file" saves: the standard output alone.
+func (m *mac) publicKey(t *testing.T) string {
+	t.Helper()
+	out, err := m.command("signing-key").Output()
+	if err != nil {
+		t.Fatalf("iogridd signing-key: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
 // start switches the Mac on. It ends with the test, by itself.
 func (m *mac) start(t *testing.T) {
 	t.Helper()

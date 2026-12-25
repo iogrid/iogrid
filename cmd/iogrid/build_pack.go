@@ -45,15 +45,15 @@ func (e *keyFilesError) Error() string {
 }
 
 // pack writes the files that git would take from dir (all but the ignored ones,
-// also those that are not committed) to a tar.gz. skip is a folder inside dir that
-// is left out, allowed are files that may look like keys.
-func pack(ctx context.Context, dir, skip string, allowed []string) (_ *source, err error) {
+// also those that are not committed) to a tar.gz. skip are folders inside dir that
+// are left out, allowed are files that may look like keys.
+func pack(ctx context.Context, dir string, skip, allowed []string) (_ *source, err error) {
 	names, err := listFiles(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if skip != "" {
-		names = slices.DeleteFunc(names, func(n string) bool { return n == skip || strings.HasPrefix(n, skip+"/") })
+	for _, folder := range skip {
+		names = slices.DeleteFunc(names, func(n string) bool { return n == folder || strings.HasPrefix(n, folder+"/") })
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("there is no file to send in %s", dir)

@@ -33,6 +33,42 @@ func contract[T any](t *testing.T, section string) []T {
 	return s.Cases
 }
 
+// The Mac signs the patterns that it has got from the service. The tool can compare them with the
+// order only if it has named them itself, and it names what the service would.
+func TestAndroid_SignedPatterns(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/contracts/builds-v1/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Results struct {
+			Patterns  []string `json:"patterns"`
+			OnFailure []string `json:"patterns_on_failure"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || len(file.Results.Patterns) == 0 || len(file.Results.OnFailure) == 0 {
+		t.Fatalf("%+v, %v", file, err)
+	}
+	ours, reports, key := file.Results.Patterns, file.Results.OnFailure, readSamples(t).PublicKey
+	for _, c := range []struct {
+		args               []string
+		results, onFailure []string
+	}{
+		{nil, nil, nil},
+		{[]string{"--signed-by", key}, ours, reports},
+		{[]string{"--signed-by", key, "--result", "*.aab"}, []string{"*.aab"}, reports},
+		{[]string{"--signed-by", key, "--result-on-failure", "*.png"}, ours, []string{"*.png"}},
+	} {
+		o, err := parseBuild(append([]string{"--command", "make", "--platform", "android"}, c.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(o.results, c.results) || !slices.Equal(o.onFailure, c.onFailure) {
+			t.Errorf("%.60q orders %q, of a failed build %q", c.args, o.results, o.onFailure)
+		}
+	}
+}
+
 // What the tool sends is one of the orders that build-gateway takes, and one for the iPhone looks
 // as it always has, so that an older service takes it.
 func TestAndroid_Orders(t *testing.T) {
@@ -147,7 +183,7 @@ func TestAndroid_KeysInTheSource(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, c.Path, c.Text)
 		for _, allowed := range [][]string{nil, {c.Path}} {
-			src, err := pack(context.Background(), dir, "", allowed)
+			src, err := pack(context.Background(), dir, nil, allowed)
 			var keys *keyFilesError
 			if stopped := errors.As(err, &keys); stopped != (c.Stopped && allowed == nil) || !stopped && err != nil {
 				t.Errorf("%s with %q, allowed %q: %v", c.Path, c.Text, allowed, err)
