@@ -135,14 +135,13 @@ type BillingClient interface {
 	CreateCheckoutSession(ctx context.Context, req *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error)
 }
 
-// BillingEarningsClient backs the /provide/earnings headline-card surface
-// (#324). The three RPCs are owned by billing-svc (NOT providers-svc):
-// totals + payout-method election sit on the money side of the bounded-
-// context line. gateway-bff fans
+// BillingEarningsClient is the earnings of one machine for an administrator, and
+// the payout method of a provider. The earnings of an owner are a call to the
+// ledger (handlers/earnings.go).
 //
-//	GET /api/v1/provide/earnings/summary → GetEarningsSummary
-//	GET /api/v1/provide/payout-method    → GetPayoutMethod
-//	PUT /api/v1/provide/payout-method    → SetPayoutMethod
+//	GET /api/v1/admin/providers/{id}/earnings → GetEarningsSummary
+//	GET /api/v1/provide/payout-method         → GetPayoutMethod
+//	PUT /api/v1/provide/payout-method         → SetPayoutMethod
 type BillingEarningsClient interface {
 	GetEarningsSummary(ctx context.Context, req *billingv1.GetEarningsSummaryRequest) (*billingv1.GetEarningsSummaryResponse, error)
 	GetPayoutMethod(ctx context.Context, req *billingv1.GetPayoutMethodRequest) (*billingv1.GetPayoutMethodResponse, error)

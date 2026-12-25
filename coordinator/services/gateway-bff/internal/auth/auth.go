@@ -69,6 +69,13 @@ const ServiceUserRolesHeader = "X-Iogrid-User-Roles"
 // Optional — used for logging / audit, not authorisation.
 const ServiceUserEmailHeader = "X-Iogrid-User-Email"
 
+// ServiceSignedInHeader says when the person signed in on the website (RFC 3339). It is
+// believed only next to the service token, like the headers above.
+const ServiceSignedInHeader = "X-Iogrid-Signed-In-At"
+
+// signInIsNew is how long a sign-in counts as "just now" for a step that asks for one.
+const signInIsNew = 5 * time.Minute
+
 // contextKey is unexported so callers must use FromContext().
 type contextKey struct{}
 
@@ -81,6 +88,19 @@ type Claims struct {
 	PrimaryEmail string   `json:"primary_email,omitempty"`
 	Roles        []string `json:"roles,omitempty"`
 	StepUp       bool     `json:"step_up,omitempty"`
+
+	// SignedInAt is from the website's session, never from a token; zero when it is not known.
+	SignedInAt time.Time `json:"-"`
+}
+
+// SignedInNow says whether the person showed just now who he is: with a sign-in on the website
+// of the last five minutes, or with the second proof that identity-svc writes into a token.
+func (c *Claims) SignedInNow(now time.Time) bool {
+	if c == nil {
+		return false
+	}
+	age := now.Sub(c.SignedInAt)
+	return c.StepUp || (age > -time.Minute && age <= signInIsNew) // a clock may run a little ahead
 }
 
 // UserID returns the parsed user UUID. Returns the nil UUID if missing
@@ -502,6 +522,9 @@ func claimsFromServiceHeaders(r *http.Request) (*Claims, bool) {
 	}
 	if em := r.Header.Get(ServiceUserEmailHeader); em != "" {
 		c.PrimaryEmail = em
+	}
+	if at, err := time.Parse(time.RFC3339, r.Header.Get(ServiceSignedInHeader)); err == nil {
+		c.SignedInAt = at
 	}
 	return c, true
 }

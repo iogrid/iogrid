@@ -17,7 +17,9 @@ const dashboard: ProviderDashboard = {
 vi.mock("@/lib/api", () => ({
   browserApi: () => ({
     get: async (path: string) =>
-      path === "/api/v1/provide/dashboard" ? dashboard : {},
+      path === "/api/v1/provide/dashboard"
+        ? dashboard
+        : { earned: { builds: 2, amount: "7500000000" } },
   }),
 }));
 
@@ -29,10 +31,10 @@ describe("ProvideOverview", () => {
     expect(container).not.toHaveTextContent(/\bcaps?\b/i);
   });
 
-  it("calls the sum of all jobs so, and says that nothing is paid out yet", async () => {
+  it("shows what is earned, and says that nothing is paid out yet", async () => {
     render(<ProvideOverview />);
-    const label = await screen.findByText("Recorded so far");
-    expect(label.parentElement!.parentElement).toHaveTextContent(
+    await screen.findByText("7.5 $GRID");
+    expect(screen.getByText("Earned").parentElement!.parentElement).toHaveTextContent(
       "Paying out is not open yet.",
     );
     expect(screen.queryByText(/earnings this month|payouts/i)).toBeNull();
