@@ -53,7 +53,7 @@ token() { printf '{"serviceAccountToken": {"audience": "iogrid/%s", "path": "%s"
 volume() { printf '{"name": "workload", "projected": {"sources": [%s]}}' "$1"; }
 job=antiabuse-svc-transparency-report
 
-expect pass "the pods of infra/k8s" "10 callers and receivers, 0 wrong" "$good"
+expect pass "the pods of infra/k8s" "11 callers and receivers, 0 wrong" "$good"
 expect pass "in two files" ", 0 wrong" "$good" "$(cat "$BASE/billing-svc/deployment.yaml")"
 
 expect fail "a caller without the volume" "Deployment web has no token for gateway-bff" \
