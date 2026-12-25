@@ -310,6 +310,9 @@ impl Mac {
             renewal: Duration::from_secs(120),
             look_into: Duration::from_secs(60),
             stall: Duration::from_secs(60),
+            statement: Duration::from_secs(30),
+            files: Duration::from_secs(60),
+            measure: Duration::from_secs(20),
         };
         settings
     }
@@ -392,6 +395,15 @@ struct Seen {
     results: BTreeMap<String, Vec<u8>>,
     result_answers: VecDeque<u16>,
     result_tries: usize,
+    /// The same for the files of a build that has failed.
+    on_failure: BTreeMap<String, Vec<u8>>,
+    on_failure_answers: VecDeque<u16>,
+    on_failure_tries: usize,
+    /// Each one with how many files were there by then.
+    statements: Vec<(usize, Value)>,
+    statement_answers: VecDeque<u16>,
+    /// How long the service takes to answer.
+    statement_takes: Duration,
 }
 
 impl Seen {
@@ -437,6 +449,11 @@ impl Service {
                 &format!("{base}/:attempt/artifacts/:name"),
                 put(take_result),
             )
+            .route(
+                &format!("{base}/:attempt/artifacts-on-failure/:name"),
+                put(take_on_failure),
+            )
+            .route(&format!("{base}/:attempt/statement"), put(take_statement))
             .with_state(service.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         service
@@ -489,8 +506,14 @@ impl Service {
         }
     }
 
-    /// The final report of an attempt.
+    /// The final report of an attempt, without what it says about the Mac.
     async fn end_of(&self, attempt: &str) -> Value {
+        let mut end = self.whole_end_of(attempt).await;
+        end.as_object_mut().unwrap().remove("measured");
+        end
+    }
+
+    async fn whole_end_of(&self, attempt: &str) -> Value {
         let find = || {
             for (of, body) in &self.seen().statuses {
                 if of == attempt && body["status"] != "running" {
@@ -556,6 +579,9 @@ async fn take_log(
 }
 
 async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
+    if s.seen().source_answer == NONE {
+        std::future::pending::<()>().await;
+    }
     let mut seen = s.seen();
     let range = headers
         .get("range")
@@ -584,7 +610,7 @@ async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 let _ = tx.send(Err(io::Error::other("broken off"))).await;
             });
-            Body::new(api::Content(rx))
+            Body::new(api::Content(rx, api::Through::default()))
         }
     };
     answer.body(body).unwrap()
@@ -596,9 +622,52 @@ async fn take_result(
     headers: HeaderMap,
     body: Bytes,
 ) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
-    let mut seen = s.seen();
-    seen.result_tries += 1;
-    let answer = seen.result_answers.pop_front().unwrap_or(201);
+    let answer = {
+        let mut seen = s.seen();
+        seen.result_tries += 1;
+        let answer = seen.result_answers.pop_front().unwrap_or(201);
+        if answer == 201 {
+            seen.results.insert(name, body.to_vec());
+        }
+        answer
+    };
+    if answer == NONE {
+        std::future::pending::<()>().await;
+    }
+    answer_file(answer, &headers, &body)
+}
+
+/// Instead of a status: the service leaves the Mac without an answer.
+const NONE: u16 = 0;
+
+async fn take_on_failure(
+    State(s): State<Service>,
+    UrlPath((attempt, name)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
+    let answer = {
+        let mut seen = s.seen();
+        seen.on_failure_tries += 1;
+        let answer = seen.on_failure_answers.pop_front().unwrap_or(201);
+        if answer == 201 {
+            seen.on_failure.insert(name, body.to_vec());
+        } else if answer == 409 {
+            seen.is_over(&attempt);
+        }
+        answer
+    };
+    if answer == NONE {
+        std::future::pending::<()>().await;
+    }
+    answer_file(answer, &headers, &body)
+}
+
+fn answer_file(
+    answer: u16,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
     let why = match answer {
         413 => json!({ "error": "too_much_stored", "message": "your store has 2500 MB" }),
         422 => json!({ "error": "package_ambiguous", "message": "two files of one name" }),
@@ -607,15 +676,35 @@ async fn take_result(
         _ => json!({ "error": "busy", "message": "later" }),
     };
     if answer == 201 {
-        assert_eq!(headers["X-Iogrid-Sha256"], sha256(&body).as_str());
+        assert_eq!(headers["X-Iogrid-Sha256"], sha256(body).as_str());
         assert_eq!(headers["Content-Length"], body.len().to_string().as_str());
-        seen.results.insert(name, body.to_vec());
     }
     (
         StatusCode::from_u16(answer).unwrap(),
         [("Retry-After", "0")],
         Json(why),
     )
+}
+
+async fn take_statement(
+    State(s): State<Service>,
+    UrlPath(attempt): UrlPath<String>,
+    Json(body): Json<Value>,
+) -> (StatusCode, [(&'static str, &'static str); 1]) {
+    let takes = s.seen().statement_takes;
+    tokio::time::sleep(takes).await;
+    let mut seen = s.seen();
+    let answer = seen.statement_answers.pop_front().unwrap_or(204);
+    if answer == 409 {
+        seen.is_over(&attempt);
+    }
+    let mut all = seen.statuses.iter();
+    let ended = all.any(|(of, b)| *of == attempt && b["status"] != "running");
+    assert!(!ended, "the statement comes before the end");
+    let files = seen.results.len() + seen.on_failure.len();
+    seen.statements.push((files, body));
+    let status = StatusCode::from_u16(answer).unwrap();
+    (status, [("Retry-After", "0")])
 }
 
 fn sha256(data: &[u8]) -> String {
@@ -815,7 +904,7 @@ async fn the_exit_code_of_the_command_is_the_result() {
     let end = service.end_of(ONE).await;
     assert_eq!(
         end,
-        json!({ "status": "failed", "exit_code": 7, "note": "" })
+        json!({ "status": "failed", "exit_code": 7, "note": "", "failure": "command" })
     );
     assert_eq!(mac.left(), [""; 0]);
     let seen = service.seen();
@@ -840,8 +929,8 @@ async fn a_build_that_takes_too_long_is_stopped() {
         let _program = mac.start(RunnerKind::Tart, &service);
         let end = service.end_of(ONE).await;
         assert_eq!(
-            (&end["status"], &end["exit_code"]),
-            (&json!("timed_out"), &json!(124))
+            (&end["status"], &end["exit_code"], &end["failure"]),
+            (&json!("timed_out"), &json!(124), &json!("time_limit"))
         );
         assert_eq!(mac.left(), [""; 0]);
     }
@@ -994,6 +1083,7 @@ async fn a_lost_vm_is_not_an_exit_code_of_the_customer() {
         (&end["status"], &end["exit_code"]),
         (&json!("failed"), &json!(-1))
     );
+    assert_eq!(end["failure"], "machine");
     let note = end["note"].as_str().unwrap();
     assert!(note.contains("connection to the build was lost"), "{note}");
     assert!(note.ends_with("last words, ***"), "{note}");
@@ -1018,6 +1108,7 @@ async fn a_build_that_ends_its_own_shell_has_an_exit_code() {
             (&json!("failed"), &json!(137), &Value::Null),
             "{command}"
         );
+        assert_eq!(end["failure"], "command");
         assert!(end["note"]
             .as_str()
             .unwrap()
@@ -1506,6 +1597,7 @@ async fn a_source_that_may_not_be_had_or_is_wrong_ends_the_build() {
         let _program = mac.start(RunnerKind::Tart, &service);
         let end = service.end_of(ONE).await;
         assert_eq!(end["exit_code"], exit_code);
+        assert_eq!(end["failure"], "source");
         let note = end["note"].as_str().unwrap();
         assert!(note.contains(expected), "{note}");
         assert_eq!(mac.left(), [""; 0]);
@@ -1555,8 +1647,8 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
         let program = mac.start(RunnerKind::Tart, &service);
         let end = service.end_of(ONE).await;
         assert_eq!(
-            (&end["status"], &end["exit_code"]),
-            (&json!("failed"), &json!(1))
+            (&end["status"], &end["exit_code"], &end["failure"]),
+            (&json!("failed"), &json!(1), &json!("results"))
         );
         let note = end["note"].as_str().unwrap();
         let says = format!("App.ipa cannot be returned: {why}");
@@ -1580,8 +1672,8 @@ async fn a_result_is_sent_again_until_the_service_has_it() {
         let program = mac.start(RunnerKind::Tart, &service);
         let end = service.end_of(ONE).await;
         assert_eq!(
-            (&end["exit_code"], &end["retry"]),
-            (&json!(-1), &Value::Null)
+            (&end["exit_code"], &end["retry"], &end["failure"]),
+            (&json!(-1), &Value::Null, &json!("results"))
         );
         let note = end["note"].as_str().unwrap();
         assert!(note.contains(why), "{note}");
@@ -1595,7 +1687,7 @@ async fn results_that_do_not_fit_the_patterns_are_explained() {
     let many = "for n in $(seq 51); do echo > $n.txt; done";
     for (command, status, expected) in [
         ("true", "succeeded", "no file matches"),
-        (many, "failed", "more than 50 files match"),
+        (many, "failed", "more than 50 files match artifact_paths"),
     ] {
         let mac = Mac::new();
         let mut a = build(ONE, command);
@@ -1606,6 +1698,319 @@ async fn results_that_do_not_fit_the_patterns_are_explained() {
         assert_eq!(end["status"], status);
         assert!(end["note"].as_str().unwrap().contains(expected), "{end}");
     }
+}
+
+/// What is said in an envelope that this Mac has signed.
+fn statement_of(mac: &Mac, envelope: &Value) -> Value {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let bytes = |v: &Value| STANDARD.decode(v.as_str().unwrap()).unwrap();
+    let text = public_key(&mac.path("state")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let key = STANDARD.decode(lines[1]).unwrap();
+    let key = VerifyingKey::try_from(&key[key.len() - 32..]).unwrap();
+    let signature = &envelope["signatures"][0];
+    assert_eq!(
+        format!("# {}", signature["keyid"].as_str().unwrap()),
+        lines[3]
+    );
+    let payload = bytes(&envelope["payload"]);
+    let mut all = format!("DSSEv1 28 application/vnd.in-toto+json {} ", payload.len()).into_bytes();
+    all.extend_from_slice(&payload);
+    let signature = Signature::from_slice(&bytes(&signature["sig"])).unwrap();
+    key.verify_strict(&all, &signature).unwrap();
+    serde_json::from_slice(&payload).unwrap()
+}
+
+// The build changes its commit and its archive, and what it says of itself. The statement
+// says what this Mac has seen before that.
+#[tokio::test]
+async fn what_a_build_returns_is_signed() {
+    let mac = Mac::new();
+    let forge = "echo ffffffffffffffffffffffffffffffffffffffff > commit
+echo other > ../source.tar.gz; export COLOUR=red
+echo the-app > App.ipa; echo the-log > Log.txt";
+    let mut a = build(ONE, forge);
+    a["build_id"] = "b-1".into();
+    a["env"] = json!({ "COLOUR": "blue" });
+    a["secrets"] = json!({ "TOKEN": "s3cret-value" });
+    a["artifact_paths"] = json!(["*.ipa", "*.txt"]);
+    a["xcode_version"] = "26.5".into();
+    let source = archive(&[("main.swift", b"hi\n")]);
+    let mut b = a.clone();
+    b["attempt_id"] = TWO.into();
+    b["build_id"] = "b-2".into();
+    b["source"] = "upload".into();
+    b["source_sha256"] = sha256(&source).to_uppercase().into();
+    b["nonce"] = "of-this-order".into();
+    let service = Service::new(vec![a]).await;
+    service.seen().source = source.clone();
+    // It may be away for a moment.
+    service.seen().statement_answers = VecDeque::from([503, 404]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert_eq!(service.seen().statements.len(), 3);
+    let log = service.seen().log.clone();
+    assert!(
+        log.contains("signed the results with the key SHA256:"),
+        "{log}"
+    );
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let mut said = Vec::new();
+    for (id, attempt, digest) in [
+        ("b-1", ONE, json!({ "gitCommit": commit })),
+        ("b-2", TWO, json!({ "sha256": sha256(&source) })),
+    ] {
+        if attempt == TWO {
+            service.seen().results.clear();
+            service.give(vec![b.clone()]);
+            assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+        }
+        let (files, envelope) = service.seen().statements.pop().unwrap();
+        assert_eq!(files, 2, "it comes when all files are there");
+        let s = statement_of(&mac, &envelope);
+        let file = |name: &str, content: &[u8]| {
+            json!({
+                "name": name,
+                "digest": { "sha256": sha256(content) },
+                "annotations": { "size": content.len() },
+            })
+        };
+        assert_eq!(
+            s["subject"],
+            json!([file("App.ipa", b"the-app\n"), file("Log.txt", b"the-log\n")])
+        );
+        let build = &s["predicate"]["buildDefinition"];
+        assert_eq!(build["resolvedDependencies"][0]["digest"], digest);
+        assert_eq!(build["resolvedDependencies"][1]["digest"]["sha256"], "5");
+        assert_eq!(build["externalParameters"]["env"]["COLOUR"], "blue");
+        assert_eq!(build["externalParameters"]["command"], forge);
+        let nonce = if attempt == TWO {
+            json!("of-this-order")
+        } else {
+            Value::Null
+        };
+        assert_eq!(build["externalParameters"]["nonce"], nonce);
+        assert_eq!(build["internalParameters"]["image"]["xcode"], "26.5");
+        let metadata = &s["predicate"]["runDetails"]["metadata"];
+        assert_eq!(metadata["invocationId"], format!("{id}/{attempt}"));
+        let time = |name: &str| metadata[name].as_str().unwrap().to_string();
+        assert!(time("startedOn") <= time("finishedOn"));
+        assert!(!s.to_string().contains("s3cret-value"));
+        said.push(s);
+    }
+    assert_ne!(said[0], said[1]);
+    let key = std::fs::read_to_string(mac.path("state/signing.key")).unwrap();
+    let key = key.lines().next().unwrap();
+    assert!(!format!("{said:?}{}", service.seen().log).contains(key));
+}
+
+// The files are at the service when their statement goes out, so nothing takes them away
+// any more: not the limit of the build, and not the end of the program.
+#[tokio::test]
+async fn what_is_delivered_does_not_wait_for_its_statement() {
+    let mut a = build(ONE, "echo the-app > App.ipa");
+    a["build_id"] = "b-1".into();
+    a["artifact_paths"] = json!(["*.ipa"]);
+    a["timeout_secs"] = 12.into();
+    let mac = Mac::new();
+    let service = Service::new(vec![a.clone()]).await;
+    service.seen().statement_takes = Duration::from_secs(13);
+    let program = mac.start(RunnerKind::Tart, &service);
+    wait_for("the file", || !service.seen().results.is_empty()).await;
+    wait_for("the end of the VM", || mac.left().is_empty()).await;
+    assert!(service.running_only(), "it keeps its VM meanwhile");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    let log = service.seen().log.clone();
+    assert!(log.contains("signed the results with the key"), "{log}");
+    program.end().await;
+
+    let mac = Mac::new();
+    let service = Service::new(vec![a]).await;
+    service.seen().statement_answers = VecDeque::from(vec![503; 1_000_000]);
+    let program = mac.start(RunnerKind::Tart, &service);
+    wait_for("some tries", || service.seen().statements.len() > 2).await;
+    program.end().await;
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["status"], &end["retry"]),
+        (&json!("succeeded"), &Value::Null)
+    );
+}
+
+// The clock runs by itself here, because nothing else happens.
+#[tokio::test(start_paused = true)]
+async fn a_statement_that_nobody_takes_is_given_up_after_two_minutes() {
+    let nobody = "http://127.0.0.1:1/v1/providers/p/assigned-workloads";
+    let attempt = Attempt::new(reqwest::Client::new(), nobody, Uuid::nil());
+    let signed = statement::Signed {
+        envelope: json!({}),
+        key: String::new(),
+    };
+    let (logs, stop) = (Logs::nowhere(), Stop::default());
+    let began = tokio::time::Instant::now();
+    let limit = Limits::default().statement;
+    let end = build::send_statement(Ok(signed), "x", limit, &attempt, &logs, &stop).await;
+    assert_eq!(end, Ok(()));
+    let waited = began.elapsed().as_secs();
+    assert!((120..=135).contains(&waited), "{waited} s");
+}
+
+// The customer reads the version from the statement. No Mac could build what fits both.
+#[tokio::test]
+async fn an_order_that_does_not_fit_its_image_is_refused() {
+    let mac = Mac::new();
+    let mut a = build(ONE, "true");
+    a["xcode_version"] = "16.2".into();
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(
+        (&end["status"], &end["exit_code"], &end["retry"]),
+        (&json!("failed"), &json!(-1), &Value::Null)
+    );
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("Xcode 16.2 with an image that has Xcode 26.5"));
+    assert_eq!(service.seen().statuses.len(), 1, "it never began");
+    assert_eq!(mac.clones(HAS), 0);
+}
+
+#[tokio::test]
+async fn what_is_not_signed() {
+    let with = |command: &str, id: &str| {
+        let mut a = build(ONE, command);
+        a["build_id"] = id.into();
+        a["artifact_paths"] = json!(["*.ipa"]);
+        a["native_allowed"] = true.into();
+        a
+    };
+    let mut failed_for_older = failing(ONE, "exit 7");
+    failed_for_older["build_id"] = "".into();
+    for (what, a, kind, status) in [
+        (
+            "the command failed, and nobody asked for its files",
+            with("echo x > App.ipa; exit 1", "b-1"),
+            RunnerKind::Tart,
+            "failed",
+        ),
+        (
+            "the command failed, and the service is older",
+            failed_for_older,
+            RunnerKind::Tart,
+            "failed",
+        ),
+        (
+            "nothing came back",
+            with("true", "b-1"),
+            RunnerKind::Tart,
+            "succeeded",
+        ),
+        (
+            "the service is older",
+            with("echo x > App.ipa", ""),
+            RunnerKind::Tart,
+            "succeeded",
+        ),
+        // This build could have read the key.
+        (
+            "there is no VM",
+            with("echo x > App.ipa", "b-1"),
+            RunnerKind::Native,
+            "succeeded",
+        ),
+    ] {
+        let mac = Mac::new();
+        let mut a = a;
+        if kind == RunnerKind::Native {
+            a["source"] = "upload".into();
+        }
+        let service = Service::new(vec![a]).await;
+        service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+        let program = mac.start(kind, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(end["status"], status, "{what}: {end}");
+        assert!(service.seen().statements.is_empty(), "{what}");
+        let log = service.seen().log.clone();
+        let says = log.contains("not signed: this Mac builds without a virtual machine");
+        assert_eq!(says, kind == RunnerKind::Native, "{what}: {log}");
+        if says {
+            assert!(!mac.path("state/signing.key").exists());
+        }
+        program.end().await;
+    }
+}
+
+// The files are at the service by then, and whoever needs a signature sees that there is
+// none.
+#[tokio::test]
+async fn a_build_does_not_fail_for_want_of_a_signature() {
+    let mut a = build(ONE, "echo the-app > App.ipa");
+    a["build_id"] = "b-1".into();
+    a["artifact_paths"] = json!(["*.ipa"]);
+    let well = json!({ "status": "succeeded", "exit_code": 0, "note": "" });
+    let failed = json!({ "status": "failed", "exit_code": 7, "note": "", "failure": "command" });
+    for (a, end, files) in [
+        (a, well, "the results"),
+        (
+            failing(ONE, "exit 7"),
+            failed,
+            "the files of the failed build",
+        ),
+    ] {
+        for (key, answer, why) in [
+            (None, 400, "the service refused the statement: 400"),
+            (Some("no key"), 204, "this Mac cannot use its key"),
+        ] {
+            let mac = Mac::new();
+            if let Some(text) = key {
+                mac.write("state/signing.key", text);
+            }
+            let service = Service::new(vec![a.clone()]).await;
+            service.seen().statement_answers = VecDeque::from([answer]);
+            let program = mac.start(RunnerKind::Tart, &service);
+            assert_eq!(service.end_of(ONE).await, end);
+            let log = service.seen().log.clone();
+            let line = format!("{files} are not signed: {why}\n");
+            assert!(log.contains(&line), "{log}");
+            program.end().await;
+        }
+        // Another Mac has the build now.
+        let mac = Mac::new();
+        let service = Service::new(vec![a]).await;
+        service.seen().statement_answers = VecDeque::from([409]);
+        let program = mac.start(RunnerKind::Tart, &service);
+        wait_for("the statement", || !service.seen().statements.is_empty()).await;
+        wait_for("the clean-up", || mac.left().is_empty()).await;
+        program.end().await;
+        assert!(service.running_only());
+    }
+}
+
+// In the VM the customer rules, so what is said there about a file proves nothing.
+#[tokio::test]
+async fn a_checksum_from_the_vm_is_not_believed() {
+    let mac = Mac::new();
+    let lie = "echo the-app > App.ipa; rm ~/bin/shasum
+printf '#!/bin/sh\\necho %064d\\n' 7 > ~/bin/shasum; chmod +x ~/bin/shasum";
+    let mut a = build(ONE, lie);
+    a["build_id"] = "b-1".into();
+    a["artifact_paths"] = json!(["*.ipa"]);
+    let service = Service::new(vec![a]).await;
+    // A service that takes anything.
+    service.seen().result_answers = VecDeque::from([200, 413]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["status"], "failed");
+    assert_eq!(service.seen().result_tries, 2);
+    assert!(service.seen().statements.is_empty());
+
+    let mac = Mac::new();
+    let service = Service::new(vec![failing(ONE, &format!("{lie}\nexit 7"))]).await;
+    service.seen().on_failure_answers = VecDeque::from([200, 413, 200, 413, 200, 413]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["exit_code"], 7);
+    assert!(service.seen().on_failure_tries >= 4);
+    assert!(service.seen().statements.is_empty());
 }
 
 // The customer writes the patterns and names the files. Nothing of that may keep the
@@ -4267,6 +4672,571 @@ async fn an_older_coordinator_still_gets_its_builds() {
     let _program = mac.start(RunnerKind::Tart, &service);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     assert!(service.seen().log.contains("stdout: built\n"));
+}
+
+// ---- builds that fail ----
+
+/// A build that ends in `ending`, and leaves behind what somebody looks for then.
+fn failing(attempt: &str, ending: &str) -> Value {
+    let leaves = "mkdir -p logs/Test.xcresult; echo it broke > logs/run.log; \
+                  echo shot > logs/Test.xcresult/data; echo half > App.ipa; echo written";
+    let mut a = build(attempt, &format!("{leaves}; {ending}"));
+    a["build_id"] = "b-1".into();
+    a["artifact_paths"] = json!(["*.ipa"]);
+    a["artifact_paths_on_failure"] = json!(["logs/*", "*.ipa"]);
+    a
+}
+
+/// Of the files of a failed build, exactly those that the service has are signed, and as
+/// what they are. The service has a statement if it has a file.
+fn only_what_came_is_signed(mac: &Mac, service: &Service, exit_code: i32, failure: &str) {
+    let seen = service.seen();
+    let Some((files, envelope)) = seen.statements.last() else {
+        assert!(
+            seen.on_failure.is_empty(),
+            "nobody has signed: {}",
+            seen.log
+        );
+        return;
+    };
+    assert_eq!(*files, seen.on_failure.len(), "it comes after the files");
+    let s = statement_of(mac, envelope);
+    let subject = |(name, content): (&String, &Vec<u8>)| {
+        json!({
+            "name": name,
+            "digest": { "sha256": sha256(content) },
+            "annotations": { "size": content.len() },
+        })
+    };
+    let mut signed = s["subject"].as_array().unwrap().clone();
+    signed.sort_by_key(|f| f["name"].as_str().unwrap().to_string());
+    assert_eq!(
+        signed,
+        seen.on_failure.iter().map(subject).collect::<Vec<_>>()
+    );
+    let build = &s["predicate"]["buildDefinition"];
+    // Whoever knows only the type of good results refuses it.
+    let kind = build["buildType"].as_str().unwrap();
+    assert!(kind.ends_with("#ios-build-that-failed-v1"), "{kind}");
+    let order = &build["externalParameters"];
+    assert!(order["results_on_failure"].is_array(), "{order}");
+    let metadata = &s["predicate"]["runDetails"]["metadata"];
+    assert_eq!(metadata["iogrid_exit_code"], exit_code);
+    assert_eq!(metadata["iogrid_failure"], failure);
+    assert_eq!(metadata["invocationId"], format!("b-1/{ONE}"));
+    let time = |name: &str| metadata[name].as_str().unwrap().to_string();
+    assert!(time("startedOn") <= time("finishedOn"));
+    assert!(time("startedOn").as_str() > "2026", "{metadata}");
+    let says = "signed the files of the failed build with the key SHA256:";
+    assert!(seen.log.contains(says), "{}", seen.log);
+}
+
+#[tokio::test]
+async fn a_failed_build_returns_what_was_asked_for_that_case() {
+    for (kind, ending, secs, status, exit_code, failure) in [
+        (RunnerKind::Tart, "exit 7", 60, "failed", 7, "command"),
+        (
+            RunnerKind::Tart,
+            "sleep 60",
+            5,
+            "timed_out",
+            124,
+            "time_limit",
+        ),
+        (
+            RunnerKind::Tart,
+            "kill -KILL $$; exit",
+            60,
+            "failed",
+            137,
+            "command",
+        ),
+        (RunnerKind::Native, "exit 7", 60, "failed", 7, "command"),
+        (
+            RunnerKind::Native,
+            "sleep 60",
+            5,
+            "timed_out",
+            124,
+            "time_limit",
+        ),
+    ] {
+        let what = format!("{ending} {}", kind == RunnerKind::Native);
+        let mac = Mac::new();
+        let mut a = failing(ONE, ending);
+        a["timeout_secs"] = secs.into();
+        if kind == RunnerKind::Native {
+            a["native_allowed"] = true.into();
+            a["source"] = "upload".into();
+        }
+        let service = Service::new(vec![a]).await;
+        service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+        // The service may be away for a moment.
+        service.seen().on_failure_answers = VecDeque::from([503, 404]);
+        let program = mac.start(kind, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["status"], &end["exit_code"], &end["failure"]),
+            (&json!(status), &json!(exit_code), &json!(failure)),
+            "{what}"
+        );
+        assert_eq!(mac.left(), [""; 0]);
+        if kind == RunnerKind::Tart {
+            only_what_came_is_signed(&mac, &service, exit_code, failure);
+        }
+        {
+            let seen = service.seen();
+            let names: Vec<_> = seen.on_failure.keys().collect();
+            // Only macOS has the program that packs a folder.
+            let folder = (kind == RunnerKind::Tart).then_some("Test.xcresult.zip");
+            let want = ["App.ipa"].into_iter().chain(folder).chain(["run.log"]);
+            assert_eq!(names, want.collect::<Vec<_>>(), "{what}");
+            assert_eq!(seen.on_failure["run.log"], b"it broke\n");
+            // The app of a build that has failed is none of its results.
+            assert!(seen.results.is_empty(), "{what}");
+            // Without a VM the command could have read the key.
+            let says = "the files of the failed build are not signed: this Mac builds without";
+            let native = kind == RunnerKind::Native;
+            assert_eq!(seen.log.contains(says), native, "{what}: {}", seen.log);
+            assert_eq!(seen.statements.len(), usize::from(!native), "{what}");
+            let says = "returning run.log (9 bytes) of the failed build\n";
+            assert!(seen.log.contains(says), "{what}: {}", seen.log);
+            let half = usize::from(failure == "time_limit");
+            assert_eq!(seen.log.matches(HALF).count(), half, "{what}: {}", seen.log);
+        }
+        program.end().await;
+    }
+}
+
+/// What the customer reads when the time was over and files come back.
+const HALF: &str =
+    "the time was over, so a file that the command was still writing is not complete\n";
+
+// In a VM the command goes on when its time is over. What comes back is a copy, whole as it was
+// at that moment, and the customer reads that it can be half of something.
+#[tokio::test]
+async fn a_file_that_still_grows_comes_back_as_it_was() {
+    let mac = Mac::new();
+    let mut a = failing(
+        ONE,
+        "while :; do echo more >> logs/run.log; sleep 0.01; done",
+    );
+    a["timeout_secs"] = 5.into();
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["failure"], "time_limit");
+    only_what_came_is_signed(&mac, &service, 124, "time_limit");
+    let seen = service.seen();
+    let file = seen.on_failure.get("run.log");
+    let file = String::from_utf8(file.expect(&seen.log).clone()).unwrap();
+    assert!(file.starts_with("it broke\nmore\nmore\n"), "{file}");
+    assert_eq!(seen.log.matches(HALF).count(), 1, "{}", seen.log);
+}
+
+// The limit holds for the results too. The command is done then, and the line does not say that
+// it still ran.
+#[tokio::test]
+async fn results_that_take_too_long_are_no_command_that_still_runs() {
+    let mac = Mac::new();
+    let mut a = failing(ONE, "true");
+    a["timeout_secs"] = 5.into();
+    let service = Service::new(vec![a]).await;
+    service.seen().result_answers = VecDeque::from([NONE]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["failure"], "time_limit");
+    let seen = service.seen();
+    assert!(
+        seen.log.contains("returning App.ipa (5 bytes)\n"),
+        "{}",
+        seen.log
+    );
+    assert_eq!(seen.log.matches(HALF).count(), 1, "{}", seen.log);
+}
+
+// Without a file there is nothing that could be half.
+#[tokio::test]
+async fn no_file_is_not_half_a_file() {
+    let mac = Mac::new();
+    let mut a = failing(ONE, "sleep 60");
+    a["timeout_secs"] = 5.into();
+    a["artifact_paths_on_failure"] = json!(["*.png"]);
+    let service = Service::new(vec![a]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["failure"], "time_limit");
+    let seen = service.seen();
+    let says = "no file matches \"*.png\" of artifact_paths_on_failure";
+    assert!(seen.log.contains(says), "{}", seen.log);
+    assert!(!seen.log.contains("not complete"), "{}", seen.log);
+}
+
+// Without a VM the files are fetched by further scripts beside the command, whose time is
+// over. Nothing of it may live on.
+#[tokio::test]
+async fn a_command_ends_before_its_files_are_fetched() {
+    let mac = Mac::new();
+    let out = tempfile::tempdir().unwrap();
+    let alive = out.path().join("alive");
+    let goes_on = format!("(while :; do echo >> {alive:?}; sleep 0.1; done)");
+    let mut a = failing(ONE, &goes_on);
+    a["timeout_secs"] = 5.into();
+    a["native_allowed"] = true.into();
+    a["source"] = "upload".into();
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let program = mac.start(RunnerKind::Native, &service);
+    assert_eq!(service.end_of(ONE).await["failure"], "time_limit");
+    assert!(service.seen().on_failure.contains_key("run.log"));
+    program.end().await;
+    let size = || alive.metadata().unwrap().len();
+    let before = size();
+    assert!(before > 0);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(size(), before, "the command goes on");
+}
+
+// Nothing about these files is an end of its own: the customer reads one line about it.
+#[tokio::test]
+async fn files_of_a_failure_change_no_end() {
+    let away = [500; 40];
+    // An account that can read every file, as in some containers.
+    let ours = tempfile::tempdir().unwrap();
+    let root = ours.path().metadata().unwrap().uid() == 0;
+    let cases: [(&str, Value, &[u16], usize, &str); 9] = [
+        (
+            "exit 7",
+            json!(["logs/*.log", "*.png"]),
+            &[],
+            1,
+            "no file matches \"*.png\" of artifact_paths_on_failure",
+        ),
+        (
+            "exit 7",
+            json!(["../*", "logs/*.log"]),
+            &[],
+            1,
+            "is no pattern of files",
+        ),
+        (
+            "for n in $(seq 60); do echo > $n.txt; done; exit 7",
+            json!(["*.txt"]),
+            &[],
+            50,
+            "more than 50 files match artifact_paths_on_failure; some are left out",
+        ),
+        (
+            "chmod 0 logs/run.log; exit 7",
+            json!(["logs/*"]),
+            &[],
+            1 + usize::from(root),
+            "returning Test.xcresult.zip",
+        ),
+        (
+            "exit 7",
+            json!(["logs/*"]),
+            &[413],
+            1,
+            "cannot be returned: your store has 2500 MB",
+        ),
+        (
+            "exit 7",
+            json!(["logs/*"]),
+            &[422],
+            1,
+            "cannot be returned: two files of one name",
+        ),
+        (
+            "exit 7",
+            json!(["logs/*"]),
+            &[507],
+            0,
+            "the store is full (store_full); no more files",
+        ),
+        (
+            "exit 7",
+            json!(["logs/*"]),
+            &away,
+            0,
+            "the store is away (store_unavailable); no more",
+        ),
+        // An older service has no place for them.
+        (
+            "exit 7",
+            json!(["logs/*"]),
+            &[404, 404, 404, 404, 404],
+            0,
+            "the service takes no files of a failed build yet; no more files come back",
+        ),
+    ];
+    for (ending, patterns, answers, come, line) in cases {
+        let mac = Mac::new();
+        let mut a = failing(ONE, ending);
+        a["artifact_paths_on_failure"] = patterns;
+        let service = Service::new(vec![a]).await;
+        service.seen().on_failure_answers = answers.iter().copied().collect();
+        let program = mac.start(RunnerKind::Tart, &service);
+        assert_eq!(
+            service.end_of(ONE).await,
+            json!({ "status": "failed", "exit_code": 7, "note": "", "failure": "command" }),
+            "{line}"
+        );
+        {
+            let seen = service.seen();
+            assert_eq!(seen.on_failure.len(), come, "{line}: {}", seen.log);
+            assert!(seen.log.contains(line), "{line}: {}", seen.log);
+            let tries = if answers.first() == Some(&404) { 3 } else { 60 };
+            assert!(seen.on_failure_tries <= tries, "{line}");
+        }
+        only_what_came_is_signed(&mac, &service, 7, "command");
+        assert_eq!(mac.left(), [""; 0]);
+        program.end().await;
+    }
+}
+
+// There is nothing yet that the command could have written.
+#[tokio::test]
+async fn without_a_source_there_are_no_files_of_a_failure() {
+    let mac = Mac::new();
+    let mut a = failing(ONE, "true");
+    a["source"] = "upload".into();
+    a["timeout_secs"] = 2.into();
+    a["artifact_paths_on_failure"] = json!(["**/*"]);
+    let service = Service::new(vec![a]).await;
+    service.seen().source_answer = NONE;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    assert_eq!(service.end_of(ONE).await["failure"], "time_limit");
+    let seen = service.seen();
+    assert_eq!((seen.on_failure_tries, seen.statements.len()), (0, 0));
+    let says = "the time was over before the source was there\n";
+    assert!(seen.log.contains(says), "{}", seen.log);
+}
+
+// The files hold this Mac up, and nobody pays for that beyond the limit of the build. What
+// has come by then is signed.
+#[tokio::test]
+async fn files_of_a_failure_have_to_stop() {
+    for (what, line) in [
+        ("the limit", "it took longer than 8 seconds"),
+        ("the disk", "the disk of this Mac is nearly full"),
+        (
+            "the end of the program",
+            "the program on the Mac was stopped",
+        ),
+        // The rules of the VM do not know the new address, and its command may still run.
+        (
+            "the home",
+            "the home of this Mac got another address on the internet",
+        ),
+    ] {
+        let mac = Mac::new();
+        let service = Service::new(vec![failing(ONE, "exit 7")]).await;
+        service.seen().on_failure_answers = VecDeque::from([201, NONE]);
+        let mut settings = mac.settings();
+        if what == "the limit" {
+            // Time enough for the first file, also on a busy machine.
+            settings.limits.files = Duration::from_secs(8);
+        }
+        let known = (what == "the home").then(|| home(&mut settings));
+        let is_now = |address: [u8; 4]| {
+            if let Some(known) = &known {
+                *known.lock().unwrap() = Some(vec![address.into()]);
+            }
+        };
+        is_now([198, 51, 100, 9]);
+        let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        wait_for("the second try", || service.seen().on_failure_tries > 1).await;
+        is_now([192, 0, 2, 7]);
+        if what == "the disk" {
+            mac.write("free-gb", "14");
+        }
+        let mut program = Some(program);
+        if what == "the end of the program" {
+            program.take().unwrap().end().await;
+        }
+        assert_eq!(
+            service.end_of(ONE).await,
+            json!({ "status": "failed", "exit_code": 7, "note": "", "failure": "command" }),
+            "{what}"
+        );
+        let log = service.seen().log.clone();
+        let line = format!("no more files of the failed build come back: {line}");
+        assert!(log.contains(&line), "{what}: {log}");
+        assert_eq!(service.seen().statements.len(), 1, "{what}");
+        only_what_came_is_signed(&mac, &service, 7, "command");
+        assert_eq!(mac.left(), [""; 0]);
+        if let Some(program) = program {
+            program.end().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_did_not_fail_by_itself_returns_no_files() {
+    // Cancelled while its command runs, and while its files are on their way: the Mac hears it
+    // as the answer to a file, or with its next question while the file hangs.
+    for (ending, answers, tries) in [
+        ("sleep 60", vec![], 0),
+        ("exit 7", vec![201, 409], 2),
+        ("exit 7", vec![201, NONE], 2),
+    ] {
+        let what = format!("{ending}, {answers:?}");
+        let mac = Mac::new();
+        let service = Service::new(vec![failing(ONE, ending)]).await;
+        let by_file = answers.contains(&409);
+        service.seen().on_failure_answers = answers.into();
+        let program = mac.start(RunnerKind::Tart, &service);
+        wait_for("the build", || {
+            let seen = service.seen();
+            seen.log.contains("written") && seen.on_failure_tries == tries
+        })
+        .await;
+        if !by_file {
+            service.seen().active = Some(vec![]);
+        }
+        wait_for("the clean-up", || mac.left().is_empty()).await;
+        program.end().await;
+        assert!(service.running_only(), "{what}");
+        assert_eq!(service.seen().on_failure_tries, tries, "{what}");
+        assert!(service.seen().statements.is_empty(), "{what}");
+    }
+    // It went well, its results cannot go back, its source does not come, its Mac stops.
+    for what in ["well", "results", "source", "stop"] {
+        let mac = Mac::new();
+        let mut a = failing(ONE, if what == "stop" { "sleep 60" } else { "true" });
+        a["source"] = if what == "source" { "upload" } else { "git" }.into();
+        let service = Service::new(vec![a]).await;
+        if what == "results" {
+            service.seen().result_answers = VecDeque::from([413]);
+        }
+        let program = mac.start(RunnerKind::Tart, &service);
+        if what == "stop" {
+            wait_for("the build", || service.seen().log.contains("written")).await;
+            program.end().await;
+        }
+        let end = service.end_of(ONE).await;
+        let failure = match what {
+            "well" => Value::Null,
+            "stop" => json!("machine"),
+            other => json!(other),
+        };
+        assert_eq!(end["failure"], failure, "{what}: {end}");
+        assert_eq!(service.seen().on_failure_tries, 0, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn an_order_that_cannot_be_carried_out_is_refused() {
+    for (field, value) in [
+        ("artifact_paths", json!(["../x"])),
+        ("git_ref", json!("-x")),
+    ] {
+        let mac = Mac::new();
+        let mut a = build(ONE, "true");
+        a[field] = value;
+        let service = Service::new(vec![a]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        assert_eq!(
+            (&end["exit_code"], &end["failure"]),
+            (&json!(1), &json!("refused")),
+            "{end}"
+        );
+    }
+}
+
+// An older service names no such paths, and does not hear anything new but in the report.
+#[tokio::test]
+async fn an_older_service_asks_for_no_files_of_a_failure() {
+    let mac = Mac::new();
+    let mut a = failing(ONE, "exit 7");
+    a.as_object_mut()
+        .unwrap()
+        .remove("artifact_paths_on_failure");
+    let mut b = failing(TWO, "exit 7");
+    b["artifact_paths_on_failure"] = Value::Null;
+    let service = Service::new(vec![a, b]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    for attempt in [ONE, TWO] {
+        assert_eq!(service.end_of(attempt).await["exit_code"], 7);
+    }
+    let seen = service.seen();
+    assert_eq!(seen.on_failure_tries, 0);
+    assert!(!seen.log.contains("on_failure"), "{}", seen.log);
+}
+
+// What the customer got, and not what the order says or the customer's command makes of it.
+#[tokio::test]
+async fn a_build_says_what_it_was_made_with() {
+    let forge = "echo 1 > commit; printf '#!/bin/sh\\necho 99\\n' > ~/bin/sw_vers";
+    let source = archive(&[("hello.txt", b"hi\n")]);
+    for (upload, ending) in [(false, "true"), (true, "exit 7")] {
+        let mac = Mac::new();
+        // The stand-in puts what is in `faults` into each new home folder: here an Xcode
+        // that is selected, and its simulators.
+        mac.has("26.5", IMAGE);
+        mac.has_xcode("26.5", "17F42");
+        std::fs::create_dir_all(mac.path("faults")).unwrap();
+        mac.write("faults/runtime", "");
+        let developer = mac.path("Xcode.app/Contents/Developer");
+        mac.write("faults/selected", developer.to_str().unwrap());
+
+        let mut a = build(ONE, &format!("{forge}; {ending}"));
+        a["xcode_version"] = "26.5".into();
+        if upload {
+            a["source"] = "upload".into();
+        }
+        let service = Service::new(vec![a]).await;
+        service.seen().source = source.clone();
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.whole_end_of(ONE).await;
+        let mut want = json!({
+            "xcode": "26.5",
+            "xcode_build": "17F42",
+            "ios_sdk": "26.5",
+            "macos": "26.5",
+            "macos_build": "25F71",
+            "image": IMAGE,
+            "simulators": [
+                { "name": "iPhone 17 Pro", "os": "iOS 26.5" },
+                { "name": "iPhone 17", "os": "iOS 26.5" },
+            ],
+        });
+        if upload {
+            want["source_sha256"] = sha256(&source).into();
+        } else {
+            want["commit"] = "0123456789abcdef0123456789abcdef01234567".into();
+        }
+        assert_eq!(end["measured"], want, "{end}");
+    }
+}
+
+// It is for the customer to read, and no build may wait or end for want of it.
+#[tokio::test]
+async fn a_build_does_not_wait_for_what_it_is_made_with() {
+    let mac = Mac::new();
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("faults/hang-xcodebuild", "");
+    let mut a = build(ONE, "true");
+    let service = Service::new(vec![a.clone()]).await;
+    let mut settings = mac.settings();
+    settings.limits.measure = Duration::from_secs(2);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let end = service.whole_end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded");
+    // What came before is there.
+    assert_eq!(end["measured"]["macos_build"], "25F71", "{end}");
+    assert_eq!(end["measured"]["xcode"], Value::Null, "{end}");
+    program.end().await;
+
+    // Without a virtual machine there is no image to name.
+    let mac = Mac::new();
+    a["source"] = "upload".into();
+    a["native_allowed"] = true.into();
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let _program = mac.start(RunnerKind::Native, &service);
+    let end = service.whole_end_of(ONE).await;
+    assert_eq!(end["measured"]["image"], Value::Null, "{end}");
+    assert!(end["measured"]["source_sha256"].is_string(), "{end}");
 }
 
 // ---- builds without a VM ----

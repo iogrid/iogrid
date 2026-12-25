@@ -609,7 +609,8 @@ func TestPostgres_UpdateAttempt(t *testing.T) {
 			t.Errorf("not rolled back: %s / %+v", w.Status, a)
 		}
 		w.Status, w.StartedAt, w.FinishedAt = StatusFailed, now, now
-		w.Result = &Result{TerminalStatus: "failed", ExitCode: -1, Note: "why", Abandoned: true}
+		w.Result = &Result{TerminalStatus: "failed", ExitCode: -1, Note: "why", Abandoned: true,
+			Failure: "machine", Measured: `{"xcode":"a\u0000b"}`} // JSONB does not take this as JSON
 		a.LatestStatus, a.DeliveredAt, a.LastSeenAt = StatusFailed, now, now
 		return a, nil
 	}); err != nil {
@@ -618,7 +619,8 @@ func TestPostgres_UpdateAttempt(t *testing.T) {
 	got, _ := s.GetWorkload(ctx, w.ID)
 	a, _ := s.GetAssignment(ctx, first.ID)
 	if got.Status != StatusFailed || !got.StartedAt.Equal(now) || !got.FinishedAt.Equal(now) ||
-		got.Result == nil || !got.Result.Abandoned || got.Result.Note != "why" || got.Labels["build_id"] != "bld_f1afa5da" {
+		got.Result == nil || !got.Result.Abandoned || got.Result.Note != "why" ||
+		got.Result.Failure != "machine" || got.Result.Measured != `{"xcode":"a\u0000b"}` || got.Labels["build_id"] != "bld_f1afa5da" {
 		t.Errorf("workload = %+v, result %+v", got, got.Result)
 	}
 	if a.LatestStatus != StatusFailed || !a.DeliveredAt.Equal(now) || !a.LastSeenAt.Equal(now) {

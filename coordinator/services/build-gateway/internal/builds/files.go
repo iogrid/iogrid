@@ -506,25 +506,70 @@ type Origin struct {
 	ProviderID, AttemptID string
 }
 
+// returned is one of the two lists of files that a build can have.
+type returned struct {
+	// folder is the first part of StoredFile.Place, and of the key after that of the build.
+	folder   string
+	field    string // of the order
+	patterns func(*Build) []string
+	files    func(*Build) *[]Artifact
+}
+
+var (
+	asResult = returned{"results/", "artifact_paths",
+		func(b *Build) []string { return b.ArtifactPaths }, func(b *Build) *[]Artifact { return &b.Artifacts }}
+	onFailure = returned{"on-failure/", "artifact_paths_on_failure",
+		func(b *Build) []string { return b.ArtifactPathsOnFailure }, func(b *Build) *[]Artifact { return &b.ArtifactsOnFailure }}
+)
+
 // PutResult stores a file the build returns. A file of the same name is replaced. size is
 // below 0 if the Mac does not say it.
 func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int64, from Origin, body io.Reader) (*Artifact, error) {
+	return s.put(ctx, asResult, id, name, sum, size, from, body)
+}
+
+// PutOnFailure does the same for a file of a build whose command has failed. It goes the
+// same way, but nothing about it changes how the build ends or what it costs.
+func (s *Service) PutOnFailure(ctx context.Context, id, name, sum string, size int64, from Origin, body io.Reader) (*Artifact, error) {
+	a, err := s.put(ctx, onFailure, id, name, sum, size, from, body)
+	switch {
+	case errors.Is(err, ErrStoreFull):
+		err = &reworded{"our store for the files of builds is full at the moment", err}
+	case errors.Is(err, ErrStoreAway):
+		err = &reworded{"our store for the files of builds does not answer at the moment", err}
+	}
+	return a, err
+}
+
+// reworded is an error with another text: ErrStoreFull and ErrStoreAway promise that a
+// build that ends by them costs nothing, and one that has failed before does not.
+type reworded struct {
+	text string
+	error
+}
+
+func (e *reworded) Error() string { return e.text }
+func (e *reworded) Unwrap() error { return e.error }
+
+func (s *Service) put(ctx context.Context, to returned, id, name, sum string, size int64, from Origin, body io.Reader) (*Artifact, error) {
 	if !resultName.MatchString(name) {
 		return nil, &ErrValidation{Field: "name", Message: "1 to 128 characters from A-Z a-z 0-9 . _ + -, not beginning with a dot"}
 	}
 	// Checked before the transfer, and again when it is over.
 	mayAdd := func(b *Build, size int64) error {
 		files, bytes := 1, size
-		for _, a := range b.Artifacts {
-			if a.Name != name {
-				files, bytes = files+1, bytes+a.SizeBytes
+		for _, list := range []returned{asResult, onFailure} {
+			for _, a := range *list.files(b) {
+				if a.Name != name || list.folder != to.folder {
+					files, bytes = files+1, bytes+a.SizeBytes
+				}
 			}
 		}
 		switch {
 		case b.Status.Terminal() || from.Round < b.GivenBack:
 			return ErrInvalidTransition
-		case len(b.ArtifactPaths) == 0:
-			return &ErrValidation{Field: "artifact_paths", Message: "this build returns nothing"}
+		case len(to.patterns(b)) == 0:
+			return &ErrValidation{Field: to.field, Message: "this build returns nothing"}
 		case files > s.limits.BuildFiles || bytes > s.limits.BuildBytes:
 			return fmt.Errorf("%w: the results of a build may be %d files with %s together",
 				ErrTooLarge, s.limits.BuildFiles, megabytes(s.limits.BuildBytes))
@@ -542,16 +587,21 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 	if err := mayAdd(b, max(size, 0)); err != nil {
 		return nil, err
 	}
-	place := placeOfResult(name)
+	place := to.folder + name
+	storeFailed := func(why error) {
+		if to.folder == asResult.folder {
+			s.storeFailed(ctx, id, place, from.Round, why)
+		}
+	}
 	if s.storage == nil {
-		s.storeFailed(ctx, id, place, from.Round, ErrNoObjectStore)
+		storeFailed(ErrNoObjectStore)
 		return nil, ErrNoObjectStore
 	}
 	contentType := "application/octet-stream"
 	if strings.HasSuffix(name, ".zip") {
 		contentType = "application/zip"
 	}
-	key := objectPrefix(id) + "results/" + randomHexID() + "/" + name
+	key := objectPrefix(id) + to.folder + randomHexID() + "/" + name
 	f := incoming{
 		key: key, place: place, contentType: contentType, buildID: id, workspaceID: b.WorkspaceID,
 		sum: sum, size: size, limit: s.limits.Result, what: "a result", body: body,
@@ -562,7 +612,7 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 	defer s.begin(key)()
 	size, err = s.upload(ctx, &s.results, f)
 	if errors.Is(err, ErrStoreFull) || errors.Is(err, ErrStoreAway) {
-		s.storeFailed(ctx, id, place, from.Round, err)
+		storeFailed(err)
 	}
 	if err != nil {
 		return nil, err
@@ -580,13 +630,14 @@ func (s *Service) PutResult(ctx context.Context, id, name, sum string, size int6
 		if err := mayAdd(curr, size); err != nil {
 			return err
 		}
-		curr.Artifacts = slices.DeleteFunc(curr.Artifacts, func(a Artifact) bool {
+		files := to.files(curr)
+		*files = append(slices.DeleteFunc(*files, func(a Artifact) bool {
 			if a.Name == name {
 				old = append(old, a.Key)
 			}
 			return a.Name == name
-		})
-		curr.Artifacts = append(curr.Artifacts, art)
+		}), art)
+		curr.Statement = nil
 		delete(curr.StoreFailed, place)
 		return nil
 	})
@@ -641,25 +692,35 @@ func (s *Service) stillHas(ctx context.Context, id string, from Origin) error {
 
 // OpenResult returns a file for the customer.
 func (s *Service) OpenResult(ctx context.Context, workspaceID, id, name string) (*Artifact, io.ReadSeekCloser, error) {
+	return s.open(ctx, asResult, workspaceID, id, name)
+}
+
+// OpenOnFailure returns a file of ArtifactsOnFailure for the customer.
+func (s *Service) OpenOnFailure(ctx context.Context, workspaceID, id, name string) (*Artifact, io.ReadSeekCloser, error) {
+	return s.open(ctx, onFailure, workspaceID, id, name)
+}
+
+func (s *Service) open(ctx context.Context, from returned, workspaceID, id, name string) (*Artifact, io.ReadSeekCloser, error) {
 	b, err := s.store.Get(ctx, workspaceID, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	i := slices.IndexFunc(b.Artifacts, func(a Artifact) bool { return a.Name == name })
+	files := *from.files(b)
+	i := slices.IndexFunc(files, func(a Artifact) bool { return a.Name == name })
 	if i < 0 {
 		return nil, nil, ErrNoSuchFile
 	}
 	if s.storage == nil {
 		return nil, nil, ErrNoObjectStore
 	}
-	f, _, err := s.storage.Open(ctx, b.Artifacts[i].Key)
+	f, _, err := s.storage.Open(ctx, files[i].Key)
 	switch {
 	case errors.Is(err, s3artifact.ErrNotFound):
 		err = ErrNoSuchFile // the bucket may have a rule of its own
 	case err != nil && ctx.Err() == nil:
-		err = s.away(b.Artifacts[i].Key, err)
+		err = s.away(files[i].Key, err)
 	}
-	return &b.Artifacts[i], f, err
+	return &files[i], f, err
 }
 
 // dropSource deletes the source of a build that has ended. ReapStale repeats it
@@ -730,8 +791,12 @@ func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
 	return err
 }
 
-// Purge deletes results and logs that are older than the retention time.
+// Purge deletes results and logs that are older than the retention time, and the keys of
+// orders after KeyLife.
 func (s *Service) Purge(ctx context.Context) error {
+	if err := s.store.ForgetOrders(ctx); err != nil {
+		return err
+	}
 	failed := map[string]error{}
 	for {
 		expired, err := s.store.ListExpired(ctx, s.now().Add(-s.retention), 100)
@@ -777,7 +842,7 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 		if err := s.storage.DeletePrefix(ctx, objectPrefix(b.ID)); err != nil {
 			return err
 		}
-	} else if len(b.Artifacts) > 0 {
+	} else if len(b.Artifacts)+len(b.ArtifactsOnFailure) > 0 {
 		return ErrNoObjectStore
 	}
 	if err := errors.Join(s.store.Release(ctx, objectPrefix(b.ID)), s.store.DeleteLogs(ctx, b.ID)); err != nil {
@@ -786,8 +851,9 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 		now := s.now()
 		curr.PurgedAt = &now
-		if len(curr.Artifacts) > 0 {
-			curr.Artifacts, curr.ResultsNote = nil, "the results were deleted after "+days(s.retention)
+		if len(curr.Artifacts)+len(curr.ArtifactsOnFailure) > 0 {
+			curr.Artifacts, curr.ArtifactsOnFailure, curr.Statement = nil, nil, nil
+			curr.ResultsNote = "the results were deleted after " + days(s.retention)
 		}
 		return nil
 	})
@@ -796,15 +862,20 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 
 // JobDetails is what the Mac needs to know beyond what workloads-svc stores.
 type JobDetails struct {
+	// BuildID is for the statement of the Mac: the number that the customer knows.
+	BuildID       string            `json:"build_id"`
 	Source        string            `json:"source"`
 	SourceSHA256  string            `json:"source_sha256,omitempty"`
 	SourceSize    int64             `json:"source_size_bytes,omitempty"`
 	Env           map[string]string `json:"env"`
 	Secrets       map[string]string `json:"secrets"`
 	ArtifactPaths []string          `json:"artifact_paths"`
-	TimeoutSecs   int               `json:"timeout_secs"`
+	// ArtifactPathsOnFailure is read by a program on a Mac that has the route for it.
+	ArtifactPathsOnFailure []string `json:"artifact_paths_on_failure,omitempty"`
+	TimeoutSecs            int      `json:"timeout_secs"`
 	// XcodeVersion is empty for Android.
 	XcodeVersion string `json:"xcode_version,omitempty"`
+	Nonce        string `json:"nonce,omitempty"`
 }
 
 // Job returns the details of a build for the Mac that is about to get it.
@@ -835,9 +906,10 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 		return nil, err
 	}
 	job := &JobDetails{
-		Source: b.Source, SourceSHA256: b.SourceSHA256, SourceSize: b.SourceSize,
+		BuildID: b.ID, Source: b.Source, SourceSHA256: b.SourceSHA256, SourceSize: b.SourceSize,
 		Env: map[string]string{}, Secrets: map[string]string{}, ArtifactPaths: append([]string{}, b.ArtifactPaths...),
-		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
+		ArtifactPathsOnFailure: b.ArtifactPathsOnFailure,
+		TimeoutSecs:            cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), Nonce: b.Nonce,
 	}
 	if b.Platform != PlatformAndroid {
 		job.XcodeVersion, _, _ = xcode.Resolve(b.XcodeVersion)

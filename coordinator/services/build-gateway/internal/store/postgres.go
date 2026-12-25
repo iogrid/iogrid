@@ -78,17 +78,25 @@ type persistedJob struct {
 	TimeoutSecs   int                 `json:"timeout_secs"`
 	LeaseSecs     int                 `json:"lease_secs,omitempty"`
 	SeenAt        *time.Time          `json:"seen_at,omitempty"`
+	Nonce         string              `json:"nonce,omitempty"`
 	ArtifactPaths []string            `json:"artifact_paths"`
 	ResultsNote   string              `json:"results_note,omitempty"`
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
-	HasSecrets    bool                `json:"has_secrets,omitempty"`
-	NeedsVM       bool                `json:"needs_vm,omitempty"`
-	DemoID        string              `json:"demo_id,omitempty"`
-	KeepUntil     *time.Time          `json:"keep_until,omitempty"`
-	StoreFailed   map[string]string   `json:"store_failed,omitempty"`
-	GivenBack     int                 `json:"given_back,omitempty"`
-	Purging       bool                `json:"purging,omitempty"`
-	PurgedAt      *time.Time          `json:"purged_at,omitempty"`
+	Statement     *builds.Envelope    `json:"statement,omitempty"`
+	// A pod of a release that does not know these four drops them when it writes a build
+	// back, as it does with those that this one does not know.
+	ArtifactPathsOnFailure []string            `json:"artifact_paths_on_failure,omitempty"`
+	ArtifactsOnFailure     []persistedArtifact `json:"artifacts_on_failure,omitempty"`
+	Failure                builds.Failure      `json:"failure,omitempty"`
+	Measured               *builds.Measured    `json:"measured,omitempty"`
+	HasSecrets             bool                `json:"has_secrets,omitempty"`
+	NeedsVM                bool                `json:"needs_vm,omitempty"`
+	DemoID                 string              `json:"demo_id,omitempty"`
+	KeepUntil              *time.Time          `json:"keep_until,omitempty"`
+	StoreFailed            map[string]string   `json:"store_failed,omitempty"`
+	GivenBack              int                 `json:"given_back,omitempty"`
+	Purging                bool                `json:"purging,omitempty"`
+	PurgedAt               *time.Time          `json:"purged_at,omitempty"`
 }
 
 type persistedArtifact struct {
@@ -108,12 +116,16 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 	p := &persistedJob{
 		Platform: j.Platform, Source: j.Source, SourceKey: j.SourceKey, SourceSHA256: j.SourceSHA256, SourceSize: j.SourceSize,
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
-		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt,
-		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote,
+		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt, Nonce: j.Nonce,
+		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote, Statement: j.Statement,
 		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
+		ArtifactPathsOnFailure: j.ArtifactPathsOnFailure, Failure: j.Failure, Measured: j.Measured,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
+	}
+	for _, a := range j.ArtifactsOnFailure {
+		p.ArtifactsOnFailure = append(p.ArtifactsOnFailure, persistedArtifact(a))
 	}
 	return p
 }
@@ -122,12 +134,16 @@ func (p *persistedJob) toJob() builds.Job {
 	j := builds.Job{
 		Platform: cmp.Or(p.Platform, builds.PlatformIOS), Source: p.Source, SourceKey: p.SourceKey, SourceSHA256: p.SourceSHA256, SourceSize: p.SourceSize,
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
-		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt,
-		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote,
+		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt, Nonce: p.Nonce,
+		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote, Statement: p.Statement,
 		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
+		ArtifactPathsOnFailure: p.ArtifactPathsOnFailure, Failure: p.Failure, Measured: p.Measured,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
+	}
+	for _, a := range p.ArtifactsOnFailure {
+		j.ArtifactsOnFailure = append(j.ArtifactsOnFailure, builds.Artifact(a))
 	}
 	return j
 }
@@ -257,6 +273,16 @@ CREATE TABLE IF NOT EXISTS build_gateway_files (
     bytes         BIGINT NOT NULL,
     touched_at    TIMESTAMPTZ NOT NULL
 );
+
+-- Which order with an Idempotency-Key is which build (builds.Order).
+CREATE TABLE IF NOT EXISTS build_gateway_orders (
+    workspace_id  TEXT NOT NULL,
+    key           TEXT NOT NULL,
+    fingerprint   BYTEA NOT NULL,
+    build_id      TEXT NOT NULL REFERENCES build_gateway_builds (id) ON DELETE CASCADE,
+    ordered_at    TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (workspace_id, key)
+);
 ` + installSchema
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return fmt.Errorf("build-gateway: ensure schema: %w", err)
@@ -287,6 +313,13 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) err
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, b.WorkspaceID); err != nil {
 			return err
 		}
+		if b.Order != nil {
+			if before, err := s.ordered(ctx, tx, b.WorkspaceID, b.Order.Key); err != nil {
+				return err
+			} else if before != nil {
+				return before
+			}
+		}
 		var open int
 		if err := tx.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_builds WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses, b.WorkspaceID).Scan(&open); err != nil {
@@ -300,6 +333,15 @@ INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record
 VALUES ($1, $2, $3, $4, $5, $6)
 `, b.ID, b.WorkspaceID, string(b.Status), b.SubmittedAt, record, job); err != nil {
 			return err
+		}
+		if b.Order != nil { // the key may be there from longer ago
+			if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_orders (workspace_id, key, fingerprint, build_id, ordered_at) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (workspace_id, key) DO UPDATE
+   SET fingerprint = EXCLUDED.fingerprint, build_id = EXCLUDED.build_id, ordered_at = EXCLUDED.ordered_at`,
+				b.WorkspaceID, b.Order.Key, b.Order.Fingerprint, b.ID, s.now()); err != nil {
+				return err
+			}
 		}
 		if !b.HasSecrets {
 			return nil
@@ -316,11 +358,43 @@ VALUES ($1, $2, $3, $4, $5, $6)
 	return nil
 }
 
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func (s *Postgres) ordered(ctx context.Context, q queryRower, workspaceID, key string) (*builds.OrderedBefore, error) {
+	var o builds.OrderedBefore
+	err := q.QueryRow(ctx, `
+SELECT build_id, fingerprint FROM build_gateway_orders WHERE workspace_id = $1 AND key = $2 AND ordered_at > $3`,
+		workspaceID, key, s.now().Add(-builds.KeyLife)).Scan(&o.BuildID, &o.Fingerprint)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("build: order with a key: %w", err)
+	}
+	return &o, nil
+}
+
+// Ordered implements Store.
+func (s *Postgres) Ordered(ctx context.Context, workspaceID, key string) (*builds.OrderedBefore, error) {
+	return s.ordered(ctx, s.pool, workspaceID, key)
+}
+
+// ForgetOrders implements Store.
+func (s *Postgres) ForgetOrders(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_orders WHERE ordered_at <= $1`, s.now().Add(-builds.KeyLife)); err != nil {
+		return fmt.Errorf("build: forget old orders: %w", err)
+	}
+	return nil
+}
+
 // CountOpen implements Store.
 func (s *Postgres) CountOpen(ctx context.Context, workspaceID string) (n int, err error) {
 	err = s.pool.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_builds
- WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses+` AND job->>'artifact_paths' <> '[]'`, workspaceID).Scan(&n)
+ WHERE workspace_id = $1 AND status NOT IN `+terminalStatuses+`
+   AND (job->>'artifact_paths' <> '[]' OR job ? 'artifact_paths_on_failure')`, workspaceID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("build: count open: %w", err)
 	}
@@ -399,7 +473,7 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record - 'env_vars', job FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -443,7 +517,7 @@ DELETE FROM build_gateway_secrets s USING build_gateway_builds b
 		return nil, fmt.Errorf("build: delete secrets: %w", err)
 	}
 	return s.query(ctx, `
-SELECT record - 'env_vars', job FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds
  WHERE status NOT IN `+terminalStatuses+`
     OR record ? 'settle_due' OR record ? 'withdraw_due' OR job ? 'source_key'
  ORDER BY submitted_at ASC`)
@@ -454,7 +528,7 @@ const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejecte
 // ListExpired implements Store.
 func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds
  WHERE status IN `+terminalStatuses+` AND submitted_at < $1
    AND (record->>'finished_at')::timestamptz < $1
    AND NOT COALESCE(job ? 'purged_at', FALSE)
@@ -571,9 +645,7 @@ ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, touched_at = EXCLUDED.to
 var noFile builds.StoredFile
 
 // usage counts the files for iPhones as well, in what all have together.
-func usage(ctx context.Context, q interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
+func usage(ctx context.Context, q queryRower, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
 	err = q.QueryRow(ctx, `
 SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint,
        (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint
@@ -614,6 +686,7 @@ func (s *Postgres) Unclaimed(ctx context.Context, before time.Time, limit int) (
 SELECT f.key FROM build_gateway_files f LEFT JOIN build_gateway_builds b ON b.id = f.build_id
  WHERE f.touched_at < $1 AND b.job->>'source_key' IS DISTINCT FROM f.key
    AND NOT COALESCE(b.job->'artifacts' @> jsonb_build_array(jsonb_build_object('key', f.key)), FALSE)
+   AND NOT COALESCE(b.job->'artifacts_on_failure' @> jsonb_build_array(jsonb_build_object('key', f.key)), FALSE)
  ORDER BY f.touched_at LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("build: unclaimed files: %w", err)

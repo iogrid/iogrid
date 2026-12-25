@@ -14,6 +14,7 @@
 //	DELETE /v1/builds/{id}                   cancel a build
 //	DELETE /v1/builds/{id}/lease             the build goes on without its customer
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
+//	GET    /v1/builds/{id}/artifacts-on-failure/{name}  download a file of a failed build
 //	POST   /v1/builds/{id}/install-links     make a link that installs the app on an iPhone
 //	GET    /v1/builds/{id}/install-links     what became of the links
 //	DELETE /v1/builds/{id}/install-links[/{link}]  take all of them back, or one
@@ -41,6 +42,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -113,12 +115,14 @@ type handlers struct {
 
 // LargerBodies are the routes that take more than the usual size of a body.
 var LargerBodies = map[string]int64{
-	"POST /v1/builds":                               maxJSON,
-	"POST /internal/v1/builds/{id}/status":          maxInternalJSON,
-	"POST /internal/v1/builds/{id}/logs":            maxInternalJSON,
-	"PUT /v1/builds/{id}/source":                    sharedserver.OwnSize, // builds.Limits
-	"PUT /v1/builds/{id}/signed/{result}":           sharedserver.OwnSize, // install.TakeSigned
-	"PUT /internal/v1/builds/{id}/artifacts/{name}": sharedserver.OwnSize, // builds.Limits
+	"POST /v1/builds":                                          maxJSON,
+	"POST /internal/v1/builds/{id}/status":                     maxInternalJSON,
+	"POST /internal/v1/builds/{id}/logs":                       maxInternalJSON,
+	"PUT /v1/builds/{id}/source":                               sharedserver.OwnSize, // builds.Limits
+	"PUT /v1/builds/{id}/signed/{result}":                      sharedserver.OwnSize, // install.TakeSigned
+	"PUT /internal/v1/builds/{id}/artifacts/{name}":            sharedserver.OwnSize, // builds.Limits
+	"PUT /internal/v1/builds/{id}/artifacts-on-failure/{name}": sharedserver.OwnSize, // builds.Limits
+	"PUT /internal/v1/builds/{id}/statement":                   maxJSON,
 }
 
 func (h *handlers) mount(r chi.Router) {
@@ -141,7 +145,8 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(idle).Put("/{id}/source", h.putSource)
 			r.With(h.needInstalls, idle).Put("/{id}/signed/{result}", h.putSigned)
 			r.With(idle).Get("/{id}/logs", h.streamLogs)
-			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact)
+			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact(h.deps.Service.OpenResult))
+			r.With(idle).Get("/{id}/artifacts-on-failure/{name}", h.getArtifact(h.deps.Service.OpenOnFailure))
 			h.linkRoutes(r.With(h.needInstalls, limit), makerWaits, func(r *http.Request) string {
 				id, _ := auth.IdentityFrom(r.Context())
 				return id.WorkspaceID
@@ -157,7 +162,8 @@ func (h *handlers) mount(r chi.Router) {
 	//   - the runner streams stdout/stderr lines to .../logs
 	//   - the runner pings .../heartbeat for liveness
 	//   - workloads-svc fetches .../job for the Mac that gets the build, and passes
-	//     .../source and .../artifacts/{name} on between the Mac and us
+	//     .../source, .../artifacts/{name}, .../artifacts-on-failure/{name} and .../statement
+	//     on between the Mac and us
 	r.Route("/internal/v1/builds", func(r chi.Router) {
 		r.Use(h.dispatchTokenMiddleware)
 		r.Group(func(r chi.Router) {
@@ -167,7 +173,11 @@ func (h *handlers) mount(r chi.Router) {
 			r.With(limit).Post("/{id}/heartbeat", h.internalHeartbeat)
 			r.With(limit).Get("/{id}/job", h.internalJob)
 			r.With(idle).Get("/{id}/source", h.internalSource)
-			r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact)
+			r.With(idle).Put("/{id}/artifacts/{name}", h.internalPutArtifact(h.deps.Service.PutResult))
+			// A path of its own and no mark on the other one: a service in between that is older
+			// would drop the mark, and the file would be a result.
+			r.With(idle).Put("/{id}/artifacts-on-failure/{name}", h.internalPutArtifact(h.deps.Service.PutOnFailure))
+			r.With(limit).Put("/{id}/statement", h.internalPutStatement)
 		})
 	})
 
@@ -275,8 +285,10 @@ type submitBody struct {
 	EnvVars       map[string]string `json:"env_vars,omitempty"`
 	Secrets       map[string]string `json:"secrets,omitempty"`
 	ArtifactPaths []string          `json:"artifact_paths,omitempty"`
+	OnFailure     []string          `json:"artifact_paths_on_failure,omitempty"`
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
 	LeaseSecs     int               `json:"lease_secs,omitempty"`
+	Nonce         string            `json:"nonce,omitempty"`
 	WebhookURL    string            `json:"webhook_url,omitempty"`
 	WebhookSecret string            `json:"webhook_secret,omitempty"`
 }
@@ -299,6 +311,11 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "no_identity", "identity missing")
 		return
 	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
 	var body submitBody
 	if err := decodeJSON(r, &body); err != nil {
 		bodyError(w, r, err)
@@ -307,8 +324,8 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 	// Premium-tier gate on webhooks — only "pro" and "enterprise" plans
 	// may register a webhook target.
 	if body.WebhookURL != "" && id.Plan != "pro" && id.Plan != "enterprise" {
-		writeError(w, http.StatusForbidden, "plan_required",
-			"webhooks require a pro or enterprise plan")
+		refuse(w, http.StatusForbidden, "plan_required",
+			"webhooks require a pro or enterprise plan", "webhook_url")
 		return
 	}
 	req := builds.SubmitRequest{
@@ -324,8 +341,12 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		ArtifactPaths: body.ArtifactPaths,
 		TimeoutSecs:   body.TimeoutSecs,
 		LeaseSecs:     body.LeaseSecs,
+		Nonce:         body.Nonce,
 		WebhookURL:    body.WebhookURL,
 		WebhookSecret: body.WebhookSecret,
+		Key:           key,
+
+		ArtifactPathsOnFailure: body.OnFailure,
 	}
 	b, err := h.deps.Service.Submit(r.Context(), id.WorkspaceID, id.UserID, id.Plan, req)
 	if err != nil {
@@ -349,6 +370,19 @@ func (h *handlers) submitBuild(w http.ResponseWriter, r *http.Request) {
 		h.deps.Logger.Warn("room for results not known", slog.String("build_id", b.ID), slog.String("error", err.Error()))
 	}
 	writeJSON(w, http.StatusAccepted, resp)
+}
+
+// idempotencyKey returns the key of an order, "" if it has none. An empty one is refused:
+// it comes from a script whose variable is not set, and would not do what they rely on.
+func idempotencyKey(r *http.Request) (string, error) {
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) == 0 {
+		return "", nil
+	}
+	if len(keys) > 1 || keys[0] == "" {
+		return "", &builds.ErrValidation{Field: "Idempotency-Key", Message: "must be there once and not be empty, or be left out"}
+	}
+	return keys[0], nil
 }
 
 // --- GET /v1/builds (list) --------------------------------------------------
@@ -477,10 +511,30 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // writeError emits a stable error envelope. All gateway errors share this
 // shape so customer-side clients can branch on `code`.
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{
-		"error":   code,
-		"message": message,
-	})
+	refuse(w, status, code, message, "")
+}
+
+// refuse is writeError for a request with one thing in it that is wrong: field is its name
+// in the body, or that of the header.
+func refuse(w http.ResponseWriter, status int, code, message, field string) {
+	body := map[string]string{"error": code, "message": message}
+	if field != "" {
+		body["field"] = field
+	}
+	writeJSON(w, status, body)
+}
+
+// fieldOf returns the name of the field that decodeJSON did not accept, "" if it was
+// something else.
+func fieldOf(err error) string {
+	var wrong *json.UnmarshalTypeError
+	if errors.As(err, &wrong) {
+		return wrong.Field
+	}
+	// encoding/json has no type for this one.
+	quoted, _ := strings.CutPrefix(err.Error(), "json: unknown field ")
+	name, _ := strconv.Unquote(quoted)
+	return name
 }
 
 // bodyError answers a request whose body cannot be read. The command asks again after a 408,
@@ -494,7 +548,7 @@ func bodyError(w http.ResponseWriter, r *http.Request, err error) {
 		code = "too_large"
 	}
 	a := fault.Of(r, status, code, err)
-	writeError(w, a.Status, a.Code, a.Message)
+	refuse(w, a.Status, a.Code, a.Message, fieldOf(err))
 }
 
 func notFound(w http.ResponseWriter) {
@@ -503,7 +557,15 @@ func notFound(w http.ResponseWriter) {
 
 // writeBuild answers with b as the customer sees it.
 func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int, b *builds.Build) {
-	writeJSON(w, status, h.deps.Service.Views(r.Context(), b)[0])
+	v := h.deps.Service.Views(r.Context(), b)[0]
+	returned := v.Artifacts
+	if v.Status != builds.StatusSucceeded {
+		returned = v.ArtifactsOnFailure
+	}
+	if v.Status.Terminal() && len(returned) > 0 && v.Statement == nil {
+		v.StatementNote = "the " + b.Host() + " has not signed what it returned; if its program can do that and has reported the end of the build, the log says why"
+	}
+	writeJSON(w, status, v)
 }
 
 // serviceError translates Service-layer errors into HTTP responses.
@@ -512,7 +574,9 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 	var problem *archive.Problem
 	switch {
 	case errors.As(err, &ve):
-		writeError(w, http.StatusBadRequest, "validation_failed", ve.Error())
+		refuse(w, http.StatusBadRequest, "validation_failed", ve.Error(), ve.Field)
+	case errors.Is(err, builds.ErrKeyReused):
+		refuse(w, http.StatusUnprocessableEntity, "idempotency_key_reused", err.Error(), "Idempotency-Key")
 	case errors.As(err, &problem):
 		writeError(w, http.StatusUnprocessableEntity, problem.Code, problem.Error())
 	case errors.Is(err, store.ErrNotFound):
@@ -571,7 +635,8 @@ func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err erro
 }
 
 const (
-	// maxJSON is for an order: 256 KB of variables and secrets, which are longer in JSON.
+	// maxJSON is for an order, 256 KB of variables and secrets, which are longer in JSON; and
+	// for a statement.
 	maxJSON = 1 << 20
 	// maxInternalJSON is what workloads-svc takes from a Mac. JSON written by Go is longer
 	// than what came: it has six bytes for each <, > and &.

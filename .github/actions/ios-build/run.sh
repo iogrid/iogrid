@@ -55,5 +55,7 @@ args=(--dir "${PROJECT_DIR:-.}" --out "${OUTPUT_DIR:-iogrid-results}")
 [ -z "${XCODE_VERSION:-}" ] || args+=(--xcode "$XCODE_VERSION")
 [ -z "${TIMEOUT:-}" ] || args+=(--timeout "$TIMEOUT")
 [ -z "${MAX_WAIT:-}" ] || args+=(--max-wait "$MAX_WAIT")
+# An option and no variable: a tool that does not know it ends here and builds nothing.
+[ -z "${SIGNED_BY:-}" ] || args+=(--signed-by "$SIGNED_BY")
 export IOGRID_API_KEY IOGRID_BUILD_SECRETS
 exec "$tool" build "${args[@]}"

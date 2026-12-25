@@ -101,6 +101,7 @@ function visitorPage(request: NextRequest): NextResponse {
     `style-src 'self' ${inline}`,
     "img-src 'self'",
     "font-src 'self'",
+    "manifest-src 'self'",
     `connect-src ${origin}${socket}`,
     "base-uri 'none'",
     "form-action 'none'",

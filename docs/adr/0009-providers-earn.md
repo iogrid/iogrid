@@ -60,12 +60,12 @@ part makes an earning that can be paid.
 
 ### 4. When it can be paid
 
-An earning is **earned** at the close and **payable** 7 days later (`EARNING_AGE`; on the test network 24 hours, so that the whole way can be seen on the next day). The day is written into the row at the close: a changed setting never
-moves an earning that exists. The time is there for a refund and for finding a false Mac.
+An earning is **earned** at the close and **payable** 7 days later (`IOGRID_EARNING_AGE`). On the test network it is 10 minutes: a token without value needs no week, and who tries the whole way wants to see its end. The time is written into the row at the close: a
+changed setting never moves an earning that exists. It is there for a refund and for finding a false Mac. The pages say the moment that stands in the row, never a number of hours.
 
 | What happens | Before the payout | In a payout or paid |
 |---|---|---|
-| **Refund** of the build | the exact reverse: the customer gets his credit, the earning is taken back whole, both in one transaction | **refused** (`already_paid_out`). An operator who still wants to help the customer gives him credit; that costs us, not the owner |
+| **Refund** of the build | the exact reverse: the customer gets his credit, the earning is taken back whole, both in one transaction. The database takes it back as part of the entry of the refund, so a version of `billing-svc` that knows no earnings, during a roll-out or after a return to it, does the same | **refused** (`already_paid_out`), by the database for every version. An operator who still wants to help the customer gives him credit; that costs us, not the owner |
 | **Freeze** of the customer's workspace | its earnings stay earned but are not payable until the freeze ends | nothing is taken back |
 | **Stop** of the owner by an operator (with a reason, kept for ever) | he goes on earning, nothing is payable, no payout is made | a payout that was not signed yet is withdrawn and its builds are earned again; a signed one runs to its end |
 
@@ -75,12 +75,14 @@ moves an earning that exists. The time is there for a refund and for finding a f
 
 1. **One table with the time**, `payout_wallet` in the ledger's database: a row for every wallet ever set, never changed. The two tables of `identity-svc` go on serving sign-in and buying, and are **never** a
    destination of a payout.
-2. **Proof:** the wallet signs a text that says what it is for: *pay the earnings of this account to this wallet*, with the address, the account, the network and a number that is good once and for five minutes. A signature for signing in does
-   not fit, and one for this does not sign anybody in. So nobody can enter a wallet that he does not hold, or a typing mistake.
+2. **Proof:** the wallet signs a text that says what it is for: *pay the earnings of this account to this wallet*, with our site, the address, the account, the network and a number that is good once and for five minutes. A signature for signing in does
+   not fit, and one for this does not sign anybody in; one that another site got from him is worth nothing here, and ours nothing there. So nobody can enter a wallet that he does not hold, or a typing mistake. The few addresses for which anybody can make a
+   signature (the points of small order) are no wallets.
+   The site is the host of `WEB_BASE_URL`. When it changes, the owners sign once more: until then the payer takes their old signature for none.
 3. **Consent:** a sign-in not older than five minutes, looked at when the number is asked for. Deleting an account asks for the "step-up" token of `identity-svc`; the website has none in its session, so
    the website tells `gateway-bff` when the person signed in (as it tells who he is, believed only with the service token), and either of the two is enough. An undo asks for no second sign-in: it can only lead back to a wallet
    that stood its wait.
-4. **Waiting:** a new wallet can be used 7 days after it was set (`WALLET_WAIT`; on the test network 24 hours), **also the first one**: an account with earnings and no wallet is what a thief of a login looks for. During the wait
+4. **Waiting:** a new wallet can be used 7 days after it was set (`IOGRID_WALLET_WAIT`; on the test network 10 minutes), **also the first one**: an account with earnings and no wallet is what a thief of a login looks for. During the wait
    **nothing** is paid, not to the old wallet either, because the old one may be the stolen one. The change is mailed; "Undo" on the page brings the wallet before it back at once. A new wallet set while another one waits
    takes its place and waits from the start; the undo then still leads to the last wallet that stood its wait, never to one that did not.
 5. One wallet may not serve two accounts: the first account that proves it keeps it for good, also after it has another one.
@@ -92,15 +94,18 @@ moves an earning that exists. The time is there for a refund and for finding a f
 
 | | |
 |---|---|
-| Rhythm | once a day, by itself. No button and no route: what does not exist cannot be called |
-| What is in it | whole builds of one owner, the oldest first. At most one payout for an owner and a day: a rule of the database |
-| Smallest payout | 10 GRID, about 24 paid minutes. Less waits |
+| Rhythm | by itself, `IOGRID_PAYOUT_EVERY` after the last one of the same owner: 24 hours, on the test network 10 minutes. Never two open ones of an owner at a time: a rule of the database. No button and no route: what does not exist cannot be called |
+| What keeps a build from being paid twice | not the rhythm: a build is in one payout at a time (a unique index), and a payout has one signed transfer at a time (section 8) |
+| What is in it | whole builds of one owner, the oldest first |
+| Smallest payout | 10 GRID, about 24 paid minutes; on the test network 1 GRID, 3 paid minutes. Less waits. One exception: when the next build would not fit into the limit of a whole day together with the little that is there, the little goes out alone, else both would wait for ever |
+| After one that came back | the wait doubles with each one to the same wallet, up to a day: a wallet that cannot take the token must not eat the fees |
 | Limit | 1,000 GRID for an owner and a day, 10,000 GRID for all together and a day (ASSUMED). The rest waits for the next day; the limit for all raises an alarm. A build whose share alone is above the limit of an owner is left out, holds up no other, and raises an alarm: somebody refunds it or raises the limit |
+| An owner who gets nothing | once a day an alarm, when an owner had enough to be paid and a wallet that could be paid to for longer than the rhythm and a day, and got no payout |
 | Kept by | the ledger when it makes a payout, **and again by the paying service from its own settings** before it signs. The lower one counts |
 
 A payout is a row `owner_payout` with its builds in `owner_payout_item`, written in one transaction. That row is the approval and the queue in one (transactional outbox, read by its only consumer). A build is in at most one payout that has not come back: a unique index.
 
-*Rejected:* a payout for every build (a fee and an account to open for 4 GRID). A button "Pay me now" (a route that moves money, for nothing that a day's wait does not give).
+*Rejected:* a payout for every build (a fee and an account to open for 4 GRID). A button "Pay me now" (a route that moves money, for nothing that a short rhythm does not give). A fixed hour or day for payouts, and one payout for an owner and a day as the rule against paying twice (it held up who tries it, and the build and the signed transfer hold without it).
 
 ### 7. The paying service: `payout-svc`
 
@@ -150,6 +155,7 @@ It looks before every round that signs and at least every hour, from its last lo
 |---|---|---|
 | **S** | A Mac or a customer claims to be somebody's Mac | the owner comes from `build-gateway`, which reads it from the pairing; `close` takes no other caller |
 | | A thief of a login enters his wallet | second sign-in, wait, mail, undo |
+| | Another site lets an owner sign our text | the text names the site on which it may be signed, and tells him so |
 | **T** | A row in `owner_payout` is forged by whoever takes over `billing-svc` | what it can take is limited: the paying service checks builds, wallet signature and its own limits. Whole false builds it can still invent, up to the limit of a day: "Before real money" |
 | | An earning is raised or moved to another owner | immutable by trigger, the share is a check of the database |
 | **R** | "I never got it" | every payout shows its builds and the signature that anyone can look up |
@@ -163,7 +169,7 @@ It looks before every round that signs and at least every hour, from its last lo
 
 ## What the provider sees
 
-His page says earned, payable (with the day), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. For the page is the only place where he can be sure to see it:
+His page says earned, payable (with the moment), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. For the page is the only place where he can be sure to see it:
 a wallet app may receive the test token and neither list it nor send it on, and the page says so in one sentence.
 
 ## Books, checked every day
@@ -183,14 +189,14 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 |---|---|---|
 | a | Table `earning`; written by `close`, taken back by `refund`; `owner_payout` and `owner_payout_item` as tables; reading calls; the page with earned, payable, paid and the builds of each; old figures out | one build once; repeated and different close; **F** refund against payout at the same time; own Mac; unknown owner |
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
-| c | The daily run in the ledger, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
+| c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | From others: `build-gateway` sends owner and orderer with `close` | |
 
 ## Consequences
 
 - For the first time a provider sees what he earned, from builds that somebody paid for, and why a build earned nothing.
 - One service and one database login more. The old figures of trials disappear from the page; the rows stay as a record.
-- A provider with little work waits long for his first 10 GRID.
+- With the strict settings of real money a provider with little work waits long for his first 10 GRID. On the test network the GRID arrives within about half an hour.
 - A refund after the payout costs us.
 
 **Status:** Accepted

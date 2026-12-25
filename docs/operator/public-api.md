@@ -69,7 +69,7 @@ for such words in the answers.
 | `GET /v1/providers/{id}/assigned-workloads` | daemon `workload-ios/src/build_poller.rs` | that provider |
 | `POST …/{attempt}/status`, `…/logs` | same | that provider, own attempts |
 | `GET …/{attempt}/source` | same | that provider, own attempt that is not over; the provider is marked as trusted |
-| `PUT …/{attempt}/artifacts/{name}` | same | that provider, own attempt that is not over |
+| `PUT …/{attempt}/artifacts/{name}`, `…/artifacts-on-failure/{name}`, `…/statement` | same | that provider, own attempt that is not over |
 | **providers-svc** | | `internal/server/guard.go` |
 | `POST /api/v1/providers/pair` | daemon `transport/src/identity.rs` | pairing token (single use, at most 1 h) |
 | `GET /api/v1/providers/address` | daemon `routing/src/egress.rs` | open: the address the caller is seen under |
@@ -163,7 +163,7 @@ else. Handlers are in
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
 | | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
 | | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |

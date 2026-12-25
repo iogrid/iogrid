@@ -11,14 +11,16 @@
 //!  * `iogridd [options] configure` — store the options in config.toml.
 //!  * `iogridd ios-image`         — make, fetch, list and delete the images for
 //!    iOS builds on this Mac.
+//!  * `iogridd signing-key`       — print the public key for the results of iOS
+//!    builds.
 //!  * `iogridd pause`, `resume`   — take no work until told to go on.
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 //!
-//! On macOS the daemon is a service with an account of its own. `status`, `pause`,
-//! `resume`, `stop` and `ios-image` reach it through its socket ([`ask_service`]), and
-//! what writes into its state folder needs sudo ([`as_the_service`]).
+//! On macOS the daemon is a service with an account of its own. `status`, `signing-key`,
+//! `pause`, `resume`, `stop` and `ios-image` reach it through its socket ([`ask_service`]),
+//! and what writes into its state folder needs sudo ([`as_the_service`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -188,6 +190,9 @@ enum Cmd {
         #[command(subcommand)]
         what: ImageCmd,
     },
+    /// Print the public key with which customers check what this Mac has built, and its
+    /// fingerprint. Give them this on a way that is not the server.
+    SigningKey,
     /// Take no builds and no traffic any more, until `resume`. A build that runs now goes
     /// on to its end.
     Pause,
@@ -252,7 +257,8 @@ fn main() -> Result<()> {
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
         return Ok(());
     }
-    init_tracing();
+    init_tracing(matches!(cli.command, Some(Cmd::SigningKey)));
+    tracing::debug!(version = env!("CARGO_PKG_VERSION"), "iogridd begins");
     runtime()?.block_on(dispatch(cli))
 }
 
@@ -305,6 +311,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Configure) => run_configure(&state_dir, &cli),
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::IosImage { what }) => run_ios_image(&state_dir, what).await,
+        Some(Cmd::SigningKey) => run_signing_key(&state_dir).await,
         Some(Cmd::Pause) => run_pause(&state_dir, true).await,
         Some(Cmd::Resume) => run_pause(&state_dir, false).await,
         Some(Cmd::Stop) => match service_socket(&state_dir) {
@@ -377,6 +384,7 @@ fn service_socket(state_dir: &Path) -> Option<PathBuf> {
 #[cfg_attr(not(unix), allow(dead_code))]
 enum Question {
     Status,
+    SigningKey,
     Pause,
     Resume,
     Quit,
@@ -392,6 +400,7 @@ async fn ask_service(socket: &Path, what: Question) -> Result<()> {
         let long = matches!(&what, Question::Images(what) if what.takes_long());
         let what = match what {
             Question::Status => Ask::Status,
+            Question::SigningKey => Ask::SigningKey,
             Question::Pause => Ask::Pause,
             Question::Resume => Ask::Resume,
             Question::Quit => Ask::Quit,
@@ -740,6 +749,16 @@ async fn run_pair(
             return Err(e.into());
         }
     };
+    // In another account it is another machine, and what the customers of the old owner
+    // trust must not sign for the new one. Without the old id nobody knows whose it was.
+    if change_account && cfg.provider_id != answer.provider_id {
+        match std::fs::remove_file(state_dir.join(iogrid_workload_ios::KEY_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).context("delete the key for the results of iOS builds");
+            }
+            _ => {}
+        }
+    }
     cfg.provider_id = answer.provider_id.clone();
     cfg.save()?;
     IdentityBundle {
@@ -805,6 +824,28 @@ async fn run_status(state_dir: &Path) -> Result<()> {
     let (words, code) = status::report(&DaemonConfig::read(state_dir)?).await;
     println!("{words}");
     std::process::exit(code);
+}
+
+async fn run_signing_key(state_dir: &Path) -> Result<()> {
+    if let Some(socket) = service_socket(state_dir) {
+        return ask_service(&socket, Question::SigningKey).await;
+    }
+    anyhow::ensure!(
+        iogrid_workload_ios::host_macos_major() > 0,
+        "only a Mac builds iPhone apps, and only it has such a key"
+    );
+    println!("{}", own_signing_key(state_dir)?);
+    Ok(())
+}
+
+/// Not in a folder that no service uses: the service would later have another key, and the
+/// owner would have told his customers a wrong one.
+fn own_signing_key(state_dir: &Path) -> Result<String> {
+    anyhow::ensure!(
+        !DaemonConfig::read(state_dir)?.provider_id.is_empty(),
+        "iogrid is not set up on this Mac yet, so it has no key. Set it up first: https://iogrid.org/onboard"
+    );
+    iogrid_workload_ios::public_key(state_dir).map_err(anyhow::Error::msg)
 }
 
 async fn run_pause(state_dir: &Path, on: bool) -> Result<()> {
@@ -1796,6 +1837,34 @@ mod pairing_tests {
         assert_eq!(bodies[2]["provider_id"], "p1");
         assert_eq!(bodies[2]["change_account"], true);
         assert_eq!(bodies[2].get("check"), None);
+    }
+
+    /// Customers know the key for the results of iOS builds: it changes with the owner of
+    /// the machine, and with nothing else.
+    #[tokio::test]
+    async fn only_another_account_takes_the_signing_key_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join(iogrid_workload_ios::KEY_FILE);
+        assert!(own_signing_key(dir.path()).is_err());
+        assert!(!key.exists(), "nobody has set this machine up");
+        for (id, change_account, known, stays) in [
+            ("p1", false, true, true),
+            ("p1", true, true, true),
+            ("p2", true, true, false),
+            // Whose machine it was is not known any more.
+            ("p2", true, false, false),
+        ] {
+            if !known {
+                std::fs::remove_file(dir.path().join("config.toml")).unwrap();
+            }
+            let url = server(move |_| accepted(id)).await;
+            std::fs::write(&key, "x").unwrap();
+            run_pair(dir.path(), "c", Some(&url), change_account, false)
+                .await
+                .unwrap();
+            assert_eq!(key.exists(), stays, "{id}, {change_account}");
+        }
+        assert!(own_signing_key(dir.path()).unwrap().contains("PUBLIC KEY"));
     }
 
     /// Refs #502. Genuine first-pair (no `key.pem` on disk) mints fresh

@@ -25,7 +25,12 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 bytes = { workspace = true }
+# The signed statement about what a build has returned.
+base64 = "0.22"
 chrono = { workspace = true }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
+getrandom = { version = "0.2", features = ["std"] }
+sha2 = "0.10"
 # A result goes out as a stream (`reqwest::Body::wrap`).
 http-body = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -39,5 +44,7 @@ iogrid-platform-mac = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
-sha2 = "0.10"
 tempfile = "3"
+# The clock of a test stands still while nothing happens.
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }

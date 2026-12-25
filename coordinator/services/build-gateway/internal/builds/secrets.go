@@ -25,7 +25,11 @@ const (
 
 // Sealer encrypts the secrets of a build for the database: AES-256-GCM, bound to
 // the id of the build, so that a row copied to another build cannot be opened.
-type Sealer struct{ aead cipher.AEAD }
+type Sealer struct {
+	aead cipher.AEAD
+	// orders is another key, for Service.fingerprint.
+	orders []byte
+}
 
 // NewSealer takes the key from a setting: random text of at least 32 characters.
 func NewSealer(key string) (*Sealer, error) {
@@ -41,7 +45,8 @@ func NewSealer(key string) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sealer{aead: aead}, nil
+	orders := sha256.Sum256([]byte("orders " + key))
+	return &Sealer{aead, orders[:]}, nil
 }
 
 func (s *Sealer) seal(buildID string, secrets map[string]string) ([]byte, error) {
@@ -99,7 +104,7 @@ func (s *Service) maskNote(ctx context.Context, b *Build, note string) string {
 	}
 	values, err := s.secrets(ctx, b)
 	if err != nil {
-		return "(the " + b.host() + "'s remark is left out: it cannot be checked for secrets)"
+		return "(the " + b.Host() + "'s remark is left out: it cannot be checked for secrets)"
 	}
 	return newMasker(values).mask(storable(note))
 }

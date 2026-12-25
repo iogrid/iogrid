@@ -33,6 +33,8 @@ on:
       - 'docs/contracts/**' # the tests of build-gateway and demo-gateway read them
       - 'coordinator/**'
       - 'demo-device/**'
+      # What a Mac signs: the tests on both sides read it.
+      - 'daemon/crates/workload-ios/testdata/**'
       - '.github/workflows/coordinator-ci.yml'
 
 permissions:

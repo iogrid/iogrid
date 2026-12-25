@@ -154,3 +154,14 @@
            dark:bg-primary-900 dark:text-primary-200;
   }
 }
+
+/* The demo of an app has the whole screen of a phone (src/app/demo/full-view.tsx): nothing behind it moves. */
+html:has([data-full]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Some browsers give their own bars the colour of the page. */
+html:has([data-full="app"]) body {
+  background: #000;
+}

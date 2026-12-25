@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Fingers } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, readMessage, readPicture, textMessages, typed, type ToServer } from "@/lib/demo/protocol";
-import { REASONS, REFUSALS, clock, startTakes, waitingFor } from "@/lib/demo/words";
+import { REASONS, REFUSALS, clock, startTakes, untilWhen, waitingFor } from "@/lib/demo/words";
 
 const root = path.resolve(__dirname, "../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -150,6 +150,48 @@ describe("fingers", () => {
     ]);
   });
 
+  it("a finger that stops is still told where it stopped", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { f, sent } = setup();
+      const ys = () => sent.map((m) => m.t === "touch" && `${m.phase} ${m.y}`);
+      f.press(at(200, 50));
+      for (const y of [90, 130, 170]) f.move(at(200, y));
+      expect(ys()).toEqual(["down 0"]);
+      vi.advanceTimersByTime(16);
+      expect(ys()).toEqual(["down 0", "move 0.3"]); // one message, and the newest place
+      f.move(at(200, 250));
+      f.lift(at(200, 250));
+      vi.advanceTimersByTime(100);
+      expect(ys()).toEqual(["down 0", "move 0.3", "up 0.5"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("beside the picture a tap is nothing, and a pull begins at the edge", () => {
+    const { f, sent } = setup();
+    f.press(at(20, 250));
+    f.move(at(25, 252));
+    f.lift(at(25, 252));
+    expect(sent).toEqual([]);
+    f.press(at(95, 250)); // a finger is wide: this one means the edge
+    f.lift(at(95, 250));
+    expect(sent.map((m) => m.t === "touch" && `${m.phase} ${m.x}`)).toEqual(["down 0", "up 0"]);
+    sent.length = 0;
+    f.press(at(20, 250));
+    f.move(at(150, 250));
+    f.lift(at(150, 250));
+    expect(sent).toEqual([
+      { t: "touch", phase: "down", x: 0, y: 0.5, id: 0 },
+      { t: "touch", phase: "up", x: 0.25, y: 0.5, id: 0 },
+    ]);
+    f.press(at(20, 250));
+    f.liftAll();
+    f.move(at(150, 250));
+    expect(sent).toHaveLength(2);
+  });
+
   it("a second finger, and no third one", () => {
     const { f, sent } = setup();
     [1, 2, 3].forEach((pointerId) => f.press(at(200, 250, { pointerId })));
@@ -281,6 +323,16 @@ describe("words", () => {
     expect(Object.keys(REFUSALS).filter((c) => !["link_incomplete", "offline", "failed"].includes(c)).sort()).toEqual(start.sort());
   });
 
+  it("beside the end stands what it does, and what a closed page does where the service has said so", () => {
+    const closes = /If you close this page, the demo ends soon after/;
+    expect(untilWhen({ away_seconds: 300 })).toMatch(closes);
+    expect(untilWhen({}), "a service that does not end it says nothing").not.toMatch(closes);
+    for (const s of [undefined, {}, { away_seconds: 300 }]) {
+      expect(untilWhen(s)).toMatch(/^That deletes the phone, with everything in it\./);
+      expect(untilWhen(s), "a promise that is not true yet").not.toMatch(/goes on/);
+    }
+  });
+
   it("the state while waiting says only what was measured", () => {
     const s = { state: "waiting", app: "Shop", waited_seconds: 3 } as const;
     expect(waitingFor({ ...s, place: 3 })).toBe("You are number 3 in line.");
@@ -299,12 +351,11 @@ describe("words", () => {
     expect(waitingFor({ ...starting, platform: "watch" }, "booting"), "an unknown word is no iPhone").toBe("The simulated phone is starting up.");
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
-    expect(waitingFor(starting, "running")).toBe("The first picture is on its way.");
+    for (const its of ["running", "app_stopped"]) expect(waitingFor(starting, its)).toBe("The first picture is on its way.");
     expect(startTakes({ ...s, start_up_to_seconds: 240 })).toBe("Once a Mac is working for you, it can take up to 4 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 240 })).toBe("It can take up to 4 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 61 }), "never less than the truth").toBe("It can take up to 2 minutes to start.");
-    expect(startTakes({ ...starting, start_up_to_seconds: 44 })).toBe("It can take up to a minute to start.");
-    expect(startTakes(starting)).toBe("");
-    expect([clock(7), clock(750), clock(-1)]).toEqual(["0:07", "12:30", "0:00"]);
+    expect(startTakes({ ...s, start_up_to_seconds: 61 }), "never less than the truth").toMatch(/up to 2 minutes to start\.$/);
+    expect(startTakes({ ...s, start_up_to_seconds: 44 })).toMatch(/up to a minute to start\.$/);
+    expect(startTakes(s)).toBe("");
+    expect([-1, 7, 750, 3593, 3599.6, 3725, 36_000].map(clock)).toEqual(["0:00", "0:07", "12:30", "59:53", "1:00:00", "1:02:05", "10:00:00"]);
   });
 });

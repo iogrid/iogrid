@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,29 @@ type buildView struct {
 	WaitingReason string     `json:"waiting_reason"`
 	ResultsNote   string     `json:"results_note"`
 	Artifacts     []artifact `json:"artifacts"`
+	// An older service, or an older Mac behind it, has none of these three. Failure is one
+	// word for who failed.
+	ArtifactsOnFailure []artifact `json:"artifacts_on_failure"`
+	Failure            string     `json:"failure"`
+	Measured           *madeWith  `json:"measured"`
+	// Statement is what the Mac has signed about them, see build_verify.go. An older
+	// service has neither this nor the note that says why it is missing.
+	Statement     json.RawMessage `json:"statement,omitempty"`
+	StatementNote string          `json:"statement_note"`
+}
+
+// madeWith is what the Mac has found where the command ran.
+type madeWith struct {
+	Xcode      string `json:"xcode"`
+	XcodeBuild string `json:"xcode_build"`
+	IOSSDK     string `json:"ios_sdk"`
+	MacOS      string `json:"macos"`
+	MacOSBuild string `json:"macos_build"`
+	Image      string `json:"image"`
+	Simulators []struct {
+		Name string `json:"name"`
+		OS   string `json:"os"`
+	} `json:"simulators"`
 }
 
 type artifact struct {
@@ -174,6 +198,12 @@ func (r aliveReader) Read(p []byte) (int, error) {
 
 // call sends in as JSON (nil: no body) and reads the answer into out.
 func (c *buildClient) call(ctx context.Context, what, method, path string, in, out any) error {
+	return c.callOnce(ctx, what, method, path, "", in, out)
+}
+
+// callOnce is call for something that may happen only once, however often the request has
+// to be sent: key is its Idempotency-Key.
+func (c *buildClient) callOnce(ctx context.Context, what, method, path, key string, in, out any) error {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -191,6 +221,9 @@ func (c *buildClient) call(ctx context.Context, what, method, path string, in, o
 		}
 		if in != nil {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
 		}
 		resp, err := c.do(req)
 		if err != nil {
@@ -211,6 +244,9 @@ type buildRequest struct {
 	ArtifactPaths []string          `json:"artifact_paths"`
 	TimeoutSecs   int               `json:"timeout_secs,omitempty"`
 	LeaseSecs     int               `json:"lease_secs,omitempty"`
+	Nonce         string            `json:"nonce,omitempty"`
+
+	ArtifactPathsOnFailure []string `json:"artifact_paths_on_failure,omitempty"`
 }
 
 type submitted struct {
@@ -222,11 +258,24 @@ type submitted struct {
 	Warning  string `json:"warning"`
 }
 
-// submit makes a new build, which then waits for its source. If the answer gets lost, a
-// second build is made; the first one never gets a source, which costs nothing, and ends by
-// itself.
+// buildID is what an id may look like: it stands in commands that people and scripts start.
+var buildID = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z-]{0,63}$`)
+
+// submit makes a new build, which then waits for its source. If the answer gets lost, the
+// order is sent again with the same key and gives the same build. An older service makes a
+// second one then; the first one never gets a source, which costs nothing, and ends by itself.
 func (c *buildClient) submit(ctx context.Context, in buildRequest) (out submitted, err error) {
-	err = c.call(ctx, "submitting the build", http.MethodPost, "/v1/builds", in, &out)
+	err = c.callOnce(ctx, "submitting the build", http.MethodPost, "/v1/builds", rand.Text(), in, &out)
+	var no *apiError
+	if len(in.ArtifactPathsOnFailure) > 0 && errors.As(err, &no) && no.code == "invalid_body" && strings.Contains(no.text, "artifact_paths_on_failure") {
+		c.say("this service does not return files of a failed build yet, so the build goes without --result-on-failure")
+		in.ArtifactPathsOnFailure = nil
+		return c.submit(ctx, in)
+	}
+	if id := out.BuildID; err == nil && id != "" && !buildID.MatchString(id) {
+		out.BuildID = ""
+		return out, fmt.Errorf("the service at %s calls the build %.80q, and that is no id", c.base, id)
+	}
 	if err == nil && (out.BuildID == "" || out.Status != "awaiting_source") {
 		err = fmt.Errorf("the service at %s does not take uploaded source yet (the build is %q)", c.base, out.Status)
 	}
@@ -348,9 +397,17 @@ func (c *buildClient) follow(ctx context.Context, id string, out io.Writer) erro
 // here, so this is not left to the other side.
 var artifactName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
 
-// download stores the result in dir. The file appears under its name only when it is
+var errDamaged = &apiError{text: "it arrives damaged each time"}
+
+// The two lists of files that a build can return, as the service names them in a path.
+const (
+	listResults   = "artifacts"
+	listOnFailure = "artifacts-on-failure"
+)
+
+// download stores a file of list in dir. The file appears under its name only when it is
 // complete.
-func (c *buildClient) download(ctx context.Context, id string, a artifact, dir string) error {
+func (c *buildClient) download(ctx context.Context, id, list string, a artifact, dir string) error {
 	if !artifactName.MatchString(a.Name) {
 		return fmt.Errorf("the service sent a file name that is not allowed: %q", a.Name)
 	}
@@ -368,7 +425,7 @@ func (c *buildClient) download(ctx context.Context, id string, a artifact, dir s
 			return err
 		}
 		if have < a.Size {
-			if err := c.downloadRest(ctx, id, a, f, have, progress); err != nil {
+			if err := c.downloadRest(ctx, id, list, a, f, have, progress); err != nil {
 				return err
 			}
 		}
@@ -383,7 +440,7 @@ func (c *buildClient) download(ctx context.Context, id string, a artifact, dir s
 			return nil
 		}
 		if damaged++; damaged == 3 {
-			return &apiError{text: "it arrives damaged each time"}
+			return errDamaged
 		}
 		return errors.Join(errors.New("it arrived damaged"), f.Truncate(0))
 	})
@@ -393,10 +450,10 @@ func (c *buildClient) download(ctx context.Context, id string, a artifact, dir s
 	return errors.Join(f.Close(), os.Rename(part, filepath.Join(dir, a.Name)))
 }
 
-func (c *buildClient) downloadRest(ctx context.Context, id string, a artifact, f *os.File, have int64, progress func()) error {
+func (c *buildClient) downloadRest(ctx context.Context, id, list string, a artifact, f *os.File, have int64, progress func()) error {
 	ctx, alive, stop := c.watch(ctx)
 	defer stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+buildPath(id)+"/artifacts/"+url.PathEscape(a.Name), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+buildPath(id)+"/"+list+"/"+url.PathEscape(a.Name), nil)
 	if err != nil {
 		return err
 	}

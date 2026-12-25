@@ -1024,16 +1024,24 @@ The services can go first and the Macs days later. Until then nothing is built, 
 2. The network policies of `providers-svc`, `workloads-svc`, `gateway-bff` and `build-gateway`, each as in section 6.
 3. `providers-svc`, then `workloads-svc`, which asks it whether a Mac is trusted. Without the setting `BUILD_GATEWAY_INTERNAL_URL` in its `deployment.yaml` no build is taken or handed to a Mac.
 4. `gateway-bff`. The mark of 7.4 has its route only there.
-5. `build-gateway`, then `infra/k8s/traefik/ingressroutes.yaml`: without the new routes neither a source nor a result gets through. A build that the old `build-gateway` took is handed over from here on.
+5. `build-gateway`, then the routes: without them neither a source nor a result gets through, nor what a Mac has signed (`…/statement`): then a build ends two minutes later, and without a signature. The files of a failed build have a route of their own (`…/artifacts-on-failure/{name}`) in both objects below: without it a Mac gives up after three tries, a customer gets `404`, and the build ends as it would without them. A build that the old `build-gateway` took is handed over from here on. Apply only the object that has changed, from `main`, and never the whole of `infra/k8s/traefik/ingressroutes.yaml`: the edge can have a rule that differs from the file on purpose. For what a customer asks (`…/lease`, `…/artifacts-on-failure/{name}`) it is `build-iogrid-org`, for what a Mac sends (`…/statement`, `…/artifacts-on-failure/{name}`) `api-iogrid-org-workloads`:
+   ```bash
+   yq 'select(.kind == "IngressRoute" and .metadata.name == "api-iogrid-org-workloads")' \
+     infra/k8s/traefik/ingressroutes.yaml > route.yaml
+   kubectl diff -f route.yaml     # one changed rule, the one with "statement"; with more, stop
+   kubectl apply -f route.yaml
+   kubectl -n iogrid get ingressroute api-iogrid-org-workloads -o yaml | grep -c on-failure
+   ```
+   The last line prints a number above 0. A request from outside proves nothing: without the rule another service answers it, with an error as well.
 
 **The Macs**
 
 6. The website, by hand like always: its image has the installer for the Macs. An older one sets up neither Tart nor Softnet, and every build waits then. Proof: `curl -fsSL https://iogrid.org/install/mac | grep -c Softnet` prints a number above 0.
-7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. In the end `iogridd status` says `iOS builds: ready`. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`.
+7. The program on the Macs, 0.1.4 or newer: the install command with `IOGRID_IOS_RUNNER=tart`, without a code. The Mac then makes its image, which takes an hour or more: `iogridd ios-image list` shows how far it is, and it gets no build before that. In the end `iogridd status` says `iOS builds: ready`. Without that variable an update leaves builds off, also on a Mac that built before with `ios_runner = "auto"`. From 0.1.6 on the log of the first build that returns a file has the line `signed the results with the key SHA256:…`, and the files of a failed build come back. An older program goes on getting orders, without these two.
 8. The trust mark (7.4) for our own Macs. Without it every build with an uploaded source or with secrets waits.
-9. A release of the `iogrid` tool, never before step 5: it may use what only the new `build-gateway` has. Once customers have that release, `build-gateway` does not go back to an older one: it would refuse the orders of the new tool. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
+9. A release of the `iogrid` tool, the next one is `v0.1.6-cli`, never before step 5: it may use what only the new `build-gateway` has, and with `--signed-by` it does (`nonce`). Once customers have that release, `build-gateway` does not go back to an older one: it would refuse the orders of the new tool. Copy its `SHA256SUMS` into `.github/actions/ios-build/tool`. Customers get the commit that has them, not an older one.
 
-**The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
+**The way back**, until step 9, is the images from before, in any order. The tables stay as they are: the old programs work with them. The clean-up of the old `build-gateway` does not know the files of failed builds and deletes them after some minutes; results are safe. A build with an uploaded source waits until the new ones are back. Start the program on every Mac again afterwards: the old services hand builds out on a stream that it may not have opened again, and it does not see that from its side.
 
 **Links for iPhones** (ADR 0005) came later, and their order is the network policies of `build-gateway` and `gateway-bff` (section 6), then the two images, then the volume of `gateway-bff` once more ([6.1](#61-which-service-calls), step 5) where 6.1 is done, and last the edge, `infra/k8s/traefik/ingressroutes.yaml`. Each step works with what was there before. Until `gateway-bff` has the volume, `build-gateway` counts its calls as `missing`, and the day of 6.1, step 6, begins anew after it. Without the last step nothing of it is open to the outside. Only two rules of that file have changed, `build-iogrid-org` and `api-iogrid-org`: an installation whose other rules differ on purpose applies these two alone, and reads `kubectl diff` of each first. The file also closes `/readyz`, `/v1` and all else of `gateway-bff` on `api.iogrid.org` that is not `/healthz`, `/api/v1` or `/status`; proof: `curl -s -o /dev/null -w '%{http_code}\n' https://api.iogrid.org/readyz` prints 404, and the same with `/healthz` 200. While a `build-gateway` from before still runs, it does not count these files. The way back is the images from before; the new tables stay, and links and installations work again with the next `build-gateway` that knows them.
 
@@ -1061,7 +1069,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 |---|---|---|---|
 | `BUILD_GATEWAY_MAX_SOURCE_MB` | 300 | one source | `413 too_large` |
 | `BUILD_GATEWAY_MAX_RESULT_MB` | 500 | one result | `413 too_large` |
-| `BUILD_GATEWAY_MAX_BUILD_MB` | 1000 | the results of one build together | `413 too_large` |
+| `BUILD_GATEWAY_MAX_BUILD_MB` | 1000 | the results of one build and its files after a failure, together | `413 too_large` |
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
@@ -1084,7 +1092,9 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
 
-**The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged.
+**The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged. One whose command has failed is charged as always, also when the files that it wanted to return for that case find no store.
+
+**An order that is sent twice.** `build_gateway_orders` has the `Idempotency-Key` of each order with its build, for 24 hours. A workspace gets `422 idempotency_key_reused` when it sends another order with a key of that time: it has to take a new key.
 
 ### 7.6 Demos in the browser
 

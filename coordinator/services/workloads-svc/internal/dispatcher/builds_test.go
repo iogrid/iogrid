@@ -715,6 +715,8 @@ func TestBuild_TimesOutWhenLiveProviderNeverReports(t *testing.T) {
 		e.sweep(d)
 		if got := e.want(w, store.StatusTimedOut); got.Result.Abandoned == c.begun || got.StartedAt.IsZero() == c.begun {
 			t.Errorf("%+v: started %v, result %+v", c, got.StartedAt, got.Result)
+		} else if (got.Result.Failure == "time_limit") != c.begun {
+			t.Errorf("%+v: failure %q", c, got.Result.Failure)
 		}
 	}
 }

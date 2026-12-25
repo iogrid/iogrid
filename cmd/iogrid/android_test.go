@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -33,6 +34,57 @@ func contract[T any](t *testing.T, section string) []T {
 	return s.Cases
 }
 
+// The service adds nothing for a build that fails, so the tool names the reports itself, unless
+// the customer names something else or wants nothing back. The results are left to the service,
+// but for an order that takes only signed ones: the Mac signs the patterns that it was given, and
+// the tool can compare only what it has named with them.
+func TestAndroid_Patterns(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/contracts/builds-v1/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Results struct {
+			Patterns  []string `json:"patterns"`
+			OnFailure []string `json:"patterns_on_failure"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || len(file.Results.Patterns) == 0 || len(file.Results.OnFailure) == 0 {
+		t.Fatalf("%+v, %v", file, err)
+	}
+	ours, reports, key := file.Results.Patterns, file.Results.OnFailure, readSamples(t).PublicKey
+	aab, png := []string{"*.aab"}, []string{"*.png"}
+	for _, c := range []struct {
+		args               []string
+		results, onFailure []string
+	}{
+		{nil, nil, reports},
+		{[]string{"--result", "*.aab"}, aab, reports},
+		{[]string{"--result-on-failure", "*.png"}, nil, png},
+		{[]string{"--no-results"}, nil, nil},
+		{[]string{"--no-results", "--result-on-failure", "*.png"}, nil, png},
+		{[]string{"--signed-by", key}, ours, reports},
+		{[]string{"--signed-by", key, "--result", "*.aab"}, aab, reports},
+		{[]string{"--signed-by", key, "--result-on-failure", "*.png"}, ours, png},
+	} {
+		o, err := parseBuild(append([]string{"--command", "make", "--platform", "android"}, c.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(o.results, c.results) || !slices.Equal(o.onFailure, c.onFailure) {
+			t.Errorf("%.60q orders %q, of a failed build %q", c.args, o.results, o.onFailure)
+		}
+	}
+	if o, err := parseBuild([]string{"--command", "make"}); err != nil || len(o.onFailure) != 0 {
+		t.Errorf("a build for the iPhone orders %q of a failed build, %v", o.onFailure, err)
+	}
+	// With the action everything comes in the environment.
+	t.Setenv("IOGRID_BUILD_RESULTS_ON_FAILURE", "*.png")
+	if o, err := parseBuild([]string{"--command", "make", "--platform", "android"}); err != nil || !slices.Equal(o.onFailure, png) {
+		t.Errorf("with patterns in the environment it orders %q of a failed build, %v", o.onFailure, err)
+	}
+}
+
 // What the tool sends is one of the orders that build-gateway takes, and one for the iPhone looks
 // as it always has, so that an older service takes it.
 func TestAndroid_Orders(t *testing.T) {
@@ -47,16 +99,18 @@ func TestAndroid_Orders(t *testing.T) {
 			taken[field] = taken[field] || c.On && c.Status == 202
 		}
 	}
+	reports := []any{"**/build/reports/**", "**/build/test-results/**/*.xml"}
 	for _, c := range []struct {
-		args     []string
-		platform any
-		results  any
+		args      []string
+		platform  any
+		results   any
+		onFailure any
 	}{
-		{nil, nil, []any{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}},
-		{[]string{"--platform", "ios"}, nil, []any{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}},
-		{[]string{"--platform", "android"}, "android", nil}, // the service has the patterns
-		{[]string{"--platform", "android", "--no-results"}, "android", []any{}},
-		{[]string{"--platform", "android", "--result", "app/**/*.aab"}, "android", []any{"app/**/*.aab"}},
+		{nil, nil, []any{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}, nil},
+		{[]string{"--platform", "ios"}, nil, []any{"build/**/*.ipa", "build/**/*.xcarchive", "build/**/*-iphonesimulator/*.app"}, nil},
+		{[]string{"--platform", "android"}, "android", nil, reports}, // the service has the patterns of the results
+		{[]string{"--platform", "android", "--no-results"}, "android", []any{}, nil},
+		{[]string{"--platform", "android", "--result", "app/**/*.aab"}, "android", []any{"app/**/*.aab"}, reports},
 	} {
 		dir := t.TempDir()
 		write(t, dir, "a", "x")
@@ -85,6 +139,10 @@ func TestAndroid_Orders(t *testing.T) {
 		want, _ := json.Marshal(c.results)
 		if sent, _ := json.Marshal(got["artifact_paths"]); string(sent) != string(want) {
 			t.Errorf("%q wants back %s, want %s", c.args, sent, want)
+		}
+		sent, named := got["artifact_paths_on_failure"]
+		if !reflect.DeepEqual(sent, c.onFailure) || named != (c.onFailure != nil) {
+			t.Errorf("%q wants back of a failed build %v, want %v", c.args, sent, c.onFailure)
 		}
 		for field := range got {
 			if c.platform != nil && !taken[field] {
@@ -147,7 +205,7 @@ func TestAndroid_KeysInTheSource(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, c.Path, c.Text)
 		for _, allowed := range [][]string{nil, {c.Path}} {
-			src, err := pack(context.Background(), dir, "", allowed)
+			src, err := pack(context.Background(), dir, nil, allowed)
 			var keys *keyFilesError
 			if stopped := errors.As(err, &keys); stopped != (c.Stopped && allowed == nil) || !stopped && err != nil {
 				t.Errorf("%s with %q, allowed %q: %v", c.Path, c.Text, allowed, err)
