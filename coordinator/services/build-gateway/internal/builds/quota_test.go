@@ -11,6 +11,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
 // phone orders a phone without a time limit and lets it run on mac-1.
@@ -417,4 +418,49 @@ func TestCredit_OnHisOwnMac(t *testing.T) {
 		known = true
 	}
 	e.wantCharged(t, id, 7)
+}
+
+// The program of its Mac is stopped, by an update or a restart: workloads-svc has the order in the
+// queue again. No other Mac can go on with a phone, so it ends, and what it ran is paid, once.
+func TestQuota_ItsMacStops(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 5000 * credit.Grid
+	e.credit.Grant("ws-1", have)
+	id := e.phone(t)
+	e.goesOn(t, id, 72*time.Hour)
+	e.disp.SetState(id, workloadclient.State{Status: "queued", GivenBack: 1})
+	for range 3 {
+		if b := e.reconcile(t, id); b.Status != builds.StatusCancelled || b.ProviderID != "mac-1" {
+			t.Fatalf("the order is %s on %q", b.Status, b.ProviderID)
+		}
+		e.clock.Advance(2 * time.Minute)
+	}
+	e.wantCharged(t, id, 72*60)
+	e.left(t, have-72*60*credittest.Price)
+	if n := len(e.disp.Cancels()); n != 1 {
+		t.Errorf("workloads-svc was told %d times that nobody needs it", n)
+	}
+}
+
+// The phone ends while its slices get no answer, but the close would: it is not closed for less than
+// the phone ran, it waits for the answer about the last minutes.
+func TestQuota_NoAnswerAboutTheLastMinutes(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.credit.Lose(func(step, _ string, _ bool) error {
+		if step == credittest.Extend {
+			return errors.New("connection refused")
+		}
+		return nil
+	})
+	e.goesOn(t, id, 14*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	if h := e.credit.Hold(id); !h.Open {
+		t.Fatalf("closed with %d of 14 minutes", h.ChargedMinutes)
+	}
+	e.credit.Lose(nil)
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, id)
+	e.wantCharged(t, id, 14)
 }
