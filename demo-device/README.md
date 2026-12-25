@@ -1,12 +1,14 @@
 # demo-device
 
-Shows an iPhone app to a visitor in a browser. It runs on a Mac, in the virtual machine that is there for one demo:
+Shows an app to a visitor in a browser: one for the iPhone, and one for Android ([below](#a-phone-with-android)). What follows is about
+the iPhone. It runs on a Mac, in the virtual machine that is there for one demo:
 it starts a simulated iPhone, installs the app, sends the screen as H.264 and gives the visitor's touches and keys to
 the phone. The other end is `demo-gateway`. The messages between them are in
 [docs/contracts/demo-v1](../docs/contracts/demo-v1/README.md).
 
 ```
 demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor's browser
+   |              <- - - - - - WebRTC, when the two reach each other - - - - - ->  |
    |  xcrun simctl: start the phone, install and open the app
    +- screen (Swift): picture out of the simulator's memory -> H.264; fingers, turn -> the phone
    +- letters (Swift, runs inside the phone): the visitor's keyboard
@@ -17,7 +19,7 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
 order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
 frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
 always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
-the compiler said in `build/compile.txt`. No other dependency, no telemetry.
+the compiler said in `build/compile.txt`. The one other library is Pion, for the direct way. No telemetry.
 
 **Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
 Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
@@ -102,6 +104,18 @@ program of the phone (`closed.go`).
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
   a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again. While pictures go
   out, and for 5 s after, a ping of the relay has no other answer than them: one that does not get into a full line would end it.
+- **The direct way** (`internal/direct`, `ways.go`; [the contract](../docs/contracts/demo-v1/README.md#the-direct-way)). When the visitor
+  wants it, this machine and his browser look for each other with STUN, through what their routers let out anyway: no port is
+  opened, nobody else can come, and there is no server in between. From then on both get the same pictures, and when he sees the
+  direct ones the relay gets none. It counts what goes directly and says so to the relay.
+  - It ends when he leaves, when the relay says so or is lost, when nothing comes from him for 1.2 s, and when he sends what is
+    not in the contract. The pictures come through the relay again then, from a key frame on, and his finger is lifted.
+  - The rate follows what his browser says about each packet: less when they come late or not at all, 200 to 6000 kbit/s.
+  - The encoder makes Constrained Baseline since then, for both ways: High is not in every browser's WebRTC.
+  - **`DEMO_DIRECT=off`** in the environment switches it off, for an owner who does not want that a visitor's browser learns the
+    address of his line. Unset or `on` is on; any other word is off.
+  - `internal/visitor` is the other end for tests and trials. `internal/made-up-device` is a device without a phone: it plays a
+    recording, for the tests with a browser.
 - **What is typed** goes through a program inside the phone (`letters/letters.swift`), one thing after the other, so no
   letter can overtake another. Letters go in as from a keyboard that sends Unicode: every script in the same way, capital
   letters without a key that is held, and quotes and dashes stay as they were typed. Enter, delete, tab, escape and the arrows
@@ -122,10 +136,49 @@ program of the phone (`closed.go`).
 that a text field is in use, code has to be loaded into the visitor's app or a test runner attached to it (tapflow has done
 both), and we do neither. No sound.
 
+## A phone with Android
+
+When `DEMO_APP` ends in `.apk` the same program shows it on a phone with Android 14. That is a container in a Linux machine for Android
+orders ([ADR 0007](../docs/adr/0007-android-builds-and-demos.md)); the Docker image `iogrid-android-phone:14` is there already. The messages, the direct way, the pace of the
+pictures and the queue of what a visitor does are the same (`android.go`).
+
+```
+demo-device (Go)
+   |  docker, adb: start the phone, close it, install and open the app        (internal/android)
+   +- H.264 or JPEG, made here from the pictures                              (internal/paint, internal/h264)
+   +- phone.apk in the phone: Eye gives the picture and takes the fingers;     (android/)
+   |                          Sign and Home stand in the place of what is closed
+   +- inside in the phone: becomes its first process, and proves that it is closed  (cmd/inside)
+```
+
+- **No encoder in Android.** It has none without a graphics card here, so `Eye` writes each picture as it is into a file that both sides
+  have in their memory. This program encodes it with OpenH264, a file beside it that is opened at run time. A page that asks for
+  JPEG gets that, at most 10 a second.
+- **The container is no border,** the virtual machine is. So the key is used up before the app is in the phone, as for an iPhone, and an app
+  is kept from what would lead into the machine (`internal/android/close.go`): adb, which has no password here, through every address of the
+  phone; every service of the machine; and the sockets that go past the network, which `inside` takes from Android's first process and so
+  from all that comes from it. **Then it is tried from the place of an app. When anything answers there is no demo,** and the phone ends.
+- **The rest of the phone** (`internal/android/rest.go`): every program with an icon, a home screen, settings, web pages or a telephone is
+  switched off, but the one that picks files. Messages and switches cannot be pulled down. What leads out of the app, a link too, shows
+  our sign for three seconds, and the app is back. Android itself is asked afterwards who would open each of these; another answer than
+  ours ends the demo. When something else has the glass all the same, the app is brought back.
+- **Back** is a button of the page, home does nothing. Letters go in as keys; other scripts, and texts of more than 200 letters, through
+  the clipboard. A field that takes no paste does not take those.
+- **An app has to have** code for `arm64-v8a`, or none of its own. An unsigned one is signed in the machine with a key that is thrown away. What
+  Android refuses is said in a sentence. **There are no Google Play services,** no camera, no sensors; a film inside an app can stay black.
+- **`iogrid-phone`** (`cmd/iogrid-phone`, [the contract](../docs/contracts/builds-v1/README.md), section 5) is the same phone for the tests of
+  an order: `start`, `picture`, `film start`, `film stop`, `stop`. It is closed in the same way, but nothing is switched off in it.
+
+**What was measured, and what not** (25 December 2026): the tests run against a made-up phone (`internal/android/madeup`), the encoder and the
+rule for the sockets are real. On a real phone nothing of this has run yet; `try/android` is made for that.
+
 ## Checks
 
 | | |
 |---|---|
-| `bash check.sh` | everything that needs no Mac, with stand-ins for Apple's programs |
+| `bash check.sh` | everything that needs no Mac and no phone, with stand-ins for Apple's programs and for a phone with Android |
 | `bash kit.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT`, on Linux |
-| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit.sh --try <folder>`, then on a Mac `bash try.sh` | the whole device with a small app against a stand-in for relay and visitor: start, every way out of the app that we know, what iOS shows inside of an app (pickers, print, Look Up, sign-in), the links of the programs that stay, touch to picture, text in many scripts, typing while all processors are busy, a page of the web in the app, two fingers, turning, pictures a second, the same directly (seconds until the first picture, touch to picture beside the way through the relay, back, and whether the STUN servers tell the machine its outer address; both ends are on that Mac, so nothing about a line), a slow visitor, a slow line, the end of the encoder, JPEG, restart, ten minutes with the memory of our programs, a second start, and our own app when it lies there as `own.app.tar.gz`. The app starts afresh for each of them; where an answer is missing for 5 s, `build/look/` has what app, keyboard and home screen did then. Lines that begin with `VERDICT:` say how it went. `PARTS="touch direct"` in front takes only these parts. Before that our programs are compiled and linked with the product's own call, and the covers are laid and taken away once (`mac_test.go`; alone: `bash try.sh prepare`). When the visitor cannot get the phone, the steps follow that need no screen program. Results in `build/results.json`; the exit code is 1 when something is wrong or too slow. As an order of a build: `bash try.sh \|\| true`, because results only come back from a command that ends with 0 |
+| `bash kit-android.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT_ANDROID`, on Linux for Intel with a JDK. With `--phone` it makes `iogrid-phone` with its files, for the machines |
+| `TRIAL=1 bash check.sh -run AndroidTrial .` | the trial below against the made-up phone, two minutes |
+| `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |

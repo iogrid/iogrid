@@ -247,7 +247,7 @@ func (w *world) compile(t *testing.T) {
 	for name, pkg := range map[string]string{
 		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
 		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
-		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../services/demo-gateway/internal/made-up-device",
+		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../../demo-device/internal/made-up-device",
 		"made-up-app": "../../services/build-gateway/internal/apk/apktest/made-up-app",
 		"iogrid":      "../../../cmd/iogrid",
 	} {

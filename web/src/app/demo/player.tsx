@@ -12,6 +12,7 @@ import { Fingers, other, type Point } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
 import { keyMessage, textMessages, typed, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
+import { Ways, type Route } from "@/lib/demo/ways";
 import {
   A_WAIT_ENDS,
   NOT_THERE,
@@ -37,6 +38,8 @@ interface Props {
   first?: DemoState;
   /** The screen of his phone stays on. */
   held: boolean;
+  /** Everything goes through the relay: he does not want the machine to see his address. */
+  apart: boolean;
   onOver(words: Words): void;
   onElsewhere(): void;
 }
@@ -48,8 +51,9 @@ const ASK_AFTER = 4;
 const BACK_FOR = 30_000;
 
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
-export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhere }: Props) {
+export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, onElsewhere }: Props) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
+  const video = React.useRef<HTMLVideoElement>(null);
   const question = React.useRef<HTMLDialogElement>(null);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
@@ -59,6 +63,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
   const [keyboard, setKeyboard] = React.useState(false);
   const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
   const [picture, setPicture] = React.useState(false);
+  const [route, setRoute] = React.useState<Route>("relay");
   const [lost, setLost] = React.useState(0);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
@@ -72,7 +77,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
 
   React.useEffect(() => {
     const over = (reason?: string) => ends.current.onOver(REASONS[reason ?? ""] ?? REFUSALS.failed!);
-    const screen = new Screen(canvas.current!, tell, () => setPicture(true));
+    const screen = new Screen(canvas.current!, video.current!, tell, () => {
+      setPicture(true);
+      ways.picture();
+    });
     let opened = false;
     let gone = false;
     let back = 0;
@@ -93,11 +101,14 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
           return setKeyboard(m.shown);
         case "warning":
           return setWarning(m.reason === "none" ? undefined : { ...m, at: Date.now() });
+        default:
+          return ways.message(m);
       }
     };
     const connection = new Connection(socketUrl(buildUrl, id), viewerKey, {
       message,
       picture: (p) => screen.picture(p),
+      anew: () => ways.anew(),
       link(link, tries) {
         opened ||= link === "open";
         setLost(tries);
@@ -123,7 +134,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
         });
       },
     });
-    send.current = (m) => connection.send(m);
+    const goes = (to: Route) => {
+      screen.use(to);
+      setRoute(to);
+    };
+    const ways = new Ways(video.current!, (m) => connection.send(m), goes, !apart);
+    send.current = (m) => ways.send(m);
     connection.start();
     // Whoever looks at the page again is there, before he has touched the app.
     const isBack = () => {
@@ -135,10 +151,11 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
     return () => {
       gone = true;
       document.removeEventListener("visibilitychange", isBack);
+      ways.close();
       connection.stop();
       screen.close();
     };
-  }, [buildUrl, id, viewerKey, tell]);
+  }, [buildUrl, id, viewerKey, apart, tell]);
 
   // Also when the line comes back.
   React.useEffect(() => {
@@ -194,7 +211,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
           </FocusedHeading>
           {picture && state?.left_seconds !== undefined && (
             <p className="shrink-0 text-sm text-muted-foreground">
-              <Countdown from={state.left_seconds} at={state.at} /> left
+              <Countdown from={state.left_seconds} at={state.at} /> left <span aria-hidden="true">·</span>{" "}
+              <span className="sr-only">Connection: </span>
+              {route === "direct" ? "direct" : "through iogrid"}
             </p>
           )}
         </div>
@@ -215,7 +234,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, onOver, onElsewhe
       {!picture && <Waiting state={state} happens={happens} held={held} />}
 
       <div className={cn("flex items-start justify-center lg:col-start-1 lg:row-span-2 lg:row-start-1", !picture && "hidden")}>
-        <Phone ref={canvas} app={app} tell={tell} opens={picture && now === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
+        <Phone ref={canvas} video={video} app={app} tell={tell} opens={picture && now === "launching"} two={two} keys={keys} keysHelp={keysHelp} />
       </div>
 
       {picture ? (
@@ -340,6 +359,8 @@ function Waiting({ state, happens, held }: { state?: DemoState & { at: number };
 }
 
 interface PhoneProps {
+  /** On the canvas while the pictures come directly (screen.ts). */
+  video: React.Ref<HTMLVideoElement>;
   app: string;
   tell(m: ToServer): void;
   /** The app is not there yet, and the picture is the old one. */
@@ -356,7 +377,7 @@ interface PhoneProps {
 const STAY_EVERY = 10_000;
 
 /** The screen of the iPhone. */
-const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ app, tell, opens, two, keys, keysHelp }, ref) {
+const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ video, app, tell, opens, two, keys, keysHelp }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!);
   const help = React.useId();
@@ -423,6 +444,14 @@ const Phone = React.forwardRef<HTMLCanvasElement, PhoneProps>(function Phone({ a
         }}
         onBlur={() => keyFinger.stop()}
         onPaste={(e) => textMessages(e.clipboardData.getData("text")).forEach(tell)}
+      />
+      {/* Never quite unseen: browsers do not start such a video, and do not say when its first picture is there. */}
+      <video
+        ref={video}
+        muted
+        playsInline
+        aria-hidden="true"
+        className="pointer-events-none absolute left-2.5 top-2.5 h-[calc(100%-1.25rem)] w-[calc(100%-1.25rem)] rounded-[1.75rem] object-fill opacity-[0.01]"
       />
       {marks.map((p, i) => (
         <Finger key={i} at={p} />

@@ -1,0 +1,381 @@
+package madeup
+
+import (
+	"bufio"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// What Android 14 brings along: its programs, and what each one opens.
+var theirs = []struct {
+	name, icon, home, settings, page, dial string
+}{
+	{name: "com.android.launcher3", home: ".Launcher"},
+	{name: "com.android.settings", icon: ".Settings", home: ".FallbackHome", settings: ".Settings"},
+	{name: "org.chromium.webview_shell", icon: ".WebViewBrowserActivity", page: ".WebViewBrowserActivity"},
+	{name: "com.android.dialer", icon: ".main.impl.MainActivity", dial: ".main.impl.MainActivity"},
+	{name: "com.android.documentsui", icon: ".LauncherActivity"},
+	{name: "com.android.systemui"},
+}
+
+func adb(args []string) error {
+	if args[0] != "-s" {
+		if asks("container") != "" && args[0] == "connect" {
+			if err := say("cable", "in"); err != nil {
+				return err
+			}
+		}
+		return note("adb %s", strings.Join(args, " "))
+	}
+	args = args[2:]
+	if asks("container") == "" || asks("cable") == "" {
+		return errors.New("adb: device '127.0.0.1:5555' not found")
+	}
+	if !strings.Contains(strings.Join(args, " "), "app_process") {
+		if err := note("adb %s", strings.Join(args, " ")); err != nil {
+			return err
+		}
+	}
+	switch args[0] {
+	case "get-state":
+		fmt.Println("device")
+	case "install":
+		return install(args[len(args)-1])
+	case "logcat":
+		fmt.Print(asks("probe") + "\n")
+	case "exec-out":
+		fmt.Print("\x89PNG and the rest")
+	case "shell":
+		if args[1] == "-T" {
+			return eye()
+		}
+		return shell(args[1], false)
+	}
+	return nil
+}
+
+func install(file string) error {
+	a, err := apk(file)
+	switch {
+	case err != nil:
+		return err
+	case a.Refused != "":
+		return fmt.Errorf("adb: failed to install %s: Failure [%s: and why]", file, a.Refused)
+	case !a.Signed:
+		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates]", file)
+	}
+	fmt.Println("Performing Streamed Install\nSuccess")
+	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start))
+}
+
+// shell does the few things that this program asks of Android's shell. root: they come from docker exec.
+func shell(script string, root bool) error {
+	if root && asks("off") == "" && asks("rest") == "stays" {
+		return nil // Android has taken it, and nothing has changed
+	}
+	for _, line := range strings.FieldsFunc(strings.ReplaceAll(script, " && ", "\n"), func(r rune) bool { return r == '\n' || r == ';' }) {
+		words := strings.Fields(line)
+		last := words[len(words)-1]
+		var err error
+		if words[0] == "export" {
+			continue
+		}
+		if words[0] == "/iogrid-inside" { // what comes from the first process
+			fmt.Println("works")
+			openOrShut(asks("first process") != "begin" || asks("kernel") == "open", "the way from machine to machine")
+			continue
+		}
+		switch what := strings.Join(words[:min(3, len(words))], " "); {
+		case strings.HasPrefix(what, "am force-stop"):
+			err = say("runs", "")
+		case what == "am start -n":
+			_, way, _ := strings.Cut(line, "--es way ")
+			err = probeDoes(strings.Fields(way)[0], line)
+		case strings.HasPrefix(what, "am start"):
+			err = start(strings.Trim(last, "'"))
+		case what == "dumpsys window |":
+			fmt.Printf("  mCurrentFocus=Window{1 u0 %s}\n", asks("front"))
+		case what == "ip route show":
+			fmt.Println("default via 192.0.2.1")
+		case what == "ip -o -4":
+			fmt.Println("inet 192.0.2.7")
+		case what == "cmd package list":
+			for _, name := range names(last) {
+				fmt.Println("package:" + name)
+			}
+		case what == "cmd package query-activities":
+			activities(line)
+		case what == "cmd package set-home-activity":
+			if !root {
+				return errors.New("java.lang.SecurityException")
+			}
+			err = say("home", last)
+		case strings.HasPrefix(what, "pm disable-user"):
+			err = add("off", last)
+		case what == "cmd statusbar send-disable-flag":
+			err = bar(words[3:])
+		case what == "dumpsys statusbar":
+			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
+		case strings.HasPrefix(what, "wm user-rotation"):
+			err = say("wide", map[string]string{"0": "", "1": "yes"}[last])
+		case words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
+		default:
+			return fmt.Errorf("sh: %s: not found", line)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func start(activity string) error {
+	if asks("start") == "fails" {
+		fmt.Println("Error: Activity class {" + activity + "} does not exist.")
+		return errors.New("exit 1")
+	}
+	fmt.Printf("Starting: Intent { cmp=%s }\nStatus: ok\nLaunchState: COLD\nComplete\n", activity)
+	if asks("start") == "crashes" {
+		return nil
+	}
+	name, class, _ := strings.Cut(activity, "/")
+	if strings.HasPrefix(class, ".") {
+		class = name + class
+	}
+	if name == probe && asks("runs") != name { // else it goes on as it was
+		if err := errors.Join(probeSays("begins"), probeSays("field 0.5 0.1"), say("moves", "")); err != nil {
+			return err
+		}
+	}
+	return errors.Join(say("runs", name), say("front", name+"/"+class))
+}
+
+func names(which string) (all []string) {
+	if which == "-3" {
+		return strings.Fields(asks("apps"))
+	}
+	for _, one := range theirs {
+		if !slices.Contains(strings.Fields(asks("off")), one.name) {
+			all = append(all, one.name)
+		}
+	}
+	return all
+}
+
+// activities says who would open this.
+func activities(question string) {
+	some := false
+	_, only, _ := strings.Cut(question, " -p ")
+	give := func(name, class string) {
+		if class != "" && (only == "" || name == only) {
+			some = true
+			fmt.Println(name + "/" + class)
+		}
+	}
+	off := strings.Fields(asks("off"))
+	for _, one := range theirs {
+		if slices.Contains(off, one.name) {
+			continue
+		}
+		switch {
+		case strings.Contains(question, "LAUNCHER"):
+			give(one.name, one.icon)
+		case strings.Contains(question, "HOME"):
+			give(one.name, one.home)
+		case strings.Contains(question, "SETTINGS"):
+			give(one.name, one.settings)
+		case strings.Contains(question, "https:"):
+			give(one.name, one.page)
+		case strings.Contains(question, "DIAL"):
+			give(one.name, one.dial)
+		}
+	}
+	for _, name := range strings.Fields(asks("apps")) {
+		switch {
+		case strings.Contains(question, "LAUNCHER"):
+			for _, icon := range strings.Fields(asks("icon of " + name)) {
+				give(name, icon)
+			}
+		case name != "org.iogrid.phone":
+		case strings.Contains(question, "HOME"):
+			give(name, ".Home")
+		default:
+			give(name, ".Sign")
+		}
+	}
+	if !some {
+		fmt.Println("No activities found")
+	}
+}
+
+func bar(flags []string) error {
+	bits := 0
+	for _, flag := range flags {
+		bit, ok := map[string]int{"statusbar-expansion": 1 << 16, "notification-alerts": 1 << 18, "home": 1 << 21, "recents": 1 << 24, "search": 1 << 25}[flag]
+		if !ok {
+			return errors.New("unknown flag " + flag)
+		}
+		bits |= bit
+	}
+	return say("bar", fmt.Sprintf("%x", bits))
+}
+
+// The picture of the made-up phone: one colour for each program in front, and where a finger is a white square.
+const (
+	Width, Height = 720, 1280
+	room          = 64 // bytes behind each row
+)
+
+type glass struct {
+	wide    bool
+	front   string
+	fingers [2][2]float64
+	number  byte
+}
+
+func (g glass) paint() (width, height, stride int, pixels []byte) {
+	width, height = Width, Height
+	if g.wide {
+		width, height = Height, Width
+	}
+	stride = 4*width + room
+	pixels = make([]byte, stride*height)
+	colour := [4]byte{17, 24, 39, 255}
+	if !strings.HasPrefix(g.front, "org.iogrid.phone/") {
+		colour = [4]byte{0, 160, 80, 255}
+	}
+	for y := range height {
+		for x := range width {
+			copy(pixels[y*stride+4*x:], colour[:])
+		}
+	}
+	for _, at := range append(g.fingers[:], [2]float64{0.01 + float64(g.number)/300, 0.01}) {
+		if at == [2]float64{} {
+			continue
+		}
+		mark := []byte{255, 255, 255, 255}
+		if strings.HasPrefix(g.front, probe) {
+			mark = []byte{200, 40, 40, 255}
+		}
+		for y := range 40 {
+			for x := range 40 {
+				if row, column := int(at[1]*float64(height))+y, int(at[0]*float64(width))+x; row < height && column < width {
+					copy(pixels[row*stride+4*column:], mark)
+				}
+			}
+		}
+	}
+	return width, height, stride, pixels
+}
+
+// eye is our program in the phone.
+func eye() error {
+	if asks("eye") == "blind" {
+		fmt.Println("fault java.lang.SecurityException: no")
+		return errors.New("exit 1")
+	}
+	file, err := os.OpenFile(filepath.Join(os.Getenv(folderName), "share", "glass"), os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	var mu sync.Mutex
+	now, room, app, written := glass{}, true, "", ""
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+			words := strings.Fields(lines.Text())
+			mu.Lock()
+			switch words[0] {
+			case "next":
+				room = true
+			case "app":
+				app = words[1]
+			case "touch":
+				var finger int
+				var x, y float64
+				_, _ = fmt.Sscan(strings.Join(words[2:], " "), &finger, &x, &y)
+				now.fingers[finger] = [2]float64{x, y}
+				if words[1] == "up" {
+					now.fingers[finger] = [2]float64{}
+				}
+				_ = note("eye: %s", lines.Text())
+				if app == probe {
+					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
+				}
+			case "key":
+				now.number++
+				_ = note("eye: %s", lines.Text())
+				if app == probe {
+					switch words[1] {
+					case "66":
+						written += "<enter>"
+					case "67":
+						written = written[:len(written)-1]
+					}
+					_ = errors.Join(probeSays("key %s", words[1]), probeSays("text %s", written))
+				}
+				if words[1] == "4" && asks("deep") == "" {
+					_ = say("front", "org.iogrid.phone/org.iogrid.phone.Home")
+				}
+			case "text":
+				now.number++
+				text, _ := hex.DecodeString(words[1])
+				_ = note("eye: text %s", text)
+				if app == probe {
+					written += string(text)
+					_ = probeSays("text %s", written)
+				}
+			}
+			mu.Unlock()
+		}
+	}()
+	fmt.Println("ready")
+	var shown glass
+	front, runs := "", "?"
+	for {
+		select {
+		case <-ended:
+			return nil
+		case <-time.After(3 * time.Millisecond):
+		}
+		if asks("eye") == "closes" {
+			_ = say("eye", "")
+			return errors.New("exit 137")
+		}
+		mu.Lock()
+		probeBack()
+		if asks("moves") != "" {
+			now.number++
+		}
+		if is := asks("front"); is != front && is != "" {
+			front = is
+			fmt.Println("front " + front)
+		}
+		is := "0"
+		if asks("runs") == app {
+			is = "1"
+		}
+		if app != "" && is != runs {
+			runs = is
+			fmt.Println("alive " + runs)
+		}
+		now.front, now.wide = front, asks("wide") != ""
+		if room && now != shown {
+			shown, room = now, false
+			width, height, stride, pixels := now.paint()
+			if _, err := file.WriteAt(pixels, 0); err != nil {
+				return err
+			}
+			fmt.Printf("picture %d %d %d\n", width, height, stride)
+		}
+		mu.Unlock()
+	}
+}

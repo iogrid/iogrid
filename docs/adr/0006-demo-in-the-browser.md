@@ -3,6 +3,8 @@
 Date: 2026-12-24. Issue #862, point 2. Builds on [ADR 0001](./0001-ios-build-isolation.md) (a fresh VM per order) and
 [ADR 0003](./0003-ios-build-delivery.md) (what an order is). This is the server and the page. The program inside the VM is
 work of its own; the messages between the two are in [`docs/contracts/demo-v1`](../contracts/demo-v1/README.md).
+**Since 25 December section 12 holds:** pictures and fingers go directly between the machine and the visitor where they can. It
+overrules what section 5 says of WebRTC, and adds to the threats of section 9.
 
 **Marks.** READ = seen in the code on `main` at 72aa796c. MEASURED = with a test of this change. INFERRED, ASSUMED = not checked.
 
@@ -81,7 +83,7 @@ visitor's calls and socket; the device's socket refuses every `Origin`, so no we
 
 ### 5. WebSocket, back-pressure
 
-**WebSocket, not WebRTC.** The entry has no UDP. WebRTC would run over TURN on TCP: the same delays as a WebSocket, and a
+**WebSocket, not WebRTC** (overruled on 25 December: section 12. The WebSocket stays as the way back). The entry has no UDP. WebRTC would run over TURN on TCP: the same delays as a WebSocket, and a
 second server, a second port, ICE and certificates, and addresses of machines in homes in its candidates. Cost: one lost
 packet holds up what comes after it. On a line with 1 percent loss a picture can be late by one round trip (INFERRED). When
 the entry gets UDP, WebTransport or WebRTC can replace the socket behind the same messages.
@@ -230,7 +232,7 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | S | a program of the maker in the VM plays the device | it can: the app's maker owns this order. It reaches only this visitor's page, which takes pictures and five kinds of short messages, and shows no text of a device as HTML |
 | T | huge or broken messages | size, rate and form are checked before anything is passed on; JSON must have one `t`, once |
 | R | who made a link that is misused? | link, workspace and user are stored; the maker answers for the app, an operator ends the link |
-| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone says that it is at a made-up place, and its other programs are covered, Safari too. **What is left:** every server that the app calls sees the address of the line, and so the region, and the app itself can show it. The maker of the app answers for that, and reads it when he makes the link |
+| I | the visitor learns where the Mac is | **over the direct way he does: section 12.** Through the relay: it ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone says that it is at a made-up place, and its other programs are covered, Safari too. **What is left:** every server that the app calls sees the address of the line, and so the region, and the app itself can show it. The maker of the app answers for that, and reads it when he makes the link |
 | I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
@@ -260,6 +262,127 @@ and in the machine every other program of the phone is covered by a sign before 
 picture, so the protocol has no word for it. What iOS shows inside of an app stays, as the choice of a photo, and so does a page of the
 web that the app opens inside itself.
 
+### 12. The direct way (25 December)
+
+**What changes.** This record had rejected WebRTC one day before. The owner of the product decided otherwise: picture and fingers go directly
+between the machine and the visitor, for the iPhone and for Android, and the relay is the way back. The reasons above were right for
+a WebRTC that runs through **our** entry, and that was the mistake in them: they never looked at a connection that needs no entry of ours at
+all. What they say against it is true and stays the price: ICE, certificates, and an address of a home in the candidates.
+
+**What it brings.** The way through the relay is two lines long, for each picture and for each touch, and TCP holds up all that comes after a lost
+packet. The direct way has neither, and the traffic of the relay falls to the messages. How much sooner a touch is answered is not measured
+yet on a real line.
+
+**Pattern:** ICE with STUN and trickled candidates; the relay as the signalling channel and as the fallback; a failure detector with a fixed
+time (1.2 s) instead of ICE's own; one row of commands over two channels by sequence number, at least once on the way and once in effect.
+
+- **The relay first.** The picture begins over it, and the page goes over only when it **shows** one that came directly. So no try can cost more
+  than itself, and a network without UDP is no error.
+- **No TURN server.** The relay on port 443 works wherever a page works. A second one would do the same again.
+- **No SDP between the two.** Each side writes the other's description itself from three fields and a list of addresses, and the relay checks
+  each of them. *Rejected:* passing the text on. With a browser's whole list of codecs it is longer than the 4 KiB (INFERRED) at which a relay ends the
+  connection, and nobody can check it but the parser that it would attack.
+- **The device offers.** It knows what it sends, so all numbers in the description are fixed by the contract. The page's part is ICE and a certificate.
+- **Each touch goes over both ways** with one number, and the device does it once. *Rejected:* only directly, with answers and a second try: then
+  what was on the way when the direct way died has to be found out and sent again, and the relay would have to believe somebody that a visitor is
+  there. Cost: about 100 bytes a touch at the relay. So the 2 minutes without a touch are counted where they always were.
+- **The data channel sends nothing twice.** A lost packet would hold up all touches behind it, for a second with SCTP. The copy that comes
+  through the relay is sooner.
+- **H.264 Constrained Baseline on both ways,** from one encoder. It is the one profile that each browser has to take (RFC 7742, 6.2). Firefox
+  takes no other one but plain Baseline. High would be about a tenth smaller (INFERRED). Two encoders for a tenth are not worth it.
+- **Library: [pion/webrtc](https://github.com/pion/webrtc) v4.2.30** (MIT, 13 December 2026), in Go as the program is. With it come 15 modules of the same
+  project (MIT) and six others (`google/uuid`, `wlynxg/anet`, `golang.org/x`: BSD-3-Clause); READ, the licence file of each. MEASURED: a trial
+  program for the Mac with it has 10.3 MB, not packed. *Rejected:* Google's libwebrtc: C++, with a build of its own for each system.
+
+**For whom it works.** MEASURED from inside the machine on the Mac, three sockets and five STUN servers: always one outer address and one outer port, 7 to
+12 ms, no IPv6. So the home gives a socket the same port for everybody, and a visitor can reach it whose own net does the same or is open.
+A visitor whose net gives a new port for each other end (some companies, some mobile networks) reaches it only when the router of the home lets
+in any port of an address that it has sent to; we do not know that of a router. Where UDP is closed it never works. All of them stay on the
+relay. How many that are only the metric will say. MEASURED in a made-up network, with our program and a STUN server
+(`demo-device/internal/direct/routers_test.go`):
+
+| Router of the home | Router of the visitor | Direct |
+|---|---|---|
+| one port for everybody, and lets in only the port that it has sent to | the same, or lets in more | yes |
+| one port for everybody, and lets in any port of the address, or everything | a new port for each other end | yes |
+| one port for everybody, and lets in only the port that it has sent to | a new port for each other end | **no** |
+| a new port for each other end | one port for everybody, and lets in any port of the address | yes |
+| a new port for each other end | the same | **no** |
+
+**The addresses.** The visitor sees the address of the home where the Mac stands, and the program in the machine sees his. Neither is
+in a log or a metric.
+
+- The owner of a Mac can switch it off for his machine (`DEMO_DIRECT=off` in its environment, set by the program on the Mac), the operator for
+  all (`BUILD_GATEWAY_DEMO_DIRECT`, on by default when demos are on). The owner's switch is kept by the machine itself, so no mistake of the server can overrule it.
+- The page says before "Start" that the machine learns the visitor's address. The privacy page and the guide say both.
+- The STUN servers see the addresses of both, and nothing of the demo. By default Cloudflare's ("free and unlimited", its FAQ) and Google's, for which
+  Google promises nothing; `BUILD_GATEWAY_DEMO_STUN` names others. Without them everything goes through the relay.
+- Browsers show the page no inner address, and it sends none (Chrome, Safari and Firefox give a name that ends with `.local`).
+
+#### Threats of the direct way (STRIDE)
+
+| | Threat | What stands against it |
+|---|---|---|
+| S | somebody else reaches the machine's port | he has neither the password of ICE nor the certificate. Both come through the relay, from the one visitor whom it has let in, and are new in each try. A packet of anybody else is thrown away (READ, `pion/ice` v4.4.10, `agent.go`), and DTLS begins only with an end that ICE has found |
+| S | somebody between the two | both fingerprints are checked. Whoever holds the relay could exchange them; he sees everything today as well |
+| T | the visitor sends what the relay would have stopped | the device reads the data channel as strictly as the relay: the same vectors test both. 120 messages a second, 4 KiB each, one channel, no media towards the machine |
+| T | a hostile description | there is none: three fields with a fixed form |
+| R | the page says that it is on the direct way, and is not | then it sees nothing. The device sends no pictures to the relay until it hears otherwise |
+| I | **the visitor learns the address of the home** | that is how it works. The owner's switch, the operator's switch, and plain words before. **What is left:** he can keep the address, look up its region, and send traffic there after the demo. Nothing of ours prevents that |
+| I | **the machine learns the address of the visitor,** and with it perhaps the maker of the app, whose program runs beside ours | the page says it before he starts. Our program keeps it in memory only. **What is left:** the app runs on the same machine and can look at its connections |
+| I | the STUN servers learn who tries when | two addresses and a time, no name and no demo |
+| I | a proxy of the visitor's browser is passed by, because UDP does not go through it | a browser takes only the way that the system uses for everything (INFERRED). **What is left:** whoever hides behind a web proxy without a VPN shows his own address |
+| I | the visitor makes the machine knock at devices in the home; or the device makes his browser do that in his | only addresses of the open internet with a port from 1024 on count, at the relay and again in the machine. The fence of the VM (ADR 0001) stands behind that |
+| D | the machine is made to send packets at somebody else | 8 addresses a try, 10 tries, 25 small packets to each from each of its own few addresses, and nothing more until the other end has answered with the password |
+| D | he asks again and again for what he says is lost, or for key frames, and fills the line of the home | packets are sent again at the rate of the pictures at most; a key frame once a second at most. When his browser says nothing about 2000 packets the try is over |
+| D | the direct way dies, or is only half there | 1.2 s without a word in the channel, seen by each side for itself; back at the relay with a key frame within 2 s |
+| D | the visitor goes on without the relay when his time is over | the relay closes the device's socket and the device closes both ways; when the visitor's socket ends it says `gone`, and the direct way ends at once. A device that hears nothing from the relay for 40 s closes by itself |
+| E | a fault in the library for WebRTC | it runs in the machine that is there for this one demo, beside the app of a stranger, and holds no secret: the key of the device is spent by then. `demo-gateway` has none of it |
+
+**What we looked up,** on 25 December 2026:
+
+| What | Where |
+|---|---|
+| each browser must take Constrained Baseline and `packetization-mode=1`; parameter sets in the stream | RFC 7742, 6.2 |
+| Firefox takes `42e01f` and `42001f` only; it knows the header for the delay of the picture and gives feedback for the whole line | `dom/media/webrtc/jsep/JsepCodecDescription.h`, `jsapi/PeerConnectionImpl.cpp`, on its `main` |
+| Chrome compares the profile, not the level; Safari is built from the same library (INFERRED: it does the same) | libwebrtc, `api/video_codecs/h264_profile_level_id.cc` |
+| after 3 s without a picture Chrome asks for a key frame, as long as a packet came in the last 5 s | libwebrtc, `video/video_receive_stream2.cc`. MEASURED: on a glass where nothing moves it asked every 3 s for as long as we looked, because each answer is a packet |
+| header `playout-delay` with 0 and 0: show it at once, "gaming, remote desktop" | libwebrtc, `docs/native-code/rtp-hdrext/playout-delay` |
+| `jitterBufferTarget`: Chrome 124, Firefox 115, Safari 27; `requestVideoFrameCallback`: Chrome 83, Safari 15.4, Firefox 132 | MDN's browser-compat-data |
+| Safari gives a page only candidates that end with `.local`, or `srflx` ones | WebKit, `PeerConnectionBackend.cpp` |
+| a muted video, or one without sound, may start by itself with `playsinline`, when it is seen | webkit.org/blog/6784 (2016) |
+| "Cloudflare's STUN service at stun.cloudflare.com is free and unlimited" | developers.cloudflare.com/realtime/turn/faq (18 December 2026) |
+
+MEASURED with these descriptions, pion and headless Chromium 151 on one machine, pictures of 402 x 874: Chromium takes the offer and pion the answer; the
+device was reached with none of the page's candidates. From sending a picture to seeing it, half of them took at most **5 ms** with the header
+and `jitterBufferTarget` 0, and 33 ms without both. A first version also promised the MID header without sending it: Chromium dropped every
+picture. Safari and Firefox are not tried: no build host has them.
+
+**How the device paces itself** (`demo-device/internal/direct`). Pion's own estimate of the line is not used: this is one stream of pictures from one
+encoder, and what counts is that none waits. So the rate goes down when even the quickest packet of half a second came 60 ms later than the
+quickest of the last seconds (the idea of CoDel, RFC 8289), or when one in ten is lost; and slowly up after 3 s without that. A key
+frame goes out at 2.5 times the rate, not at once. INFERRED from a calculated line, not from a real one: 1,500 kbit/s are used to 97 % with
+a queue of 165 ms at most.
+
+**Tried as a whole,** with the page in headless Chromium, `demo-gateway`, `build-gateway` and a made-up device with the program's own
+direct way (`web/tests/demo/both-ways.journey.ts`), on one build host. MEASURED:
+
+| | Inside of the machine | Over the STUN servers of Cloudflare and Google, at the outer address, programs as in the images |
+|---|---|---|
+| from the visitor's wish to the picture that he sees | 0.1 to 0.2 s | 0.3 to 0.4 s |
+| from a cut to the moving picture of the relay | 1.4 to 1.5 s | 1.4 to 1.5 s |
+| 830 taps and more while the way changes six times | each was done once | each was done once |
+| the visitor's connection to the relay is cut, and his page keeps the direct one open and goes on answering | nothing comes over it any more after 1.5 s, when we looked | the same |
+
+A network that lets no such packet through, the operator's switch in the middle, the owner's switch and a machine that hangs are tried there as well.
+
+**Not met yet.**
+
+- Two homes with real routers between them, and what is gained from a touch to its picture on a real line.
+- Safari and Firefox: no build host has them.
+- The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
+  environment of the order). That program is released later; until then the direct way is on for each Mac.
+
 ## Not met yet
 
 - `demo-gateway` calls `build-gateway` with a static token only. The others show a token of the cluster too by now (`token: shown` in
@@ -268,7 +391,7 @@ web that the app opens inside itself.
 - **A person is known by his account only.** An operator sees the makers in the table of the links and can end those (runbook).
 - **Who has a link can use it up.** So the maker gives it to people whom he knows, and makes a new one when it is over.
 - Traces have no span per message, on purpose. Metrics are on `/metrics`, as with the other services here.
-- A device that loses its connection for a second loses the demo. A key to resume is possible later without a new version.
+- A device that loses its connection to the relay for a second loses the demo. A key to resume is possible later without a new version.
 - No sound.
 - A screen reader gets everything around the picture and nothing inside it: the device sends a film. The simulator has the
   texts of the app (its accessibility tree), so a later message can carry them.
@@ -276,8 +399,8 @@ web that the app opens inside itself.
 ## Consequences
 
 - `demo-gateway` has no pod and the switch is off until a demo has worked on a real Mac. The page `/demo` exists; nothing links to it.
-- The program for the device (`demo-device/`, 2.7 MB) is built into the image of `build-gateway`, so the two always fit together, and a
-  new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 2.7 MB. The program
+- The program for the device (`demo-device/`, 4.5 MB packed) is built into the image of `build-gateway`, so the two always fit together, and a
+  new version is a new image. A ConfigMap was the first choice and holds 1 MiB at most. The image grows by those 4.5 MB (2.7 before the direct way). The program
   itself needs a Mac only to run: its Swift part is compiled in the machine by the Xcode that is there.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to

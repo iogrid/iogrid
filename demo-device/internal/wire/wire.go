@@ -20,7 +20,8 @@ const (
 	header = 16
 )
 
-// Message is one from the visitor, or a keyframe from the relay itself.
+// Message is one from the visitor, or one from the relay itself: keyframe, gone, and what it says when the
+// visitor's page is to try a direct way.
 type Message struct {
 	T     string  `json:"t"`
 	Phase string  `json:"phase"` // touch: down, move, up
@@ -29,10 +30,22 @@ type Message struct {
 	ID    int     `json:"id"`
 	Text  string  `json:"text"`
 	Key   string  `json:"key"`
-	Name  string  `json:"name"` // button: home
+	Name  string  `json:"name"` // button: home, back
 	To    string  `json:"to"`   // rotate: portrait, landscape
 	Want  string  `json:"want"` // codec: h264, jpeg
 	Kbps  int     `json:"kbps"`
+	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.
+	N uint32 `json:"n"`
+
+	// The direct way: direct, answer, candidate, way.
+	Try         int      `json:"try"`
+	Stun        []string `json:"stun"` // direct: host:port
+	Ufrag       string   `json:"ufrag"`
+	Pwd         string   `json:"pwd"`
+	Fingerprint string   `json:"fingerprint"`
+	IP          string   `json:"ip"`
+	Port        int      `json:"port"`
+	Way         string   `json:"way"` // direct, relay
 }
 
 func Read(raw []byte) (Message, error) {
@@ -48,15 +61,30 @@ type Form struct {
 	Codec  string `json:"codec"`
 }
 
-func Hello(f Form, scale float64, device string) []byte {
+// Device is what does not change while it is there.
+type Device struct {
+	Name  string
+	Scale float64 // how many points of the picture one point of the phone has
+	// Direct: it can be reached directly, and the owner of the machine has nothing against it.
+	Direct bool
+	// Platform is Android or, without a word, an iPhone.
+	Platform string
+}
+
+const Android = "android"
+
+// Hello comes first.
+func Hello(f Form, d Device) []byte {
 	return write(struct {
-		T      string  `json:"t"`
-		Width  int     `json:"width"`
-		Height int     `json:"height"`
-		Scale  float64 `json:"scale"`
-		Codec  string  `json:"codec"`
-		Device string  `json:"device"`
-	}{"hello", f.Width, f.Height, scale, f.Codec, device})
+		T        string  `json:"t"`
+		Width    int     `json:"width"`
+		Height   int     `json:"height"`
+		Scale    float64 `json:"scale"`
+		Codec    string  `json:"codec"`
+		Device   string  `json:"device"`
+		Direct   bool    `json:"direct,omitempty"`
+		Platform string  `json:"platform,omitempty"`
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform})
 }
 
 func State(state string) []byte {

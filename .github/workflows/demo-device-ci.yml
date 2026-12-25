@@ -1,7 +1,8 @@
 name: demo-device-ci
 
-# The program that shows an iPhone app to a visitor in the browser (demo-device/).
-# It runs on a Mac; what is checked here needs none: stand-ins answer for Apple's programs.
+# The program that shows an app for iPhone or Android to a visitor in the browser (demo-device/).
+# It runs on a Mac; what is checked here needs none: stand-ins answer for Apple's programs and for
+# the phone with Android.
 
 on:
   push:
@@ -27,7 +28,7 @@ jobs:
   check:
     name: Tests, and the kit for the order of a demo
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -36,3 +37,5 @@ jobs:
           cache-dependency-path: demo-device/go.sum
       - run: bash demo-device/check.sh
       - run: bash demo-device/kit.sh "$RUNNER_TEMP/kit.tar.gz"
+      - run: bash demo-device/kit-android.sh "$RUNNER_TEMP/kit-android.tar.gz"
+      - run: bash demo-device/kit-android.sh --phone "$RUNNER_TEMP/iogrid-phone.tar.gz"

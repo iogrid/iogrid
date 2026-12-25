@@ -25,6 +25,7 @@ type Stage =
 export function Demo({ buildUrl }: { buildUrl: string }) {
   const [stage, setStage] = React.useState<Stage | null>(null);
   const [held, setHeld] = React.useState(false);
+  const [apart, setApart] = React.useState(false);
   const [awake] = React.useState(() => new Awake(setHeld));
 
   React.useEffect(() => {
@@ -32,11 +33,12 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
       const given = takeReference();
       let m = recall();
       if (given !== undefined && given !== m.reference) {
-        m = { reference: given };
+        m = { reference: given, apart: m.apart };
         remember(m);
       }
       const lost = m.id ? undefined : lostOne(m.reference);
-      if (lost) remember((m = lost));
+      if (lost) remember((m = { ...lost, apart: m.apart ?? lost.apart }));
+      setApart(m.apart ?? false);
       if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
       // This tab has a demo and was loaded again, or the phone had thrown it away.
       else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
@@ -69,12 +71,13 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
       return;
     }
     const { id, viewer_key: viewerKey, ...first } = answer.value;
-    remember({ reference, id, key: viewerKey });
+    remember({ ...recall(), id, key: viewerKey });
     setStage({ at: "demo", id, viewerKey, first });
   };
 
   const over = React.useCallback((words: Words) => {
-    remember({ reference: recall().reference });
+    const { reference, apart } = recall();
+    remember({ reference, apart });
     setStage({ at: "message", words });
   }, []);
 
@@ -102,16 +105,36 @@ export function Demo({ buildUrl }: { buildUrl: string }) {
           viewerKey={stage.viewerKey}
           first={stage.first}
           held={held}
+          apart={apart}
           onOver={over}
           onElsewhere={() => setStage({ at: "elsewhere", id: stage.id, viewerKey: stage.viewerKey })}
         />
       );
     default:
-      return <Intro ready={stage !== null} asking={stage?.asking ?? false} onStart={start} />;
+      return (
+        <Intro
+          ready={stage !== null}
+          asking={stage?.asking ?? false}
+          onStart={start}
+          apart={apart}
+          onApart={(on) => {
+            setApart(on);
+            remember({ ...recall(), apart: on || undefined });
+          }}
+        />
+      );
   }
 }
 
-function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; onStart: () => void }) {
+interface IntroProps {
+  ready: boolean;
+  asking: boolean;
+  onStart(): void;
+  apart: boolean;
+  onApart(on: boolean): void;
+}
+
+function Intro({ ready, asking, onStart, apart, onApart }: IntroProps) {
   return (
     <div className="container-page max-w-3xl py-10 sm:py-16">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Try an iPhone app in your browser</h1>
@@ -129,6 +152,14 @@ function Intro({ ready, asking, onStart }: { ready: boolean; asking: boolean; on
       <p role="status" className="sr-only">
         {asking ? "One moment. We are asking for a machine." : ""}
       </p>
+      <p className="mt-6">
+        Where your network allows it, the picture comes straight from the machine, because that is faster. The machine,
+        and with it the app, can then see your internet address (IP address).
+      </p>
+      <label className="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-3">
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={apart} disabled={!ready} onChange={(e) => onApart(e.target.checked)} />
+        Send everything through iogrid instead
+      </label>
 
       <h2 className="mt-10 text-xl font-semibold tracking-tight">What happens</h2>
       <ol className="mt-3 list-decimal space-y-2 pl-6 marker:text-muted-foreground">

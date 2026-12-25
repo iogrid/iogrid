@@ -1,0 +1,223 @@
+package org.iogrid.phone;
+
+import android.graphics.PixelFormat;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+
+import java.io.BufferedReader;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * The eye and the hand of the program outside (internal/android). It runs as the user "shell", who may look at the glass
+ * and touch it:
+ *
+ * <pre>CLASSPATH=/iogrid/phone.apk app_process / org.iogrid.phone.Eye /iogrid/glass</pre>
+ *
+ * The pictures go into that file, which both sides have in their memory, as the pixels are: this Android has no encoder for
+ * video, and a pipe would copy 100 MB a second several times. One picture is in it at a time.
+ *
+ * Standard output, one line each:
+ *   ready                               it can see and touch
+ *   picture <width> <height> <stride>   a new one is in the file (RGBA, stride in bytes)
+ *   front <package>/<activity>          who has the glass now
+ *   alive 1 | alive 0                   the app of "app" runs, or not
+ *   fault <words>                       something did not work
+ * Standard input:
+ *   next                                the picture was read, there may be another one
+ *   app <package>
+ *   touch down|move|up <finger> <x> <y>  parts of the picture, 0 to 1
+ *   key <code of Android>
+ *   text <UTF-8, hexadecimal>
+ * It ends with its input.
+ */
+public final class Eye {
+    private static final long LOOKS_EVERY = 150; // ms
+
+    private final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false);
+    private final MappedByteBuffer file;
+    private final Handler painter;
+    private final Hand hand = new Hand();
+
+    // Only the painter has these.
+    private ImageReader reader;
+    private AutoCloseable mirror;
+    private int width;
+    private int height;
+    private boolean waits; // a picture that has no room yet
+    private boolean room = true;
+
+    private volatile String app = "";
+    private String front = "";
+    private int alive = -1;
+
+    private Eye(String path) throws Exception {
+        try (RandomAccessFile f = new RandomAccessFile(path, "rw"); FileChannel channel = f.getChannel()) {
+            file = channel.map(FileChannel.MapMode.READ_WRITE, 0, channel.size());
+        }
+        HandlerThread thread = new HandlerThread("painter");
+        thread.start();
+        painter = new Handler(thread.getLooper());
+    }
+
+    // Only the system itself should call prepareMainLooper; here no system has done it.
+    @SuppressWarnings("deprecation")
+    public static void main(String[] args) {
+        int code = 0;
+        try {
+            Looper.prepareMainLooper();
+            new Eye(args[0]).run();
+        } catch (Throwable e) {
+            System.out.println("fault " + words(e));
+            code = 1;
+        }
+        System.out.flush();
+        System.exit(code); // threads of the system would keep the process
+    }
+
+    private void run() throws Exception {
+        painter.post(this::look);
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        for (String line = in.readLine(); line != null; line = in.readLine()) {
+            try {
+                does(line.split(" "));
+            } catch (Throwable e) {
+                // Never what was typed or where: only which kind of order it was.
+                say("fault " + line.split(" ")[0] + ": " + words(e));
+            }
+        }
+    }
+
+    private void does(String[] order) throws Exception {
+        switch (order[0]) {
+            case "next":
+                painter.post(() -> {
+                    room = true;
+                    paint();
+                });
+                break;
+            case "app":
+                app = order[1];
+                break;
+            case "touch":
+                int[] size = Phone.size();
+                hand.touch(order[1], Integer.parseInt(order[2]), Float.parseFloat(order[3]) * size[0], Float.parseFloat(order[4]) * size[1]);
+                break;
+            case "key":
+                hand.key(Integer.parseInt(order[1]));
+                break;
+            case "text":
+                hand.text(text(order[1]));
+                break;
+            default:
+                say("fault an order that is none");
+        }
+    }
+
+    private static String text(String digits) {
+        byte[] raw = new byte[digits.length() / 2];
+        for (int i = 0; i < raw.length; i++) {
+            raw[i] = (byte) Integer.parseInt(digits.substring(2 * i, 2 * i + 2), 16);
+        }
+        return new String(raw, StandardCharsets.UTF_8);
+    }
+
+    /** Looks at the phone again and again: its size, who is in front, whether the app runs. */
+    private void look() {
+        try {
+            int[] size = Phone.size();
+            if (size[0] != width || size[1] != height) {
+                open(size[0], size[1]);
+            }
+        } catch (Throwable e) {
+            say("fault the picture: " + words(e));
+        }
+        try {
+            String now = Phone.front();
+            if (!now.equals(front)) {
+                front = now;
+                say("front " + now);
+            }
+            String name = app;
+            int runs = name.isEmpty() ? -1 : Phone.runs(name) ? 1 : 0;
+            if (runs != alive) {
+                alive = runs;
+                if (runs >= 0) {
+                    say("alive " + runs);
+                }
+            }
+        } catch (Throwable e) {
+            say("fault who is in front: " + words(e));
+        }
+        painter.postDelayed(this::look, LOOKS_EVERY);
+    }
+
+    /** Begins to look at a glass of this size: at the start, and when the phone has turned. */
+    private void open(int wide, int high) throws Exception {
+        boolean first = width == 0;
+        width = wide; // when it does not work it is said once, not each time
+        height = high;
+        if (mirror != null) {
+            mirror.close();
+            reader.close();
+        }
+        reader = ImageReader.newInstance(wide, high, PixelFormat.RGBA_8888, 3);
+        reader.setOnImageAvailableListener(r -> {
+            waits = true;
+            paint();
+        }, painter);
+        mirror = Phone.mirror(wide, high, reader.getSurface());
+        if (first) {
+            say("ready");
+        }
+    }
+
+    /** Puts the newest picture into the file, when there is one and the last one was read. */
+    private void paint() {
+        if (!room || !waits) {
+            return;
+        }
+        waits = false;
+        try (Image image = reader.acquireLatestImage()) {
+            if (image == null) {
+                return;
+            }
+            Image.Plane plane = image.getPlanes()[0];
+            ByteBuffer pixels = plane.getBuffer();
+            if (pixels.remaining() > file.capacity()) {
+                throw new IllegalStateException("a picture of " + pixels.remaining() + " bytes");
+            }
+            file.clear();
+            file.put(pixels);
+            room = false;
+            say("picture " + image.getWidth() + " " + image.getHeight() + " " + plane.getRowStride());
+        } catch (Throwable e) {
+            say("fault a picture: " + words(e));
+        }
+    }
+
+    private void say(String line) {
+        synchronized (out) {
+            out.print(line + "\n");
+            out.flush();
+        }
+    }
+
+    private static String words(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause.toString().replace('\n', ' ');
+    }
+}

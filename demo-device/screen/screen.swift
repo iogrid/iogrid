@@ -8,7 +8,7 @@
 //
 // Standard output: [length, 4 bytes, big endian][kind][flags][data], length = data + 2.
 //   kind 1 = H.264, one picture (Annex B, parameter sets before a key frame), 2 = JPEG,
-//   3 = a line of JSON: {"ready":true}, {"width":800,"height":1744,"codec":"avc1.640028"} before the first
+//   3 = a line of JSON: {"ready":true}, {"width":800,"height":1744,"codec":"avc1.42e028"} before the first
 //   picture of that form. Flag 1 = key frame.
 // Standard input, one order a line:
 //   touch down|move|up <finger 0 or 1> <x> <y>    parts of the picture as it is shown, 0 to 1
@@ -351,8 +351,8 @@ final class Encoder {
         self.height = height
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
-        // No key frame by itself: nothing is lost on this way, and who needs one asks.
+        set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel) // each browser takes it directly, too
+        // No key frame by itself: who needs one asks.
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: 1_000_000))
         set(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
         set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)

@@ -82,6 +82,9 @@ type Answer struct {
 	IdleSeconds  int    `json:"idle_seconds"`
 	RunSeconds   int    `json:"run_seconds"`
 	LeaseSeconds int    `json:"lease_seconds"`
+
+	Direct bool     `json:"direct"` // visitor and device may look for a direct way
+	Stun   []string `json:"stun"`   // with these servers, host:port
 }
 
 // Hash is the form in which a key goes to build-gateway.
