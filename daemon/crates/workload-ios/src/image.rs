@@ -52,7 +52,10 @@ async fn run(
         match images.run(job, say.clone()).await {
             Ok(image) => {
                 say(&line(images, &image));
-                return Ok(());
+                if !image.record.cold || images.room_for(job).await.is_err() {
+                    return Ok(());
+                }
+                // It is good for builds. A copy gets the first start of the iPhone.
             }
             // It has said why, and how long this is.
             Err(Broken::Off(_)) if images.pausing().is_some() => {

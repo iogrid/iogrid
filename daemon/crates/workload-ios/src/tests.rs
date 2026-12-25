@@ -1709,6 +1709,29 @@ async fn a_download_that_broke_off_goes_on_where_it_was() {
     assert_eq!(mac.read("pulls"), "0\n50\n");
 }
 
+// Tart says how far it is in one stream and what is wrong in the other, and a computer that
+// is busy reads both at once, in any order.
+#[tokio::test]
+async fn a_download_that_broke_off_says_why() {
+    let mac = Mac::without_image();
+    mac.write("break-pull", "50");
+    let images = Images::new(&mac.settings());
+    let busy = tokio::spawn(async {
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    for _ in 0..20 {
+        let broken = images.run(&Job::Fetch(IMAGES[2]), |_| {}).await;
+        let why = broken.unwrap_err().why().to_string();
+        assert!(why.ends_with(": the network is gone"), "{why}");
+        // Each try is the first one.
+        std::fs::remove_file(mac.path("state/ios-image/failure.json")).unwrap();
+    }
+    busy.abort();
+}
+
 #[tokio::test]
 async fn a_download_that_stands_still_is_ended() {
     let mac = Mac::without_image();
@@ -1993,6 +2016,10 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
     settings.limits.check = Duration::from_millis(100);
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     program.says("ready").await;
+    // It builds with the first image. A copy of that gets the first start of the iPhone.
+    let images = Images::new(&settings);
+    let whole = || images.here().iter().all(|i| !i.record.is_older()) && images.job().is_none();
+    wait_for("the image with the iPhone", whole).await;
 
     let calls = mac.read("calls");
     let base = "pull ghcr.io/cirruslabs/macos-tahoe-base@sha256:\
@@ -2059,9 +2086,12 @@ async fn a_mac_with_xcode_makes_its_own_image_and_builds_with_it() {
     assert!(!mac.path("state/tart-incoming/cache").exists());
 
     // The service knows the image under the name of the ready-made one.
-    assert!(service
-        .last_poll()
-        .contains("macos-tahoe-xcode%40sha256%3A5"));
+    let offered = || {
+        service
+            .last_poll()
+            .contains("macos-tahoe-xcode%40sha256%3A5")
+    };
+    wait_for("the offer of the new image", offered).await;
     service.give(vec![build(ONE, "xcodebuild -version")]);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     assert!(service.seen().log.contains("Build version 17F42"));
@@ -2111,9 +2141,10 @@ async fn making_goes_on_with_the_step_at_which_it_broke_off() {
     let once = |step: &str| assert_eq!(calls.matches(step).count(), 1, "{step} in {calls}");
     once("sudo -n tar -xpf - --hfsCompression");
     once("xcodebuild -downloadPlatform");
-    // Whoever has waited for this job finds the image.
+    // Whoever has waited for this job finds the image, once nothing is missing in it.
+    let whole = images.run(&job, |_| {}).await.unwrap();
     let again = images.run(&job, |_| {}).await.unwrap();
-    assert_eq!(again.name, image.name);
+    assert_eq!(again.name, whole.name);
     assert_eq!(mac.count("pull"), 1);
 }
 
@@ -2439,12 +2470,56 @@ fn a_mac_with_faults(faults: &[(&str, &str)]) -> Mac {
 /// The home folder in the machine that becomes an image.
 const MAKING_HOME: &str = "state/tart/vms/iogridd-making/home";
 
+/// The first image of a Mac. The job is what comes next: a copy of it gets the first start of
+/// the iPhone.
+async fn a_first_image(images: &Images) -> (Image, Job) {
+    let job = xcode_of(images).await;
+    let (said, say) = listener();
+    let done = images.run(&job, say).await;
+    let said = said.lock().unwrap().clone();
+    let image = done.unwrap_or_else(|e| panic!("{e:?}, {said}"));
+    assert!(image.record.cold, "{said}");
+    assert_eq!(image.record.slow, "its iPhone has not started yet");
+    let next = images.wanted().await.unwrap().unwrap();
+    assert!(matches!(next, Job::Make(_)), "{next:?}");
+    (image, next)
+}
+
+// Whatever is wrong with the iPhone, a Mac has its first image as soon as it can have it.
+#[tokio::test]
+async fn the_first_image_comes_before_anything_touches_an_iphone() {
+    let mac = a_mac_with_faults(&[
+        ("hang-iphone", ""),
+        ("slow-list", "999"),
+        ("busy-looks", "999"),
+        ("iphone-stays-on", ""),
+        ("writes-nothing-down", ""),
+        ("no-iphone-in-a-copy", ""),
+    ]);
+    let images = Images::new(&mac.settings());
+    let (image, job) = a_first_image(&images).await;
+    let home = format!("state/tart/vms/{}/home", image.name);
+    let calls = mac.read(&format!("{home}/guest-calls"));
+    assert!(calls.contains("dyld_shared_cache update"), "{calls}");
+    for touch in ["bootstatus", "erase", "listapps", "simctl shutdown"] {
+        assert!(!calls.contains(touch), "{touch} in {calls}");
+    }
+    assert!(!mac.path(&home).join("iphone").exists());
+    // Builds use it, and its copy has no pause to wait for.
+    images.place_for_a_build().unwrap();
+    assert!(!images.pauses(&job));
+    let lines = image::list(&mac.settings()).await;
+    let line = "; a build waits longer for its simulator: its iPhone has not started yet; \
+                builds use it until this Mac has made a newer one";
+    assert!(lines[0].ends_with(line), "{lines:?}");
+}
+
 // Without this each build does it again, and that takes minutes.
 #[tokio::test]
 async fn the_simulator_of_an_image_has_been_started() {
     let mac = a_mac_with_faults(&[("busy-looks", "4"), ("slow-list", "2")]);
     let images = Images::new(&mac.settings());
-    let job = xcode_of(&images).await;
+    let (_, job) = a_first_image(&images).await;
     let (said, say) = listener();
     let image = images.run(&job, say).await.unwrap();
     let said = said.lock().unwrap().clone();
@@ -2489,35 +2564,44 @@ async fn the_simulator_of_an_image_has_been_started() {
 async fn a_simulator_that_never_rests_costs_no_image() {
     let mac = a_mac_with_faults(&[("busy-looks", "999")]);
     let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
     let (said, say) = listener();
-    let done = images.run(&xcode_of(&images).await, say).await;
+    let done = images.run(&job, say).await;
     let said = said.lock().unwrap().clone();
-    assert!(done.is_ok(), "{done:?}, {said}");
+    assert!(!done.unwrap().record.cold, "{said}");
     assert!(said.contains("  it never was calm: "), "{said}");
 }
 
 // iOS makes the list of its programs in the first start of an iPhone, or never.
 #[tokio::test]
 async fn an_iphone_that_was_cut_in_its_first_start_starts_anew() {
-    let mac = a_mac_with_faults(&[("hang-iphone", "")]);
-    let images = Images::new(&mac.settings());
-    let job = xcode_of(&images).await;
-    let iphone = mac.path(MAKING_HOME).join("iphone-runs");
-    tokio::select! {
-        done = images.run(&job, |_| {}) => panic!("{done:?}"),
-        () = wait_for("the first start", || iphone.exists()) => {}
+    // The image of which it is a copy may be gone when it goes on: the owner can delete it.
+    for stays in [true, false] {
+        let mac = a_mac_with_faults(&[("hang-iphone", "")]);
+        let images = Images::new(&mac.settings());
+        let (first, job) = a_first_image(&images).await;
+        let iphone = mac.path(MAKING_HOME).join("iphone-runs");
+        tokio::select! {
+            done = images.run(&job, |_| {}) => panic!("{done:?}"),
+            () = wait_for("the first start", || iphone.exists()) => {}
+        }
+        std::fs::remove_file(mac.path(MAKING_HOME).join("hang-iphone")).unwrap();
+        if !stays {
+            images.delete(&first.name).await.unwrap();
+        }
+        let image = images.run(&job, |_| {}).await.unwrap();
+        let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
+        assert_eq!(iphone, "whole\n");
+        assert!(!image.record.is_older());
+        assert_eq!((mac.images(), mac.count("pull")), (vec![image.name], 1));
     }
-    std::fs::remove_file(mac.path(MAKING_HOME).join("hang-iphone")).unwrap();
-    let image = images.run(&job, |_| {}).await.unwrap();
-    let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
-    assert_eq!(iphone, "whole\n");
 }
 
 #[tokio::test]
 async fn an_iphone_that_does_not_name_its_programs_gets_into_no_image() {
     let mac = a_mac_with_faults(&[("slow-list", "999")]);
     let images = Images::new(&mac.settings());
-    let job = xcode_of(&images).await;
+    let (first, job) = a_first_image(&images).await;
     let (said, say) = listener();
     let done = images.run(&job, say).await;
     let said = said.lock().unwrap().clone();
@@ -2527,14 +2611,14 @@ async fn an_iphone_that_does_not_name_its_programs_gets_into_no_image() {
     let line = "the iPhone does not name Safari and Settings";
     assert!(why.contains(line), "{why}");
     assert!(!said.contains("a copy of it answers"), "{said}");
-    assert_eq!(mac.images(), [""; 0]);
+    assert_eq!(mac.images(), [first.name]);
 }
 
 #[tokio::test]
 async fn an_iphone_that_does_not_end_gets_into_no_image() {
     let mac = a_mac_with_faults(&[("iphone-stays-on", "")]);
     let images = Images::new(&mac.settings());
-    let job = xcode_of(&images).await;
+    let (first, job) = a_first_image(&images).await;
     // Nor does it when it cannot be made new.
     for what in ["the iPhone did not end", "Unable to erase"] {
         let (said, say) = listener();
@@ -2544,7 +2628,7 @@ async fn an_iphone_that_does_not_end_gets_into_no_image() {
             panic!("{done:?}, {said}")
         };
         assert!(why.contains(what), "{why}");
-        assert_eq!(mac.images(), [""; 0]);
+        assert_eq!(mac.images(), std::slice::from_ref(&first.name));
     }
 }
 
@@ -2553,7 +2637,7 @@ async fn an_iphone_that_does_not_end_gets_into_no_image() {
 async fn an_iphone_that_forgot_its_programs_gets_into_no_image() {
     let mac = a_mac_with_faults(&[("writes-nothing-down", "")]);
     let images = Images::new(&mac.settings());
-    let job = xcode_of(&images).await;
+    let (first, job) = a_first_image(&images).await;
     let (said, say) = listener();
     let done = images.run(&job, say).await;
     let said = said.lock().unwrap().clone();
@@ -2563,7 +2647,7 @@ async fn an_iphone_that_forgot_its_programs_gets_into_no_image() {
     };
     let line = "the iPhone does not name Safari and Settings";
     assert!(why.contains(line), "{why}");
-    assert_eq!(mac.images(), [""; 0]);
+    assert_eq!(mac.images(), [first.name]);
 }
 
 // The one for demos, by the same rule as the program that shows them.
@@ -2622,30 +2706,39 @@ fn owner_reads(program: &Program) -> String {
 // It only saves time. Then the first start of an iPhone puts them together.
 #[tokio::test]
 async fn an_image_comes_without_the_libraries_of_ios_and_says_so() {
-    for (fault, slow) in [
+    let slow = "the libraries of iOS are missing, 0 MB";
+    for (fault, line) in [
         // An older Xcode does not know the command, and a newer one may drop it.
         (
             "older-xcode",
-            "Xcode did not prepare the libraries of iOS: exit 64",
+            "did not prepare the libraries of iOS: exit 64",
         ),
         (
             "hang-libraries",
-            "Xcode did not prepare the libraries of iOS: exit 142",
+            "did not prepare the libraries of iOS: exit 142",
         ),
         // It says that all is well, and wrote nothing.
-        ("empty-libraries", "the libraries of iOS are missing, 0 MB"),
+        (
+            "empty-libraries",
+            "  the libraries of iOS for the simulator: ",
+        ),
     ] {
         let mac = a_mac_with_faults(&[(fault, "")]);
         let mut settings = mac.settings();
         settings.limits.libraries = Duration::from_secs(1);
         let images = Images::new(&settings);
+        let job = xcode_of(&images).await;
         let (said, say) = listener();
-        let done = images.run(&xcode_of(&images).await, say).await;
+        let done = images.run(&job, say).await;
         let said = said.lock().unwrap().clone();
-        let image = done.unwrap_or_else(|e| panic!("{fault}: {e:?}, {said}"));
-        assert_eq!(image.record.slow, slow, "{said}");
-        // Its iPhone has started all the same, so there is nothing to do later.
-        assert!(!image.record.cold, "{fault}");
+        assert!(done.is_ok(), "{fault}: {done:?}, {said}");
+        assert!(said.contains(line), "{said}");
+        // Its iPhone starts all the same, and then there is nothing to do later.
+        let image = images.run(&job, |_| {}).await.unwrap();
+        assert_eq!(
+            (image.record.cold, image.record.slow.as_str()),
+            (false, slow)
+        );
         let iphone = mac.read(&format!("state/tart/vms/{}/home/iphone", image.name));
         assert_eq!(iphone, "whole\n");
         assert!(images.wanted().await.unwrap().is_none(), "{fault}");
@@ -2661,36 +2754,25 @@ async fn an_image_comes_without_the_libraries_of_ios_and_says_so() {
     }
 }
 
-/// Makes an image on a Mac that has none, with an iPhone that does not work. The second try
-/// brings the image without the start of the iPhone.
-async fn an_image_without_the_start_of_its_iphone(
-    mac: &Mac,
-    settings: &Settings,
-    what: &str,
-) -> Image {
+/// The first image of a Mac on which no iPhone works. Its copy has had its tries.
+async fn an_image_whose_iphone_does_not_start(mac: &Mac, settings: &Settings, what: &str) -> Image {
     let images = Images::new(settings);
-    let job = xcode_of(&images).await;
-    let (said, say) = listener();
-    let first = images.run(&job, say).await.unwrap_err();
-    let said = said.lock().unwrap().clone();
-    assert!(matches!(first, Broken::Off(_)), "{first:?}, {said}");
-    assert!(first.why().contains(what), "{first:?}, {said}");
-    assert!(said.contains("tidying up: "), "it came not so far: {said}");
-    assert_eq!(mac.images(), [""; 0]);
-    let (said, say) = listener();
-    let done = images.run(&job, say).await;
-    let said = said.lock().unwrap().clone();
-    let image = done.unwrap_or_else(|e| panic!("{e:?}, {said}"));
-    assert!(image.record.cold, "{said}");
-    assert!(image.record.slow.contains(what), "{:?}", image.record);
-    // That iPhone is as Apple delivers it. One that was cut gets into no image.
+    let (image, job) = a_first_image(&images).await;
+    for pause in ["a minute", "2 minutes", "24 hours"] {
+        let (said, say) = listener();
+        let broken = images.run(&job, say).await.unwrap_err();
+        let said = said.lock().unwrap().clone();
+        assert!(broken.why().contains(what), "{broken:?}, {said}");
+        // Builds come first now.
+        assert_eq!(in_words(images.pause_left()), pause);
+        images.place_for_a_build().unwrap();
+    }
+    // The image stays as it was. An iPhone that was cut gets into none.
+    assert_eq!(mac.images(), std::slice::from_ref(&image.name));
     let home = mac.path("state/tart/vms").join(&image.name).join("home");
     assert!(!home.join("iphone").exists());
     assert!(!home.join("iphone-runs").exists());
     assert_eq!(mac.count("pull"), 1);
-    // Builds come first now.
-    assert!(said.contains("another try in 24 hours"), "{said}");
-    assert_eq!(in_words(images.pause_left()), "24 hours");
     image
 }
 
@@ -2702,28 +2784,29 @@ async fn an_iphone_that_does_not_start_in_its_time_costs_no_builds() {
     settings.limits.first_start = Duration::from_secs(1);
     settings.limits.check = Duration::from_millis(100);
     let what = "the iPhone did not start within 1 s";
-    let cold = an_image_without_the_start_of_its_iphone(&mac, &settings, what).await;
+    let cold = an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
     let service = Service::new(vec![]).await;
     let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     program.says("ready").await;
     let words = owner_reads(&program);
-    assert!(words.contains("a build waits longer for its simulator: "));
-    assert!(words.contains(what), "{words}");
+    let slow = "; a build waits longer for its simulator: its iPhone has not started yet";
+    assert!(words.ends_with(slow), "{words}");
     service.give(vec![build(ONE, "xcodebuild -version")]);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     let lines = image::list(&settings).await;
     let line = "; builds use it until this Mac has made a newer one";
     assert!(lines[0].ends_with(line), "{lines:?}");
     assert!(lines[1].starts_with("the last try: "), "{lines:?}");
+    assert!(lines[1].contains(what), "{lines:?}");
     program.end().await;
 
-    // The day after it does not work either. One try, and then builds have another day.
+    // The day after it does not work either. One try, and then builds have two days.
     let images = Images::new(&settings);
     let job = images.wanted().await.unwrap().unwrap();
     let broken = images.run(&job, |_| {}).await.unwrap_err();
     assert!(matches!(broken, Broken::ForGood(_)), "{broken:?}");
     assert!(broken.why().ends_with(what), "{broken:?}");
-    assert_eq!(in_words(images.pause_left()), "24 hours");
+    assert_eq!(in_words(images.pause_left()), "48 hours");
     assert_eq!(mac.images(), std::slice::from_ref(&cold.name));
 
     // And then it works: a copy gets the start, and nothing else is done again.
@@ -2763,7 +2846,7 @@ async fn an_iphone_that_does_not_work_costs_no_builds() {
         let mac = a_mac_with_faults(&[(fault, how)]);
         let mut settings = mac.settings();
         settings.limits.stall = Duration::from_secs(10);
-        an_image_without_the_start_of_its_iphone(&mac, &settings, what).await;
+        an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
     }
 }
 
@@ -2796,7 +2879,8 @@ async fn a_renewal_that_takes_too_long_gives_way_to_builds() {
 async fn no_build_changes_the_iphone_of_the_image() {
     let mac = a_mac_with_faults(&[]);
     let images = Images::new(&mac.settings());
-    let image = images.run(&xcode_of(&images).await, |_| {}).await.unwrap();
+    let (_, job) = a_first_image(&images).await;
+    let image = images.run(&job, |_| {}).await.unwrap();
     let service = Service::new(vec![]).await;
     let program = mac.start(RunnerKind::Tart, &service);
     program.says("ready").await;
@@ -2816,7 +2900,9 @@ fn age(mac: &Mac, image: &str) {
     let mut record: Value =
         serde_json::from_str(&std::fs::read_to_string(folder.join("iogrid.json")).unwrap())
             .unwrap();
-    record.as_object_mut().unwrap().remove("recipe").unwrap();
+    for new in ["recipe", "cold", "slow"] {
+        record.as_object_mut().unwrap().remove(new);
+    }
     std::fs::write(folder.join("iogrid.json"), record.to_string()).unwrap();
     std::fs::remove_file(folder.join("home/libraries-of-ios")).unwrap();
     std::fs::remove_file(folder.join("home/guest-calls")).unwrap();
@@ -2863,6 +2949,20 @@ async fn an_older_image_is_renewed_without_a_download() {
     assert!(images.wanted().await.unwrap().is_none());
     let lines = image::list(&settings).await;
     assert!(!lines[0].contains("until this Mac"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn by_hand_a_mac_gets_both_images_one_after_the_other() {
+    let mac = a_mac_with_faults(&[]);
+    let (said, say) = listener();
+    image::make(&mac.settings(), None, say).await.unwrap();
+    let said = said.lock().unwrap().clone();
+    let (first, then) = said.split_once("a copy of it gets what is new").unwrap();
+    let line = "its iPhone has not started yet";
+    assert!(first.contains(line) && !then.contains(line), "{said}");
+    assert_eq!((mac.images().len(), mac.count("pull")), (1, 1));
+    let images = Images::new(&mac.settings());
+    assert!(images.wanted().await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -3039,6 +3139,56 @@ async fn an_older_image_of_another_xcode_waits_for_no_newer_one() {
     assert!(!lines[0].contains("until this Mac"), "{lines:?}");
 }
 
+// macOS does it then, if Apple's command has not. The making took longer, a build does not.
+#[tokio::test]
+async fn an_image_whose_libraries_came_with_the_first_start_is_not_slow() {
+    let mac = a_mac_with_faults(&[("older-xcode", ""), ("first-start-prepares", "")]);
+    let images = Images::new(&mac.settings());
+    let (_, job) = a_first_image(&images).await;
+    let image = images.run(&job, |_| {}).await.unwrap();
+    assert_eq!((image.record.cold, image.record.slow.as_str()), (false, ""));
+}
+
+// Each try takes the Mac from its builds.
+#[tokio::test]
+async fn a_renewal_that_had_its_tries_gets_one_after_each_pause() {
+    let (mac, old) = a_mac_with_an_older_image().await;
+    let fault = mac.path(&format!("state/tart/vms/{old}/home/slow-list"));
+    std::fs::write(&fault, "999").unwrap();
+    let mut settings = mac.settings();
+    settings.limits.names = Duration::from_secs(1);
+    let images = Images::new(&settings);
+    let mut pauses = Vec::new();
+    for _ in 0..5 {
+        let job = images.wanted().await.unwrap().unwrap();
+        images.run(&job, |_| {}).await.unwrap_err();
+        pauses.push(in_words(images.pause_left()));
+        mac.end_the_pause();
+    }
+    let must = ["a minute", "2 minutes", "24 hours", "48 hours", "96 hours"];
+    assert_eq!(pauses, must);
+    assert_eq!(mac.images(), [old]);
+}
+
+#[tokio::test]
+async fn a_new_xcode_does_not_wait_for_the_pause_of_the_old_one() {
+    let mac = a_mac_with_faults(&[("hang-iphone", "")]);
+    let mut settings = mac.settings();
+    settings.limits.first_start = Duration::from_secs(1);
+    settings.limits.check = Duration::from_millis(100);
+    let what = "the iPhone did not start within 1 s";
+    an_image_whose_iphone_does_not_start(&mac, &settings, what).await;
+    let images = Images::new(&settings);
+    let old = images.wanted().await.unwrap().unwrap();
+    assert!(images.pauses(&old));
+    std::fs::remove_file(mac.path("faults/hang-iphone")).unwrap();
+    mac.has_xcode("26.6", "17G1");
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let new = || images.here().iter().any(|i| i.record.build == "17G1");
+    wait_for("the image for the new Xcode", new).await;
+}
+
 // The program was updated while an image was in the making.
 #[tokio::test]
 async fn an_image_that_an_older_program_began_gets_what_is_new() {
@@ -3065,6 +3215,11 @@ async fn an_image_that_an_older_program_began_gets_what_is_new() {
     let calls = mac.read(&format!("state/tart/vms/{}/home/guest-calls", image.name));
     assert!(calls.contains("dyld_shared_cache update"), "{calls}");
     assert!(!calls.contains("gem "), "{calls}");
+    // And it is a first image as every other.
+    assert!(
+        image.record.cold && !calls.contains("bootstatus"),
+        "{calls}"
+    );
 }
 
 #[tokio::test]

@@ -45,8 +45,8 @@ const MOST_TRIES_BEGUN: u32 = 48;
 /// And if it only takes the place of an older one, with which this Mac builds: no build runs
 /// while it is tried.
 const MOST_TRIES_RENEWED: u32 = 3;
-/// And if only the first start of the iPhone is missing in that one. It has failed once.
-const MOST_TRIES_COLD: u32 = 1;
+/// And if it has had these and its pause.
+const MOST_TRIES_AGAIN: u32 = 1;
 /// How long an image that was begun waits for the next step, if its Xcode is gone.
 const BEGUN_WAITS: Duration = Duration::from_secs(2 * 24 * 3600);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
@@ -148,9 +148,8 @@ pub(crate) struct Record {
     pub(crate) from: String,
     /// See [`RECIPE`], for an image that was made here.
     pub(crate) recipe: u32,
-    /// The iPhone in it has never started, because that did not work. The image is good for
-    /// builds, and a copy of it gets the start later. In one that is being made: it did not
-    /// work in the last try.
+    /// The iPhone in it has never started. The image is good for builds, and a copy of it
+    /// gets the start.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) cold: bool,
     /// Why a build waits longer for a simulator than it could.
@@ -181,11 +180,6 @@ impl Record {
     /// This version of the program would make it in another way, or has to finish it.
     pub(crate) fn is_older(&self) -> bool {
         self.made_here() && (self.recipe < RECIPE || self.cold)
-    }
-
-    /// The start of its iPhone did not work.
-    pub(crate) fn no_iphone(&mut self, why: &str) {
-        (self.cold, self.slow) = (true, why.to_string());
     }
 
     /// The same as `slow`, for the owner.
@@ -219,6 +213,14 @@ pub(crate) enum Job {
 }
 
 impl Job {
+    /// The same for the same work, also after a restart.
+    fn id(&self) -> String {
+        match self {
+            Self::Make(x) => format!("{} {}", x.version, x.build),
+            Self::Fetch(r) => r.pinned(),
+        }
+    }
+
     pub(crate) fn what(&self) -> String {
         match self {
             Self::Make(x) => format!("making the image for Xcode {}", x.version),
@@ -298,6 +300,9 @@ impl Report {
 /// restart of the program must not bring the next big download forward.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Failure {
+    /// See [`Job::id`]. It says nothing about another job.
+    #[serde(default)]
+    job: String,
     why: String,
     /// Tries in a row that brought nothing.
     times: u32,
@@ -550,7 +555,7 @@ impl Images {
     }
 
     /// Is there enough space for a job and, afterwards, for a build?
-    async fn room_for(&self, job: &Job) -> Result<(), String> {
+    pub(crate) async fn room_for(&self, job: &Job) -> Result<(), String> {
         let old = match job {
             Job::Make(xcode) => self.to_renew(xcode),
             Job::Fetch(_) => None,
@@ -663,6 +668,13 @@ impl Images {
         Some(format!("{}; the next try is at {next}", failure.why))
     }
 
+    /// Whether that pause is one of this job. A new Xcode does not wait until the image for
+    /// the old one gets its next try.
+    pub(crate) fn pauses(&self, job: &Job) -> bool {
+        let failure = self.failure().filter(|f| now() < f.again);
+        failure.is_some_and(|f| f.job.is_empty() || f.job == job.id())
+    }
+
     /// How long that pause still is.
     pub(crate) fn pause_left(&self) -> Duration {
         let again = self.failure().map_or(0, |f| f.again);
@@ -674,10 +686,15 @@ impl Images {
         serde_json::from_slice(&text).ok()
     }
 
-    pub(crate) async fn failed(&self, broken: &Broken) {
+    /// Without a job it is the one that failed last.
+    pub(crate) async fn failed(&self, broken: &Broken, job: Option<&Job>) {
         let bytes = self.half().await;
         let steps = self.steps_done();
-        let last = self.failure().unwrap_or_default();
+        let mut last = self.failure().unwrap_or_default();
+        let job = job.map_or_else(|| last.job.clone(), Job::id);
+        if last.job != job {
+            last = Failure::default();
+        }
         // A virtual machine writes to its disk whenever it starts, so bytes say something
         // only as long as no image is begun.
         let further = steps > last.steps || (steps == 0 && bytes > last.bytes);
@@ -692,6 +709,7 @@ impl Images {
             (self.limits.again * (1 << times.saturating_sub(1).min(16))).min(LONGEST_PAUSE)
         };
         let failure = Failure {
+            job,
             why: broken.why().to_string(),
             times,
             for_good,
@@ -779,14 +797,15 @@ impl Images {
         };
         let mut done = done.await;
         if let Err(broken) = &done {
-            self.failed(broken).await;
-            let tries = self.failure().map_or(0, |f| f.times);
+            self.failed(broken, Some(job)).await;
+            let last = self.failure().unwrap_or_default();
+            let tries = last.times;
             let old = match job {
                 Job::Make(xcode) => self.to_renew(xcode),
                 Job::Fetch(_) => None,
             };
             let most = match old {
-                Some(old) if old.record.cold => MOST_TRIES_COLD,
+                Some(_) if last.for_good > 0 => MOST_TRIES_AGAIN,
                 Some(_) => MOST_TRIES_RENEWED,
                 None if self.steps_done() > 0 => MOST_TRIES_BEGUN,
                 None => MOST_TRIES,
@@ -797,7 +816,7 @@ impl Images {
                         1 => why.clone(),
                         _ => format!("{why} ({tries} tries brought nothing)"),
                     });
-                    self.failed(&broken).await;
+                    self.failed(&broken, Some(job)).await;
                     done = Err(broken);
                 }
                 Broken::Off(why) => {
@@ -812,13 +831,6 @@ impl Images {
         match &done {
             Ok(image) => {
                 let _ = std::fs::remove_file(self.file("failure.json"));
-                if image.record.cold {
-                    // Now it is the turn of the builds.
-                    let why = Broken::ForGood(image.record.slow.clone());
-                    self.failed(&why).await;
-                    let pause = in_words(self.pause_left());
-                    report.say(&format!("its iPhone gets another try in {pause}"));
-                }
                 self.only_as_many_as_wanted(image).await;
                 if let Err(why) = self.forget_downloads().await {
                     tracing::warn!(why, "a download that is not needed any more stays");
@@ -1012,16 +1024,15 @@ impl Images {
         let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
         let watch = Watch {
             heard: Mutex::new(Instant::now()),
-            words: Mutex::default(),
             what: format!("fetching {what}"),
             report,
         };
-        let status = {
+        let (status, said, error) = {
             let (out, err) = (child.stdout.take(), child.stderr.take());
             tokio::select! {
-                (status, (), ()) = async {
+                (status, said, error) = async {
                     tokio::join!(child.wait(), watch.listen(out), watch.listen(err))
-                } => status.map_err(|e| e.to_string())?,
+                } => (status.map_err(|e| e.to_string())?, said, error),
                 () = self.stands_still(&self.incoming, 1, &watch.heard) => {
                     let minutes = self.limits.stall.as_secs() / 60;
                     return Err(Broken::Off(format!(
@@ -1031,7 +1042,8 @@ impl Images {
             }
         };
         if !status.success() || !whole(&folder) {
-            let words = last_line(&lock(&watch.words));
+            // The two streams come in any order, and how far it was is no reason.
+            let words = if error.is_empty() { said } else { error };
             return Err(Broken::Off(format!("{what} could not be fetched: {words}")));
         }
         let size = gb(taken(folder.clone()).await);
@@ -1098,25 +1110,24 @@ pub(crate) async fn no_space(df: &str, disk: &Path, reserve: u64, limits: &Limit
 struct Watch<'a> {
     /// When it said something last.
     heard: Mutex<Instant>,
-    words: Mutex<Vec<u8>>,
     what: String,
     report: &'a Report,
 }
 
 impl Watch<'_> {
-    async fn listen(&self, stream: Option<impl AsyncRead + Unpin>) {
+    /// Returns the last line of this stream.
+    async fn listen(&self, stream: Option<impl AsyncRead + Unpin>) -> String {
+        let mut words = Vec::new();
         let hear = |new: &[u8]| {
             *lock(&self.heard) = Instant::now();
-            let said = {
-                let mut words = lock(&self.words);
-                mac::keep_end(&mut words, new);
-                last_line(&words)
-            };
+            mac::keep_end(&mut words, new);
+            let said = last_line(&words);
             if said.len() < 5 && said.ends_with('%') {
                 self.report.now(&format!("{} ({said})", self.what));
             }
         };
         mac::listen(stream, hear).await;
+        last_line(&words)
     }
 }
 

@@ -184,7 +184,7 @@ impl Poller {
                     if fault.is_some() {
                         // The next try has its pause, as after every fault.
                         let broken = Broken::Off("a fault of this program".into());
-                        self.runner.tart.images.failed(&broken).await;
+                        self.runner.tart.images.failed(&broken, None).await;
                     }
                 }
                 None => {}

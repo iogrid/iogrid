@@ -205,7 +205,7 @@ network look into the VM of a build. It is one of a public app with the command
 | 2 | `id _iogrid`, `dscl . -read /Users/_iogrid UserShell`, `sudo -u _iogrid ls ~` | a number from 450 to 499, the group `_iogrid` with the same number, neither `staff` nor `admin` (macOS adds the groups of every account, such as `everyone`); `/usr/bin/false`; `Permission denied` |
 | 3 | `ls -l /usr/local/libexec/iogrid/softnet`, `ls -ld /usr/local/libexec/iogrid /private/var/iogrid` | `-rwsr-x--- root _iogrid`; `drwxr-xr-x root wheel`; `drwx------ _iogrid _iogrid` |
 | 4 | `sudo launchctl print system/org.iogrid.daemon`, `sudo launchctl print system/org.iogrid.vm-host` | the first runs, `username = _iogrid`; the second waits, `/Library/Application Support/iogrid/vm.sock` is its socket |
-| 5 | `iogridd ios-image list` every few minutes | first what is going on, in the end the image with its size |
+| 5 | `iogridd ios-image list` every few minutes | first what is going on, then an image that builds use until this Mac has made a newer one, and some minutes later that newer one, whose iPhone has started once |
 | 6 | `iogridd status` | `iOS builds: ready, each build in its own virtual machine`. If it says that the server has not told the home's address, `curl -4 https://api.iogrid.org/api/v1/providers/address` shows what the server says |
 | 7 | Send a build of a public app with `artifact_paths` | it succeeds, the `.ipa` opens, `T list` shows no `iogridd-ios-` |
 | 8 | Send the build with `sleep 1800`. `ps -axo user,pid,ppid,command \| grep "[t]art run"` | it runs as `_iogrid`, its parent is process 1, `--net-softnet-block=` has `@host,224.0.0.0/4`, the home's own address outside with `/24` and `out proto tcp port 25`; no secret and no setting of the build |

@@ -203,8 +203,6 @@ limit "$libraries" xcrun simctl runtime dyld_shared_cache update --all ||
   echo "Xcode did not prepare the libraries of iOS: exit $?"
 took 'the libraries of iOS for the simulator'
 "#;
-/// How that line begins.
-const NOT_PREPARED: &str = "Xcode did not prepare the libraries of iOS";
 /// Where they are, and what they take at least, in MB. One iOS took 3109.
 const CACHES: &str = "/Library/Developer/CoreSimulator/Caches";
 const FEWEST_MB: u64 = 100;
@@ -247,24 +245,17 @@ phone="$(xcrun simctl list devices available | newest)"
 [ -n "$phone" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
 "#;
 
-/// An iPhone that has never started. A try that broke off may have cut its first start, and
-/// macOS may still count it as running, so it is ended and made new.
-const NEW_IPHONE: &str = r#"
+/// Its first start. A try that broke off may have cut it, and macOS may still count it as
+/// running, so it is ended and made new before. No app comes in and nothing is opened: each
+/// build gets the iPhone as Apple delivers it.
+const FIRST_START: &str = r#"
 limit 60 xcrun simctl shutdown "$phone" 2> /dev/null || true
 limit 60 xcrun simctl erase "$phone"
-start() { # <seconds at most>
-  limit "$1" xcrun simctl bootstatus "$phone" -b || {
-    code=$?
-    if [ $code = 142 ]; then echo "the iPhone did not start within $1 s" >&2; fi
-    return $code
-  }
+limit "$first_start" xcrun simctl bootstatus "$phone" -b || {
+  code=$?
+  if [ $code = 142 ]; then echo "the iPhone did not start within $first_start s" >&2; fi
+  exit $code
 }
-"#;
-
-/// Its first start. No app comes in and nothing is opened: each build gets the iPhone as
-/// Apple delivers it.
-const FIRST_START: &str = r#"
-start "$first_start"
 took 'the first start of a simulated iPhone'
 names "$most"
 took 'until it named its programs'
@@ -301,8 +292,7 @@ took 'the next start of the iPhone, in a copy'
 names 5
 "#;
 
-/// All steps. With `cold` the image comes with an iPhone that has never started.
-fn steps(images: &Images, xcode: &Xcode, cold: bool) -> Vec<Step> {
+fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
         what: what.to_string(),
@@ -316,17 +306,14 @@ fn steps(images: &Images, xcode: &Xcode, cold: bool) -> Vec<Step> {
     };
     let guest = &images.guest;
     let app = format!("{}/Xcode_{}.app", guest.apps, xcode.version);
-    let limits = [
-        ("libraries", images.limits.libraries),
-        ("first_start", images.limits.first_start),
-        ("most", images.limits.names),
-    ];
-    let limits = limits.map(|(name, limit)| format!("{name}={}\n", limit.as_secs()));
-    let (what, iphone) = if cold {
-        ("an iPhone that has not started", vec![PHONE, NEW_IPHONE])
-    } else {
-        let parts = [LIBRARIES_OF_IOS, PHONE, NEW_IPHONE, FIRST_START, REST];
-        ("the first start of the simulator", parts.into())
+    let with = |parts: &[&str]| {
+        let limits = [
+            ("libraries", images.limits.libraries),
+            ("first_start", images.limits.first_start),
+            ("most", images.limits.names),
+        ];
+        let limits = limits.map(|(name, limit)| format!("{name}={}\n", limit.as_secs()));
+        [CLOCK, &limits.concat(), &parts.concat()].concat()
     };
     vec![
         step(
@@ -416,14 +403,23 @@ fn steps(images: &Images, xcode: &Xcode, cold: bool) -> Vec<Step> {
              rm -f ~/.zsh_history ~/.bash_history"
                 .into(),
         ),
-        // The last one: nothing may delete again what it leaves.
+        // The last two: nothing may delete again what they leave.
+        Step {
+            since: 1,
+            ..step(
+                "libraries",
+                "preparing the libraries of iOS",
+                false,
+                with(&[LIBRARIES_OF_IOS]),
+            )
+        },
         Step {
             since: 1,
             ..step(
                 PHONE_STEP,
-                what,
+                "the first start of the simulator",
                 false,
-                CLOCK.to_string() + &limits.concat() + &iphone.concat(),
+                with(&[PHONE, FIRST_START, REST]),
             )
         },
     ]
@@ -463,24 +459,18 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     ));
 
     let folder = images.vm(MAKING);
-    let begun = Record::read(&folder);
     let old = images.to_renew(xcode);
-    // The start of the iPhone only saves time. If it did not work in the last try and
-    // nothing here can take a build yet, the image comes without it. A copy gets it later.
-    let cold = old.is_none() && begun.as_ref().is_some_and(|r| r.cold);
-    let steps = steps(images, xcode, cold);
     let has_old = old.is_some();
-    let mut record = if let Some(record) = begun {
+    let mut steps = steps(images, xcode);
+    let mut record = if let Some(record) = Record::read(&folder) {
         report.say("going on with the image that was begun");
         record
     } else if let Some(old) = old {
         report.say("the image that is here is an older one: a copy of it gets what is new");
         let copy = ["clone", &old.name, MAKING];
         images.call(&copy, crate::tart::CLONE_LIMIT).await?;
-        let ids = steps.iter().map(|s| s.id);
-        let done = ids.filter(|id| !(old.record.cold && *id == PHONE_STEP));
         Record {
-            done: done.map(String::from).collect(),
+            done: steps.iter().map(|s| s.id.into()).collect(),
             ..old.record
         }
     } else {
@@ -489,24 +479,28 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
             xcode: xcode.version.clone(),
             build: xcode.build.clone(),
             from: BASE.into(),
-            recipe: RECIPE,
             ..Record::default()
         };
         record.write(&base)?;
         std::fs::rename(&base, &folder).map_err(|e| e.to_string())?;
         record
     };
+    if record.recipe == 0 {
+        // Before the first number nothing started it.
+        record.cold = true;
+    }
     // What a newer version of this program does in another way is not done.
-    let new = |id: &String| steps.iter().any(|s| s.id == id && s.since > record.recipe);
-    record.done = record.done.iter().filter(|id| !new(id)).cloned().collect();
+    let not = |id: &String| {
+        let new = steps.iter().any(|s| s.id == id && s.since > record.recipe);
+        new || (record.cold && id == PHONE_STEP)
+    };
+    record.done = record.done.iter().filter(|id| !not(id)).cloned().collect();
     record.recipe = RECIPE;
-    if cold {
-        report.say(&format!(
-            "the image comes with an iPhone that has not started, because {}",
-            record.slow
-        ));
-    } else if !record.done.iter().any(|id| id == PHONE_STEP) {
-        (record.cold, record.slow) = (false, String::new());
+    if record.cold && !has_old {
+        // The start of the iPhone only saves time, and it can fail. So the first image for
+        // this Xcode comes before anything touches an iPhone, and builds use it while a copy
+        // gets the start. An iPhone that something has touched goes that way to its end.
+        steps.retain(|s| s.id != PHONE_STEP);
     }
     record.write(&folder)?;
     images.forget_downloads().await?;
@@ -522,7 +516,7 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
     let work = async {
         in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
-        prove(images, xcode, &blocked, &mut record, report).await
+        prove(images, xcode, &blocked, !record.cold, report).await
     };
     let done = if has_old {
         // Builds wait meanwhile, and could have the old one.
@@ -581,32 +575,25 @@ async fn in_the_vm(
         if record.done.iter().any(|d| d == step.id) {
             continue;
         }
+        if step.id == PHONE_STEP {
+            // Whatever comes now, also the end of this program.
+            record.cold = false;
+            record.write(&images.vm(MAKING))?;
+        }
         report.now(&format!("the image: {}", step.what));
         let begun = Instant::now();
-        let mut tries = if step.loads { TRIES } else { 1 };
-        let done = loop {
-            tries -= 1;
-            match images.step(&place, &step.script, report).await {
-                Ok(Err(words)) if tries > 0 => {
-                    report.say(&format!("{} failed, trying again: {words}", step.what));
-                    tokio::time::sleep(images.limits.again).await;
-                }
-                Ok(Err(words)) => break Err(Broken::Off(format!("{} failed: {words}", step.what))),
-                Ok(Ok(said)) => break Ok(said),
-                Err(broken) => break Err(broken),
+        let tries = if step.loads { TRIES } else { 1 };
+        for n in 1.. {
+            let words = match images.step(&place, &step.script, report).await? {
+                Ok(_) => break,
+                Err(words) => words,
+            };
+            if n >= tries {
+                return Err(Broken::Off(format!("{} failed: {words}", step.what)));
             }
-        };
-        if step.id == PHONE_STEP {
-            match &done {
-                Err(broken) => record.no_iphone(broken.why()),
-                Ok(said) => {
-                    if let Some(line) = said.lines().find(|l| l.starts_with(NOT_PREPARED)) {
-                        record.slow = line.into();
-                    }
-                }
-            }
+            report.say(&format!("{} failed, trying again: {words}", step.what));
+            tokio::time::sleep(images.limits.again).await;
         }
-        done?;
         record.done.push(step.id.into());
         record.write(&images.vm(MAKING))?;
         let free = mac::free_gb(&images.tools.df, &images.state_dir, mac::ASK).await?;
@@ -617,6 +604,11 @@ async fn in_the_vm(
             since(begun)
         ));
     }
+    record.slow = if record.cold {
+        "its iPhone has not started yet".into()
+    } else {
+        String::new()
+    };
     let app = format!("{}/Xcode_{}.app", images.guest.apps, xcode.version);
     let sizes = SIZES.replace("{app}", &app);
     if let Ok(lines) = images.step(&place, &sizes, report).await? {
@@ -627,6 +619,7 @@ async fn in_the_vm(
                 Some(("part", size)) => {
                     let mb = size.strip_prefix(CACHES).and_then(|s| s.strip_prefix(": "));
                     let mb = mb.and_then(|s| s.strip_suffix(" MB")?.parse().ok());
+                    // The first start of an iPhone brings them too, if the command has not.
                     if let Some(mb) = mb.filter(|mb: &u64| *mb < FEWEST_MB) {
                         tracing::warn!(mb, "the libraries of iOS are missing in the image");
                         if record.slow.is_empty() {
@@ -637,8 +630,8 @@ async fn in_the_vm(
                 _ => {}
             }
         }
-        record.write(&images.vm(MAKING))?;
     }
+    record.write(&images.vm(MAKING))?;
     // Not `tart stop`: what is written has to be on the disk.
     let _ = images
         .step(&place, "sudo -n /sbin/shutdown -h now", report)
@@ -695,7 +688,7 @@ async fn prove(
     images: &Images,
     xcode: &Xcode,
     blocked: &mac::Blocked,
-    record: &mut Record,
+    with_iphone: bool,
     report: &Report,
 ) -> Result<(), Broken> {
     report.now("the image: trying it in a copy");
@@ -712,15 +705,10 @@ async fn prove(
         report.say(&format!("a copy of it answers after {}", since(begun)));
         match images.step(&place, PROOF, report).await? {
             // It says how long a build waits for these.
-            Ok(words) if !record.cold => {
+            Ok(words) if with_iphone => {
                 let start = [CLOCK, PHONE, NEXT_START].concat();
-                let started = images.step(&place, &start, report).await;
-                match &started {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(why)) => record.no_iphone(why),
-                    Err(broken) => record.no_iphone(broken.why()),
-                }
-                Ok(started?.map(|_| words))
+                let started = images.step(&place, &start, report).await?;
+                Ok(started.map(|_| words))
             }
             done => Ok(done),
         }

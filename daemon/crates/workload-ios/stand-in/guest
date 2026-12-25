@@ -148,7 +148,8 @@ case "$name" in
         touch "$HOME/iphone-runs"
         echo "Monitoring boot status for iPhone 17 (AA00-2)."
         if [ -e "$HOME/hang-iphone" ]; then exec sleep 600; fi
-        if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi ;;
+        if [ -e "$HOME/libraries-of-ios" ]; then echo "quickly"; else echo "after ten minutes"; fi
+        if [ -e "$HOME/first-start-prepares" ]; then touch "$HOME/libraries-of-ios"; fi ;;
       "simctl listapps AA00-2")
         if ! [ -e "$HOME/iphone-runs" ]; then echo "Unable to lookup in current state: Shutdown" >&2; exit 149; fi
         asks=0

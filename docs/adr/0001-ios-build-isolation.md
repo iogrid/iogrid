@@ -509,12 +509,12 @@ so do the libraries of Homebrew that Ruby is linked against.
 - **The simulator has been started,** or each build would do again what macOS does once per
   version of iOS. The programs in a simulator find the libraries of iOS in one big file, and
   macOS puts that file together at the first start of a simulator; until it is there, each
-  program loads hundreds of files from the disk image of iOS. The last step of the making
+  program loads hundreds of files from the disk image of iOS. A step of the making
   runs the command that Apple names for it (`xcrun simctl runtime dyld_shared_cache update
   --all`, release notes of Xcode 26.1), which ends when the file is there: below
   `/Library/Developer/CoreSimulator/Caches/dyld`, on the disk of the image. It belongs to one
-  build of macOS and one runtime, and an image has one of each. Then one iPhone starts: of the
-  newest iOS the plain one with the highest number, today an iPhone 17.
+  build of macOS and one runtime, and an image has one of each. In the last step one iPhone
+  starts: of the newest iOS the plain one with the highest number, today an iPhone 17.
 - **That iPhone knows its programs.** iOS lists them in the first start of an iPhone, and
   never again if that start was cut. So each try of the step begins with a new one and waits
   until iOS names Safari and Settings, two minutes at most, and then until the processors
@@ -523,13 +523,13 @@ so do the libraries of Homebrew that Ruby is linked against.
   no account, no place. The trial starts the same iPhone in a copy, says how long that took
   and asks for the two programs again, five seconds at most. An iPhone with which a part of
   this fails gets into no image.
-- **All of that only saves time, so it never costs a Mac its builds.** If the command fails,
-  the first start of the iPhone puts the libraries together. If the start or the trial fails
-  on a Mac that has no image yet, the next try brings the image with an iPhone that has never
-  started. Builds use it at once, and a copy of it gets the start a day later, then again
-  after 1, 2, 4 and 8 days, one try each time. `iogridd status` and `iogridd ios-image list`
-  say why a build waits longer for its simulator, also when less than 100 MB of the libraries
-  are there.
+- **All of that only saves time, so it never costs a Mac its builds.** The first image for a
+  version of Xcode comes before anything touches an iPhone, and builds use it at once. Then a
+  copy of it gets the start, by the same way as an older image (below). If that fails, the
+  first one stays as it is. If the command for the libraries fails, the first start of the
+  iPhone puts them together. `iogridd status` and `iogridd ios-image list` say when a build
+  waits longer for its simulator: the iPhone has not started yet, or less than 100 MB of the
+  libraries are there.
 - **Each build has an iPhone of its own,** because each build has a copy of the image, which
   is deleted after it. No build runs in the image itself, so no customer sees or changes the
   iPhone of another one or the one in the image.
@@ -548,7 +548,8 @@ so do the libraries of Homebrew that Ruby is linked against.
   the new one runs does the Mac take no build, because it has memory for one VM: they wait at
   the service or go to other Macs, and the customer reads that a Mac is being prepared. About
   seven minutes are expected and half an hour is the most, then the try is over and builds
-  have their turn. After three failed tries it rests for a day.
+  have their turn. After three failed tries it rests for a day, and then there is one try
+  after each pause of 1, 2, 4 and 8 days.
 - **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
   macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
 - **One making or download at a time,** and it belongs to the program, not to a build. A

@@ -295,10 +295,11 @@ impl Tart {
     /// The image that this Mac should get now, if it can.
     pub(crate) async fn job(&self) -> Option<Job> {
         let images = &self.images;
-        if images.job().is_some() || images.pausing().is_some() || self.can_start().await.is_err() {
+        if images.job().is_some() || self.can_start().await.is_err() {
             return None;
         }
-        images.wanted().await.ok().flatten()
+        let job = images.wanted().await.ok().flatten()?;
+        (!images.pauses(&job)).then_some(job)
     }
 
     /// Why this Mac starts no VM.
