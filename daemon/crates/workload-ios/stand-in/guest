@@ -129,7 +129,7 @@ case "$name" in
         if [ -e "$HOME/iphone-runs" ]; then echo "Unable to erase contents and settings in current state: Booted" >&2; exit 149; fi
         rm -f "$HOME/iphone" ;;
       # What is in ~/iphone: `new` in its first start, `whole` once it has named its programs,
-      # and `cut` for good when it ended before that.
+      # and `cut` for good when it ended before that. ~/iphone-runs stays when the machine is cut.
       "simctl bootstatus AA00-2 -b")
         case "$HOME" in
           */iogridd-making/*) ;;

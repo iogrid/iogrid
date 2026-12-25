@@ -246,8 +246,9 @@ phone="$(xcrun simctl list devices available | newest)"
 [ -n "$phone" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
 "#;
 
-/// Its first start. A try that broke off may have cut it, so it is made new before. No app
-/// comes in and nothing is opened: each build gets the iPhone as Apple delivers it.
+/// Its first start. A try that broke off may have cut it, and macOS may still count it as
+/// running, so it is ended and made new before. No app comes in and nothing is opened: each
+/// build gets the iPhone as Apple delivers it.
 const FIRST_START: &str = r#"
 limit 300 xcrun simctl shutdown "$phone" 2> /dev/null || true
 limit 300 xcrun simctl erase "$phone"
