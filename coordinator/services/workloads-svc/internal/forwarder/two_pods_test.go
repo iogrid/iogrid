@@ -51,8 +51,8 @@ func startPod(t *testing.T, s store.Store) *pod {
 		defer close(p.stopped)
 		if err := sharedserver.Run(ctx, sharedserver.Options{
 			ListenAddr: p.api, Logger: quiet, LongLivedStreams: true,
-			StayFor: handlers.StopTime,
-			Mount:   server.Mount(server.Deps{Store: s, Dispatcher: p.d, Log: quiet}),
+			StayFor: handlers.StopTime, LargerBodies: server.LargerBodies,
+			Mount: server.Mount(server.Deps{Store: s, Dispatcher: p.d, Log: quiet}),
 		}); err != nil {
 			t.Error(err)
 		}

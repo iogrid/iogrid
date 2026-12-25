@@ -40,6 +40,13 @@ type Deps struct {
 	Log        *slog.Logger
 }
 
+// LargerBodies are the services that count each message themselves: see limit in Mount.
+var LargerBodies = map[string]int64{
+	"POST /" + providersv1connect.ProviderRegistrationServiceName + "/*": sharedserver.OwnSize,
+	"POST /" + providersv1connect.SchedulingServiceName + "/*":           sharedserver.OwnSize,
+	"POST /" + providersv1connect.DashboardServiceName + "/*":            sharedserver.OwnSize,
+}
+
 // Mount attaches the providers-svc routes onto the shared chi router. Called by main()
 // after /healthz, /readyz, /metrics are already wired up by the shared
 // bootstrap.

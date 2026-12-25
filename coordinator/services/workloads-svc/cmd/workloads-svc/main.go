@@ -193,6 +193,7 @@ func main() {
 			Callers:                  workload.NewReceiver(workload.WorkloadsSvc, logger),
 		}, serviceToken, dispatchToken, providerKeys),
 		LongLivedStreams: true,
+		LargerBodies:     server.LargerBodies,
 		StayFor:          handlers.StopTime,
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))

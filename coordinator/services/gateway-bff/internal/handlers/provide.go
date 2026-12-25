@@ -13,6 +13,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/sse"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -273,7 +274,7 @@ func (a *API) UpdateProviderSchedule(w http.ResponseWriter, r *http.Request) {
 		Config json.RawMessage `json:"config"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(w, sharedserver.BodyStatus(err), "bad_request", err.Error())
 		return
 	}
 	if len(body.Config) == 0 || string(body.Config) == "null" {
