@@ -92,7 +92,7 @@ var onlyBuildGateway = connect.UnaryInterceptorFunc(func(next connect.UnaryFunc)
 			}
 			if w.GetType() == commonv1.WorkloadType_WORKLOAD_TYPE_ANDROID_BUILD || w.GetAndroidBuild() != nil {
 				return nil, connect.NewError(connect.CodePermissionDenied,
-					errors.New("Android builds enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
+					errors.New("builds for Android enter only through build-gateway, which must send X-Iogrid-Dispatch-Token"))
 			}
 			if _, labelled := w.GetLabels()["build_id"]; labelled {
 				return nil, connect.NewError(connect.CodePermissionDenied,

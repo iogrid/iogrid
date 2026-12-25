@@ -122,9 +122,9 @@ async function begin(settings: Record<string, string>, inner: boolean) {
       BUILD_GATEWAY_DEMO_PAGE_URL: `${site}/demo`,
       BUILD_GATEWAY_DEMO_DEVICE_URL: outside.replace("http", "ws"),
       BUILD_GATEWAY_DEMO_KIT: path.join(tmp, "kit.tar.gz"),
+      BUILD_GATEWAY_DEMO_STUN: "stun.invalid:3478", // nobody outside is asked
       BUILD_GATEWAY_ANDROID: "on",
       BUILD_GATEWAY_DEMO_KIT_ANDROID: path.join(tmp, "kit.tar.gz"),
-      BUILD_GATEWAY_DEMO_STUN: "stun.invalid:3478", // nobody outside is asked
       ...settings,
     }),
     demos: run("demo-gateway", demos, {
