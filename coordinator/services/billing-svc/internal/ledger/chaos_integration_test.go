@@ -87,6 +87,16 @@ func TestCutConnectionsKeepEverySum(t *testing.T) {
 	if cuts.Load() == 0 || worked.Load() == 0 || unknown.Load() == 0 {
 		t.Errorf("%d connections were cut, %d calls worked, of %d nobody knows: that tried nothing", cuts.Load(), worked.Load(), unknown.Load())
 	}
+	t.Logf("%d connections were cut, %d calls worked, of %d nobody knows", cuts.Load(), worked.Load(), unknown.Load())
+
+	// A cut can come so late that its call has ended: the connection lies idle in the pool, and the
+	// next call on it gets the error. Here that happens every time, to all of them, and what follows
+	// reads over new ones.
+	if _, err := cutter.Exec(ctx, `
+		SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`); err != nil {
+		t.Fatalf("cutting the idle connections: %v", err)
+	}
+	l.pool.Reset()
 
 	// fresh checks the sums. Each hold also has exactly the entries that it says.
 	for what, rows := range map[string]string{
