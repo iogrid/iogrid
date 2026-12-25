@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Message } from "@/components/visitor-message";
-import { demoState, recall, remember } from "@/lib/demo/calls";
+import { demoState, lostOne, recall, remember, type Memory } from "@/lib/demo/calls";
 import { follow, front, sayTo, type Here } from "@/lib/demo/own-window";
 import { ended, type Words } from "@/lib/demo/words";
 
@@ -22,12 +22,17 @@ interface Props {
   /** Ends the demo from here, when there is no window that could. */
   onEnd(id: string, key: string): void;
   onOver(words: Words): void;
+  /** Another page of this browser has the phone in another window now. */
+  onMoved(there: Memory): void;
   /** There is nothing left of it. */
   onIntro(): void;
 }
 
+/** So often it asks again while the window is gone: a Mac can become free, or another page can have opened it. */
+const ASKS_EVERY = 5000;
+
 /** On a computer the page that opened the window with the phone: where it is, and the way back to it. */
-export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onIntro, ...props }: Props) {
+export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onMoved, onIntro, ...props }: Props) {
   /** Not there in a page that was loaded again, until the window has answered. */
   const [here, setHere] = React.useState<Here | undefined>(isNew ? { at: "open" } : undefined);
   const [gone, setGone] = React.useState(false);
@@ -38,9 +43,14 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onIntro, ...
   const lose = React.useRef(() => {});
   lose.current = () => {
     if (here?.at === "over") return; // why it ended is still here to read
-    const { id, key } = recall();
+    const m = recall();
+    const kept = lostOne(m.reference);
+    if (kept?.own && kept.own !== name) return onMoved(kept);
+    const { id, key } = m.id ? m : { ...kept };
     if (!id || !key) return onIntro();
+    remember({ ...m, id, key });
     setGone(true);
+    if (gone && stays) return; // once a Mac works for him, that is so until the end
     void demoState(buildUrl, id, key).then((a) => {
       if (!shown.current) return;
       if (a.ok && a.value.state === "ended") onOver(ended(a.value));
@@ -70,6 +80,12 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onIntro, ...
     };
   }, [name, isNew]);
 
+  React.useEffect(() => {
+    if (!gone) return;
+    const again = setInterval(() => lose.current(), ASKS_EVERY);
+    return () => clearInterval(again);
+  }, [gone]);
+
   if (here?.at === "over") {
     const { title, text, again } = here.words!;
     return (
@@ -88,7 +104,7 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onIntro, ...
         ? "You can open it again and go on, or end the demo."
         : stays
           ? "The phone goes on without it. You can open it again, or end the demo."
-          : "You can open it again and go on. If you do not, the demo ends soon.";
+          : "You can open it again and go on. If you do not, the demo ends soon, unless a Mac becomes free before that.";
     return (
       <>
         <Message key="gone" title="The window with the phone was closed." text={text}>
@@ -108,7 +124,7 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onIntro, ...
       ? ""
       : stays
         ? " If you close that window, the phone goes on, and you can open it again here."
-        : " After you close that window, the demo ends soon.";
+        : " After you close that window, the demo ends soon, unless a Mac becomes free before that.";
   const text =
     here.note ??
     `${far ? "You use the app there. This page cannot bring it to the front." : "You use the app there. You can leave this page as it is."}${closed}`;
