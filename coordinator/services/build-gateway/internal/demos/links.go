@@ -3,6 +3,7 @@ package demos
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,17 +27,60 @@ type Link struct {
 	// URL is there once, in the answer that makes the link: only a hash of it is stored.
 	URL string `json:"url,omitempty"`
 	// Note is there once too: what its maker has to know before he gives the link away.
-	Note       string     `json:"note,omitempty"`
-	BuildID    string     `json:"build_id"`
-	Artifact   string     `json:"artifact"`
-	App        string     `json:"app"`
-	Platform   string     `json:"platform"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	StartsLeft int        `json:"starts_left"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	BuildID   string    `json:"build_id"`
+	Artifact  string    `json:"artifact"`
+	App       string    `json:"app"`
+	Platform  string    `json:"platform"`
+	CreatedAt time.Time `json:"created_at"`
+	// The next three are there only if its maker has set such a limit, see OwnLimits.
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	StartsLeft  *int       `json:"starts_left,omitempty"`
+	IdleSeconds *int       `json:"idle_seconds,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	// EndedWhy is there when its maker did not end it himself: app_does_not_start.
 	EndedWhy string `json:"ended_why,omitempty"`
+}
+
+// OwnLimits is what the maker of a link may set for the phones that it starts, because he pays for
+// them. Whatever he leaves out has no limit, and nobody sets one for him.
+type OwnLimits struct {
+	// IdleSeconds ends a phone that nobody has touched for so long.
+	IdleSeconds int `json:"idle_seconds"`
+	// Starts is how many phones the link starts.
+	Starts int `json:"starts"`
+	// ExpiresAt is when the link starts no more phones. One that runs goes on.
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+const (
+	minIdle   = 60 // the page warns half a minute before
+	maxIdle   = 7 * 24 * 60 * 60
+	maxStarts = 1_000_000
+	// manyStarts and later is how the table says "no limit" to a link that has none, and later is
+	// builds.KeepForGood for its last day. They are values and not NULL, because the pods of the
+	// release before read the same table while a new one is rolled out, and cannot read a NULL
+	// there. A start takes one away from manyStarts too, so half of it still says the same.
+	manyStarts = 2_000_000_000
+)
+
+var errOwnLimits = &Refusal{"wrong_limit", fmt.Sprintf("idle_seconds must be from %d to %d, starts from 1 to %d, and expires_at a time to come before the year 9999; leave out what shall have no limit",
+	minIdle, maxIdle, maxStarts)}
+
+func (o OwnLimits) wrong(now time.Time) bool {
+	return o.IdleSeconds != 0 && (o.IdleSeconds < minIdle || o.IdleSeconds > maxIdle) ||
+		o.Starts < 0 || o.Starts > maxStarts ||
+		o.ExpiresAt != nil && (!o.ExpiresAt.After(now) || o.ExpiresAt.Year() >= builds.KeepForGood.Year())
+}
+
+// setLimits takes the two limits from the table, where each of them always has a value.
+func (l *Link) setLimits(expires time.Time, starts int) {
+	if expires.Before(builds.KeepForGood) {
+		l.ExpiresAt = &expires
+	}
+	if starts < manyStarts/2 {
+		l.StartsLeft = &starts
+	}
 }
 
 const linkNote = "The phone says that it is at a made-up place. But every server that the app calls sees the address of the line at which the Mac stands, and so its region. So does a visitor whose browser is connected straight to the Mac."
@@ -46,10 +90,13 @@ const linkNoteAndroid = "Every server that the app calls sees the address of the
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
 // it may be empty if there is only one app among them that the phone can show.
-func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string) (*Link, error) {
+func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string, own OwnLimits) (*Link, error) {
 	workspaceID := maker.WorkspaceID
 	if !s.on {
 		return nil, ErrOff
+	}
+	if own.wrong(time.Now()) {
+		return nil, errOwnLimits
 	}
 	b, err := s.builds.Get(ctx, workspaceID, buildID)
 	if err != nil {
@@ -75,7 +122,14 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 		return nil, err
 	}
 	reference, hash := newKey()
-	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform, StartsLeft: s.limits.LinkStarts}
+	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
+	expires, starts := builds.KeepForGood, cmp.Or(own.Starts, manyStarts)
+	if own.ExpiresAt != nil {
+		expires = *own.ExpiresAt
+	}
+	if own.IdleSeconds > 0 {
+		l.IdleSeconds = &own.IdleSeconds
+	}
 	if b.Platform == builds.PlatformAndroid {
 		l.Note = linkNoteAndroid
 	}
@@ -84,13 +138,14 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 			return err
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, made_with)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9::interval, $10, $11) RETURNING created_at, expires_at`,
-			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, s.limits.LinkLife, l.StartsLeft, maker.KeyName).Scan(&l.CreatedAt, &l.ExpiresAt)
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, idle_seconds, made_with)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING created_at, expires_at`,
+			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, expires, starts, l.IdleSeconds, maker.KeyName).Scan(&l.CreatedAt, &expires)
 	})
 	if err != nil {
 		return nil, err
 	}
+	l.setLimits(expires, starts)
 	// The results are deleted after 3 days, the link lives longer.
 	if err := s.keep(ctx, b.ID); err != nil {
 		_ = s.EndLink(ctx, workspaceID, b.ID, l.ID)
@@ -117,7 +172,7 @@ SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND ended_at I
 }
 
 // keep keeps the results of the build as long as the last of its links lives. One that has ended
-// because the app does not start counts as well, so that its maker can look at the app.
+// because the app does not start counts for a week as well, so that its maker can look at the app.
 //
 // One call at a time, in all pods: else one that has seen no link any more could write that
 // after another one has made a link, and the app would be deleted. And one at a time in this
@@ -138,8 +193,10 @@ func (s *Service) keep(ctx context.Context, buildID string) error {
 		}
 		var until *time.Time
 		if err := tx.QueryRow(ctx, `
-SELECT max(expires_at) FROM build_gateway_demo_links
- WHERE build_id = $1 AND (ended_at IS NULL OR ended_why <> '') AND expires_at > now()`, buildID).Scan(&until); err != nil {
+SELECT max(until) FROM (
+  SELECT CASE WHEN ended_at IS NULL THEN expires_at ELSE LEAST(expires_at, ended_at + interval '7 days') END AS until
+    FROM build_gateway_demo_links WHERE build_id = $1 AND (ended_at IS NULL OR ended_why <> '')) links
+ WHERE until > now()`, buildID).Scan(&until); err != nil {
 			return err
 		}
 		return s.builds.Keep(ctx, buildID, until)
@@ -152,19 +209,66 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, build_id, artifact, app, platform, created_at, expires_at, starts_left, ended_at, ended_why
+SELECT id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, ended_at, ended_why
   FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (l Link, err error) {
-		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &l.ExpiresAt, &l.StartsLeft, &l.EndedAt, &l.EndedWhy)
+		var expires time.Time
+		var starts int
+		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.EndedAt, &l.EndedWhy)
+		l.setLimits(expires, starts)
 		return l, err
 	})
 	if links == nil {
 		links = []Link{}
 	}
 	return links, err
+}
+
+// Phone is a demo as the one who pays for it sees it.
+type Phone struct {
+	ID       string `json:"id"`
+	LinkID   string `json:"link_id"`
+	BuildID  string `json:"build_id"`
+	App      string `json:"app"`
+	Platform string `json:"platform"`
+	// State is waiting, starting or running.
+	State     Status    `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
+	// PictureAt is when it showed its first picture.
+	PictureAt *time.Time `json:"picture_at,omitempty"`
+}
+
+// Phones returns the demos of a workspace that have not ended, the newest first.
+func (s *Service) Phones(ctx context.Context, workspaceID string) ([]Phone, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT d.id, l.id, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
+ WHERE d.workspace_id = $1 AND d.status <> 'ended' ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	phones, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Phone])
+	if phones == nil {
+		phones = []Phone{}
+	}
+	return phones, err
+}
+
+// EndPhone ends one demo of a workspace, and leaves its link alone. Ending it again changes
+// nothing. It also works while demos are switched off, and for one whose visitor has gone.
+func (s *Service) EndPhone(ctx context.Context, workspaceID, id string) error {
+	var own bool
+	if err := s.pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT FROM build_gateway_demos WHERE id = $1 AND workspace_id = $2)`, id, workspaceID).Scan(&own); err != nil {
+		return err
+	}
+	if !own {
+		return ErrNoDemo
+	}
+	return s.end(ctx, id, EndedByMaker)
 }
 
 // EndLink ends a link and the demo that runs on it. Ending it again changes nothing.

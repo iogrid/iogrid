@@ -31,7 +31,7 @@ type session struct {
 	kick  chan struct{} // run has something to do
 	done  chan struct{}
 
-	idle, run, away, lease time.Duration
+	idle, away, lease time.Duration
 
 	mu       sync.Mutex
 	viewer   *viewer
@@ -51,7 +51,7 @@ type session struct {
 	seen     time.Time // the visitor was there
 	bye      bool      // and has closed the page
 	touched  time.Time // the visitor did something
-	picture  time.Time // the first one was sent to him
+	picture  time.Time // the first one was sent to him, or came while nobody looked
 	warned   string    // the warning that he sees
 	heldTill time.Time // the lease, on our side
 	closed   bool
@@ -82,7 +82,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 	s := &session{
 		hub: h, id: id, epoch: a.Epoch, log: h.log.With(slog.String("demo_id", id)),
 		kick: make(chan struct{}, 1), done: make(chan struct{}), state: a.State, begun: now, seen: now,
-		idle: h.seconds(a.IdleSeconds), run: h.seconds(a.RunSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
+		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
 	s.may(a)
@@ -183,7 +183,8 @@ func (s *session) seenNow() control.Request {
 	return control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.device != nil, Picture: !s.picture.IsZero(), End: s.reason}
 }
 
-// look ends the demo when its time is over, and warns before.
+// look ends a demo that nobody waits for any more, and one that nobody touches where the maker of
+// its link wants that; it warns before. Nothing here ends a phone because of the time that it runs.
 func (s *session) look(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,7 +193,7 @@ func (s *session) look(now time.Time) {
 	}
 	if s.viewer != nil {
 		s.seen = now
-	} else {
+	} else if s.away > 0 { // 0: a Mac works for him, and a closed page ends nothing
 		away := s.away
 		if s.bye {
 			away = min(away, s.hub.seconds(afterBye))
@@ -205,24 +206,20 @@ func (s *session) look(now time.Time) {
 	if s.picture.IsZero() {
 		return
 	}
-	last := s.picture
-	if s.touched.After(last) {
-		last = s.touched
-	}
-	left, still := s.picture.Add(s.run).Sub(now), last.Add(s.idle).Sub(now)
-	before := s.hub.seconds(warnBefore)
 	warning, in := "none", time.Duration(0)
-	switch {
-	case left <= 0:
-		s.endLocked(control.TimeOver)
-		return
-	case still <= 0:
-		s.endLocked(control.Idle)
-		return
-	case still < before && still < left:
-		warning, in = control.Idle, still
-	case left < before:
-		warning, in = control.TimeOver, left
+	if s.idle > 0 {
+		last := s.picture
+		if s.touched.After(last) {
+			last = s.touched
+		}
+		still := last.Add(s.idle).Sub(now)
+		if still <= 0 {
+			s.endLocked(control.Idle)
+			return
+		}
+		if still < s.hub.seconds(warnBefore) {
+			warning, in = control.Idle, still
+		}
 	}
 	if warning != s.warned && (warning != "none" || s.warned != "") {
 		s.warned = warning
@@ -266,9 +263,7 @@ func (s *session) leaves() bool {
 func (s *session) tell(st control.State) (over bool) {
 	s.mu.Lock()
 	s.state = st
-	if st.Away > 0 { // it is another one once a Mac works for him
-		s.away = s.hub.seconds(st.Away)
-	}
+	s.away = s.hub.seconds(st.Away) // none once a Mac works for him
 	if key := changes(st); key != s.shown {
 		s.shown = key
 		s.toViewer(stateMessage(st), false)
@@ -285,7 +280,7 @@ func (s *session) tell(st control.State) (over bool) {
 
 // changes is what has to change in a state before it is told again: seconds go on by themselves.
 func changes(st control.State) string {
-	st.Waited, st.Left = 0, 0
+	st.Waited = 0
 	b, _ := json.Marshal(st)
 	return string(b)
 }
@@ -422,6 +417,11 @@ func (s *session) write(ctx context.Context, v *viewer) {
 func (s *session) firstPicture() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.showsLocked()
+}
+
+// showsLocked: the app is there. Only the first time counts.
+func (s *session) showsLocked() {
 	if s.picture.IsZero() {
 		s.picture = time.Now()
 		s.wake()
@@ -612,7 +612,11 @@ func (s *session) fromDevice(p *wire.Picture) {
 		s.hub.count.pictures.WithLabelValues("wrong").Inc()
 		return
 	}
-	if s.viewer == nil || s.viewer.try.direct { // he has it already
+	if s.viewer == nil { // he has closed the page, and the phone goes on: the start has worked all the same
+		s.showsLocked()
+		return
+	}
+	if s.viewer.try.direct { // he has it already
 		return
 	}
 	dropped, ask := s.viewer.line.picture(p)

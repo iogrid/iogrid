@@ -52,22 +52,22 @@ func (s *Service) Run(ctx context.Context) {
 
 // expire ends what nobody else can: demo-gateway ends its sessions by itself, but not
 // when it is gone. Whoever waits in the line does not lose his place by that: his page cannot
-// come back before the lease is over, so his time to do it begins there. Without the program for
+// come back before the lease is over, so his time to do it begins there. Who has an order keeps his
+// phone also with a closed page: its maker pays for it, and ends it. No row here counts how long
+// a phone has run. Without the program for
 // Android nobody waits for such a phone any more, but whoever has one keeps it.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
-    WHEN NOT $1 OR NOT $7 AND ordered_at IS NULL
+    WHEN NOT $1 OR NOT $5 AND ordered_at IS NULL
          AND (SELECT platform FROM build_gateway_demo_links l WHERE l.id = link_id) = 'android' THEN 'switched_off'
     WHEN device_at IS NOT NULL AND lease_until < now() THEN 'interrupted'
-    WHEN picture_at + $2::interval < now() THEN 'time_over'
-    WHEN GREATEST(viewer_seen_at, lease_until) + CASE WHEN order_id IS NULL THEN $3::interval ELSE $6::interval END < now() THEN 'left'
-    WHEN picture_at IS NULL AND begun_at + $4::interval < now() THEN 'start_failed'
-    WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $5::interval < now() THEN 'no_machine'
+    WHEN order_id IS NULL AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
+    WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
+    WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
   END AS why
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.Run+s.limits.Lease, s.limits.away(false), s.limits.StartWithin, s.limits.WaitFor, s.limits.away(true),
-		s.kits[builds.PlatformAndroid] != nil)
+		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,30 @@ DELETE FROM build_gateway_demo_links l WHERE COALESCE(ended_at, expires_at) < no
    AND NOT EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND NOT d.order_done)`, s.limits.KeepStatistics)
 	}
 	if err == nil {
+		err = s.letGo(ctx)
+	}
+	if err == nil {
 		s.tidied.Store(now)
 	}
 	return err
+}
+
+// letGo gives the results of a build a last day when the last of its links has ended by itself.
+// A link without a last day had them kept for good.
+func (s *Service) letGo(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT DISTINCT build_id FROM build_gateway_demo_links WHERE ended_why <> '' AND ended_at > now() - interval '30 days'`)
+	if err != nil {
+		return err
+	}
+	ended, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ended {
+		if err := s.keep(ctx, id); err != nil && !errors.Is(err, builds.ErrNoSuchFile) && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }

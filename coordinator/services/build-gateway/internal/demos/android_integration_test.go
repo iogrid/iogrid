@@ -101,7 +101,7 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 	}
 	whole, foreign := app(nil), app(nil, "x86_64")
 	make := func(b *builds.Build, artifact string) (string, error) {
-		l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact)
+		l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact, OwnLimits{})
 		if err != nil {
 			return "", err
 		}
@@ -139,7 +139,7 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 func TestAndroidOff(t *testing.T) {
 	e := newEnv(t)
 	b := e.builtFor(builds.PlatformAndroid, maker, "app.apk", string(apktest.Shop.Unsigned()))
-	_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "")
+	_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "", OwnLimits{})
 	refused(t, "a link", err, ErrOff)
 	e.android = true
 	_, first := e.linkAndroid()
@@ -148,8 +148,8 @@ func TestAndroidOff(t *testing.T) {
 	e.android = false
 	_, err = e.pod().Start(bg, second)
 	refused(t, "a start", err, ErrOff)
-	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links WHERE id = $1`, l.ID); left != l.StartsLeft {
-		t.Errorf("%d starts left of %d", left, l.StartsLeft)
+	if left := one[int](e, `SELECT starts_left FROM build_gateway_demo_links WHERE id = $1`, l.ID); left != manyStarts {
+		t.Errorf("%d starts left of %d", left, manyStarts)
 	}
 	_, iphone := e.linkBy("somebody else", other)
 	goesOn := e.start(iphone)

@@ -43,9 +43,10 @@ spec:
     spec:
       serviceAccountName: demo-gateway
       automountServiceAccountToken: false
-      # A pod that stops goes on with the demos it has: a minute more than the preStop hook
-      # and DEMO_GATEWAY_STOP_MINUTES (11).
-      terminationGracePeriodSeconds: 730
+      # A pod that stops goes on with the demos it has, and a phone has no time limit: seven
+      # days, a minute more than the preStop hook and DEMO_GATEWAY_STOP_MINUTES (10080). It is
+      # gone as soon as its last demo has ended.
+      terminationGracePeriodSeconds: 604870
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

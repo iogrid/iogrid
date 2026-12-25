@@ -272,7 +272,7 @@ type Job struct {
 	QueuedAt *time.Time `json:"-"`
 	// TimeoutSecs limits the time from the "running" report of the Mac to the final one:
 	// source, command and results together. 0 if a gateway from before ADR 0003 took the
-	// build; that means DefaultTimeoutSecs.
+	// build; that means DefaultTimeoutSecs. The order of a phone in the browser has NoTimeLimit.
 	TimeoutSecs int `json:"timeout_secs"`
 	// LeaseSecs: the customer has promised to ask for the build at least that often, and
 	// ReapStale cancels it when they do not. 0 if they need not.

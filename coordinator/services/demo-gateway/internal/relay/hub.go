@@ -32,7 +32,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// In seconds. What build-gateway decides (how long a demo runs) comes with its answers.
+// In seconds. None of them is a limit for a phone that runs. What build-gateway decides (how long
+// somebody may be away who waits) comes with its answers.
 const (
 	renewEvery  = 5
 	warnBefore  = 30

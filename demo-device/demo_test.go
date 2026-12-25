@@ -729,6 +729,15 @@ func TestEndsByItself(t *testing.T) {
 	}
 }
 
+// Two years of nanoseconds still fit into a duration. When they do not, the phone ends in the moment in which it starts.
+func TestNoTimeLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), until(63072000))
+	defer cancel()
+	if end, _ := ctx.Deadline(); time.Until(end) < 729*24*time.Hour || ctx.Err() != nil {
+		t.Errorf("it ends in %s: %v", time.Until(end), ctx.Err())
+	}
+}
+
 func TestEnvironment(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app.zip")
 	must(t, os.WriteFile(app, []byte("zip"), 0o600))
@@ -737,6 +746,7 @@ func TestEnvironment(t *testing.T) {
 		"good": {}, "on this machine": {"DEMO_URL", "ws://127.0.0.1:1/x"}, "bad: not encrypted": {"DEMO_URL", "ws://build.example.org/x"},
 		"bad: a name that looks like this machine": {"DEMO_URL", "ws://127.0.0.1.example.org/x"}, "bad: no address": {"DEMO_URL", ""},
 		"bad: no key": {"DEMO_DEVICE_KEY", ""}, "bad: no app": {"DEMO_APP", "/no/app.zip"}, "bad: no time": {"DEMO_SECONDS", "soon"},
+		"a phone without a time limit": {"DEMO_SECONDS", "63072000"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range good {
@@ -752,7 +762,11 @@ func TestEnvironment(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), key) {
 				t.Error("the error has the key")
 			}
-			if err == nil && (s.key != key || seconds != 600) {
+			want := 600
+			if change[0] == "DEMO_SECONDS" {
+				want = 2 * 365 * 24 * 60 * 60
+			}
+			if err == nil && (s.key != key || seconds != want) {
 				t.Errorf("%+v, %d", s, seconds)
 			}
 			if err == nil && os.Getenv("LC_ALL") != "en_US.UTF-8" {

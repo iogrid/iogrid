@@ -391,7 +391,7 @@ func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest
 		return errors.New("android_build.image required")
 	case in.GetCpu() == 0 || in.GetMemoryMib() == 0 || in.GetTimeoutSecs() == 0:
 		return errors.New("android_build.cpu, memory_mib and timeout_secs required")
-	case in.GetMemoryMib() > maxMachineMiB || in.GetTimeoutSecs() > maxBuildSecs:
+	case in.GetMemoryMib() > maxMachineMiB, in.GetTimeoutSecs() > maxBuildSecs && !in.GetDemo(), in.GetTimeoutSecs() > maxDemoSecs:
 		return errors.New("android_build: more memory or time than a machine can have")
 	case w.Labels["build_id"] == "":
 		return errors.New("android_build needs the label build_id")
@@ -404,6 +404,9 @@ func validateAndroidBuild(w *store.Workload, in *workloadsv1.AndroidBuildRequest
 const (
 	maxMachineMiB = 1 << 20
 	maxBuildSecs  = 24 * 60 * 60
+	// maxDemoSecs is builds.NoTimeLimit of build-gateway: a phone in the browser runs until
+	// somebody ends it. As a duration it is far from an overflow.
+	maxDemoSecs = 2 * 365 * 24 * 60 * 60
 )
 
 func mapStoreErr(err error) error {

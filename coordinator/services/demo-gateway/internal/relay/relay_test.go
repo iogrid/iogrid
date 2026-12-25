@@ -132,7 +132,6 @@ func TestSlowVisitor(t *testing.T) {
 	for _, pods := range []int{1, 2} {
 		t.Run(fmt.Sprint(pods, " pods"), func(t *testing.T) {
 			e := newEnv(t)
-			e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = 10_000, 10_000 // a busy machine needs many of these
 			a, b := e.pod(), e.pod()
 			if pods == 1 {
 				b = a
@@ -256,6 +255,7 @@ func TestLine_ShortMessagesHaveAnEnd(t *testing.T) {
 // A visitor who takes nothing at all is gone after a while. The device does not notice.
 func TestVisitorWhoTakesNothing(t *testing.T) {
 	e := newEnv(t)
+	e.gate.answer.State.Away = 15
 	p := e.pod()
 	conn, _, err := websocket.Dial(bg, p.url+"/v1/demos/"+demoID+"/view", &websocket.DialOptions{HTTPClient: small, Subprotocols: []string{wire.Protocol}})
 	if err != nil {
@@ -279,8 +279,9 @@ func TestVisitorWhoTakesNothing(t *testing.T) {
 	e.endsWith(control.Left)
 }
 
-// How long a visitor may be away: whoever has closed the page has 30 s, a phone that sleeps as long
-// as build-gateway says. That time begins with the last sign of him, not when we notice it.
+// How long a visitor may be away who waits for a Mac: whoever has closed the page has 30 s, a phone
+// that sleeps as long as build-gateway says. That time begins with the last sign of him, not when we
+// notice it.
 func TestVisitorIsAway(t *testing.T) {
 	const away = 120 // seconds
 	begin := func(t *testing.T) (*env, *pod) {
@@ -336,15 +337,17 @@ func TestVisitorIsAway(t *testing.T) {
 		}
 		left(e, now, away-5, away+40)
 	})
-	t.Run("a Mac works for him now, so it is less long", func(t *testing.T) {
+	t.Run("a Mac works for him now, and nobody has to stay", func(t *testing.T) {
 		e, p := begin(t)
 		v := e.visitor(p)
 		e.eventually("the state", v.has(`"away_seconds":120`))
-		e.gate.do(func() { e.gate.answer.State.State, e.gate.answer.State.Away = "starting", 60 })
-		e.eventually("the new state", v.has(`"away_seconds":60`))
-		now := time.Now()
-		_ = v.conn.CloseNow()
-		left(e, now, 60, away-20)
+		e.gate.do(func() { e.gate.answer.State.State, e.gate.answer.State.Away = "starting", 0 })
+		e.eventually("the new state", v.has(`"state":"starting"`))
+		_ = v.conn.Close(websocket.StatusGoingAway, "")
+		time.Sleep(2 * away * second)
+		if st := e.gate.state(); st.State != "starting" {
+			t.Errorf("it is %s: %s", st.State, st.Reason)
+		}
 	})
 	t.Run("he is back, and has the whole time again", func(t *testing.T) {
 		e, p := begin(t)
@@ -457,7 +460,6 @@ func TestPace_KeyFrames(t *testing.T) {
 func TestAlive_WithoutPongs(t *testing.T) {
 	const second = 20 * time.Millisecond
 	e := newEnv(t)
-	e.gate.answer.RunSeconds, e.gate.answer.IdleSeconds = 10_000, 10_000
 	p := e.pod(func(o *Options) { o.Second = second })
 	v := e.visitor(p)
 	e.eventually("the visitor is there", v.has(`"t":"demo"`))
@@ -1104,15 +1106,9 @@ func TestJPEG(t *testing.T) {
 }
 
 func TestEnds(t *testing.T) {
-	t.Run("left", func(t *testing.T) {
-		e := newEnv(t)
-		v, d := e.running(e.pod(), e.pod())
-		_ = v.conn.CloseNow()
-		d.closes("the device", websocket.StatusNormalClosure)
-		e.endsWith(control.Left)
-	})
 	t.Run("idle, with a warning that is taken back", func(t *testing.T) {
 		e := newEnv(t)
+		e.gate.answer.IdleSeconds = 60
 		p := e.pod()
 		v, d := e.running(p, p)
 		e.eventually("the warning", v.has(`"warning","reason":"idle"`))
@@ -1139,21 +1135,13 @@ func TestEnds(t *testing.T) {
 		}()
 		e.endsWith(control.Idle)
 	})
-	t.Run("time over, however much he does", func(t *testing.T) {
+	t.Run("idle, with nobody on the page", func(t *testing.T) {
 		e := newEnv(t)
-		e.gate.answer.RunSeconds = 50
-		p := e.pod()
-		v, _ := e.running(p, p)
-		go func() {
-			for i := 0; v.conn.Write(bg, websocket.MessageText, []byte([]string{`{"t":"key","key":"tab"}`, `{"t":"stay"}`}[i%2])) == nil; i++ {
-				time.Sleep(second)
-			}
-		}()
-		v.closes("the visitor", websocket.StatusNormalClosure)
-		e.endsWith(control.TimeOver)
-		if !v.has(`"warning","reason":"time_over","seconds":30`)() {
-			t.Errorf("no warning: %q", v.all())
-		}
+		e.gate.answer.IdleSeconds = 60
+		v, d := e.running(e.pod(), e.pod())
+		_ = v.conn.Close(websocket.StatusGoingAway, "")
+		d.closes("the device", websocket.StatusNormalClosure)
+		e.endsWith(control.Idle)
 	})
 	t.Run("the device says good-bye", func(t *testing.T) {
 		e := newEnv(t)

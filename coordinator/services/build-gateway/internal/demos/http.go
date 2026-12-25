@@ -33,6 +33,8 @@ type HTTP struct {
 //	POST   /v1/builds/{id}/demo-links         make a link (API key)
 //	GET    /v1/builds/{id}/demo-links         the links of a build (API key)
 //	DELETE /v1/builds/{id}/demo-links/{link}  end one (API key)
+//	GET    /v1/demos                          the phones of a workspace that have not ended (API key)
+//	DELETE /v1/demos/{id}                     end one of them (API key)
 //	POST   /v1/demos                          start a demo (the reference of a link)
 //	POST   /v1/demos/{id}/state               where it stands (the key of its visitor)
 //	POST   /internal/v1/demos/{id}/hold       demo-gateway only
@@ -43,6 +45,8 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Post("/v1/builds/{id}/demo-links", h.createLink)
 		r.Get("/v1/builds/{id}/demo-links", h.listLinks)
 		r.Delete("/v1/builds/{id}/demo-links/{link}", h.endLink)
+		r.Get("/v1/demos", h.listPhones)
+		r.Delete("/v1/demos/{id}", h.endPhone)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(limit, h.fromPage)
@@ -58,12 +62,13 @@ func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	var body struct {
 		Artifact string `json:"artifact"`
+		OwnLimits
 	}
 	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) { // the body may be left out
 		bodyError(w, r, err)
 		return
 	}
-	l, err := h.Service.CreateLink(r.Context(), id, chi.URLParam(r, "id"), body.Artifact)
+	l, err := h.Service.CreateLink(r.Context(), id, chi.URLParam(r, "id"), body.Artifact, body.OwnLimits)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -84,6 +89,25 @@ func (h HTTP) listLinks(w http.ResponseWriter, r *http.Request) {
 func (h HTTP) endLink(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
 	if err := h.Service.EndLink(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"), chi.URLParam(r, "link")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h HTTP) listPhones(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	phones, err := h.Service.Phones(r.Context(), id.WorkspaceID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"demos": phones})
+}
+
+func (h HTTP) endPhone(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.IdentityFrom(r.Context())
+	if err := h.Service.EndPhone(r.Context(), id.WorkspaceID, chi.URLParam(r, "id")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -160,7 +184,8 @@ func (h HTTP) hold(w http.ResponseWriter, r *http.Request) {
 }
 
 var statusOf = map[*Refusal]int{
-	ErrOff: http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
+	errOwnLimits: http.StatusBadRequest,
+	ErrOff:       http.StatusServiceUnavailable, ErrBusy: http.StatusServiceUnavailable,
 	ErrNoLink: http.StatusNotFound, ErrNoDemo: http.StatusNotFound,
 	ErrLinkExpired: http.StatusGone, ErrNoStart: http.StatusGone, ErrLinkUsedUp: http.StatusGone, ErrAppGone: http.StatusGone, ErrOver: http.StatusGone,
 	ErrWorkspace: http.StatusTooManyRequests, ErrOneLink: http.StatusTooManyRequests,

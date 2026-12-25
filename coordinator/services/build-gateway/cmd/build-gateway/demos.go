@@ -34,14 +34,16 @@ import (
 //	                                 default Cloudflare's and Google's.
 //	BUILD_GATEWAY_DEMO_ORDERS        demos with a machine at a time, default 1.
 //	BUILD_GATEWAY_DEMO_OPEN          open demos in all, with those that wait, default 20.
-//	BUILD_GATEWAY_DEMO_PER_WORKSPACE, _PER_WORKSPACE_DAY
-//	                                 open ones, and starts in a day; default 2 and 100. Also
-//	                                 of each person who makes links, in all his workspaces.
-//	BUILD_GATEWAY_DEMO_LINK_DAYS, _LINK_STARTS, _LINKS_PER_BUILD
-//	                                 of a link; default 7, 20 and 5.
-//	BUILD_GATEWAY_DEMO_MINUTES, _IDLE_SECONDS, _START_MINUTES, _WAIT_MINUTES
-//	                                 how long a demo lasts, without a touch, until its
-//	                                 picture, and in the line; default 10, 120, 15 and 30.
+//	BUILD_GATEWAY_DEMO_PER_WORKSPACE open ones of a workspace, default 2. Also of each person
+//	                                 who makes links, in all his workspaces.
+//	BUILD_GATEWAY_DEMO_LINKS_PER_BUILD
+//	                                 links that work at a time, default 5.
+//	BUILD_GATEWAY_DEMO_START_MINUTES, _WAIT_MINUTES
+//	                                 how long a start may take until its picture, and how long
+//	                                 a visitor waits for a machine; default 15 and 30.
+//
+// There is no setting for how long a phone runs: it runs until somebody ends it. What a link
+// allows beyond that is up to its maker, see demos.OwnLimits.
 //
 // Demos need the database, the object store and the key for secrets.
 func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, validator auth.Validator) func(chi.Router) {
@@ -57,15 +59,12 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		Pool: pool, Builds: svc, Logger: logger, On: on,
 		PageURL: page, DeviceURL: os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"),
 		Limits: demos.Limits{
-			Orders:       int(numberEnv(logger, "BUILD_GATEWAY_DEMO_ORDERS")),
-			Open:         int(numberEnv(logger, "BUILD_GATEWAY_DEMO_OPEN")),
-			OpenPerSpace: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_PER_WORKSPACE")), DayPerSpace: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_PER_WORKSPACE_DAY")),
-			LinkLife:   time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINK_DAYS")) * 24 * time.Hour,
-			LinkStarts: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINK_STARTS")), LinksPerBuild: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINKS_PER_BUILD")),
-			Run:         time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_MINUTES")) * time.Minute,
-			Idle:        time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_IDLE_SECONDS")) * time.Second,
-			StartWithin: time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_START_MINUTES")) * time.Minute,
-			WaitFor:     time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_WAIT_MINUTES")) * time.Minute,
+			Orders:        int(numberEnv(logger, "BUILD_GATEWAY_DEMO_ORDERS")),
+			Open:          int(numberEnv(logger, "BUILD_GATEWAY_DEMO_OPEN")),
+			OpenPerSpace:  int(numberEnv(logger, "BUILD_GATEWAY_DEMO_PER_WORKSPACE")),
+			LinksPerBuild: int(numberEnv(logger, "BUILD_GATEWAY_DEMO_LINKS_PER_BUILD")),
+			StartWithin:   time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_START_MINUTES")) * time.Minute,
+			WaitFor:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_WAIT_MINUTES")) * time.Minute,
 		},
 	}
 	var err error
