@@ -326,7 +326,7 @@ Fields of `POST /v1/builds`:
 | `source` | `git` (default) or `upload` |
 | `git_url`, `git_ref` | with `git`: a public `https://` address without a login, and a branch, tag or commit |
 | `xcode_version` | one of the list; without it the one that `resolves_to` names there |
-| `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
+| `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`, and those in `env_vars` not with `DEMO_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `timeout_secs` | limit for the build from `running` to its end: source, command and results together. 60 to 7200, default 3600 |
 | `lease_secs` | you promise to ask for the build at least this often, 10 to 3600, and ioGrid cancels it when you do not, one and a half times that long after your last request. `GET /v1/builds/{id}` counts, and opening the log does; a log that stays open does not. The time before the source is there does not count. Left out: nobody has to ask. The tool sends 300 |

@@ -1286,7 +1286,7 @@ func validateSubmit(req *SubmitRequest) error {
 	if req.TimeoutSecs < minTimeoutSecs || req.TimeoutSecs > maxTimeoutSecs {
 		return &ErrValidation{Field: "timeout_secs", Message: fmt.Sprintf("must be from %d to %d", minTimeoutSecs, maxTimeoutSecs)}
 	}
-	if err := validateEnv(req.EnvVars, req.Secrets); err != nil {
+	if err := validateEnv(req.EnvVars, req.Secrets, req.DemoID != ""); err != nil {
 		return err
 	}
 	return validateArtifactPaths(req.ArtifactPaths)
@@ -1317,8 +1317,9 @@ func validatePlatform(req *SubmitRequest) error {
 	return nil
 }
 
-// validateEnv names the variable that is wrong, and never its value.
-func validateEnv(env, secrets map[string]string) error {
+// validateEnv names the variable that is wrong, and never its value. demo: the order is ours, for a
+// demo in the browser.
+func validateEnv(env, secrets map[string]string, demo bool) error {
 	total, lines := 0, 0
 	for _, value := range secrets {
 		lines += strings.Count(value, "\n") + 1
@@ -1336,6 +1337,9 @@ func validateEnv(env, secrets map[string]string) error {
 				problem = "is not a name for a variable (A-Z a-z 0-9 _, not beginning with a digit)"
 			case strings.HasPrefix(name, "IOGRID_"):
 				problem = "is reserved: IOGRID_-prefixed names are ours"
+			case field == "env_vars" && strings.HasPrefix(name, "DEMO_") && !demo:
+				// By them a machine knows the order of a demo, which builds nothing and gets no tools for it.
+				problem = "is reserved: DEMO_-prefixed variables are those of our demos in the browser; give it another name"
 			case strings.Contains(value, "\x00"):
 				problem = "contains a NUL character"
 			case field == "secrets" && len(strings.TrimSpace(value)) < minSecretLen:

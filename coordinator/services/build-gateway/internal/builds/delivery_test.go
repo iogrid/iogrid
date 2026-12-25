@@ -530,6 +530,7 @@ func TestSubmit_ValidationOfTheNewFields(t *testing.T) {
 		"unknown source":       {func(r *builds.SubmitRequest) { r.Source = "ftp" }, "source"},
 		"both sources":         {func(r *builds.SubmitRequest) { r.Source = "upload" }, "source"},
 		"name of a variable":   {func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"A;rm -rf": "x"} }, "env_vars"},
+		"name of our demos":    {func(r *builds.SubmitRequest) { r.EnvVars = map[string]string{"DEMO_ID": "pw12345"} }, "env_vars"},
 		"reserved secret":      {func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"IOGRID_X": "pw12345"} }, "secrets"},
 		"short secret":         {func(r *builds.SubmitRequest) { r.Secrets = map[string]string{"A": "abc"} }, "secrets"},
 		"in both": {func(r *builds.SubmitRequest) {

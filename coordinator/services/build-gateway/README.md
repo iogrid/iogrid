@@ -96,7 +96,7 @@ Notes:
 - `xcode_version` is restricted to the approved list returned by `GET /v1/xcode-versions` (`internal/xcode`). `latest` or nothing is the default named there.
 - `signing_team_id` is optional and reaches the build as `IOGRID_SIGNING_TEAM_ID`.
 - `lease_secs` is optional: the customer promises to ask for the build at least that often, and it is cancelled when they do not. Without it nobody has to ask.
-- Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values.
+- Names in `env_vars` and `secrets` may NOT start with `IOGRID_` — that prefix is reserved for gateway-injected values. Names in `env_vars` may NOT start with `DEMO_` either: by those a machine knows the order of a demo.
 - `webhook_url` requires the `pro` or `enterprise` plan; the secret must be at least 16 characters.
 
 ### Submit response (202 Accepted)
