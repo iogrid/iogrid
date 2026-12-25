@@ -34,7 +34,7 @@ test.beforeAll(async ({ browser: b }) => {
   browser = b;
   grid = await startInstallation([]);
   // Where the operator has the cluster, the test has the folder of the website.
-  writeFileSync(path.join(tmp, "kubectl"), '#!/bin/sh\necho "$@" >> "$CALLS"\nwhile [ "$1" != -- ]; do shift; done\nshift\ncd "$SITE" && exec "$@"\n');
+  writeFileSync(path.join(tmp, "kubectl"), '#!/bin/sh\nprintf "%s " "$@" >> "$CALLS"\nwhile [ "$1" != -- ]; do shift; done\nshift\ncd "$SITE" && exec "$@"\n');
   chmodSync(path.join(tmp, "kubectl"), 0o755);
 });
 test.afterEach(async ({}, info) => {
@@ -140,7 +140,8 @@ test("a stranger and an invited person read the same, and only one of them gets 
   // Everything that is not her address, at both doors. Each gets the answer of everybody.
   const [name, domain] = ANN.split("@");
   for (const address of [`${name}+x@${domain}`, `${name}@sub.${domain}`, `${name!.replace("a", "\u0430")}@${domain}`]) {
-    await askForLink(stranger, address);
+    // A browser sends no address with a letter outside ASCII before the @.
+    if (/^[\x20-\x7e]+$/.test(address)) expect(await askForLink(stranger, address)).toBe(read);
     expect((await atTheApi("magic-link/request", { email: address })).status).toBe(200);
   }
   expect((await atTheApi("magic-link/request", { email: STRANGER })).status).toBe(200);

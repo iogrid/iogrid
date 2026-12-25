@@ -333,10 +333,11 @@ async function main() {
   other.stop();
 
   // The operator's program for a ready link, in the pod: with the settings of the
-  // server, and in its folder.
+  // server, and in its folder. For Next.js 127.0.0.1 is localhost, also in a link.
+  const site = base.replace("127.0.0.1", "localhost");
   const readyLink = (env, ...args) =>
     new Promise((done) =>
-      execFile(process.execPath, ["sign-in-link.cjs", ...args], { cwd: built.site, env: { AUTH_URL: base, ...env, IOGRID_IDENTITY_SVC_URL: id.url } }, (err, out, says) =>
+      execFile(process.execPath, ["sign-in-link.cjs", ...args], { cwd: built.site, env: { AUTH_URL: site, ...env, IOGRID_IDENTITY_SVC_URL: id.url } }, (err, out, says) =>
         done({ code: err?.code ?? 0, link: out.trim(), says: says.trim() })));
   if (app === "web") {
     const link = await browser(base).ask();
@@ -353,7 +354,7 @@ async function main() {
     id.invited = ["person@example.org"];
     const made = await readyLink(files, " Person@Example.org", "168", "/provider?tab=1");
     const through = made.link ? await browser(base).open(made.link) : {};
-    check("a ready link signs a person in, with the settings and the database of the server", made.code === 0 && through.user?.email === "person@example.org" && through.problem?.endsWith(`to ${base}/provider?tab=1`), `${made.says}; ${through.problem}`);
+    check("a ready link signs a person in, with the settings and the database of the server", made.code === 0 && through.user?.email === "person@example.org" && through.problem?.endsWith(`to ${site}/provider?tab=1`), `${made.says}; ${through.problem}`);
     check("beside the link it says only until when", /^good once, until 20\S+Z$/.test(made.says), made.says);
     for (const [what, args, why] of [
       ["an address that is not invited", ["stranger@example.org", "1", "/customer"], "not invited"],
