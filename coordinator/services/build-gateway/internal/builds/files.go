@@ -308,7 +308,7 @@ func (s *Service) away(key string, why error) error {
 	return ErrStoreAway
 }
 
-// checkArchive is for a result that is an .ipa or .zip. It returns an *archive.Problem
+// checkArchive is for a result that isArchive. It returns an *archive.Problem
 // if nobody should unpack it.
 func (s *Service) checkArchive(ctx context.Context, key string) error {
 	select {
@@ -322,7 +322,11 @@ func (s *Service) checkArchive(ctx context.Context, key string) error {
 		return s.away(key, err)
 	}
 	defer f.Close()
-	err = archive.Check(f, size, isIPA(key))
+	if isAndroidPackage(key) {
+		err = archive.CheckAndroid(f, size)
+	} else {
+		err = archive.Check(f, size, isIPA(key))
+	}
 	var problem *archive.Problem
 	if err != nil && !errors.As(err, &problem) {
 		return s.away(key, err)
@@ -332,8 +336,13 @@ func (s *Service) checkArchive(ctx context.Context, key string) error {
 
 func isIPA(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".ipa") }
 
+func isAndroidPackage(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".apk") || strings.HasSuffix(name, ".aab")
+}
+
 func isArchive(name string) bool {
-	return isIPA(name) || strings.HasSuffix(strings.ToLower(name), ".zip")
+	return isIPA(name) || isAndroidPackage(name) || strings.HasSuffix(strings.ToLower(name), ".zip")
 }
 
 // remove deletes an object that turned out not to be needed.
@@ -793,7 +802,8 @@ type JobDetails struct {
 	Secrets       map[string]string `json:"secrets"`
 	ArtifactPaths []string          `json:"artifact_paths"`
 	TimeoutSecs   int               `json:"timeout_secs"`
-	XcodeVersion  string            `json:"xcode_version"`
+	// XcodeVersion is empty for Android.
+	XcodeVersion string `json:"xcode_version,omitempty"`
 }
 
 // Job returns the details of a build for the Mac that is about to get it.
@@ -823,11 +833,13 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 	if err != nil {
 		return nil, err
 	}
-	version, _, _ := xcode.Resolve(b.XcodeVersion)
 	job := &JobDetails{
 		Source: b.Source, SourceSHA256: b.SourceSHA256, SourceSize: b.SourceSize,
 		Env: map[string]string{}, Secrets: map[string]string{}, ArtifactPaths: append([]string{}, b.ArtifactPaths...),
-		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), XcodeVersion: version,
+		TimeoutSecs: cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs),
+	}
+	if b.Platform != PlatformAndroid {
+		job.XcodeVersion, _, _ = xcode.Resolve(b.XcodeVersion)
 	}
 	maps.Copy(job.Env, b.EnvVars)
 	maps.Copy(job.Secrets, secrets)

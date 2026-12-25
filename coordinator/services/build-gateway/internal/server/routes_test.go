@@ -31,6 +31,11 @@ func newTestServer(t *testing.T) (*httptest.Server, *testHooks) {
 
 func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHooks) {
 	t.Helper()
+	return newTestServerWith(t, st, false)
+}
+
+func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.Server, *testHooks) {
+	t.Helper()
 	disp := workloadclient.NewInMemory(nil)
 	storage := s3artifact.NewInMemory()
 	rec := webhook.NewRecorder()
@@ -45,6 +50,7 @@ func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHook
 		Webhooks:   rec,
 		Sealer:     sealer,
 		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},
+		Android:    android,
 	})
 	v := auth.NewStaticValidator()
 	v.Add("api-key-free", auth.Identity{WorkspaceID: "ws-free", Plan: "free"})

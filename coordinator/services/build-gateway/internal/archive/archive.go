@@ -1,5 +1,5 @@
-// Package archive checks an .ipa or .zip that a build returns, before anybody can
-// download it.
+// Package archive checks an .ipa, .apk, .aab or .zip that a build returns, before anybody
+// can download it.
 //
 // The build ran in the hands of the customer or of a dependency of theirs, and what it
 // returns is unpacked elsewhere: on a phone, on the Mac that signs it, by a scanner. A
@@ -165,10 +165,15 @@ func check(most limits, f io.ReadSeeker, size int64, app bool) error {
 	return c.files(entries, listStart)
 }
 
+// CheckAndroid reads the whole .apk or .aab, size bytes long: see android.go.
+func CheckAndroid(f io.ReadSeeker, size int64) error { return checkAndroid(usual, f, size) }
+
 type checker struct {
 	f       io.ReadSeeker
 	size    uint64
 	app     bool
+	android bool
+	signed  uint64 // where the signature of Android begins, 0 if there is none
 	most    limits
 	damaged string        // the word for a file that cannot be unpacked, NotAnApp if empty
 	inflate io.ReadCloser // used again for each file
@@ -416,9 +421,13 @@ func oldName(raw string) string {
 // does, so an app with Info.plist and info.plist is another one there than on the Mac
 // where somebody looked through it.
 func paths(entries []entry) error {
-	kinds := make(map[string]kind, len(entries))
 	fold := cases.Fold()
-	onDisk := func(name string) string { return norm.NFC.String(fold.String(norm.NFD.String(name))) }
+	return pathsOn(entries, func(name string) string { return norm.NFC.String(fold.String(norm.NFD.String(name))) })
+}
+
+// pathsOn is paths for a disk that takes two names for one if onDisk is the same for both.
+func pathsOn(entries []entry, onDisk func(name string) string) error {
+	kinds := make(map[string]kind, len(entries))
 	for i := range entries {
 		e := &entries[i]
 		names := []string{onDisk(e.path)}
@@ -553,13 +562,19 @@ func (c *checker) file(r *bufio.Reader, e *entry, room uint64, packedTo *bufio.W
 		return c.broken(e)
 	}
 
-	behind := problem(Ambiguous, "something stands behind %.100q", e.raw)
-	if room-e.packed > longestDesc {
+	behind, most := problem(Ambiguous, "something stands behind %.100q", e.raw), uint64(longestDesc)
+	if c.android {
+		most += longestFilling
+	}
+	if room-e.packed > most {
 		return behind // before it is read: it can be as long as the archive
 	}
 	d, err := read(r, room-e.packed)
 	if err != nil {
 		return err
+	}
+	if c.android {
+		d = unfilled(d, e, c.signed == e.start+fileLen+names+extras+e.packed+uint64(len(d)))
 	}
 	if !later && len(d) == 0 || later && e.described(d) {
 		return nil
@@ -589,8 +604,8 @@ func (e *entry) described(d []byte) bool {
 // as one with an app for the Mac, may have links that stay inside.
 func (c *checker) link(e *entry, target string) error {
 	dir := path.Dir(e.path)
-	if c.app || inPhoneApp(e.path) {
-		return problem(UnsafePath, "the link %.100q, and an app for iOS has none", e.raw)
+	if c.app || c.android || inPhoneApp(e.path) {
+		return problem(UnsafePath, "the link %.100q, and an app for a phone has none", e.raw)
 	}
 	// Up only at the beginning: after a name it depends on where that leads.
 	parts, up := strings.Split(target, "/"), 0

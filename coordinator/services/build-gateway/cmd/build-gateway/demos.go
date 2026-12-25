@@ -37,14 +37,7 @@ import (
 //
 // Demos need the database, the object store and the key for secrets.
 func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, validator auth.Validator) func(chi.Router) {
-	on := false
-	switch v := strings.TrimSpace(os.Getenv("BUILD_GATEWAY_DEMOS")); v {
-	case "", "off":
-	case "on":
-		on = true
-	default:
-		refuse(logger, "BUILD_GATEWAY_DEMOS must be on or off")
-	}
+	on := onOff(logger, "BUILD_GATEWAY_DEMOS")
 	if pool == nil {
 		if on {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs DATABASE_URL")
@@ -91,6 +84,18 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
 	return h.Mount
+}
+
+// onOff reads a switch that is off without a word.
+func onOff(logger *slog.Logger, name string) bool {
+	switch strings.TrimSpace(os.Getenv(name)) {
+	case "", "off":
+		return false
+	case "on":
+		return true
+	}
+	refuse(logger, name+" must be on or off")
+	return false
 }
 
 func refuse(logger *slog.Logger, why string) {

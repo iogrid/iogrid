@@ -69,6 +69,30 @@ func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	}
 }
 
+func TestNATSEmitter_NamesThePlatform(t *testing.T) {
+	for platform, want := range map[string][2]string{
+		"":        {"BILLING.metering.ios_build", "IOS_BUILD"},
+		"ios":     {"BILLING.metering.ios_build", "IOS_BUILD"},
+		"android": {"BILLING.metering.android_build", "ANDROID_BUILD"},
+		"windows": {},
+	} {
+		pub := &capturingPublisher{}
+		err := (&NATSEmitter{Pub: pub}).Emit(context.Background(), Event{BuildID: "b", Platform: platform, BillableMinutes: 1})
+		if (err != nil) != (want[0] == "") {
+			t.Fatalf("%q: %v", platform, err)
+		}
+		var got BillingWireEvent
+		if err == nil {
+			if err := json.Unmarshal(pub.data, &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if pub.subject != want[0] || got.WorkloadType != want[1] {
+			t.Errorf("%q goes out as %q, %q; want %q", platform, pub.subject, got.WorkloadType, want)
+		}
+	}
+}
+
 // A nil publisher (NATS_URL unset path mid-construction) must not panic.
 func TestNATSEmitterNilPublisherIsNoop(t *testing.T) {
 	em := &NATSEmitter{}

@@ -13,6 +13,7 @@ package metering
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -22,9 +23,11 @@ import (
 // stays readable in build terms (build_id, billable_minutes) while the wire
 // carries what billing-svc's consumer expects (workload_id, cost_cents, …).
 type Event struct {
-	BuildID         string    `json:"build_id"`
-	WorkspaceID     string    `json:"workspace_id"`
-	AttemptID       string    `json:"attempt_id,omitempty"`
+	BuildID string `json:"build_id"`
+	// Platform is "ios", also if it is empty, or "android".
+	Platform    string `json:"platform,omitempty"`
+	WorkspaceID string `json:"workspace_id"`
+	AttemptID   string `json:"attempt_id,omitempty"`
 	// ProviderID is the daemon that ran the build — the earnings the metered
 	// minutes credit against (#744). Empty → billing-svc writes a usage_event
 	// with no provider, so it never shows on any /provide earnings card.
@@ -78,11 +81,28 @@ func (e *InMemory) Events() []Event {
 
 // Subject is the BILLING JetStream subject billing-svc subscribes to via
 // `BILLING.metering.>` (natsconn.Metering). Keep the prefix in sync.
-const Subject = "BILLING.metering.ios_build"
+const (
+	Subject        = "BILLING.metering.ios_build"
+	SubjectAndroid = "BILLING.metering.android_build"
+)
 
 // WireWorkloadType is the workload_type slug billing-svc stores on the
 // usage_event row and that providers-svc buckets earnings by.
-const WireWorkloadType = "IOS_BUILD"
+const (
+	WireWorkloadType        = "IOS_BUILD"
+	WireWorkloadTypeAndroid = "ANDROID_BUILD"
+)
+
+// wireNames fails for a platform that has no price: it must not pass for another one.
+func wireNames(platform string) (subject, workloadType string, err error) {
+	switch platform {
+	case "", "ios":
+		return Subject, WireWorkloadType, nil
+	case "android":
+		return SubjectAndroid, WireWorkloadTypeAndroid, nil
+	}
+	return "", "", fmt.Errorf("metering: a build for %q has no price", platform)
+}
 
 // ProviderShareCentsPerMinute is the provider's cut of one billed build-minute,
 // in cents. Mirrors vpn-svc's provider-share rating (the earnings card sums the
@@ -109,12 +129,12 @@ type BillingWireEvent struct {
 // build id doubles as the workload id (billing dedupes on workload_id), the
 // quantity is billed minutes, and the cost is the provider's share of those
 // minutes — the number /provide earnings sums.
-func toWire(ev Event) BillingWireEvent {
+func toWire(ev Event, workloadType string) BillingWireEvent {
 	return BillingWireEvent{
 		WorkloadID:   ev.BuildID,
 		WorkspaceID:  ev.WorkspaceID,
 		ProviderID:   ev.ProviderID,
-		WorkloadType: WireWorkloadType,
+		WorkloadType: workloadType,
 		Quantity:     ev.BillableMinutes,
 		CostCents:    ev.BillableMinutes * ProviderShareCentsPerMinute,
 		Currency:     "USD",
@@ -140,9 +160,13 @@ func (n *NATSEmitter) Emit(ctx context.Context, ev Event) error {
 	if n == nil || n.Pub == nil {
 		return nil
 	}
-	body, err := json.Marshal(toWire(ev))
+	subject, workloadType, err := wireNames(ev.Platform)
 	if err != nil {
 		return err
 	}
-	return n.Pub.Publish(ctx, Subject, body)
+	body, err := json.Marshal(toWire(ev, workloadType))
+	if err != nil {
+		return err
+	}
+	return n.Pub.Publish(ctx, subject, body)
 }
