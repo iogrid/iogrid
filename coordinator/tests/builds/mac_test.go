@@ -44,7 +44,12 @@ type mac struct {
 func (w *world) mac(t *testing.T, builds int) *mac {
 	t.Helper()
 	// Two machines with one name and one owner would be the same one.
-	m := &mac{w: w, dir: t.TempDir(), owner: w.user(t)}
+	return w.macOf(t, w.user(t), builds)
+}
+
+func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
+	t.Helper()
+	m := &mac{w: w, dir: t.TempDir(), owner: owner}
 	for _, name := range []string{"tart", "softnet", "sudo", "ifconfig", "df", "launchctl"} {
 		if err := os.Symlink(w.standIn, filepath.Join(m.dir, name)); err != nil {
 			t.Fatal(err)

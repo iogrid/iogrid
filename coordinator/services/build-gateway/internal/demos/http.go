@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -42,7 +44,7 @@ type HTTP struct {
 func (h HTTP) Mount(r chi.Router) {
 	limit := middleware.Timeout(time.Minute)
 	r.Group(func(r chi.Router) {
-		r.Use(limit, auth.Middleware(h.Validator, writeError))
+		r.Use(limit, auth.Middleware(h.Validator, writeError), onlyText)
 		r.Post("/v1/builds/{id}/demo-links", h.createLink)
 		r.Get("/v1/builds/{id}/demo-links", h.listLinks)
 		r.Put("/v1/builds/{id}/demo-links/{link}", h.setLimits)
@@ -51,13 +53,26 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Delete("/v1/demos/{id}", h.endPhone)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(limit, h.fromPage)
+		r.Use(limit, h.fromPage, onlyText)
 		for path, call := range map[string]http.HandlerFunc{"/v1/demos": h.start, "/v1/demos/{id}/state": h.state} {
 			r.Post(path, call)
 			r.Options(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		}
 	})
 	r.With(limit).Post("/internal/v1/demos/{id}/hold", h.hold)
+}
+
+// onlyText answers for an id that no database takes for a text: nobody has it.
+func onlyText(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"id", "link"} {
+			if v := chi.URLParam(r, name); !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+				writeError(w, http.StatusNotFound, "not_found", "there is nothing with this id")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h HTTP) createLink(w http.ResponseWriter, r *http.Request) {

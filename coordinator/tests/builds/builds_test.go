@@ -74,15 +74,14 @@ func TestBuilds(t *testing.T) {
 		{"AndroidApp", androidApp},
 		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
+		{"NoCredit", noCredit},
+		{"BillingAway", billingAway},
+		{"OwnMac", ownMac},
+		{"PhoneUsesUpItsCredit", phoneUsesUp},
+		// The last one: it looks at what all the others left behind.
+		{"Books", books},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
-	}
-	w.billing.mu.Lock()
-	defer w.billing.mu.Unlock()
-	for _, all := range w.billing.charges {
-		if len(all) != 1 {
-			t.Errorf("one build was paid %d times: %+v", len(all), all)
-		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -271,17 +270,6 @@ func foreignMac(t *testing.T, ours, stranger *mac, p *project) {
 	}
 }
 
-// paid checks that the customer pays the owner of this Mac for the build.
-func (w *world) paid(t *testing.T, build string, m *mac) {
-	t.Helper()
-	eventually(t, "the bill", func() bool { return len(w.billing.of(build)) != 0 })
-	for _, c := range w.billing.of(build) {
-		if c.CustomerWallet != w.customer.wallet || c.ProviderWallet != m.owner.wallet || c.ConsumedAtomic == 0 {
-			t.Errorf("bill = %+v, want one from %s to %s", c, w.customer.wallet, m.owner.wallet)
-		}
-	}
-}
-
 // nothingLeft checks that none of the texts is in the database of s or in what it
 // printed.
 func (s *service) nothingLeft(t *testing.T, texts ...string) {
@@ -390,6 +378,8 @@ func queueAndCancel(t *testing.T, w *world) {
 	if n := m.begun(t); n != 2 {
 		t.Errorf("%d builds began, want 2", n)
 	}
+	w.paid(t, id, m) // up to its end
+	w.free(t, third)
 	m.nothingLeft(t, code)
 }
 
@@ -552,24 +542,7 @@ func orderedTwice(t *testing.T, w *world) {
 	key := random()
 	order := func(command string) (code int, id, answer string) {
 		t.Helper()
-		req, err := http.NewRequest("POST", w.front.build+"/v1/builds",
-			strings.NewReader(`{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"`+command+`"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+w.apiKey)
-		req.Header.Set("Idempotency-Key", key)
-		resp, err := w.client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		var out struct {
-			BuildID string `json:"build_id"`
-		}
-		_ = json.Unmarshal(raw, &out)
-		return resp.StatusCode, out.BuildID, string(raw)
+		return w.order(t, key, command)
 	}
 	code, first, answer := order("make")
 	if code != 202 || first == "" {
@@ -589,6 +562,30 @@ func orderedTwice(t *testing.T, w *world) {
 	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+first, ""); code != 202 {
 		t.Fatalf("cancel: %d %s", code, body)
 	}
+	w.free(t, first)
+}
+
+// order posts a build with an Idempotency-Key.
+func (w *world) order(t *testing.T, key, command string) (code int, id, answer string) {
+	t.Helper()
+	req, err := http.NewRequest("POST", w.front.build+"/v1/builds",
+		strings.NewReader(`{"git_url":"https://example.com/app.git","git_ref":"main","build_command":"`+command+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+w.apiKey)
+	req.Header.Set("Idempotency-Key", key)
+	resp, err := w.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out struct {
+		BuildID string `json:"build_id"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return resp.StatusCode, out.BuildID, string(raw)
 }
 
 var itsLines = regexp.MustCompile(`^\d\d:\d\d:\d\d \[iogrid\] `)

@@ -413,7 +413,8 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 			build.ready(t)
 			for platform, workload := range map[string]string{"ios": "IOS_BUILD", "android": "ANDROID_BUILD"} {
 				id := finishBuild(t, build, platform, buildProvider)
-				want[id] = fmt.Sprintf("%s %s %s 1 ", workload, workspace, buildProvider)
+				// What its owner earns stands in the ledger, so the usage names no Mac and no price.
+				want[id] = fmt.Sprintf("%s %s 1 0", workload, workspace)
 			}
 		case "proxy-gateway":
 			proxy.start(t, name)

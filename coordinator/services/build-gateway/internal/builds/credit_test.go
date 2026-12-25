@@ -292,6 +292,30 @@ func TestCredit_CancelledWhileItIsReserved(t *testing.T) {
 	}
 }
 
+// The same order was sent again, and the second request was faster than the answer to the first.
+func TestCredit_OnlyTheFirstAnswerCounts(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 10*credit.Grid)
+	order, once := minutesOf(keyed("k-1"), 600), true
+	e.credit.Lose(func(step, _ string, done bool) error {
+		if step == credittest.Reserve && done && once {
+			once = false
+			e.disp.FailNextSubmit(errors.New("connection refused"))
+			if b, err := e.submit2("ws-1", order); err != nil || b.Status != builds.StatusQueued {
+				t.Errorf("the second request: %+v, %v", b, err)
+			}
+		}
+		return nil
+	})
+	b, err := e.submit2("ws-1", order)
+	if err != nil || b.Status != builds.StatusQueued || len(e.disp.Submissions()) != 0 {
+		t.Fatalf("handed over by both: %+v, %v", b, err)
+	}
+	if h := e.credit.Hold(b.ID); h.Changes != 1 || e.credit.Available("ws-1") != 5*credit.Grid {
+		t.Fatalf("%+v, left %s", h, e.credit.Available("ws-1"))
+	}
+}
+
 // Before each hand-over billing-svc is asked whether the credit is still good.
 func TestCredit_NotGoodAnyMore(t *testing.T) {
 	for name, c := range map[string]struct {
