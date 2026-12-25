@@ -143,7 +143,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await start.click();
     await expect(page.getByRole("status").first()).toHaveText(/next one in the line|free Mac/);
     await expect(page.getByText(/You have waited 0:0[2-9]/)).toBeVisible();
-    await expect(page.getByText("We have not measured yet").or(page.getByText(/last (start|\d+ starts) took/)).first()).toBeVisible();
+    await expect(page.getByText(/^(Once a Mac works for you, the|The) start can take up to 4 minutes\./)).toBeVisible();
     await expect.poll(() => keepsTheScreenOn(page)).toBe(true);
     await expect(page.getByText(options.isMobile ? /^Stay on this page: it keeps your screen on\. .* or the demo ends\.$/ : /^Leave this page open\./)).toBeVisible();
     await accessible(page, "while it waits");

@@ -23,10 +23,9 @@ type State struct {
 	Builds *int `json:"builds_before,omitempty"`
 	// Waited is how long ago he pressed "Start".
 	Waited int `json:"waited_seconds"`
-	// Typical is the middle of what the last starts took, from the begin on a Mac to the
-	// picture, and OfStarts how many those are. Without any there is no number.
-	Typical  int `json:"typical_start_seconds,omitempty"`
-	OfStarts int `json:"typical_of_starts,omitempty"`
+	// UpTo is how long a start can take, from the begin on a Mac to the first picture. It is
+	// there as long as he waits for that.
+	UpTo int `json:"start_up_to_seconds,omitempty"`
 	// Left is how long a running demo still lasts.
 	Left int `json:"left_seconds,omitempty"`
 	// Away is how long the visitor may be away, and his place or his demo is kept.
@@ -206,9 +205,19 @@ SELECT d.status, d.reason, l.app, d.order_id IS NOT NULL, d.ordered_at IS NOT NU
 	case Waiting:
 		st.Place = before + 1
 	}
+	// All but one of the last ten starts took no longer than this.
+	var starts int
 	err = q.QueryRow(ctx, `
-SELECT count(*), COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
+SELECT count(*), COALESCE(percentile_disc(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM picture_at - begun_at)), 0)::int
   FROM (SELECT picture_at, begun_at FROM build_gateway_demos
-         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 20) t`).Scan(&st.OfStarts, &st.Typical)
+         WHERE picture_at IS NOT NULL AND begun_at IS NOT NULL ORDER BY picture_at DESC LIMIT 10) t`).Scan(&starts, &st.UpTo)
+	if starts < 10 {
+		st.UpTo = max(st.UpTo, freshStart)
+	}
 	return st, err
 }
+
+// freshStart is what a start takes on a Mac whose machine has never started an iPhone, in
+// seconds: 219 were measured. Few starts say nothing about the next one, so until there are ten
+// nobody hears less.
+const freshStart = 240

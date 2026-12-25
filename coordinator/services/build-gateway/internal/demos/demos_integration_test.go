@@ -32,7 +32,7 @@ func TestDemo_WholeWay(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	d := e.start(reference)
-	if d.State.State != Waiting || d.Place != 1 || d.Machine || d.App != "Shop" || d.Typical != 0 {
+	if d.State.State != Waiting || d.Place != 1 || d.Machine || d.App != "Shop" || d.UpTo != 240 {
 		t.Fatalf("%+v", d)
 	}
 	e.round()
@@ -1767,19 +1767,43 @@ func TestOrder_ForADemoThatHasJustEnded(t *testing.T) {
 	}
 }
 
-// The time that the page tells is measured: the middle of the last starts, or nothing. The
-// time in which builds of others went first is not in it: that is different each time.
-func TestTypicalStart(t *testing.T) {
+// How long a start can take comes from the last ten, but for the longest of them. Until there are
+// ten nobody hears less than what a new machine takes. The time in which builds of others went first
+// is not in it: that is different each time.
+func TestHowLongAStartCanTake(t *testing.T) {
 	e := newEnv(t)
 	e.limits = Limits{OpenPerSpace: 100}
-	for _, secs := range []int{100, 300, 200} {
-		_, r := e.link(maker)
-		d := e.start(r)
-		e.sql(`UPDATE build_gateway_demos SET ordered_at = now() - interval '1 hour', begun_at = now() - make_interval(secs => $2), picture_at = now(), status = 'ended', order_done = TRUE WHERE id = $1`, d.ID, secs)
-	}
 	_, r := e.link(maker)
-	if d := e.start(r); d.Typical != 200 || d.OfStarts != 3 {
-		t.Errorf("%+v", d)
+	d := e.start(r)
+	n := 0
+	started := func(seconds ...int) {
+		for _, s := range seconds {
+			n++
+			e.sql(`INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, status, order_done, ordered_at, begun_at, picture_at)
+SELECT 'old' || $1::int, link_id, workspace_id, person, '', 'ended', TRUE, now() - interval '1 hour', p - make_interval(secs => $2), p
+  FROM (SELECT *, now() - interval '1 day' + $1::int * interval '1 minute' AS p FROM build_gateway_demos WHERE id = $3) d`, n, s, d.ID)
+		}
+	}
+	for _, c := range []struct {
+		starts []int
+		want   int
+	}{
+		{nil, 240},
+		{[]int{60, 60, 60}, 240}, // the image was prepared: too few to say so
+		{[]int{400}, 400},        // longer than we thought is true at once
+		{[]int{61, 62, 63, 64, 65}, 400},
+		{[]int{66}, 66},   // ten, and the 400 is the longest of them
+		{[]int{500}, 400}, // the 400 is in the last ten still
+		{slices.Repeat([]int{70}, 9), 70},
+	} {
+		started(c.starts...)
+		if got := e.state(d).UpTo; got != c.want {
+			t.Errorf("after %d starts, the last ones %v: up to %d s, want %d", n, c.starts, got, c.want)
+		}
+	}
+	e.running(d)
+	if got := e.state(d).UpTo; got != 0 {
+		t.Errorf("it runs, and he hears that the start can take %d s", got)
 	}
 }
 

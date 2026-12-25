@@ -31,13 +31,18 @@ Demos are switched off until one has worked on a real Mac. Until then every call
 
    ```json
    {"id": "5c0e…", "url": "https://iogrid.org/demo#wq3…", "build_id": "f7a3…", "artifact": "App.app.zip",
-    "app": "App", "created_at": "…", "expires_at": "…", "starts_left": 20}
+    "app": "App", "created_at": "…", "expires_at": "…", "starts_left": 20,
+    "note": "The phone says that it is at a made-up place. But every server that the app calls …"}
    ```
 
    When the build has more than one app for the simulator, name one:
    `--data '{"artifact": "App.app.zip"}'`.
 
-3. Give the whole `url` to whom you want. **It is shown once.** The part after `#` is the key: who has it can use the
+3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
+   the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
+   it, such as prices of a country, your visitor sees it too.
+
+4. Give the whole `url` to whom you want. **It is shown once.** The part after `#` is the key: who has it can use the
    app, at your cost. We keep only a hash of it, so a lost link is replaced by a new one.
 
 | Request | What it does |
@@ -66,7 +71,7 @@ a new link.
 
 A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
-first. He also sees for how long he has waited, and how long the start took for others. He taps and
+first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes today. The page says less by itself when the last starts were faster. He taps and
 swipes with the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
@@ -102,4 +107,5 @@ counts, also when the visitor only waited or the app did not start. The results 
 - **A visitor can use your app only.** Links to Safari, Settings and other apps show a short sign, and then your app again.
   A page of the web that your app opens inside itself stays, and can lead on to any other page.
 - **Your app reaches the internet from the line of the Mac that shows it,** as during a build. Every server
-  that your app calls sees the address of that line, and so does who sees your app, if your app shows it. We ourselves tell a visitor nothing about where the Mac is.
+  that your app calls sees the address of that line, and so its region, and so does who sees your app, if your app shows it.
+  An app that asks the phone itself where it is hears a made-up place, the same for each demo. We ourselves tell a visitor nothing about where the Mac is.

@@ -70,6 +70,9 @@ func TestHTTP(t *testing.T) {
 	if code != 201 || link["starts_left"] != 20.0 {
 		t.Fatalf("%d %v", code, link)
 	}
+	if note, _ := link["note"].(string); !strings.Contains(note, "every server that the app calls sees the address of the line") {
+		t.Errorf("its maker is not told what the app gives away: %v", link)
+	}
 	_, reference, _ := strings.Cut(link["url"].(string), "#")
 	if code, all, _ := (call{"GET", links, "", bearer("key-of-maker")}).to(h); code != 200 || len(all["demo_links"].([]any)) != 1 || strings.Contains(mustJSON(all), reference) {
 		t.Errorf("%d %v", code, all)

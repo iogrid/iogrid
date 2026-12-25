@@ -233,7 +233,7 @@ another day would be dead; the maker's 7 days, 20 starts and `DELETE` limit it i
 | S | a program of the maker in the VM plays the device | it can: the app's maker owns this order. It reaches only this visitor's page, which takes pictures and five kinds of short messages, and shows no text of a device as HTML |
 | T | huge or broken messages | size, rate and form are checked before anything is passed on; JSON must have one `t`, once |
 | R | who made a link that is misused? | link, workspace and user are stored; the maker answers for the app, an operator ends the link |
-| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone's other programs are covered, Safari too. **What is left:** the app itself, or a page of the web inside it, can show the address of the line, and such a page can lead on to any other; the maker of the app answers for that |
+| I | the visitor learns where the Mac is | the relay ends both connections; the device's messages have no field for it, and unknown kinds are dropped. The phone says that it is at a made-up place, and its other programs are covered, Safari too. **What is left:** the app itself, or a page of the web inside it, can show the address of the line, and such a page can lead on to any other; every server that the app calls sees that address, and so the region. The maker of the app answers for that, and reads it when he makes the link |
 | I | the visitor attacks the home network of the Mac from inside the app | the VM's fence (ADR 0001) is the same as for each build: the app is code of a stranger there anyway |
 | I | an operator or a log reads what is typed | section 8 |
 | D | many sockets, slow ones, 100 idle ones | first message within 5 s, the oldest silent one makes room; places per demo and in all; bounded lines |
@@ -287,8 +287,9 @@ web that the app opens inside itself.
 - One more service to run: 32 MiB at rest, one replica, up to 12 minutes to stop.
 - While demos are the only work of a Mac, a build that comes in waits for a VM slot if one Mac has only one: as a rule up to
   12 minutes, at worst 25 (15 without a picture, then 10 with one).
-- The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. On the first real Mac the
-  first picture came 149 s after our program began, and 43 and 39 s at the next two starts on the same machine. The page names no time that
-  nobody keeps. It says which step it is at and shows the middle of the last 20 real starts, or that there is none yet.
+- The time from "Start" to the picture is that of a fresh VM, and then the start of the simulated iPhone. Measured on a real Mac, from
+  the order to the first picture: 219 s, and about 60 s when the image of the VM holds an iPhone that was started once. The page
+  says at which step it is and how long a start can take: all but one of the last ten took no longer. Until there are ten it says
+  4 minutes, or more if one took longer. So the sentence follows the image by itself, and nobody has to change a number.
 
 **Status:** Accepted
