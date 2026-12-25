@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -271,9 +272,9 @@ func phoneUsesUp(t *testing.T, w *world) {
 	}
 }
 
-// billing-svc is away while a phone runs, and build-gateway starts again meanwhile: the phone goes
-// on past what is paid, for a while that has an end (docs/adr/0004). With the first answer it ends
-// as it would have, and is charged what was reserved for it, once.
+// billing-svc has said that nothing is left, then it is away, and build-gateway starts again: the
+// answer still holds, so the phone ends with its paid minutes instead of running on without an
+// answer (docs/adr/0004). It is charged once, when billing-svc is back.
 func phoneWhileBillingIsAway(t *testing.T, w *world) {
 	m := w.mac(t, 1)
 	m.trust(t)
@@ -282,22 +283,19 @@ func phoneWhileBillingIsAway(t *testing.T, w *world) {
 	page.until("the app", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
 	began := time.Now()
 	w.billing.kill()
+	// The books of the cases after this one need the ledger, also when this
+	// one fails.
+	back := sync.OnceFunc(func() { w.billing.start(t, w.bin) })
+	defer back()
 	w.gateway.kill()
 	w.gateway.start(t, w.bin)
-	page.until("a picture after the paid minutes", func(picture bool, m map[string]any) bool {
-		if m["state"] == "ended" {
-			t.Fatalf("ended after %s: %v", time.Since(began).Round(time.Second), m)
-		}
-		return picture && time.Since(began) > 2*time.Minute+20*time.Second
-	})
-	w.billing.start(t, w.bin)
-	back := time.Now()
 	if reason := page.ends(); reason != "no_credit" {
 		t.Errorf("the end: reason %q", reason)
 	}
-	if after := time.Since(back); after > 45*time.Second {
-		t.Errorf("it ran on for %s after the answer that nothing is left", after.Round(time.Second))
+	if after := time.Since(began); after < 90*time.Second || after > 150*time.Second {
+		t.Errorf("ended %s after billing-svc went away, two minutes were paid", after.Round(time.Second))
 	}
+	back()
 	w.twoMinutesPaid(t, m)
 }
 
