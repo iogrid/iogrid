@@ -3,7 +3,8 @@
  * minute without a touch, which stops the page, and a demo without its visitor ends.
  *
  * Safari gives the first lock only right after a tap, so `on` belongs into the click on
- * "Start". After the page was loaded again the next tap brings it. A browser may have no such
+ * "Start". After the page was loaded again the next tap brings it; a tap into the app is no
+ * click, only the end of a touch. A browser may have no such
  * lock, or refuse it, as a phone does that saves power: `changed` says whether there is one,
  * and the page tells the visitor what to do without it.
  */
@@ -19,6 +20,7 @@ export class Awake {
       this.wanted = true;
       document.addEventListener("visibilitychange", this.ask);
       document.addEventListener("click", this.ask, true);
+      document.addEventListener("touchend", this.ask, true);
     }
     void this.ask();
   }
@@ -27,6 +29,7 @@ export class Awake {
     this.wanted = false;
     document.removeEventListener("visibilitychange", this.ask);
     document.removeEventListener("click", this.ask, true);
+    document.removeEventListener("touchend", this.ask, true);
     void this.lock?.release();
     this.lock = undefined;
   }

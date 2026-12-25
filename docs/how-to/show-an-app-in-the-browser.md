@@ -84,21 +84,38 @@ a new link.
 
 ## What your visitor sees
 
-A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
+A page that tells what happens. Nothing starts before he presses **Start** (**Open** on a phone). Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
-first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes
-today. The page says less by itself when the last starts were faster. He taps and swipes with
+first. In the line he also reads for how long he has waited, and how long the start can take: up
+to 4 minutes today, and less by itself when the last starts were faster. Nobody knows how long the
+line takes, so there is no time for it. As soon as a Mac works for him, a bar fills: it names the
+steps (fresh machine, phone starts, app installs, app opens) and says about how long the rest takes.
+Then he taps and swipes with
 the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
 
+### On a phone
+
+There the app has the whole screen, from the first tap on. He sees **Open** and one line about his internet address, then the
+bar, then your app and nothing else: no website around it, no page that scrolls. His fingers belong to the app, two of them too.
+
+- **The menu** lies behind one half-transparent dot at the edge, which he can move. In it: **Turn**, **Use your own
+  keyboard**, **Start the app again**, **Full screen** where his browser has it, which way the picture takes, and **End the
+  demo**. On an Android phone also **Back**, and his own back gesture does the same.
+- **The keyboard** is the one of the simulated phone. It comes with a tap on a field, as in any app.
+- **Without the bars of the browser:** Chrome on Android hides them when he taps **Open**. Safari on an iPhone lets no page do
+  that. Who puts the page on his Home Screen and opens it there has no bars.
+- **When he turns his phone,** the simulated one turns too, if your app can. The picture is never stretched and never cut: where
+  the shapes differ, the edges of the picture go on in its own colours.
+
 ### The direct way
 
 The picture begins through our service. Meanwhile his browser and the machine on the Mac look for a direct way to each other
 (WebRTC), and when there is one, picture and fingers take it: nothing makes a detour through our servers any more, so the app
-answers sooner. He has to do nothing for it, and neither do you. The page says which way it is:
+answers sooner. He has to do nothing for it, and neither do you. Beside the name of the app, on a phone in the menu, the page says which way it is:
 `direct` or `through iogrid`. Where his network does not allow it, everything stays as it is, and when the direct way breaks in
 the middle, the picture goes on through our service within two seconds. The limits of a demo are the same on both ways.
 
