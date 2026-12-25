@@ -162,6 +162,20 @@ func (m *mac) switchOff() {
 	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
 	_ = m.cmd.Wait()
 	m.cmd = nil
+	// What runs in its virtual machines has a group of its own, and here it would live on.
+	for range 5 {
+		all, _ := filepath.Glob("/proc/[0-9]*")
+		for _, p := range all {
+			for _, link := range []string{"cwd", "exe"} {
+				if at, err := os.Readlink(filepath.Join(p, link)); err == nil && strings.HasPrefix(at, m.dir+"/") {
+					if pid, err := strconv.Atoi(filepath.Base(p)); err == nil {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+			}
+		}
+		time.Sleep(20 * time.Millisecond) // one that has just begun another one
+	}
 }
 
 // call is a call with the credential of this Mac.

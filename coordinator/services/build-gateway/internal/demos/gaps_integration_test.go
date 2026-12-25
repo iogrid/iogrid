@@ -3,6 +3,7 @@
 package demos
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -193,6 +194,10 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 				t.Fatalf("%+v", st)
 			}
 			gone()
+			e.builds.NotAnew(e.pod().Used)
+			if _, err := e.builds.Job(bg, order); was != errors.Is(err, builds.ErrInvalidTransition) || !was && err != nil {
+				t.Errorf("a Mac asks for it: %v", err)
+			}
 			e.round()
 			if was {
 				e.ended(d, DeviceLost)

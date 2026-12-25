@@ -179,7 +179,12 @@ type Service struct {
 	checks      chan struct{} // see parallelChecks
 	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
 	leases      leases
+	notAnew     func(ctx context.Context, id string) (bool, error)
 }
+
+// NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be
+// set before the first request.
+func (s *Service) NotAnew(used func(ctx context.Context, id string) (bool, error)) { s.notAnew = used }
 
 // Options bundles dependencies for NewService.
 type Options struct {

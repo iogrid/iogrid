@@ -892,6 +892,13 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 	if b.Status.Terminal() {
 		return nil, ErrInvalidTransition
 	}
+	if s.notAnew != nil {
+		if used, err := s.notAnew(ctx, id); err != nil {
+			return nil, err
+		} else if used {
+			return nil, ErrInvalidTransition
+		}
+	}
 	secrets, err := s.secrets(ctx, b)
 	if errors.Is(err, errSecretsUnreadable) {
 		s.logger.Error("build ended: its secrets cannot be decrypted; was the key changed?",

@@ -186,6 +186,14 @@ UPDATE build_gateway_demos
 	return failed
 }
 
+// Used says of an order whether it is one of a phone whose machine was there. No other machine can be that phone, and
+// its key is spent. So no Mac may get the order again (builds.Service.NotAnew), also not in the seconds until follow ends it.
+func (s *Service) Used(ctx context.Context, order string) (used bool, err error) {
+	err = s.pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT FROM build_gateway_demos WHERE order_id = $1 AND NOT order_done AND device_at IS NOT NULL)`, order).Scan(&used)
+	return used, err
+}
+
 func (s *Service) done(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demos SET order_done = TRUE WHERE id = $1`, id)
 	return err

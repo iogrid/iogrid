@@ -303,6 +303,40 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		HTTPClient: w.client, HTTPHeader: http.Header{"Authorization": {"Bearer " + visit.ViewerKey}}, Subprotocols: []string{"iogrid-demo.v1"}}); err == nil || resp == nil || resp.StatusCode != 401 {
 		t.Errorf("a device after the end: %v %v", resp, err)
 	}
+	if platform == "ios" { // The Mac loses its power, and with it the phone. A build begins anew. A phone does not: it would be another one.
+		if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
+			t.Fatalf("start: %d %s", code, body)
+		}
+		var enough context.CancelFunc
+		ctx, enough = context.WithTimeout(context.Background(), 5*time.Minute)
+		defer enough()
+		address = strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
+		if err := comes(); err != nil {
+			t.Fatal(err)
+		}
+		until("the second phone", func(picture bool, _ map[string]any) bool { return picture })
+		until("that it runs", func(_ bool, m map[string]any) bool { return m["t"] == "demo" && m["state"] == "running" })
+		_, body = w.ask(t, w.apiKey, "GET", "", "")
+		if err := json.Unmarshal([]byte(body), &list); err != nil || list.Builds[0].ID == order || list.Builds[0].Status != "running" {
+			t.Fatalf("builds of the maker: %s", body)
+		}
+		order, begun := list.Builds[0].ID, m.begun(t)
+		m.switchOff()
+		until("that the line of the phone is away", func(_ bool, m map[string]any) bool { return m["t"] == "state" && m["state"] == "reconnecting" })
+		m.start(t)
+		from := time.Now()
+		until("the end", func(_ bool, m map[string]any) bool {
+			return m["t"] == "demo" && m["state"] == "ended" && m["reason"] == "device_lost"
+		})
+		t.Logf("after a power cut: the phone ended %s after the Mac was back", time.Since(from).Round(100*time.Millisecond))
+		eventually(t, "the end of its order", func() bool { return w.build(t, order).Status == "cancelled" })
+		if n := m.begun(t); n != begun {
+			t.Errorf("another machine was made for a phone that is over: %d", n-begun)
+		}
+		if bill := w.billing.of(order); len(bill) != 0 {
+			t.Errorf("its maker pays for a phone that the Mac has lost: %+v", bill)
+		}
+	}
 	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+id+"/demo-links/"+link.ID, ""); code != 204 {
 		t.Errorf("DELETE of the link: %d %s", code, body)
 	}
