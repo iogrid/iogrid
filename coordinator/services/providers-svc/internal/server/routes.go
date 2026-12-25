@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -68,7 +69,7 @@ func Mount(deps Deps) func(chi.Router) {
 		// surfaces. See handlers/rest_pair.go for the wire shapes.
 		r.Route("/api/v1/providers", func(r chi.Router) {
 			r.Post("/pair", reg.PairDaemonREST)
-			r.Method(http.MethodGet, "/address", handlers.NewAddressHandler(deps.Store, deps.CarrierNAT, deps.Log))
+			r.Method(http.MethodGet, "/address", handlers.NewAddressHandler(deps.Store, deps.CarrierNAT))
 			// #746: the daemon POSTs its live capability snapshot here on
 			// startup so the providers row (supported_types,
 			// ios_build_enabled, host_macos_version) stays fresh after the
@@ -81,13 +82,17 @@ func Mount(deps Deps) func(chi.Router) {
 		// Connect-Go handlers return (path, http.Handler) — the path is the
 		// "/iogrid.providers.v1.<Service>/" prefix.
 		// Any paired machine may call some of them, and a message is held in memory.
-		limit := connect.WithReadMaxBytes(4 << 20)
+		limit, faults := connect.WithReadMaxBytes(4<<20), connect.WithInterceptors(fault.Interceptor())
 		for _, mount := range []func() (string, http.Handler){
 			func() (string, http.Handler) {
-				return providersv1connect.NewProviderRegistrationServiceHandler(reg, limit)
+				return providersv1connect.NewProviderRegistrationServiceHandler(reg, limit, faults)
 			},
-			func() (string, http.Handler) { return providersv1connect.NewSchedulingServiceHandler(sched, limit) },
-			func() (string, http.Handler) { return providersv1connect.NewDashboardServiceHandler(dash, limit) },
+			func() (string, http.Handler) {
+				return providersv1connect.NewSchedulingServiceHandler(sched, limit, faults)
+			},
+			func() (string, http.Handler) {
+				return providersv1connect.NewDashboardServiceHandler(dash, limit, faults)
+			},
 		} {
 			path, h := mount()
 			r.Mount(path, sharedserver.EndlessBody(h, providersv1connect.SchedulingServiceStreamHeartbeatsProcedure))

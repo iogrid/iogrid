@@ -47,7 +47,7 @@ func NewVPNGatewayProxy(baseURL string) *VPNGatewayProxy {
 //	-> 200 [.mobileconfig payload]  Content-Disposition: attachment
 //	   401 unauthenticated
 //	   400 bad_request
-//	   502 upstream_error
+//	   503 unavailable, when vpn-gateway does not answer
 //	   503 this installation has no VPN server for other WireGuard programs
 //
 // Supported platforms: ios, android, mac, windows, linux.
@@ -89,7 +89,7 @@ func (a *API) GetVPNConfigForPlatform(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if id != claims.UserID() && !a.requireWorkspaceAccess(r.Context(), w, id) {
+	if id != claims.UserID() && !a.requireWorkspaceAccess(w, r, id) {
 		return
 	}
 
@@ -98,23 +98,23 @@ func (a *API) GetVPNConfigForPlatform(w http.ResponseWriter, r *http.Request) {
 		"platform":    platform,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	endpoint, err := url.JoinPath(a.VPNGateway.BaseURL, "/v1/config/render")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.VPNGateway.Client.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "upstream_error", "vpn-gateway: "+err.Error())
+		writeFault(w, r, fmt.Errorf("vpn-gateway: %w", err))
 		return
 	}
 	defer resp.Body.Close()

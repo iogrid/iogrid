@@ -60,14 +60,14 @@ func (a *API) GetVPNAccount(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	sub, err := a.Clients.Billing.GetSubscription(r.Context(), &billingv1.GetSubscriptionRequest{
 		WorkspaceId: &commonv1.UUID{Value: wsID.String()},
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	tier := "FREE"
@@ -106,14 +106,14 @@ func (a *API) UpgradeVPN(w http.ResponseWriter, r *http.Request) {
 		CancelURL   string `json:"cancel_url"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	wsID, ok := parseUUIDParam(w, body.WorkspaceID, "workspace_id")
 	if !ok {
 		return
 	}
-	if !a.requireWorkspaceAccess(r.Context(), w, wsID) { // #688 IDOR guard
+	if !a.requireWorkspaceAccess(w, r, wsID) { // #688 IDOR guard
 		return
 	}
 	tier, ok := parseTier(body.Tier)
@@ -128,7 +128,7 @@ func (a *API) UpgradeVPN(w http.ResponseWriter, r *http.Request) {
 		CancelUrl:   body.CancelURL,
 	})
 	if err != nil {
-		writeUpstreamError(w, err)
+		writeUpstreamError(w, r, err)
 		return
 	}
 	// Serialise via protojson, NOT stdlib encoding/json. The protoc-gen-go

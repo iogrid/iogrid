@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -54,12 +56,12 @@ func CreateIncidentHandler(store incidents.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in incidents.CreateIncidentInput
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
 			return
 		}
 		inc, err := store.CreateIncident(r.Context(), in)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, inc)
@@ -76,7 +78,7 @@ func AppendIncidentUpdateHandler(store incidents.Store) http.HandlerFunc {
 		}
 		var in incidents.UpdateIncidentInput
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
 			return
 		}
 		u, err := store.AppendUpdate(r.Context(), id, in)
@@ -85,7 +87,7 @@ func AppendIncidentUpdateHandler(store incidents.Store) http.HandlerFunc {
 				http.Error(w, "incident not found", http.StatusNotFound)
 				return
 			}
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, u)
@@ -119,12 +121,12 @@ func SubscribeHandler(store incidents.Store) http.HandlerFunc {
 		}
 		var in incidents.SubscribeInput
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
 			return
 		}
 		sub, err := store.UpsertSubscription(r.Context(), in)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			fault.Text(w, r, http.StatusBadRequest, err)
 			return
 		}
 		// Don't leak the verify token in the public response.

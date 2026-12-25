@@ -11,6 +11,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/incidents"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Overall is the rolled-up "is iogrid up?" verdict shown as the giant
@@ -252,7 +253,7 @@ func UptimeHandler(store incidents.Store) http.HandlerFunc {
 		}
 		samples, err := store.UptimeForService(r.Context(), svc, days)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fault.Text(w, r, http.StatusInternalServerError, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{

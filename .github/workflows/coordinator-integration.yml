@@ -76,6 +76,16 @@ jobs:
       - name: Self-test the runner script
         run: bash scripts/test-go-integration.sh
 
+      # The tests of tests/startup start many services at the same time, each with connections
+      # of its own: the 100 of the image are not enough. The setting needs a restart.
+      - name: More connections for PostgreSQL
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" psql -U postgres -c 'ALTER SYSTEM SET max_connections = 400'
+          docker restart "$POSTGRES"
+          timeout 60 bash -c 'until docker exec "$POSTGRES" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+
       # jq, psql and Docker are part of the runner image.
       - name: Integration tests
         run: bash scripts/with-s3.sh bash scripts/go-integration.sh

@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -34,7 +33,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	d := &CreditDeps{ServiceToken: "token", Logger: slog.New(slog.DiscardHandler), Ledger: ledger.New(pool, ledger.Limits{
+	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{
 		MinutesPerDay: 100, OpenBuilds: 5, BuildsPerHour: 100, WorkspaceOpenBuilds: 5, GrantMax: 100 * ledger.Grid, GrantsPerDay: 100_000 * ledger.Grid,
 	})}
 

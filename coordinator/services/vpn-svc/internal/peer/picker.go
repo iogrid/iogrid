@@ -41,7 +41,7 @@ func NewPicker(st store.Store) *Picker {
 // Returns the provider UUID + the region the picker ultimately
 // committed to. Returns ErrNoPeer if no healthy provider is
 // available — callers should wrap that into a 503 response with a
-// Retry-After header.
+// Retry-After header. Any other error is one of the store.
 //
 // clientIPHint is the originating client IP (from X-Forwarded-For)
 // used by the cross-region path to bias toward geo-nearest. When
@@ -51,16 +51,23 @@ func (p *Picker) Pick(ctx context.Context, region, clientIPHint string) (uuid.UU
 	if region == "" || region == "auto" {
 		id, chosenRegion, err := p.st.SelectProviderAcrossRegions(ctx, clientIPHint)
 		if err != nil {
-			return uuid.Nil, "", ErrNoPeer
+			return uuid.Nil, "", noPeer(err)
 		}
 		return id, chosenRegion, nil
 	}
 
 	id, err := p.st.SelectProviderForSession(ctx, region)
 	if err != nil {
-		return uuid.Nil, "", ErrNoPeer
+		return uuid.Nil, "", noPeer(err)
 	}
 	return id, region, nil
+}
+
+func noPeer(err error) error {
+	if errors.Is(err, store.ErrNoProvider) {
+		return ErrNoPeer
+	}
+	return err
 }
 
 // HTTPStatusForPickError returns the HTTP status code a handler should

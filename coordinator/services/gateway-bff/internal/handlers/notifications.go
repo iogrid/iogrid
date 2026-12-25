@@ -37,7 +37,7 @@ func (a *API) GetNotificationPrefs(w http.ResponseWriter, r *http.Request) {
 func (a *API) SaveNotificationPrefs(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 		return
 	}
 	a.forwardNotificationPrefs(w, r, http.MethodPut, body)
@@ -70,7 +70,7 @@ func (a *API) forwardNotificationPrefs(w http.ResponseWriter, r *http.Request, m
 		reqBody,
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	upstream.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
@@ -79,7 +79,7 @@ func (a *API) forwardNotificationPrefs(w http.ResponseWriter, r *http.Request, m
 
 	resp, err := fwd.HTTPClient.Do(upstream)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "identity_svc_unreachable", err.Error())
+		writeFault(w, r, err)
 		return
 	}
 	defer resp.Body.Close()

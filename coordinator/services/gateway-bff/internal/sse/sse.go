@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -168,7 +169,7 @@ func Handler(p Producer, keepAlive time.Duration) http.HandlerFunc {
 			// Terminal error — emit a final error event so the client
 			// can show a banner before the stream closes. (SSE has no
 			// status-code path once headers are sent.)
-			_ = emit(Event{Kind: "error", Data: err.Error()})
+			_ = emit(Event{Kind: "error", Data: fault.New(r, err, fault.TryAgain).Message})
 		}
 	}
 }
