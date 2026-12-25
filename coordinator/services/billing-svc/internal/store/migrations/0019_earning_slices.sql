@@ -1,10 +1,32 @@
 -- The owner of a Mac earns while a phone runs on it, not only when it ends
--- (docs/adr/0009-providers-earn.md, section 9). An earning has parts: part n is what the n-th
+-- (docs/adr/0009-providers-earn.md, section 10). An earning has parts: part n is what the n-th
 -- slice of a phone has charged, part 0 what the close has charged, which is all of a build
 -- that was never renewed. Each part is payable, paid or refunded for itself.
 
 -- +goose Up
 -- +goose StatementBegin
+
+-- The version before this one goes on booking, paying and showing earnings meanwhile, and takes
+-- these tables in more than one order. So all of them are taken here first, in the order in
+-- which most of it takes them: who books waits at the account and who looks waits at the view,
+-- and neither holds anything yet. For the others this gives everything back after a moment and
+-- tries again, long before the database calls it a deadlock and stops one of the two.
+DO $$
+DECLARE
+    was TEXT := current_setting('lock_timeout');
+BEGIN
+    PERFORM set_config('lock_timeout', '200ms', true);
+    FOR i IN 1..150 LOOP
+        BEGIN
+            LOCK TABLE credit_account, earning_now, credit_hold, earning, owner_payout, owner_payout_item IN ACCESS EXCLUSIVE MODE;
+            PERFORM set_config('lock_timeout', was, true);
+            RETURN;
+        EXCEPTION WHEN lock_not_available THEN
+            PERFORM pg_sleep(0.1 * random());
+        END;
+    END LOOP;
+    RAISE EXCEPTION '0019 did not get the tables of the ledger for itself: start again';
+END $$;
 
 ALTER TABLE credit_hold
     ADD COLUMN IF NOT EXISTS earned_minutes INTEGER NOT NULL DEFAULT 0; -- what its slices have charged in all
