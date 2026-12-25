@@ -94,7 +94,7 @@ a new link.
 
 ## What your visitor sees
 
-A page that tells what happens. Nothing starts before he presses **Start** (**Open** on a phone). Then he waits for a
+A page that tells what happens. Nothing starts before he presses **Open**. Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
 first. In the line he also reads for how long he has waited, and how long the start can take: up
 to 4 minutes today, and less by itself when the last starts were faster. Nobody knows how long the
@@ -102,19 +102,28 @@ line takes, so there is no time for it. As soon as a Mac works for him, a bar fi
 steps (fresh machine, phone starts, app installs, app opens) and says about how long the rest takes.
 Then he taps and swipes with
 the mouse or a finger, types, turns the phone, and starts the app again. The page
-works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
+works with a keyboard alone: after **Tap with keys** in the menu the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
+
+Whatever he can do besides lies in **the menu**, behind one half-transparent dot at the edge, which he can move. In it: **Turn**,
+**Start the app again**, which way the picture takes, and **End the demo**; for an Android app also **Back**; on a phone also **Use
+your own keyboard**, and **Full screen** where its browser has that.
+
+### On a computer
+
+The phone has a window of its own, in the shape of the phone and as high as his screen, with nothing in it but your app and the
+dot. He can make it smaller, and the whole phone stays in it. The page that opened it says where the phone is, brings it to the
+front, and can end the demo too. Where his browser opens no window of its own, the phone stands in the page, at full height.
 
 ### On a phone
 
 There the app has the whole screen, from the first tap on. He sees **Open** and one line about his internet address, then the
 bar, then your app and nothing else: no website around it, no page that scrolls. His fingers belong to the app, two of them too.
 
-- **The menu** lies behind one half-transparent dot at the edge, which he can move. In it: **Turn**, **Use your own
-  keyboard**, **Start the app again**, **Full screen** where his browser has it, which way the picture takes, and **End the
-  demo**. On an Android phone also **Back**, and his own back gesture does the same.
+- **Back on an Android phone:** his own back gesture goes to your app. While Chrome has hidden its bars, his first one may only bring
+  them back, and the next one goes to the app.
 - **The keyboard** is the one of the simulated phone. It comes with a tap on a field, as in any app.
 - **Without the bars of the browser:** Chrome on Android hides them when he taps **Open**. Safari on an iPhone lets no page do
   that. Who puts the page on his Home Screen and opens it there has no bars.
@@ -125,7 +134,7 @@ bar, then your app and nothing else: no website around it, no page that scrolls.
 
 The picture begins through our service. Meanwhile his browser and the machine on the Mac look for a direct way to each other
 (WebRTC), and when there is one, picture and fingers take it: nothing makes a detour through our servers any more, so the app
-answers sooner. He has to do nothing for it, and neither do you. Beside the name of the app, on a phone in the menu, the page says which way it is:
+answers sooner. He has to do nothing for it, and neither do you. The menu says which way it is:
 `direct` or `through iogrid`. Where his network does not allow it, everything stays as it is, and when the direct way breaks in
 the middle, the picture goes on through our service within two seconds. The limits of a demo are the same on both ways.
 
@@ -135,9 +144,12 @@ ticks **Send everything through iogrid instead**. The owner of a Mac can switch 
 
 On a phone the page keeps the screen on. Whoever leaves the page while he waits finds his place in the line again for 5 minutes.
 
-**A demo has no time limit.** It runs until the visitor presses **End**, or you end it. **A closed page does not end it:** the phone runs on,
-and so do your minutes. `GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. Now and
-then a phone ends by a fault: its Mac is switched off or loses the internet, or it still runs seven days after an update of our service.
+**A demo has no time limit.** It runs until the visitor presses **End the demo**, or you end it. **A closed page or window does not end
+it:** the phone runs on, and so do your minutes. He opens the same link in the same browser, also hours later, and finds the phone as
+he left it. Another browser, or a private window that was closed, knows nothing of it: there he reads that someone is using the link.
+
+`GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. Now and then a phone ends by a
+fault: its Mac is switched off or loses the internet, or it still runs seven days after an update of our service.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 
