@@ -95,7 +95,7 @@ moves an earning that exists. The time is there for a refund and for finding a f
 | Rhythm | once a day, by itself. No button and no route: what does not exist cannot be called |
 | What is in it | whole builds of one owner, the oldest first. At most one payout for an owner and a day: a rule of the database |
 | Smallest payout | 10 GRID, about 24 paid minutes. Less waits |
-| Limit | 1,000 GRID for an owner and a day, 10,000 GRID for all together and a day (ASSUMED). The rest waits for the next day; the limit for all raises an alarm |
+| Limit | 1,000 GRID for an owner and a day, 10,000 GRID for all together and a day (ASSUMED). The rest waits for the next day; the limit for all raises an alarm. A build whose share alone is above the limit of an owner is left out, holds up no other, and raises an alarm: somebody refunds it or raises the limit |
 | Kept by | the ledger when it makes a payout, **and again by the paying service from its own settings** before it signs. The lower one counts |
 
 A payout is a row `owner_payout` with its builds in `owner_payout_item`, written in one transaction. That row is the approval and the queue in one (transactional outbox, read by its only consumer). A build is in at most one payout that has not come back: a unique index.

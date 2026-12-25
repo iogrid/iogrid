@@ -1303,6 +1303,7 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | A payout was approved that is not right, and it is not sent | A row of `owner_payout` that `billing-svc` does not write. Take it for a break-in until you know better |
 | The chain would refuse a payout, and it came back to its owner | His wallet cannot take the token now, for example because he closed or froze its account. His page says so, and the amount is payable again |
 | The payouts of … have reached the limit … for all owners | The rest is paid on the next day. If so much is right, raise the limit in both services; if not, stop the owners |
+| The share of build … is more than an owner gets in a day | One build ran for very long, for example a phone that stayed open for days. The other builds of its owner are paid. Look at the build. If it is right, raise `IOGRID_PAYOUT_OWNER_PER_DAY` in both services; if not, refund it |
 | Payout … was approved more than a day ago and is not paid | `payout-svc` is off, or waits for one of the reasons above |
 
 ### 10.3 Stopping

@@ -270,6 +270,42 @@ func TestTheLimitOfAnOwner(t *testing.T) {
 	}
 }
 
+// A build that no day has room for holds up no other, and somebody hears of it.
+func TestABuildLargerThanTheLimit(t *testing.T) {
+	l := paying(t, 10, 20, 10_000)
+	ws, owner, alone := l.funded(t, 10_000), uuid.New(), uuid.New()
+	long := l.charged(t, ws, uuid.New(), owner, time.Hour)
+	after := l.charged(t, ws, uuid.New(), owner, 30*time.Minute)
+	only := l.charged(t, ws, uuid.New(), alone, time.Hour)
+	l.setUsable(t, owner, newWallet())
+	l.setUsable(t, alone, newWallet())
+	l.day(t)
+	l.day(t)
+	if p := l.one(t, owner); p.Amount != anHour/2 || !slices.Equal(p.Builds, []string{after}) {
+		t.Errorf("%+v", p)
+	}
+	if p := l.payouts(t, alone); len(p) != 0 {
+		t.Errorf("%+v", p)
+	}
+	if n := l.count(t, `alarm`); n != 2 {
+		t.Errorf("%d alarms", n)
+	}
+	for _, build := range []string{long, only} {
+		if n := l.count(t, `alarm WHERE kind = 'payout_too_large' AND reference = $1
+			AND text LIKE '% is 26 GRID, more than the 20 GRID %'`, build); n != 1 {
+			t.Errorf("%d alarms for build %s", n, build)
+		}
+	}
+
+	// With a higher limit it is paid like any other.
+	l.limits.PayoutOwnerPerDay = 100 * Grid
+	l.tomorrow(t)
+	l.day(t)
+	if p := l.one(t, alone); p.Amount != anHour {
+		t.Errorf("%+v", p)
+	}
+}
+
 // ready returns a payout that is approved and waits for payout-svc.
 func (l *Ledger) ready(t *testing.T, ws, owner uuid.UUID, wallet aWallet) aPayout {
 	t.Helper()

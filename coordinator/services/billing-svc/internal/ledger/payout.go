@@ -19,15 +19,18 @@ func (l *Ledger) makePayouts(ctx context.Context) error {
 	if !l.limits.Payouts {
 		return nil
 	}
+	if err := l.lookForTooLarge(ctx); err != nil {
+		return err
+	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT e.owner_user_id
 		  FROM earning_now e
 		  JOIN payout_wallet_now w ON w.owner_user_id = e.owner_user_id AND w.network = e.network AND w.usable
-		 WHERE e.state = 'payable' AND e.network = $1
+		 WHERE e.state = 'payable' AND e.network = $1 AND e.amount <= $3
 		   AND NOT EXISTS (SELECT 1 FROM owner_payout p
 		                    WHERE p.owner_user_id = e.owner_user_id AND p.day = (now() AT TIME ZONE 'UTC')::date)
 		 GROUP BY e.owner_user_id HAVING sum(e.amount) >= $2
-		 ORDER BY min(e.closed_at)`, Network, l.limits.PayoutMin)
+		 ORDER BY min(e.closed_at)`, Network, l.limits.PayoutMin, l.limits.PayoutOwnerPerDay)
 	if err != nil {
 		return err
 	}
@@ -42,6 +45,20 @@ func (l *Ledger) makePayouts(ctx context.Context) error {
 		}
 	}
 	return first
+}
+
+// lookForTooLarge raises an alarm for each build whose share alone is more than an owner gets
+// in a day: a payout takes whole builds, so no day would ever have room for it. The payouts
+// leave it out, and the builds after it are paid.
+func (l *Ledger) lookForTooLarge(ctx context.Context) error {
+	_, err := l.pool.Exec(ctx, `
+		INSERT INTO alarm (kind, reference, text)
+		SELECT 'payout_too_large', build_id, 'The share of build ' || build_id || ' is ' || ceil(amount / $3::bigint::numeric)
+		       || ' GRID, more than the ' || $2::bigint / $3::bigint || ' GRID that an owner gets in a day. It is not paid, '
+		       || 'the other builds are. If it is right, raise the limit; if not, refund it.'
+		  FROM earning_now WHERE state = 'payable' AND network = $1 AND amount > $2::bigint
+		    ON CONFLICT (kind, reference) DO NOTHING`, Network, l.limits.PayoutOwnerPerDay, int64(Grid))
+	return err
 }
 
 // approve writes one payout with its builds, the oldest first, as many as the limits of this
@@ -81,8 +98,8 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 			       coalesce(sum(amount) FILTER (WHERE upto <= $3), 0)::bigint, coalesce(sum(amount), 0)::bigint
 			  FROM (SELECT build_id, amount, sum(amount) OVER (ORDER BY closed_at, build_id) AS upto
 			          FROM earning_now
-			         WHERE owner_user_id = $1 AND state = 'payable' AND network = $2 AND amount > 0) e`,
-			owner, Network, room).Scan(&builds, &amount, &due); err != nil {
+			         WHERE owner_user_id = $1 AND state = 'payable' AND network = $2 AND amount BETWEEN 1 AND $4) e`,
+			owner, Network, room, l.limits.PayoutOwnerPerDay).Scan(&builds, &amount, &due); err != nil {
 			return err
 		}
 		if room < l.limits.PayoutOwnerPerDay && due > room {
