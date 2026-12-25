@@ -167,20 +167,20 @@ that ends takes the next in the line. With room on a Mac that one does not count
 the number is not known the page says only that it waits for a Mac. The time that others needed is counted from the begin on a Mac,
 since what was before them says nothing about him. The number says nothing about whose builds they are.
 
-**No customer holds up the others.** The makers of the links take turns: the next order goes to the one whose last one is the longest
-ago, and among his demos to the oldest. A workspace is one maker, however many people it has, and a person is one maker in all his
-workspaces: anybody can make any number of those, and they bring him neither more places nor more turns. The person is the owner of
-the key with which the link was made; when we do not know him, the workspace counts alone. So
-a visitor waits for one demo of each other maker, not for all that they start again and again, and his place in the line can go up by one when somebody comes who had no turn yet. It is still one place: an app that never
-shows a picture has it for 15 minutes, so behind two of them he hears after 30 that there was no Mac, and is the next one when he
-starts again. When an order is refused because its maker has too many builds, that demo goes behind all the others,
-and the next one of the same maker does not go with it. When a fault of ours prevents it, that demo keeps its turn and is tried again
-10 s later: the fault would hit the next one too. A demo that has its order keeps the place, so nothing of the maker's may hold
-up an order. Its source does not count among the uploads he may have at a time, nobody but us can
-send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default, whatever
-the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has does not
-start in a demo. The names in the archives of a build are read for one call at a time in each pod, because that can take 100 MB. So
-one customer waits for that once at a time, and not at all for a link that he may not have.
+**No customer holds up the others.** The makers of the links take turns: the next order goes to the one whose last one is the
+longest ago, and among his demos to the oldest. A workspace is one maker, however many people it has, and a person is one maker in
+all his workspaces: anybody can make any number of those, and they bring him neither more places nor more turns. The person is the
+owner of the key with which the link was made; when we do not know him, the workspace counts alone. So a visitor waits for one demo
+of each other maker, not for all that they start again and again, and his place in the line can go up by one when somebody comes who
+had no turn yet. It is still one place: an app that never shows a picture has it for 15 minutes, so behind two of them he hears
+after 30 that there was no Mac, and is the next one when he starts again. When an order is refused because its maker has too many
+builds, that demo goes behind all the others, and the next one of the same maker does not go with it. When a fault of ours prevents
+it, that demo keeps its turn and is tried again 10 s later: the fault would hit the next one too. A demo that has its order keeps
+the place, so nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody
+but us can send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default,
+whatever the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has
+does not start in a demo. The names in the archives of a build are read for one call at a time in each pod, because that can take
+100 MB. So one customer waits for that once at a time, and not at all for a link that he may not have.
 
 **An app that does not start ends its link.** A Mac works up to 15 minutes on such a start, the maker pays them, and a visitor cannot
 know that the next one will fail too. After three in a row the link has ended, `GET` of the links says `ended_why:
