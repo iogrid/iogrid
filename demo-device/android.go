@@ -228,16 +228,35 @@ var androidKeys = map[string]int{
 	"arrow-up": android.Up, "arrow-down": android.Down, "arrow-left": android.Left, "arrow-right": android.Right,
 }
 
+// his says whether what the visitor does is for the app: it has the glass, and nobody has said that it stopped.
+func (r *robot) his() bool {
+	r.mu.Lock()
+	state := r.state
+	r.mu.Unlock()
+	front, runs := r.here()
+	return state == running && front && runs
+}
+
 // act does what the visitor wants, one thing after the other.
 func (r *robot) act(ctx context.Context) {
+	var down [2]bool // fingers
 	for {
 		m, err := r.hands.take(ctx)
 		if err != nil {
 			return
 		}
+		if m.T == "touch" && (m.ID < 0 || m.ID >= len(down)) {
+			continue
+		}
+		// An app can open another program of the phone, and that one is not for him. Only a finger that was in the app is still lifted.
+		// To turn the phone or to start the app again does nothing in that program.
+		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; (m.T == "touch" || m.T == "text" || m.T == "key" || m.T == "button") && !lifts && !r.his() {
+			continue
+		}
 		switch m.T {
 		case "touch":
-			if m.ID >= 0 && m.ID <= 1 && (m.Phase == "down" || m.Phase == "move" || m.Phase == "up") {
+			if m.Phase == "down" || m.Phase == "move" || m.Phase == "up" {
+				down[m.ID] = m.Phase != "up"
 				r.hand.Touch(m.Phase, m.ID, m.X, m.Y)
 			}
 		case "text":

@@ -314,6 +314,47 @@ func TestAndroidLeaves(t *testing.T) {
 	must(t, w.end())
 }
 
+// An app can open a program of the phone, again and again, and then that one stays on the glass. Nothing that the visitor does goes into
+// it. Only the finger that was in the app is lifted, and `restart` leads back.
+func TestAndroidNothingBesideTheApp(t *testing.T) {
+	w := newGreen(t, theApp)
+	w.inJPEG()
+	w.until("the app runs", isState(running))
+	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.5,"id":0}`)
+	w.phone.Has("eye: touch down 0 0.50000 0.50000")
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				_ = os.WriteFile(w.phone.Folder+"/front", []byte("com.android.htmlviewer/com.android.htmlviewer.HTMLViewerActivity"), 0o600)
+			}
+		}
+	}()
+	w.until("the app does not stay", isState(appStopped))
+	w.send(`{"t":"touch","phase":"up","x":0.5,"y":0.5,"id":0}`, `{"t":"touch","phase":"down","x":0.1,"y":0.1,"id":1}`, `{"t":"touch","phase":"up","x":0.1,"y":0.1,"id":1}`,
+		`{"t":"text","text":"secret"}`, `{"t":"key","key":"enter"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"portrait"}`)
+	w.phone.Has("eye: touch up 0")
+	w.phone.Has("adb shell wm user-rotation lock 0") // it goes another way
+	time.Sleep(300 * time.Millisecond) // for what must not come
+	for _, call := range w.phone.Calls() {
+		if strings.HasPrefix(call, "eye: touch down 1") || strings.HasPrefix(call, "eye: touch up 1") || strings.HasPrefix(call, "eye: text") || strings.HasPrefix(call, "eye: key") {
+			t.Errorf("the visitor is in another program: %s", call)
+		}
+	}
+	close(stop)
+	<-stopped
+	w.send(`{"t":"restart"}`)
+	w.until("the app starts again", isState(launching))
+	w.until("the app runs again", isState(running))
+	w.send(`{"t":"text","text":"again"}`)
+	w.phone.Has("eye: text again")
+	must(t, w.end())
+}
+
 func (d *demo) isIn(state string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
