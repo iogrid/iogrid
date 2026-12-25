@@ -13,6 +13,7 @@ import { formatLedgerGrid, truncateMiddle } from "@/lib/format";
 import { transactionUrl } from "@/lib/solana/explorer";
 import { useProviderOwnership } from "@/lib/use-provider-ownership";
 import { cn } from "@/lib/utils";
+import { PayoutWalletCard } from "./wallet";
 import type {
   EarningBuild,
   EarningBuildsPage,
@@ -84,6 +85,8 @@ export function EarningsView() {
         {onItsWay ? <SumCard label="On its way" sum={onItsWay} /> : null}
         <SumCard label="Paid" sum={sums?.paid} />
       </div>
+
+      <PayoutWalletCard />
 
       {sums && sums.payouts.length > 0 ? (
         <Payouts

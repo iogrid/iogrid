@@ -19,6 +19,8 @@ vi.mock("@/lib/api", () => ({
   }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+// payout-wallet.test.tsx
+vi.mock("@/app/provider/earnings/wallet", () => ({ PayoutWalletCard: () => null }));
 
 const EARNINGS = "/api/v1/provide/earnings";
 const BUILDS = "/api/v1/provide/earnings/builds";

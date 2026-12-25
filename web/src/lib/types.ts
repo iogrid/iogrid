@@ -263,6 +263,29 @@ export interface OwnerEarnings {
   payouts: OwnerPayout[];
 }
 
+/** The wallet an owner is paid to. A new one waits before it is used. */
+export interface PayoutWallet {
+  id: string;
+  address: string;
+  set_at: string;
+  usable_at: string;
+  usable: boolean;
+  /** The wallet that an undo brings back. */
+  before?: string;
+}
+
+export interface OwnerWallet {
+  network: string;
+  wallet: PayoutWallet | null;
+}
+
+/** What the wallet signs, once and until `good_until`. */
+export interface WalletAsk {
+  number: string;
+  text: string;
+  good_until: string;
+}
+
 export type EarningState =
   | "waiting"
   | "payable"
