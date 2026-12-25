@@ -269,6 +269,7 @@ func TestPhone_StartsWithAClosedPage(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
 	d := e.start(reference)
+	e.hold(d.ID, HoldRequest{Relay: "a:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)}) // then he closed it
 	e.round()
 	e.ago(d.ID, 14*time.Minute)
 	e.round()
