@@ -225,7 +225,7 @@ func verifySigner(signer *cursor, perVersion bool, all *sums) (cert *x509.Certif
 		return nil, 0, fmt.Errorf("the key in its signature is longer than %d bits", longestKey)
 	}
 
-	known := 0
+	known := map[uint32]bool{}
 	whole = signatures.parts(func(s *cursor) {
 		id := s.number()
 		how, ok := algorithms[id]
@@ -233,7 +233,13 @@ func verifySigner(signer *cursor, perVersion bool, all *sums) (cert *x509.Certif
 		if !ok || err != nil {
 			return
 		}
-		known++
+		// Each one is a hash of all that is signed. No tool signs twice in the same way, and a small file could
+		// have thousands of them.
+		if known[id] {
+			err = errDamaged
+			return
+		}
+		known[id] = true
 		h := how.hash.New()
 		_, _ = h.Write(signed)
 		switch {
@@ -248,7 +254,7 @@ func verifySigner(signer *cursor, perVersion bool, all *sums) (cert *x509.Certif
 		return nil, 0, err
 	case !whole:
 		return nil, 0, errDamaged
-	case known == 0:
+	case len(known) == 0:
 		return nil, 0, errors.New("it is signed with a kind of key that we cannot check; RSA and elliptic curves can be")
 	}
 	return cert, upTo, nil
