@@ -778,9 +778,9 @@ func TestAppThatIsNotSeen(t *testing.T) {
 		starts []string
 		last   string // the state after his restart
 	}{
-		"it is brought to the front":   {"2", running, []string{anew, anew, front}, running},
-		"it is started once more":      {"2 3", running, []string{anew, anew, front, anew}, running},
-		"nothing helps":                {"2 3 4", running, []string{anew, anew, front, anew}, appStopped},
+		"it is started once more":      {"2", running, []string{anew, anew, anew}, running},
+		"it is brought to the front":   {"2 3", running, []string{anew, anew, anew, front}, running},
+		"nothing helps":                {"2 3 4", running, []string{anew, anew, anew, front}, appStopped},
 		"at the first start":           {"1", running, []string{anew, front, anew}, running},
 		"at the first start, no help":  {"1 2", appStopped, []string{anew, front, anew}, running},
 		"it is seen as it always is":   {"", running, []string{anew, anew}, running},
@@ -849,5 +849,72 @@ func TestAppThatIsNotSeen(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// When he starts the app again out of a page that iOS has laid over it, the glass is not black for a moment: the app ends first, and
+// it starts when iOS has cleared up after that.
+func TestRestartOutOfAPageOverTheApp(t *testing.T) {
+	const end, anew = "xcrun simctl terminate SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toEnd
+	toEnd = clearsUp + 100*time.Millisecond
+	defer func() { toEnd = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("the visitor has the phone", isState(running))
+	must(t, os.WriteFile(filepath.Join(w.folder, "a page over the app"), nil, 0o600))
+	n := len(w.calls())
+	w.send(`{"t":"restart"}`)
+	w.until("it starts again", isState(launching))
+	w.until("it runs", isState(running))
+	var did []string
+	for _, call := range w.calls()[n:] {
+		if strings.HasPrefix(call, "xcrun simctl terminate ") || strings.HasPrefix(call, "xcrun simctl launch ") {
+			did = append(did, call)
+		}
+	}
+	if !slices.Equal(did, []string{end, anew}) {
+		t.Errorf("what was done: %q", did)
+	}
+	if _, err := os.Stat(filepath.Join(w.folder, "nothing on the glass")); err == nil {
+		t.Error("he hears that it runs, and the glass is black")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The first thing on a black glass is iOS opening the app: no touch gets to the app yet, so nobody says that it runs, and nobody
+// starts it once more because of that.
+func TestAppIsOpened(t *testing.T) {
+	const front, anew = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before, beforeThat := toAppear, toOpen
+	toAppear, toOpen = 300*time.Millisecond, 900*time.Millisecond
+	defer func() { toAppear, toOpen = before, beforeThat }()
+	t.Setenv("STAND_IN_DARK", "1")
+	w := newWorld(t)
+	black := filepath.Join(w.folder, "nothing on the glass")
+	lit := make(chan time.Time, 1)
+	go func() {
+		for was, end := false, time.Now().Add(20*time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			_, err := os.Stat(black)
+			if was && err != nil {
+				break
+			}
+			was = was || err == nil
+		}
+		lit <- time.Now()
+	}()
+	w.connected()
+	w.until("it runs", isState(running))
+	if took := time.Since(<-lit); took < toOpen-100*time.Millisecond {
+		t.Errorf("he hears that it runs %v after the first thing on the glass", took)
+	}
+	starts := slices.DeleteFunc(w.calls(), func(call string) bool { return call != front && call != anew })
+	if !slices.Equal(starts, []string{anew, front}) {
+		t.Errorf("the starts: %q", starts)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
 	}
 }

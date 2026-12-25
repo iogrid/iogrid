@@ -62,10 +62,11 @@ type demo struct {
 	state  string
 	phone  *phone
 	pid    int
-	dark   bool    // nothing is on the glass but the clock
-	looks  int     // how often that has changed
-	unseen bool    // the app runs, and for the visitor it has stopped: iOS does not show it
-	screen *screen // nil as long as the visitor sees nothing
+	dark   bool      // nothing is on the glass but the clock
+	lit    time.Time // since when something is
+	looks  int       // how often that has changed
+	unseen bool      // the app runs, and for the visitor it has stopped: iOS does not show it
+	screen *screen   // nil as long as the visitor sees nothing
 	number uint32
 	did    int
 
@@ -416,6 +417,9 @@ func (d *demo) said(h heard) {
 	d.mu.Lock()
 	if h.Dark != nil {
 		d.dark = *h.Dark
+		if !d.dark {
+			d.lit = time.Now()
+		}
 		d.looks++
 		if d.looks <= 10 {
 			d.log("on the glass is something: %t", !d.dark)
@@ -469,7 +473,7 @@ func (d *demo) watch(ctx context.Context) error {
 		if ended {
 			d.state = appStopped
 		}
-		late := d.unseen && !d.dark && alive(d.pid)
+		late := d.unseen && d.open() && alive(d.pid)
 		d.mu.Unlock()
 		if ended {
 			d.log("the app has stopped")
@@ -666,46 +670,57 @@ func (d *demo) restart(ctx context.Context) {
 	d.unseen = false
 	d.mu.Unlock()
 	d.say(launching)
-	pid, err := d.phone.launch(ctx)
-	if err != nil {
+	if err := d.startAgain(ctx); err != nil {
 		if ctx.Err() == nil {
 			d.log("the app does not start again: %v", err)
 			d.say(appStopped)
 		}
 		return
 	}
+	d.opened(d.appears(ctx, func(ctx context.Context) { _ = d.startAgain(ctx) }, d.comeBack))
+}
+
+// startAgain ends the app and starts it from its beginning, in two steps. When the app ends while iOS has a page of another program
+// over it, as the photo picker's "Learn more", iOS takes the page away and starts the app again by itself. Only then it clears up
+// after the one that has ended, and with that takes away what the new one is shown in: that one runs, the glass is black but for
+// the clock, and no touch gets to it, for as long as nobody ends it (iOS 26.5, read in its log three times of three). iOS was
+// through with that 0.6 s after the end. The second step ends that one as well, and what it starts is shown.
+func (d *demo) startAgain(ctx context.Context) error {
+	d.phone.end(ctx)
+	wait(ctx, toEnd)
+	pid, err := d.phone.launch(ctx)
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
 	d.pid = pid
 	d.mu.Unlock()
 	wait(ctx, toSettle)
-	d.opened(d.appears(ctx, d.comeBack, func(ctx context.Context) {
-		pid, err := d.phone.launch(ctx)
-		if err != nil {
-			return // it runs, and is not seen
-		}
-		d.mu.Lock()
-		d.pid = pid
-		d.mu.Unlock()
-	}))
+	return nil
 }
 
-// iOS can start an app and not show it: the glass is black but for the clock, and no touch gets to the app. That was so for
-// nine seconds after a restart out of a page of another program that iOS had put over the app, until the next restart
-// (measured with iOS 26.5; that iOS mixes up the end of that page and the start of the app is a guess).
-//
-// For toSettle after a start the glass still shows what was there before. After toAppear without the app something is done.
+// After toEnd iOS is through with the end of an app. For toSettle after a start the glass still shows what was there before. After
+// toAppear without the app something is done. From the first thing on a black glass iOS needs up to toOpen to open the app: before
+// that no touch gets to it.
 var (
-	toSettle = 1500 * time.Millisecond // others in tests
+	toEnd    = 800 * time.Millisecond // others in tests
+	toSettle = 1500 * time.Millisecond
 	toAppear = 2 * time.Second
+	toOpen   = time.Second
 )
 
-// appears waits until something is on the glass. When it takes too long there are helps, the harmless one first. An app that has
-// ended has nothing to show; that is for watch.
+// open says that something is on the glass, and not only since a moment ago; with the lock.
+func (d *demo) open() bool { return !d.dark && time.Since(d.lit) >= toOpen }
+
+// appears waits until something is on the glass. When it takes too long there are helps, the first one is that which has helped
+// before. An app that has ended has nothing to show; that is for watch.
 func (d *demo) appears(ctx context.Context, helps ...func(context.Context)) bool {
 	for n := 0; ; n++ {
-		for end := time.Now().Add(toAppear); time.Now().Before(end); wait(ctx, 50*time.Millisecond) {
+		dark := true
+		for end := time.Now().Add(toAppear); !dark || time.Now().Before(end); wait(ctx, 50*time.Millisecond) {
 			d.mu.Lock()
-			seen := !d.dark || !alive(d.pid)
+			seen := d.open() || !alive(d.pid)
+			dark = d.dark
 			d.mu.Unlock()
 			if seen || ctx.Err() != nil {
 				if n > 0 {

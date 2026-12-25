@@ -329,6 +329,11 @@ func (p *phone) launch(ctx context.Context) (pid int, err error) {
 	return p.open(ctx, 5*time.Minute, "--terminate-running-process", p.udid, p.bundle)
 }
 
+// end ends the app. When it does not run there is nothing to do.
+func (p *phone) end(ctx context.Context) {
+	_, _ = simctl(ctx, 30*time.Second, "terminate", p.udid, p.bundle)
+}
+
 // open brings a program to the front, as it was when it runs already. simctl answers "<bundle>: <pid>".
 func (p *phone) open(ctx context.Context, most time.Duration, args ...string) (pid int, err error) {
 	said, err := simctl(ctx, most, append([]string{"launch"}, args...)...)

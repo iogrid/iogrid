@@ -54,8 +54,8 @@ program of the phone (`closed.go`).
   - When all in it are upright, only the top of the glass is closed in this way. A finger that begins in the
     outermost 10 points of its left or right side says so in iOS's own way, so a drawer opens and the page before comes back as on
     an iPhone.
-  - Else the two long sides too, also when there is no list or something in it that we do not know: 30 points of each, and 66 in
-    the half that ends in the corner where iOS has its switches when the app lies on that side. A drawer of the app that hears only
+  - Else the two long sides too, also when there is no list or something in it that we do not know: 35 points of each, and 60 in
+    the last 175 before the corner where iOS has its switches when the app lies on that side. A drawer of the app that hears only
     a finger from the very edge (`UIScreenEdgePanGestureRecognizer`) does not open then, and a small thing in that strip cannot be
     dragged, only tapped. An app that is always upright should say so in its list.
 - **What stands over the app all the same,** and the home screen when an app goes there by itself, goes away with the first touch
@@ -88,11 +88,13 @@ program of the phone (`closed.go`).
    one takes some seconds.
 3. When the app is open, `running` and the pictures come. It does not wait until the phone has done all of its own work after
    a start: that takes 90 s and more, and touches were as quick before it was over.
-   Open means that something is on the glass. iOS can start an app and not show it: once, after a restart out of a page that it had
-   laid over the app itself, the glass stayed black for nine seconds and no touch got to the app. So after a start and after each
-   `restart` the state stays `launching` until something is there. After 2 s of black the app is brought to the front, after 2 more
-   it is started once again (not at the first start: an app may need that long), and after the last 2 he hears `app_stopped`, for
-   which the page says how to start it again. When it comes later, he hears `running`.
+   Open means that something is on the glass. iOS can start an app and not show it: when the app ends under a page that iOS
+   has laid over it (the photo picker's "Learn more"), iOS starts it again by itself and then takes away what it is shown in. The
+   glass stays black, and no touch gets to the app until it is ended once more. So `restart` ends the app, gives iOS 0.8 s, and
+   starts it. After a start and after each `restart` the state stays `launching` until something has been there for a second. After
+   2 s of black the app is started once again (at the first start it is only brought to the front: an app may need that long), after
+   2 more it is brought to the front, and after the last 2 he hears `app_stopped`, for which the page says how to start it again.
+   When it comes later, he hears `running`.
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
 
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.

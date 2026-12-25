@@ -26,13 +26,14 @@ import (
 //
 // At a closed edge iOS gets a finger as a whole tap or not there.
 
-// Measured on an iPhone 17 with iOS 26.5: at the app's upper edge iOS takes a finger up to 30 points further in for its messages,
-// 20 when the app lies on its side, and up to 55 near the app's upper right corner, for its switches. That corner is at the upper
-// end of the glass's left side when the app lies on the one side, and at the lower end of the right side when it lies on the other.
+// Measured on an iPhone 17 with iOS 26.5, in steps of 5 points: at the app's upper edge iOS takes a finger for its messages from 25
+// points and not from 30, and for its switches from 50 and not from 55. The switches have the end before the app's upper right
+// corner: a finger 131 points from it was theirs, one 160 points from it was not. That corner is at the upper end of the glass's
+// left side when the app lies on the one side, and at the lower end of the right side when it lies on the other.
 //
-// top, side and switches are what is closed, as a part of the glass: 65 of 874 points, 30 of 402 and 66 of 402. The last one for
-// the half of a long side that ends in such a corner.
-const top, side, switches = 0.075, 0.075, 0.165
+// What is closed is a little more, as a part of the glass of 402 by 874 points: top for all of its upper edge, side for a long side,
+// and switches for so much of it before such a corner as corner says.
+const top, side, switches, corner = 60.0 / 874, 35.0 / 402, 60.0 / 402, 175.0 / 874
 
 // So far a finger may slip and is still a tap; for iOS that is about 10 points.
 const slipX, slipY = 0.025, 0.012
@@ -65,9 +66,12 @@ func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
 	}
 	inX, inY := atX, max(atY, top)
 	if long {
-		left, right := switches, side
-		if began > 0.5 {
-			left, right = side, switches
+		left, right := side, side
+		if began < corner {
+			left = switches
+		}
+		if began > 1-corner {
+			right = switches
 		}
 		inX = min(max(atX, left), 1-right)
 	}

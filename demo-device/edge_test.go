@@ -37,27 +37,30 @@ func positions(device string, names ...string) string {
 // position on its side, that is the top of the glass, which is on the right when he has turned the phone. All else is open.
 func TestEdges(t *testing.T) {
 	from := map[string][2]float64{"above": {0.4, 0.001}, "below": {0.4, 0.999}, "left": {0.001, 0.4}, "right": {0.999, 0.4}, "a corner": {0.999, 0.001},
-		"the last place that is closed": {0.4, 0.074}, "the first one that is open": {0.4, 0.076},
-		"the left side, low": {0.07, 0.8}, "beside it": {0.1, 0.8}, "the left side, high": {0.1, 0.1}, "beside that": {0.17, 0.1},
-		"the right side, low": {0.9, 0.9}, "beside that one": {0.83, 0.9}, "the right side, high": {0.93, 0.2}, "right beside it": {0.9, 0.2},
-		"the lower right corner": {0.93, 0.999}, "the upper right corner of his picture": {0.999, 0.1}}
+		"the last place that is closed": {0.4, 0.068}, "the first one that is open": {0.4, 0.069},
+		"the left side, low": {0.07, 0.8}, "beside it": {0.09, 0.8}, "the left side, high": {0.09, 0.1}, "beside that": {0.15, 0.1},
+		"the left side, where it is still deep": {0.09, 0.2}, "the left side, where it is not any more": {0.09, 0.201},
+		"the right side, low": {0.91, 0.9}, "beside that one": {0.85, 0.9}, "the right side, high": {0.94, 0.2}, "right beside it": {0.91, 0.2},
+		"the right side, where it is deep already": {0.91, 0.8}, "the right side, where it is not yet": {0.91, 0.799},
+		"the lower right corner": {0.94, 0.999}, "the upper right corner of his picture": {0.999, 0.1}}
 	for _, app := range []struct {
 		name, positions string
 		in              map[string]map[string][2]float64 // where such a finger begins; all others begin where they are
 	}{
 		{"an upright app", positions("", "Portrait", "PortraitUpsideDown"), map[string]map[string][2]float64{
-			"portrait": {"above": {0.4, 0.075}, "a corner": {0.999, 0.075}, "the last place that is closed": {0.4, 0.075}},
-			"landscape": {"right": {0.925, 0.4}, "a corner": {0.925, 0.001}, "the right side, high": {0.925, 0.2}, "the lower right corner": {0.925, 0.999},
-				"the upper right corner of his picture": {0.925, 0.1}},
+			"portrait": {"above": {0.4, 0.06865}, "a corner": {0.999, 0.06865}, "the last place that is closed": {0.4, 0.06865}},
+			"landscape": {"right": {0.93135, 0.4}, "a corner": {0.93135, 0.001}, "the right side, high": {0.93135, 0.2}, "the lower right corner": {0.93135, 0.999},
+				"the upper right corner of his picture": {0.93135, 0.1}},
 		}},
 		{"an app that may turn", positions("", "Portrait", "LandscapeLeft"), map[string]map[string][2]float64{
-			"portrait": {"above": {0.4, 0.075}, "a corner": {0.925, 0.075}, "the last place that is closed": {0.4, 0.075}, "left": {0.165, 0.4}, "right": {0.925, 0.4},
-				"the left side, low": {0.075, 0.8}, "the left side, high": {0.165, 0.1}, "the right side, low": {0.835, 0.9}, "the right side, high": {0.925, 0.2},
-				"the lower right corner": {0.835, 0.999}, "the upper right corner of his picture": {0.925, 0.1}},
+			"portrait": {"above": {0.4, 0.06865}, "a corner": {0.91294, 0.06865}, "the last place that is closed": {0.4, 0.06865}, "left": {0.08706, 0.4}, "right": {0.91294, 0.4},
+				"the left side, low": {0.08706, 0.8}, "the left side, high": {0.14925, 0.1}, "the right side, low": {0.85075, 0.9}, "the right side, high": {0.91294, 0.2},
+				"the left side, where it is still deep": {0.14925, 0.2}, "the right side, where it is deep already": {0.85075, 0.8},
+				"the lower right corner": {0.85075, 0.999}, "the upper right corner of his picture": {0.91294, 0.1}},
 			// His picture's upper side is the glass's left one, and its right end is the glass's top.
-			"landscape": {"above": {0.4, 0.075}, "below": {0.4, 0.835}, "left": {0.001, 0.4}, "right": {0.925, 0.4}, "a corner": {0.925, 0.165},
-				"the last place that is closed": {0.4, 0.075}, "the left side, high": {0.1, 0.1}, "the right side, low": {0.9, 0.9}, "the right side, high": {0.925, 0.2},
-				"the lower right corner": {0.925, 0.925}, "the upper right corner of his picture": {0.925, 0.165}, "right beside it": {0.9, 0.2}},
+			"landscape": {"above": {0.4, 0.08706}, "below": {0.4, 0.91294}, "right": {0.93135, 0.4}, "a corner": {0.93135, 0.14925},
+				"the last place that is closed": {0.4, 0.08706}, "the first one that is open": {0.4, 0.08706}, "the right side, high": {0.93135, 0.2},
+				"the lower right corner": {0.93135, 0.91294}, "the upper right corner of his picture": {0.93135, 0.14925}},
 		}},
 	} {
 		t.Run(app.name, func(t *testing.T) {
@@ -136,15 +139,15 @@ func TestFingerAtAnEdge(t *testing.T) {
 		{"a tap in the lowest row", []string{finger("down", 0.9, 0.98), finger("up", 0.9, 0.98)},
 			[]string{"down 0 0.90000 0.98000", "up 0 0.90000 0.98000"}},
 		{"a pull", []string{finger("down", 0.2, 0.002), finger("move", 0.2, 0.02), key, finger("move", 0.2, 0.05), key, finger("move", 0.2, 0.5), key, finger("move", 0.2, 0.03), finger("up", 0.2, 0.01)},
-			[]string{"down 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.07500", "move 0 0.20000 0.50000", "move 0 0.20000 0.03000", "up 0 0.20000 0.01000"}},
+			[]string{"down 0 0.20000 0.06865", "move 0 0.20000 0.06865", "move 0 0.20000 0.06865", "move 0 0.20000 0.50000", "move 0 0.20000 0.03000", "up 0 0.20000 0.01000"}},
 		{"along the edge", []string{finger("down", 0.2, 0.05), finger("move", 0.5, 0.05), finger("up", 0.5, 0.05)},
-			[]string{"down 0 0.20000 0.07500", "move 0 0.50000 0.07500", "up 0 0.50000 0.07500"}},
-		{"down the left side", []string{finger("down", 0.01, 0.3), finger("move", 0.01, 0.6), key, finger("move", 0.1, 0.9), finger("up", 0.2, 0.9)},
-			[]string{"down 0 0.16500 0.30000", "move 0 0.16500 0.60000", "move 0 0.16500 0.90000", "up 0 0.20000 0.90000"}},
-		{"up the left side", []string{finger("down", 0.01, 0.8), finger("move", 0.01, 0.6), key, finger("move", 0.01, 0.2), finger("up", 0.01, 0.2)},
-			[]string{"down 0 0.07500 0.80000", "move 0 0.07500 0.60000", "move 0 0.07500 0.20000", "up 0 0.07500 0.20000"}},
+			[]string{"down 0 0.20000 0.06865", "move 0 0.50000 0.06865", "up 0 0.50000 0.06865"}},
+		{"down the left side", []string{finger("down", 0.01, 0.1), finger("move", 0.01, 0.6), key, finger("move", 0.1, 0.9), finger("up", 0.2, 0.9)},
+			[]string{"down 0 0.14925 0.10000", "move 0 0.14925 0.60000", "move 0 0.14925 0.90000", "up 0 0.20000 0.90000"}},
+		{"up the left side", []string{finger("down", 0.01, 0.8), finger("move", 0.01, 0.6), key, finger("move", 0.01, 0.1), finger("up", 0.01, 0.1)},
+			[]string{"down 0 0.08706 0.80000", "move 0 0.08706 0.60000", "move 0 0.08706 0.10000", "up 0 0.08706 0.10000"}},
 		{"from one edge to the other", []string{finger("down", 0.01, 0.5), finger("move", 0.5, 0.5), key, finger("move", 0.99, 0.5), finger("up", 0.99, 0.5)},
-			[]string{"down 0 0.16500 0.50000", "move 0 0.50000 0.50000", "move 0 0.99000 0.50000", "up 0 0.99000 0.50000"}},
+			[]string{"down 0 0.08706 0.50000", "move 0 0.50000 0.50000", "move 0 0.99000 0.50000", "up 0 0.99000 0.50000"}},
 		{"to the edge", []string{finger("down", 0.2, 0.5), finger("move", 0.2, 0.01), finger("up", 0.2, 0.01)},
 			[]string{"down 0 0.20000 0.50000", "move 0 0.20000 0.01000", "up 0 0.20000 0.01000"}},
 	} {
@@ -168,12 +171,12 @@ func TestFingerRestsAtAnEdge(t *testing.T) {
 	time.Sleep(toHold / 2)
 	from := time.Now()
 	w.send(finger("down", 0.99, 0.6))
-	w.has("screen: touch up 0 0.99000 0.60000", "screen: touch down 0 0.83500 0.60000")
+	w.has("screen: touch up 0 0.99000 0.60000", "screen: touch down 0 0.91294 0.60000")
 	if took := time.Since(from); took < toHold {
 		t.Errorf("after %v: that may still be a tap", took)
 	}
 	w.send(finger("up", 0.99, 0.6))
-	w.has("screen: touch down 0 0.83500 0.60000", "screen: touch up 0 0.83500 0.60000")
+	w.has("screen: touch down 0 0.91294 0.60000", "screen: touch up 0 0.91294 0.60000")
 	if err := w.end(); err != nil {
 		t.Error(err)
 	}

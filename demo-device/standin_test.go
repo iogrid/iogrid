@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	toSettle = 50 * time.Millisecond
+	toEnd, toSettle, toOpen = 0, 50*time.Millisecond, 0
 	os.Exit(m.Run())
 }
 
@@ -146,6 +146,11 @@ func xcrun(args []string) error {
 			all[info["CFBundleIdentifier"].(string)] = map[string]any{"Path": folder}
 		}
 		fmt.Print(string(writePlist(all)))
+	case "terminate":
+		if err := os.Remove(pageOver()); err == nil {
+			// iOS starts the app again by itself, and does not show it.
+			return errors.Join(os.WriteFile(darkGlass(), nil, 0o600), os.WriteFile(notYet(), nil, 0o600))
+		}
 	case "launch":
 		// The sign says that it is seen.
 		if args[len(args)-1] == safari && os.Getenv("STAND_IN_SIGN") != "no" {
@@ -183,8 +188,22 @@ func xcrun(args []string) error {
 // darkGlass is there while nothing is on the glass but the clock.
 func darkGlass() string { return filepath.Join(os.Getenv(standInFolder), "nothing on the glass") }
 
-// seenOrNot is for a start of the app: STAND_IN_DARK has the numbers of those after which iOS does not show it.
+// pageOver is there while iOS has a page of another program over the app, and notYet was written when iOS began to clear up after an
+// app that has ended under one: it needs a while.
+func pageOver() string { return filepath.Join(os.Getenv(standInFolder), "a page over the app") }
+func notYet() string   { return filepath.Join(os.Getenv(standInFolder), "iOS clears up") }
+
+const clearsUp = 300 * time.Millisecond
+
+// seenOrNot is for a start of the app: STAND_IN_DARK has the numbers of those after which iOS does not show it. Nor does it show one
+// that ends the app under a page over it, or comes before iOS is through with that.
 func seenOrNot() error {
+	if err := os.Remove(pageOver()); err == nil {
+		return os.WriteFile(darkGlass(), nil, 0o600)
+	}
+	if begun, err := os.Stat(notYet()); err == nil && time.Since(begun.ModTime()) < clearsUp {
+		return os.WriteFile(darkGlass(), nil, 0o600)
+	}
 	calls, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "calls"))
 	if err != nil {
 		return err
