@@ -12,6 +12,7 @@ import PhotosUI
 import SafariServices
 import Security
 import UIKit
+import UserNotifications
 import UniformTypeIdentifiers
 import WebKit
 
@@ -123,6 +124,8 @@ final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINaviga
         Heard.tell("sheet-up", true)
     }
 
+    @objc func pressed(_ button: UIButton) { Heard.tell("button", button.tag == 0 ? "left" : "right") }
+
     @objc func slid(_ slider: UISlider) { Heard.tell("slider", Double(slider.value)) }
 
     func tabBarController(_ tabs: UITabBarController, didSelect page: UIViewController) { Heard.tell("tab", tabs.selectedIndex) }
@@ -138,6 +141,8 @@ final class Rows: NSObject, UITableViewDataSource, UITableViewDelegate, UINaviga
         cell.textLabel?.text = "Row \(at.row)"
         return cell
     }
+
+    func tableView(_ list: UITableView, didSelectRowAt at: IndexPath) { Heard.tell("row", at.row) }
 
     func scrollViewDidScroll(_ list: UIScrollView) { Heard.tell("offset", Double(list.contentOffset.y)) }
     func scrollViewDidScrollToTop(_ list: UIScrollView) { Heard.tell("top", true) }
@@ -295,6 +300,15 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             handle.addGestureRecognizer(UIPanGestureRecognizer(target: rows, action: #selector(Rows.handle(_:))))
             view.addSubview(handle)
             Heard.tell("sheet", way)
+        case "side-buttons":
+            for side in 0...1 {
+                let button = UIButton(frame: CGRect(x: side == 0 ? 0 : view.bounds.width - 44, y: view.bounds.midY - 30, width: 44, height: 60))
+                button.backgroundColor = .systemPink
+                button.tag = side
+                button.addTarget(rows, action: #selector(Rows.pressed(_:)), for: .touchUpInside)
+                view.addSubview(button)
+            }
+            Heard.tell("sheet", way)
         case "slider":
             let slider = UISlider(frame: CGRect(x: 0, y: view.bounds.midY, width: view.bounds.width, height: 44))
             slider.addTarget(rows, action: #selector(Rows.slid(_:)), for: .valueChanged)
@@ -321,6 +335,8 @@ final class Page: UIViewController, UITextFieldDelegate, WKScriptMessageHandler,
             }
         case "place":
             rows.askWhere()
+        case "may-notify":
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { may, _ in Heard.tell("may-notify", may) }
         case "map":
             let map = MKMapView(frame: view.bounds)
             view.addSubview(map)

@@ -73,10 +73,13 @@ func (v *visitor) clear(shot string) bool {
 	return v.arrives()
 }
 
-// windows writes down which window of iOS gets a touch, as the device reads it, but every one of them.
+// windows writes down which window of iOS gets a touch, as the device reads it, but every one of them, and takes a picture when
+// a window gets its first one since the last mark.
 type windows struct {
 	mu    sync.Mutex
 	all   []landed
+	known map[string]bool // since the mark
+	shots []string
 	notes *os.File
 }
 
@@ -88,7 +91,8 @@ type landed struct {
 var toWindow = regexp.MustCompile(`to window: <([^:>]+)`)
 
 func (v *visitor) windows(part string) (*windows, func()) {
-	w := &windows{}
+	w := &windows{known: map[string]bool{}}
+	var pictures sync.WaitGroup
 	w.notes, _ = os.Create(filepath.Join(v.folder, "pulls-"+part+".txt"))
 	cmd := exec.Command("xcrun", "simctl", "spawn", "booted", "log", "stream", "--style", "ndjson", "--predicate",
 		`process == "SpringBoard" AND subsystem == "com.apple.UIKit" AND category == "EventDispatch" AND eventMessage BEGINSWITH "Sending UIEvent type: 0; subtype: 0; to window:"`)
@@ -111,7 +115,16 @@ func (v *visitor) windows(part string) (*windows, func()) {
 			if found := toWindow.FindStringSubmatch(line.Message); found != nil {
 				w.mu.Lock()
 				w.all = append(w.all, landed{time.Now(), found[1]})
+				isNew := !w.known[found[1]]
+				w.known[found[1]] = true
+				shot := fmt.Sprintf("window-%s-%d-%s", part, len(w.shots)+1, found[1])
+				if isNew = isNew && found[1] != gestures; isNew {
+					w.shots = append(w.shots, shot+".png")
+				}
 				w.mu.Unlock()
+				if isNew {
+					pictures.Go(func() { v.shot(shot) })
+				}
 			}
 		}
 	}()
@@ -121,9 +134,27 @@ func (v *visitor) windows(part string) (*windows, func()) {
 		late := time.AfterFunc(3*time.Second, func() { _ = cmd.Process.Kill() })
 		_ = cmd.Wait()
 		late.Stop()
+		pictures.Wait()
 		_ = kept.Close()
 		_ = w.notes.Close()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		times := map[string]int{}
+		for _, l := range w.all {
+			times[l.window]++
+		}
+		fmt.Fprintf(os.Stderr, "VERDICT: LOOK: %s: every window of iOS that got a touch, and how many events: %v, pictures %v\n", part, times, w.shots)
 	}
+}
+
+// gestures is the window that hears each touch beside the one that gets it. It shows nothing.
+const gestures = "_UISystemGestureWindow"
+
+// mark: from now on each window counts as new.
+func (w *windows) mark() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.known = map[string]bool{}
 }
 
 // note is a line for whoever compares the pulls with the log of iOS.
@@ -138,7 +169,7 @@ func (w *windows) since(at time.Time) (names []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, l := range w.all {
-		if l.at.After(at) && l.window != "_UISystemGestureWindow" && !slices.Contains(names, l.window) {
+		if l.at.After(at) && l.window != gestures && !slices.Contains(names, l.window) {
 			names = append(names, l.window)
 		}
 	}
@@ -362,43 +393,85 @@ func (v *visitor) edges() (any, error) {
 	return answers, wrong
 }
 
-// turnsInCode: the app names upright positions only and turns itself all the same. Then iOS may come from a long side, and the
-// first touch has to take it away.
+// turnsInCode: the app names upright positions only and turns itself all the same. Then iOS may come from a long side: from the one
+// that is the app's upper edge its messages and switches, from the one that is its lower edge the home screen, for a finger there
+// says that it came in over the edge. The first touch has to take it away.
 func (v *visitor) turnsInCode() (any, error) {
+	seen, end := v.windows("code")
+	defer end()
 	answers := map[string]any{}
 	var wrong error
 	times := 0         // iOS came
 	var last time.Time // when it did
 	for _, p := range []position{{"portrait", "landscape-right"}, {"portrait", "landscape-left"}} {
-		for _, at := range [][2]float64{{0.001, 0.15}, {0.001, 0.85}, {0.999, 0.15}, {0.999, 0.85}} {
-			time.Sleep(time.Until(last.Add(16 * time.Second))) // sooner the sign would come first: it is not alone then
+		all := map[string][]string{}
+		logged := map[string]bool{}
+		upper, lower := 0.001, 0.999
+		if p.app == "landscape-right" {
+			upper, lower = lower, upper
+		}
+		for _, one := range []struct {
+			x, y  float64
+			rests time.Duration // before it is lifted: so somebody gets the row of the open apps on an iPhone
+		}{{lower, 0.5, 0}, {lower, 0.5, 700 * time.Millisecond}, {lower, 0.15, 0}, {lower, 0.85, 0}, {upper, 0.15, 0}, {upper, 0.85, 0}} {
+			at, edge, held := [2]float64{one.x, one.y}, "lower", ""
+			if one.x == upper {
+				edge = "upper"
+				time.Sleep(time.Until(last.Add(16 * time.Second))) // sooner the sign would come first: it is not alone then
+			}
+			if one.rests > 0 {
+				held = ", held at its end"
+			}
 			if err := v.lies(p); err != nil {
 				return answers, errors.Join(wrong, err)
 			}
+			seen.mark()
 			from := time.Now()
-			v.swipe(at[0], at[1], 0.3+at[0]*0.4, 0.3+at[1]*0.4, 0)
+			toX, toY := 0.3+at[0]*0.4, 0.3+at[1]*0.4
+			if at[1] == 0.5 { // far and straight, as somebody goes to the home screen
+				toX, toY = 0.8-at[0]*0.6, 0.5
+			}
+			v.swipe(at[0], at[1], toX, toY, one.rests)
 			time.Sleep(1200 * time.Millisecond)
-			name := fmt.Sprintf("%s, a finger from %v", p, at)
-			if !v.came(from) {
+			name := fmt.Sprintf("%s, a finger from %v, its %s edge%s", p, at, edge, held)
+			gone := len(v.events(from, "away")) > 0
+			came := v.came(from)
+			seen.note("%s: something came: %v, the app was away: %v, windows: %q", name, came, gone, seen.since(from))
+			if !came {
 				answers[name] = "nothing of iOS"
+				all[edge] = append(all[edge], fmt.Sprintf("%v%s: nothing", at, held))
+				v.shot(fmt.Sprintf("code-%s-%s-%.0f%s-nothing", p.app, edge, at[1]*100, strings.ReplaceAll(strings.TrimPrefix(held, ","), " ", "-")))
 				continue
 			}
 			times, last = times+1, time.Now()
-			shot := fmt.Sprintf("code-%s-%.0f-%.0f", p.app, at[0], at[1]*100)
+			shot := fmt.Sprintf("code-%s-%s-%.0f%s", p.app, edge, at[1]*100, strings.ReplaceAll(strings.TrimPrefix(held, ","), " ", "-"))
 			v.shot(shot)
+			shown, before := v.isSign(shot), len(v.events(from, "front")) > 0
 			touched := v.tap(0.5, 0.55)
 			front, back := v.hears(from, "front", 10*time.Second)
 			time.Sleep(700 * time.Millisecond)
 			v.shot(shot + "-after")
 			sign, answersIt := v.isSign(shot+"-after"), v.arrives()
-			what := fmt.Sprintf("%s: iOS came; with one touch the app is back: %v, %.1f s after it (less than 0: while his finger still pulled); it answers: %v; the sign: %v (pictures %s.png, %s-after.png)",
-				name, back, ms(front.time().Sub(touched))/1000, answersIt, sign, shot, shot)
+			after := "never"
+			if back {
+				after = fmt.Sprintf("%.1f s after it (less than 0: while his finger still pulled)", ms(front.time().Sub(touched))/1000)
+			}
+			what := fmt.Sprintf("%s: iOS came; with one touch the app is back: %v, %s; it answers: %v; the sign: %v (pictures %s.png, %s-after.png)",
+				name, back, after, answersIt, sign, shot, shot)
 			answers[name] = what
+			all[edge] = append(all[edge], fmt.Sprintf("%v%s: windows %q, the app was away: %v, it was back by itself: %v, the sign: %v (%s.png)", at, held, seen.since(from), gone, before, shown, shot))
+			if edge == "lower" && !logged[p.app] {
+				logged[p.app] = true
+				v.logOf(shot, time.Since(from)+time.Second)
+			}
 			right := back && answersIt && !sign
 			v.verdict(right, "%s", what)
 			if !right {
 				wrong = errors.Join(wrong, errors.New(what))
 			}
+		}
+		for _, edge := range []string{"upper", "lower"} {
+			fmt.Fprintf(os.Stderr, "VERDICT: LOOK: %s and turned itself, what came from its %s edge: %s\n", p, edge, strings.Join(all[edge], "; "))
 		}
 	}
 	if times == 0 {
@@ -684,4 +757,30 @@ func (v *visitor) overTheApp() (any, error) {
 		}
 	}
 	return answers, wrong
+}
+
+// question: iOS asks the visitor whether the app may do something. Which window that has must be known before anything takes away
+// every window that is not the app's.
+func (v *visitor) question() (any, error) {
+	seen, end := v.windows("question")
+	defer end()
+	at := time.Now()
+	v.ask("may-notify")
+	if _, there := v.hears(at, "covered", 6*time.Second); !there {
+		return nil, errors.New("NOT TRIED: iOS does not ask")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	v.shot("question")
+	touched := v.tap(0.5, 0.45) // on its words: nothing is answered
+	time.Sleep(1500 * time.Millisecond)
+	v.shot("question-after-a-touch")
+	stands := !v.arrives()
+	names := seen.since(touched)
+	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: a question of iOS over the app: a touch on it goes to %q, it stands there after that: %v (pictures question.png, question-after-a-touch.png)\n", names, stands)
+	goes := v.clear("question-stays")
+	v.verdict(stands && goes, "a question of iOS stays until the visitor answers it: %v, and goes with his answer: %v", stands, goes)
+	if !stands || !goes {
+		return names, errors.New("a question of iOS does not stay, or does not go")
+	}
+	return names, nil
 }

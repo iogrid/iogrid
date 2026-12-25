@@ -197,7 +197,7 @@ func (v *visitor) run(app string, command []string) error {
 	}
 	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"sides", v.sides}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"question", v.question}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
