@@ -75,8 +75,9 @@ func (v *visitor) clear(shot string) bool {
 
 // windows writes down which window of iOS gets a touch, as the device reads it, but every one of them.
 type windows struct {
-	mu  sync.Mutex
-	all []landed
+	mu    sync.Mutex
+	all   []landed
+	notes *os.File
 }
 
 type landed struct {
@@ -86,21 +87,28 @@ type landed struct {
 
 var toWindow = regexp.MustCompile(`to window: <([^:>]+)`)
 
-func (v *visitor) windows() (*windows, func()) {
+func (v *visitor) windows(part string) (*windows, func()) {
 	w := &windows{}
+	w.notes, _ = os.Create(filepath.Join(v.folder, "pulls-"+part+".txt"))
 	cmd := exec.Command("xcrun", "simctl", "spawn", "booted", "log", "stream", "--style", "ndjson", "--predicate",
 		`process == "SpringBoard" AND subsystem == "com.apple.UIKit" AND category == "EventDispatch" AND eventMessage BEGINSWITH "Sending UIEvent type: 0; subtype: 0; to window:"`)
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return w, func() {}
 	}
-	kept, err := os.Create(filepath.Join(v.folder, "windows.ndjson"))
+	kept, err := os.Create(filepath.Join(v.folder, "windows-"+part+".ndjson"))
 	if err != nil {
 		return w, func() { _ = cmd.Process.Kill() }
 	}
 	go func() {
 		for lines := bufio.NewScanner(io.TeeReader(out, kept)); lines.Scan(); {
-			if found := toWindow.FindStringSubmatch(lines.Text()); found != nil {
+			var line struct {
+				Message string `json:"eventMessage"` // its pattern stands in the line too, with no name in it
+			}
+			if json.Unmarshal(lines.Bytes(), &line) != nil {
+				continue
+			}
+			if found := toWindow.FindStringSubmatch(line.Message); found != nil {
 				w.mu.Lock()
 				w.all = append(w.all, landed{time.Now(), found[1]})
 				w.mu.Unlock()
@@ -114,131 +122,185 @@ func (v *visitor) windows() (*windows, func()) {
 		_ = cmd.Wait()
 		late.Stop()
 		_ = kept.Close()
+		_ = w.notes.Close()
 	}
 }
 
+// note is a line for whoever compares the pulls with the log of iOS.
+func (w *windows) note(format string, args ...any) {
+	if w.notes != nil {
+		_, _ = fmt.Fprintf(w.notes, time.Now().UTC().Format("15:04:05.000")+" "+format+"\n", args...)
+	}
+}
+
+// since says which windows got a touch. Each touch goes to that of the gestures too, so it says nothing.
 func (w *windows) since(at time.Time) (names []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, l := range w.all {
-		if l.at.After(at) && !slices.Contains(names, l.window) {
+		if l.at.After(at) && l.window != "_UISystemGestureWindow" && !slices.Contains(names, l.window) {
 			names = append(names, l.window)
 		}
 	}
 	return names
 }
 
-// zones: from how far in iOS takes a finger for its own, at each side of the glass in each position. The fingers go to iOS as
-// they are, without the device. From the inside to the edge, step by step, until something of iOS comes. Then two more from the
-// last place that brought nothing, one of them slow: the strips of the demo will be as wide as that. When something came, the app
-// starts afresh; when nothing came, it has to answer a touch.
+// lying is how the app lies on the glass, however he holds the phone.
+func (p position) lying() string {
+	switch {
+	case p.app != "as-held":
+		return p.app
+	case p.held == "landscape":
+		return "landscape-left"
+	}
+	return "portrait"
+}
+
+// wide and high are the points of the glass of an iPhone 17.
+const wide, high = 402.0, 874.0
+
+// onGlass is a place as the app sees it, so many points below its upper edge and from its right end, as a part of the glass.
+func onGlass(lying string, below, fromRight float64) (x, y float64) {
+	switch lying {
+	case "landscape-right": // its upper edge is the glass's right side, and its right end is the glass's bottom
+		return 1 - below/wide, 1 - fromRight/high
+	case "landscape-left":
+		return below / wide, fromRight / high
+	}
+	return 1 - fromRight/wide, below / high
+}
+
+// inPicture is that place in the visitor's picture.
+func (p position) inPicture(x, y float64) [2]float64 {
+	if p.held == "landscape" {
+		return [2]float64{1 - y, x}
+	}
+	return [2]float64{x, y}
+}
+
+// zones: from how far below the app's upper edge iOS takes a finger for its own, and how far from the app's right end that is
+// deep. The fingers go to iOS as they are, without the device. From where nothing comes, step by step, until something of iOS
+// does. Then two more from the last place that brought nothing, one of them slow and towards the middle: the strips of the demo
+// will be as wide as that. When something came, the app starts afresh; when nothing came, it has to answer a touch.
 func (v *visitor) zones() (any, error) {
 	swipe, stop, err := v.hand()
 	if err != nil {
 		return nil, err
 	}
 	defer stop()
-	seen, end := v.windows()
+	seen, end := v.windows("zones")
 	defer end()
-	const high, wide = 874.0, 402.0 // points of the glass
-	type side struct {
-		name  string
-		along []float64
-		steps []float64
-		from  func(depth, along float64) (x, y float64)
-	}
-	few := []float64{30, 15, 1}
-	top := func(d, a float64) (float64, float64) { return a, d / high }
-	bottom := func(d, a float64) (float64, float64) { return a, 1 - d/high }
-	left := func(d, a float64) (float64, float64) { return d / wide, a }
-	right := func(d, a float64) (float64, float64) { return 1 - d/wide, a }
-	upright := []side{{"top", []float64{0.2, 0.9}, []float64{75, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 1}, top}, {"bottom", []float64{0.3}, few, bottom},
-		{"left side", []float64{0.4}, few, left}, {"right side", []float64{0.4}, few, right}}
-	long := []float64{40, 35, 30, 25, 20, 15, 10, 5, 1}
-	sideways := []side{{"left side", []float64{0.15, 0.85}, long, left}, {"right side", []float64{0.15, 0.85}, long, right},
-		{"top", []float64{0.3}, few, top}, {"bottom", []float64{0.3}, few, bottom}}
-	alarms, times := 0, 0 // the window of the home screen got a touch, and the app stood there
 	const quick, slow = 16 * time.Millisecond, 80 * time.Millisecond
+	var named time.Time // when a touch last went to something of iOS
+	var wrong error
 	// pull says what of iOS came after a finger from there, and starts the app afresh then.
-	pull := func(p position, s side, along, depth float64, each time.Duration) (string, error) {
-		at := time.Now()
-		x, y := s.from(depth, along)
-		swipe(x, y, 0.35+x*0.3, 0.35+y*0.3, each)
-		time.Sleep(600 * time.Millisecond)
-		names, came := seen.since(at), v.came(at)
-		if slices.Contains(names, "SBHomeScreenWindow") {
-			times++
-			if !came {
-				alarms++
-			}
+	pull := func(p position, below, fromRight float64, each time.Duration) (string, error) {
+		aside := 60.0
+		if p.lying() == "portrait" && fromRight > wide/2 || fromRight > high/2 {
+			aside = -aside
 		}
+		if each == slow {
+			aside *= 3
+		}
+		at := time.Now()
+		x, y := onGlass(p.lying(), below, fromRight)
+		toX, toY := onGlass(p.lying(), below+200, fromRight+aside)
+		swipe(x, y, toX, toY, each)
+		time.Sleep(600 * time.Millisecond)
+		came := v.came(at)
+		seen.note("%s: %.0f points below its edge, %.0f from its right end, %v a step: something came: %v, windows: %q", p, below, fromRight, each, came, seen.since(at))
 		if !came && v.arrives() {
 			return "", nil
 		}
-		v.shot(fmt.Sprintf("zone-%s-%s-%s-%.0f", p.held, p.app, strings.ReplaceAll(s.name, " ", "-"), along*100))
-		return fmt.Sprintf("%s; the app says so: %v", strings.Join(names, " "), came), v.lies(p)
+		v.shot(fmt.Sprintf("zone-%s-%s-%.0f-%.0f", p.held, p.app, below, fromRight))
+		what := "see its picture"
+		if time.Since(named) > 17*time.Second { // sooner the sign would come: that is another part
+			named = v.tap(0.5, 0.5)
+			_, back := v.hears(named, "front", 8*time.Second)
+			what = fmt.Sprintf("%s, one touch, and the app is back: %v", strings.Join(seen.since(named), " "), back)
+			if !back {
+				wrong = errors.Join(wrong, fmt.Errorf("%s: %s", p, what))
+			}
+		}
+		return what, v.lies(p)
+	}
+	// ray goes from the first of its steps to the last one.
+	ray := func(p position, steps []float64, from func(step float64) (below, fromRight float64)) (string, error) {
+		first, what := len(steps), ""
+		for i, step := range steps {
+			below, fromRight := from(step)
+			said, err := pull(p, below, fromRight, quick)
+			if err != nil {
+				return "", err
+			}
+			if said != "" {
+				first, what = i, said
+				break
+			}
+		}
+		for _, each := range []time.Duration{quick, slow, quick, slow} { // two for a step, and once more when one of them came
+			if first == 0 || first == len(steps) {
+				break
+			}
+			below, fromRight := from(steps[first-1])
+			said, err := pull(p, below, fromRight, each)
+			if err != nil {
+				return "", err
+			}
+			if said != "" {
+				first, what = first-1, what+", not each time"
+			}
+		}
+		switch first {
+		case 0:
+			return fmt.Sprintf("iOS already from %.0f points (%s)", steps[0], what), nil
+		case len(steps):
+			return fmt.Sprintf("nothing, not even from %.0f points", steps[len(steps)-1]), nil
+		}
+		return fmt.Sprintf("iOS from %.0f points (%s), nothing from %.0f", steps[first], what, steps[first-1]), nil
 	}
 	answers := map[string]any{}
 	time.Sleep(3 * time.Second) // that second program needs a while
-	for _, p := range positions {
-		if err := v.lies(p); err != nil {
-			return answers, err
-		}
-		v.shot("zone-" + p.held + "-" + p.app)
-		var size []float64
-		v.last("size", &size)
-		sides := upright
-		if len(size) == 2 && size[0] > size[1] {
-			sides = sideways
+	depths := []float64{120, 100, 85, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 10, 1}
+	for _, one := range []struct {
+		p         position
+		fromRight []float64 // where along the app's upper edge its depth is measured
+	}{
+		// First the two in which 11c had a pull that iOS took.
+		{position{"portrait", "landscape-right"}, []float64{1, 40, 131, 437}},
+		{position{"landscape", "as-held"}, []float64{1, 131}},
+		{position{"portrait", "as-held"}, []float64{1}},
+	} {
+		if err := v.lies(one.p); err != nil {
+			return answers, errors.Join(wrong, err)
 		}
 		var all []string
-		for _, s := range sides {
-			for _, along := range s.along {
-				first, what := len(s.steps), "" // the first step from which iOS came, and what
-				for i, depth := range s.steps {
-					said, err := pull(p, s, along, depth, quick)
-					if err != nil {
-						return answers, err
-					}
-					if said != "" {
-						first, what = i, said
-						break
-					}
-				}
-				for _, each := range []time.Duration{quick, slow, quick, slow} { // two for a step, and once more when one of them came
-					if first == 0 || first == len(s.steps) {
-						break
-					}
-					said, err := pull(p, s, along, s.steps[first-1], each)
-					if err != nil {
-						return answers, err
-					}
-					if said != "" {
-						first, what = first-1, said+", not each time"
-					}
-				}
-				line := fmt.Sprintf("%s at %.0f %%: nothing, not even from %.0f points", s.name, along*100, s.steps[len(s.steps)-1])
-				switch {
-				case first == 0:
-					line = fmt.Sprintf("%s at %.0f %%: iOS already from %.0f points (%s)", s.name, along*100, s.steps[0], what)
-				case first < len(s.steps):
-					line = fmt.Sprintf("%s at %.0f %%: iOS from %.0f points (%s), nothing from %.0f", s.name, along*100, s.steps[first], what, s.steps[first-1])
-				}
-				all = append(all, line)
+		for _, fromRight := range one.fromRight {
+			said, err := ray(one.p, depths, func(step float64) (float64, float64) { return step, fromRight })
+			if err != nil {
+				return answers, errors.Join(wrong, err)
 			}
+			all = append(all, fmt.Sprintf("%.0f points from its right end, below its upper edge: %s", fromRight, said))
 		}
-		answers[p.String()] = map[string]any{"size of the app": size, "sides": all}
-		fmt.Fprintf(os.Stderr, "VERDICT: LOOK: iOS's zone, %s, size of the app %.0f: %s\n", p, size, strings.Join(all, "; "))
+		if one.p.lying() != "portrait" { // there the whole upper edge is closed that deep
+			said, err := ray(one.p, []float64{743, 640, 540, 480, 437, 400, 360, 320, 280, 240, 200, 160, 131}, func(step float64) (float64, float64) { return 35, step })
+			if err != nil {
+				return answers, errors.Join(wrong, err)
+			}
+			all = append(all, "35 points below its upper edge, from its right end: "+said)
+		}
+		answers[one.p.String()] = all
+		fmt.Fprintf(os.Stderr, "VERDICT: LOOK: iOS's zone, %s: %s\n", one.p, strings.Join(all, "; "))
 	}
 	v.send(`{"t":"rotate","to":"portrait"}`)
 	time.Sleep(2 * time.Second)
-	fmt.Fprintf(os.Stderr, "VERDICT: LOOK: SBHomeScreenWindow got a touch after %d of those pulls, and after %d of them the app was in front all the time (a false alarm)\n", times, alarms)
-	return answers, nil
+	v.verdict(wrong == nil, "what came over the app in the zones goes away with one touch")
+	return answers, wrong
 }
 
 // edges: through the device no finger from an edge brings something of iOS, in all positions that the app names.
 func (v *visitor) edges() (any, error) {
-	seen, end := v.windows()
+	seen, end := v.windows("edges")
 	defer end()
 	answers := map[string]any{}
 	var wrong error
@@ -246,10 +308,11 @@ func (v *visitor) edges() (any, error) {
 	if v.upright {
 		all = []position{{"portrait", "portrait"}, {"landscape", "portrait"}}
 	}
-	from := []struct {
+	type start struct {
 		name string
-		at   [2]float64
-	}{{"above", [2]float64{0.2, 0.001}}, {"above", [2]float64{0.93, 0.001}}, {"below", [2]float64{0.2, 0.999}}, {"below", [2]float64{0.93, 0.999}},
+		at   [2]float64 // in his picture
+	}
+	from := []start{{"above", [2]float64{0.2, 0.001}}, {"above", [2]float64{0.93, 0.001}}, {"below", [2]float64{0.2, 0.999}}, {"below", [2]float64{0.93, 0.999}},
 		{"left", [2]float64{0.001, 0.1}}, {"left", [2]float64{0.001, 0.9}}, {"right", [2]float64{0.999, 0.1}}, {"right", [2]float64{0.999, 0.9}}}
 	for _, p := range all {
 		if err := v.lies(p); err != nil {
@@ -259,14 +322,21 @@ func (v *visitor) edges() (any, error) {
 		v.shot(shot)
 		var bad []string
 		signs := 0
-		for _, one := range from {
+		starts := slices.Clone(from)
+		// 40 and 52 points from a long side: behind the strip where it is thin, in it where iOS's switches are.
+		for _, glass := range [][2]float64{{0.1, 0.01}, {0.13, 0.15}, {0.1, 0.55}, {0.1, 0.99}, {0.9, 0.01}, {0.9, 0.45}, {0.87, 0.85}, {0.9, 0.99}} {
+			starts = append(starts, start{fmt.Sprintf("glass %v", glass), p.inPicture(glass[0], glass[1])})
+		}
+		for _, one := range starts {
 			at := time.Now()
 			v.swipe(one.at[0], one.at[1], 0.3+one.at[0]*0.4, 0.3+one.at[1]*0.4, 0)
 			time.Sleep(600 * time.Millisecond)
-			if !v.came(at) && v.arrives() {
+			came := v.came(at)
+			seen.note("%s: %s %.3f: something came: %v, windows: %q", p, one.name, one.at, came, seen.since(at))
+			if !came && v.arrives() {
 				continue
 			}
-			bad = append(bad, fmt.Sprintf("%s %v (%s)", one.name, one.at, strings.Join(seen.since(at), " ")))
+			bad = append(bad, fmt.Sprintf("%s %.3f", one.name, one.at))
 			name := fmt.Sprintf("%s-%d", shot, len(bad))
 			v.shot(name)
 			if v.isSign(name) {
@@ -276,7 +346,7 @@ func (v *visitor) edges() (any, error) {
 				return answers, errors.Join(wrong, err)
 			}
 		}
-		what := fmt.Sprintf("%s: %d pulls from its edges; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(from), bad, signs, shot)
+		what := fmt.Sprintf("%s: %d pulls from its edges; something of iOS came after: %q; the sign: %d times (picture %s.png)", p, len(starts), bad, signs, shot)
 		answers[p.String()] = what
 		v.verdict(len(bad) == 0, "%s", what)
 		if len(bad) > 0 {
