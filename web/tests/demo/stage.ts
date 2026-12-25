@@ -178,8 +178,8 @@ async function begin(settings: Record<string, string>) {
       return link.url;
     },
 
-    /** The Mac takes the next order, and runs its script until the end. */
-    async mac() {
+    /** The Mac takes the next order, and runs its script until the end. `owner`: what he has set on it. */
+    async mac(owner: Record<string, string> = {}) {
       type Order = { id: string; status: string };
       let order: Order | undefined;
       let job = { env: {} as Record<string, string>, secrets: {} as Record<string, string>, source_sha256: "" };
@@ -199,13 +199,13 @@ async function begin(settings: Record<string, string>) {
       execFileSync("tar", ["-xzf", `${dir}.tar.gz`, "-C", dir]);
       await status(id, "running");
       await sleep(1500); // the machine starts
-      const child = spawn("bash", ["demo/run.sh"], { cwd: dir, env: { ...process.env, ...job.env, ...job.secrets } });
+      const child = spawn("bash", ["demo/run.sh"], { cwd: dir, env: { ...process.env, ...owner, ...job.env, ...job.secrets } });
       let said = "";
       child.stdout.on("data", (d) => (said += d));
       child.stderr.on("data", (d) => (said += d));
       const ended = new Promise<number>((done) => child.once("exit", (code) => done(code ?? -1)));
       void ended.then((code) => status(id, code === 0 ? "succeeded" : "failed", code).catch(() => {}));
-      return { ended, kill: () => child.kill("SIGKILL"), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
+      return { ended, signal: (s: NodeJS.Signals) => child.kill(s), said: () => said, key: job.secrets.DEMO_DEVICE_KEY! };
     },
   };
 }
