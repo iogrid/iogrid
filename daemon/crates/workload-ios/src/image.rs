@@ -67,9 +67,12 @@ async fn run(
 pub async fn list(settings: &Settings) -> Vec<String> {
     let images = Images::new(settings);
     let mut lines = Vec::new();
+    let xcode = Xcode::of_this_mac(&images, &settings.tools.xcode).await;
+    let build = xcode.map(|x| x.build).unwrap_or_default();
     for image in images.here() {
         let line = line(&images, &image);
-        lines.push(if image.record.is_older() {
+        // One of another Xcode stays as it is.
+        lines.push(if image.record.is_older() && image.record.build == build {
             line + "; builds use it until this Mac has made a newer one"
         } else {
             line
@@ -117,5 +120,7 @@ fn line(images: &Images, image: &Image) -> String {
         format!("Xcode {}, {}", r.xcode, r.from)
     };
     let folder = images.vm(&image.name);
-    format!("{what}: {} GB in {}", r.gb, folder.display())
+    let slow = r.slow_words().map(|w| format!("; {w}"));
+    let slow = slow.unwrap_or_default();
+    format!("{what}: {} GB in {}{slow}", r.gb, folder.display())
 }

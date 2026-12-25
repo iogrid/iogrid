@@ -54,6 +54,13 @@ pub(crate) struct Limits {
     /// For so long a simulated iPhone may name no programs after its first start. The
     /// program that shows an app in the browser waits as long.
     pub(crate) names: Duration,
+    /// The command that puts the libraries of iOS together.
+    pub(crate) libraries: Duration,
+    /// The first start of an iPhone.
+    pub(crate) first_start: Duration,
+    /// All that the virtual machines of a new image may take while there is an older one:
+    /// no build runs beside them.
+    pub(crate) renewal: Duration,
     /// A download that brings nothing for so long has broken off.
     pub(crate) stall: Duration,
 }
@@ -69,6 +76,12 @@ impl Default for Limits {
             look: Duration::from_secs(5),
             again: Duration::from_secs(60),
             names: Duration::from_secs(120),
+            // It took 54 to 80 seconds.
+            libraries: Duration::from_secs(300),
+            // 48 to 53 seconds with the libraries, and 422 without them.
+            first_start: Duration::from_secs(900),
+            // About seven minutes are expected.
+            renewal: Duration::from_secs(1800),
             stall: Duration::from_secs(600),
         }
     }
@@ -84,6 +97,38 @@ pub(crate) struct Offer {
     pub(crate) cannot_fetch: Option<String>,
     /// Images with which no VM starts here, while the Mac can do it with others.
     pub(crate) cannot_start: Vec<String>,
+    /// Why a simulator starts later in a build than it could, for the owner.
+    pub(crate) slow: Option<String>,
+}
+
+/// Why this Mac can build nothing now.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotReady {
+    /// It is getting ready by itself: an image is on its way.
+    Preparing(String),
+    Trouble(String),
+}
+
+impl NotReady {
+    pub(crate) fn why(&self) -> &str {
+        match self {
+            Self::Preparing(why) | Self::Trouble(why) => why,
+        }
+    }
+}
+
+impl From<String> for NotReady {
+    fn from(why: String) -> Self {
+        Self::Trouble(why)
+    }
+}
+
+impl From<NotReady> for String {
+    fn from(why: NotReady) -> Self {
+        match why {
+            NotReady::Preparing(why) | NotReady::Trouble(why) => why,
+        }
+    }
 }
 
 /// Something that failed on this Mac, and when it is tried again.
@@ -198,7 +243,7 @@ impl Tart {
     }
 
     /// Can a VM be started on this Mac, whatever is in it?
-    async fn can_start(&self) -> Result<(), String> {
+    async fn can_start(&self) -> Result<(), NotReady> {
         let tools = &self.images.tools;
         mac::protection(tools)?;
         mac::versions(tools).await?;
@@ -208,23 +253,24 @@ impl Tart {
     }
 
     /// An error says why no VM can start now.
-    pub(crate) async fn ready(&self) -> Result<Offer, String> {
+    pub(crate) async fn ready(&self) -> Result<Offer, NotReady> {
         self.can_start().await?;
         let here = self.images.here();
         let job = self.images.job();
         if here.is_empty() {
-            let why = match job.or_else(|| self.images.pausing()) {
-                Some(why) => why,
-                None => match self.images.wanted().await {
-                    Err(why) => why,
-                    Ok(_) => "it begins to get one".into(),
+            let none = |why| format!("this Mac has no image yet: {why}");
+            return Err(match (job, self.images.pausing()) {
+                (Some(job), _) => NotReady::Preparing(none(job)),
+                (None, Some(why)) => NotReady::Trouble(none(why)),
+                (None, None) => match self.images.wanted().await {
+                    Err(why) => NotReady::Trouble(none(why)),
+                    Ok(_) => NotReady::Preparing(none("it begins to get one".into())),
                 },
-            };
-            return Err(format!("this Mac has no image yet: {why}"));
+            });
         }
         let (free, needed) = (self.free_gb().await?, self.images.min_free_gb);
         if free < needed {
-            return Err(mac::too_little_space(free, needed));
+            return Err(mac::too_little_space(free, needed).into());
         }
         self.images.outside.for_a_build()?;
         // Only a look: each build takes a place of its own.
@@ -238,6 +284,7 @@ impl Tart {
             images: self.images.names_of(&here),
             cannot_fetch: Some(job.unwrap_or_else(|| "this Mac has only these images".into())),
             cannot_start: self.images.names_of(failed),
+            slow: here.iter().find_map(|i| i.record.slow_words()),
         })
     }
 
@@ -406,7 +453,7 @@ impl Tart {
     /// Delete the VMs of builds that are over: those of an earlier run of this
     /// program, which was killed or ended with the Mac, and those that could not
     /// be deleted at once. Only names that this program gives.
-    pub(crate) async fn sweep(&self) -> Result<(), String> {
+    pub(crate) async fn sweep(&self) -> Result<(), NotReady> {
         let images = &self.images;
         let mut looked = self.looked.lock().await;
         if !*looked {

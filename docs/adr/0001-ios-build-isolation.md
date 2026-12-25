@@ -518,11 +518,18 @@ so do the libraries of Homebrew that Ruby is linked against.
 - **That iPhone knows its programs.** iOS lists them in the first start of an iPhone, and
   never again if that start was cut. So each try of the step begins with a new one and waits
   until iOS names Safari and Settings, two minutes at most, and then until the processors
-  rest, half a minute at least and a quarter of an hour at most. It says what it waited for.
+  rest, half a minute at least and five minutes at most. It says what it waited for.
   Then the iPhone is shut down like a real one. Nothing else happens to it: no app, no page,
-  no account, no place. If a part of this fails, the step has failed. The trial starts the
-  same iPhone in a copy, says how long that took and asks for the two programs again, five
-  seconds at most. Without them there is no image, and the next try begins with a new iPhone.
+  no account, no place. The trial starts the same iPhone in a copy, says how long that took
+  and asks for the two programs again, five seconds at most. An iPhone with which a part of
+  this fails gets into no image.
+- **All of that only saves time, so it never costs a Mac its builds.** If the command fails,
+  the first start of the iPhone puts the libraries together. If the start or the trial fails
+  on a Mac that has no image yet, the next try brings the image with an iPhone that has never
+  started. Builds use it at once, and a copy of it gets the start a day later, then again
+  after 1, 2, 4 and 8 days, one try each time. `iogridd status` and `iogridd ios-image list`
+  say why a build waits longer for its simulator, also when less than 100 MB of the libraries
+  are there.
 - **Each build has an iPhone of its own,** because each build has a copy of the image, which
   is deleted after it. No build runs in the image itself, so no customer sees or changes the
   iPhone of another one or the one in the image.
@@ -539,7 +546,9 @@ so do the libraries of Homebrew that Ruby is linked against.
   then it takes the place of the old one. Builds use the old one until then, also when the new
   one fails or there is no room for it; `iogridd ios-image list` says so. Only while the VM of
   the new one runs does the Mac take no build, because it has memory for one VM: they wait at
-  the service or go to other Macs. After three failed tries it rests for a day.
+  the service or go to other Macs, and the customer reads that a Mac is being prepared. About
+  seven minutes are expected and half an hour is the most, then the try is over and builds
+  have their turn. After three failed tries it rests for a day.
 - **It is written down** what it was made of: digest of the base, build of Xcode, runtime,
   macOS (`iogrid.json` beside the disk, `iogridd ios-image list`).
 - **One making or download at a time,** and it belongs to the program, not to a build. A

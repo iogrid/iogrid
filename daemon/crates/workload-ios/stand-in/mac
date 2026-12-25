@@ -86,7 +86,7 @@ new_vm() {
     mkdir -p "$tart/vms/$1/home/bin"
     for name in git networksetup sudo ditto tar shasum security plutil uuidgen df chown \
       codesign xcode-select xcodebuild xcrun gem pod node brew sw_vers shutdown curl \
-      ruby otool top; do
+      ruby otool top du sync; do
       ln -s "$programs/guest" "$tart/vms/$1/home/bin/$name"
     done
     # The base has a Ruby that was built there, against libraries of Homebrew.

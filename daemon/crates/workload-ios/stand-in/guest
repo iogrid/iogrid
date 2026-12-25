@@ -93,6 +93,10 @@ case "$name" in
     echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
     # Something of a disk is never in what df reports.
     echo "/dev/disk3s1s1 $(((gb - 6) * 1000000000 / 1024)) 1 1 1% 1 1 1% /" ;;
+  du)
+    if [ "$last" != /Library/Developer/CoreSimulator/Caches ]; then PATH=/usr/bin:/bin exec du "$@"; fi
+    if [ -e "$HOME/libraries-of-ios" ]; then printf '3109\t%s\n' "$last"; else printf '0\t%s\n' "$last"; fi ;;
+  sync) ;; # the real one waits for all disks of this computer
   xcode-select)
     echo "$2" > "$HOME/selected" ;;
   xcodebuild)
@@ -123,7 +127,8 @@ case "$name" in
         fi ;;
       "simctl runtime dyld_shared_cache update --all")
         if [ -e "$HOME/older-xcode" ]; then echo "Unrecognized subcommand: dyld_shared_cache" >&2; exit 64; fi
-        touch "$HOME/libraries-of-ios"
+        if [ -e "$HOME/hang-libraries" ]; then exec sleep 600; fi
+        [ -e "$HOME/empty-libraries" ] || touch "$HOME/libraries-of-ios"
         echo "dyld shared cache is usable at path: '/Library/Developer/CoreSimulator/Caches/dyld/x/'." ;;
       "simctl erase AA00-2")
         if [ -e "$HOME/iphone-runs" ]; then echo "Unable to erase contents and settings in current state: Booted" >&2; exit 149; fi

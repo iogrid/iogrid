@@ -68,7 +68,7 @@ use logs::Logs;
 pub use mac::TOOLS;
 use native::Native;
 use place::Place;
-use tart::{Limits, Offer, Tart, FEWEST_CPUS};
+use tart::{Limits, NotReady, Offer, Tart, FEWEST_CPUS};
 use vm_host::Starter;
 
 /// Every VM and folder of a build is called this and the attempt's id.
@@ -486,16 +486,19 @@ impl Runner {
     }
 
     /// What this Mac can take. An error says why it cannot build now.
-    async fn ready(&self) -> Result<Offer, String> {
+    async fn ready(&self) -> Result<Offer, NotReady> {
         if let Some(why) = (self.paused)() {
-            return Err(why);
+            return Err(why.into());
         }
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
-                self.tart.trouble().map_or(Ok(offer), Err)
+                self.tart.trouble().map_or(Ok(offer), |why| Err(why.into()))
             }
-            RunnerKind::Native => self.native.ready().await.map(|()| Offer::default()),
+            RunnerKind::Native => {
+                self.native.ready().await?;
+                Ok(Offer::default())
+            }
         }
     }
 
@@ -543,7 +546,7 @@ impl Runner {
     async fn sweep(&self) {
         // Without Tart there are no VMs. `Tart::ready` tries again.
         if let Err(why) = self.tart.sweep().await {
-            tracing::debug!(why, "cannot look for old VMs");
+            tracing::debug!(why = why.why(), "cannot look for old VMs");
         }
         self.native.sweep().await;
     }
@@ -551,7 +554,7 @@ impl Runner {
     /// Run one build. When this returns, its VM or folder is gone.
     async fn build(&self, a: &Assignment, attempt: &Attempt, logs: &Logs, stop: &Stop) -> End {
         if let Err(why) = self.ready().await {
-            return End::NotBegun(format!("this Mac cannot build: {why}"));
+            return End::NotBegun(format!("this Mac cannot build: {}", why.why()));
         }
         let mut full = false;
         match self.kind {

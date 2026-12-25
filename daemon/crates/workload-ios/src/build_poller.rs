@@ -20,7 +20,7 @@ use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
 use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
-use crate::tart::Offer;
+use crate::tart::{NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason};
 
 /// How long a final status is reported to a service that does not take it (#843).
@@ -108,7 +108,7 @@ struct Poller {
     /// What each task does. One that breaks off cannot say it.
     work: HashMap<task::Id, Work>,
     /// Why this Mac cannot build now.
-    problem: Option<String>,
+    problem: Option<NotReady>,
     offer: Offer,
     check_at: Instant,
 }
@@ -251,8 +251,13 @@ impl Poller {
             ("runner", runner.to_string()),
             ("max_builds", self.runner.max_builds.to_string()),
         ];
-        if let Some(why) = &self.problem {
-            query.push(("cannot_build", why.clone()));
+        if let Some(problem) = &self.problem {
+            let why = match problem {
+                // The customer reads that a Mac is being prepared (ADR 0003 section 3).
+                NotReady::Preparing(why) => format!("preparing: {why}"),
+                NotReady::Trouble(why) => why.clone(),
+            };
+            query.push(("cannot_build", why));
         }
         if let Some(why) = &self.offer.cannot_fetch {
             query.push(("cannot_fetch", why.clone()));
@@ -373,11 +378,14 @@ impl Poller {
             return format!("building ({} at the moment)", self.running.len());
         }
         match (&self.problem, self.runner.kind) {
-            (Some(why), _) => format!("cannot build: {why}"),
+            (Some(problem), _) => format!("cannot build: {}", problem.why()),
             (None, RunnerKind::Tart) => {
                 let mut ready = "ready, each build in its own virtual machine".to_string();
                 if let Some(job) = self.runner.tart.images.job() {
                     ready += &format!("; {job}");
+                }
+                if let Some(slow) = &self.offer.slow {
+                    ready += &format!("; {slow}");
                 }
                 if !self.offer.cannot_start.is_empty() {
                     let images = self.offer.cannot_start.join(", ");
@@ -413,7 +421,7 @@ async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
     }
     // The copy in which it was tried takes no space while the owner has a pause.
     if let Err(why) = runner.tart.sweep().await {
-        tracing::warn!(why, "cannot delete what it has left");
+        tracing::warn!(why = why.why(), "cannot delete what it has left");
     }
 }
 

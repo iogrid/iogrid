@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::images::{
-    gb, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, MAKING,
+    gb, in_words, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, MAKING,
 };
 use crate::logs::Masker;
 use crate::mac::{self, output};
@@ -181,32 +181,33 @@ const LIBRARIES_OF_RUBY: &str = "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AU
     sed -n 's|^[[:space:]]*/opt/homebrew/opt/\\([^/]*\\)/.*|\\1|p' | sort -u)\"\n\
   [ -z \"$names\" ] || brew install $names\n";
 
+/// Times in whole seconds, and an end for what might hang. macOS has no `timeout`; what is
+/// cut ends with 142.
+const CLOCK: &str = "set -eo pipefail\n\
+  from=$SECONDS\n\
+  took() { echo \"$1: $((SECONDS - from)) s\"; from=$SECONDS; }\n\
+  limit() { perl -e 'alarm shift; exec @ARGV' \"$@\"; }\n";
+
 /// The programs in a simulator find the libraries of iOS in one big file, which macOS puts
 /// together when a simulator starts for the first time. Until it is there, each program
 /// loads hundreds of files from the disk image of iOS by itself. A build always has a fresh
 /// machine, so each one waited for that again: 565 seconds for a walk through an app that
 /// took 161 the second time. This command ends when the file is there. On a Mac with an M1
 /// it took 80 seconds, and the first start of an iPhone then 53 instead of 422.
-const LIBRARIES_OF_IOS: &str = "xcrun simctl runtime dyld_shared_cache update --all";
-
-/// The command as a part of the last step. Apple names it in the release notes of Xcode
-/// 26.1. An older one may not know it, and then the first start has to do.
-fn libraries_of_ios(xcode: &str) -> String {
-    let mut parts = xcode.split('.').map(|p| p.parse().unwrap_or(0));
-    let mut next = || parts.next().unwrap_or(0);
-    let or_not = if (next(), next()) < (26, 1) {
-        " || echo 'this Xcode cannot prepare the libraries of iOS'"
-    } else {
-        ""
-    };
-    format!("{LIBRARIES_OF_IOS}{or_not}\ntook 'the libraries of iOS for the simulator'\n")
-}
-
-/// Times in whole seconds, and an end for what might hang. macOS has no `timeout`.
-const CLOCK: &str = "set -eo pipefail\n\
-  from=$SECONDS\n\
-  took() { echo \"$1: $((SECONDS - from)) s\"; from=$SECONDS; }\n\
-  limit() { perl -e 'alarm shift; exec @ARGV' \"$@\"; }\n";
+///
+/// Apple names it in the release notes of Xcode 26.1. An older one may not know it, and a
+/// newer one may do without it. It only saves time, so it costs no image: then the first
+/// start of the iPhone has to put them together.
+const LIBRARIES_OF_IOS: &str = r#"
+limit "$libraries" xcrun simctl runtime dyld_shared_cache update --all ||
+  echo "Xcode did not prepare the libraries of iOS: exit $?"
+took 'the libraries of iOS for the simulator'
+"#;
+/// How that line begins.
+const NOT_PREPARED: &str = "Xcode did not prepare the libraries of iOS";
+/// Where they are, and what they take at least, in MB. One iOS took 3109.
+const CACHES: &str = "/Library/Developer/CoreSimulator/Caches";
+const FEWEST_MB: u64 = 100;
 
 /// The iPhone that is ready in an image: of the newest iOS the plain one with the highest
 /// number, else any. The program that shows an app in the browser chooses by the same rule,
@@ -246,25 +247,36 @@ phone="$(xcrun simctl list devices available | newest)"
 [ -n "$phone" ] || { echo "there is no simulated iPhone" >&2; exit 1; }
 "#;
 
-/// Its first start. A try that broke off may have cut it, and macOS may still count it as
-/// running, so it is ended and made new before. No app comes in and nothing is opened: each
-/// build gets the iPhone as Apple delivers it.
+/// An iPhone that has never started. A try that broke off may have cut its first start, and
+/// macOS may still count it as running, so it is ended and made new.
+const NEW_IPHONE: &str = r#"
+limit 60 xcrun simctl shutdown "$phone" 2> /dev/null || true
+limit 60 xcrun simctl erase "$phone"
+start() { # <seconds at most>
+  limit "$1" xcrun simctl bootstatus "$phone" -b || {
+    code=$?
+    if [ $code = 142 ]; then echo "the iPhone did not start within $1 s" >&2; fi
+    return $code
+  }
+}
+"#;
+
+/// Its first start. No app comes in and nothing is opened: each build gets the iPhone as
+/// Apple delivers it.
 const FIRST_START: &str = r#"
-limit 300 xcrun simctl shutdown "$phone" 2> /dev/null || true
-limit 300 xcrun simctl erase "$phone"
-limit 900 xcrun simctl bootstatus "$phone" -b
+start "$first_start"
 took 'the first start of a simulated iPhone'
 names "$most"
 took 'until it named its programs'
 "#;
 
-/// Wait until macOS and iOS have done what they do once: index, copy, check. A quarter of
-/// an hour is the most, because some of it may never end, and half a minute the least: iOS
-/// needs time to write its list down. Then the iPhone is shut down like a real one, so that
-/// all it has written is whole.
+/// Wait until macOS and iOS have done what they do once: index, copy, check. That took 97
+/// seconds. Five minutes are the most, because some of it may never end, and half a minute
+/// the least: iOS needs time to write its list down. Then the iPhone is shut down like a
+/// real one, so that all it has written is whole.
 const REST: &str = r#"
 calm=0
-for look in $(seq 60); do
+for look in $(seq 25); do
   now="$(top -l 2 -s 10 -n 4 -o cpu -stats command,cpu | awk '/^Processes:/ { n++ } n == 2')"
   idle="$(sed -n 's/^CPU usage:.* \([0-9]*\)[.0-9]*% idle.*/\1/p' <<< "$now")"
   if [ "${idle:-0}" -ge 85 ]; then calm=$((calm + 1)); else calm=0; fi
@@ -274,21 +286,23 @@ for look in $(seq 60); do
   fi
 done
 if [ $calm -ge 3 ]; then took 'until it was calm'; else took 'it never was calm'; fi
-limit 300 xcrun simctl shutdown "$phone"
+limit 120 xcrun simctl shutdown "$phone"
 xcrun simctl list devices available | grep -F "($phone) (Shutdown)" ||
   { echo "the iPhone did not end" >&2; exit 1; }
 took 'its end'
 "#;
 
 /// What a build finds: this iPhone starts, and it knows its programs at once. One that was
-/// cut in its first start would never name them.
+/// cut in its first start would never name them. A second start took 15 seconds; one of more
+/// than five minutes saves no build anything.
 const NEXT_START: &str = r#"
-limit 900 xcrun simctl bootstatus "$phone" -b
+limit 300 xcrun simctl bootstatus "$phone" -b
 took 'the next start of the iPhone, in a copy'
 names 5
 "#;
 
-fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
+/// All steps. With `cold` the image comes with an iPhone that has never started.
+fn steps(images: &Images, xcode: &Xcode, cold: bool) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
         what: what.to_string(),
@@ -302,6 +316,18 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     };
     let guest = &images.guest;
     let app = format!("{}/Xcode_{}.app", guest.apps, xcode.version);
+    let limits = [
+        ("libraries", images.limits.libraries),
+        ("first_start", images.limits.first_start),
+        ("most", images.limits.names),
+    ];
+    let limits = limits.map(|(name, limit)| format!("{name}={}\n", limit.as_secs()));
+    let (what, iphone) = if cold {
+        ("an iPhone that has not started", vec![PHONE, NEW_IPHONE])
+    } else {
+        let parts = [LIBRARIES_OF_IOS, PHONE, NEW_IPHONE, FIRST_START, REST];
+        ("the first start of the simulator", parts.into())
+    };
     vec![
         step(
             "disk",
@@ -395,17 +421,9 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             since: 1,
             ..step(
                 PHONE_STEP,
-                "the first start of the simulator",
+                what,
                 false,
-                [
-                    CLOCK,
-                    &libraries_of_ios(&xcode.version),
-                    PHONE,
-                    &format!("most={}", images.limits.names.as_secs()),
-                    FIRST_START,
-                    REST,
-                ]
-                .concat(),
+                CLOCK.to_string() + &limits.concat() + &iphone.concat(),
             )
         },
     ]
@@ -445,16 +463,24 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     ));
 
     let folder = images.vm(MAKING);
-    let steps = steps(images, xcode);
-    let mut record = if let Some(record) = Record::read(&folder) {
+    let begun = Record::read(&folder);
+    let old = images.to_renew(xcode);
+    // The start of the iPhone only saves time. If it did not work in the last try and
+    // nothing here can take a build yet, the image comes without it. A copy gets it later.
+    let cold = old.is_none() && begun.as_ref().is_some_and(|r| r.cold);
+    let steps = steps(images, xcode, cold);
+    let has_old = old.is_some();
+    let mut record = if let Some(record) = begun {
         report.say("going on with the image that was begun");
         record
-    } else if let Some(old) = images.to_renew(xcode) {
+    } else if let Some(old) = old {
         report.say("the image that is here is an older one: a copy of it gets what is new");
         let copy = ["clone", &old.name, MAKING];
         images.call(&copy, crate::tart::CLONE_LIMIT).await?;
+        let ids = steps.iter().map(|s| s.id);
+        let done = ids.filter(|id| !(old.record.cold && *id == PHONE_STEP));
         Record {
-            done: steps.iter().map(|s| s.id.into()).collect(),
+            done: done.map(String::from).collect(),
             ..old.record
         }
     } else {
@@ -474,6 +500,14 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     let new = |id: &String| steps.iter().any(|s| s.id == id && s.since > record.recipe);
     record.done = record.done.iter().filter(|id| !new(id)).cloned().collect();
     record.recipe = RECIPE;
+    if cold {
+        report.say(&format!(
+            "the image comes with an iPhone that has not started, because {}",
+            record.slow
+        ));
+    } else if !record.done.iter().any(|id| id == PHONE_STEP) {
+        (record.cold, record.slow) = (false, String::new());
+    }
     record.write(&folder)?;
     images.forget_downloads().await?;
 
@@ -486,8 +520,23 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
     // It may be unknown: no stranger's program runs in this machine.
     let outside = images.outside.addresses().unwrap_or_default();
     let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
-    in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
-    if let Err(why) = prove(images, xcode, &blocked, report).await {
+    let work = async {
+        in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
+        prove(images, xcode, &blocked, &mut record, report).await
+    };
+    let done = if has_old {
+        // Builds wait meanwhile, and could have the old one.
+        let limit = images.limits.renewal;
+        let done = tokio::time::timeout(limit, work).await;
+        done.unwrap_or_else(|_| {
+            let limit = in_words(limit);
+            let why = format!("the new image was not ready after {limit}");
+            Err(Broken::Off(why))
+        })
+    } else {
+        work.await
+    };
+    if let Err(why) = done {
         // Whatever it was: an iPhone that did not work in the copy is no better in the next
         // one. Only a new first start repairs it.
         record.done.retain(|id| id != PHONE_STEP);
@@ -495,8 +544,11 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
         return Err(why);
     }
     record.gb = gb(taken(folder.clone()).await);
-    record.done.clear();
-    let image = images.settle(&folder, record)?;
+    // Its steps stay in the record until it has its name: cut between the two, it would
+    // begin with the first one again. In an image they mean nothing.
+    let mut image = images.settle(&folder, record)?;
+    image.record.done.clear();
+    let _ = image.record.write(&images.vm(&image.name));
     drop(alone);
     report.say(&format!(
         "the image for Xcode {} is ready: {} GB",
@@ -531,18 +583,30 @@ async fn in_the_vm(
         }
         report.now(&format!("the image: {}", step.what));
         let begun = Instant::now();
-        let tries = if step.loads { TRIES } else { 1 };
-        for n in 1.. {
-            let words = match images.step(&place, &step.script, report).await? {
-                Ok(_) => break,
-                Err(words) => words,
-            };
-            if n >= tries {
-                return Err(Broken::Off(format!("{} failed: {words}", step.what)));
+        let mut tries = if step.loads { TRIES } else { 1 };
+        let done = loop {
+            tries -= 1;
+            match images.step(&place, &step.script, report).await {
+                Ok(Err(words)) if tries > 0 => {
+                    report.say(&format!("{} failed, trying again: {words}", step.what));
+                    tokio::time::sleep(images.limits.again).await;
+                }
+                Ok(Err(words)) => break Err(Broken::Off(format!("{} failed: {words}", step.what))),
+                Ok(Ok(said)) => break Ok(said),
+                Err(broken) => break Err(broken),
             }
-            report.say(&format!("{} failed, trying again: {words}", step.what));
-            tokio::time::sleep(images.limits.again).await;
+        };
+        if step.id == PHONE_STEP {
+            match &done {
+                Err(broken) => record.no_iphone(broken.why()),
+                Ok(said) => {
+                    if let Some(line) = said.lines().find(|l| l.starts_with(NOT_PREPARED)) {
+                        record.slow = line.into();
+                    }
+                }
+            }
         }
+        done?;
         record.done.push(step.id.into());
         record.write(&images.vm(MAKING))?;
         let free = mac::free_gb(&images.tools.df, &images.state_dir, mac::ASK).await?;
@@ -560,6 +624,16 @@ async fn in_the_vm(
             match line.split_once(' ') {
                 Some(("runtime", name)) => record.runtime = name.trim().into(),
                 Some(("macos", version)) => record.macos = version.trim().into(),
+                Some(("part", size)) => {
+                    let mb = size.strip_prefix(CACHES).and_then(|s| s.strip_prefix(": "));
+                    let mb = mb.and_then(|s| s.strip_suffix(" MB")?.parse().ok());
+                    if let Some(mb) = mb.filter(|mb: &u64| *mb < FEWEST_MB) {
+                        tracing::warn!(mb, "the libraries of iOS are missing in the image");
+                        if record.slow.is_empty() {
+                            record.slow = format!("the libraries of iOS are missing, {mb} MB");
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -621,6 +695,7 @@ async fn prove(
     images: &Images,
     xcode: &Xcode,
     blocked: &mac::Blocked,
+    record: &mut Record,
     report: &Report,
 ) -> Result<(), Broken> {
     report.now("the image: trying it in a copy");
@@ -637,12 +712,17 @@ async fn prove(
         report.say(&format!("a copy of it answers after {}", since(begun)));
         match images.step(&place, PROOF, report).await? {
             // It says how long a build waits for these.
-            Ok(words) => {
+            Ok(words) if !record.cold => {
                 let start = [CLOCK, PHONE, NEXT_START].concat();
-                let started = images.step(&place, &start, report).await?;
-                Ok(started.map(|_| words))
+                let started = images.step(&place, &start, report).await;
+                match &started {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(why)) => record.no_iphone(why),
+                    Err(broken) => record.no_iphone(broken.why()),
+                }
+                Ok(started?.map(|_| words))
             }
-            failed => Ok(failed),
+            done => Ok(done),
         }
     };
     let tried: Result<Result<String, String>, Broken> = tried.await;

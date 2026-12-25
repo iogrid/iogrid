@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::mac::{self, Outside, Tools};
 use crate::make::{NoXcode, Xcode, BASE, GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
-use crate::tart::{lock, Limits};
+use crate::tart::{lock, Limits, NotReady};
 use crate::vm_host::Starter;
 use crate::{Settings, RESERVE_GB};
 
@@ -45,6 +45,8 @@ const MOST_TRIES_BEGUN: u32 = 48;
 /// And if it only takes the place of an older one, with which this Mac builds: no build runs
 /// while it is tried.
 const MOST_TRIES_RENEWED: u32 = 3;
+/// And if only the first start of the iPhone is missing in that one. It has failed once.
+const MOST_TRIES_COLD: u32 = 1;
 /// How long an image that was begun waits for the next step, if its Xcode is gone.
 const BEGUN_WAITS: Duration = Duration::from_secs(2 * 24 * 3600);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
@@ -146,6 +148,14 @@ pub(crate) struct Record {
     pub(crate) from: String,
     /// See [`RECIPE`], for an image that was made here.
     pub(crate) recipe: u32,
+    /// The iPhone in it has never started, because that did not work. The image is good for
+    /// builds, and a copy of it gets the start later. In one that is being made: it did not
+    /// work in the last try.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) cold: bool,
+    /// Why a build waits longer for a simulator than it could.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) slow: String,
     /// Space it took when it was new, in GB.
     pub(crate) gb: u64,
     /// The steps that are done while it is being made.
@@ -168,9 +178,20 @@ impl Record {
         !self.build.is_empty()
     }
 
-    /// This version of the program would make it in another way.
+    /// This version of the program would make it in another way, or has to finish it.
     pub(crate) fn is_older(&self) -> bool {
-        self.made_here() && self.recipe < RECIPE
+        self.made_here() && (self.recipe < RECIPE || self.cold)
+    }
+
+    /// The start of its iPhone did not work.
+    pub(crate) fn no_iphone(&mut self, why: &str) {
+        (self.cold, self.slow) = (true, why.to_string());
+    }
+
+    /// The same as `slow`, for the owner.
+    pub(crate) fn slow_words(&self) -> Option<String> {
+        let words = || format!("a build waits longer for its simulator: {}", self.slow);
+        (!self.slow.is_empty()).then(words)
     }
 
     /// Made here with this Xcode, and not older.
@@ -600,8 +621,11 @@ impl Images {
 
     /// Held by each VM of a build. While an image is made there is none: a Mac with
     /// little memory cannot run both.
-    pub(crate) fn place_for_a_build(&self) -> Result<Lock, String> {
-        let making = || self.job().unwrap_or_else(|| "it is making an image".into());
+    pub(crate) fn place_for_a_build(&self) -> Result<Lock, NotReady> {
+        let making = || {
+            let job = self.job();
+            NotReady::Preparing(job.unwrap_or_else(|| "it is making an image".into()))
+        };
         // Whoever wants to make one and waits has the next turn, or he would wait as long
         // as there are builds.
         let turn = self.open("turn.lock")?;
@@ -757,14 +781,22 @@ impl Images {
         if let Err(broken) = &done {
             self.failed(broken).await;
             let tries = self.failure().map_or(0, |f| f.times);
-            let most = match job {
-                Job::Make(xcode) if self.to_renew(xcode).is_some() => MOST_TRIES_RENEWED,
-                _ if self.steps_done() > 0 => MOST_TRIES_BEGUN,
-                _ => MOST_TRIES,
+            let old = match job {
+                Job::Make(xcode) => self.to_renew(xcode),
+                Job::Fetch(_) => None,
+            };
+            let most = match old {
+                Some(old) if old.record.cold => MOST_TRIES_COLD,
+                Some(_) => MOST_TRIES_RENEWED,
+                None if self.steps_done() > 0 => MOST_TRIES_BEGUN,
+                None => MOST_TRIES,
             };
             match broken {
                 Broken::Off(why) if tries >= most => {
-                    let broken = Broken::ForGood(format!("{why} ({tries} tries brought nothing)"));
+                    let broken = Broken::ForGood(match tries {
+                        1 => why.clone(),
+                        _ => format!("{why} ({tries} tries brought nothing)"),
+                    });
                     self.failed(&broken).await;
                     done = Err(broken);
                 }
@@ -780,6 +812,13 @@ impl Images {
         match &done {
             Ok(image) => {
                 let _ = std::fs::remove_file(self.file("failure.json"));
+                if image.record.cold {
+                    // Now it is the turn of the builds.
+                    let why = Broken::ForGood(image.record.slow.clone());
+                    self.failed(&why).await;
+                    let pause = in_words(self.pause_left());
+                    report.say(&format!("its iPhone gets another try in {pause}"));
+                }
                 self.only_as_many_as_wanted(image).await;
                 if let Err(why) = self.forget_downloads().await {
                     tracing::warn!(why, "a download that is not needed any more stays");
@@ -873,6 +912,16 @@ impl Images {
 
     /// Delete what a killed program was about to delete.
     pub(crate) async fn sweep(&self) {
+        // It was killed when the new image had its name and the old one was not gone yet.
+        let here = self.here();
+        for old in here.iter().filter(|i| i.record.is_older()) {
+            let newer = |i: &Image| i.record.build == old.record.build && !i.record.is_older();
+            if here.iter().any(newer) {
+                if let Err(why) = self.delete(&old.name).await {
+                    tracing::warn!(why, "cannot delete an old image");
+                }
+            }
+        }
         for name in self.folders().iter().filter(|n| n.starts_with(OLD)) {
             if let Err(why) = remove(self.vm(name)).await {
                 tracing::warn!(why, "cannot delete an old image");
