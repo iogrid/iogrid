@@ -185,10 +185,12 @@ func theList() string { return filepath.Join(os.Getenv(standInFolder), "programs
 // learnt makes that list as the real one does: in the first start of a phone, and without a program that is covered then.
 func learnt() error {
 	kind := os.Getenv("STAND_IN_PHONE")
-	if _, err := os.Stat(theList()); err == nil {
+	_, err := os.Stat(theList())
+	again := err == nil
+	if again && kind != "forgets later" {
 		return nil
 	}
-	if _, err := os.Stat(theList() + " erased"); err != nil && kind == "cut" || kind == "forgets" {
+	if _, err := os.Stat(theList() + " erased"); err != nil && kind == "cut" || kind == "forgets" || kind == "forgets later" && (err != nil || again) {
 		return os.WriteFile(theList(), []byte("com.apple.family "+runtimeRoot(os.Getenv(standInFolder))+"/Applications/Family.app\n"), 0o600)
 	}
 	folders, err := filepath.Glob(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "*.app"))

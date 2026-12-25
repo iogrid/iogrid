@@ -575,8 +575,14 @@ func TestPhoneThatWasCut(t *testing.T) {
 }
 
 func TestPhoneThatForgetsAlways(t *testing.T) {
+	for _, when := range []string{"forgets", "forgets later"} {
+		t.Run(when, func(t *testing.T) { forgetsAlways(t, when) })
+	}
+}
+
+func forgetsAlways(t *testing.T, when string) {
 	quickly(t)
-	t.Setenv("STAND_IN_PHONE", "forgets")
+	t.Setenv("STAND_IN_PHONE", when)
 	w := newWorld(t)
 	w.connected()
 	if err := w.wait(); !errors.Is(err, errOpen) || !errors.Is(err, errForgot) {
@@ -588,5 +594,8 @@ func TestPhoneThatForgetsAlways(t *testing.T) {
 	}
 	if n := strings.Count(calls, "simctl erase"); n != 1 || strings.Contains(calls, "simctl launch") {
 		t.Errorf("erased %d times: %s", n, calls)
+	}
+	if strings.Contains(w.log.String(), "iPhone 17 has started") {
+		t.Error("it went on with a phone that names no Safari")
 	}
 }

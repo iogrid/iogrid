@@ -135,6 +135,27 @@ func TestUpperEdgeOfATurnedApp(t *testing.T) {
 	}
 }
 
+// Right after he has turned the phone nobody knows whether the app turned too. Then both edges count.
+func TestUpperEdgeRightAfterATurn(t *testing.T) {
+	before := toLook
+	toLook = time.Hour // it looks once, at the begin
+	defer func() { toLook = before }()
+	w := newWorld(t)
+	must(t, os.WriteFile(filepath.Join(w.folder, "side"), []byte("Portrait"), 0o600))
+	w.connected()
+	w.until("running", isState(running))
+	w.until("a picture", isKeyFrame)
+	w.lies("Portrait")
+	w.send(`{"t":"rotate","to":"landscape"}`)
+	got := w.glass(finger("down", 0.99, 0.01), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5))
+	if !slices.Equal(got, []string{"down 0 0.92500 0.07500", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}) {
+		t.Errorf("%q", got)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
 // A finger that waits in the strip when the app ends does not get to the home screen.
 func TestUpperEdgeWithoutTheApp(t *testing.T) {
 	w := shown(t)
