@@ -38,6 +38,8 @@ var (
 	ErrSpent   = errors.New("the demo has its device already")
 	// ErrLost: another pod has the demo by now, and this one must drop it.
 	ErrLost = errors.New("another pod has the demo")
+	// ErrField: build-gateway is one of before (it was rolled back), and does not know a field of the call.
+	ErrField = errors.New("build-gateway does not know a field of this call")
 )
 
 const errAway = fault.Away("it cannot answer just now")
@@ -168,6 +170,8 @@ func (c *Client) Hold(ctx context.Context, id string, req Request) (*Answer, err
 		return nil, ErrSpent
 	case "lost":
 		return nil, ErrLost
+	case "invalid_body":
+		return nil, ErrField
 	}
 	err = fmt.Errorf("build-gateway: %s %q %q", res.Status, no.Error, no.Message)
 	if res.StatusCode == http.StatusServiceUnavailable {

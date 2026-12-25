@@ -56,6 +56,7 @@ type session struct {
 	heldTill time.Time // the lease, on our side
 	closed   bool
 	silent   bool // build-gateway does not answer; only loop writes it
+	plain    bool // it did not know a field of the last call, and the next one has none of the newer ones; only loop
 	comeback      // back.go
 
 	knocking atomic.Int64 // devices of this demo whose key is not checked yet
@@ -90,7 +91,7 @@ func newSession(h *Hub, id string, a *control.Answer, asked time.Time) *session 
 		idle: h.seconds(a.IdleSeconds), away: h.seconds(a.State.Away), lease: h.seconds(a.LeaseSeconds),
 	}
 	s.heldTill = s.ours(asked)
-	s.returns, s.had, s.kept = a.Returns, a.Had, a.Had
+	s.returns, s.had, s.kept, s.before = a.Returns, a.Had, a.Had, a.Before
 	if a.Had { // it is on its way, from the pod that had the demo before
 		s.missing = now
 		if a.AwaySince != nil {
@@ -138,6 +139,9 @@ func (s *session) loop() {
 			continue
 		}
 		renew = now.Add(s.hub.seconds(renewEvery))
+		if !kicked {
+			go s.fetch()
+		}
 		req := s.seenNow()
 		a, err := s.hold(req)
 		s.hears(err)
@@ -147,6 +151,7 @@ func (s *session) loop() {
 			s.closeAll(websocket.StatusServiceRestart)
 			return
 		case err != nil:
+			s.plain = s.plain || errors.Is(err, control.ErrField)
 			renew = now.Add(s.hub.Second)
 		case s.tell(a.State):
 			return
@@ -155,6 +160,7 @@ func (s *session) loop() {
 			s.log.Info("demo released, the pod stops")
 			return
 		default:
+			s.plain = false // its answer says what it takes
 			s.mu.Lock()
 			s.told(req.Gaps)
 			if req.AgainSHA256 != "" && !a.Had {
@@ -221,7 +227,11 @@ func (s *session) seenNow() control.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := control.Request{Viewer: s.viewer != nil && !s.viewer.conn.quiet.Load(), Device: s.had, Picture: !s.picture.IsZero(), End: s.reason,
-		Release: s.leave && s.reason == "", Gaps: s.untold()}
+		Release: s.leave && s.reason == ""}
+	if s.plain {
+		return r
+	}
+	r.Gaps = s.untold()
 	if s.returns && !s.kept {
 		r.AgainSHA256 = s.key
 	}
@@ -534,6 +544,9 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 			s.sayMissing()
 		default:
 			s.touched = time.Now()
+			if d == nil {
+				s.lifts(m)
+			}
 		}
 		s.mu.Unlock()
 		if d != nil {

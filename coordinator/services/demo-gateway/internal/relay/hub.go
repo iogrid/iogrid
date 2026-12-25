@@ -43,6 +43,9 @@ const (
 	viewerTakes = 15 // one message, a picture of 1 MiB at most
 	pingEvery   = 15
 	pongWithin  = 20
+	backEvery   = 5 // these three for a device that can come back: it loses nothing when its connection is ended by mistake
+	backWithin  = 5
+	backRounds  = 3
 	afterBye    = 30  // to open a page again that was closed
 	awayAfter   = 120 // the visitor is told that the line of his phone may take a while
 
@@ -350,7 +353,7 @@ func (h *Hub) view(w http.ResponseWriter, r *http.Request) {
 	if s != nil || holder != "" { // who only reads how his demo ended stays among the strangers
 		known()
 	}
-	go h.alive(ctx, conn)
+	go h.alive(ctx, conn, never)
 	switch {
 	case s != nil:
 		s.serveViewer(ctx, conn)
@@ -403,6 +406,10 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer free()
+	returns := func() bool { return a.Again } // of a phone in another pod nobody here knows more than its key
+	if s != nil {
+		returns = s.comesBack
+	}
 	if s != nil && s.takesBack() {
 		w.Header().Set(saysKept, "yes")
 	}
@@ -411,7 +418,7 @@ func (h *Hub) fromVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
-	go h.alive(ctx, conn)
+	go h.alive(ctx, conn, returns)
 	switch {
 	case s != nil:
 		s.serveDevice(ctx, conn, a.Again)
@@ -471,10 +478,11 @@ func (h *Hub) passedOn(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
-	go h.alive(ctx, conn)
 	if as == control.AsViewer {
+		go h.alive(ctx, conn, never)
 		s.serveViewer(ctx, conn)
 	} else {
+		go h.alive(ctx, conn, s.comesBack)
 		s.serveDevice(ctx, conn, as == control.AsReturning)
 	}
 }
@@ -545,9 +553,11 @@ func (h *Hub) find(ctx context.Context, id, as, key string) (s *session, holder 
 		return nil, "", nil, errStops
 	}
 	s.log.Info("demo taken", slog.Int64("epoch", a.Epoch))
-	if a.Before != "" {
-		go h.tellMoved(a.Before, id, a.Epoch)
-	}
+	go func() {
+		if !s.fetch() {
+			s.log.Info("the pod that had a demo does not answer")
+		}
+	}()
 	go s.loop()
 	return s, "", a, nil
 }
@@ -607,6 +617,15 @@ func (h *Hub) Stop(ctx context.Context) {
 	}
 }
 
+func patience(returns bool) (every, within, rounds int) {
+	if returns {
+		return backEvery, backWithin, backRounds
+	}
+	return pingEvery, pongWithin, 2
+}
+
+func never() bool { return false }
+
 func (h *Hub) open() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -614,19 +633,22 @@ func (h *Hub) open() int {
 }
 
 // alive ends a connection whose other end does not answer any more. It asks twice: on a
-// slow line a ping can wait for a while behind a large picture.
-func (h *Hub) alive(ctx context.Context, conn *socket) {
-	t := time.NewTicker(h.seconds(pingEvery))
-	defer t.Stop()
+// slow line a ping can wait for a while behind a large picture. One that comes back whenever it is
+// ended is asked more often and has less time: the sooner its visitor knows that nobody hears him.
+func (h *Hub) alive(ctx context.Context, conn *socket, returns func() bool) {
 	last := time.Now()
+	asked := last
 	for silent := 0; ; {
+		every, _, _ := patience(returns())
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(time.Until(asked.Add(h.seconds(every)))):
 		}
+		asked = time.Now()
+		_, within, rounds := patience(returns()) // its hello may have come while this waited
 		heard := conn.heard.Load()
-		to, cancel := context.WithTimeout(ctx, h.seconds(pongWithin))
+		to, cancel := context.WithTimeout(ctx, h.seconds(within))
 		err := conn.Ping(to)
 		cancel()
 		// On a slow line the answer waits behind what the other end has sent before.
@@ -635,7 +657,7 @@ func (h *Hub) alive(ctx context.Context, conn *socket) {
 			silent, last = 0, now
 			conn.pong.Store(&now)
 			conn.quiet.Store(false)
-		} else if silent == 2 || errors.Is(err, net.ErrClosed) {
+		} else if silent >= rounds || errors.Is(err, net.ErrClosed) {
 			conn.sign.Store(&last)
 			_ = conn.CloseNow()
 			return

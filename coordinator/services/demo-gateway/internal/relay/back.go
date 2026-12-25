@@ -37,7 +37,10 @@ type comeback struct {
 	heard   *viewer   // of whom the last connection knew, if the direct way to him goes on
 	page    string    // the hash of the key of the visitor, when it came through this pod
 	moved   bool      // another pod has the demo
+	before  string    // the pod that had it, for as long as the device may still be there
 	gaps    []gap     // that build-gateway has not taken down yet, and the open one
+	// lifted are the fingers of `heard` that went up while the device was away.
+	lifted map[int]*wire.Short
 }
 
 // gap is a time in which nobody could use the phone. Its owner does not pay for that.
@@ -59,6 +62,13 @@ func (s *session) takesBack() bool {
 	return s.returns
 }
 
+// comesBack is for whoever looks whether the device is there.
+func (s *session) comesBack() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mayReturn()
+}
+
 // learns takes down which key has opened this demo, for a time in which nobody can be asked.
 func (s *session) learns(as, hash string) {
 	s.mu.Lock()
@@ -76,7 +86,7 @@ func (s *session) knows(as, hash string) bool {
 	return !s.closed && (as == control.AsViewer && s.page == hash || as == control.AsDevice && s.returns && s.key == hash)
 }
 
-// These need the lock of the session, up to told.
+// These need the lock of the session, up to lifts.
 
 func (s *session) mayReturn() bool { return s.key != "" && s.returns }
 
@@ -95,7 +105,7 @@ func (s *session) keeps(a *control.Answer) {
 // enters decides about the first hello of a connection. 0: this is the device from now on.
 func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocket.StatusCode {
 	switch {
-	case s.closed || s.leave:
+	case s.closed:
 		return websocket.StatusServiceRestart
 	case d.again && m.Line > s.line:
 	case d.again, s.had && s.key == "":
@@ -109,7 +119,7 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 		go func() { _ = old.conn.Close(wire.CloseReplaced, "") }()
 		s.breaks(old.conn.lastPong())
 	}
-	s.device, s.had, s.line, s.came, s.missing = d, true, m.Line, time.Now(), time.Time{}
+	s.device, s.had, s.line, s.came, s.missing, s.before = d, true, m.Line, time.Now(), time.Time{}, ""
 	s.counts(s.came)
 	if s.key == "" {
 		s.key = m.Again
@@ -125,7 +135,17 @@ func (s *session) enters(ctx context.Context, d *device, m *wire.Short) websocke
 	s.log.Info("the device of a demo is back", slog.Int("line", m.Line))
 	s.hub.count.lines.WithLabelValues("back").Inc()
 	if v != nil && v == s.heard && v.try.direct {
-		d.hears, d.fingers = v, map[int]*wire.Short{} // he has seen the phone all the time, and his fingers are where they are
+		// He has seen the phone all the time, and his fingers are where they are. But one that went up meanwhile was told to the
+		// device only over the direct way, which may lose that.
+		d.hears, d.fingers = v, map[int]*wire.Short{}
+		d.mu.Lock()
+		go func(up map[int]*wire.Short) {
+			defer d.mu.Unlock()
+			for _, m := range up {
+				x, y := wire.Place(m)
+				s.toDevice(ctx, d, wire.Up(m.Finger, x, y))
+			}
+		}(s.lifted)
 	} else {
 		// Whoever it has heard before is not there any more, or begins anew. Nothing of him comes before that.
 		d.part = true
@@ -148,7 +168,7 @@ func (s *session) breaks(at time.Time) bool {
 	if at.Before(s.came) {
 		at = s.came
 	}
-	s.device, s.missing, s.heard = nil, at, nil
+	s.device, s.missing, s.heard, s.lifted = nil, at, nil, map[int]*wire.Short{}
 	if v := s.viewer; v != nil && v.try.direct {
 		s.heard = v
 	}
@@ -220,30 +240,62 @@ func (s *session) told(said []control.Gap) {
 	s.gaps = slices.DeleteFunc(s.gaps, func(g gap) bool { return g.told && g.Until != nil })
 }
 
+// lifts takes down which fingers of a visitor went up while the device is away.
+func (s *session) lifts(m *wire.Short) {
+	switch {
+	case m.Kind != wire.Touch || s.lifted == nil:
+	case m.Phase == "up":
+		s.lifted[m.Finger] = m
+	default:
+		delete(s.lifted, m.Finger)
+	}
+}
+
 func (s *session) hasMoved() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.moved
 }
 
+// fetch says so to the pod that had the demo, for as long as the device may be there and not here. It reports false when that
+// pod did not hear it. Then loop says it again: without that word the device would stay where it is, for as long as it runs.
+func (s *session) fetch() bool {
+	s.mu.Lock()
+	pod := s.before
+	if s.device != nil || s.closed {
+		pod = ""
+	}
+	s.mu.Unlock()
+	if pod == "" {
+		return true
+	}
+	if !s.hub.tellMoved(pod, s.id, s.epoch) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.before = ""
+	return true
+}
+
 // tellMoved tells the pod that had a demo that this one has it. Mostly it knows that: it has given
 // it away, or is gone. But when build-gateway did not answer that one alone, it would go on with
-// the demo, and the device would stay with it.
-func (h *Hub) tellMoved(pod, id string, epoch int64) {
+// the demo, and the device would stay with it. It reports whether that pod has heard it.
+func (h *Hub) tellMoved(pod, id string, epoch int64) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), h.seconds(firstWithin))
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+pod+"/internal/v1/demos/"+id+"/moved?epoch="+strconv.FormatInt(epoch, 10), nil)
 	if err != nil {
-		return
+		return false
 	}
 	r.Header.Set("Authorization", "Bearer "+h.Token)
 	res, err := toPods.Do(r)
 	if err != nil {
-		h.log.Info("the pod that had a demo does not answer", slog.String("demo_id", id))
-		return
+		return false
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	_ = res.Body.Close()
+	return res.StatusCode == http.StatusNoContent
 }
 
 // moved is that call. The number of the lease keeps a late one from ending a newer session.

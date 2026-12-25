@@ -39,7 +39,8 @@ type settings struct {
 	reports  string // the folder for all that the compiler says
 	// first is how long the first connection is tried when nobody answers at all.
 	first time.Duration
-	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s.
+	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s. One that
+	// says `kept` sends one every 5 s, and has half of that. What the visitor did before then and that comes only now is not done any more.
 	silence time.Duration
 }
 

@@ -89,6 +89,9 @@ func (l *Line) Next() wire.Line {
 	return wire.Line{Again: l.hash, Number: l.number}
 }
 
+// Awaits says whether this relay is one that will say `kept`.
+func (l *Line) Awaits() bool { return l.awaits }
+
 // Greeted: the hello of this connection is on its way.
 func (l *Line) Greeted() {
 	l.greeted = true

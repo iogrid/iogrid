@@ -1,11 +1,16 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -319,7 +324,11 @@ func TestBack_Gaps(t *testing.T) {
 	v, d := e.phone(p, p)
 	breaks := func(line int, away time.Duration) {
 		t.Helper()
-		_ = d.conn.CloseNow()
+		if line == 2 { // an entry on the way starts anew, and says so
+			_ = d.conn.Close(websocket.StatusGoingAway, "")
+		} else {
+			_ = d.conn.CloseNow()
+		}
 		time.Sleep(away * second)
 		d = e.back(p, line)
 		e.eventually("it is back", d.has("keyframe"))
@@ -378,14 +387,19 @@ func TestGaps_FromTheLastSign(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.eventually("the first picture", v.saw(1))
+	last := time.Now()
 	e.eventually("nobody hears of it any more", v.has(isMissing))
 	noticed := time.Now()
+	// 15 seconds until it is asked for the first time, then 15 without an answer. One that cannot come back has 55 in all.
+	if took := noticed.Sub(last); took > 40*second {
+		t.Errorf("he touches a dead picture for %d seconds", took/second)
+	}
 	e.back(p, 2)
 	if times := e.nobodyCould(); len(times) != 1 {
 		t.Fatalf("%v", times)
 	}
 	e.gate.do(func() {
-		if late := noticed.Sub(e.gate.gaps[0].From); late < pingEvery*second {
+		if late := noticed.Sub(e.gate.gaps[0].From); late < 10*second {
 			t.Errorf("it begins %d seconds before somebody noticed", late/second)
 		}
 	})
@@ -474,11 +488,14 @@ func TestBack_WithoutBuildGateway(t *testing.T) {
 	go func() { defer close(stopped); e.stops(p, 100*second) }()
 	time.Sleep(30 * second)
 	e.shows(v, d, 5)
+	_ = d.conn.CloseNow()
+	d = e.back(p, 4) // nobody else could have it
+	e.eventually("it is let in", d.has("keyframe"))
 	e.gate.do(func() { e.gate.away = false })
 	d.closes("now another pod can have it", websocket.StatusServiceRestart)
 	<-stopped
 	b := e.pod()
-	d, v = e.back(b, 4), e.visitor(b)
+	d, v = e.back(b, 5), e.visitor(b)
 	e.shows(v, d, 6)
 
 	// The machine has brought the phone to this pod, and the visitor came later. He gets in again too.
@@ -496,7 +513,7 @@ func TestBack_WithoutBuildGateway(t *testing.T) {
 	e.gate.do(func() { e.gate.away = false })
 	time.Sleep(10 * second) // the lease
 	c := e.pod()
-	d, v = e.back(c, 5), e.visitor(c)
+	d, v = e.back(c, 6), e.visitor(c)
 	e.shows(v, d, 8)
 	e.notOver("after all that")
 }
@@ -583,6 +600,109 @@ func TestBack_OnePodAlone(t *testing.T) {
 	d = e.back(b, 2)
 	e.shows(v, d, 2)
 	e.notOver("in the other pod")
+}
+
+// The same, and the word to the first pod gets lost. It is said again until the machine has come: else it would stay there for as long
+// as it runs, and its visitor would wait here.
+func TestBack_MovedIsSaidAgain(t *testing.T) {
+	t.Parallel()
+	e := newBack(t)
+	g := &silentGate{gateway: e.gate}
+	var lost atomic.Int64
+	var there string
+	between := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lost.Add(1) <= 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: there}).ServeHTTP(w, r)
+	}))
+	defer between.Close()
+	a := e.pod(func(o *Options) { there, o.Self, o.Control = o.Self, between.Listener.Addr().String(), g })
+	b := e.pod()
+	_, d := e.phone(a, a)
+	g.mu.Lock()
+	g.silent = true
+	g.mu.Unlock()
+	time.Sleep(20 * second)
+	v := e.visitor(b)
+	e.eventually("he reads that the line is away", v.has(isMissing))
+	d.closes("the machine is sent away", websocket.StatusServiceRestart)
+	d = e.back(b, 2)
+	e.shows(v, d, 2)
+	said := lost.Load()
+	time.Sleep(20 * second)
+	if now := lost.Load(); said != 4 || now != said {
+		t.Errorf("said %d times, and %d times after it was heard", said, now-said)
+	}
+}
+
+// build-gateway is rolled back while a phone runs whose line has just broken. It takes neither the hash of a key nor a gap. The pod still
+// has to get its answers: without them the lease would be over, and that one ends such a phone.
+func TestBack_BuildGatewayIsRolledBack(t *testing.T) {
+	t.Parallel()
+	e := newBack(t)
+	g := &old{gateway: e.gate, field: control.ErrField}
+	g.isNew.Store(true)
+	p := e.pod(func(o *Options) { o.Control = g })
+	v, d := e.phone(p, p)
+	g.isNew.Store(false)
+	_ = d.conn.CloseNow()
+	e.eventually("he is told", v.has(isMissing))
+	time.Sleep(40 * second)
+	e.gate.do(func() {
+		if time.Now().After(e.gate.till) {
+			t.Error("no renewal gets through")
+		}
+	})
+	g.isNew.Store(true)
+	time.Sleep(15 * second)
+	d = e.back(p, 2)
+	e.shows(v, d, 2)
+	if times := e.nobodyCould(); !near(times, 55) {
+		t.Errorf("nobody could use it for %v seconds", times)
+	}
+}
+
+// Without this header the program lets the app into the phone before its first key is spent.
+func TestBack_SaysKept(t *testing.T) {
+	for returns, want := range map[bool]string{true: "yes", false: ""} {
+		e := newBack(t)
+		e.gate.answer.Returns = returns
+		conn, res, err := dial(e.pod(), "device", http.Header{"Authorization": {"Bearer " + deviceKey}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.CloseNow()
+		if got := res.Header.Get(saysKept); got != want {
+			t.Errorf("a build-gateway that takes the key %t: %q", returns, got)
+		}
+	}
+}
+
+// He sees the phone directly while the line of the machine is away, and lifts his finger. The direct channel may lose that.
+func TestBack_FingerGoesUpMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newBack(t)
+	e.gate.answer.Direct, e.gate.answer.Stun = true, []string{"stun.example:3478"}
+	p := e.pod()
+	v, d := e.phone(p, p)
+	e.goes(v, d, 1)
+	for id := range 2 {
+		v.send(fmt.Sprintf(`{"t":"touch","phase":"down","x":0.5%d,"y":0.5,"id":%d,"n":%d}`, id, id, id+1))
+	}
+	e.eventually("two fingers", d.has(`"n":2`))
+	_ = d.conn.CloseNow()
+	time.Sleep(3 * second)
+	v.send(`{"t":"touch","phase":"up","x":0.61,"y":0.5,"id":0,"n":3}`)
+	v.send(`{"t":"touch","phase":"up","x":0.62,"y":0.5,"id":1,"n":4}`)
+	v.send(`{"t":"touch","phase":"down","x":0.63,"y":0.5,"id":1,"n":5}`)
+	time.Sleep(3 * second)
+	d = e.back(p, 2)
+	e.eventually("the finger that is up", d.has(`{"t":"touch","phase":"up","x":0.61,"y":0.5,"id":0}`))
+	if d.has(`"id":1`)() || d.has("gone")() {
+		t.Errorf("the other one is down: %v", d.all())
+	}
 }
 
 // The visitor sees the phone directly. The line of the machine to here breaks, and he notices nothing.
@@ -675,15 +795,22 @@ func TestBack_OlderOnes(t *testing.T) {
 }
 
 // old is a build-gateway that takes no field that it does not know.
-type old struct{ *gateway }
+type old struct {
+	*gateway
+	field error // what it says to one
+	isNew atomic.Bool
+}
 
 func (g *old) Hold(ctx context.Context, id string, r control.Request) (*control.Answer, error) {
+	if g.isNew.Load() {
+		return g.gateway.Hold(ctx, id, r)
+	}
 	if r.AgainSHA256 != "" || r.Gaps != nil {
-		return nil, control.ErrUnknown
+		return nil, cmp.Or(g.field, control.ErrUnknown)
 	}
 	a, err := g.gateway.Hold(ctx, id, r)
 	if a != nil {
-		a.Had, a.Again, a.Before, a.AwaySince = false, false, "", nil
+		a.Returns, a.Had, a.Again, a.Before, a.AwaySince = false, false, false, "", nil
 	}
 	return a, err
 }

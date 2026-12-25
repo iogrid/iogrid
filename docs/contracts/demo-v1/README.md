@@ -97,7 +97,8 @@ key from the order works once, and what is in the app may read it. So the device
   order. A no for good are `401`, `409` for the second key, and at the end of a connection 1009, 4400, 4401 and 4409. Nothing else is, once it has been
   connected: an entry that has just started says `404`, and 4408 says only that the line was too slow. A first connection that nobody answers at all is
   given up after 20 s. A device that has had no connection for 24 hours ends itself: its order ended long ago, or nobody can reach it any more.
-- **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken.
+- **Nobody there:** a device that reads nothing for 40 s, not even a ping, takes its line for broken. After 20 s when the relay's answer had the
+  header `Iogrid-Demo-Kept`. What was on its way to it for longer than that is never done.
 - **A device that ends says so,** with 1000. Then the relay does not wait for it. A broken message ends the demo at once too.
 - **Fingers.** When the line breaks the device lifts all of them. After it is back the relay drops the rest of a touch whose `down` was before the break.
 - A device without `again`, or a `build-gateway` that knows nothing of it: the demo ends with the line, as before.
@@ -177,7 +178,7 @@ missing field) ends the connection.
 | visitor | 120 messages a second; faster ones wait |
 | device | 1 MiB for a picture, 2 MiB a second on the average; one that takes nothing for 10 s is lost |
 | slow visitor | behind a picture goes a ping. The next picture waits while that has no answer and is a second old, or 256 KiB are behind it. What waits is dropped up to the next key frame. No answer for 15 s: he is gone |
-| silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there |
+| silence | a ping every 15 s; two of them in a row without an answer within 20 s, and without a whole message in that time, end the connection. So whoever sends is there. A device that can come back gets one every 5 s, and three without an answer within 5 s end its connection: that costs it nothing, and its visitor knows sooner that nobody hears him |
 | sockets | 8 of one demo; 400 in one pod; 100 visitors who have not shown a key; 100 devices whose key is not checked yet, one more gets `503` and tries again. No limit counts an address: our entries hide it |
 
 ## Close codes
