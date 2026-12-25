@@ -37,7 +37,7 @@ jobs:
           project-directory: mobile/ios
           command: bash scripts/build-for-simulator.sh
           results: |
-            build/ioGrid.app.tar.gz
+            build/iogrid.app
             build/*.png
           xcode-version: '26.5'
           timeout: 1h
