@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::{watch, Semaphore, SemaphorePermit};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::{self, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use crate::api::{Assignment, Assignments, Attempt, PROTOCOL, REQUEST_TIMEOUT};
 use crate::build::End;
 use crate::images::{Broken, Job};
 use crate::logs::{Logs, Masker};
-use crate::platform::Platform;
+use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{NotReady, Offer};
 use crate::{Runner, RunnerKind, Stop, StopReason};
 
@@ -84,7 +84,9 @@ struct Poller {
     /// A trial start of a virtual machine that runs now.
     trial: Option<Stop>,
     /// An image that is being made or fetched now.
-    job: Option<(Stop, Job)>,
+    job: Option<Stop>,
+    /// The same if that is in the room for builds. A build that finds none there ends it.
+    gives_way: Option<Stop>,
     /// Whether this Mac can do what its owner allows for Android. `None`: he does not.
     android: Option<Result<(), String>>,
     /// Why the owner wants no builds now.
@@ -103,11 +105,14 @@ struct Poller {
 
 /// The room for builds on this Mac: so many at a time, and so much memory for their machines.
 struct Room {
-    places: Semaphore,
-    memory: Semaphore,
+    places: Arc<Semaphore>,
+    memory: Arc<Semaphore>,
     /// All of the memory, in MiB.
     most: u32,
 }
+
+/// A place, and the memory for one machine in it. Both are free again when it is dropped.
+type InRoom = [OwnedSemaphorePermit; 2];
 
 impl Room {
     fn new(runner: &Runner) -> Self {
@@ -117,17 +122,48 @@ impl Room {
             RunnerKind::Native => 0,
         };
         Self {
-            places: Semaphore::new(runner.max_builds),
-            memory: Semaphore::new(most as usize),
+            places: Arc::new(Semaphore::new(runner.max_builds)),
+            memory: Arc::new(Semaphore::new(most as usize)),
             most,
         }
     }
 
-    /// Wait for both. They are free again when what this returns is dropped.
-    async fn enter(&self, mib: u64) -> [Option<SemaphorePermit<'_>>; 2] {
-        let place = self.places.acquire().await.ok();
-        let mib = u32::try_from(mib).unwrap_or(u32::MAX).min(self.most);
-        [place, self.memory.acquire_many(mib).await.ok()]
+    fn part(&self, mib: u64) -> u32 {
+        u32::try_from(mib).unwrap_or(u32::MAX).min(self.most)
+    }
+
+    /// Both at once, or none of them.
+    fn try_enter(&self, mib: u64) -> Option<InRoom> {
+        let place = Arc::clone(&self.places).try_acquire_owned().ok()?;
+        let memory = Arc::clone(&self.memory).try_acquire_many_owned(self.part(mib));
+        Some([place, memory.ok()?])
+    }
+
+    /// Wait for both.
+    async fn enter(&self, mib: u64) -> Option<InRoom> {
+        let place = Arc::clone(&self.places).acquire_owned().await.ok()?;
+        let memory = Arc::clone(&self.memory).acquire_many_owned(self.part(mib));
+        Some([place, memory.await.ok()?])
+    }
+}
+
+/// The room as a build sees it.
+struct Places {
+    room: Arc<Room>,
+    /// Ends the job that is in it and gives way.
+    gives_way: Option<Stop>,
+}
+
+impl Places {
+    /// A place and memory for a build, at once or when there are both.
+    async fn enter(&self, mib: u64) -> Option<InRoom> {
+        if let Some(both) = self.room.try_enter(mib) {
+            return Some(both);
+        }
+        if let Some(job) = &self.gives_way {
+            job.now(StopReason::Over);
+        }
+        self.room.enter(mib).await
     }
 }
 
@@ -135,7 +171,7 @@ impl Room {
 enum Work {
     Build(Uuid),
     Trial,
-    Job,
+    Job(Job),
 }
 
 impl Poller {
@@ -152,6 +188,7 @@ impl Poller {
             memory: HashMap::new(),
             trial: None,
             job: None,
+            gives_way: None,
             android: None,
             paused: None,
             home_known: false,
@@ -196,8 +233,7 @@ impl Poller {
                 state = now;
             }
         }
-        let job = self.job.iter().map(|(stop, _)| stop);
-        for stop in self.running.values().chain(&self.trial).chain(job) {
+        for stop in self.running.values().chain(&self.trial).chain(&self.job) {
             stop.now(StopReason::Shutdown);
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
@@ -224,9 +260,9 @@ impl Poller {
                     self.reports.extend(report.map(|r| (build, r)));
                 }
                 Some(Work::Trial) => self.trial = None,
-                Some(Work::Job) => {
-                    let job = self.job.take().filter(|_| fault.is_some());
-                    if let Some((_, job)) = job {
+                Some(Work::Job(job)) => {
+                    (self.job, self.gives_way) = (None, None);
+                    if fault.is_some() {
                         // The next try has its pause, as after every fault.
                         let broken = Broken::Off("a fault of this program".into());
                         self.runner.tart.images.failed(&broken, &job).await;
@@ -261,11 +297,7 @@ impl Poller {
         if self.paused.is_some() {
             // Whoever pauses his Mac wants his line and his memory back. The job goes on
             // later from where it is.
-            for stop in self
-                .trial
-                .iter()
-                .chain(self.job.iter().map(|(stop, _)| stop))
-            {
+            for stop in self.trial.iter().chain(&self.job) {
                 stop.now(StopReason::Over);
             }
             return;
@@ -284,18 +316,33 @@ impl Poller {
         }
         if self.job.is_none() {
             if let Some(job) = self.runner.tart.job().await {
-                let stop = Stop::default();
-                self.job = Some((stop.clone(), job.clone()));
-                let runner = Arc::clone(&self.runner);
-                self.spawn(Work::Job, async move {
-                    get_an_image(&runner, &job, &stop).await;
-                    None
-                });
+                self.begin_job(job);
             }
         }
     }
 
-    /// The most memory that one more machine can have now, in MiB.
+    fn begin_job(&mut self, job: Job) {
+        let stop = Stop::default();
+        let mut place = None;
+        if job.gives_way() {
+            // Builds have all places, or the memory. The next look comes when one of them is
+            // over.
+            let Some(free) = self.room.try_enter(IPHONE_MIB) else {
+                return;
+            };
+            place = Some(free);
+            self.gives_way = Some(stop.clone());
+        }
+        self.job = Some(stop.clone());
+        let runner = Arc::clone(&self.runner);
+        self.spawn(Work::Job(job.clone()), async move {
+            get_an_image(&runner, &job, &stop, place).await;
+            None
+        });
+    }
+
+    /// The most memory that one more machine can have now, in MiB. A job that gives way to
+    /// builds takes nothing from them.
     fn free_memory(&self) -> u64 {
         self.runner.host.memory_beside(self.memory.values().sum())
     }
@@ -387,8 +434,10 @@ impl Poller {
                         trial.now(StopReason::Over);
                     }
                     let (runner, room) = (Arc::clone(&self.runner), Arc::clone(&self.room));
+                    let gives_way = self.gives_way.clone();
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
+                        let room = Places { room, gives_way };
                         let end = build_it(&runner, &a, &attempt, &masker, &stop, &room).await;
                         tracing::info!(attempt_id = %build, "the build is over");
                         let body = end.report(&masker)?;
@@ -508,8 +557,9 @@ async fn ended(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|end| *end).await;
 }
 
-/// Make or fetch an image. It belongs to this program and not to a build.
-async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
+/// Make or fetch an image. It belongs to this program and not to a build. If it has the
+/// `place` of a build, nothing of it runs any more when that is free again.
+async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop, place: Option<InRoom>) {
     let what = job.what();
     tracing::info!("{what}");
     let work = runner.tart.images.run(job, |line| tracing::info!("{line}"));
@@ -521,10 +571,14 @@ async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
             Err(broken) => tracing::warn!(?broken, "{what}: not done"),
         },
     }
+    if job.gives_way() {
+        runner.tart.images.forget_the_copy().await;
+    }
     // The copy in which it was tried takes no space while the owner has a pause.
     if let Err(why) = runner.tart.sweep().await {
         tracing::warn!(why = why.why(), "cannot delete what it has left");
     }
+    drop(place);
 }
 
 /// Wait for a free place on this Mac, then build. Everything of the build is
@@ -535,7 +589,7 @@ async fn build_it(
     attempt: &Attempt,
     masker: &Arc<Masker>,
     stop: &Stop,
-    room: &Room,
+    room: &Places,
 ) -> End {
     let _place = tokio::select! {
         biased;

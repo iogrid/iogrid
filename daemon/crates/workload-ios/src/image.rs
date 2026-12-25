@@ -59,8 +59,8 @@ async fn run(
                 // It is good for builds. A copy gets the first start of the iPhone.
             }
             // It has said why, and how long this is.
-            Err(Broken::Off(_)) if images.pausing(job.platform()).is_some() => {
-                tokio::time::sleep(images.pause_left(job.platform())).await;
+            Err(Broken::Off(_)) if images.pauses(job) => {
+                tokio::time::sleep(images.pause_left(job)).await;
             }
             Err(broken) => return Err(broken.why().to_string()),
         }
@@ -85,17 +85,19 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     if lines.is_empty() {
         lines.push("no image is here".into());
     }
-    if let Some(why) = images.pausing(Platform::Android) {
-        lines.push(format!("the last try for Android: {why}"));
-    }
-    match (images.job(), images.pausing(Platform::Ios)) {
-        (Some(job), _) => lines.push(format!("now: {job}")),
-        (None, Some(why)) => lines.push(format!("the last try: {why}")),
-        (None, None) => {
-            if let Some(why) = images.stays_older().await {
-                lines.push(format!("no newer one can be made: {why}"));
-            }
-        }
+    let tries = images.pausing(Platform::Android);
+    lines.extend(
+        tries
+            .iter()
+            .map(|why| format!("the last try for Android: {why}")),
+    );
+    let tries = images.pausing(Platform::Ios);
+    if let Some(job) = images.job() {
+        lines.push(format!("now: {job}"));
+    } else if !tries.is_empty() {
+        lines.extend(tries.iter().map(|why| format!("the last try: {why}")));
+    } else if let Some(why) = images.stays_older().await {
+        lines.push(format!("no newer one can be made: {why}"));
     }
     lines
 }
@@ -154,7 +156,7 @@ fn line(images: &Images, image: &Image) -> String {
         format!("Xcode {}, {}", r.xcode, r.from)
     };
     let folder = images.vm(&image.name);
-    let slow = r.slow_words().map(|w| format!("; {w}"));
-    let slow = slow.unwrap_or_default();
-    format!("{what}: {} GB in {}{slow}", r.gb, folder.display())
+    let known = [r.slow_words(), r.pods_words()].into_iter().flatten();
+    let known: String = known.map(|w| format!("; {w}")).collect();
+    format!("{what}: {} GB in {}{known}", r.gb, folder.display())
 }

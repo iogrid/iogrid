@@ -89,8 +89,12 @@ Good to know:
   and nothing runs. Its account is not in the group of the persons (`staff`), so it cannot
   read their files. If a home folder is open to every account of the Mac, the installer
   names it, with the command that closes it. The installer
-  makes the account `_iogrid` the way macOS makes its own ones, with a number from 450 to
-  499 and a group of its own, and refuses one of that name that is something else.
+  makes the account `_iogrid` like the ones of macOS itself, with a number from 450 to 499
+  and a group of its own, and refuses one of that name that is something else. If it does
+  not get such a number, nothing is installed. Only a service that already runs in an
+  `_iogrid` with a higher number, one for a person, keeps it: the update says so and goes on,
+  because the account is as closed as any other. For a number of a service: uninstall in the
+  Terminal of that Mac, then install again with a new code.
   `iogridd status`, `pause` and `resume` work without `sudo`: they ask the service through a
   socket. Everybody may ask how it is; only an administrator, or the person who installed
   it, may pause it. `sudo iogridd ... configure` changes the settings.
@@ -124,7 +128,10 @@ Good to know:
   memory, no protection of the network, or an image that is still being made.
 - **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
   VMs and the images and all else that iogridd has in its state folder, the two tools, the
-  log, the account and its group. If something that is not iogridd's lies in the state
+  log, the account and its group. macOS lets an account be deleted only by a program that may
+  administer the computer, and asks for that in the Terminal; over `ssh` the account can stay
+  with its group, without password and shell, and the uninstall prints the line that deletes
+  it. If something that is not iogridd's lies in the state
   folder, that and the folder stay. It says what stays, and what it could not delete with the
   command for it. In a folder of a person it removes with the rights of that person, never
   as root; so does Linux. If `~/.iogrid` is a link to a folder of another account, the link

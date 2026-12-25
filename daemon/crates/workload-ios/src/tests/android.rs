@@ -746,6 +746,145 @@ async fn an_image_for_the_iphone_is_never_one_for_android() {
     assert!(images.of(Android, &name).is_none());
 }
 
+// The service asks for the older one until the Macs have the new one.
+#[tokio::test]
+async fn an_image_for_android_does_not_take_the_place_of_an_older_one() {
+    let (mac, settings) = a_mac_for_both().await;
+    let images = Images::new(&settings);
+    let older = mac.image_for_android();
+    let mut record = Record::read(&older).unwrap();
+    record.recipe = RECIPE - 1;
+    record.write(&older).unwrap();
+    let job = images.wanted(Android).await.unwrap();
+    assert!(matches!(job, Some(Job::Android)), "{job:?}");
+    make(&settings).await.unwrap();
+    images.sweep().await;
+    let names = images.names_of(&images.offered_now().await);
+    for recipe in [RECIPE - 1, RECIPE] {
+        assert!(names.contains(&image_name(recipe)), "{names:?}");
+    }
+    // What a build has asked for, or nothing.
+    let chosen = images
+        .of_a_build(Android, &image_name(RECIPE - 1))
+        .await
+        .unwrap();
+    images.delete(&chosen.name).await.unwrap();
+    assert_eq!(images.as_it_is_now(&chosen).name, chosen.name);
+    // Nobody asks it about CocoaPods or an iPhone.
+    let list = image::list(&settings).await.join("\n");
+    assert!(list.contains("Android (iogrid-android:1)"), "{list}");
+    assert!(
+        !list.contains("CocoaPods") && !list.contains("simulator"),
+        "{list}"
+    );
+}
+
+#[tokio::test]
+async fn an_image_for_the_iphone_that_was_begun_does_not_hold_up_that_for_android() {
+    let mac = Mac::new();
+    let settings = settings_for(&mac, &[Ios, Android]);
+    let making = mac.path("state/tart/vms/iogridd-making");
+    std::fs::create_dir_all(&making).unwrap();
+    let begun = Record {
+        xcode: "26.6".into(),
+        build: "17G1".into(),
+        ..Record::default()
+    };
+    begun.write(&making).unwrap();
+    make(&settings).await.unwrap();
+    assert!(making.exists());
+}
+
+#[tokio::test]
+async fn each_platform_has_pauses_of_its_own() {
+    let (mac, mut settings) = a_mac_with_a_cold_image(1, &["no-iphone-in-a-copy"]);
+    settings.platforms = vec![Ios, Android];
+    settings.linux = internet(&mac);
+    let images = Images::new(&settings);
+    let warm = images.to_better().await.unwrap();
+    images.run(&warm, |_| {}).await.unwrap_err();
+    mac.write("fail-pull", "the registry says no");
+    make(&settings).await.unwrap_err();
+    // The owner reads both, and builds for Android wait only for their own.
+    let list = image::list(&settings).await.join("\n");
+    for words in [
+        "\nthe last try: the iPhone in the image is not ready: ",
+        "\nthe last try for Android: ",
+    ] {
+        assert_eq!(list.matches(words).count(), 1, "{list}");
+    }
+    let why = images.android_now().await.unwrap_err();
+    assert!(why.contains("the registry says no"), "{why}");
+    std::fs::remove_file(mac.path("fail-pull")).unwrap();
+    make(&settings).await.unwrap();
+    images.android_now().await.unwrap();
+    assert_eq!(images.pausing(Android), [""; 0]);
+    assert_eq!(in_words(images.pause_left(&warm)), "24 hours");
+}
+
+// ---- beside the first start of an iPhone ----
+
+/// A Mac with an image for each, two places for builds and 20 GB for their machines. Nobody
+/// has started its iPhone, and the first start does not come to an end.
+async fn a_mac_that_starts_its_iphone() -> (Mac, Settings) {
+    let (mac, mut settings) = a_mac_with_a_cold_image(2, &["hang-iphone"]);
+    settings.platforms = vec![Ios, Android];
+    settings.linux = internet(&mac);
+    settings.host.memory_gb = 24;
+    make(&settings).await.unwrap();
+    (mac, settings)
+}
+
+#[tokio::test]
+async fn the_first_start_of_an_iphone_gives_way_to_a_build_that_needs_its_memory() {
+    let (mac, settings) = a_mac_that_starts_its_iphone().await;
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    wait_for("the first start", || is_starting(&mac)).await;
+    // It takes nothing from builds, so the service may send one for all of the memory.
+    let all = "max_builds=2&platforms=ios%2Candroid&memory_mib=20480&";
+    wait_for("the poll", || service.last_poll().contains(all)).await;
+
+    // With 12 GB there is room for both.
+    let wait = "echo begins; while [ ! -e go ]; do sleep 0.05; done";
+    service.give(vec![order(ONE, wait)]);
+    service.hears(ONE, "begins").await;
+    service.more_polls(5).await;
+    assert!(is_starting(&mac) && service.running_only());
+    let go = format!("state/tart/vms/iogridd-android-{ONE}/home/build/repo/go");
+    mac.write(&go, "");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    assert!(is_starting(&mac));
+
+    // With 16 GB there is a place, and not the memory.
+    let mut large = order(TWO, "echo begins");
+    large["memory_mib"] = 16384.into();
+    service.give(vec![large]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    let calls = mac.read("calls");
+    let vm = format!("iogridd-android-{TWO}");
+    let is_run = |c: &str| c.starts_with("run ") && c.contains(&vm);
+    let run = calls.lines().position(is_run).unwrap();
+    let gone = calls.lines().position(|c| c == "delete iogridd-making");
+    assert!(gone.is_some_and(|gone| gone < run), "{calls}");
+    assert_eq!(Images::new(&settings).pausing(Ios), [""; 0]);
+    // It comes again.
+    wait_for("the next first start", || is_starting(&mac)).await;
+    program.end().await;
+}
+
+#[tokio::test]
+async fn no_iphone_starts_where_only_android_is_allowed() {
+    let (mac, mut settings) = a_mac_that_starts_its_iphone().await;
+    let job = Runner::new(RunnerKind::Tart, &settings).tart.job().await;
+    assert!(matches!(job, Some(Job::Warm(_))), "{job:?}");
+    settings.platforms = vec![Android];
+    let job = Runner::new(RunnerKind::Tart, &settings).tart.job().await;
+    assert!(job.is_none(), "{job:?}");
+    drop(mac);
+}
+
 // ---- the owner ----
 
 #[test]

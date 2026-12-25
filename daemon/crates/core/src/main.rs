@@ -430,7 +430,7 @@ async fn ask_service(socket: &Path, what: Question) -> Result<()> {
 
 /// The state folder of the macOS service belongs to its account. root goes on as that
 /// account, so that what it writes there is not root's, and everybody else reads how to
-/// become root. An account of a service has a number from 450 to 499 there.
+/// become root.
 #[cfg_attr(not(target_os = "macos"), allow(clippy::unnecessary_wraps))]
 fn as_the_service(state_dir: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
@@ -441,7 +441,11 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
             return Ok(());
         };
         let me = my_uid()?;
-        if folder.uid() == me || !(450..500).contains(&folder.uid()) {
+        if folder.uid() == me {
+            return Ok(());
+        }
+        let service = iogrid_platform_mac::service::Mac::default().account();
+        if service != Some(folder.uid()) {
             return Ok(());
         }
         if me != 0 {

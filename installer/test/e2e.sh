@@ -331,6 +331,11 @@ if [ "$os" = darwin ]; then
     if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then fail "the agent of the person is still loaded"; fi
     same "$(ps -o user= -p "$(service_pid)" | tr -d ' ')" _iogrid "account of the service"
     if id -Gn _iogrid | tr ' ' '\n' | grep -E '^(staff|admin)$'; then fail "the account is in a group of the persons"; fi
+    number=$(id -u _iogrid)
+    if [ "$number" -lt 450 ] || [ "$number" -gt 499 ]; then fail "the account has the number $number"; fi
+    same "$(id -g _iogrid) $(id -gn _iogrid)" "$number _iogrid" "its group"
+    same "$(dscl . -read /Users/_iogrid UserShell)" "UserShell: /usr/bin/false" "its shell"
+    if dscl . -authonly _iogrid '' 2>/dev/null; then fail "an empty password opens the account"; fi
     if cat "$state/key.pem" 2>/dev/null; then fail "everybody can read the key"; fi
     if sudo -u _iogrid ls "$HOME/Library" >/dev/null 2>&1; then fail "the service can read the files of the person"; fi
     "$program" pause || fail "the person who installed it cannot pause it"

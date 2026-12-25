@@ -184,9 +184,9 @@ pub struct Host {
 }
 
 /// Memory that a Mac needs for one VM of 8 GB beside macOS and the owner's programs, and
-/// for two, in GB.
+/// for two, in GB. Two run only if the owner asks for two.
 const MEMORY_FOR_ONE: u64 = 16;
-const MEMORY_FOR_TWO: u64 = 32;
+const MEMORY_FOR_TWO: u64 = 24;
 /// What of the memory stays for macOS and the owner's programs, in MiB (the contract
 /// `builds-v1`, section 3).
 const MEMORY_FOR_THE_OWNER: u64 = 4096;
@@ -641,7 +641,7 @@ impl Runner {
             RunnerKind::Tart => {
                 let images = &self.tart.images;
                 let name = a.image();
-                let Some(image) = images.of(a.platform, name) else {
+                let Some(image) = images.of_a_build(a.platform, name).await else {
                     let why = format!("this Mac does not have the image {name}");
                     return End::NotBegun(why);
                 };

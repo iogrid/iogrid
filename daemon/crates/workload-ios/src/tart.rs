@@ -58,8 +58,10 @@ pub(crate) struct Limits {
     /// The first start of an iPhone.
     pub(crate) first_start: Duration,
     /// All that the virtual machines of a new image may take while there is an older one:
-    /// no build runs beside them.
+    /// they stand in the way of builds.
     pub(crate) renewal: Duration,
+    /// The look into a ready-made image. No build runs beside it either.
+    pub(crate) look_into: Duration,
     /// A download that brings nothing for so long has broken off.
     pub(crate) stall: Duration,
 }
@@ -81,6 +83,8 @@ impl Default for Limits {
             first_start: Duration::from_secs(900),
             // About seven minutes are expected.
             renewal: Duration::from_secs(1800),
+            // Less than a minute is expected. The VM alone may take ten.
+            look_into: Duration::from_secs(900),
             stall: Duration::from_secs(600),
         }
     }
@@ -263,7 +267,7 @@ impl Tart {
     /// An error says why no VM can start now.
     pub(crate) async fn ready(&self) -> Result<Offer, NotReady> {
         self.can_start().await?;
-        let here = self.images.offered();
+        let here = self.images.offered_now().await;
         let job = self.images.job();
         if here.is_empty() {
             return Err(self.without_image(job).await);
@@ -297,7 +301,7 @@ impl Tart {
         }
         let mut trouble = None;
         for platform in self.images.platforms.iter().copied() {
-            let why = match self.images.pausing(platform) {
+            let why = match self.images.pausing(platform).pop() {
                 Some(why) => why,
                 None => match self.images.wanted(platform).await {
                     Err(why) => why,
@@ -326,7 +330,12 @@ impl Tart {
                 return Some(job);
             }
         }
-        None
+        // They would only fail while no VM starts here, and only builds for the iPhone have
+        // something of them.
+        if self.trouble().is_some() || !images.platforms.contains(&Platform::Ios) {
+            return None;
+        }
+        images.to_better().await
     }
 
     /// Why this Mac starts no VM.
@@ -394,8 +403,7 @@ impl Tart {
         let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
         vm._place = Some(self.images.place_for_a_build()?);
         vm._awake = mac::awake(tools);
-        self.images.mark_used(image);
-        let place = self.boot(&image.name, size, vm, &blocked, logs).await;
+        let place = self.boot(image, size, vm, &blocked, logs).await;
         vm.blocked = Some(blocked);
         match &place {
             Ok(_) => {
@@ -446,7 +454,7 @@ impl Tart {
 
     async fn boot(
         &self,
-        image: &str,
+        image: &Image,
         size: Size,
         vm: &mut Vm,
         blocked: &Blocked,
@@ -454,8 +462,13 @@ impl Tart {
     ) -> Result<Place, String> {
         let images = &self.images;
         let name = vm.name.as_str();
-        let clone = ["clone", image, name];
-        images.call(&clone, CLONE_LIMIT).await?;
+        {
+            let _nobody_deletes_it = images.copying.read().await;
+            let image = images.as_it_is_now(image);
+            images.mark_used(&image);
+            let clone = ["clone", &image.name, name];
+            images.call(&clone, CLONE_LIMIT).await?;
+        }
         let cpus = (size.cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
         let (cpus, memory) = (cpus.to_string(), size.memory_mib.to_string());
         let set = ["set", name, "--memory", &memory, "--cpu", &cpus];

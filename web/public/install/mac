@@ -142,6 +142,7 @@ look_around() {
         SYSTEM=1
         OWNER=root
         SERVICE_USER=_iogrid
+        DELETE_ACCOUNT="sudo dscl . -delete /Users/$SERVICE_USER; sudo dscl . -delete /Groups/$SERVICE_USER"
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
         LOG=/private/var/log/iogrid/iogridd.log
         COPIES=/private/var/root
@@ -640,9 +641,11 @@ check_account() {
     number=$(id -u "$SERVICE_USER" 2>/dev/null) || number=
     group=$(known "/Groups/$SERVICE_USER" PrimaryGroupID)
     [ -n "$number$group" ] || return 0
-    if [ "${number:-$group}" -ge 450 ] && [ "${number:-$group}" -le 499 ] \
-        && [ "${group:-$number}" = "${number:-$group}" ] && has_no_rights; then
-        return 0
+    if [ "${number:-$group}" -ge 450 ] && [ "${group:-$number}" = "${number:-$group}" ] && has_no_rights; then
+        [ "${number:-$group}" -gt 499 ] || return 0
+        # A number of a person, and macOS lets nobody change it.
+        if grep -qsF "<string>$SERVICE_USER</string>" "$DAEMONS/$LABEL.plist"; then return 0; fi
+        die 1 "This Mac has an account or a group $SERVICE_USER with the number ${number:-$group}, which is one for a person, and no service runs in it. Nothing was changed. If it is not in use, delete it in the Terminal of this Mac, then run this again: $DELETE_ACCOUNT"
     fi
     die 1 "This Mac has an account or a group $SERVICE_USER that is not the one of iogrid. Nothing was changed."
 }
@@ -1378,34 +1381,63 @@ configure() {
 
 # macOS: an account as its own services have one, without password, shell and home, and
 # with a group of its own. Before anything belongs to it.
+#
+# Its number is one of 450 to 499; from 500 on they are for persons. Changing the number of an
+# account and deleting one needs the right to administer the computer. In the Terminal macOS
+# asks the person for it; over ssh not even root has it, and a wrong number would stay. A new
+# account has no number until somebody writes it, and that works in both cases. sysadminctl is
+# not used: without that right it leaves an account with the next number of a person.
 make_account() {
     [ "$OS" = darwin ] || return 0
-    if ! id "$SERVICE_USER" >/dev/null 2>&1; then
-        # macOS wants a number from here for it. The group may be left from before.
+    if number=$(id -u "$SERVICE_USER" 2>/dev/null); then
+        if [ "$number" -gt 499 ]; then
+            say "The account $SERVICE_USER has the number $number, which is one for a person. It has no password, no shell and no rights, so this update keeps it."
+        fi
+        ! has_own_group || return 0
+    else
+        # The group may be left from before.
         number=$(known "/Groups/$SERVICE_USER" PrimaryGroupID)
         number=${number:-450}
         while is_taken "$number"; do number=$((number + 1)); done
-        [ "$number" -lt 500 ] || die 1 "macOS has no free number for an account of a service."
+        [ "$number" -le 499 ] || die 1 "macOS has no free number for an account of a service."
         MADE_USER=1
-        as_root sysadminctl -addUser "$SERVICE_USER" -UID "$number" -roleAccount -fullName ioGrid \
-            >"$WORK/account" 2>&1 || true
-        id "$SERVICE_USER" >/dev/null 2>&1 \
-            || die 1 "macOS did not make the account $SERVICE_USER: $(tail -n 3 "$WORK/account")"
     fi
-    number=$(id -u "$SERVICE_USER")
-    ! has_own_group || return 0
     if [ -z "$(known "/Groups/$SERVICE_USER" PrimaryGroupID)" ]; then
-        as_root dseditgroup -o create -i "$number" "$SERVICE_USER" >/dev/null
+        as_root dseditgroup -o create -i "$number" "$SERVICE_USER" >"$WORK/account" 2>&1 || no_account
     fi
-    # It begins in the group of the persons.
-    as_root dscl . -create "/Users/$SERVICE_USER" PrimaryGroupID "$number"
+    if [ "$MADE_USER" = 1 ]; then
+        # One without a number may be left from before.
+        [ -n "$(known "/Users/$SERVICE_USER" RecordName)" ] \
+            || as_root dscl . -create "/Users/$SERVICE_USER" >"$WORK/account" 2>&1 || no_account
+        with UserShell /usr/bin/false
+        with Password '*'
+        with IsHidden 1
+        with NFSHomeDirectory /var/empty
+        with RealName ioGrid
+    fi
+    with PrimaryGroupID "$number"
+    # The last one: only with a number it is an account, and then it is closed already. macOS can
+    # refuse the line although the number is there, so only what is there counts.
+    if [ "$MADE_USER" = 1 ]; then
+        as_root dscl . -create "/Users/$SERVICE_USER" UniqueID "$number" >"$WORK/account" 2>&1 || true
+    fi
     i=0
     # macOS remembers the old answer for a moment.
-    until has_own_group; do
+    until [ "$(id -u "$SERVICE_USER" 2>/dev/null)" = "$number" ] && has_own_group; do
         i=$((i + 1))
-        [ "$i" -lt 15 ] || die 1 "The account $SERVICE_USER got no group of its own: $(id "$SERVICE_USER")"
+        if [ "$i" -ge 15 ]; then
+            id "$SERVICE_USER" >>"$WORK/account" 2>&1 || true
+            no_account "the number $number and a group of its own"
+        fi
         sleep 1
     done
+}
+
+# with <key> <value>: the account of the service gets this.
+with() { as_root dscl . -create "/Users/$SERVICE_USER" "$1" "$2" >"$WORK/account" 2>&1 || no_account "$1"; }
+
+no_account() {
+    die 1 "macOS did not make the account $SERVICE_USER as a service needs it${1:+ ($1)}: $(tail -n 2 "$WORK/account" | tr '\n' ' '). Run the same command in the Terminal of this Mac, and allow it to administer the computer when macOS asks."
 }
 
 has_own_group() {
@@ -1431,10 +1463,12 @@ unmake_account() {
     # Softnet starts for that account only.
     as_root rm -rf "$TOOLS"
     as_root dscl . -delete "/Users/$SERVICE_USER" >/dev/null 2>&1
-    [ -z "$(known "/Users/$SERVICE_USER" UniqueID)" ] \
-        || as_root sysadminctl -deleteUser "$SERVICE_USER" -keepHome >/dev/null 2>&1
+    if [ -n "$(known "/Users/$SERVICE_USER" RecordName)" ]; then
+        # Its group stays with it, so that nobody else gets the number.
+        by_yourself "delete the account $SERVICE_USER in the Terminal of this Mac: $DELETE_ACCOUNT"
+        return 0
+    fi
     as_root dscl . -delete "/Groups/$SERVICE_USER" >/dev/null 2>&1
-    [ -z "$(known "/Users/$SERVICE_USER" UniqueID)" ] || by_yourself "sudo dscl . -delete /Users/$SERVICE_USER"
 }
 
 # ---------------------------------------------------------------------------

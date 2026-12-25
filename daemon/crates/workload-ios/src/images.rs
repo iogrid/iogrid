@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::android::{self, Linux};
 use crate::mac::{self, Outside, Tools};
-use crate::make::{NoXcode, Xcode, BASE, GB, MOST_GB, RECIPE, RENEWED_GB};
+use crate::make::{NoXcode, Xcode, BASE, GB, LOOK_GB, MOST_GB, RECIPE, RENEWED_GB};
 use crate::place::{last_line, spawn};
 use crate::platform::Platform;
 use crate::tart::{lock, Limits, NotReady};
@@ -34,6 +34,8 @@ const IMAGE: &str = "iogridd-image-";
 const OLD: &str = "iogridd-old-";
 /// What an image was made of. It lies in the folder of the image.
 const RECORD: &str = "iogrid.json";
+/// See [`Record::slow`].
+pub(crate) const NOT_STARTED: &str = "its iPhone has not started yet";
 /// The files without which Tart knows no VM.
 const FILES: [&str; 3] = ["config.json", "disk.img", "nvram.bin"];
 
@@ -47,6 +49,8 @@ const MOST_TRIES_BEGUN: u32 = 48;
 const MOST_TRIES_RENEWED: u32 = 3;
 /// And if it has had these and its pause.
 const MOST_TRIES_AGAIN: u32 = 1;
+/// The files with the last failures begin with this.
+const FAILURE: &str = "failure";
 /// How long an image that was begun waits for the next step, if its Xcode is gone.
 const BEGUN_WAITS: Duration = Duration::from_secs(2 * 24 * 3600);
 const LONGEST_PAUSE: Duration = Duration::from_secs(3600);
@@ -149,7 +153,8 @@ pub(crate) struct Record {
     pub(crate) macos: String,
     /// The image it was made from, or that it is.
     pub(crate) from: String,
-    /// See [`RECIPE`], for an image that was made here, and [`android::RECIPE`].
+    /// See [`RECIPE`], and [`android::RECIPE`]. A ready-made image has none until its iPhone
+    /// has started once, see [`crate::make::warm`].
     pub(crate) recipe: u32,
     /// The iPhone in it has never started. The image is good for builds, and a copy of it
     /// gets the start.
@@ -158,6 +163,9 @@ pub(crate) struct Record {
     /// Why a build waits longer for a simulator than it could, or has no Android phone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) slow: String,
+    /// What keeps CocoaPods from working in it. Empty: it works. `None`: nobody has looked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pods: Option<String>,
     /// Space it took when it was new, in GB.
     pub(crate) gb: u64,
     /// The steps that are done while it is being made.
@@ -180,6 +188,7 @@ impl Record {
         write_whole(&folder.join(RECORD), &text)
     }
 
+    /// Made here with the Xcode of this Mac.
     pub(crate) fn made_here(&self) -> bool {
         !self.build.is_empty()
     }
@@ -189,13 +198,40 @@ impl Record {
         self.made_here() && (self.recipe < RECIPE || self.cold)
     }
 
+    /// Fetched as a whole. The one for Android never is, though it has no Xcode.
+    fn is_ready_made(&self) -> bool {
+        self.platform == Platform::Ios && !self.made_here()
+    }
+
+    /// Ready-made, and its iPhone has never started.
+    fn is_cold_as_fetched(&self) -> bool {
+        self.is_ready_made() && self.recipe < RECIPE
+    }
+
     /// The same as `slow`, for the owner.
     pub(crate) fn slow_words(&self) -> Option<String> {
-        let words = || match self.platform {
-            Platform::Ios => format!("a build waits longer for its simulator: {}", self.slow),
-            Platform::Android => format!("Android builds have no phone here: {}", self.slow),
+        let why = if self.is_cold_as_fetched() {
+            NOT_STARTED
+        } else {
+            &self.slow
         };
-        (!self.slow.is_empty()).then(words)
+        let words = || match self.platform {
+            Platform::Ios => format!("a build waits longer for its simulator: {why}"),
+            Platform::Android => format!("Android builds have no phone here: {why}"),
+        };
+        (!why.is_empty()).then(words)
+    }
+
+    /// What the owner has to know about CocoaPods.
+    pub(crate) fn pods_words(&self) -> Option<String> {
+        match self.pods.as_deref() {
+            Some("") => None,
+            Some(why) => Some(format!("CocoaPods does not work in it: {why}")),
+            None if self.is_ready_made() => {
+                Some("nobody has looked yet whether CocoaPods works in it".into())
+            }
+            None => None,
+        }
     }
 
     /// Made here with this Xcode, and not older.
@@ -210,7 +246,7 @@ pub(crate) struct Image {
     /// The name of its folder. A copy that is made later has another one.
     pub(crate) name: String,
     pub(crate) record: Record,
-    used: SystemTime,
+    pub(crate) used: SystemTime,
 }
 
 /// What brings an image.
@@ -222,6 +258,10 @@ pub(crate) enum Job {
     Fetch(Ready),
     /// Make the one for Android.
     Android,
+    /// Look into a ready-made one that is here, see [`crate::make::look`].
+    Look(Ready),
+    /// Start the iPhone in such a one for the first time, see [`crate::make::warm`].
+    Warm(Ready),
 }
 
 impl Job {
@@ -231,12 +271,14 @@ impl Job {
             Self::Make(x) => format!("{} {}", x.version, x.build),
             Self::Fetch(r) => r.pinned(),
             Self::Android => android::image_name(android::RECIPE),
+            Self::Look(r) => format!("look into {}", r.pinned()),
+            Self::Warm(r) => format!("warm {}", r.pinned()),
         }
     }
 
     pub(crate) fn platform(&self) -> Platform {
         match self {
-            Self::Make(_) | Self::Fetch(_) => Platform::Ios,
+            Self::Make(_) | Self::Fetch(_) | Self::Look(_) | Self::Warm(_) => Platform::Ios,
             Self::Android => Platform::Android,
         }
     }
@@ -248,6 +290,8 @@ impl Job {
             && match self {
                 Self::Make(xcode) => r.is_of(xcode),
                 Self::Fetch(ready) => r.from == ready.pinned(),
+                Self::Look(ready) => r.from == ready.pinned() && r.pods.is_some(),
+                Self::Warm(ready) => r.from == ready.pinned() && !r.is_cold_as_fetched(),
                 Self::Android => r.recipe == android::RECIPE,
             }
     }
@@ -257,7 +301,25 @@ impl Job {
             Self::Make(x) => format!("making the image for Xcode {}", x.version),
             Self::Fetch(r) => format!("fetching the image for Xcode {}", r.xcode),
             Self::Android => "making the image for Android".into(),
+            Self::Look(r) => format!("looking into the image for Xcode {}", r.xcode),
+            Self::Warm(r) => format!("starting the iPhone in the image for Xcode {}", r.xcode),
         }
+    }
+
+    /// The file that has its last failure. What only betters an image that is here has one
+    /// for each image: its pause holds up nothing else, and nothing else ends it.
+    fn failure(&self) -> String {
+        match self {
+            Self::Make(_) | Self::Fetch(_) | Self::Android => self.platform().failure().into(),
+            Self::Look(r) => format!("{FAILURE}-look-{}.json", r.xcode),
+            Self::Warm(r) => format!("{FAILURE}-warm-{}.json", r.xcode),
+        }
+    }
+
+    /// It runs in the place of a build, and only as long as no build needs that place. No
+    /// other job runs beside builds.
+    pub(crate) fn gives_way(&self) -> bool {
+        matches!(self, Self::Warm(_))
     }
 }
 
@@ -383,6 +445,9 @@ pub(crate) struct Images {
     program: u64,
     /// VMs of which nobody takes care any more. See [`crate::tart::VmName`].
     pub(crate) left: Arc<Mutex<BTreeSet<String>>>,
+    /// Shared by whoever looks for the image of a build or copies it, so that nobody deletes
+    /// it meanwhile.
+    pub(crate) copying: tokio::sync::RwLock<()>,
 }
 
 /// Folders in a VM. A test has others.
@@ -438,6 +503,7 @@ impl Images {
             min_free_gb: settings.min_free_gb,
             program: settings.program,
             left: Arc::default(),
+            copying: tokio::sync::RwLock::default(),
         }
     }
 
@@ -518,6 +584,18 @@ impl Images {
         images.into_iter().next()
     }
 
+    /// [`Self::offered`] and [`Self::of`] for a build. A look that begins before a new version
+    /// has its name and ends after the old one is gone would find none.
+    pub(crate) async fn offered_now(&self) -> Vec<Image> {
+        let _nobody_deletes_one = self.copying.read().await;
+        self.offered()
+    }
+
+    pub(crate) async fn of_a_build(&self, platform: Platform, name: &str) -> Option<Image> {
+        let _nobody_deletes_one = self.copying.read().await;
+        self.of(platform, name)
+    }
+
     /// All that the service calls these images.
     pub(crate) fn names_of<'a>(&self, images: impl IntoIterator<Item = &'a Image>) -> Vec<String> {
         let names = |i: &Image| match i.record.platform {
@@ -543,11 +621,63 @@ impl Images {
         })
     }
 
-    /// Why that is not possible now.
+    /// The image that a job brings to its next version. Builds use it until then.
+    fn before(&self, job: &Job) -> Option<Image> {
+        let ready = match job {
+            Job::Make(xcode) => return self.to_renew(xcode),
+            Job::Fetch(_) | Job::Android => return None,
+            Job::Look(ready) | Job::Warm(ready) => ready,
+        };
+        let looks = matches!(job, Job::Look(_));
+        self.here().into_iter().find(|i| {
+            let r = &i.record;
+            // Whatever keeps CocoaPods from working, an iPhone starts all the same.
+            let next = r.pods.is_none() == looks && (looks || r.is_cold_as_fetched());
+            r.from == ready.pinned() && next
+        })
+    }
+
+    /// What betters a ready-made image that is here and can be done now.
+    pub(crate) async fn to_better(&self) -> Option<Job> {
+        self.nothing_begun().ok()?;
+        for job in self
+            .catalog
+            .iter()
+            .flat_map(|r| [Job::Look(*r), Job::Warm(*r)])
+        {
+            let is_due = self.before(&job).is_some() && !self.pauses(&job);
+            if is_due && self.room_for(&job).await.is_ok() {
+                return Some(job);
+            }
+        }
+        None
+    }
+
+    /// The image that a build has chosen, or the version of it that has taken its place since.
+    /// One for Android has its version in its name, and nothing takes its place.
+    pub(crate) fn as_it_is_now(&self, image: &Image) -> Image {
+        if image.record.platform == Platform::Android {
+            return image.clone();
+        }
+        let of = |r: &Record| (r.xcode.clone(), r.build.clone(), r.from.clone());
+        let same = |i: &Image| of(&i.record) == of(&image.record);
+        let new = || self.here().into_iter().find(same);
+        let gone = !self.vm(&image.name).exists();
+        gone.then(new).flatten().unwrap_or_else(|| image.clone())
+    }
+
+    /// Why an image that is here gets no next version now.
     pub(crate) async fn stays_older(&self) -> Option<String> {
-        let xcode = Xcode::of_this_mac(self, &self.tools.xcode).await.ok()?;
-        self.to_renew(&xcode)?;
-        self.room_for(&Job::Make(xcode)).await.err()
+        let own = Xcode::of_this_mac(self, &self.tools.xcode).await.ok();
+        let ready = self.catalog.iter().map(|r| Job::Warm(*r));
+        for job in own.map(Job::Make).into_iter().chain(ready) {
+            if self.before(&job).is_some() {
+                if let Err(why) = self.room_for(&job).await {
+                    return Some(why);
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn mark_used(&self, image: &Image) {
@@ -635,7 +765,7 @@ impl Images {
         // A clock that was put back says nothing.
         let waits = last.is_ok_and(|t| t.elapsed().is_ok_and(|age| age < BEGUN_WAITS));
         match Record::read(&folder) {
-            Some(r) if waits => Err(format!(
+            Some(r) if waits && r.made_here() => Err(format!(
                 "the image for Xcode {} ({}) is begun and waits two days for that Xcode",
                 r.xcode, r.build
             )),
@@ -645,15 +775,14 @@ impl Images {
 
     /// Is there enough space for a job and, afterwards, for a build?
     pub(crate) async fn room_for(&self, job: &Job) -> Result<(), String> {
-        let old = match job {
-            Job::Make(xcode) => self.to_renew(xcode),
-            Job::Fetch(_) | Job::Android => None,
-        };
+        let old = self.before(job);
         let (most, in_the_end, name) = match job {
             Job::Make(_) if old.is_some() => (RENEWED_GB, RENEWED_GB, BASE.into()),
             Job::Make(_) => (MOST_GB, GB, BASE.into()),
             Job::Fetch(r) => (r.gb, r.gb, r.pinned()),
             Job::Android => (android::MOST_GB, android::GB, android::BASE.into()),
+            Job::Look(r) => (LOOK_GB, LOOK_GB, r.pinned()),
+            Job::Warm(r) => (RENEWED_GB, RENEWED_GB, r.pinned()),
         };
         let needed = (most + RESERVE_GB).max(in_the_end + self.min_free_gb);
         let free = mac::free_gb(&self.tools.df, &self.state_dir, mac::ASK).await?;
@@ -751,40 +880,59 @@ impl Images {
         Ok(())
     }
 
-    /// Why the last job failed, and when the next one begins, while it is not time for it.
-    pub(crate) fn pausing(&self, platform: Platform) -> Option<String> {
-        let failure = self.failure(platform).filter(|f| now() < f.again)?;
-        let next = clock(failure.again);
-        Some(format!("{}; the next try is at {next}", failure.why))
+    /// Why the last jobs for this platform failed, and when the next ones begin, while it is
+    /// not time for them.
+    pub(crate) fn pausing(&self, platform: Platform) -> Vec<String> {
+        // One file is for Android, and all others are for the iPhone.
+        let of = |name: &String| match platform {
+            Platform::Ios => name != Platform::Android.failure(),
+            Platform::Android => name == Platform::Android.failure(),
+        };
+        let files = self.failures().into_iter().filter(of);
+        let failures = files.filter_map(|name| self.failure_in(&name));
+        let pausing = failures.filter(|f| now() < f.again);
+        let words = |f: Failure| format!("{}; the next try is at {}", f.why, clock(f.again));
+        pausing.map(words).collect()
     }
 
-    /// Whether that pause is one of this job. A new Xcode does not wait until the image for
-    /// the old one gets its next try.
+    /// Whether this job has to wait after a failure. A new Xcode does not wait until the
+    /// image for the old one gets its next try.
     pub(crate) fn pauses(&self, job: &Job) -> bool {
-        let failure = self.failure(job.platform()).filter(|f| now() < f.again);
-        failure.is_some_and(|f| f.job.is_empty() || f.job == job.id())
+        !self.pause_left(job).is_zero()
     }
 
-    /// How long that pause still is.
-    pub(crate) fn pause_left(&self, platform: Platform) -> Duration {
-        let again = self.failure(platform).map_or(0, |f| f.again);
+    /// How long it still waits.
+    pub(crate) fn pause_left(&self, job: &Job) -> Duration {
+        let again = self.failure(job).map_or(0, |f| f.again);
         Duration::from_secs(again.saturating_sub(now()))
     }
 
-    fn failure(&self, platform: Platform) -> Option<Failure> {
-        let text = std::fs::read(self.file(platform.failure())).ok()?;
+    fn failures(&self) -> Vec<String> {
+        let files = std::fs::read_dir(self.state_dir.join("ios-image"));
+        let names = files.into_iter().flatten().flatten();
+        let mut names: Vec<String> = names
+            .filter_map(|f| f.file_name().into_string().ok())
+            .filter(|name| name.starts_with(FAILURE) && name.ends_with(".json"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn failure_in(&self, name: &str) -> Option<Failure> {
+        let text = std::fs::read(self.file(name)).ok()?;
         serde_json::from_slice(&text).ok()
     }
 
+    /// The last failure of this job, if no other one has failed since.
+    fn failure(&self, job: &Job) -> Option<Failure> {
+        let last = self.failure_in(&job.failure());
+        last.filter(|f| f.job == job.id())
+    }
+
     pub(crate) async fn failed(&self, broken: &Broken, job: &Job) {
-        let platform = job.platform();
-        let bytes = self.half(platform).await;
-        let steps = self.steps_done(platform);
-        let mut last = self.failure(platform).unwrap_or_default();
-        let job = job.id();
-        if last.job != job {
-            last = Failure::default();
-        }
+        let bytes = self.half(job.platform()).await;
+        let steps = self.steps_done(job.platform());
+        let last = self.failure(job).unwrap_or_default();
         // A virtual machine writes to its disk whenever it starts, so bytes say something
         // only as long as no image is begun.
         let further = steps > last.steps || (steps == 0 && bytes > last.bytes);
@@ -799,7 +947,7 @@ impl Images {
             (self.limits.again * (1 << times.saturating_sub(1).min(16))).min(LONGEST_PAUSE)
         };
         let failure = Failure {
-            job,
+            job: job.id(),
             why: broken.why().to_string(),
             times,
             for_good,
@@ -808,7 +956,7 @@ impl Images {
             steps,
             program: self.program,
         };
-        self.remember(platform, &failure);
+        self.remember(&job.failure(), &failure);
     }
 
     /// How far the image in the making is. Its base counts too.
@@ -816,9 +964,9 @@ impl Images {
         Record::read(&self.vm(platform.making())).map_or(0, |r| 1 + r.done.len())
     }
 
-    fn remember(&self, platform: Platform, failure: &Failure) {
+    fn remember(&self, name: &str, failure: &Failure) {
         let text = serde_json::to_vec(failure).unwrap_or_default();
-        if let Err(e) = write_whole(&self.file(platform.failure()), &text) {
+        if let Err(e) = write_whole(&self.file(name), &text) {
             tracing::warn!(error = %e, "cannot write down why the image failed");
         }
     }
@@ -827,15 +975,15 @@ impl Images {
     /// has failed for good would cost the whole download again, so only another program
     /// tries it before its time.
     pub(crate) fn program_starts(&self) {
-        for platform in [Platform::Ios, Platform::Android] {
-            let Some(mut last) = self.failure(platform) else {
+        for name in self.failures() {
+            let Some(mut last) = self.failure_in(&name) else {
                 continue;
             };
             if last.program != self.program {
-                let _ = std::fs::remove_file(self.file(platform.failure()));
+                let _ = std::fs::remove_file(self.file(&name));
             } else if last.times > 0 {
                 last.again = 0;
-                self.remember(platform, &last);
+                self.remember(&name, &last);
             }
         }
     }
@@ -868,7 +1016,7 @@ impl Images {
     /// The same, and why there is no image for them and none is coming.
     pub(crate) async fn android_now(&self) -> Result<(), String> {
         self.wanted(Platform::Android).await?;
-        match self.pausing(Platform::Android) {
+        match self.pausing(Platform::Android).pop() {
             Some(why) if !self.has_android() => Err(why),
             _ => Ok(()),
         }
@@ -895,6 +1043,19 @@ impl Images {
         (seen.program == self.program).then_some(seen.why)
     }
 
+    /// `None`: another process has a job.
+    async fn no_other_job(&self) -> Result<Option<Lock>, String> {
+        let lock = self.open("job.lock")?;
+        // Somebody may just be asking whether a job runs.
+        for _ in 0..20 {
+            if lock.0.try_lock().is_ok() {
+                return Ok(Some(lock));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok(None)
+    }
+
     /// Do a job to its end. Only one runs at a time, whoever began it. When this future
     /// is dropped, the job stops, and the next one goes on from there.
     pub(crate) async fn run(
@@ -902,24 +1063,17 @@ impl Images {
         job: &Job,
         say: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Image, Broken> {
-        let lock = self.open("job.lock")?;
-        let mut tries = 0;
-        while lock.0.try_lock().is_err() {
-            // Somebody may just be asking whether a job runs.
-            tries += 1;
-            if tries > 20 {
-                let now = self.job().unwrap_or_default();
-                return Err(Broken::Off(format!("only one job at a time: {now}")));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        let Some(_only_one) = self.no_other_job().await? else {
+            let now = self.job().unwrap_or_default();
+            return Err(Broken::Off(format!("only one job at a time: {now}")));
+        };
         // Another job may have brought it while this one waited.
         let platform = job.platform();
         let there = self.here().into_iter().find(|i| job.brings(i));
         if let Some(image) = there {
             return Ok(image);
         }
-        if matches!(job, Job::Fetch(_)) {
+        if matches!(job, Job::Fetch(_) | Job::Look(_) | Job::Warm(_)) {
             self.nothing_begun()?;
         }
         let report = Report {
@@ -928,6 +1082,7 @@ impl Images {
             last: Mutex::default(),
         };
         report.now(&job.what());
+        let old = self.before(job);
         let _awake = mac::awake(&self.tools);
         let done = async {
             self.prepare(job).await?;
@@ -937,6 +1092,16 @@ impl Images {
                     Job::Make(xcode) => crate::make::make(self, xcode, &report).await,
                     Job::Fetch(ready) => self.fetch_ready(ready, &report).await,
                     Job::Android => android::make(self, &report).await,
+                    Job::Look(_) | Job::Warm(_) => {
+                        let gone = || Broken::Off("the image is gone".into());
+                        let old = old.as_ref().ok_or_else(gone)?;
+                        if matches!(job, Job::Look(_)) {
+                            let _alone = self.place_for_the_making(&report).await?;
+                            crate::make::look(self, old, &report).await
+                        } else {
+                            crate::make::warm(self, old, &report).await
+                        }
+                    }
                 }
             })
             .await
@@ -944,14 +1109,11 @@ impl Images {
         let mut done = done.await;
         if let Err(broken) = &done {
             self.failed(broken, job).await;
-            let last = self.failure(platform).unwrap_or_default();
+            let last = self.failure(job).unwrap_or_default();
             let tries = last.times;
-            let old = match job {
-                Job::Make(xcode) => self.to_renew(xcode),
-                Job::Fetch(_) | Job::Android => None,
-            };
-            let most = match old {
-                Some(_) if last.for_good > 0 => MOST_TRIES_AGAIN,
+            let most = match self.before(job) {
+                // It takes minutes of this Mac, and each build can do without it.
+                Some(_) if last.for_good > 0 || job.gives_way() => MOST_TRIES_AGAIN,
                 Some(_) => MOST_TRIES_RENEWED,
                 None if self.steps_done(platform) > 0 => MOST_TRIES_BEGUN,
                 None => MOST_TRIES,
@@ -968,7 +1130,7 @@ impl Images {
                 Broken::Off(why) => {
                     report.say(&format!(
                         "{why}; it goes on in {}",
-                        in_words(self.pause_left(platform))
+                        in_words(self.pause_left(job))
                     ));
                 }
                 Broken::ForGood(_) => {}
@@ -976,7 +1138,7 @@ impl Images {
         }
         match &done {
             Ok(image) => {
-                let _ = std::fs::remove_file(self.file(platform.failure()));
+                let _ = std::fs::remove_file(self.file(&job.failure()));
                 self.only_as_many_as_wanted(image).await;
                 if let Err(why) = self.forget_downloads(platform).await {
                     tracing::warn!(why, "a download that is not needed any more stays");
@@ -1015,7 +1177,7 @@ impl Images {
         let making = Record::read(&self.vm(vm));
         let same = match job {
             Job::Make(xcode) => making.is_some_and(|r| r.build == xcode.build),
-            Job::Fetch(_) => false,
+            Job::Fetch(_) | Job::Look(_) | Job::Warm(_) => false,
             Job::Android => {
                 making.is_some_and(|r| r.recipe == android::RECIPE && r.from == android::BASE)
             }
@@ -1028,6 +1190,22 @@ impl Images {
             }
         }
         Ok(())
+    }
+
+    /// Delete what a job that begins anew the next time has left, wherever it was stopped.
+    /// Its place is free only then.
+    pub(crate) async fn forget_the_copy(&self) {
+        // Another process that has a job already has deleted it.
+        let Ok(Some(_only_one)) = self.no_other_job().await else {
+            return;
+        };
+        let copy = Platform::Ios.making();
+        if self.vm(copy).exists() {
+            if let Err(why) = self.delete_vm(&self.home, copy, None, "0").await {
+                tracing::warn!(why, "cannot delete the copy of an image");
+            }
+        }
+        self.sweep().await;
     }
 
     /// A full disk harms everything on the owner's Mac.
@@ -1055,11 +1233,18 @@ impl Images {
         images.retain(|i| i.record.platform == new.record.platform);
         // One that is made again takes the place of the old one of its version.
         let same = |i: &Image| i.record.xcode == new.record.xcode && i.name != new.name;
-        let made_here = new.record.made_here();
-        let replaced = images.extract_if(.., |i| made_here && same(i));
+        // For Android it takes no place: builds ask for the older one until the service asks
+        // for the new one.
+        let replaces = |i: &Image| {
+            let same_ready_made = new.record.is_ready_made() && i.record.from == new.record.from;
+            new.record.made_here() || same_ready_made
+        };
+        let replaced = images.extract_if(.., |i| same(i) && replaces(i));
         let mut old: Vec<Image> = replaced.collect();
         images.retain(|i| i.name != new.name);
         old.extend(images.into_iter().skip(self.keep.saturating_sub(1)));
+        // A build that has chosen one of them may be copying it right now.
+        let _nobody_copies = self.copying.write().await;
         for image in old {
             tracing::info!(image = image.name, "deleting an image that is not needed");
             if let Err(why) = self.delete(&image.name).await {
@@ -1079,7 +1264,18 @@ impl Images {
     /// Delete what a killed program was about to delete.
     pub(crate) async fn sweep(&self) {
         // It was killed when the new image had its name and the old one was not gone yet.
+        let _nobody_copies = self.copying.write().await;
         let here = self.here();
+        let done = |r: &Record| (r.pods.is_some(), r.recipe);
+        for old in here.iter().filter(|i| i.record.is_ready_made()) {
+            let further =
+                |i: &Image| i.record.from == old.record.from && done(&i.record) > done(&old.record);
+            if here.iter().any(further) {
+                if let Err(why) = self.delete(&old.name).await {
+                    tracing::warn!(why, "cannot delete an image that has a new version");
+                }
+            }
+        }
         for old in here.iter().filter(|i| i.record.is_older()) {
             let newer = |i: &Image| i.record.build == old.record.build && !i.record.is_older();
             if here.iter().any(newer) {
@@ -1122,6 +1318,7 @@ impl Images {
 
     // ---- fetching ----
 
+    /// Fetch a ready-made image and look into it.
     async fn fetch_ready(&self, ready: &Ready, report: &Report) -> Result<Image, Broken> {
         let what = format!("the image for Xcode {}", ready.xcode);
         let pinned = ready.pinned();
@@ -1133,7 +1330,17 @@ impl Images {
             gb: gb(taken(folder.clone()).await),
             ..Record::default()
         };
-        self.settle(&folder, record)
+        // Before the image has its name, or a build would begin with it and be in the way.
+        let _alone = self.place_for_the_making(report).await?;
+        // It is here from now on, whatever the look brings: it was a big download.
+        let image = self.settle(&folder, record)?;
+        match crate::make::look(self, &image, report).await {
+            Ok(seen) => Ok(seen),
+            Err(broken) => {
+                report.say(broken.why());
+                Ok(image)
+            }
+        }
     }
 
     /// Let builds use the VM in this folder.
