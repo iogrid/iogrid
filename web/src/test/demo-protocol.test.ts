@@ -352,6 +352,7 @@ describe("words", () => {
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
     for (const its of ["running", "app_stopped"]) expect(waitingFor(starting, its)).toBe("The first picture is on its way.");
+    expect(waitingFor(starting, "reconnecting")).toMatch(/^The connection to the phone was lost for a moment\./);
     expect(startTakes({ ...s, start_up_to_seconds: 240 })).toBe("Once a Mac is working for you, it can take up to 4 minutes to start.");
     expect(startTakes({ ...s, start_up_to_seconds: 61 }), "never less than the truth").toMatch(/up to 2 minutes to start\.$/);
     expect(startTakes({ ...s, start_up_to_seconds: 44 })).toMatch(/up to a minute to start\.$/);

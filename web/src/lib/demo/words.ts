@@ -92,12 +92,15 @@ const DEVICE: Record<string, string> = {
   launching: "The app is opening.",
   running: "The first picture is on its way.",
   app_stopped: "The first picture is on its way.",
+  reconnecting: "The connection to the phone was lost for a moment. We are restoring it.",
 };
 
 /** Said over the picture while it is not the app's: after a restart the old one stays until the app is there again. */
 export const NOT_THERE: Record<string, string> = {
   launching: DEVICE.launching!,
   app_stopped: "The app has stopped. Press “Start the app again”.",
+  // Said by the relay. What he does now gets nowhere, so the page takes no touch.
+  reconnecting: "We are restoring the connection to the phone. It keeps running, with everything in it. Please wait before you touch it.",
 };
 
 /** What happens now, before the first picture. */

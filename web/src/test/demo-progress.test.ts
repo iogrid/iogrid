@@ -50,6 +50,13 @@ describe("the bar of a start", () => {
     expect(seen.at(-1)!.share).toBeLessThan(0.99);
   });
 
+  it("a line that breaks during the start changes no step", () => {
+    const seen = walk("ios", [[35, "booting"], [50, "reconnecting"], [60, "booting"], [95, "installing"]], 96);
+    expect(seen.slice(50, 61).map((p) => p.step)).toEqual(Array(11).fill("phone"));
+    expect(seen[96]!.step).toBe("install");
+    expect(walk("ios", [[0, "reconnecting"]], 1)[1]!.step, "nothing is known after a reload").toBe("machine");
+  });
+
   it("slows down after the usual time, still moves, and never enters a step that has not begun", () => {
     const seen = walk("ios", [], 3600);
     const moved = (s: number) => seen[s + 10]!.share - seen[s]!.share;

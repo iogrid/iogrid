@@ -241,7 +241,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, onOver, on
       edges={full ? glass : undefined}
       app={app}
       tell={tell}
-      opens={picture && now === "launching"}
+      opens={picture && (now === "launching" || now === "reconnecting")}
       two={two}
       keys={keys}
       keysHelp={keysHelp}

@@ -1122,6 +1122,20 @@ describe("an app that starts again", () => {
     expect(touches(), "the next one is one again").toEqual([...tap, ...tap]);
   });
 
+  it("while the machine's own line is away he reads that, and no touch gets lost without a word", () => {
+    const finger = (what: string) => fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    is("reconnecting");
+    expect(says()).toEqual(both(expect.stringMatching(/^We are restoring the connection to the phone\. It keeps running/)));
+    finger("down");
+    finger("up");
+    expect(touches()).toEqual([]);
+    is("running");
+    expect(says()).toEqual(nothing);
+    finger("down");
+    finger("up");
+    expect(touches()).toHaveLength(2);
+  });
+
   it("from the press on, also when the device is still at something else", async () => {
     await press("Start the app again");
     expect(says()).toEqual(both(OPENS));
