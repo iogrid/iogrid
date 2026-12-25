@@ -174,6 +174,52 @@ func TestPay_NoAnswer(t *testing.T) {
 	}
 }
 
+// Nobody ever came to the phone, so it ends by itself: its maker pays the few minutes that a
+// machine ran, and gets the rest of what was reserved back.
+func TestPay_NobodyCame(t *testing.T) {
+	for name, c := range map[string]struct {
+		begins  bool
+		minutes int64
+	}{
+		"its order waits for a Mac": {false, 0},
+		"it shows its picture":      {true, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			_, reference := e.link(maker)
+			e.settle()
+			e.credit.Grant(maker, 30*credittest.Price)
+			before := e.credit.Available(maker)
+			d := e.start(reference)
+			e.round()
+			order := e.order(d.ID)
+			if e.credit.Available(maker) >= before {
+				t.Fatal("nothing is reserved")
+			}
+			if c.begins {
+				e.begins(d)
+				epoch := e.shows(d)
+				e.since(order, 4*time.Minute+50*time.Second)
+				e.ago(d.ID, 5*time.Minute+10*time.Second)
+				e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+			} else {
+				e.ago(d.ID, 5*time.Minute+10*time.Second)
+			}
+			e.round()
+			if got := e.row(d); got != "ended left" {
+				t.Fatalf("%s", got)
+			}
+			h := e.stops(order)
+			if int64(h.ChargedMinutes) != c.minutes || int64(h.Charged) != c.minutes*int64(credittest.Price) {
+				t.Errorf("the charge: %+v", h)
+			}
+			if n := before - e.credit.Available(maker); int64(n) != c.minutes*int64(credittest.Price) {
+				t.Errorf("it cost %s", n)
+			}
+		})
+	}
+}
+
 func TestHTTP_TheMakersLimit(t *testing.T) {
 	e := newEnv(t)
 	h := e.api()

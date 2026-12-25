@@ -114,6 +114,7 @@ limits stay, and nothing else ends a phone that shows its picture:
 A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
 leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field. A
 stranger can go around that one, his page only has to say "I am still here": what a phone may cost at most is `max_minutes`.
+Only a phone whose visitor has never come at all ends by itself, 5 minutes after the start: its key was lost with the answer, so nobody can.
 
 An order needs a number for its time. "No limit" is 63072000 seconds there, two years, in `timeout_secs`, `DEMO_SECONDS` and the lease: programs
 that are on the Macs today take any number, and 0 means a limit of their own to them. *Rejected:* a word of its own for it. Every Mac would have
@@ -123,7 +124,7 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
 | `ended_by_maker` | the one who pays has ended it from the list of his phones |
-| `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: never |
+| `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: only when he has not come once within 5 minutes of "Start" |
 | `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
 | `device_lost` | the device's socket or its order ended |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
