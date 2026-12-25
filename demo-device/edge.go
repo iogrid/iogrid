@@ -134,15 +134,20 @@ var notTheApp = regexp.MustCompile(`to window: <(SBCoverSheetWindow|SBControlCen
 
 // landings brings the app back when a touch gets to something of iOS that stands over it, for as long as the demo goes on.
 func (d *demo) landings(ctx context.Context) {
-	for range 5 {
+	for ends := 1; ; ends++ {
 		err := d.readLandings(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		d.log("iOS does not say any more where a touch gets to: %v", err)
-		wait(ctx, 5*time.Second)
+		if ends <= 5 {
+			d.log("iOS does not say any more where a touch gets to: %v", err)
+		}
+		wait(ctx, toAskAgain)
 	}
 }
+
+// For so long nobody notices what stands over the app.
+var toAskAgain = 5 * time.Second // another one in tests
 
 func (d *demo) readLandings(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, "xcrun", "simctl", "spawn", d.phone.udid, "log", "stream", "--style", "ndjson", "--predicate", landing)

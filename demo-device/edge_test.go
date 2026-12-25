@@ -251,3 +251,51 @@ func TestSomethingOverTheApp(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The log of iOS ends again and again. What comes over the app after that is seen all the same.
+func TestLogThatEnds(t *testing.T) {
+	const app, reads = "xcrun simctl launch SEVENTEEN com.example.shop", "xcrun simctl spawn SEVENTEEN log stream"
+	before := toAskAgain
+	toAskAgain = time.Millisecond
+	defer func() { toAskAgain = before }()
+	w := shown(t)
+	file := filepath.Join(w.folder, "log of iOS")
+	must(t, os.WriteFile(file, []byte("the end\n"), 0o600))
+	for end := time.Now().Add(20 * time.Second); strings.Count(strings.Join(w.calls(), "\n"), reads) < 8; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("nobody asks iOS any more")
+		}
+	}
+	must(t, os.WriteFile(file, nil, 0o600))
+	n := len(w.calls())
+	time.Sleep(300 * time.Millisecond)
+	w.touched("SBControlCenterWindow")
+	for end := time.Now().Add(10 * time.Second); !slices.Contains(w.calls()[n:], app); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the switches of iOS stay over the app")
+		}
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(w.log.String(), "iOS does not say any more"); n != 5 {
+		t.Errorf("said %d times", n)
+	}
+}
+
+// The demo has messages of its own in the queue of the visitor's. From outside they are none.
+func TestOurOwnMessagesFromOutside(t *testing.T) {
+	w := shown(t)
+	n := len(w.calls())
+	w.send(`{"t":"held","id":7}`, `{"t":"held","id":-1}`, `{"t":"back"}`, `{"t":"key","key":"escape"}`)
+	w.has("key 41")
+	if slices.ContainsFunc(w.calls()[n:], func(call string) bool { return strings.HasPrefix(call, "xcrun simctl launch") }) {
+		t.Error("the app was started for it")
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(w.log.String(), "a message that is none"); n != 3 {
+		t.Errorf("said %d times", n)
+	}
+}

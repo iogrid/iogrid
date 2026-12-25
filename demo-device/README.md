@@ -45,7 +45,8 @@ program of the phone (`closed.go`).
   app. In a demo you can use only the app itself. You will be back in it in a moment." After three seconds the app is back,
   as he left it. The page can leave the button Home away.
 - **The phone is at Apple's head office,** the place that Xcode itself offers. An app that asks where it is hears that, and no demo
-  begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can.
+  begins without it. Where the line of the Mac ends in the internet, an app can find out like every page can: a map that is told
+  no place begins with the country of that line.
 - **A finger from the upper edge of the app** would bring the messages of iOS or its switches over it, and nothing would lead back.
   So no finger that moves or rests begins there (`edge.go`): it begins a little further in, and pulls what the app has there. A tap
   goes where it is, and a list goes to its top. Which side of the glass that is depends on how the app lies, so it follows from the

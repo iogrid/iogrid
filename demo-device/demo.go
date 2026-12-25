@@ -844,7 +844,8 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
 				d.mu.Unlock()
 				d.tell("codec %s", m.Want)
 			}
-		default:
+		// By name: the queue has messages of our own too, and nobody else may send them.
+		case "touch", "text", "key", "button", "rotate", "restart":
 			d.did++
 			d.mu.Lock()
 			has := d.screen != nil
@@ -852,6 +853,8 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn) error {
 			if has { // nobody can touch what he does not see
 				d.hands.put(m)
 			}
+		default:
+			d.log("a message that is none")
 		}
 	}
 }
