@@ -132,6 +132,7 @@ type APK struct {
 	Start   string `json:"start"` // what its icons open; empty: it has none
 	Signed  bool   `json:"signed"`
 	Refused string `json:"refused"` // Android's name for what is wrong with it
+	Keys    string `json:"keys"`    // as Android prints them, when it is not the maker's own alone
 }
 
 // File writes one.

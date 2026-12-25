@@ -280,12 +280,17 @@ func TestAndroidApps(t *testing.T) {
 		"wrong processor": {madeup.APK{Package: shop, Refused: "INSTALL_FAILED_NO_MATCHING_ABIS"}, "arm64-v8a"},
 		"newer Android":   {madeup.APK{Package: shop, Refused: "INSTALL_FAILED_OLDER_SDK"}, "newer Android than 14"},
 		"no icon":         {madeup.APK{Package: shop, Signed: true}, "no screen that an icon opens"},
+		"Android's key":   {madeup.APK{Package: shop, Start: ".Main", Signed: true, Keys: "signatures:[a11ad401], past signatures:[]"}, "a key of Android itself"},
+		"once Android's":  {madeup.APK{Package: shop, Start: ".Main", Signed: true, Keys: "signatures:[5e1ec7ed], past signatures:[a11ad401 flags: 17, 5e1ec7ed flags: 17]"}, "a key of Android itself"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newGreen(t, one.app)
 			w.connected()
 			if err := w.wait(); err == nil || !strings.Contains(err.Error(), one.want) {
 				t.Errorf("it ends with: %v", err)
+			}
+			if slices.ContainsFunc(w.phone.Calls(), func(c string) bool { return strings.Contains(c, "am start") }) {
+				t.Error("it was opened")
 			}
 		})
 	}

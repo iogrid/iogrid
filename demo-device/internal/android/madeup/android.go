@@ -2,6 +2,7 @@ package madeup
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func install(file string) error {
 		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates]", file)
 	}
 	fmt.Println("Performing Streamed Install\nSuccess")
-	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start))
+	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("keys of "+a.Package, cmp.Or(a.Keys, "signatures:[5e1ec7ed], past signatures:[]")))
 }
 
 // shell does the few things that this program asks of Android's shell. root: they come from docker exec.
@@ -128,6 +129,10 @@ func shell(script string, root bool) error {
 			}
 		case what == "cmd statusbar send-disable-flag":
 			err = bar(words[3:])
+		case what == "dumpsys package android":
+			fmt.Println("    signatures=PackageSignatures{8d1c0ae version:3, signatures:[a11ad401], past signatures:[]}")
+		case strings.HasPrefix(what, "dumpsys package "):
+			fmt.Printf("    signatures=PackageSignatures{1f2e3d4 version:2, %s}\n", asks("keys of "+words[2]))
 		case what == "dumpsys statusbar":
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
 		case strings.HasPrefix(what, "wm user-rotation"):

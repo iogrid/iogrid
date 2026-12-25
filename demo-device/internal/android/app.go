@@ -90,6 +90,9 @@ func (p *Phone) Install(ctx context.Context, apk, work string) (App, error) {
 	if len(fresh) != 1 {
 		return App{}, fmt.Errorf("Android has %d new apps, and it should be one", len(fresh))
 	}
+	if err := stranger(ctx, fresh[0]); err != nil {
+		return App{}, err
+	}
 	// It can have several icons: a library for the maker brings its own. The first one is the app's, as for whoever asks Android for
 	// "the" start of an app (getLaunchIntentForPackage).
 	starts, err := p.who(ctx, icons+" -p "+fresh[0])
@@ -100,6 +103,41 @@ func (p *Phone) Install(ctx context.Context, apk, work string) (App, error) {
 		return App{}, errors.New("this app has no screen that an icon opens (an activity with MAIN and LAUNCHER)")
 	}
 	return App{Package: fresh[0], Start: starts[0]}, nil
+}
+
+var keys = regexp.MustCompile(`signatures:\[([^\]]+)\]`) // also "past signatures", each with its flags
+
+// stranger makes sure that an app is none of Android's own: such a one has more rights than an app of a visitor may have here. Nothing
+// of it has run yet.
+func stranger(ctx context.Context, app string) error {
+	of := func(name string) (all []string, err error) {
+		said, err := adb(ctx, time.Minute, "shell", "dumpsys package "+name+" | grep signatures=")
+		if err != nil {
+			return nil, err
+		}
+		for _, list := range keys.FindAllStringSubmatch(said, -1) {
+			for one := range strings.SplitSeq(list[1], ", ") {
+				key, _, _ := strings.Cut(one, " ")
+				all = append(all, key)
+			}
+		}
+		if len(all) == 0 {
+			return nil, fmt.Errorf("Android does not say who has signed %s", name)
+		}
+		return all, nil
+	}
+	its, err := of(app)
+	if err != nil {
+		return err
+	}
+	androids, err := of("android")
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(its, func(key string) bool { return slices.Contains(androids, key) }) {
+		return errors.New("this app is signed with a key of Android itself (the platform key of its project). Sign it with a key of your own")
+	}
+	return nil
 }
 
 // A name of Android's. What does not look like one never gets into a command.
