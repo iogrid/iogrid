@@ -116,7 +116,9 @@ token updates the program later.
 **A router with rules of its own:** when it sends the questions to the coordinator
 or to the STUN servers over another line, or through a VPN, than the rest, the
 daemon learns the address of that way only. `iogridd --public-ip <address>
-configure` names the other one, and nobody reaches it from then on.
+configure` names the other one, and nobody reaches it from then on. A machine that
+serves VPN customers tells them this address too, so there it has to be one that the
+router forwards to the machine.
 
 While the address is not known, the daemon refuses all customers' traffic and
 withdraws the proxy and the VPN from the coordinator. A home that lets no UDP
