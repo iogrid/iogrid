@@ -161,7 +161,8 @@ does that for every LoadBalancer Service by default, so there is none here, and
 STUN (`vpn-svc-stun`, UDP 3478) and WireGuard (`vpn-gateway-wireguard`, UDP
 51820) are ClusterIP Services and **not reachable from outside the cluster**.
 Nothing needs them to be: `stun.iogrid.org` and `vpn.iogrid.org` have no DNS
-record, daemons learn their home's address from `GET /api/v1/providers/address`,
+record, daemons learn their home's address from `GET /api/v1/providers/address` (and from
+public STUN servers where the edge does not see the caller),
 `iogrid vpn doctor` falls back to public STUN servers, and phones connect
 directly to provider hosts.
 The one thing that does not work without them is a config from

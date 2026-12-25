@@ -32,7 +32,7 @@ const SECTIONS = [
   },
   {
     h: "5. Third-party processors",
-    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only), Google and Cloudflare (public STUN servers: they see your IP address when you run the command iogrid vpn doctor, which asks them whether UDP gets through, and while you run an earlier version of the provider daemon, which asks them for the address of your home; newer versions ask only our own servers).",
+    body: "Stripe (card payments, subscription billing — US, PCI-DSS), Solana on-chain ($GRID — public ledger by design), GitHub (OAuth login, container registry), AWS (S3-compatible bucket for build artifacts — region: eu-central-1), MaxMind (GeoIP2 country lookup — no PII shared), Stalwart self-hosted (mail), NextAuth + JWT (session cookies — server-side only), Google and Cloudflare (public STUN servers: they see your IP address when you run the command iogrid vpn doctor, which asks them whether UDP gets through, and they can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address).",
   },
   {
     h: "6. Retention",

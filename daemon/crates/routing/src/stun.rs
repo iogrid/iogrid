@@ -12,7 +12,8 @@ use tokio::net::UdpSocket;
 use tokio::task::JoinSet;
 use tokio::time::{timeout, timeout_at, Instant};
 
-/// Of two operators, so that neither alone decides.
+/// Of two operators: one can be out of order, and a home with two lines can be
+/// seen under another address by each.
 pub(crate) const SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
 
 /// How long one server has, with its name looked up.
@@ -29,26 +30,28 @@ const XOR_MAPPED_ADDRESS: [u8; 2] = [0x00, 0x20];
 
 type Id = [u8; 12];
 
-/// The address that packets from `way`, an address of this machine, are seen
-/// under. All servers are asked at once. One answer is enough, but two that
-/// differ are none.
-pub(crate) async fn seen(servers: &[String], way: Ipv4Addr) -> io::Result<Ipv4Addr> {
+/// The addresses that packets from `way`, an address of this machine, are seen
+/// under. All servers are asked at once, and every answer counts; there is at
+/// least one.
+pub(crate) async fn seen(servers: &[String], way: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>> {
     let mut asked = JoinSet::new();
     for server in servers {
         asked.spawn(ask(server.clone(), way));
     }
-    let mut seen = None;
+    let mut seen = Vec::new();
     let mut failed = io::Error::other("no STUN server is known");
     while let Some(answer) = asked.join_next().await {
         match answer.map_err(io::Error::other).and_then(|answer| answer) {
-            Ok(address) if seen.is_some_and(|other| other != address) => {
-                return Err(io::Error::other("STUN servers see different addresses"));
-            }
-            Ok(address) => seen = Some(address),
+            Ok(address) => seen.push(address),
             Err(e) => failed = e,
         }
     }
-    seen.ok_or(failed)
+    seen.sort_unstable(); // not in the order in which they came
+    seen.dedup();
+    if seen.is_empty() {
+        return Err(failed);
+    }
+    Ok(seen)
 }
 
 async fn ask(server: String, way: Ipv4Addr) -> io::Result<Ipv4Addr> {
@@ -163,7 +166,7 @@ mod tests {
     #[tokio::test]
     async fn the_servers_tell_the_address() {
         let servers = [server(Some(HOME)).await, server(Some(HOME)).await];
-        assert_eq!(seen(&servers, WAY).await.unwrap(), HOME);
+        assert_eq!(seen(&servers, WAY).await.unwrap(), [HOME]);
     }
 
     #[tokio::test]
@@ -173,7 +176,7 @@ mod tests {
             "no port".into(),
             server(Some(HOME)).await,
         ];
-        assert_eq!(seen(&servers, WAY).await.unwrap(), HOME);
+        assert_eq!(seen(&servers, WAY).await.unwrap(), [HOME]);
         let started = Instant::now();
         let none = seen(&servers[..1], WAY).await.unwrap_err();
         assert_eq!(none.kind(), io::ErrorKind::TimedOut);
@@ -182,9 +185,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn two_that_differ_tell_nothing() {
-        let servers = [server(Some(HOME)).await, server(Some(OTHER)).await];
-        assert!(seen(&servers, WAY).await.is_err());
+    async fn a_home_with_two_lines_has_two_addresses() {
+        let servers = [server(Some(OTHER)).await, server(Some(HOME)).await];
+        assert_eq!(seen(&servers, WAY).await.unwrap(), [HOME, OTHER]);
     }
 
     #[tokio::test]

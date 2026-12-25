@@ -98,10 +98,10 @@ token updates the program later.
 **NAT traversal:**
 1. The daemon asks the coordinator (`GET /api/v1/providers/address`) which
    IPv4 address its home is seen under. When a gateway in front of the
-   coordinator hides that (the answer is an address inside the cluster, or
-   503), the daemon asks two public STUN servers, `stun.cloudflare.com` and
+   coordinator hides that, the answer is an address inside the cluster. The
+   daemon then asks two public STUN servers, `stun.cloudflare.com` and
    `stun.l.google.com`. They learn the address of the home and nothing else, and
-   when they differ, the address counts as not known. The daemon asks when a stream to the coordinator opens, when the machine's interfaces or
+   every address that they tell counts as the home's. The daemon asks when a stream to the coordinator opens, when the machine's interfaces or
    its way to the coordinator change, when two pings on that stream are missing
    (one comes every 5 seconds), and otherwise every one to two minutes. Until
    it knows the address, and while the coordinator is silent, it asks at least
@@ -113,14 +113,20 @@ token updates the program later.
    ICE candidate. The router has to forward this UDP port to the machine.
 3. WireGuard handshake initiates from customer → that address.
 
+**A router with rules of its own:** when it sends the questions to the coordinator
+or to the STUN servers over another line, or through a VPN, than the rest, the
+daemon learns the address of that way only. `iogridd --public-ip <address>
+configure` names the other one, and nobody reaches it from then on.
+
 While the address is not known, the daemon refuses all customers' traffic and
 withdraws the proxy and the VPN from the coordinator. A home that lets no UDP
 out can serve the proxy; the VPN needs UDP.
 
 **Many homes under one address:** the coordinator tells no address (503) while
 providers of three or more owners are seen under it, and logs
-`provider.shared_address` in providers-svc. These homes then depend on the STUN
-servers, and one whose network lets no UDP out is not on offer. Find
+`provider.shared_address` in providers-svc. These homes are not on offer. (An
+address inside the cluster is told all the same, and the homes ask the STUN
+servers.) Find
 out which of the two it is:
 - a proxy in front of the edge, for example a CDN: count it in
   `TRUSTED_PROXY_HOPS` (`infra/k8s/traefik/README.md`). Every home is then told

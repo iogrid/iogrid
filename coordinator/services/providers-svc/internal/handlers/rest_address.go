@@ -11,19 +11,24 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/homeaddr"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // AddressHandler tells the caller the public address it is seen under. A daemon
 // asks for that of its home: customers must not reach the home by it, and the
-// daemon offers proxy and VPN only while it knows it. It asks public STUN servers
-// only when this answer is no address of a home. Mounted at `GET /api/v1/providers/address`.
+// daemon offers proxy and VPN only while it knows it. Asking us keeps the
+// question away from other parties. Mounted at `GET /api/v1/providers/address`.
 //
 // The answer must be the address of the home, not of a proxy on the way: one
 // more proxy in front of the edge, for example a CDN, is counted in
 // TRUSTED_PROXY_HOPS (infra/k8s/traefik/README.md). An address that homes of
 // [homeaddr.Shared] owners or more stand under is not told, unless the operator
 // has named it as a carrier's NAT; the alerter says so in the log.
+//
+// An address that is not public is told as it is, whoever stands under it: the
+// edge has not seen the home then. The daemon knows that no home has such an
+// address, and asks public STUN servers.
 //
 // Everybody may ask, and each count of owners reads the table of providers. So
 // there is one at a time for an address, and it counts for [countHolds].
@@ -73,10 +78,11 @@ func (h *AddressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AddressHandler) ofOneHome(r *http.Request, address string) (bool, error) {
-	if _, err := netip.ParseAddr(address); err != nil {
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
 		return false, nil
 	}
-	if h.known.Contains(address) {
+	if publicnet.Special(ip.Unmap()) || h.known.Contains(address) {
 		return true, nil
 	}
 	owners, err := h.owners(r.Context(), address)
