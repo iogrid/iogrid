@@ -374,6 +374,8 @@ func TestSecondFingerWhileTheFirstIsAtAnEdge(t *testing.T) {
 			[]string{"down 0 0.80000 0.50000", "move 0 0.80000 0.01000", "move 0 0.80000 0.14874", "down 1 0.60000 0.50000", "move 0 0.80000 0.14874", "move 0 0.80000 0.50000", "up 0 0.80000 0.50000"}},
 		{"the first one waits there when the second one comes", []string{finger("down", 0.8, 0.01), second("down", 0.6, 0.5), finger("move", 0.8, 0.05), finger("up", 0.8, 0.5)},
 			[]string{"down 1 0.60000 0.50000", "down 0 0.80000 0.14874", "move 0 0.80000 0.14874", "up 0 0.80000 0.50000"}},
+		{"the second one comes there", []string{finger("down", 0.4, 0.5), second("down", 0.8, 0.1), second("move", 0.8, 0.5), second("up", 0.8, 0.5)},
+			[]string{"down 0 0.40000 0.50000", "down 1 0.80000 0.14874", "move 1 0.80000 0.50000", "up 1 0.80000 0.50000"}},
 		{"one finger alone begins there", []string{finger("down", 0.8, 0.1), finger("move", 0.8, 0.5), finger("up", 0.8, 0.5)},
 			[]string{"down 0 0.80000 0.10000", "move 0 0.80000 0.50000", "up 0 0.80000 0.50000"}},
 		{"the first one is not at an edge", []string{finger("down", 0.4, 0.5), second("down", 0.6, 0.5), finger("up", 0.4, 0.5)},
