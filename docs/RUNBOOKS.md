@@ -1291,7 +1291,7 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
    sql "INSERT INTO payout_look (slot, who) VALUES (<the number>, '<your name>')"
    ```
 6. **`payout-svc`:** `replicas: 1` in its manifest. It becomes ready, its log says `the paying wallet` with the address of step 2, and no alarm stands on the first page of `admin`.
-7. **The texts.** The website still says on these pages that paying out is not open: the first page and the text below every link to it (`layout.tsx`), `/welcome`, `/providers`, `/proxy`, `/terms`, `/token`, `/account/wallets`, `/provider`, `/provider/earnings`; so do `concepts/providers`, `concepts/workloads`, `getting-started/provider-quickstart` and `billing/payouts` in `docs-site`. `web/src/test/what-we-sell.test.tsx` holds the website to it. Change them with the switch, in one pull request.
+7. **The texts.** The website still says on these pages that paying out is not open: the first page and the text below every link to it (`layout.tsx`), `/welcome`, `/providers`, `/proxy`, `/terms`, `/token` and `/account/wallets`; so do `concepts/providers`, `concepts/workloads` and `getting-started/provider-quickstart` in `docs-site`. `web/src/test/what-we-sell.test.tsx` holds the website to it. Change them with the switch, in one pull request. The owner's own page and `billing/payouts` need nothing: the page says what `billing-svc` tells it, that paying out is not open or from which amount on and how often he is paid.
 8. **`IOGRID_PAYOUTS: devnet`** in `billing-svc-config`, and restart `billing-svc`. The first payouts are approved within minutes. The proof is one of them with its transaction on the owner's page, and the same transaction in the public explorer.
 
 ### 10.2 Alarms

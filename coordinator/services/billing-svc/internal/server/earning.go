@@ -30,7 +30,13 @@ type earningsJSON struct {
 	Paid        sumJSON      `json:"paid"`
 	NextPayable *time.Time   `json:"next_payable_at,omitempty"`
 	Stopped     bool         `json:"stopped"`
+	PayingOut   *ruleJSON    `json:"paying_out,omitempty"` // none: nothing is paid out
 	Payouts     []payoutJSON `json:"payouts"`
+}
+
+type ruleJSON struct {
+	From  int64 `json:"from,string"`
+	Every int   `json:"every_seconds"`
 }
 
 type payoutJSON struct {
@@ -83,6 +89,9 @@ func (d *CreditDeps) earnings(w http.ResponseWriter, r *http.Request) {
 		Held: sumJSON(e.States[ledger.Held]), Waiting: sumJSON(e.States[ledger.Waiting]), Payable: sumJSON(e.States[ledger.Payable]),
 		InPayout: sumJSON(e.States[ledger.InPayout]), Paid: sumJSON(e.States[ledger.Paid]),
 		NextPayable: e.NextPayable, Stopped: e.Stopped, Payouts: []payoutJSON{},
+	}
+	if open, from, every := d.Ledger.PayingOut(); open {
+		out.PayingOut = &ruleJSON{From: from, Every: int(every.Seconds())}
 	}
 	for _, p := range payouts {
 		out.Payouts = append(out.Payouts, payoutJSON(p))

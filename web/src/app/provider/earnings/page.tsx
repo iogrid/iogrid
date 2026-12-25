@@ -8,14 +8,14 @@ export const metadata = {
 
 /**
  * /provider/earnings — the owner's share of each build a customer paid for, and
- * where it is on its way to him. Nothing is paid out yet.
+ * where it is on its way to him.
  */
 export default function ProvideEarningsPage() {
   return (
     <PortalShell
       badge="Provider"
       title="Earnings"
-      subtitle="Your share of each build. Paying out is not open yet."
+      subtitle="Your share of each build."
       nav={PROVIDER_NAV}
       activeHref="/provider/earnings"
     >

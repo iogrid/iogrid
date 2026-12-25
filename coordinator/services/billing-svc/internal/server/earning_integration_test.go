@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -78,13 +79,19 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 
 	got := call(200, "GET", mine, "")
 	for field, want := range map[string]string{
-		"network": "devnet", "share": "85", "stopped": "false",
+		"network": "devnet", "share": "85", "stopped": "false", "paying_out": "<nil>",
 		"earned": "map[amount:12750000000 builds:2]", "payable": "map[amount:12750000000 builds:2]",
 		"waiting": "map[amount:0 builds:0]", "held": "map[amount:0 builds:0]", "in_payout": "map[amount:0 builds:0]", "paid": "map[amount:0 builds:0]",
 	} {
 		if fmt.Sprint(got[field]) != want {
 			t.Errorf("%s: %v, want %s", field, got[field], want)
 		}
+	}
+
+	// The page says how it is paid out, once it is.
+	open := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(pool, ledger.Limits{Payouts: true, PayoutMin: ledger.Grid, PayoutEvery: 10 * time.Minute})}
+	if body := asService(open, "GET", mine, "").Body.String(); !strings.Contains(body, `"paying_out":{"from":"1000000000","every_seconds":600}`) {
+		t.Errorf("paid from 1 GRID on, every ten minutes: %s", body)
 	}
 
 	// The builds behind a figure, and nothing that names the customer.

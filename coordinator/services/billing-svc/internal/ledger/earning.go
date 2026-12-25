@@ -138,6 +138,12 @@ func (l *Ledger) EarningsOf(ctx context.Context, owner uuid.UUID) (Earnings, err
 	return e, err
 }
 
+// PayingOut says whether earnings are paid out, from which amount on, and how much time is
+// between two payouts of an owner.
+func (l *Ledger) PayingOut() (open bool, from int64, every time.Duration) {
+	return l.limits.Payouts, l.limits.PayoutMin, l.limits.PayoutEvery
+}
+
 // EarningsOfMac adds up what one Mac earned, for whoever owned it at the time.
 func (l *Ledger) EarningsOfMac(ctx context.Context, mac uuid.UUID) (Earnings, error) {
 	return l.earnings(ctx, "provider_id", mac)
