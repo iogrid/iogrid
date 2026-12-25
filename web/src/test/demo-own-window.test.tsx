@@ -193,13 +193,20 @@ describe("the page that opens the window", () => {
     expect(heard).not.toContainEqual({ t: "close" });
   });
 
-  it("says when it was closed, and opens the same demo again", async () => {
-    await isOpen();
-    tell({ at: "open", id: "d1", key: "k", away: 300 });
+  const states = (answers: () => Response) => (answer = answers);
+  const lives = (more: object = {}) => () => new Response(JSON.stringify({ ...started, state: "running", ...more }), { status: 200 });
+  const isClosed = async () => {
     other.close();
     await pass(1);
     expect(heading()).toBe(OPEN);
     await pass(2);
+  };
+
+  it("says when it was closed, and opens the same demo again", async () => {
+    await isOpen();
+    states(lives({ away_seconds: 300 }));
+    tell({ at: "open", id: "d1", key: "k", stays: false });
+    await isClosed();
     expect(heading()).toBe(CLOSED);
     expect(screen.getByText("You can open it again and go on. If you do not, the demo ends soon.")).toBeVisible();
     await press("Open it again");
@@ -208,11 +215,73 @@ describe("the page that opens the window", () => {
     expect(heading()).toBe(OPEN);
   });
 
-  it("promises nothing about a closed window that our service has not said", async () => {
+  it("says of a phone that goes on that it does, before and after the window is closed", async () => {
     await isOpen();
-    expect(screen.getByText("You use the app there. You can leave this page as it is.")).toBeVisible();
-    tell({ at: "open", id: "d1", key: "k", away: 300 });
+    expect(screen.getByText("You use the app there. You can leave this page as it is."), "it has not said it yet").toBeVisible();
+    states(lives());
+    tell({ at: "open", id: "d1", key: "k", stays: true });
+    expect(screen.getByText(/If you close that window, the phone goes on, and you can open it again here\./)).toBeVisible();
+    await isClosed();
+    expect(heading()).toBe(CLOSED);
+    expect(screen.getByText("The phone goes on without it. You can open it again, or end the demo.")).toBeVisible();
+    expect(fetched.mock.lastCall![0]).toBe("https://build.example/v1/demos/d1/state");
+  });
+
+  it("says that it ends soon where our service has said that", async () => {
+    await isOpen();
+    tell({ at: "open", id: "d1", key: "k", stays: false });
     expect(screen.getByText(/After you close that window, the demo ends soon\./)).toBeVisible();
+  });
+
+  it("promises nothing when our service does not answer", async () => {
+    await isOpen();
+    states(() => new Response("", { status: 502 }));
+    await isClosed();
+    expect(screen.getByText("You can open it again and go on, or end the demo.")).toBeVisible();
+  });
+
+  it.each([
+    ["ended", { state: "ended", reason: "ended_by_visitor" }, "You have ended the demo."],
+    ["ended for another reason", { state: "ended", reason: "idle" }, undefined],
+  ])("is closed after the demo has %s: it says that", async (_, more, title) => {
+    await isOpen();
+    states(lives(more));
+    await isClosed();
+    expect(heading()).not.toBe(CLOSED);
+    if (title) expect(heading()).toBe(title);
+    expect(stored()).toEqual({ reference: REFERENCE });
+    expect(localStorage.getItem("iogrid-demo")).toBeNull();
+  });
+
+  it("is closed, and nobody knows the demo any more: the page with Open", async () => {
+    await isOpen();
+    states(() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
+    await isClosed();
+    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(stored()).toEqual({ reference: REFERENCE });
+  });
+
+  it("ends the demo itself when there is no window that could", async () => {
+    await isOpen();
+    states(lives());
+    await isClosed();
+    await press("End the demo");
+    expect(Socket.all, "he was only asked").toHaveLength(0);
+    await press("End it");
+    expect(Socket.all).toHaveLength(1);
+    act(() => Socket.all[0]!.onopen!());
+    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }]);
+    act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "running" }) }));
+    expect(Socket.all[0]!.sent).toContainEqual({ t: "end" });
+    act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "ended", reason: "ended_by_visitor" }) }));
+    expect(heading()).toBe("You have ended the demo.");
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it("says it here too when the end does not get through", async () => {
+    await isOpen();
+    tell({ at: "open", id: "d1", key: "k", stays: true, note: "The demo has not ended yet." });
+    expect(screen.getByText("The demo has not ended yet.")).toBeVisible();
   });
 
   it("waits longer for one that is still loading, and then has the page with Open", async () => {
@@ -235,7 +304,11 @@ describe("the page that opens the window", () => {
     given.location.href = "about:blank"; // a new and empty one
     await press("Bring it to the front");
     expect(given.close).toHaveBeenCalledOnce();
-    expect(heading()).toBe(CLOSED);
+    expect(heading(), "it still answers: only this page does not reach it").toBe(OPEN);
+    expect(screen.getByText(/^You use the app there\. This page cannot bring it to the front\./)).toBeVisible();
+    await press("Open it in a new window");
+    expect(heard).toEqual([{ t: "close" }]);
+    expect(copied, "the same demo").toEqual({ reference: REFERENCE, id: "d1", key: "k" });
   });
 
   it("finds it after it was loaded again itself", async () => {
@@ -250,6 +323,53 @@ describe("the page that opens the window", () => {
     expect(document.title).toBe("Shop is ready — iogrid");
     expect([opened, fetched].map((f) => f.mock.calls.length)).toEqual([0, 0]);
     expect(Socket.all).toHaveLength(0);
+  });
+
+  describe("comes back with the same link after every page was closed", () => {
+    const wasHere = (own?: string) =>
+      localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: REFERENCE, id: "d1", key: "k", own }]));
+
+    it("and the window is still there", async () => {
+      wasHere("iogrid-phone-1");
+      other = new Channel("iogrid-phone-1");
+      other.onmessage = ({ data }) => {
+        if ((data as { t: string }).t === "there") other.postMessage({ t: "here", here: { at: "open", id: "d1", key: "k", stays: true } });
+      };
+      come(`#${REFERENCE}`);
+      await pass(3);
+      expect(heading()).toBe(OPEN);
+      expect(screen.getByRole("button", { name: "Open it in a new window" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Bring it to the front" }), "the browser would not let it").toBeNull();
+      expect(Socket.all, "nobody takes the phone away from the window").toHaveLength(0);
+    });
+
+    it("and the window is gone: he sees at once that the phone goes on", async () => {
+      wasHere("iogrid-phone-1");
+      states(lives());
+      come(`#${REFERENCE}`);
+      expect(heading(), "neither open nor closed before it knows").toBe("One moment.");
+      await pass(1);
+      expect(heading()).toBe(CLOSED);
+      await press("Open it again");
+      expect(copied).toEqual({ reference: REFERENCE, id: "d1", key: "k" });
+      expect(fetched.mock.calls.map((c) => c[0]), "nothing was started").toEqual(["https://build.example/v1/demos/d1/state"]);
+    });
+
+    it("and the demo is over: the page with Open", async () => {
+      wasHere("iogrid-phone-1");
+      states(() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
+      come(`#${REFERENCE}`);
+      await pass(1);
+      expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+      expect(localStorage.getItem("iogrid-demo")).toBeNull();
+    });
+
+    it("and the phone was in the page itself: it is there again", () => {
+      wasHere();
+      come(`#${REFERENCE}`);
+      expect(Socket.all).toHaveLength(1);
+      expect(fetched).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -302,9 +422,11 @@ describe("the window", () => {
     begins();
     come();
     await pass(0);
-    expect(heard.at(-1)).toEqual({ t: "here", here: { at: "open", id: "d1", key: "k", says: "Waiting for a Mac" } });
+    expect(heard.at(-1)).toEqual({ t: "here", here: { at: "open", id: "d1", key: "k", says: "Waiting for a Mac", stays: true } });
     say({ ...demo, state: "starting", away_seconds: 300 });
-    expect(heard.at(-1)!.here).toMatchObject({ says: "Your demo is starting", away: 300 });
+    expect(heard.at(-1)!.here).toMatchObject({ says: "Your demo is starting", stays: false });
+    say({ ...demo, state: "starting" });
+    expect(heard.at(-1)!.here).toMatchObject({ stays: true });
     const before = heard.length;
     act(() => page.postMessage({ t: "there" }));
     expect(heard).toHaveLength(before + 1);
@@ -325,6 +447,15 @@ describe("the window", () => {
     await pass(0);
     say({ ...demo, state: "ended", reason: "time_over" });
     expect(heard.at(-1)!.here).toMatchObject({ at: "over", mine: false });
+  });
+
+  it("is kept for this browser with its name, so that a page that comes later finds it", async () => {
+    begins();
+    come();
+    await pass(0);
+    expect(JSON.parse(localStorage.getItem("iogrid-demo")!)).toEqual([expect.objectContaining({ reference: REFERENCE, id: "d1", key: started.viewer_key, own: "iogrid-phone-1" })]);
+    say({ ...demo, state: "ended", reason: "ended_by_maker" });
+    expect(localStorage.getItem("iogrid-demo")).toBeNull();
   });
 
   it("says nothing of the link to the page", async () => {

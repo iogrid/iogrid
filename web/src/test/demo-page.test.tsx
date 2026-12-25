@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Demo } from "@/app/demo/demo";
 import type { ToServer } from "@/lib/demo/protocol";
+import { NOT_ENDED } from "@/lib/demo/words";
 
 const REFERENCE = "r".repeat(43);
 const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
@@ -38,7 +39,7 @@ const open = (hash: string) => {
 };
 /** The first picture comes, in JPEG. */
 const picture = async (more: object = {}) => {
-  say({ t: "demo", ...demo, ...more, state: "running", left_seconds: 600 });
+  say({ t: "demo", ...demo, ...more, state: "running" });
   say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "iPhone", ...more });
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
@@ -571,21 +572,12 @@ describe("on a phone the app has the whole screen", () => {
     expect(turned()).toHaveLength(2);
   });
 
-  it("the time shows only near an end that the service has named", async () => {
+  it("no clock: a phone has no time that runs out", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     await begin();
-    say({ t: "demo", ...demo, state: "running" });
-    act(() => void vi.advanceTimersByTime(3000));
-    expect(buttons()).toEqual(["Menu"]);
-    say({ t: "demo", ...demo, state: "running", left_seconds: 122 });
+    act(() => void vi.advanceTimersByTime(5 * 60 * 60_000));
     expect(buttons()).toEqual(["Menu"]);
     expect(within(sheet()).queryByRole("timer", { hidden: true })).toBeNull();
-    act(() => void vi.advanceTimersByTime(3000));
-    expect(buttons()).toEqual(["1:59 left. Menu"]);
-    expect(screen.getByRole("button", { name: "1:59 left. Menu" })).toHaveTextContent("1:59");
-    expect(within(sheet()).getByRole("timer", { hidden: true })).toHaveTextContent("1:59");
-    say({ t: "warning", reason: "time_over", seconds: 30 });
-    expect(screen.getByRole("alert")).toHaveTextContent("Time is almost up. The demo ends in 30 seconds.");
     vi.useRealTimers();
   });
 
@@ -681,28 +673,56 @@ describe("a phone that was away", () => {
     expect(kept()).toBeNull();
   });
 
-  it("finds one that lasts an hour after a long wait, but does not look for one that is long over", async () => {
+  it("finds a phone that goes on after days, until our service says that it is over", async () => {
     isPhone();
     open(`#${REFERENCE}`);
     await press("Open");
     thrownAway();
-    vi.useFakeTimers({ now: Date.now() + 110 * 60_000 });
+    vi.useFakeTimers({ now: Date.now() + 3 * 24 * 60 * 60_000 });
     open("");
     expect(Socket.all).toHaveLength(2);
-    thrownAway();
-    vi.setSystemTime(Date.now() + 5 * 60 * 60_000);
-    open(`#${REFERENCE}`);
+    act(() => Socket.all.at(-1)!.onclose!({ code: 4401 })); // it knows no such demo any more
     expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
     expect(kept()).toBeNull();
   });
 
-  it("a computer, which several people may use, keeps nothing outside of the tab", async () => {
+  it("knows the one that an older version of this page has kept", async () => {
+    isPhone();
+    localStorage.setItem("iogrid-demo", JSON.stringify({ reference: REFERENCE, id: "d9", key: "k9", at: Date.now() }));
+    open("");
+    Socket.all.at(-1)!.onopen!();
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: "k9" }]);
+  });
+
+  it("has two links: each finds its own phone, and without a link comes the newest", async () => {
+    isPhone();
+    const [other, mine] = ["o".repeat(43), started.viewer_key];
+    localStorage.setItem("iogrid-demo", JSON.stringify([{ reference: other, id: "d9", key: "k9" }]));
     open(`#${REFERENCE}`);
     await press("Open");
-    expect(kept()).toBeNull();
+    for (const [hash, key] of [["", mine], [`#${other}`, "k9"], ["", "k9"], [`#${REFERENCE}`, mine]] as const) {
+      thrownAway();
+      open(hash);
+      Socket.all.at(-1)!.onopen!();
+      expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key }]);
+    }
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+    expect(kept(), "the other one goes on").toContain("k9");
+    expect(kept()).not.toContain(mine);
+  });
+
+  it("a computer can belong to several people: there he comes back with the link, and with nothing else", async () => {
+    open(`#${REFERENCE}`);
+    await press("Open");
+    thrownAway();
+    open("");
+    expect(screen.getByRole("heading", { name: "This link is incomplete." })).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Shop");
     thrownAway();
     open(`#${REFERENCE}`);
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    Socket.all.at(-1)!.onopen!();
+    expect(Socket.all.at(-1)!.sent).toEqual([{ t: "view", key: started.viewer_key }]);
+    expect(fetched).toHaveBeenCalledOnce();
   });
 
   it("says that he is here, as soon as he looks at the page again", async () => {
@@ -722,13 +742,13 @@ describe("a phone that was away", () => {
     expect(Socket.all).toHaveLength(2);
     Socket.all[1]!.onopen!();
     Socket.all[1]!.sent = [];
-    say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, state: "running" });
     expect(sent()).toEqual([{ t: "stay" }]);
     // A line that breaks later is no sign of him.
     vi.advanceTimersByTime(31_000);
     act(() => Socket.all[1]!.onclose!({ code: 1006 }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
-    say({ t: "demo", ...demo, state: "running", left_seconds: 460 });
+    say({ t: "demo", ...demo, state: "running" });
     expect([Socket.all.length, sent()]).toEqual([3, []]);
   });
 });
@@ -860,21 +880,19 @@ describe("a demo", () => {
 
   it("only the device says which phone it is", async () => {
     await picture();
-    say({ t: "demo", ...demo, platform: "android", state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, platform: "android", state: "running" });
     await press("Menu");
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
   it("the warning has a button that keeps it", async () => {
-    say({ t: "demo", ...demo, state: "running", left_seconds: 600 });
+    say({ t: "demo", ...demo, state: "running" });
     say({ t: "warning", reason: "idle", seconds: 30 });
     expect(screen.getByRole("alert")).toHaveTextContent("The demo ends in 30 seconds.");
     await press("I am still here");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "stay" });
     say({ t: "warning", reason: "none", seconds: 0 });
     expect(screen.queryByRole("alert")).toBeNull();
-    say({ t: "warning", reason: "time_over", seconds: 30 });
-    expect(screen.queryByRole("button", { name: "I am still here" })).toBeNull();
   });
 
   it("what is lost is kept for as long as the server says", () => {
@@ -968,6 +986,7 @@ describe("a demo", () => {
   });
 
   it("ends when the server says so", async () => {
+    say({ t: "demo", ...demo });
     await press("Stop waiting");
     await press("End it");
     expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
@@ -975,7 +994,7 @@ describe("a demo", () => {
     expect(screen.getByText("The machine is being deleted, along with everything you typed.")).toBeVisible();
   });
 
-  it("says it again when the line comes back, and promises only what is sure", async () => {
+  it("says it when the line comes back, and until then that nothing has ended yet", async () => {
     vi.useFakeTimers();
     act(() => Socket.all[0]!.onclose!({ code: 1006 }));
     await press("Stop waiting");
@@ -985,9 +1004,14 @@ describe("a demo", () => {
     expect(Socket.all[1]!.sent).toEqual([]);
     say({ t: "demo", ...demo });
     expect(Socket.all[1]!.sent).toEqual([{ t: "end" }]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1900)));
+    expect(screen.queryByText(NOT_ENDED), "that is no long time yet").toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1100)));
+    expect(screen.getAllByText(NOT_ENDED)[0]).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "You have ended the demo." }), "nobody knows that yet").toBeNull();
+    say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(screen.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
-    expect(screen.getByText(/not heard back yet.* deleted in a few minutes/)).toBeVisible();
+    expect(screen.queryByText(NOT_ENDED)).toBeNull();
   });
 
   it("open in another tab: here or there", async () => {
@@ -1033,9 +1057,6 @@ describe("the direct way", () => {
     await allowed();
     expect(tries()).toEqual([1]);
     expect(screen.getByText("Connection:").parentElement, "and no clock").toHaveTextContent(/^Connection: through iogrid$/);
-    say({ t: "demo", ...demo, state: "running", left_seconds: 90 });
-    await press("1:30 left. Menu");
-    expect(screen.getByRole("timer").parentElement).toHaveTextContent(/^1:30 left · Connection: through iogrid$/);
     // The next connection is a new one for the relay, and nobody has allowed it there yet.
     lose();
     say({ t: "ways", direct: true, stun: [] });
@@ -1126,7 +1147,7 @@ describe("an app that starts again", () => {
     lose();
     expect(says()).toEqual([[LOST], LOST]);
     const back = (state: string) => {
-      say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+      say({ t: "demo", ...demo, state: "running" });
       is(state);
     };
     back("launching");
@@ -1167,7 +1188,7 @@ describe("an app that starts again", () => {
 
     await choose("Start the app again");
     lose(); // nobody knows whether the wish got there: the new line says how it is
-    say({ t: "demo", ...demo, state: "running", left_seconds: 500 });
+    say({ t: "demo", ...demo, state: "running" });
     is("running");
     expect(says()).toEqual(nothing);
   });

@@ -3,8 +3,6 @@
 import * as React from "react";
 
 import { restsAt, snaps, type Spot } from "@/lib/demo/dot";
-import { clock } from "@/lib/demo/words";
-import { cn } from "@/lib/utils";
 
 /** A finger that goes so far moves the button, and does not press it. */
 const A_DRAG = 6;
@@ -12,8 +10,6 @@ const A_DRAG = 6;
 interface Props {
   /** Width by height of the picture. */
   shape: number;
-  /** The last seconds of the demo. */
-  last?: number;
   /** Where somebody has put it. */
   spot?: Spot;
   onSpot(spot: Spot): void;
@@ -21,7 +17,7 @@ interface Props {
 }
 
 /** The only thing of ours on the screen while the app fills it. It opens the menu. */
-export function Dot({ shape, last, spot, onSpot, onOpen }: Props) {
+export function Dot({ shape, spot, onSpot, onOpen }: Props) {
   const room = useRoom();
   const [drag, setDrag] = React.useState<Spot>();
   const from = React.useRef<Spot>();
@@ -37,9 +33,9 @@ export function Dot({ shape, last, spot, onSpot, onOpen }: Props) {
     <button
       type="button"
       aria-haspopup="dialog"
-      aria-label={last === undefined ? "Menu" : `${clock(last)} left. Menu`}
+      aria-label="Menu"
       style={{ left: at.x, top: at.y }}
-      className="absolute flex h-9 min-w-9 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring"
+      className="absolute flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring"
       onPointerDown={(e) => {
         from.current = { x: e.clientX, y: e.clientY };
         dragged.current = false;
@@ -63,13 +59,8 @@ export function Dot({ shape, last, spot, onSpot, onOpen }: Props) {
       {/* Light and dark together, so that it is seen on every picture. */}
       <span
         aria-hidden="true"
-        className={cn(
-          "flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-white/80 text-xs font-semibold tabular-nums text-white shadow-[0_0_0_1px_rgb(0_0_0/0.35)]",
-          last === undefined ? "bg-black/35" : "bg-black/80 px-2",
-        )}
-      >
-        {last !== undefined && clock(last)}
-      </span>
+        className="h-6 w-6 rounded-full border-2 border-white/80 bg-black/35 shadow-[0_0_0_1px_rgb(0_0_0/0.35)]"
+      />
     </button>
   );
 }

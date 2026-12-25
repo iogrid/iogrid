@@ -111,10 +111,12 @@ export interface Here {
   /** With these the page can open the demo again, after the window was closed. */
   id?: string;
   key?: string;
-  /** So long our service waits for a visitor who is gone, if it has said so. */
-  away?: number;
+  /** The phone goes on when this window is closed. Not there before our service has told about the demo. */
+  stays?: boolean;
   /** What its title says. */
   says?: string;
+  /** What he has to know now, wherever he looks. */
+  note?: string;
   /** Why it is over. */
   words?: Words;
   /** He has ended it himself, so the window is not needed any more. */
@@ -150,7 +152,7 @@ export function useHere(here: Here | undefined, onEnd: () => void): void {
 const ASKS_EVERY = 1000;
 /** So many questions without an answer, and the window is gone: closed, or its browser has ended. */
 const GONE_AFTER = 2;
-/** A new one has to be loaded first. */
+/** A new one has to be loaded first. One that was there before answers at once. */
 const LOADED_WITHIN = 10;
 
 /**
@@ -159,7 +161,7 @@ const LOADED_WITHIN = 10;
  */
 export function follow(name: string, isNew: boolean, hear: (here?: Here) => void): () => void {
   const line = new BroadcastChannel(name);
-  let [unanswered, most] = [0, isNew ? LOADED_WITHIN : GONE_AFTER];
+  let [unanswered, most] = [0, isNew ? LOADED_WITHIN : 1];
   const ask = () => {
     if (unanswered === most) hear(undefined);
     unanswered += 1;

@@ -5,15 +5,16 @@ import * as React from "react";
 import { demoState, keepStart, recall, socketUrl } from "@/lib/demo/calls";
 import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
+import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
 import type { DemoState, FromServer, Hello, ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
+  NOT_ENDED,
   NOT_THERE,
   TAKES_LONGER,
   THE_APP,
-  UNHEARD,
   UNKNOWN,
   ended,
   isKept,
@@ -42,8 +43,7 @@ interface Props {
   onElsewhere(): void;
   /** He came back, and our service does not know his demo any more. */
   onGone(): void;
-  /** What the title says, and how long our service waits for a visitor who is gone. */
-  onHere(h: { says?: string; away?: number }): void;
+  onHere(h: Pick<Here, "says" | "stays" | "note">): void;
 }
 
 /** After so many tries in a row the page asks without the socket. */
@@ -68,12 +68,15 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [warning, setWarning] = React.useState<{ reason: string; seconds: number; at: number }>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
+  const [open, setOpen] = React.useState(false);
   const [lost, setLost] = React.useState(0);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
   const keysHelp = React.useId();
   const [ending, setEnding] = React.useState(false);
+  /** He wants the end, and our service has not answered. */
+  const [unheard, setUnheard] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
   const ends = React.useRef({ onOver, onElsewhere, onGone });
@@ -121,6 +124,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
       anew: () => ways.anew(),
       link(link, tries) {
         opened ||= link === "open";
+        setOpen(link === "open");
         setLost(tries);
         if (tries > 0) setWarning(undefined); // the next connection says it again if it is still so
         if (link === "open") {
@@ -184,23 +188,24 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [end]);
   // Also when the line comes back.
   React.useEffect(() => {
-    if (ending && lost === 0) tell({ t: "end" });
-  }, [ending, lost, tell]);
-  // Without an answer it is over for the visitor all the same: a machine without him is deleted.
+    if (ending && open) tell({ t: "end" });
+  }, [ending, open, tell]);
+  // Nothing but this ends the phone, so he must not go before it is heard.
   React.useEffect(() => {
     if (!ending) return;
-    const t = setTimeout(() => ends.current.onOver(UNHEARD), 3000);
+    const t = setTimeout(() => setUnheard(true), 3000);
     return () => clearTimeout(t);
   }, [ending]);
 
-  // The visitor may be in another tab while the machine starts, and the time runs from the first picture.
+  // The visitor may be in another tab while the machine starts.
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   const words = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting";
   useTitle(words);
-  const away = state?.away_seconds;
-  React.useEffect(() => onHere({ says: words, away }), [words, away, onHere]);
+  const stays = state && state.away_seconds === undefined;
+  const note = unheard ? NOT_ENDED : undefined;
+  React.useEffect(() => onHere({ says: words, stays, note }), [words, stays, note, onHere]);
   // The keyboard goes to the picture, unless it is in use somewhere else.
   const toPicture = React.useCallback(() => {
     const now = document.activeElement;
@@ -233,7 +238,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
 
   const says = (
     <p role="status" className="sr-only">
-      {lost > 1
+      {note
+        ? note
+        : lost > 1
         ? "The connection was lost. We are trying again."
         : picture
           ? (notThere ?? `${app} is running.`)
@@ -256,7 +263,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         picture={picture}
         notThere={notThere}
         stopped={now === "app_stopped"}
-        lost={offline}
+        lost={note ?? offline}
         warning={warning}
         question={question}
         two={two}

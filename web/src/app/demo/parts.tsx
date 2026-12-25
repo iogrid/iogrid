@@ -30,42 +30,10 @@ export function Countdown({ from, at, up = false }: { from: number; at: number; 
   );
 }
 
-/** From here on the page says how much time is left. Before that a demo has no clock. */
-const LAST = 120;
-
-/**
- * The seconds that are left, near an end that the service has named. It names none for a demo that
- * goes on until its visitor ends it.
- */
-export function useLast(state?: { left_seconds?: number; at: number }): number | undefined {
-  const [last, setLast] = React.useState<number>();
-  const until = state?.left_seconds === undefined ? undefined : state.at + state.left_seconds * 1000;
-  React.useEffect(() => {
-    if (until === undefined) return setLast(undefined);
-    const look = () => {
-      const left = Math.ceil((until - Date.now()) / 1000);
-      setLast(left > LAST ? undefined : Math.max(left, 0));
-    };
-    look();
-    const t = setInterval(look, 1000);
-    return () => clearInterval(t);
-  }, [until]);
-  return last;
-}
-
-/** Near the end how much time is left, and always which way the picture comes. */
-export function Status({ state, route, className }: { state?: DemoState & { at: number }; route: Route; className?: string }) {
-  const last = useLast(state);
+/** Which way the picture comes. */
+export function Status({ route, className }: { route: Route; className?: string }) {
   return (
     <p className={cn("text-sm text-muted-foreground", className)}>
-      {last !== undefined && (
-        <>
-          <span role="timer" className="tabular-nums">
-            {clock(last)}
-          </span>{" "}
-          left <span aria-hidden="true">·</span>{" "}
-        </>
-      )}
       <span className="sr-only">Connection: </span>
       {route === "direct" ? "direct" : "through iogrid"}
     </p>
@@ -76,22 +44,20 @@ export function Notice({ className, children }: { className?: string; children: 
   return <p className={cn("mt-3 rounded-md border border-border bg-muted px-4 py-3 text-sm", className)}>{children}</p>;
 }
 
-export function Warning({ reason, seconds, at, onStay }: { reason: string; seconds: number; at: number; onStay(): void }) {
-  const idle = reason === "idle";
+/** Only a maker who has set an end for a demo that nobody uses has it asked. */
+export function Warning({ seconds, at, onStay }: { seconds: number; at: number; onStay(): void }) {
   return (
     <div role="alert" className="mt-3 rounded-md border-2 border-warning bg-background px-4 py-3 text-sm">
       <p>
-        <strong className="font-semibold">{idle ? "Are you still there?" : "Time is almost up."}</strong>{" "}
+        <strong className="font-semibold">Are you still there?</strong>{" "}
         <span className="sr-only">The demo ends in {seconds} seconds.</span>
         <span aria-hidden="true">
           The demo ends in <Countdown from={seconds} at={at} />.
         </span>
       </p>
-      {idle && (
-        <Button size="sm" className="mt-3" onClick={onStay}>
-          I am still here
-        </Button>
-      )}
+      <Button size="sm" className="mt-3" onClick={onStay}>
+        I am still here
+      </Button>
     </div>
   );
 }

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { Dot } from "./dot";
 import { Menu } from "./menu";
-import { End, Notice, TypeField, Waiting, Warning, useLast, type WaitingProps } from "./parts";
+import { End, Notice, TypeField, Waiting, Warning, type WaitingProps } from "./parts";
 
 /**
  * The whole screen, and nothing of a website (globals.css, visitor-page.tsx). Without `of` it only
@@ -116,7 +116,6 @@ export function FullView(props: Props) {
   const [spot, setSpot] = React.useState<Spot>();
   const full = useFull();
   const sideways = useSideways();
-  const last = useLast(state);
   const android = hello !== undefined && platformOf(hello) === "android";
   const shape = hello ? hello.width / hello.height : 1;
   const ask = () => question.current!.showModal();
@@ -208,7 +207,7 @@ export function FullView(props: Props) {
             {keys &&
               "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
           </p>
-          <Dot shape={shape} last={last} spot={spot} onSpot={setSpot} onOpen={() => menu.current!.showModal()} />
+          <Dot shape={shape} spot={spot} onSpot={setSpot} onOpen={() => menu.current!.showModal()} />
         </>
       )}
       <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto max-w-md select-text px-3 pt-[env(safe-area-inset-top)] text-foreground [&>*]:pointer-events-auto [&>*]:shadow-lg">
@@ -233,13 +232,8 @@ export function FullView(props: Props) {
             )}
           </Notice>
         )}
-        {warning?.reason === "idle" && <Warning key={warning.at} {...warning} onStay={chosen(() => tell({ t: "stay" }))} />}
+        {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
       </div>
-      {warning?.reason === "time_over" && (
-        <p key={warning.at} role="alert" className="sr-only">
-          Time is almost up. The demo ends in {warning.seconds} seconds.
-        </p>
-      )}
       <Menu
         ref={menu}
         app={app}

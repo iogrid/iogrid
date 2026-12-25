@@ -37,18 +37,21 @@ export function ended({ reason, idle_seconds: idle }: Pick<DemoState, "reason" |
 }
 
 /**
- * Beside "End the demo". Only a service that says how long his page may be away ends the demo when
- * the page is closed.
+ * Beside "End the demo": what closing the page does instead. It ends nothing, unless our service
+ * has said how long the page may be away.
  */
-export function untilWhen({ away_seconds: away }: Partial<DemoState> = {}): string {
-  return `That deletes the phone, with everything in it.${away ? " If you close this page, the demo ends soon after." : ""}`;
+export function untilWhen(state: DemoState | undefined, page: "page" | "window"): string {
+  const end = "That deletes the phone, with everything in it.";
+  if (!state) return end;
+  if (state.away_seconds) return `${end} If you close this ${page}, the demo ends soon after.`;
+  return `${end} If you only close this ${page}, the phone goes on: open the same link in this browser to come back.`;
 }
 
 /** For each answer that is a no (docs/how-to/show-an-app-in-the-browser.md). */
 export const REFUSALS: Record<string, Words> = {
   link_incomplete: say("This link is incomplete.", "Please open the whole link you were given. It has a long part after the # sign.", false),
   link_unknown: say("This link does not work.", "We found no app for it. A character may be missing. Please ask for the link again.", false),
-  link_expired: say("This link has expired.", "Links only work for a few days, and the app's maker can close them sooner. Ask for a new one.", false),
+  link_expired: say("This link has expired.", "The app's maker has ended it, or its last day is over. Ask for a new one.", false),
   app_does_not_start: say(
     "This app does not start.",
     "It failed to start three times in a row, so we closed the link. Please tell the person who gave it to you.",
@@ -56,8 +59,8 @@ export const REFUSALS: Record<string, Words> = {
   ),
   link_used_up: say("This link has been used up.", "It has been used the maximum number of times. Ask for a new one.", false),
   app_gone: say("This app is no longer available.", "Its maker has to build it again and give you a new link.", false),
-  already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you on another page, continue there, or wait a few minutes."),
-  too_many_for_workspace: say("This maker has too many demos.", "Too many are running right now, or too many were started today. Please try again later."),
+  already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you, go on in the browser where you opened it, or end the demo there."),
+  too_many_for_workspace: say("This maker has too many demos.", "Too many are running right now. Please try again when one of them has ended."),
   busy: say("Too many people are here right now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),
   late_body: say("Your connection is too slow.", "Your request did not reach us in time, so nothing was started. Please try again."),
@@ -68,11 +71,9 @@ export const REFUSALS: Record<string, Words> = {
 /** The demo that this tab had is not known any more. */
 export const UNKNOWN = say("This demo no longer exists.", "It has ended, and its machine is deleted.");
 
-/** He pressed "End", and nobody has said yet that it is so: without him the machine is deleted as well. */
-export const UNHEARD = say(
-  "You have ended the demo.",
-  "We have not heard back yet, perhaps because the connection is lost. The machine will be deleted in a few minutes, along with everything you typed.",
-);
+/** He pressed "End", and our service does not answer. */
+export const NOT_ENDED =
+  "The demo has not ended yet: we do not reach our service. We are trying again. Leave this open until you read that the demo is over.";
 
 /** Until the service has said the name. */
 export const THE_APP = "The app";

@@ -4,6 +4,7 @@ import * as React from "react";
 import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
 
 import { isPhone } from "@/lib/demo/calls";
+import { isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { NOT_IN_THE_ANDROID_PHONE, untilWhen } from "@/lib/demo/words";
@@ -56,12 +57,12 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
     <Sheet
       ref={own}
       title={app}
-      under={<Status state={state} route={route} />}
+      under={<Status route={route} />}
       close="Close the menu"
       foot={
         <>
           <End className="w-full" onEnd={then(props.onEnd)} />
-          <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state)}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state, isOwnWindow() ? "window" : "page")}</p>
         </>
       }
     >

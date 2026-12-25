@@ -5,11 +5,11 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Message } from "@/components/visitor-message";
 import { Awake } from "@/lib/demo/awake";
-import { isPhone, lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
+import { drop, isPhone, keep, lostOne, recall, remember, startDemo, takeReference } from "@/lib/demo/calls";
 import { goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow, openOwn, sayTo, useHere, type Here } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
-import { REASONS, REFUSALS, THE_APP, UNHEARD, type Words } from "@/lib/demo/words";
+import { REASONS, REFUSALS, THE_APP, type Words } from "@/lib/demo/words";
 
 import { Before } from "./before";
 import { Cover, FullWait, NAME, Stage as FullStage } from "./full-view";
@@ -20,8 +20,11 @@ type Stage =
   | { at: "intro"; asking: boolean }
   | { at: "message"; words: Words }
   | { at: "elsewhere"; id: string; viewerKey: string }
-  /** On a computer: the phone is in a window of its own, and this is the page that opened it. */
-  | { at: "own"; name: string; isNew: boolean }
+  /**
+   * On a computer: the phone is in a window of its own, and this page tells about it. `far`: another
+   * page has opened that window, so the browser does not let this one bring it to the front.
+   */
+  | { at: "own"; name: string; isNew: boolean; far?: boolean }
   | { at: "demo"; id: string; viewerKey: string; first?: DemoState };
 
 /**
@@ -39,7 +42,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
   const [awake] = React.useState(() => new Awake(setHeld));
   /** The page that opened this window wants the end. */
   const [end, setEnd] = React.useState(false);
-  const [player, setPlayer] = React.useState<Pick<Here, "says" | "away">>({});
+  const [player, setPlayer] = React.useState<Pick<Here, "says" | "stays" | "note">>({});
 
   const start = React.useCallback(async () => {
     const { reference } = recall();
@@ -86,8 +89,8 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
       if (lost) remember((m = { ...lost, apart: m.apart ?? lost.apart }));
       setApart(m.apart ?? false);
       if (!m.reference) setStage({ at: "message", words: REFUSALS.link_incomplete! });
-      else if (m.own) setStage({ at: "own", name: m.own, isNew: false });
-      // This tab has a demo and was loaded again, or the phone had thrown it away.
+      else if (m.own) setStage({ at: "own", name: m.own, isNew: false, far: lost !== undefined });
+      // This tab has a demo and was loaded again, or he comes back to one that goes on.
       else if (m.id && m.key) setStage({ at: "demo", id: m.id, viewerKey: m.key });
       else setStage({ at: "intro", asking: false });
     };
@@ -103,6 +106,11 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
     return () => awake.off();
   }, [live, awake]);
 
+  const id = stage?.at === "demo" ? stage.id : undefined;
+  React.useEffect(() => {
+    if (id) keep({ ...recall(), own: isOwnWindow() ? window.name : undefined });
+  }, [id]);
+
   // There the website is back.
   const website = stage?.at === "message" || stage?.at === "elsewhere";
   React.useEffect(() => {
@@ -113,6 +121,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
   const open = () => {
     const { own: before, begins: _, ...m } = recall();
     if (!m.reference) return void start();
+    setEnd(false);
     if (before) sayTo(before, "close");
     remember({ ...m, begins: m.id ? undefined : true });
     const name = openOwn();
@@ -125,7 +134,8 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
   const begin = () => (isPhone() || isOwnWindow() ? void start() : open());
 
   const forget = () => {
-    const { reference, apart } = recall();
+    const { reference, apart, id: ended } = recall();
+    if (ended) drop(ended);
     remember({ reference, apart });
   };
   const over = (words: Words) => {
@@ -141,7 +151,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
     stage === null
       ? undefined
       : stage.at === "message"
-      ? { at: "over", words: stage.words, mine: stage.words === REASONS.ended_by_visitor || stage.words === UNHEARD }
+      ? { at: "over", words: stage.words, mine: stage.words === REASONS.ended_by_visitor }
       : { at: "open", ...(stage.at === "demo" && { id: stage.id, key: stage.viewerKey, ...player }) },
     React.useCallback(() => setEnd(true), []),
   );
@@ -172,7 +182,24 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
         </Room>
       );
     case "own":
-      return <Own key={stage.name} name={stage.name} isNew={stage.isNew} onOpen={open} onIntro={toIntro} />;
+      return (
+        <Own
+          key={stage.name}
+          buildUrl={buildUrl}
+          name={stage.name}
+          isNew={stage.isNew}
+          far={stage.far}
+          onOpen={open}
+          onEnd={(ending, viewerKey) => {
+            // Nothing but the connection of a phone can end it. So this page is the phone's, for that moment.
+            remember({ ...recall(), own: undefined });
+            setEnd(true);
+            setStage({ at: "demo", id: ending, viewerKey });
+          }}
+          onOver={over}
+          onIntro={toIntro}
+        />
+      );
     case "demo":
       return (
         <Player
@@ -185,7 +212,10 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
           apart={apart}
           end={end}
           onOver={over}
-          onElsewhere={() => setStage({ at: "elsewhere", id: stage.id, viewerKey: stage.viewerKey })}
+          onElsewhere={() => {
+            setEnd(false);
+            setStage({ at: "elsewhere", id: stage.id, viewerKey: stage.viewerKey });
+          }}
           onGone={toIntro}
           onHere={setPlayer}
         />
