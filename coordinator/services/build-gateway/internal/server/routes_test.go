@@ -55,6 +55,7 @@ func newTestServerOn(t *testing.T, st builds.Store) (*httptest.Server, *testHook
 		Service:       svc,
 		Validator:     v,
 		DispatchToken: "secret-dispatch-token",
+		InstallBase:   "https://example.org",
 	})
 	mount(r)
 	ts := httptest.NewServer(r)
@@ -496,4 +497,17 @@ func TestLogs_HeartbeatCancellation(t *testing.T) {
 	cancel()
 	io.Copy(io.Discard, httpResp.Body)
 	httpResp.Body.Close()
+}
+
+// Without a database or an object store there are no links. The page behind one can still read that.
+func TestNoInstalls_ThePageReadsIt(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := doReq(t, ts, http.MethodPost, "/v1/install-links/lookup", "", `{}`, map[string]string{"Origin": "https://example.org"})
+	var refusal struct{ Error string }
+	if err := json.NewDecoder(resp.Body).Decode(&refusal); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || refusal.Error != "no_installs" || resp.Header.Get("Access-Control-Allow-Origin") != "https://example.org" {
+		t.Errorf("%d %q, %v", resp.StatusCode, refusal.Error, resp.Header)
+	}
 }

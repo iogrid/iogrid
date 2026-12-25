@@ -215,6 +215,7 @@ test("a link that is over says why, leaves the address, and says it again after 
     await looksRight(page, name);
     await page.reload();
     await expect.poll(() => text(page), `${name}, after a reload`).toBe(words);
+    expect(page.url(), `${name}, after a reload`).toBe(`${stage.site}${new URL(url).pathname}`);
   }
   expect(wrong).toEqual([]);
   await context.close();
@@ -288,7 +289,7 @@ test("a computer shows the link for the camera of the iPhone, another phone send
   }
   const { context, page, wrong } = await visitor(browser, ANDROID);
   await page.goto(link.url);
-  await expect(page.getByText("This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.")).toBeVisible();
+  await expect.poll(() => text(page)).toContain("This is not an iPhone. Open this link on your iPhone: copy it here, and send it there.");
   await expect(page.getByRole("img", { name: "QR code of this link" })).toBeHidden();
   await expect(page.getByText("My Demo")).toBeVisible();
   expect(await moved(page)).toEqual([]);
