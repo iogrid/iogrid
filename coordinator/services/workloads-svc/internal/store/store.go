@@ -116,7 +116,8 @@ type Mac struct {
 	Native bool
 	// MaxBuilds is how many builds it takes at a time; 0 if it did not say.
 	MaxBuilds int
-	// CannotBuild says why it can take none now.
+	// CannotBuild says why it can take none now. "preparing: " comes first if that passes
+	// by itself.
 	CannotBuild string
 	// CannotFetch says why it cannot load another image than Images now.
 	CannotFetch string

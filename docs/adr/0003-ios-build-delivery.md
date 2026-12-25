@@ -98,7 +98,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `protocol` | what the program understands: 2 is this ADR. With less, or without it, a Mac gets no builds |
 | `runner` | `tart` (default) or `native`: it builds without a VM |
 | `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
-| `cannot_build` | why it can take none now, in its own words. It then gets none |
+| `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
 | `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
@@ -283,8 +283,8 @@ While a build waits, its status is `queued`, with `queue_position` (1 is next) a
 `waiting_reason`. It names the first thing that is in the way on all connected
 Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
 their program is too old, they build without a VM, they have a problem at the
-moment, they have no room for the image, or all are busy. It waits for 24 hours at most,
-then it ends as `rejected`. If `workloads-svc` cannot be reached when a build is handed
+moment, they have no room for the image, one is being prepared, or all are busy. It waits
+for 24 hours at most, then it ends as `rejected`. If `workloads-svc` cannot be reached when a build is handed
 over to it, the build stays `queued` and is handed over later.
 
 A Mac that has the build and is silent for 15 minutes loses it. A Mac that comes back

@@ -309,6 +309,11 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 			m.CannotBuild = "the disk is full"
 			return []store.Mac{newMac("b"), m, newMac("c")}
 		}, cannotBuild},
+		{"it makes its image, and another one has a problem", nil, func(*buildEnv) []store.Mac {
+			a, b := newMac("a"), newMac("b")
+			a.CannotBuild, b.CannotBuild = "preparing: the image: copying Xcode", "the disk is full"
+			return []store.Mac{a, b}
+		}, preparing},
 		{"no room for this image", nil, func(*buildEnv) []store.Mac {
 			m := newMac("a")
 			m.CannotFetch, m.Images = "the disk is full", []string{"ghcr.io/cirruslabs/macos-tahoe-xcode:26.0"}
