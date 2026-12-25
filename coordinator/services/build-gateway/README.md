@@ -46,6 +46,9 @@ Without an API key, for the iPhone; every answer has `Cache-Control: no-store`:
 |--------|------|-------------|
 | `POST` | `/v1/install-links/lookup` | What a link is for. The link is in the body, never in the address. The one call here that the website's page makes from the browser. |
 | `POST` | `/v1/installs` | Uses a link up and gives the key of the installation. |
+| `GET` | `/v1/installs/current` | With that key as Bearer: what the iPhone has, and until when we know of it. Before each renewal. |
+| `POST` | `/v1/installs/events` | The helper reports that the app was installed or renewed. May be repeated. |
+| `DELETE` | `/v1/installs/current` | The app is not on the iPhone any more. May be repeated. |
 | `GET` | `/v1/installs/current/app` | The file, with that key as Bearer. Supports `Range`. |
 | `GET` | `/v1/installs/current/rights` | What the app was built for, as its build says it. |
 

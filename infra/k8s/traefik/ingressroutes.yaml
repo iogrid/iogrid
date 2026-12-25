@@ -359,7 +359,8 @@ spec:
 # and DELETE /v1/builds/{id}, GET .../logs (SSE), DELETE .../lease, GET
 # .../artifacts/{name} (the file itself).
 # An iPhone comes without an API key (ADR 0005): POST /v1/install-links/lookup and
-# /v1/installs with a link in the body, GET /v1/installs/current/app and /rights with its own key.
+# /v1/installs with a link in the body; with its own key GET and DELETE /v1/installs/current, GET
+# .../current/app and .../current/rights, POST /v1/installs/events.
 # No CORS middleware: this is a server-to-server /
 # curl / SDK / CI surface (ping submits from its CI), not a browser origin —
 # the API key is the credential. The one part for browsers is /v1/demos, a try of an
@@ -389,6 +390,8 @@ spec:
       || Path(`/v1/xcode-versions`)
       || Path(`/v1/install-links/lookup`)
       || Path(`/v1/installs`)
+      || Path(`/v1/installs/events`)
+      || Path(`/v1/installs/current`)
       || Path(`/v1/installs/current/app`)
       || Path(`/v1/installs/current/rights`))
     middlewares:
