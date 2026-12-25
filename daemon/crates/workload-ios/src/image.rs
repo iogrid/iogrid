@@ -58,8 +58,8 @@ async fn run(
                 // It is good for builds. A copy gets the first start of the iPhone.
             }
             // It has said why, and how long this is.
-            Err(Broken::Off(_)) if images.pausing().is_some() => {
-                tokio::time::sleep(images.pause_left()).await;
+            Err(Broken::Off(_)) if images.pauses(job) => {
+                tokio::time::sleep(images.pause_left(job)).await;
             }
             Err(broken) => return Err(broken.why().to_string()),
         }
@@ -84,14 +84,13 @@ pub async fn list(settings: &Settings) -> Vec<String> {
     if lines.is_empty() {
         lines.push("no image is here".into());
     }
-    match (images.job(), images.pausing()) {
-        (Some(job), _) => lines.push(format!("now: {job}")),
-        (None, Some(why)) => lines.push(format!("the last try: {why}")),
-        (None, None) => {
-            if let Some(why) = images.stays_older().await {
-                lines.push(format!("no newer one can be made: {why}"));
-            }
-        }
+    let tries = images.pausing();
+    if let Some(job) = images.job() {
+        lines.push(format!("now: {job}"));
+    } else if !tries.is_empty() {
+        lines.extend(tries.iter().map(|why| format!("the last try: {why}")));
+    } else if let Some(why) = images.stays_older().await {
+        lines.push(format!("no newer one can be made: {why}"));
     }
     lines
 }

@@ -97,6 +97,8 @@ new_vm() {
     for formula in gcc awscli libyaml; do echo asked > "$tart/vms/$1/home/brew/$formula"; done
     echo gcc > "$tart/vms/$1/home/brew/gmp"
     echo awscli > "$tart/vms/$1/home/brew/openssl@3"
+    # A ready-made image has Xcode and the platform.
+    if grep -q -- -xcode@ "$2/config.json"; then touch "$tart/vms/$1/home/runtime"; fi
     if has faults; then cp "$here"/faults/* "$tart/vms/$1/home"; fi
     # A login shell sets its own PATH first.
     echo "PATH=\"\$HOME/bin:\$PATH\"" > "$tart/vms/$1/home/.profile"

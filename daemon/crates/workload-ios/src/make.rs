@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::images::{
     gb, in_words, since, taken, vms_of_builds, Broken, Image, Images, Record, Report, MAKING,
+    NOT_STARTED,
 };
 use crate::logs::Masker;
 use crate::mac::{self, output};
@@ -63,6 +64,9 @@ const FROM_APPLE: &str = "(anchor apple generic and certificate \
     \"59GAB85EFG\") and identifier \"com.apple.dt.Xcode\"";
 /// The name of the last step.
 const PHONE_STEP: &str = "simulator";
+/// The last two, for a person.
+const LIBRARIES_WHAT: &str = "preparing the libraries of iOS";
+const PHONE_WHAT: &str = "the first start of the simulator";
 /// Tries for a step that loads something.
 const TRIES: u32 = 3;
 
@@ -295,6 +299,17 @@ took 'the next start of the iPhone, in a copy'
 names 5
 "#;
 
+/// One script of these parts, with the times that they may take.
+fn timed(images: &Images, parts: &[&str]) -> String {
+    let limits = [
+        ("libraries", images.limits.libraries),
+        ("first_start", images.limits.first_start),
+        ("most", images.limits.names),
+    ];
+    let limits = limits.map(|(name, limit)| format!("{name}={}\n", limit.as_secs()));
+    [CLOCK, &limits.concat(), &parts.concat()].concat()
+}
+
 fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     let step = |id, what: &str, loads, script: String| Step {
         id,
@@ -309,15 +324,6 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
     };
     let guest = &images.guest;
     let app = format!("{}/Xcode_{}.app", guest.apps, xcode.version);
-    let with = |parts: &[&str]| {
-        let limits = [
-            ("libraries", images.limits.libraries),
-            ("first_start", images.limits.first_start),
-            ("most", images.limits.names),
-        ];
-        let limits = limits.map(|(name, limit)| format!("{name}={}\n", limit.as_secs()));
-        [CLOCK, &limits.concat(), &parts.concat()].concat()
-    };
     vec![
         step(
             "disk",
@@ -411,18 +417,18 @@ fn steps(images: &Images, xcode: &Xcode) -> Vec<Step> {
             since: 1,
             ..step(
                 "libraries",
-                "preparing the libraries of iOS",
+                LIBRARIES_WHAT,
                 false,
-                with(&[LIBRARIES_OF_IOS]),
+                timed(images, &[LIBRARIES_OF_IOS]),
             )
         },
         Step {
             since: 1,
             ..step(
                 PHONE_STEP,
-                "the first start of the simulator",
+                PHONE_WHAT,
                 false,
-                with(&[PHONE, FIRST_START, REST]),
+                timed(images, &[PHONE, FIRST_START, REST]),
             )
         },
     ]
@@ -496,50 +502,75 @@ async fn pods(images: &Images, place: &Place, report: &Report) -> Result<Pods, B
     })
 }
 
-/// Look once into a ready-made image that is here. What is wrong with it is repaired in a
-/// copy, which then takes its place. Without a repair the image stays as it was fetched, and
-/// builds use it in any case. An error means that nobody could look.
-pub(crate) async fn look(images: &Images, image: &Image, report: &Report) -> Result<Image, Broken> {
+/// What the machine of an image may not reach. An error says why none can start.
+async fn blocked(images: &Images) -> Result<mac::Blocked, Broken> {
     let tools = &images.tools;
     mac::protection(tools)?;
     let ports = mac::versions(tools).await?;
     images.starter.ready()?;
-    let _alone = images.place_for_the_making(report).await?;
     // It may be unknown: no stranger's program runs in this machine.
     let outside = images.outside.addresses().unwrap_or_default();
-    let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
+    Ok(mac::blocked(&tools.ifconfig, &outside, ports).await?)
+}
 
-    report.now("the image: looking whether CocoaPods works in it");
+/// Do something with a copy of an image that is here, [`MAKING`]. If that fails the copy is
+/// gone, and the image is as it was.
+async fn in_a_copy<T>(
+    images: &Images,
+    image: &Image,
+    blocked: &mac::Blocked,
+    limit: Duration,
+    work: impl AsyncFnOnce(Place, Running) -> Result<T, Broken>,
+) -> Result<T, Broken> {
     let work = async {
         let copy = ["clone", &image.name, MAKING];
         images.call(&copy, crate::tart::CLONE_LIMIT).await?;
-        let mut run = images.run_vm(MAKING, &blocked, None).await?;
+        let cpus = images.cpus.to_string();
+        let memory = crate::tart::MEMORY;
+        let set = ["set", MAKING, "--memory", memory, "--cpu", &cpus];
+        images.call(&set, mac::ASK).await?;
+        let mut run = images.run_vm(MAKING, blocked, None).await?;
         let place = images.boots(MAKING, &mut run).await?;
+        work(place, run).await
+    };
+    let done = tokio::time::timeout(limit, work).await;
+    let done = done.unwrap_or_else(|_| {
+        let limit = in_words(limit);
+        Err(Broken::Off(format!("it was not ready after {limit}")))
+    });
+    if done.is_err() {
+        images.delete_vm(&images.home, MAKING, None, "0").await?;
+    }
+    done
+}
+
+/// Look once into a ready-made image that is here. What is wrong with it is repaired in a
+/// copy, which then takes its place. Without a repair the image stays as it was fetched, and
+/// builds use it in any case. An error means that nobody could look. Whoever calls this has
+/// [`Images::place_for_the_making`].
+pub(crate) async fn look(images: &Images, image: &Image, report: &Report) -> Result<Image, Broken> {
+    let blocked = blocked(images).await?;
+    report.now("the image: looking whether CocoaPods works in it");
+    let limit = images.limits.look_into;
+    let looked = in_a_copy(images, image, &blocked, limit, async |place, run| {
         let pods = pods(images, &place, report).await?;
         if pods.repaired {
             images.shut_down(&place, run, report).await;
         }
         Ok(pods)
-    };
-    let limit = images.limits.look_into;
-    let looked = tokio::time::timeout(limit, work).await;
-    let looked = looked.unwrap_or_else(|_| {
-        let why = format!("no answer after {}", in_words(limit));
-        Err(Broken::Off(why))
     });
-    let mut record = image.record.clone();
-    if let Ok(pods) = &looked {
-        record.pods = Some(pods.why_not.clone());
-        if pods.repaired {
-            return images.settle(&images.vm(MAKING), record);
-        }
-    }
-    let grace = crate::tart::STOP_GRACE;
-    images.delete_vm(&images.home, MAKING, None, grace).await?;
-    looked.map_err(|broken| {
+    let pods = looked.await.map_err(|broken| {
         let why = broken.why();
         Broken::Off(format!("nobody could look into the image: {why}"))
     })?;
+    let record = Record {
+        pods: Some(pods.why_not),
+        ..image.record.clone()
+    };
+    if pods.repaired {
+        return images.settle(&images.vm(MAKING), record);
+    }
+    images.delete_vm(&images.home, MAKING, None, "0").await?;
     record.write(&images.vm(&image.name))?;
     Ok(Image {
         record,
@@ -547,15 +578,47 @@ pub(crate) async fn look(images: &Images, image: &Image, report: &Report) -> Res
     })
 }
 
+/// Start the iPhone of a ready-made image for the first time, in a copy, which then takes the
+/// place of the image: no build has to wait for that any more. Builds may run beside it, see
+/// [`crate::images::Job::gives_way`].
+pub(crate) async fn warm(images: &Images, image: &Image, report: &Report) -> Result<Image, Broken> {
+    let blocked = blocked(images).await?;
+    report.now("the image: starting its virtual machine");
+    let mut record = Record {
+        recipe: RECIPE,
+        ..image.record.clone()
+    };
+    let limit = images.limits.renewal;
+    let done = in_a_copy(images, image, &blocked, limit, async |place, run| {
+        for (what, script) in [
+            (LIBRARIES_WHAT, timed(images, &[LIBRARIES_OF_IOS])),
+            (PHONE_WHAT, timed(images, &[PHONE, FIRST_START, REST])),
+        ] {
+            report.now(&format!("the image: {what}"));
+            let begun = Instant::now();
+            let done = images.step(&place, &script, report).await?;
+            done.map_err(|words| Broken::Off(format!("{what} failed: {words}")))?;
+            report.say(&format!("{what}: {}", since(begun)));
+        }
+        sizes(images, &place, &mut record, report).await?;
+        images.shut_down(&place, run, report).await;
+        prove(images, None, &blocked, true, report).await
+    });
+    done.await.map_err(|broken| {
+        let why = broken.why();
+        Broken::Off(format!("the iPhone in the image is not ready: {why}"))
+    })?;
+    record.gb = gb(taken(images.vm(MAKING)).await);
+    images.settle(&images.vm(MAKING), record)
+}
+
 /// Make the image, or go on with it.
 pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Result<Image, Broken> {
-    let tools = &images.tools;
-    mac::protection(tools)?;
-    let ports = mac::versions(tools).await?;
-    images.starter.ready()?;
+    // Before anything that takes long.
+    blocked(images).await?;
 
     report.now("the image: checking the signature of Xcode");
-    let mut check = Command::new(&tools.codesign);
+    let mut check = Command::new(&images.tools.codesign);
     check.args(["--verify", "--strict", &format!("-R={FROM_APPLE}")]);
     let genuine = output(check.arg(&xcode.app), SIGNATURE_LIMIT).await;
     genuine.map_err(|why| Broken::ForGood(format!("this Xcode is not as Apple made it: {why}")))?;
@@ -617,12 +680,10 @@ pub(crate) async fn make(images: &Images, xcode: &Xcode, report: &Report) -> Res
         let grace = crate::tart::STOP_GRACE;
         images.delete_vm(&images.home, &name, None, grace).await?;
     }
-    // It may be unknown: no stranger's program runs in this machine.
-    let outside = images.outside.addresses().unwrap_or_default();
-    let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
+    let blocked = blocked(images).await?;
     let work = async {
         in_the_vm(images, xcode, &steps, &blocked, &mut record, report).await?;
-        prove(images, xcode, &blocked, !record.cold, report).await
+        prove(images, Some(xcode), &blocked, !record.cold, report).await
     };
     let done = if has_old {
         // Builds wait meanwhile, and could have the old one.
@@ -710,14 +771,28 @@ async fn in_the_vm(
             since(begun)
         ));
     }
+    sizes(images, &place, record, report).await?;
+    record.pods = Some(pods(images, &place, report).await?.why_not);
+    record.write(&images.vm(MAKING))?;
+    images.shut_down(&place, run, report).await;
+    Ok(())
+}
+
+/// Write down what the VM of an image has, and why a simulator starts later in it than it could.
+async fn sizes(
+    images: &Images,
+    place: &Place,
+    record: &mut Record,
+    report: &Report,
+) -> Result<(), Broken> {
     record.slow = if record.cold {
-        "its iPhone has not started yet".into()
+        NOT_STARTED.into()
     } else {
         String::new()
     };
-    let app = format!("{}/Xcode_{}.app", images.guest.apps, xcode.version);
+    let app = format!("{}/Xcode_{}.app", images.guest.apps, record.xcode);
     let sizes = SIZES.replace("{app}", &app);
-    if let Ok(lines) = images.step(&place, &sizes, report).await? {
+    if let Ok(lines) = images.step(place, &sizes, report).await? {
         for line in lines.lines() {
             match line.split_once(' ') {
                 Some(("runtime", name)) => record.runtime = name.trim().into(),
@@ -737,9 +812,6 @@ async fn in_the_vm(
             }
         }
     }
-    record.pods = Some(pods(images, &place, report).await?.why_not);
-    record.write(&images.vm(MAKING))?;
-    images.shut_down(&place, run, report).await;
     Ok(())
 }
 
@@ -794,10 +866,11 @@ impl Images {
     }
 }
 
-/// Does a build find all that it needs in a copy? Only then the image counts.
+/// Does a build find all that it needs in a copy? Only then the image counts. A ready-made one
+/// was good for builds before, so only its iPhone is asked.
 async fn prove(
     images: &Images,
-    xcode: &Xcode,
+    xcode: Option<&Xcode>,
     blocked: &mac::Blocked,
     with_iphone: bool,
     report: &Report,
@@ -814,7 +887,8 @@ async fn prove(
     let tried = async {
         let place = images.boots(name, &mut run).await?;
         report.say(&format!("a copy of it answers after {}", since(begun)));
-        match images.step(&place, PROOF, report).await? {
+        let proof = if xcode.is_some() { PROOF } else { "true" };
+        match images.step(&place, proof, report).await? {
             // It says how long a build waits for these.
             Ok(words) if with_iphone => {
                 let start = [CLOCK, PHONE, NEXT_START].concat();
@@ -831,7 +905,7 @@ async fn prove(
         .await?;
     copy.forget();
     match tried? {
-        Ok(words) if words.contains(&xcode.build) => Ok(()),
+        Ok(words) if xcode.is_none_or(|x| words.contains(&x.build)) => Ok(()),
         Ok(words) => Err(Broken::ForGood(format!(
             "a build would find another Xcode: {words}"
         ))),

@@ -561,7 +561,7 @@ impl Runner {
             RunnerKind::Tart => {
                 let images = &self.tart.images;
                 let name = &a.tart_image;
-                let Some(image) = images.of(name) else {
+                let Some(image) = images.of_a_build(name).await else {
                     let why = format!("this Mac does not have the image {name}");
                     return End::NotBegun(why);
                 };

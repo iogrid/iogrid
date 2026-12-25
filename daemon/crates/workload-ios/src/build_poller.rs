@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::{self, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -71,6 +71,7 @@ pub fn spawn_build_poller(
         reports: HashMap::new(),
         trial: None,
         job: None,
+        gives_way: None,
         paused: None,
         home_known: false,
         tasks: JoinSet::new(),
@@ -99,6 +100,8 @@ struct Poller {
     trial: Option<Stop>,
     /// An image that is being made or fetched now.
     job: Option<Stop>,
+    /// The same if that has the place of a build. A build that finds none ends it.
+    gives_way: Option<Stop>,
     /// Why the owner wants no builds now.
     paused: Option<String>,
     /// See [`crate::mac::Outside::for_a_build`].
@@ -117,7 +120,7 @@ struct Poller {
 enum Work {
     Build(Uuid),
     Trial,
-    Job,
+    Job(Job),
 }
 
 impl Poller {
@@ -179,12 +182,12 @@ impl Poller {
                     self.reports.extend(report.map(|r| (build, r)));
                 }
                 Some(Work::Trial) => self.trial = None,
-                Some(Work::Job) => {
-                    self.job = None;
+                Some(Work::Job(job)) => {
+                    (self.job, self.gives_way) = (None, None);
                     if fault.is_some() {
                         // The next try has its pause, as after every fault.
                         let broken = Broken::Off("a fault of this program".into());
-                        self.runner.tart.images.failed(&broken, None).await;
+                        self.runner.tart.images.failed(&broken, &job).await;
                     }
                 }
                 None => {}
@@ -230,15 +233,28 @@ impl Poller {
         }
         if self.job.is_none() {
             if let Some(job) = self.runner.tart.job().await {
-                let stop = Stop::default();
-                self.job = Some(stop.clone());
-                let runner = Arc::clone(&self.runner);
-                self.spawn(Work::Job, async move {
-                    get_an_image(&runner, &job, &stop).await;
-                    None
-                });
+                self.begin_job(job);
             }
         }
+    }
+
+    fn begin_job(&mut self, job: Job) {
+        let stop = Stop::default();
+        let mut place = None;
+        if job.gives_way() {
+            // Builds have all places. The next look comes when one of them is over.
+            let Ok(free) = Arc::clone(&self.free).try_acquire_owned() else {
+                return;
+            };
+            place = Some(free);
+            self.gives_way = Some(stop.clone());
+        }
+        self.job = Some(stop.clone());
+        let runner = Arc::clone(&self.runner);
+        self.spawn(Work::Job(job.clone()), async move {
+            get_an_image(&runner, &job, &stop, place).await;
+            None
+        });
     }
 
     async fn poll(&self) -> Result<Assignments, String> {
@@ -305,9 +321,13 @@ impl Poller {
                         trial.now(StopReason::Over);
                     }
                     let (runner, free) = (Arc::clone(&self.runner), Arc::clone(&self.free));
+                    let places = Places {
+                        free,
+                        gives_way: self.gives_way.clone(),
+                    };
                     self.begin(build, |stop| async move {
                         let masker = Arc::new(Masker::new(&a.secrets));
-                        let end = build_it(&runner, &a, &attempt, &masker, &stop, &free).await;
+                        let end = build_it(&runner, &a, &attempt, &masker, &stop, &places).await;
                         tracing::info!(attempt_id = %build, "the iOS build is over");
                         let body = end.report(&masker)?;
                         report_final(&attempt, &body, &stop).await;
@@ -406,8 +426,35 @@ async fn ended(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|end| *end).await;
 }
 
-/// Make or fetch an image. It belongs to this program and not to a build.
-async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
+/// The places for builds on this Mac.
+struct Places {
+    free: Arc<Semaphore>,
+    /// Ends the job that has one of them.
+    gives_way: Option<Stop>,
+}
+
+impl Places {
+    /// A place for a build, at once or when there is one.
+    async fn take(&self) -> Option<OwnedSemaphorePermit> {
+        let free = || Arc::clone(&self.free);
+        if let Ok(place) = free().try_acquire_owned() {
+            return Some(place);
+        }
+        if let Some(job) = &self.gives_way {
+            job.now(StopReason::Over);
+        }
+        free().acquire_owned().await.ok()
+    }
+}
+
+/// Make or fetch an image. It belongs to this program and not to a build. If it has the
+/// `place` of a build, nothing of it runs any more when that is free again.
+async fn get_an_image(
+    runner: &Runner,
+    job: &Job,
+    stop: &Stop,
+    place: Option<OwnedSemaphorePermit>,
+) {
     let what = job.what();
     tracing::info!("{what}");
     let work = runner.tart.images.run(job, |line| tracing::info!("{line}"));
@@ -419,10 +466,14 @@ async fn get_an_image(runner: &Runner, job: &Job, stop: &Stop) {
             Err(broken) => tracing::warn!(?broken, "{what}: not done"),
         },
     }
+    if job.gives_way() {
+        runner.tart.images.forget_the_copy().await;
+    }
     // The copy in which it was tried takes no space while the owner has a pause.
     if let Err(why) = runner.tart.sweep().await {
         tracing::warn!(why = why.why(), "cannot delete what it has left");
     }
+    drop(place);
 }
 
 /// Wait for a free place on this Mac, then build. Everything of the build is
@@ -433,12 +484,12 @@ async fn build_it(
     attempt: &Attempt,
     masker: &Arc<Masker>,
     stop: &Stop,
-    free: &Semaphore,
+    places: &Places,
 ) -> End {
     let _place = tokio::select! {
         biased;
         why = stop.wait() => return End::Stopped(why),
-        place = free.acquire() => place,
+        place = places.take() => place,
     };
     let (logs, mut sending) = Logs::start(attempt.clone(), Arc::clone(masker), stop.clone());
     let end = runner.build(a, attempt, &logs, stop).await;

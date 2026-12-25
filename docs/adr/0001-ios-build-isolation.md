@@ -577,6 +577,16 @@ so do the libraries of Homebrew that Ruby is linked against.
   every time. Images that are there get the look too. Whatever it brings, builds use the
   image; if CocoaPods does not work in it, `iogridd ios-image list` and the log say why. An
   image that a Mac makes gets the same look while it is made.
+- **A ready-made image gets the first start of its iPhone** after that look, with the same
+  scripts as an image that a Mac makes. It happens in a copy, and the copy takes the place
+  of the image only when the iPhone starts and names its programs in a copy of that one.
+  Builds use the old one until then, and one that has chosen it gets the new one if the old
+  one goes before its machine is copied. The copy has the place of a build, so there are
+  never more machines than the owner allows. With `ios_max_builds = 2` it runs beside a
+  build. A build that finds no free place ends it and waits only until its machine is gone;
+  it begins anew when a place is free. So a Mac with one place does it while nobody builds.
+  If the iPhone does not start, the image stays as it was, and the next try comes a day
+  later, then after two days, up to eight. Each image has its own pause.
 - **Which versions a Mac can build** the service learns with each poll: the images that are
   there, and why no other can come (`images`, `cannot_fetch`, ADR 0003 section 3). An image
   made here is reported under the name that the service has for this version of Xcode.

@@ -173,12 +173,15 @@ signs it at home.
 A build needs an image with macOS, Xcode and the iOS platform. The program brings it by
 itself when it is needed: made on this Mac from a small base and the Mac's own Xcode where
 that is possible, otherwise ready-made. Into a ready-made one it looks once, in a copy: if
-CocoaPods does not work there because of version 3 of the gem `json`, that version goes. The
-owner can do it himself:
+CocoaPods does not work there because of version 3 of the gem `json`, that version goes.
+Then it starts the iPhone in a copy for the first time, which takes minutes and which each
+build would wait for otherwise. That runs in the place of a build: with two places beside
+another build, with one only while there is none, and a build that needs the place ends it.
+The owner can do it himself:
 
 | Command | What it does |
 |---|---|
-| `iogridd ios-image list` | the images that are here, what each was made of and what it takes, whether CocoaPods works in it, and what is going on |
+| `iogridd ios-image list` | the images that are here, what each was made of and what it takes, whether CocoaPods works in it and its iPhone has started, and what is going on |
 | `iogridd ios-image make [--xcode <app>]` | makes the image, or goes on with one that was begun. It says what each step did, how long it took and what it takes |
 | `iogridd ios-image get <version>` | fetches the ready-made image for this version of Xcode |
 | `iogridd ios-image delete <version>\|--all` | deletes images |

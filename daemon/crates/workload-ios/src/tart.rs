@@ -59,7 +59,7 @@ pub(crate) struct Limits {
     /// The first start of an iPhone.
     pub(crate) first_start: Duration,
     /// All that the virtual machines of a new image may take while there is an older one:
-    /// no build runs beside them.
+    /// they stand in the way of builds.
     pub(crate) renewal: Duration,
     /// The look into a ready-made image. No build runs beside it either.
     pub(crate) look_into: Duration,
@@ -259,11 +259,11 @@ impl Tart {
     /// An error says why no VM can start now.
     pub(crate) async fn ready(&self) -> Result<Offer, NotReady> {
         self.can_start().await?;
-        let here = self.images.here();
+        let here = self.images.here_for_builds().await;
         let job = self.images.job();
         if here.is_empty() {
             let none = |why| format!("this Mac has no image yet: {why}");
-            return Err(match (job, self.images.pausing()) {
+            return Err(match (job, self.images.pausing().pop()) {
                 (Some(job), _) => NotReady::Preparing(none(job)),
                 (None, Some(why)) => NotReady::Trouble(none(why)),
                 (None, None) => match self.images.wanted().await {
@@ -302,8 +302,15 @@ impl Tart {
         if images.job().is_some() || self.can_start().await.is_err() {
             return None;
         }
-        let job = images.wanted().await.ok().flatten()?;
-        (!images.pauses(&job)).then_some(job)
+        let wanted = images.wanted().await.ok().flatten();
+        if let Some(job) = wanted.filter(|job| !images.pauses(job)) {
+            return Some(job);
+        }
+        // They would only fail while no VM starts here.
+        if self.trouble().is_some() {
+            return None;
+        }
+        images.to_better().await
     }
 
     /// Why this Mac starts no VM.
@@ -371,8 +378,7 @@ impl Tart {
         let blocked = mac::blocked(&tools.ifconfig, &outside, ports).await?;
         vm._place = Some(self.images.place_for_a_build()?);
         vm._awake = mac::awake(tools);
-        self.images.mark_used(image);
-        let place = self.boot(&image.name, cpus, vm, &blocked, logs).await;
+        let place = self.boot(image, cpus, vm, &blocked, logs).await;
         vm.blocked = Some(blocked);
         match &place {
             Ok(_) => {
@@ -423,7 +429,7 @@ impl Tart {
 
     async fn boot(
         &self,
-        image: &str,
+        image: &Image,
         cpus: u32,
         vm: &mut Vm,
         blocked: &Blocked,
@@ -431,8 +437,13 @@ impl Tart {
     ) -> Result<Place, String> {
         let images = &self.images;
         let name = vm.name.as_str();
-        let clone = ["clone", image, name];
-        images.call(&clone, CLONE_LIMIT).await?;
+        {
+            let _nobody_deletes_it = images.copying.read().await;
+            let image = images.as_it_is_now(image);
+            images.mark_used(&image);
+            let clone = ["clone", &image.name, name];
+            images.call(&clone, CLONE_LIMIT).await?;
+        }
         let cpus = (cpus as usize).clamp(FEWEST_CPUS, images.cpus.max(FEWEST_CPUS));
         let cpus = cpus.to_string();
         let set = ["set", name, "--memory", MEMORY, "--cpu", &cpus];
