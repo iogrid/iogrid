@@ -155,23 +155,28 @@ func TestCountMail_ARefusalMovesNothing(t *testing.T) {
 func TestTheConsoleCountsAfterTheAnswer(t *testing.T) {
 	ctx := context.Background()
 	s := New(Options{Limiter: ratelimit.NewMemory(), Logger: slog.New(slog.DiscardHandler)})
-	leaves := func() bool {
-		yes, err := s.MailLeaves(ctx, DoorConsole, "Kate@example.org")
+	leaves := func(address string) bool {
+		yes, err := s.MailLeaves(ctx, DoorConsole, address)
 		if err != nil {
 			t.Error(err)
 		}
 		return yes
 	}
 	for i := range 4 {
-		if yes := leaves(); yes != (i < 3) {
+		if yes := leaves("Kate@example.org"); yes != (i < 3) {
 			t.Errorf("mail %d leaves: %v", i+1, yes)
 		}
 	}
 	if err := s.MailFailed(ctx, DoorConsole, "kate@example.org", home, false); err != nil {
 		t.Error(err)
 	}
-	if !leaves() || leaves() {
+	if !leaves("kate@example.org") || leaves("kate@example.org") {
 		t.Error("one mail has failed, so one more leaves, and no second one")
+	}
+	for i := range 3 { // another spelling is another administrator
+		if !leaves("kate+shop@example.org") {
+			t.Errorf("mail %d to kate+shop@ stays", i+1)
+		}
 	}
 }
 

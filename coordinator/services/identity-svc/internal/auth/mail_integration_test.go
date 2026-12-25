@@ -118,6 +118,7 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 		p.svc.Logger = slog.New(slog.NewTextHandler(&log, nil))
 		p.svc.MagicLinkPerIPPerHour, p.svc.MagicLinkUnknownIPPerHour = 4, 6
 		p.webLink("kate@example.org")
+		p.webLink("kate+shop@example.org")
 		p.webLink("ann@xn--bcher-kva.example")
 		gone := p.webLink("gone@example.org")
 		if err := p.svc.Store.SoftDeleteUser(context.Background(), nil, gone.ID); err != nil {
@@ -147,7 +148,7 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 			}
 			const elsewhere = "198.51.100.7"
 			for address, want := range map[string]int{
-				"kate@example.org": 3, "ann@bücher.example": 3, // both have an account
+				"kate@example.org": 3, "kate+shop@example.org": 3, "ann@bücher.example": 3, // these have an account
 				"nobody@example.org": 0, "gone@example.org": 0, "written@example.org": 0, "unproven@example.org": 0,
 			} {
 				p.svc.MagicLinkPerIPPerHour = 4
@@ -171,9 +172,9 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 			}
 			p.svc.MagicLinkPerIPPerHour = 4
 		}
-		// Only the log says it: of the strangers, 2 for each of the two with an account
+		// Only the log says it: of the strangers, 2 for each of the three with an account
 		// and 5 for each of the other four.
-		want := 2 * (20 - most + 2*2 + 5*4)
+		want := 2 * (20 - most + 3*2 + 5*4)
 		if n := strings.Count(log.String(), "a sign-in link stays here"); n != want || strings.Contains(log.String(), "stranger") {
 			t.Errorf("%s: %d lines for the mails that stayed, want %d without an address:\n%s", caller, n, want, log.String())
 		}
@@ -320,6 +321,30 @@ func TestTheAnswerWaitsForNoMailAndForNoAccount(t *testing.T) {
 	}
 	if n := p.mailed("first@example.org") + p.mailed("nobody@example.org"); n != 1 {
 		t.Errorf("%d mails to the other two, want 1", n)
+	}
+}
+
+// silentMail is a mail server that says nothing. It writes down how long a mail waits
+// for it, instead of waiting.
+type silentMail struct{ waits *time.Duration }
+
+func (s silentMail) Send(ctx context.Context, _ mail.Message) error {
+	until, _ := ctx.Deadline()
+	*s.waits = time.Until(until)
+	return context.DeadlineExceeded
+}
+
+// The pod gives the service 30 seconds to end (TestPodsWaitForTheStop). A mail that is
+// on its way uses less, and the 2 seconds in which it is given back have room, too.
+func TestAMailWaitsLessThanThePod(t *testing.T) {
+	p := newPeople(t)
+	var waits time.Duration
+	p.svc.Mail = silentMail{&waits}
+	if !p.asks(home)[DoorAPI]("kate@example.org") {
+		t.Fatal("refused")
+	}
+	if waits < 15*time.Second || waits > 27*time.Second {
+		t.Errorf("a mail waits %s for its server, want 15 to 27 seconds", waits)
 	}
 }
 
