@@ -10,7 +10,7 @@ import { day, isIPhone, lookUp, waitFor, type Found } from "@/lib/install/lookup
 import { SIZE, qrPath } from "@/lib/install/qr";
 import { CAUTION, ENDS, HEADS, KEEP_IT, LONGEST_DATE, NEWS, PASTE_IT, SEND_IT, claims, notOutYet, tapAgain, type At, type News } from "@/lib/install/words";
 import { cn } from "@/lib/utils";
-import { REFERENCE } from "@/lib/visitor-call";
+import { referenceIn } from "@/lib/visitor-call";
 
 /** Where the browser keeps why a link is over: beside the address, for a reload. */
 const WHY = "iogridLinkIsOver";
@@ -44,10 +44,11 @@ export function InstallLink(props: Props) {
 
   React.useEffect(() => {
     const read = (e?: Event) => {
-      const part = window.location.hash.slice(1);
+      const { hash } = window.location;
+      const reference = referenceIn(hash);
       const before: unknown = window.history.state?.[WHY];
-      if (REFERENCE.test(part)) setLink(({ opened }) => ({ opened: opened + (e ? 1 : 0), reference: part }));
-      else end(!part && typeof before === "string" && ENDS.has(before) ? before : "link_unknown");
+      if (reference) setLink(({ opened }) => ({ opened: opened + (e ? 1 : 0), reference }));
+      else end(!hash && typeof before === "string" && ENDS.has(before) ? before : "link_unknown");
     };
     read();
     // Another link in the same tab: only the part behind the # is new, so nothing is loaded.

@@ -1,4 +1,4 @@
-import { REFERENCE, call, isObject } from "@/lib/visitor-call";
+import { call, isObject, referenceIn } from "@/lib/visitor-call";
 
 import { isDemoState, type DemoState } from "./protocol";
 
@@ -81,8 +81,8 @@ export function lostOne(reference?: string): Memory | undefined {
  * change that. It returns undefined if there is none, and "" for one that cannot be right.
  */
 export function takeReference(): string | undefined {
-  const part = window.location.hash.slice(1);
-  if (!part) return undefined;
+  const { hash } = window.location;
+  if (!hash) return undefined;
   window.history.replaceState(window.history.state, "", window.location.pathname);
-  return REFERENCE.test(part) ? part : "";
+  return referenceIn(hash) ?? "";
 }

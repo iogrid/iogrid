@@ -3,8 +3,15 @@
  * demo in the browser (ADR 0006), and an app for an iPhone (ADR 0005).
  */
 
-/** The secret behind the # of a link: 32 random bytes, base64url. */
-export const REFERENCE = /^[A-Za-z0-9_-]{43}$/;
+/**
+ * The secret behind the # of a link: 32 random bytes, base64url. What a messenger or a sentence
+ * has put behind it, such as a full stop, a bracket or a counter, does not belong to it. One more
+ * letter does: then it is not known which part is wrong.
+ */
+const REFERENCE = /^#([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/;
+
+/** The reference in the part of an address from the # on, undefined if there is no whole one. */
+export const referenceIn = (hash: string): string | undefined => REFERENCE.exec(hash)?.[1];
 
 /**
  * `refused` is the word of the server, or one of ours: `offline`, `failed`. `pause` is how

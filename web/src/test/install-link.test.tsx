@@ -204,7 +204,17 @@ describe("a link that is over", () => {
     expect(fetched).toHaveBeenCalledOnce();
   });
 
-  it.each(["", "#", "#short", `#${REFERENCE}x`, `#${REFERENCE.slice(1)}`, `#${REFERENCE.slice(1)}=`])(
+  it.each([".", ")", "%E2%80%9D", "%20", "&from=chat", "?a=b", "/", "="])("does not mind what a messenger has put behind it: %j", async (behind) => {
+    const write = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { userAgent: "iPhone", clipboard: { writeText: write } });
+    await open(`#${REFERENCE}${behind}`);
+    expect(text()).toContain("AppMy Demo");
+    expect(fetched.mock.calls[0]![1].body).toBe(`{"reference":"${REFERENCE}"}`);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Copy the link" })));
+    expect(write).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/install/b#${REFERENCE}`);
+  });
+
+  it.each(["", "#", "#short", `#${REFERENCE}x`, `#${REFERENCE.slice(1)}`, `#${REFERENCE.slice(1)}=`, `#.${REFERENCE}`])(
     "asks nobody about an address without a whole reference: %j",
     async (hash) => {
       await open(hash);
