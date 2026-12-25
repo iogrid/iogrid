@@ -239,33 +239,46 @@ func TestTheDatabaseStands_OneLineAMinute(t *testing.T) {
 	})
 }
 
-// takenBack is a Store whose installation has ended when somebody asks the second time, and a
-// Storage that has its file no more.
+// takenBack is a Store whose installation has ended or is removed when somebody asks the second
+// time. Its file is gone by then, from the Storage as well.
 type takenBack struct {
 	Store
 	s3artifact.Storage
-	end   End
-	asked int
+	end     End
+	removed bool
+	asked   int
 }
 
 func (s *takenBack) Installation(context.Context, Hash, time.Time) (*Installation, error) {
 	if s.asked++; s.asked == 1 {
 		return &Installation{Kind: KindOwn, File: &File{State: Ready}}, nil
 	}
+	if s.removed {
+		return nil, ErrKeyUnknown
+	}
 	return &Installation{Kind: KindOwn, End: s.end, File: &File{State: Ready}}, nil
 }
+
+func (s *takenBack) Rights(context.Context, string) (Rights, error) { return Rights{}, ErrNoFile }
 
 func (s *takenBack) Open(context.Context, string) (io.ReadSeekCloser, int64, error) {
 	return nil, 0, errors.New("no such key")
 }
 
 func TestOpen_TakenBackMeanwhile(t *testing.T) {
-	for end, want := range map[End]error{Withdrawn: ErrWithdrawn, Replaced: ErrReplaced, "": ErrStoreAway} {
+	for want, s := range map[error]takenBack{ErrWithdrawn: {end: Withdrawn}, ErrReplaced: {end: Replaced}, ErrKeyUnknown: {removed: true}, ErrStoreAway: {}} {
 		var log bytes.Buffer
-		s := &takenBack{end: end}
-		_, _, err := New(Options{Store: s, Storage: s, Logger: slog.New(slog.NewTextHandler(&log, nil))}).Open(t.Context(), NewSecret().Reveal(), "")
-		if !errors.Is(err, want) || strings.Contains(log.String(), "ERROR") != (end == "") {
-			t.Errorf("%q: %v, log: %s", end, err, &log)
+		_, _, err := New(Options{Store: &s, Storage: &s, Logger: slog.New(slog.NewTextHandler(&log, nil))}).Open(t.Context(), NewSecret().Reveal(), "")
+		if !errors.Is(err, want) || strings.Contains(log.String(), "ERROR") != (want == ErrStoreAway) {
+			t.Errorf("%v, want %v, log: %s", err, want, &log)
+		}
+	}
+}
+
+func TestRights_TakenBackMeanwhile(t *testing.T) {
+	for want, s := range map[error]takenBack{ErrWithdrawn: {end: Withdrawn}, ErrReplaced: {end: Replaced}, ErrKeyUnknown: {removed: true}, ErrOtherFile: {}} {
+		if _, err := New(Options{Store: &s}).Rights(t.Context(), NewSecret().Reveal()); !errors.Is(err, want) {
+			t.Errorf("%v, want %v", err, want)
 		}
 	}
 }

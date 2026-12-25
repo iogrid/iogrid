@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 // The life of an installation after the first day: the helper asks before it renews the app,
@@ -431,4 +434,32 @@ func TestInstalls_RemovedWhileItIsSeen(t *testing.T) {
 	if got := <-heard; got != "401 key_unknown" {
 		t.Error(got)
 	}
+}
+
+// Nobody has to send a body with these calls. If one begins and does not end, nothing is done, and the
+// answer says so: 200 would tell the helper that the app is removed.
+func TestInstalls_ABodyThatDoesNotEnd(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	build := p.build("key-of-ada", demoApp("org.example.demo", "1.0"))
+	in := p.redeem(p.link("key-of-ada", build))
+	ts := p.pods[0]
+	ts.Config.Handler = sharedserver.BodyWithin(300 * time.Millisecond)(ts.Config.Handler)
+	for _, call := range [][3]string{{"DELETE", current, in.Key}, {"GET", current, in.Key}, {"DELETE", linksOf(build), "key-of-ada"}} {
+		body, end := io.Pipe()
+		req, err := http.NewRequest(call[0], ts.URL+call[1], body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+call[2])
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_, _ = resp.Body.Close(), end.Close()
+		if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(raw), `"error":"late_body"`) {
+			t.Errorf("%s %s: %d %q", call[0], call[1], resp.StatusCode, raw)
+		}
+	}
+	p.wants("the installation goes on", 200, "", "GET", current, in.Key, "")
 }

@@ -456,6 +456,8 @@ func (h *handlers) installError(w http.ResponseWriter, r *http.Request, err erro
 	}
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		h.deps.Logger.Info("a client went away", slog.String("path", r.URL.Path))
+		// One whose body was late still listens. Without an answer he would hear 200, and nothing is done.
+		writeError(w, http.StatusRequestTimeout, "late_body", "the body of the request did not arrive in time")
 		return
 	}
 	h.serviceError(w, r, err) // what the builds say, and an app that cannot be installed

@@ -703,7 +703,9 @@ func (s *Service) Rights(ctx context.Context, key string) (Rights, error) {
 	var r Rights
 	err = s.asStranger(ctx, func(ctx context.Context) (err error) { r, err = s.Store.Rights(ctx, in.File.ID); return err })
 	if errors.Is(err, ErrNoFile) {
-		err = ErrOtherFile // withdrawn or replaced just now; the next call says which
+		if _, err = s.installed(ctx, key); err == nil { // it has ended just now, and this says why
+			err = ErrOtherFile
+		}
 	}
 	return r, err
 }
@@ -722,7 +724,7 @@ func (s *Service) Open(ctx context.Context, key, sum string) (*File, io.ReadSeek
 	}
 	f, _, err := s.Storage.Open(ctx, in.File.key())
 	if err != nil {
-		if _, ended := s.installed(patient, key); errors.Is(ended, ErrWithdrawn) || errors.Is(ended, ErrReplaced) {
+		if _, ended := s.installed(patient, key); errors.Is(ended, ErrWithdrawn) || errors.Is(ended, ErrReplaced) || errors.Is(ended, ErrKeyUnknown) {
 			return nil, nil, ended // just now, and its file was deleted at once
 		}
 		if ctx.Err() == nil {
