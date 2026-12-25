@@ -229,6 +229,11 @@ export function formatMoneyProto(m: MoneyLike): string {
   return formatMoney(moneyMajorUnits(m), moneyCurrency(m));
 }
 
+/** An amount of the ledger of ADR 0004: a whole number of 0.000000001 $GRID. */
+export function formatLedgerGrid(amount: string): string {
+  return formatMoney(Number(amount) / 1_000_000_000, "GRID");
+}
+
 /**
  * Format a numeric $GRID amount with up to 4 fractional digits (the
  * token is 6-decimal on Solana but UI fidelity below 4dp is noise).

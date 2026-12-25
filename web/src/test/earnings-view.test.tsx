@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { EarningsView } from "@/app/provider/earnings/view";
+import type { EarningBuild, OwnerEarnings } from "@/lib/types";
 
 /** The answer per path; none means that the server does not answer. */
 let answers: Record<string, unknown>;
@@ -10,71 +11,184 @@ const asked: string[] = [];
 vi.mock("@/lib/api", () => ({
   browserApi: () => ({
     get: async (url: string) => {
-      const path = url.split("?")[0];
-      asked.push(path);
-      if (!(path in answers)) throw new Error("no answer");
-      return answers[path];
+      asked.push(url);
+      const answer = answers[url] ?? answers[url.split("?")[0]];
+      if (!answer) throw new Error("no answer");
+      return answer;
     },
   }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
-const grid = (n: number) => ({ currency: "GRID", micros: String(n * 1_000_000) });
-const card = async (label: string) =>
-  (await screen.findByText(label)).parentElement!.parentElement!;
+const EARNINGS = "/api/v1/provide/earnings";
+const BUILDS = "/api/v1/provide/earnings/builds";
+const PAYOUT = "7f0c1d52-0b0e-4a37-8f7b-2f2f3f1f9a01";
+const sum = (builds: number, grid: number) => ({ builds, amount: String(grid * 1_000_000_000) });
+const build = (id: string, more: Partial<EarningBuild> = {}): EarningBuild => ({
+  build_id: id,
+  provider_id: "11111111-1111-4111-8111-111111111111",
+  minutes: 4,
+  amount: "1700000000",
+  state: "payable",
+  closed_at: "2026-12-20T10:00:00Z",
+  payable_from: "2026-12-21T10:00:00Z",
+  ...more,
+});
+
+let earnings: OwnerEarnings;
 
 beforeEach(() => {
   asked.length = 0;
+  earnings = {
+    network: "devnet",
+    share: 85,
+    earned: sum(9, 15.3),
+    held: sum(0, 0),
+    waiting: sum(2, 3.4),
+    payable: sum(3, 5.1),
+    in_payout: sum(0, 0),
+    paid: sum(4, 6.8),
+    next_payable_at: "2026-12-28T10:00:00Z",
+    stopped: false,
+    payouts: [],
+  };
   answers = {
     "/api/v1/provide/dashboard": { has_provider: true },
-    "/api/v1/provide/earnings/summary": {
-      summary: {
-        totalEarned: grid(7),
-        last30d: grid(2),
-        pendingPayout: grid(3),
-        settledGrid: grid(4),
-        settledBuilds: "5",
-        lifetimeWorkloads: "12",
-      },
-    },
-    "/api/v1/provide/earnings": {
-      summary: {
-        totalEarned: grid(2),
-        byWorkloadType: { WORKLOAD_TYPE_BANDWIDTH: grid(2) },
-      },
-    },
+    [EARNINGS]: earnings,
+    [BUILDS]: { builds: [build("build-new")], more: false },
   };
 });
 
 describe("EarningsView", () => {
-  it("shows what is recorded and says that paying out is not open yet", async () => {
+  it("shows what is earned, waiting, payable and paid, each with its builds", async () => {
     render(<EarningsView />);
-    expect(await screen.findByText("Bandwidth")).toBeInTheDocument();
-    expect(await card("Recorded so far")).toHaveTextContent(/7 \$GRID.*12 jobs/);
-    expect(await card("Last 30 days")).toHaveTextContent(/2 \$GRID/);
-    expect(await card("Recorded, not paid out")).toHaveTextContent(/3 \$GRID/);
-    expect(await card("Sent in earlier tests")).toHaveTextContent(
-      /4 \$GRID.*Test tokens for 5 builds/,
+    await screen.findByText("15.3 $GRID");
+    expect(screen.getByText("15.3 $GRID").parentElement).toHaveTextContent("9 builds");
+    expect(screen.getByText("3.4 $GRID").parentElement).toHaveTextContent(
+      /2 builds, the next from .*28/,
     );
-    expect(screen.getByText("Paying out is not open yet.")).toBeInTheDocument();
+    expect(screen.getByText("5.1 $GRID").parentElement).toHaveTextContent("3 builds");
+    expect(screen.getByText("6.8 $GRID").parentElement).toHaveTextContent("4 builds");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Payouts")).toBeNull();
   });
 
-  it("draws no chart, names no date, and offers no way to be paid", async () => {
+  it("says the share, that it has no value, and that paying out is not open yet", async () => {
     const { container } = render(<EarningsView />);
-    await screen.findByText("Bandwidth");
-    expect(container.querySelector("svg")).toBeNull();
-    expect(container).not.toHaveTextContent(
-      new RegExp(`next payout|withdraw|payout method|${new Date().getFullYear()}`, "i"),
+    await screen.findByText("15.3 $GRID");
+    expect(container).toHaveTextContent("Paying out is not open yet.");
+    expect(container).toHaveTextContent(/You earn 85 % .* without value/);
+    expect(container).toHaveTextContent("A build on your own Mac earns nothing.");
+  });
+
+  it("names the state of every build", async () => {
+    answers[BUILDS] = {
+      builds: [
+        build("b1", { state: "waiting" }),
+        build("b2", { state: "refunded", amount: "0" }),
+        build("b3", { state: "own", amount: "0", minutes: 1 }),
+        build("b4", { state: "held" }),
+        build("b5", { state: "unknown" }),
+      ],
+      more: false,
+    };
+    render(<EarningsView />);
+    expect((await screen.findByText("b1")).parentElement).toHaveTextContent(
+      /4 minutes.*Can be paid out from .*21/,
     );
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(asked.sort()).toEqual(Object.keys(answers).sort());
+    expect(screen.getByText("b2").parentElement).toHaveTextContent("Refunded to the customer");
+    expect(screen.getByText("b3").parentElement).toHaveTextContent(
+      /0 \$GRID1 minuteb3Your own build, earns nothing/,
+    );
+    expect(screen.getByText("b4").parentElement).toHaveTextContent("Held back");
+    expect(screen.getByText("b5").parentElement).toHaveTextContent("Being checked");
+  });
+
+  it("shows a payout with its transaction, and the builds in it", async () => {
+    earnings.payouts = [
+      {
+        id: PAYOUT,
+        wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+        builds: 4,
+        amount: "6800000000",
+        created_at: "2026-12-22T10:00:00Z",
+        paid_at: "2026-12-22T10:01:00Z",
+        signature: "5sig/natureOfTheTransfer",
+      },
+      {
+        id: "7f0c1d52-0b0e-4a37-8f7b-2f2f3f1f9a02",
+        wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+        builds: 1,
+        amount: "11000000000",
+        created_at: "2026-12-21T10:00:00Z",
+        returned_at: "2026-12-21T10:01:00Z",
+        return_reason: "the wallet cannot take it",
+      },
+    ];
+    answers[`${BUILDS}?payout=${PAYOUT}`] = {
+      builds: [build("in-the-payout", { state: "paid" })],
+      more: false,
+    };
+    const { container } = render(<EarningsView />);
+    expect(await screen.findByRole("link", { name: /transaction/ })).toHaveAttribute(
+      "href",
+      "https://explorer.solana.com/tx/5sig%2FnatureOfTheTransfer?cluster=devnet",
+    );
+    expect(container).toHaveTextContent("Your wallet app may not list this test token yet.");
+    expect(container).toHaveTextContent(
+      "Not sent: the wallet cannot take it. It can be paid out again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "4 builds" }));
+    expect(await screen.findByText("in-the-payout")).toBeInTheDocument();
+    expect(screen.queryByText("build-new")).toBeNull();
+  });
+
+  it("goes on after the last build shown, and begins again with another state", async () => {
+    answers[BUILDS] = { builds: [build("b1"), build("b2")], more: true };
+    answers[`${BUILDS}?before=b2`] = { builds: [build("b3")], more: false };
+    answers[`${BUILDS}?state=paid`] = { builds: [], more: false };
+    render(<EarningsView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show older builds" }));
+    expect(await screen.findByText("b3")).toBeInTheDocument();
+    expect(screen.getByText("b1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show older builds" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Paid" }));
+    expect(await screen.findByText("No builds here.")).toBeInTheDocument();
+    expect(screen.queryByText("b1")).toBeNull();
+    expect(asked.at(-1)).toBe(`${BUILDS}?state=paid`);
+  });
+
+  it("tells an owner whose payouts are stopped", async () => {
+    earnings.stopped = true;
+    earnings.held = sum(3, 5.1);
+    earnings.payable = sum(0, 0);
+    render(<EarningsView />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Payouts to you are stopped");
+    expect(screen.getByText("5.1 $GRID").parentElement).toHaveTextContent("3 builds");
   });
 
   it("shows a dash and not a zero when the server does not answer", async () => {
     answers = { "/api/v1/provide/dashboard": { has_provider: true } };
     const { container } = render(<EarningsView />);
     expect(await screen.findByText("The server did not answer.")).toBeInTheDocument();
-    expect(await card("Recorded so far")).toHaveTextContent("—");
+    expect(screen.getAllByText("—")).toHaveLength(4);
     expect(container).not.toHaveTextContent(/\d \$GRID/);
+  });
+
+  it("keeps the earnings of an owner who has no machine any more", async () => {
+    answers["/api/v1/provide/dashboard"] = { has_provider: false };
+    render(<EarningsView />);
+    expect(await screen.findByText("15.3 $GRID")).toBeInTheDocument();
+  });
+
+  it("invites who has no machine and no earnings to pair one", async () => {
+    answers["/api/v1/provide/dashboard"] = { has_provider: false };
+    earnings.earned = sum(0, 0);
+    render(<EarningsView />);
+    await waitFor(() =>
+      expect(screen.getByText(/once a provider is paired/)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Builds")).toBeNull();
   });
 });
