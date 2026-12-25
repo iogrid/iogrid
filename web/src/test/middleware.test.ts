@@ -85,6 +85,7 @@ describe("the page of a demo", () => {
       "style-src 'self' 'nonce-N'",
       "img-src 'self'",
       "font-src 'self'",
+      "manifest-src 'self'",
       "connect-src https://build.example wss://build.example",
       "base-uri 'none'",
       "form-action 'none'",

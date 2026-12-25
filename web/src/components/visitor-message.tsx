@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import { useTitle } from "@/lib/use-title";
+
 /**
  * The part of the page that had the focus is gone when this one comes. So the focus goes to
  * its heading, and a screen reader reads it.
@@ -18,9 +20,7 @@ export function FocusedHeading({ children, className }: { children: React.ReactN
 
 /** One thing that a page for a visitor has to say, and what he can do now. */
 export function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
-  React.useEffect(() => {
-    document.title = `${title} — iogrid`; // he may be in another tab
-  }, [title]);
+  useTitle(title); // he may be in another tab
   return (
     <div className="container-page max-w-3xl py-16 sm:py-24">
       <FocusedHeading className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</FocusedHeading>

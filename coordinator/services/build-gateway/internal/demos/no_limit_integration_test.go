@@ -140,6 +140,73 @@ func TestLink_OwnLimits(t *testing.T) {
 	}
 }
 
+// The maker of a link gives it other limits while a phone of it runs, and takes them back.
+func TestLink_OtherLimits(t *testing.T) {
+	e := newEnv(t)
+	l, reference := e.link(maker)
+	kept := func() *time.Time {
+		t.Helper()
+		b, err := e.builds.Get(bg, maker, l.BuildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.KeepUntil
+	}
+	d := e.start(reference)
+	epoch := e.running(d)
+	renewed := func() int {
+		t.Helper()
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+		if a.State.State != Running {
+			t.Fatalf("%+v", a)
+		}
+		return a.IdleSeconds
+	}
+	if idle := renewed(); idle != builds.NoTimeLimit {
+		t.Fatalf("ends without a touch after %d seconds, and nobody has said so", idle)
+	}
+	last := time.Now().Add(48 * time.Hour).Truncate(time.Second)
+	for range 2 { // the answer can be lost
+		n, err := e.pod().SetLimits(bg, maker, l.BuildID, l.ID, OwnLimits{IdleSeconds: 900, Starts: 1, ExpiresAt: &last})
+		if err != nil || *n.IdleSeconds != 900 || *n.StartsLeft != 1 || !n.ExpiresAt.Equal(last) || n.App != l.App || n.URL != "" {
+			t.Fatalf("%+v, %v", n, err)
+		}
+	}
+	if idle := renewed(); idle != 900 {
+		t.Errorf("the phone that runs ends after %d seconds without a touch, want 900", idle)
+	}
+	if at := kept(); at == nil || !at.Equal(last) {
+		t.Errorf("the app is kept until %v, want %v", at, last)
+	}
+	n, err := e.pod().SetLimits(bg, maker, l.BuildID, l.ID, OwnLimits{})
+	if err != nil || n.IdleSeconds != nil || n.StartsLeft != nil || n.ExpiresAt != nil {
+		t.Errorf("%+v, %v", n, err)
+	}
+	if idle := renewed(); idle != builds.NoTimeLimit {
+		t.Errorf("still ends after %d seconds without a touch", idle)
+	}
+	if at := kept(); at == nil || !at.Equal(builds.KeepForGood) {
+		t.Errorf("the app is kept until %v", at)
+	}
+
+	_, err = e.pod().SetLimits(bg, maker, l.BuildID, l.ID, OwnLimits{IdleSeconds: minIdle - 1})
+	refused(t, "59 seconds", err, errOwnLimits)
+	_, err = e.pod().SetLimits(bg, other, l.BuildID, l.ID, OwnLimits{IdleSeconds: 900})
+	refused(t, "the link of somebody else", err, ErrNoLink)
+	if idle := renewed(); idle != builds.NoTimeLimit {
+		t.Errorf("a refused call has set %d seconds", idle)
+	}
+	e.sql(`UPDATE build_gateway_demo_links SET expires_at = now() - interval '1 second'`)
+	_, err = e.pod().SetLimits(bg, maker, l.BuildID, l.ID, OwnLimits{})
+	refused(t, "a link whose last day is over", err, ErrNoLink)
+	e.sql(`UPDATE build_gateway_demo_links SET expires_at = $1`, builds.KeepForGood)
+	if err := e.pod().EndLink(bg, maker, l.BuildID, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.pod().SetLimits(bg, maker, l.BuildID, l.ID, OwnLimits{})
+	refused(t, "a link that has ended", err, ErrNoLink)
+}
+
 // What the link of the release before had, it keeps: its maker was told so. Its phone has no
 // limit all the same.
 func TestLink_OfTheReleaseBefore(t *testing.T) {
@@ -243,6 +310,25 @@ func TestHTTP_Phones(t *testing.T) {
 	_, reference, _ := strings.Cut(link["url"].(string), "#")
 	d := e.start(reference)
 	mine, foreign := bearer("key-of-maker"), bearer("key-of-other")
+	one := links + "/" + link["id"].(string)
+	for name, c := range map[string]struct {
+		body   string
+		header map[string]string
+		want   int
+	}{
+		"other limits without a key":              {`{}`, nil, 401},
+		"other limits with somebody else's key":   {`{}`, foreign, 404},
+		"other limits without a body":             {``, mine, 400},
+		"other limits with a word nobody knows":   {`{"idle":900}`, mine, 400},
+		"other limits, one of them out of bounds": {`{"idle_seconds":5}`, mine, 400},
+	} {
+		if code, no, _ := (call{"PUT", one, c.body, c.header}).to(h); code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, no, c.want)
+		}
+	}
+	if code, l, _ := (call{"PUT", one, `{"idle_seconds":900}`, mine}).to(h); code != 200 || l["idle_seconds"] != 900.0 || l["starts_left"] != nil || l["expires_at"] != nil || l["url"] != nil {
+		t.Errorf("%d %v", code, l)
+	}
 	if code, _, _ := (call{"GET", "/v1/demos", "", nil}).to(h); code != 401 {
 		t.Errorf("the list without a key: %d", code)
 	}

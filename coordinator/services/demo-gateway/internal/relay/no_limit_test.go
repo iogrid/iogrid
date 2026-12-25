@@ -47,6 +47,32 @@ func TestNoTimeLimit(t *testing.T) {
 	})
 }
 
+// The maker of the link says while the phone runs that it ends without a touch. Nobody is on the
+// page: a forgotten phone ends so. It counts from then on, however long the phone has run.
+func TestIdle_SetWhileItRuns(t *testing.T) {
+	e := newEnv(t)
+	p := e.pod()
+	v, d := e.running(p, p)
+	time.Sleep(6 * second)
+	e.gate.do(func() { e.gate.answer.IdleSeconds = 60 })
+	e.eventually("the warning", v.has(`"t":"warning","reason":"idle"`))
+	if v.has(`"reason":"none"`)() {
+		t.Error("a warning is taken back")
+	}
+	e.gate.do(func() { e.gate.answer.IdleSeconds = 0 })
+	e.eventually("no warning any more", v.has(`"t":"warning","reason":"none"`))
+	if err := d.show(2, false, 100); err != nil {
+		t.Fatal(err)
+	}
+	_ = v.conn.Close(websocket.StatusGoingAway, "")
+	set := time.Now()
+	e.gate.do(func() { e.gate.answer.IdleSeconds = 5 })
+	e.endsWith(control.Idle)
+	if d := time.Since(set); d < 4*second {
+		t.Errorf("it ended after %v, want five seconds from then on", d)
+	}
+}
+
 // He closes the page of an app that runs, and comes again. All the time the device goes on, and he
 // has the picture again.
 func TestClosedPage(t *testing.T) {

@@ -28,7 +28,7 @@ test.afterEach(({}, info) => {
 
 const glass = (page: Page) => page.getByRole("application", { name: "Screen of Shop" });
 const isOn = (page: Page, way: "direct" | "through iogrid", timeout = 15_000) =>
-  expect(page.locator("p", { has: page.getByRole("timer") }).first(), "the page says which way it is").toContainText(`Connection: ${way}`, { timeout });
+  expect(page.locator("p", { hasText: "Connection:" }), "the page says which way it is").toContainText(`Connection: ${way}`, { timeout });
 
 /** What the glass shows now, and where that came from. */
 const look = (page: Page) =>
@@ -98,7 +98,7 @@ async function visit(browser: Browser, { platform = "ios", owner = {}, before = 
   await expect(glass(page)).toBeVisible({ timeout: 30_000 });
   /** `did`: so many things he has done, and the machine has done each of them once. */
   const end = async (did?: number) => {
-    await page.getByRole("button", { name: "End", exact: true }).click();
+    await page.getByRole("button", { name: "End the demo" }).click();
     await page.getByRole("button", { name: "End it" }).click();
     await expect(page.getByRole("heading", { name: "You have ended the demo." })).toBeVisible();
     expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
@@ -207,7 +207,7 @@ test("taps while the ways change", async ({ browser }) => {
    * through. What is more waits there, with the words about the ways behind it, and is lost when he ends the demo.
    */
   const until = async (way: "direct" | "through iogrid") => {
-    const now = page.locator("p", { has: page.getByRole("timer") }).first();
+    const now = page.locator("p", { hasText: "Connection:" });
     for (const from = Date.now(); !(await now.textContent())?.includes(`Connection: ${way}`); taps++) {
       expect(Date.now() - from, `${way} at last`).toBeLessThan(20_000);
       await sleep(Math.max(0, next - Date.now()));

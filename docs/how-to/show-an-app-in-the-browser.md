@@ -49,6 +49,15 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
    | `starts` | how often the link can be started, 1 to 1000000 |
    | `expires_at` | its last day, such as `"2027-03-31T00:00:00Z"` |
 
+   You can also do that later, for a link that you have given away. This ends a phone that somebody has forgotten:
+
+   ```sh
+   curl -sS -X PUT -H "Authorization: Bearer $IOGRID_API_KEY" --data '{"idle_seconds": 900}' \
+     "https://build.iogrid.org/v1/builds/$BUILD_ID/demo-links/$LINK_ID"
+   ```
+
+   A phone of this link that runs now takes it over within ten seconds, and counts from then on.
+
 3. **Know what your app gives away.** The phone says that it is at a made-up place. But every server that your app calls sees
    the address of the line at which the Mac stands, and so its region. When your app shows that, or something that depends on
    it, such as prices of a country, your visitor sees it too. And his browser learns that address when it is
@@ -61,6 +70,7 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 |---|---|
 | `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
 | `GET /v1/builds/{id}/demo-links` | the links of a build with the limits that you have set, without their `url`. `ended_why: "app_does_not_start"`: see below |
+| `PUT /v1/builds/{id}/demo-links/{link}` | gives a link other limits, all three at once: what you leave out has none any more. `200` with the link; `404` when it is over |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
 | `GET /v1/demos` | your phones that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
 | `DELETE /v1/demos/{id}` | ends one of them: `204`, also when it has ended already |
@@ -84,21 +94,38 @@ a new link.
 
 ## What your visitor sees
 
-A page that tells what happens. Nothing starts before he presses **Start**. Then he waits for a
+A page that tells what happens. Nothing starts before he presses **Start** (**Open** on a phone). Then he waits for a
 Mac, and reads how many visitors and builds are before him: while we have one Mac, builds go
-first. He also sees for how long he has waited, and how long the start can take: up to 4 minutes
-today. The page says less by itself when the last starts were faster. He taps and swipes with
+first. In the line he also reads for how long he has waited, and how long the start can take: up
+to 4 minutes today, and less by itself when the last starts were faster. Nobody knows how long the
+line takes, so there is no time for it. As soon as a Mac works for him, a bar fills: it names the
+steps (fresh machine, phone starts, app installs, app opens) and says about how long the rest takes.
+Then he taps and swipes with
 the mouse or a finger, types, turns the phone, and starts the app again. The page
 works with a keyboard alone: after **Tap with keys** the arrow keys move a point over the
 picture, Enter taps there, and Shift with an arrow swipes. What is *inside* the picture cannot
 be read by a screen reader: it is a film of your app, so describe the app to a visitor who does
 not see.
 
+### On a phone
+
+There the app has the whole screen, from the first tap on. He sees **Open** and one line about his internet address, then the
+bar, then your app and nothing else: no website around it, no page that scrolls. His fingers belong to the app, two of them too.
+
+- **The menu** lies behind one half-transparent dot at the edge, which he can move. In it: **Turn**, **Use your own
+  keyboard**, **Start the app again**, **Full screen** where his browser has it, which way the picture takes, and **End the
+  demo**. On an Android phone also **Back**, and his own back gesture does the same.
+- **The keyboard** is the one of the simulated phone. It comes with a tap on a field, as in any app.
+- **Without the bars of the browser:** Chrome on Android hides them when he taps **Open**. Safari on an iPhone lets no page do
+  that. Who puts the page on his Home Screen and opens it there has no bars.
+- **When he turns his phone,** the simulated one turns too, if your app can. The picture is never stretched and never cut: where
+  the shapes differ, the edges of the picture go on in its own colours.
+
 ### The direct way
 
 The picture begins through our service. Meanwhile his browser and the machine on the Mac look for a direct way to each other
 (WebRTC), and when there is one, picture and fingers take it: nothing makes a detour through our servers any more, so the app
-answers sooner. He has to do nothing for it, and neither do you. The page says which way it is:
+answers sooner. He has to do nothing for it, and neither do you. Beside the name of the app, on a phone in the menu, the page says which way it is:
 `direct` or `through iogrid`. Where his network does not allow it, everything stays as it is, and when the direct way breaks in
 the middle, the picture goes on through our service within two seconds. The limits of a demo are the same on both ways.
 

@@ -73,6 +73,18 @@ func (o OwnLimits) wrong(now time.Time) bool {
 		o.ExpiresAt != nil && (!o.ExpiresAt.After(now) || o.ExpiresAt.Year() >= builds.KeepForGood.Year())
 }
 
+// stored is what the table says for them.
+func (o OwnLimits) stored() (expires time.Time, starts int, idle *int) {
+	expires, starts = builds.KeepForGood, cmp.Or(o.Starts, manyStarts)
+	if o.ExpiresAt != nil {
+		expires = *o.ExpiresAt
+	}
+	if o.IdleSeconds > 0 {
+		idle = &o.IdleSeconds
+	}
+	return expires, starts, idle
+}
+
 // setLimits takes the two limits from the table, where each of them always has a value.
 func (l *Link) setLimits(expires time.Time, starts int) {
 	if expires.Before(builds.KeepForGood) {
@@ -123,13 +135,8 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 	}
 	reference, hash := newKey()
 	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
-	expires, starts := builds.KeepForGood, cmp.Or(own.Starts, manyStarts)
-	if own.ExpiresAt != nil {
-		expires = *own.ExpiresAt
-	}
-	if own.IdleSeconds > 0 {
-		l.IdleSeconds = &own.IdleSeconds
-	}
+	expires, starts, idle := own.stored()
+	l.IdleSeconds = idle
 	if b.Platform == builds.PlatformAndroid {
 		l.Note = linkNoteAndroid
 	}
@@ -209,22 +216,58 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, ended_at, ended_why
-  FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
+SELECT `+linkColumns+` FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	links, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (l Link, err error) {
-		var expires time.Time
-		var starts int
-		err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.EndedAt, &l.EndedWhy)
-		l.setLimits(expires, starts)
-		return l, err
-	})
+	links, err := pgx.CollectRows(rows, scanLink)
 	if links == nil {
 		links = []Link{}
 	}
 	return links, err
+}
+
+const linkColumns = `id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, ended_at, ended_why`
+
+func scanLink(row pgx.CollectableRow) (l Link, err error) {
+	var expires time.Time
+	var starts int
+	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.EndedAt, &l.EndedWhy)
+	l.setLimits(expires, starts)
+	return l, err
+}
+
+// SetLimits gives a link other limits, all three at once: what own leaves out has none from now
+// on, as when a link is made. A phone of the link that runs hears of idle_seconds with the next
+// renewal of its lease. A link that is over stays over.
+func (s *Service) SetLimits(ctx context.Context, workspaceID, buildID, id string, own OwnLimits) (*Link, error) {
+	if own.wrong(time.Now()) {
+		return nil, errOwnLimits
+	}
+	expires, starts, idle := own.stored()
+	rows, err := s.pool.Query(ctx, `
+UPDATE build_gateway_demo_links SET expires_at = $4, starts_left = $5, idle_seconds = $6
+ WHERE id = $1 AND workspace_id = $2 AND build_id = $3 AND ended_at IS NULL AND expires_at > now()
+RETURNING `+linkColumns, id, workspaceID, buildID, expires, starts, idle)
+	if err != nil {
+		return nil, err
+	}
+	l, err := pgx.CollectExactlyOneRow(rows, scanLink)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoLink
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Its app is kept as long as the link lives, so now for longer or for less long. When this
+	// fails the caller asks again, and the same call does the rest.
+	if err := s.keep(ctx, buildID); errors.Is(err, builds.ErrNoSuchFile) {
+		return nil, ErrAppGone
+	} else if err != nil {
+		return nil, err
+	}
+	s.log.Info("demo link has other limits", slog.String("link_id", l.ID), slog.String("build_id", l.BuildID), slog.String("workspace_id", workspaceID))
+	return &l, nil
 }
 
 // Phone is a demo as the one who pays for it sees it.
