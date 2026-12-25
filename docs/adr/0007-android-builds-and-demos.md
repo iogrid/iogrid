@@ -6,7 +6,8 @@ Date: 2026-12-25. Issue #904. Builds on [ADR 0001](./0001-ios-build-isolation.md
 [`docs/contracts/builds-v1`](../contracts/builds-v1/README.md) and [`docs/contracts/demo-v1`](../contracts/demo-v1/README.md#which-phone).
 
 **Marks.** READ = in our code on `main` at 0fa840ec, or on the page named, on 25 December 2026. MEASURED = tried. INFERRED = concluded.
-**No Android machine has run on a provider's Mac yet.** What waits for that trial stands under "Not met yet".
+**The machine has run on a real Mac** (M4, 25 December 2026): made in 2 minutes, started in 4 to 7 s, a Gradle app in Java built in 15 s and one with C++ in 42 s,
+both with Google's x86-64 programs under Rosetta, and a demo with its first picture after 13 s and 30 pictures a second. What is still open stands under "Not met yet".
 
 ## Context
 
@@ -134,8 +135,7 @@ M1 runs no 32-bit code.
 
 ## Not met yet
 
-- **The trial on the Mac:** Tart with this Debian, its `binder`, Android and an app in it, Softnet with Linux, and Rosetta under Gradle, CMake and the NDK. If the phone does not start there, tests and demos
-  wait and builds go on. If Rosetta does not work, builds go to a macOS machine (section 1).
+- **An M1 with 16 GB:** the trial ran on an M4 with 24 GB. The times above are its times.
 - **Pictures and film of a test that failed** need results of a command that failed. That is a change of ADR 0003 for both platforms, not on `main` yet.
 - **No Google services in the phone:** no push, no sign-in with Google, no maps, no purchases. Video inside an app may stay black (READ redroid-doc, pull request 939).
 - `registered` says `unknown` until we have a key for Google's question about it.

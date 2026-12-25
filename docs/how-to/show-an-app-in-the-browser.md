@@ -8,8 +8,7 @@ works and why: [ADR 0006](../adr/0006-demo-in-the-browser.md).
 An app for Android runs on an Android phone there. This page holds for it too, but for step 1 and
 [what is different](./build-an-android-app.md#show-it-in-the-browser).
 
-Demos are switched off until one has worked on a real Mac. Until then every call here answers
-`503 switched_off`. The website has no button for it: there is no page of a build yet (#868).
+An answer `503 switched_off` means that demos are switched off for the moment. The website has no button for it: there is no page of a build yet (#868).
 
 ## Make the link
 

@@ -92,8 +92,7 @@ All options are in the text at the top of [`cmd/iogrid/build.go`](../../cmd/iogr
 ## Show the app in the browser
 
 An app for the simulator can be tried by others in a browser, without an iPhone: ask for a link
-to the finished build ([how](./show-an-app-in-the-browser.md)). It is switched off until the first
-demo has worked on a real Mac.
+to the finished build ([how](./show-an-app-in-the-browser.md)).
 
 ## From GitHub Actions
 
