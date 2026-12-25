@@ -138,8 +138,41 @@ jobs:
         run: go test ./...
 
   # The files that are tested, packed and published below are the ones of this job.
+  # What a Mac puts into its image for Android orders. The program of a release names this file by its checksum; one that no tag
+  # made names none, because there is nothing to fetch.
+  phone:
+    name: the phone of Android orders
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      FILE: iogrid-phone-linux-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: demo-device/go.mod
+          cache-dependency-path: demo-device/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - id: pack
+        name: Pack it
+        run: |
+          env -u ANDROID_HOME bash demo-device/kit-android.sh --phone "$FILE"
+          echo "sha256=$(sha256sum "$FILE" | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iogrid-phone
+          path: ${{ env.FILE }}
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
+    needs: phone
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -177,7 +210,13 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
+          PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
         run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test -n "$PHONE_SHA256"
+            export IOGRID_PHONE_SHA256="$PHONE_SHA256"
+            export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
+          fi
           # In this folder, so that the target goes to the toolchain that
           # rust-toolchain.toml names.
           rustup target add ${{ matrix.target }}
@@ -379,7 +418,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: "{iogridd-*,packages-*}"
+          pattern: "{iogridd-*,packages-*,iogrid-phone}"
           path: files
           merge-multiple: true
       - name: Checksums
