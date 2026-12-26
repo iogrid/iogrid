@@ -13,6 +13,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -323,6 +324,14 @@ SELECT md5(n::text), link_id, 'b', 'a', 'App ' || n, 'com.example.n' || n, 1 FRO
 type keeper struct {
 	*builds.Service
 	fails bool
+	looks func(build string)
+}
+
+func (k keeper) Get(ctx context.Context, workspace, id string) (*builds.Build, error) {
+	if k.looks != nil {
+		k.looks(id)
+	}
+	return k.Service.Get(ctx, workspace, id)
 }
 
 func (k keeper) Keep(ctx context.Context, id string, until *time.Time) error {
@@ -414,6 +423,80 @@ func TestWhole_AFileThatIsGone(t *testing.T) {
 	m := e.opened(p, base, Choice{})
 	if _, files := e.sent(m.demo); len(files) != 5 {
 		t.Errorf("it opens with %d files", len(files))
+	}
+}
+
+// Nothing but its owner deletes a phone that stays. The file of its only app is gone, he does what its card says, and just then the
+// new file cannot be kept: his phone is there afterwards, with all that he had saved, and it opens as soon as he has added the app.
+func TestWhole_AddsTheGoneAppAgain(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	p := e.android()
+	e.closed(p, base, "what he has done in it")
+	old := func() {
+		e.sql(`UPDATE build_gateway_phones SET created_at = now() - interval '9 days'`)
+		e.sweep()
+	}
+	was := e.get(p).Data
+	e.lost(p.Apps[0].BuildID)
+	old()
+	sent, err := e.send(ours, "shop.apk", apkOf("Shop", "2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.noKeep = true
+	_, err = e.pod().AddApp(bg, ours, p.ID, NewApp{BuildID: sent.BuildID})
+	if e.noKeep = false; err == nil {
+		t.Fatal("added")
+	}
+	for _, what := range []string{"after the sweep", "after the next one"} {
+		old()
+		if len(e.list(ours)) != 1 {
+			t.Fatalf("%s: the phone is gone, with all that he had saved", what)
+		}
+		now := e.get(p)
+		if now.Data == nil || *now.Data != *was || len(now.Apps) != 1 || !now.Apps[0].NotInstalled {
+			t.Errorf("%s: %+v, saved is %+v", what, now.Apps, now.Data)
+		}
+	}
+	if now := e.added(p, "shop.apk", apkOf("Shop", "3")); now.Apps[0].ID != p.Apps[0].ID || now.Apps[0].NotInstalled {
+		t.Errorf("%+v", now.Apps)
+	}
+	if got := e.opened(p, base, Choice{}).fetch(); got.status != 200 || got.body != "what he has done in it" {
+		t.Errorf("it opens with %d %q", got.status, got.body)
+	}
+}
+
+// Its owner has added a newer version of the app before the service says that the file of the old one is gone.
+func TestWhole_ANewerOneIsNotMissing(t *testing.T) {
+	e := newEnv(t)
+	p := e.android()
+	d := e.open(p)
+	e.come(d)
+	e.lost(p.Apps[0].BuildID)
+	var once sync.Once
+	e.looks = func(build string) {
+		if build == p.Apps[0].BuildID {
+			once.Do(func() { e.added(p, "shop.apk", apkOf("Shop", "2")) })
+		}
+	}
+	e.round(d)
+	e.eventually("the end of the opening", func() bool {
+		return one[bool](e, `SELECT status = 'ended' FROM build_gateway_demos WHERE id = $1`, d.ID)
+	})
+	if now := e.get(p); now.Apps[0].BuildID == p.Apps[0].BuildID || now.Apps[0].NotInstalled {
+		t.Errorf("%+v", now.Apps)
+	}
+}
+
+// A temporary phone has one opening, and what is added is there at the next one.
+func TestWhole_ATemporaryOneTakesNoOtherApp(t *testing.T) {
+	e := newEnv(t)
+	p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
+	_, err := e.add(p, "cinema.apk", apkOf("Cinema", "1"))
+	e.refusedAs(err, "phone_temporary")
+	if now := e.get(p); !slices.Equal(names(now), []string{"Shop"}) {
+		t.Errorf("%v", names(now))
 	}
 }
 

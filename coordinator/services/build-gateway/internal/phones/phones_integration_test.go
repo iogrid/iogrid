@@ -55,8 +55,9 @@ type env struct {
 	noAndroid bool
 	places    int // for phones at a time; 0 is the default, one
 	whole     []string
-	appsMost  int64 // of all apps of a phone together
-	noKeep    bool  // the results of a build cannot be kept
+	appsMost  int64              // of all apps of a phone together
+	noKeep    bool               // the results of a build cannot be kept
+	looks     func(build string) // before the service looks for a build
 
 	data    *s3artifact.InMemory // of the phones
 	real    s3artifact.Storage   // in its place
@@ -101,7 +102,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
-		Pool: e.pool, Builds: keeper{e.builds, e.noKeep}, On: !e.off, Whole: e.whole, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
+		Pool: e.pool, Builds: keeper{e.builds, e.noKeep, e.looks}, On: !e.off, Whole: e.whole, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
 		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places, Apps: e.appsMost},
 	}
 	if e.noAndroid {
@@ -758,11 +759,39 @@ func TestMake_WithoutItsApp(t *testing.T) {
 		t.Error("the app is not kept yet")
 	}
 	e.sql(`UPDATE build_gateway_phones SET app_kept = FALSE, created_at = now() - interval '2 minutes'`)
-	if err := e.podWith(failing{e.demos(), demos.ErrAppGone}, secret).Sweep(bg); err != nil {
-		t.Fatal(err)
+	// The file is gone meanwhile. The phone stays, and the next sweep does not look for it again.
+	for range 2 {
+		if err := e.podWith(failing{e.demos(), demos.ErrAppGone}, secret).Sweep(bg); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, err = e.pod().Get(bg, ours, p.ID)
-	refused(t, "a phone whose app is gone", err, ErrNoPhone)
+	if e.get(p); !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) {
+		t.Error("each sweep looks for a file that is gone")
+	}
+}
+
+// opens is the service of a phone that somebody opens in another window while it is still being made.
+type opens struct {
+	*demos.Service
+	open func()
+}
+
+func (o opens) KeepApps(context.Context, string) error {
+	o.open()
+	return errors.New("the store is away")
+}
+
+// Making it says that it did not work, and yet he uses it already: it is not taken away from him.
+func TestMake_OpenedMeanwhile(t *testing.T) {
+	e := newEnv(t)
+	build := e.built(builds.PlatformAndroid, ours)
+	_, err := e.podWith(opens{e.demos(), func() { e.open(&e.list(ours)[0]) }}, secret).Make(bg, ours, NewPhone{BuildID: build})
+	if err == nil {
+		t.Fatal("made")
+	}
+	if all := e.list(ours); len(all) != 1 || all[0].State != Running {
+		t.Errorf("%+v", all)
+	}
 }
 
 // What a phone can be made with, and what not.

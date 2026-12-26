@@ -267,7 +267,7 @@ func (s *Service) promote(ctx context.Context) error {
 		} else if errors.Is(err, builds.ErrTooMuchStored) {
 			err = s.end(ctx, c.id, NoRoom)
 		} else if errors.As(err, &gone) {
-			err = errors.Join(s.missing(ctx, gone.id), s.end(ctx, c.id, AppGone))
+			err = errors.Join(s.missing(ctx, gone.id, gone.build), s.end(ctx, c.id, AppGone))
 		} else if final(err) {
 			err = s.end(ctx, c.id, StartFailed)
 		} else {

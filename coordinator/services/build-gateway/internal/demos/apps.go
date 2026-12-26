@@ -359,41 +359,44 @@ func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[
 
 // KeepApps keeps the results that the apps of an owned link are in, for as long as it needs them. It may be repeated. An app whose
 // file is gone already stays on the list, or the next opening would delete what is saved of it: its owner has to say so himself.
-// ErrAppGone: that is so with all of them.
+// The card names it. ErrAppGone: that is so with all of them.
 func (s *Service) KeepApps(ctx context.Context, link string) error {
 	all, err := s.AppsOf(ctx, []string{link})
 	if err != nil {
 		return err
 	}
-	var gone []string
+	gone := 0
 	for _, a := range all[link] {
-		if err := s.KeepApp(ctx, a.BuildID); errors.Is(err, ErrAppGone) {
-			gone = append(gone, a.ID)
-		} else if err != nil {
+		err := s.KeepApp(ctx, a.BuildID)
+		if errors.Is(err, ErrAppGone) {
+			gone++
+			err = s.missing(ctx, a.ID, a.BuildID)
+		}
+		if err != nil {
 			return err
 		}
 	}
-	if len(gone) == len(all[link]) {
+	if gone == len(all[link]) {
 		return ErrAppGone
 	}
-	return s.missing(ctx, gone...)
+	return nil
 }
 
-// missing says on the card which apps did not get onto the phone.
-func (s *Service) missing(ctx context.Context, apps ...string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE WHERE id = ANY($1)`, apps)
+// missing says on the card that an app did not get onto the phone, unless its owner has sent another version of it meanwhile.
+func (s *Service) missing(ctx context.Context, app, build string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE WHERE id = $1 AND build_id = $2`, app, build)
 	return err
 }
 
 // goneApp is the error of an order that has no file for one of the apps of a whole phone.
-type goneApp struct{ id, app string }
+type goneApp struct{ id, build, app string }
 
 func (g goneApp) Error() string { return "the file of " + g.app + " is gone" }
 
 // goneIs names the app when that is what err says.
 func goneIs(a listedApp, err error) error {
 	if errors.Is(err, ErrAppGone) || errors.Is(err, builds.ErrNotFound) {
-		return goneApp{a.ID, a.App}
+		return goneApp{a.ID, a.Build, a.App}
 	}
 	return err
 }
