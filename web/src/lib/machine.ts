@@ -174,6 +174,14 @@ export function machineNow(
         next: "If it stays so, run there: iogridd status",
       };
     }
+    if (says.renews) {
+      return {
+        label: "Takes over your change",
+        tone: "waits",
+        why: "The last build there goes to its end, and open phones are saved. Until then it gets nothing new.",
+        next: "Then the program starts again with what you have chosen.",
+      };
+    }
     const space = tooLittle(says.cannot_build);
     if (space) {
       return { label: "Needs more room", tone: "waits", why: makeRoom(space), next: COUNTS_DOWN };
@@ -193,6 +201,17 @@ export function machineNow(
         tone: "bad",
         why: `What it says: ${says.cannot_build}`,
         next: "It tries again by itself. To read more, run there: iogridd status",
+      };
+    }
+    // It goes on with Android while the iPhone waits.
+    const waits = tooLittle(says.cannot_fetch);
+    if (waits) {
+      return {
+        label: checked ? "Ready for Android" : "Ready for public builds",
+        tone: checked ? "good" : "waits",
+        ready: checked,
+        why: `Android works. The iPhone has no room yet. ${makeRoom(waits)}`,
+        next: COUNTS_DOWN,
       };
     }
     return {
@@ -219,7 +238,7 @@ export function machineNow(
     tone: "waits",
     ...(cannotBuild(p) ?? {
       why: "Building apps for customers is switched off on it. That is the work that is paid.",
-      next: "To switch it on, run this on the Mac:",
+      next: "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
       switchOn: true,
     }),
   };

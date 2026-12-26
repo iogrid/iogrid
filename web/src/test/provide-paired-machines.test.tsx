@@ -170,7 +170,7 @@ describe("PairedMachinesCard", () => {
       /needs a Mac with an Apple chip.*Only another Mac can earn/, false],
     ["an old macOS", host({ osVersion: "macOS 14.6 Sonoma" }),
       /it has macOS 14, and 15 or newer is needed.*Update macOS/, true],
-    ["a no to builds", host({}), /switched off on it.*To switch it on, run this on the Mac/, true],
+    ["a no to builds", host({}), /switched off on it.*To switch it on, click the ioGrid icon.*run this on the Mac/, true],
     ["a no to builds, and nothing known of the Mac", { ...mac, capabilities: lent, hostInfo: { platform: "PLATFORM_MACOS" } },
       /switched off on it/, true],
     ["no Mac", host({ platform: "PLATFORM_LINUX" }), /Today only a Mac earns/, false],
@@ -220,6 +220,21 @@ describe("PairedMachinesCard", () => {
       expect(container).toBeEmptyDOMElement();
     }
   });
+});
+
+it("goes on with Android while the iPhone has no room", () => {
+  const one = { [ID]: { cannot_build: "", cannot_fetch: "too little space: 49 GB free, 123 GB needed" } };
+  const page = render(<PairedMachinesCard providers={[mac]} states={{}} macs={one} nowMs={NOW} />).container;
+  expect(badge()).toHaveTextContent("Ready for Android");
+  expect(page).toHaveTextContent("The iPhone has no room yet. It needs 123 GB free, and this Mac has 49: make 74 GB free.");
+});
+
+it("says that a Mac takes over a change", () => {
+  const one = { [ID]: { cannot_build: "it takes over your new choice when the last customer has ended", renews: true } };
+  const page = render(<PairedMachinesCard providers={[mac]} states={{}} macs={one} nowMs={NOW} />).container;
+  expect(badge()).toHaveTextContent("Takes over your change");
+  expect(page).toHaveTextContent("The last build there goes to its end, and open phones are saved.");
+  expect(page).not.toHaveTextContent("What it says");
 });
 
 it("says how much room a Mac still needs", () => {

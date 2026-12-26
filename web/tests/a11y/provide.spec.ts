@@ -276,21 +276,26 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await context.close();
 });
 
-test("WCAG 2.2 AA — /provider, the question before a machine is removed", async ({ page, context }) => {
+test("WCAG 2.2 AA — /provider, the questions before a machine changes", async ({ page, context }) => {
   await asOwner(page, context);
   for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/provider");
     // By keyboard alone, and back.
-    const opener = page.getByRole("button", { name: "Remove this machine: Mac with M4" });
-    await opener.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Remove Mac with M4 from your account?" })).toBeFocused();
-    await scan(page, `the question, ${colorScheme}, ${width}`);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByRole("button", { name: "Keep it" }).press("Enter");
-    await expect(opener).toBeFocused();
+    for (const [button, question, no] of [
+      ["Switch off iPhone on Mac with M4", "Switch off iPhone on Mac with M4?", "Keep it on"],
+      ["Remove this machine: Mac with M4", "Remove Mac with M4 from your account?", "Keep it"],
+    ] as const) {
+      const opener = page.getByRole("button", { name: button });
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { name: question })).toBeFocused();
+      await scan(page, `${question} ${colorScheme}, ${width}`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.getByRole("button", { name: no, exact: true }).press("Enter");
+      await expect(opener).toBeFocused();
+    }
   }
 });
 

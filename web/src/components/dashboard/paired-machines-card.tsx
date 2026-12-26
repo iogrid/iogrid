@@ -5,16 +5,18 @@ import Link from "next/link";
 import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
 import { BuildCheck, RemoveMachine } from "@/components/dashboard/machine-actions";
+import { MachineServices } from "@/components/dashboard/machine-services";
 import { CommandBox } from "@/components/ui/command-box";
-import { isMac, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
+import { isMac, isStopped, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
 import { inUse, NOTHING_RUNS } from "@/lib/running";
 import { cn } from "@/lib/utils";
 import type { GetCurrentStateResponse, MacSays, ProviderDashboard, ProviderRef, RunningNow } from "@/lib/types";
 
 /**
  * The machines of the owner (#318): what each can do now, what is missing, what its owner
- * does next, whether ioGrid has checked it, the way to remove it, and in small print what it is. Nothing is rendered without a machine: the way to add
- * one stands elsewhere (#313).
+ * does next, what it does for others and the way to switch that off, whether ioGrid has checked
+ * it, the way to remove it, and in small print what it is. Nothing is rendered without a
+ * machine: the way to add one stands elsewhere (#313).
  */
 export interface PairedMachinesCardProps {
   providers: ProviderRef[] | null | undefined;
@@ -112,6 +114,9 @@ function Machine({
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
+      {now.off || isStopped(provider) ? null : (
+        <MachineServices provider={provider} name={name} says={says} onChange={onChange} />
+      )}
       {now.off ? null : <BuildCheck provider={provider} onChange={onChange} />}
       {usage ? (
         <p className="text-muted-foreground">

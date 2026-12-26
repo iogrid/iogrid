@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import "@testing-library/jest-dom/vitest";
 import { PairedMachinesCard } from "@/components/dashboard/paired-machines-card";
 import { OWNER_TERMS_VERSION } from "@/content/owner-terms";
-import type { ProviderRef } from "@/lib/types";
+import type { MacSays, ProviderRef } from "@/lib/types";
 
 const sent: [method: string, path: string, body?: unknown][] = [];
 let answer: () => Promise<void>;
@@ -96,6 +96,70 @@ describe("the check of a Mac", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("That did not work: the service is busy");
     expect(button("Ask for the check")).toBeEnabled();
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a Mac does for others", () => {
+  const both = { ...mac.capabilities, androidBuildEnabled: true };
+  const card = (says: MacSays | undefined, more: Partial<ProviderRef> = {}) => (
+    <PairedMachinesCard providers={[{ ...mac, ...more }]} macs={says ? { [ID]: says } : {}} onChange={onChange} />
+  );
+  const section = () => screen.queryByRole("region", { name: "What it does for others" });
+
+  it("is switched off here, and the Mac takes it over by itself", async () => {
+    const { rerender } = render(card({ cannot_build: "", hears: true }, { capabilities: both }));
+    expect(section()).toHaveTextContent(/iPhone is on.*Android is on/);
+    expect(section()).not.toHaveTextContent("only at the Mac itself");
+    fireEvent.click(button("Switch off iPhone on Studio-Mac"));
+    expect(sent).toEqual([]);
+    const question = screen.getByRole("region", { name: "Switch off iPhone on Studio-Mac?" });
+    expect(screen.getByRole("heading", { name: /^Switch off iPhone/ })).toHaveFocus();
+    for (const words of [
+      "no more builds of iPhone apps",
+      "A build that runs there goes to its end. An open phone is saved first",
+      "up to 85 GB",
+      "again only at the Mac itself",
+    ]) {
+      expect(question).toHaveTextContent(words);
+    }
+    fireEvent.click(button("Switch it off"));
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(sent).toEqual([["POST", `${PATH}/switch-off`, { platforms: ["ios"] }]]);
+
+    rerender(card({ cannot_build: "", hears: true, renews: true }, { capabilities: both }));
+    expect(section()).toHaveTextContent(/iPhone is on and goes off.*Android is on/);
+    expect(screen.queryByRole("button", { name: /^Switch off iPhone/ })).toBeNull();
+    expect(button("Switch off Android on Studio-Mac")).toBeEnabled();
+
+    const android = { ...both, iosBuildEnabled: false };
+    rerender(card({ cannot_build: "", hears: true }, { capabilities: android }));
+    expect(section()).toHaveTextContent(/iPhone is off.*Android is on/);
+    expect(section()).toHaveTextContent(/You switch on only at the Mac itself.*nobody who has got into your account.*iogridd connect/);
+    expect(screen.queryByRole("button", { name: /switch on/i }), "there is no such button").toBeNull();
+    // It was switched on again at the Mac, and something else changes now.
+    rerender(card({ cannot_build: "", hears: true, renews: true }, { capabilities: both }));
+    expect(section()).toHaveTextContent(/iPhone is on\s*Switch off/);
+  });
+
+  it("stays on when he keeps it, and when it did not work", async () => {
+    answer = () => Promise.reject(new Error("no answer"));
+    render(card({ cannot_build: "", hears: true }));
+    fireEvent.click(button("Switch off iPhone on Studio-Mac"));
+    fireEvent.click(button("Switch it off"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That did not work: no answer");
+    fireEvent.click(button("Keep it on"));
+    expect(button("Switch off iPhone on Studio-Mac")).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, MacSays | undefined, Partial<ProviderRef>]>([
+    ["an older program", { cannot_build: "" }, {}],
+    ["a Mac that says nothing now", undefined, {}],
+    ["one that is off", { cannot_build: "", hears: true }, { lastSeenAt: "2026-01-01T00:00:00Z" }],
+    ["one that ioGrid has stopped", { cannot_build: "", hears: true }, { status: "PROVIDER_STATUS_SUSPENDED" }],
+  ])("has no switch for %s", (_, says, more) => {
+    render(card(says, more));
+    expect(section()).toBeNull();
   });
 });
 

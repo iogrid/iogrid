@@ -215,7 +215,8 @@ function Choose({
         )}
         <p className="text-sm text-muted-foreground">
           {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
-          time: click the ioGrid icon at the top of this Mac’s screen.
+          time: click the ioGrid icon at the top of this Mac’s screen. Off also works under “Your
+          machines”, from any device.
         </p>
         {mac.iphone === "own" ? (
           <div className={box}>
@@ -442,7 +443,7 @@ function Room({ machine }: { machine: string }) {
   const { value } = useFresh<ProviderDashboard>("/api/v1/provide/dashboard", LIVE_MS);
   const [was, setWas] = React.useState(false);
   const says = value?.macs?.[machine];
-  const space = tooLittle(says?.cannot_build);
+  const space = tooLittle(says?.cannot_build) ?? tooLittle(says?.cannot_fetch);
   if (space && !was) setWas(true);
   if (!space && !(was && says)) return null;
   return (
