@@ -133,8 +133,8 @@ test("Apple: the form of another site brings somebody new to the page where she 
   expect(cookies.filter((c) => c.sameSite === "None").map((c) => c.name)).toEqual(["iogrid.callback-url"]);
   expect(cookies.find((c) => c.name.endsWith("session-token"))).toMatchObject({ sameSite: "Lax", httpOnly: true });
 
-  await page.getByLabel("Label").fill("a key");
-  await page.getByRole("button", { name: "Create key" }).click();
+  await page.getByLabel("What is the new key for?").fill("a key");
+  await page.getByRole("button", { name: "Make a key" }).click();
   await expect(page.getByTestId("api-keys-list")).toContainText("a key");
 
   // Apple says the name once. In another browser, and with another address, it is the same person.

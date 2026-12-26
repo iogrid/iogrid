@@ -55,7 +55,7 @@ export function Frame({ me, children }: { me: string; children: React.ReactNode 
   );
 }
 
-const HERE = { [PLACES.macs]: "macs", [PLACES.phones]: "phones", "/show": "phones", [PLACES.balance]: "balance" } as const;
+const HERE = { [PLACES.macs]: "macs", [PLACES.phones]: "phones", "/show": "phones", "/builds": "phones", [PLACES.balance]: "balance" } as const;
 
 function MyBar({ away }: { away: boolean }) {
   const path = usePathname();

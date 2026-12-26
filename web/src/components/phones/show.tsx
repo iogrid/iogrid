@@ -5,7 +5,8 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, atMost, Button, ButtonLink, Choice, Choices, Decide, Details, LinkBox, Row, Rows, short, Stepper, Still } from "@/design";
+import { Once } from "@/components/once";
+import { AppSign, atMost, Button, ButtonLink, Choice, Choices, Decide, Details, Row, Rows, short, Stepper, Still } from "@/design";
 import { listLinks, makeLink, type Allows, type ShownLink } from "@/lib/links";
 import { billingOf, inMinutes, KIND, listApps, phonesOf, why, type PhoneApp, type Phones, type Sent } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
@@ -347,8 +348,6 @@ interface MadeLink {
 /** The link is made: its address stands here, once. */
 function Made({ workspace, name, url, limited, platform }: MadeLink & { workspace: string }) {
   const title = React.useRef<HTMLHeadingElement>(null);
-  const field = React.useRef<HTMLInputElement>(null);
-  const [copied, setCopied] = React.useState<"yes" | "no">();
   // The second press of a double one was meant for "Make the link". It leads nowhere.
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => {
@@ -356,22 +355,6 @@ function Made({ workspace, name, url, limited, platform }: MadeLink & { workspac
     const timer = setTimeout(() => setReady(true), 1_000);
     return () => clearTimeout(timer);
   }, []);
-  React.useEffect(() => {
-    if (copied === "no") field.current?.select();
-  }, [copied]);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied("yes");
-    } catch {
-      setCopied("no");
-    }
-  };
-  const send = () =>
-    navigator.share({ title: name, url }).catch((e: unknown) => {
-      // He has closed the sheet of his device: that is no mistake.
-      if (!(e instanceof DOMException && e.name === "AbortError")) void copy();
-    });
   return (
     <Place>
       <section className="head field night">
@@ -383,22 +366,7 @@ function Made({ workspace, name, url, limited, platform }: MadeLink & { workspac
             <p className="lead" style={{ margin: "0.875rem 0 1.5rem" }}>
               Whoever opens it has {name} on a phone in the browser. No account, nothing to install.
             </p>
-            <LinkBox address={url.replace(/^https?:\/\//, "")}>
-              <Button small onClick={() => void copy()}>
-                {copied === "yes" ? "Copied" : "Copy"}
-              </Button>
-            </LinkBox>
-            <p role="status" className={copied ? "small" : "vh"} style={{ marginTop: copied ? 10 : 0 }}>
-              {copied === "yes" ? "Copied. Now send it to somebody." : copied === "no" ? "Your browser did not copy it. Mark this line and copy it yourself:" : ""}
-            </p>
-            {copied === "no" ? <input ref={field} className="inp" readOnly value={url} aria-label="The link" onFocus={(e) => e.target.select()} style={{ marginTop: 8 }} /> : null}
-            {typeof navigator.share === "function" ? (
-              <p style={{ marginTop: 18 }}>
-                <Button wide onClick={() => void send()}>
-                  Send
-                </Button>
-              </p>
-            ) : null}
+            <Once text={url} shows={url.replace(/^https?:\/\//, "")} label="The link" then="Copied. Now send it to somebody." sends={name} />
             <p className="small soft" style={{ marginTop: 14 }}>
               <b style={{ color: "var(--fg)" }}>Copy it now: we show it only once.</b> My phones says how often it was opened and what that cost, and ends it{limited ? " before its limit" : ""}.
             </p>

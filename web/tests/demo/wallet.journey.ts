@@ -134,15 +134,17 @@ test("a note of what did not work can be read and closed, and the frame is calle
   for (const colorScheme of ["light", "dark"] as const) {
     const { context, page } = await whoHas({ grid: 5 });
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    for (const path of ["/builds", "/you"]) {
-      await page.goto(`${web.site}${path}`);
-      const note = page.locator("[data-sonner-toast]").first(); // the keys, or the ways to sign in, do not answer here
-      await expect(note).toHaveCSS("opacity", "1");
-      expect(await wrong(page), `${colorScheme} ${path}`).toEqual([]);
-      const notes = await page.locator("[data-sonner-toast]").count();
-      await note.getByRole("button", { name: "Close toast" }).click();
-      await expect(page.locator("[data-sonner-toast]")).toHaveCount(notes - 1);
-    }
+    await page.goto(`${web.site}/builds`);
+    await expect(page.getByText("Your builds cannot be shown right now. They are not lost.")).toBeVisible();
+    await expect(page.getByText("Your keys cannot be shown right now.")).toBeVisible();
+    expect(await wrong(page), `${colorScheme} /builds`).toEqual([]);
+    await page.goto(`${web.site}/you`);
+    const note = page.locator("[data-sonner-toast]").first(); // the ways to sign in do not answer here
+    await expect(note).toHaveCSS("opacity", "1");
+    expect(await wrong(page), `${colorScheme} /you`).toEqual([]);
+    const notes = await page.locator("[data-sonner-toast]").count();
+    await note.getByRole("button", { name: "Close toast" }).click();
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(notes - 1);
     await context.close();
   }
 });

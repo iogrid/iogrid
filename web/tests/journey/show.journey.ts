@@ -102,8 +102,23 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await page.getByRole("dialog", { name: "End the link to Shop?" }).getByRole("button", { name: "End the link" }).click();
   await expect(page.getByText("The link to Shop is ended.")).toBeVisible();
 
-  // He has no GRID yet, and is told so before he makes one. Then it goes in one press.
-  await page.goto(`${grid.webUrl}/show`);
+  // His builds say what became of them, and lead on. A key is made, shown once and ended.
+  await page.goto(`${grid.webUrl}/builds`);
+  const builds = page.getByRole("list", { name: "Builds" }).getByRole("listitem");
+  await expect(builds).toHaveCount(1);
+  await expect(builds).toContainText("app for Android");
+  await expect(builds).toContainText(/Done\. Its file stays here.*from main/);
+  await page.getByLabel("What is the new key for?").fill("a tool");
+  await page.getByRole("button", { name: "Make a key" }).click();
+  await expect(page.getByRole("group", { name: "The key “a tool”" })).toBeVisible();
+  await looksRight(page, "0-builds");
+  await page.getByRole("button", { name: "End it a tool" }).click();
+  await looksRight(page, "0-end-a-key");
+  await page.getByRole("dialog").getByRole("button", { name: "End the key" }).click();
+  await expect(page.getByText("No key yet")).toBeVisible();
+
+  // He has no GRID yet, and is told so before he makes a link. Then it goes in one press.
+  await builds.getByRole("link", { name: /^Show it to others/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: /^Show app-release-unsigned to others$/ })).toBeVisible();
   await expect(page.getByText("You have no GRID for this now.")).toBeVisible();
   const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
@@ -129,7 +144,8 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toMatch(new RegExp(`^${grid.webUrl}/demo#[\\w.-]{20,}$`));
   const secret = new URL(link).hash.slice(1);
-  expect(page.url()).toBe(`${grid.webUrl}/show`);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(new URL(page.url()).pathname).toMatch(/^\/show\/[0-9a-f-]+$/);
   await page.getByRole("link", { name: "Done" }).click();
   await expect(list.getByRole("listitem")).toContainText(["Shop, not opened yet"]);
   await expect(list).toContainText("The link works until you end it.");
