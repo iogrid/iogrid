@@ -289,12 +289,17 @@ func TestScreenLock(t *testing.T) {
 	first.phone.Say("lock", "1234")
 	first.phone.Say("lock is open", "yes")
 	first.ends(`{"last_save":1}`)
-	second := home(t, service, apps(theApp, films))
+	next := theApp
+	next.Version = 2
+	second := home(t, service, apps(next, films))
 	if !strings.Contains(second.log.String(), "its owner has set a screen lock") || has(second.phone, "am start") {
 		t.Error("the program tries to get past the lock")
 	}
-	if is := second.phone.Asks("apps"); is != "com.example.shop org.example.films" {
-		t.Errorf("the phone has %q", is)
+	if is, icons := second.phone.Asks("apps"), second.phone.Asks("icon list"); is != "com.example.shop org.example.films" || !strings.Contains(icons, "org.example.films/") {
+		t.Errorf("behind the lock the phone has %q, and the icons\n%s", is, icons)
+	}
+	if is := second.phone.Asks("version of com.example.shop"); is != "2" {
+		t.Errorf("behind the lock its next version does not come: it has %q", is)
 	}
 	second.send(linkMessage(1, badLink))
 	second.until("a link has to wait for him", isLinked(1, wire.Failed))
@@ -305,7 +310,7 @@ func TestScreenLock(t *testing.T) {
 	if said := second.log.String(); strings.Contains(said, "may not be in this save") {
 		t.Error("nothing of his has begun, so nothing is missing in the save")
 	}
-	third := home(t, service, apps(theApp, films))
+	third := home(t, service, apps(next, films))
 	third.phone.Say("lock is open", "yes")
 	third.send(`{"t":"button","name":"home"}`)
 	third.ends(`{"last_save":1}`)

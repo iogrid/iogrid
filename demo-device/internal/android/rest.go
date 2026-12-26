@@ -37,14 +37,16 @@ const files = "com.android.documentsui"
 // Questions to Android: who would open?
 const (
 	icons    = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
-	homes    = "--query-flags 0xC0000 -a android.intent.action.MAIN -c android.intent.category.HOME" // also those that begin only when the lock is open
+	homes    = "-a android.intent.action.MAIN -c android.intent.category.HOME"
 	settings = "-a android.settings.SETTINGS"
 	page     = "-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.org/"
 	dials    = "-a android.intent.action.DIAL -d tel:1"
 )
 
+// who asks also for those that begin only when the owner has opened his screen lock (the flags): without them Android names none of them before,
+// as if they were not in the phone.
 func (p *Phone) who(ctx context.Context, question string) ([]string, error) {
-	said, err := adb(ctx, time.Minute, "shell", "cmd package query-activities --components "+question)
+	said, err := adb(ctx, time.Minute, "shell", "cmd package query-activities --components --query-flags 0xC0000 "+question)
 	if err != nil {
 		return nil, err
 	}

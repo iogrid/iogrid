@@ -196,6 +196,15 @@ func (g *green) switches() []oneSwitch {
 	shell := func(order string) func(*trial) error {
 		return func(*trial) error { _, err := adb("shell", order); return err }
 	}
+	locks := func(order string) func(*trial) error {
+		return func(*trial) error {
+			said, err := adb("shell", "locksettings "+order)
+			if err == nil && !strings.Contains(said, " set to ") {
+				err = fmt.Errorf("there is no lock: %.200q", said)
+			}
+			return err
+		}
+	}
 	is := func(order string) func() string {
 		return func() string { said, err := inRoot(order); return fmt.Sprintf("%.200q %v", said, err) }
 	}
@@ -208,20 +217,20 @@ func (g *green) switches() []oneSwitch {
 			return err
 		}, is: is("cmd connectivity airplane-mode; settings get global airplane_mode_on")},
 		{what: "he switches \"USB debugging\" off", does: shell("settings put global adb_enabled 0"), is: is("settings get global adb_enabled")},
-		{what: "he sets a screen lock with numbers", does: shell("locksettings set-pin " + pin), first: g.unlocks("with-a-screen-lock", func(v *visit) {
+		{what: "he sets a screen lock with numbers, and a new app comes while it is locked", fresh: true, more: true, does: locks("set-pin " + pin), first: g.unlocks("with-a-screen-lock", func(v *visit) {
 			for _, at := range [][2]float64{{0.22, 0.349}, {0.5, 0.349}, {0.78, 0.349}, {0.22, 0.494}, {0.78, 0.783}} { // 1 2 3 4 and the arrow, measured on a picture
 				v.press(at[0], at[1])
 				time.Sleep(300 * time.Millisecond)
 			}
-		}), is: is("locksettings clear --old " + pin)},
-		{what: "he sets a screen lock with letters, and types them on his computer", does: shell("locksettings set-password " + letters),
+		})},
+		{what: "the same with letters, and he types them on his computer", fresh: true, more: true, does: locks("set-password " + letters),
 			first: g.unlocks("with-letters", func(v *visit) {
 				v.send(fmt.Sprintf(`{"t":"text","text":%q}`, letters))
 				time.Sleep(time.Second)
 				g.shot("the-letters-are-typed")
 				v.send(`{"t":"key","key":"enter"}`)
-			}), is: is("locksettings clear --old " + letters)},
-		{what: "he erases all data", last: true, does: func(*trial) error {
+			})},
+		{what: "he erases all data", fresh: true, last: true, does: func(*trial) error {
 			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground")
 			return err
 		}},
