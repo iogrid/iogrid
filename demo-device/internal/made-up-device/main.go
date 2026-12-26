@@ -10,6 +10,8 @@
 //
 // With an .apk for its app it is a phone with Android: Back leads to `start`, and Home does nothing.
 //
+// A phone that stays goes on with the part that it showed at its last save (stay.go).
+//
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
 //
@@ -111,6 +113,8 @@ type device struct {
 	did   int
 	types bool // the keyboard is there
 
+	stay    *stay            // nil when nothing of it is kept
+	saves   <-chan time.Time // something was done since the last save
 	opened  <-chan time.Time // the app starts again, and is there then
 	visitor row              // what he does, one after the other
 	between row              // what the two ways have to say
@@ -212,6 +216,10 @@ func run() error {
 	if err != nil {
 		return errors.New("DEMO_SECONDS is not a number")
 	}
+	address, phoneKey := os.Getenv("PHONE_DATA_URL"), os.Getenv("PHONE_KEY")
+	if err := os.Unsetenv("PHONE_KEY"); err != nil {
+		return err
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
 	ctx, cancelTime := context.WithTimeout(ctx, time.Duration(seconds+60)*time.Second)
@@ -221,6 +229,15 @@ func run() error {
 		android: filepath.Ext(app) == ".apk", state: "running", line: line.New(os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), 20*time.Second)}
 	d.ways = direct.New(reached{d}, func(format string, args ...any) { log.Printf("made-up device: "+format, args...) })
 	defer d.ways.Close()
+	err = d.lives(ctx, address, phoneKey)
+	if d.stay != nil { // whatever has ended it, it is saved
+		err = errors.Join(err, d.stay.end(context.WithoutCancel(ctx), d))
+	}
+	return err
+}
+
+// lives until the visit is over, on as many connections as that takes.
+func (d *device) lives(ctx context.Context, address, phoneKey string) (err error) {
 	for {
 		d.conn, err = d.line.Connect(ctx, func(context.Context, []byte) bool {
 			d.ways.Heard()
@@ -233,6 +250,14 @@ func run() error {
 			return err
 		}
 		log.Print("made-up device: connected")
+		if d.stay == nil {
+			if d.stay, err = stays(ctx, address, phoneKey); err != nil {
+				return err
+			}
+			if d.stay != nil && d.parts[d.stay.data.Shows+" "+d.kind] != nil {
+				d.name = d.stay.data.Shows
+			}
+		}
 		err = d.serve(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -300,7 +325,15 @@ func (d *device) serve(ctx context.Context) error {
 			log.Printf("made-up device: this connection is over after %d pictures and %d events", d.shown, d.did)
 			return err
 		case <-does:
-			err = d.visitor.do(ctx)
+			before := d.did
+			if err = d.visitor.do(ctx); d.stay != nil && d.did > before {
+				d.saves = time.After(saveAfter)
+			}
+		case <-d.saves:
+			d.saves = nil
+			if err := d.stay.save(ctx, d, time.Now().Add(5*time.Second)); err != nil {
+				log.Printf("made-up device: not saved: %v", err) // the next one, or the one at the end
+			}
 		case <-d.between.more:
 			err = d.between.do(ctx)
 		case <-d.opened:

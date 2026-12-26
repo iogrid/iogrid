@@ -144,7 +144,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones/apps/[0-9a-f]{32}$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones/(apps/[0-9a-f]{32}|[0-9a-f]{32}/openings/[0-9]{1,18}/(begin|data|done))$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -316,6 +316,7 @@ expect fail "an HTTPRoute that forgets the links of demos" "does not publish /v1
 for more in 'PathPrefix, value: /internal}=/internal' 'PathPrefix, value: /}=/' 'PathPrefix, value: /v1/install-links}=/v1/install-links' \
   'PathPrefix, value: /v1/installs/current}=/v1/installs/current/' \
   'PathPrefix, value: /v1/phones}=/v1/phones' \
+  'RegularExpression, value: "^/v1/phones/[0-9a-f]{32}/openings/[0-9]+/[a-z]+$"}=/v1/phones/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/openings/0/a' \
   'Exact, value: /healthz}=/healthz' 'Exact, value: /readyz}=/readyz' 'Exact, value: /metrics}=/metrics' 'PathPrefix, value: /debug}=/debug' \
   'RegularExpression, value: "^/internal/v1/builds/[0-9a-f]{32}/heartbeat$"}=/internal/v1/builds/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/heartbeat' \
   'RegularExpression, value: "^/v1/demos/[^/]+/hold$"}=/v1/demos/a/hold' \

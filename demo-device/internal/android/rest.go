@@ -116,8 +116,11 @@ func (p *Phone) Rest(ctx context.Context) error {
 	if _, err := p.Root(ctx, 2*time.Minute, script); err != nil {
 		return err
 	}
-	if err := p.anew(ctx, before); err != nil {
-		return err
+	// In a phone whose data is kept all of them are off since its first day, and its interface began without them.
+	if len(off) > 0 {
+		if err := p.anew(ctx, before); err != nil {
+			return err
+		}
 	}
 	if err := p.closed(ctx); err != nil {
 		return fmt.Errorf("the rest of the phone cannot be closed, so there is no demo: %w", err)

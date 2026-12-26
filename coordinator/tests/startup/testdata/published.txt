@@ -88,6 +88,10 @@ build-gateway POST /v1/demos/{id}/state fault
 build-gateway GET /v1/demos fault
 build-gateway DELETE /v1/demos/{id} fault
 build-gateway PUT /v1/phones/apps/{link} 401 x
+build-gateway POST /v1/phones/{link}/openings/{number}/begin fault {"key_sha256":"0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}
+build-gateway GET /v1/phones/{link}/openings/{number}/data fault
+build-gateway PUT /v1/phones/{link}/openings/{number}/data 400 x
+build-gateway POST /v1/phones/{link}/openings/{number}/done fault {"last_save":0}
 
 demo-gateway GET /v1/demos/{id}/view 101 {"t":"view","key":"{secret}"}
 demo-gateway GET /v1/demos/{id}/device fault

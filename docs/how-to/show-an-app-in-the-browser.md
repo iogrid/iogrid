@@ -22,7 +22,14 @@ works for you, and goes on until you press **Pause**, also when you close the pa
 the phone is paused by itself, and the button leads to the page where you buy tokens. A paused phone costs nothing and stays until you delete it;
 after that you can bring it back for 7 days.
 
-What you do in the phone is not kept yet: each time its app starts fresh. The rest of this page is about links for others.
+**What you do in the phone is kept.** It is saved when you pause it, and every 5 minutes while you use it. The next time it opens as you left it,
+perhaps on another Mac: with your sign-ins, your settings and your files. The card says when it was saved last. When a Mac stops without a
+word, you lose what you did since then, and read that too. Of an iPhone the data of your app is kept, but no photos, nothing from Safari and not what
+the app was allowed. For each phone we also keep the version before: when a phone does not start with the last one, its page offers you that one. We store it
+all encrypted. The Mac belongs to a member of ioGrid and we have checked it, but while your phone is open its owner could look into it: use no real
+passwords there. A phone that you made as a temporary one keeps nothing.
+
+Where we do not keep the data of phones, the page says so, and the app starts fresh each time. The rest of this page is about links for others.
 
 ## Make the link
 

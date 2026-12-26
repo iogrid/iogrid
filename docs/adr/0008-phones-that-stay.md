@@ -5,8 +5,8 @@ machine per order), [ADR 0003](./0003-ios-build-delivery.md) (order, trusted Mac
 holds), [ADR 0006](./0006-demo-in-the-browser.md) (picture, relay, links) and [ADR 0007](./0007-android-builds-and-demos.md) (Android).
 
 **Marks.** READ = in our code or records on `main` at 267918225, or on the page named, on 25 and 26 December 2026. MEASURED = tried on a
-real Mac, in the record named. INFERRED = concluded, nobody has tried it. ASSUMED = a number that we chose. **Piece 1 is built**
-(section 10), the others are not. What has to be measured first stands under "Not met yet".
+real Mac, in the record named. INFERRED = concluded, nobody has tried it. ASSUMED = a number that we chose. **Pieces 1 to 3 are
+built, and of piece 5 the saving while a phone runs** (sections 10 and 11), the others are not. What has to be measured first stands under "Not met yet".
 
 ## Context
 
@@ -86,10 +86,10 @@ border keeps the way open). Guests with accounts only (whoever shows an app to a
 | What is kept, packed | 0.6 MB for the app, its folder and the keychain; the whole phone 832 MB | 2.9 MB for the whole data partition (28 to 32 MB unpacked) |
 | Sign-in, setting and file in a fresh machine | all three there, on the other Mac too | both there (sign-in and the last note) |
 | From the ready phone to the phone with its data | 49 to 52 s, of them 30 to 33 s for installing the app | start with the data 11 to 18 s |
-| The phone stands still for a copy while it is used | not measured | 0.16 s |
+| The phone stands still for a copy while it is used | 0.08 s | 0.15 s |
 | Last note before a quick stop | not measured | kept |
 
-So the iPhone keeps the app and its data (`iphone-1`), not the whole phone.
+So of an iPhone the app's data is kept (`iphone-1`), not the whole phone. The app itself comes with every order.
 
 **The default is C.** The phone stays, the machine does not: the rule "a fresh machine for each order, deleted afterwards" holds as before,
 and a home can end, sell or restart its Mac without a customer losing his phone.
@@ -110,8 +110,8 @@ it saves like every other phone.
 
 | Recipe | Content | Why |
 |---|---|---|
-| `android-1` | `/data` with owners, rights and attributes, without what Android makes again (compiled code, caches, our own file for the installation). And the key with which our machine signs an unsigned app | Android's own border between system and user. Without the key an update of such an app would be refused |
-| `iphone-1` | for each app that its owner installed: the package, its data folder, its groups; and the simulator's keychain | small, and it goes into a phone with a newer iOS as after an update of the system. Not kept: photos, Safari, settings |
+| `android-1` | `/data` with owners, rights and attributes, without what Android makes again (compiled code, caches, our own file for the installation). In the head of the package the key with which our machine signs an unsigned app | Android's own border between system and user. Without the key an update of such an app would be refused |
+| `iphone-1` | the app's data folder, its shared folders with their names, and the simulator's keychain. Not the app: it comes with the order | small, and it goes into a phone with a newer iOS as after an update of the system. Not kept: photos, Safari, the settings of iOS, and what the app was allowed (camera, notifications): it asks again |
 | `iphone-2`, later | the device folder of the simulator as a whole | keeps everything. To be used when its size is measured: 1 GB needs 400 s at 20 Mbit/s of a home's line |
 
 An older recipe stays readable for as long as one phone has it (**tolerant reader**). Data goes to the same or a newer system, never to an
@@ -127,9 +127,9 @@ back only when a command ended well.
 right and its opening is still the newest: then one row changes from the old version to the new one. The version before stays until the
 next one. When saving fails the phone opens with the version before, and the page says with its time what is lost.
 
-**Saving while it runs,** every few minutes (ASSUMED: 5) when something was touched, limits what a Mac that vanishes takes along. The
-state is that of a phone whose battery died: whole files, taken at one moment (to be measured: `docker pause` for Android, a snapshot of the
-disk for the iPhone). Before that piece is there, the page says since when nothing has been saved.
+**Saving while it runs,** every 5 minutes (ASSUMED) when something was touched, limits what a Mac that vanishes takes along. The
+state is that of a phone whose battery died: whole files, of one moment, without what an app had only in its memory. For that the phone stands
+still for a moment (`docker pause`, `SIGSTOP`; MEASURED above), so no snapshot of the disk is needed.
 
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the
@@ -146,9 +146,8 @@ does not speak of it.
 
 - **Running time, built.** Each opening is an order. It holds a **slice** of its price ahead, and `build-gateway` renews the slice before it is used up
   (**quota renewal**, as in prepaid credit control, RFC 8506); what was used is charged, the rest goes back at the end. The slice is an inner step
-  and never an end that somebody sees. The workspace of the phone pays. Charged are the started minutes from its first picture on ([ADR 0004](./0004-paying-for-builds.md), section 4).
-  *To come:* from the **first picture** to the end of the visit, for starting, putting data in and saving are ours; an opening without a picture is
-  free then.
+  and never an end that somebody sees. The workspace of the phone pays. Charged are the started minutes from its first picture until somebody ends it, or something
+  else does ([ADR 0004](./0004-paying-for-builds.md), section 4). So the start, putting the data in and the last save are ours, and so is waiting for a Mac that had no line at the end.
 - **Kept data, when it gets a price.** Once a day `build-gateway` tells `billing-svc` the size of each phone's current version. It books once per phone and day
   (`unique (kind, reference)`, reference = phone and date). The version before and the backups are ours. That needs a new kind of entry.
 - **The owner's limit:** minutes a day and an amount a month, for all phones and for each one. Guests use the same limit.
@@ -168,7 +167,7 @@ Without proof that the mails were sent there is no deletion, and the days stand 
 
 **What is there** (READ ADR 0004, "Work"): the ledger, the holds and their renewal, and the end with `no_credit`. The balance is in GRID of a test
 chain; real money is a decision of its own. So phones are open to every workspace, and the balance is the limit. Of the table above only
-"used up" is built, without the saving that comes with piece 2; its first two rows are a line on the card and a warning in the open phone.
+"used up" is built, with its save; its first two rows are a line on the card and a warning in the open phone.
 
 *Rejected:* a flat price a month (one phone could hold a Mac for all of it). A hold for the whole
 opening (nobody knows how long it lasts, and it would lock the balance). A balance below zero (credit is a
@@ -218,8 +217,8 @@ Cutting a phone at once for a build. Android's yes included in the yes to builds
 - **Trusted Macs only**, that is Macs which we run or whose owner has signed (READ `docs/RUNBOOKS.md` 7.4). While a phone is open, the owner
   of the Mac could read its memory and disk; nothing that Apple gives us prevents it (READ ADR 0001, addendum 7). The page says it
   in one sentence.
-- **Encrypted in the store.** One data key per phone, AES-256-GCM in pieces, bound to phone, version and place, so that nothing can be swapped
-  or cut off. `build-gateway` encrypts and decrypts while the data streams through; the key never reaches a Mac. It lies in our database, wrapped with a
+- **Encrypted in the store.** One data key per phone, AES-256-GCM in pieces, bound to the phone and the place of the file, so that nothing can be swapped
+  or cut off (section 11). `build-gateway` encrypts and decrypts while the data streams through; the key never reaches a Mac. It lies in our database, wrapped with a
   key of the service that comes as a mounted file from the secret store, another one than that for the secrets of builds (**envelope encryption**).
   **We hold the key**, not the owner: only so can a guest open the phone and a forgotten password not destroy it. The page says that too.
 - **Erasure.** Deleting the wrapped key makes every copy of the data unreadable (**crypto-shredding**); then the files go. The database's backups
@@ -235,14 +234,15 @@ Cutting a phone at once for a build. Android's yes included in the yes to builds
 | **S** | a stranger opens a phone with a link that was passed on | link with an end by default, last use shown, taken back at once. *Left over:* whoever has the link is the guest |
 | | an old machine calls itself the phone's machine | the key for the data is bound to one opening; the number of the opening decides |
 | **T** | an old or slow opening saves over a newer state | compare-and-set with the fencing number |
-| | somebody with access to the store changes or swaps files | authenticated encryption, bound to phone and version; the version before is still there |
+| | somebody with access to the store changes or swaps files | authenticated encryption, bound to phone and place; the version before is still there |
+| | the owner of a Mac changes what the phone that is open there saves | *Left over:* he rules the machine. Trusted Macs only, and he reaches this one phone while it is open there |
 | | a file in the package that points out of the phone's folder when it is unpacked | made and read by our program only; the unpacker refuses links and paths that lead out. The machine is the border as ever |
 | **R** | "I did not do that, it was a guest" | the owner sees which link was in the phone and when. Not what was done |
 | **I** | a guest acts with the owner's sign-ins, reads his messages | the form for a link says it in plain words and offers "a fresh phone for each visitor" beside it. A guest does not get Home or other apps when the owner opens only one |
 | | the data key, or the store alone, gets out | one without the other is worth nothing. *Left over:* whoever rules `build-gateway` has both |
 | | an app in Android breaks out of its container | expected (ADR 0007): it then has this one phone and the internet. **New:** sign-ins of other apps in the same phone. The page says: no app that you do not trust into a phone with your sign-ins. The patches of this Android stand still since May 2024 |
 | | what is left on the Mac's disk after a deletion | machine and file are deleted; FileVault for the rest |
-| **D** | many large phones fill the store | size per phone and per workspace, checked before an opening; an own bucket, so builds go on. **A save is taken above the limit too**, up to a hard one, and the next opening is refused until something is removed: a limit may cost comfort, never data |
+| **D** | many large phones fill the store | size per phone and per workspace, checked before an opening; an own share of the store, so builds go on. **A save is taken above the limit too**, up to a hard one, and the next opening is refused until something is removed: a limit may cost comfort, never data |
 | | a guest or a stuck page keeps a Mac busy | the owner pays for it, sees it on "My phones", ends it with one click, and can set a limit for guests |
 | **E** | a link for looking becomes a right to delete, rename or let others in | a link reaches "open" and "close" only; everything else needs the sign-in |
 | | the owner opens Home and Safari in the phone | he may run any code in a build machine already (ADR 0003). Softnet around it as ever |
@@ -281,24 +281,26 @@ Each piece can be used alone. "Macs" = needs a new version of the program on the
 | | What the user gets | Files | Macs |
 |---|---|---|---|
 | 1, **built** | **A phone with a name.** "My phones": make, open, pause, rename, delete, bring back. It runs until its owner pauses it or his balance is used up. The app is there again each time; the page says plainly that its data is not kept yet | new `G:internal/phones`; `G:internal/demos/{demos,start,hold,round,order}.go` (limits per phone), `G:internal/demos/http.go`; `W:internal/dispatcher/builds.go` (one place for builds); `coordinator/services/gateway-bff`; new `web/src/app/customer/phones`, `web/src/app/customer/nav.ts`, `web/src/app/demo/player.tsx` (shared); new `docs/contracts/phones-v1` | no |
-| 2 | **An Android phone stays.** Data, sign-ins and settings are there again after a pause, on whichever Mac | `G:internal/phones` (versions, data key, the two calls), `G:internal/s3artifact`, `G:internal/demos/round.go` (wait for the save before cancelling), `G:cmd/build-gateway/files.go`; `V:main.go`, `V:demo.go`, `V:internal/android`, new `V:internal/keep`; `scripts/check-public-routes.py`, the rule of the edge, a bucket of its own; `docs/contracts/demo-v1`, `docs/RUNBOOKS.md` | no |
-| 3 | **An iPhone stays**, recipe `iphone-1`, for our own projects | `V:phone.go`, `V:closed.go` (leave the owner's apps alone), `V:internal/rights`, `V:internal/keep`; the setting for whom, in `G:internal/phones` | no |
+| 2, **built** | **An Android phone stays.** Data, sign-ins and settings are there again after a pause, on whichever Mac | `G:internal/phones` (versions, data key, the two calls), `G:internal/s3artifact`, `G:internal/demos/round.go` (wait for the save before cancelling), `G:cmd/build-gateway/files.go`; `V:main.go`, `V:demo.go`, `V:internal/android`, new `V:internal/keep`; `scripts/check-public-routes.py`, the rule of the edge; `docs/contracts/phones-v1`, `docs/RUNBOOKS.md` | no |
+| 3, **built** | **An iPhone stays**, recipe `iphone-1`, for our own projects | `V:phone.go`, `V:closed.go` (leave the owner's apps alone), `V:internal/rights`, `V:internal/keep`; the setting for whom, in `G:internal/phones` | no |
 | 4 | **Let somebody in**, with an end or without | `G:internal/phones`, `G:internal/demos/links.go` (shared), `web/src/app/demo`, `web/src/app/customer/phones` | no |
-| 5 | **Nothing is lost when a Mac goes, and it goes on elsewhere:** saving while it runs, `moving`. That a phone goes on when its line breaks or the relay is renewed is built (ADR 0006) | `V:internal/keep`, `V:main.go`, `G:internal/phones`, `G:internal/demos/hold.go`, `R:internal/relay`, `R:internal/control` | no |
+| 5 | **Nothing is lost when a Mac goes, and it goes on elsewhere:** saving while it runs (**built**), `moving` by itself. That a phone goes on when its line breaks or the relay is renewed is built (ADR 0006) | `V:internal/keep`, `V:main.go`, `G:internal/phones`, `G:internal/demos/hold.go`, `R:internal/relay`, `R:internal/control` | no |
 | 6 | **Own limits, warnings, mails**, the steps to deletion, "erase now" | `G:internal/phones`, `web/src/app/customer/phones` | no |
 | 7 | **Paying by kept day.** By minute is there | `coordinator/services/billing-svc/internal/{ledger,store}` (one price, one kind of entry), `G:internal/phones`, `web/src/app/customer/billing` | no |
 | 8 | **The whole phone** for its owner: Home, settings, browser, several apps | `V:closed.go`, `V:screen.go`, `web/src/app/demo/player.tsx`; recipe `iphone-2` when its size allows | no |
 | 9 | **Macs of other people** take part: the yes to phones, hours, a stop that saves first | `daemon/crates/core`, `daemon/crates/workload-ios/src/{lib,build}.rs`, `W:internal/dispatcher`, `web/src/app/provider`, `legal/` | **yes** |
 | 10 | **Back at once, or always on:** a suspended machine as the quick way back, "keep it running", a Mac reserved for one customer | `daemon/crates/workload-ios/src/{tart,vm_host}.rs`, `W:internal/dispatcher`, `G:internal/phones`. Only when the measurement speaks for it | **yes** |
 
-Android comes before the iPhone: no question of licence, back in seconds, and its data is one folder. **Before piece 2 the store needs a place that does not
-hang on one disk**: today's bucket is made for files that live three days, and phones live for years.
+Android comes before the iPhone: no question of licence, back in seconds, and its data is one folder. **The store needs a place that does not
+hang on one disk before customers rely on it**: today's bucket is made for files that live three days, and phones live for years. That is no
+code: the settings of the store name another one (`docs/RUNBOOKS.md`, 7.6).
 
 ### 8. What fails closed
 
 | Missing or wrong | Then |
 |---|---|
-| no store, no key of the service, or a key that does not fit | no phone that stays can be made or opened; none starts empty over existing data; temporary ones go on |
+| no store or no key of the service | phones go on without their data, and the page says so. A phone that has data is refused: none starts empty over it |
+| the key or the store is another one than before | noticed at the start of the service: nothing is kept, and every phone that has data is refused |
 | saved data cannot be read, or its checksum is wrong | the version before is offered with its time; nothing is overwritten until the owner has chosen |
 | no Mac with a fitting image | the phone waits, it does not start with an older system |
 | the opening is not the newest | its save is refused |
@@ -333,23 +335,47 @@ hang on one disk**: today's bucket is made for files that live three days, and p
 | Who gets what | the workspace pays and owns. The website's session names the person, `gateway-bff` asks whether he is a member, and an owner or admin for everything but looking, `build-gateway` takes the workspace from the path and from no body | |
 | Whose iPhone | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, by default only our own workspace (#865). To others the page offers Android and says so. While Android is off (ADR 0007), it says that new phones are switched off | |
 | Deleted | a mark with a day; after 7 days a sweeper takes the row, and the app goes with the rules for results | |
+| A workspace that is erased | `phones.Service.EraseWorkspace`, once the workspace is closed: every row goes at once, also of phones that are deleted or open, and with it the key of the data (**crypto-shredding**). The files follow within a minute | the 7 days: whoever deletes his account does not want anything back |
 
-The calls for a phone's data (piece 2) are agreed in [`contracts/phones-v1`](../contracts/phones-v1/README.md).
+### 11. As built: the data
+
+The calls between the program of the device and `build-gateway` are [`contracts/phones-v1`](../contracts/phones-v1/README.md), and both sides are
+tested with its examples. What a package holds is up to the program (`demo-device/internal/keep`); the service never looks into one.
+
+| Question | Built | Why, and what was left out |
+|---|---|---|
+| How a machine gets at the data | the order brings the address of this one opening, and a key that is good once. With it the program shows the sum of a key that it has made itself, and only that one counts from then on. It lies in the memory of the program alone | the key of the order for all calls: an app that breaks out could read it in the environment of the machine, and save something into the phone |
+| Which save counts | first the file, at a place that no other ever had; then the row of the phone names it, in one transaction that looks whether the opening is still the newest and the save a new one (**compare-and-set, fencing number**). The version before is kept, a sweeper deletes what no row names | overwriting one file: a save that breaks off in the middle would be the end of the phone |
+| Two machines | "Open" waits while the last machine still saves: until it says that it is done, its order has ended, or 10 minutes are over. Whoever does not want to wait opens the phone as it was at the last save; whatever the other machine sends after that is refused for good | opening at once from the last save: he would lose his last minutes without having been asked |
+| A Mac that vanishes | the phone keeps its place for 15 minutes, as in ADR 0006, section 13: most often only the line is away, and then nothing is lost. The page says so, and that he may pause it and open it on another Mac as it was saved last, which is up to five minutes back. When he does, it also says that nobody knows whether the old one still saves. When no Mac has the order any more, nobody waits for a save | going on elsewhere by ourselves after a minute: a router that starts anew would cost him his last minutes |
+| Encryption | each phone has 256 random bits, which lie in its row, wrapped with AES-256-GCM under a key that comes out of `BUILD_GATEWAY_PHONES_KEY` (HKDF), bound to the id of the phone (**envelope encryption**). Each file has a key of its own, out of that of its phone, 32 random bytes and its place in the store. It is sealed in pieces of 64 KiB, each with its number and whether it is the last (**STREAM**, as in age) | one key for all: no erasure by deleting a key. A library for it: about a hundred lines above the AES and HKDF of Go, and one more supplier |
+| Another key, another store | when it starts, the service opens the keys of the ten phones that were saved last, and looks for one of their files. If they do not fit, it keeps nothing and refuses the phones that have data | going on: some phones would need the one key and some the other |
+| **Room** | **a share of its own** (**bulkhead**): 1000 MB for all phones, counted apart from the files of builds and from the apps of section 10, so neither takes anything from the other. One save may have a quarter of it. A workspace with more than half opens no phone until it deletes one. The files lie in the bucket of the builds, under `phones/` | counting it with the apps: what people do in their phones grows by itself, and would stop builds one day |
+| Who opened it | the call to open carries the person, and the order names him: on a Mac of his own it costs nothing and earns nothing (ADR 0009) | whoever made the phone: in a workspace of several people that is somebody else |
+| What is lost, and who says so | the program says why the end of an opening is in no save. When it says nothing, its Mac has vanished. The card and the page of the phone name the time from which on something is missing | |
+| Data that no phone starts with | the program says `unreadable`, or the service sees it while it decrypts. The owner is asked: the version before, or once more. Nothing is overwritten until he has chosen | taking the version before by ourselves: perhaps it was the Mac, and not the data |
+| A Mac that gets an update | an operator ends its openings first, with the reason `moving`, and each is saved (`docs/RUNBOOKS.md`, 7.6). Without that the machine ends without a word, and up to five minutes are lost | a signal from the program on the Macs to the machine, which then has 30 seconds: needs a new version there |
+| Price | none for what is kept, and the page does not speak of it | section 3 |
+
+**The service's key** is one Secret, and the whole of the protection: whoever has it and the database reads every phone, so whoever rules `build-gateway` or its
+cluster does. The store alone, or a copy of the database alone, is worth nothing. If it is lost, everything that was saved is lost with it, so it never
+changes, and a copy lies outside the cluster before it is used. Changing it means wrapping the key of each phone anew, not its data; there is no
+program for that yet.
 
 ## Not met yet
 
 Measured on a real Mac before the piece in brackets is built:
 
-- Size of an iPhone's apps, data and keychain, and of the whole device folder; whether sign-ins live on in another machine and under a newer iOS (3, 8).
-- Size of `/data`, whether it opens in another machine with sign-ins, time to pack and unpack (2).
-- Time and disturbance of sending and fetching on a home's line (2, 3), and of a snapshot while somebody uses the phone (5).
+- Whether an iPhone's sign-ins live on under a newer iOS (3), and the size of its whole device folder (8).
+- A phone with hundreds of MB: how long it stands still for a save, and how long it takes on a home's line (2, 3).
+- That the store does not hang on one disk. It has no copy either (2, 3).
 - Everything about suspend: whether it is possible with Softnet, size, time, network, the iPhone inside, our connection (10).
 - FileVault on each Mac that gets such phones (2).
 - An iPhone and an Android phone together on 16 GB: `main` does not start both yet, and 8 + 4 + 4 GB for the owner leave nothing over. No piece needs it, but
   without it a Mac with 16 GB that has an open phone does nothing else.
 
-Open without a measurement: the price of kept data, the days after the end of credit; Apple's licence for customers' iPhones (#865); the store that does not hang on one
-disk; the text for owners of Macs; taking one's data out as a file; push messages to a paused phone, which nobody receives; sound; Google's services.
+Open without a measurement: the price of kept data, the days after the end of credit; Apple's licence for customers' iPhones (#865); a new key for
+the service; the text for owners of Macs; taking one's data out as a file; push messages to a paused phone, which nobody receives; sound; Google's services.
 
 ## Consequences
 

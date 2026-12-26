@@ -1067,6 +1067,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `OBJECT_STORAGE_BINDING_DIR` | build-gateway | A folder with the files `endpoint`, `region`, `bucket`, `path-style`, `access-key-id`, `secret-access-key`, and `ca.crt` when the certificate is not publicly trusted (the platform's object-storage contract v1). |
 | `BUILD_GATEWAY_S3_ENDPOINT` (with `http://` or `https://`), `_REGION`, `_BUCKET`, `_PATH_STYLE` (default `true`), `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | build-gateway | The same, one by one, instead of the folder. The two keys also as `…_FILE`. |
 | `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
+| `BUILD_GATEWAY_PHONES_KEY` | build-gateway | At least 32 random characters, and not those of `BUILD_GATEWAY_SECRETS_KEY`. The key of the data of each phone is encrypted with it (7.6). **It never changes, and a copy lies outside the cluster:** without it nobody can ever read again what was saved, we neither. Without the setting phones stay, but their data is not kept. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
 | `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
 | `BUILD_GATEWAY_INSTALL_BASE_URL` | build-gateway | The host in the links that install an app on an iPhone (ADR 0005), `https://<host>` and nothing more. The page there is also the only one that may read what a link is for: whatever other name the website has, such as `www`, has to redirect there. Default `https://iogrid.org`. |
@@ -1079,7 +1080,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 
 An address without a bucket, or a bucket without an address, counts as no store: the log says `no object store set`, and which of the two there is. Address and bucket without keys stop the start.
 
-The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day.
+The access key needs read, write, list and delete in this one bucket, nothing else. Give the bucket a rule that removes unfinished multipart uploads after a day, and none that deletes files by their age: what lies under `phones/` is the data of people's phones, and is kept for as long as they have them.
 
 The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
 
@@ -1176,15 +1177,16 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB` | two fifths of `_CUSTOMER_MB`: 1000 | of that, the apps that people of one workspace have sent from their own devices for "My phones". They stay as long as their phones | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths of `_STORED_MB`: 2000 | the same for all customers together. The rest stays free for builds, links and the orders of the phones | `507 store_full` |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
+| `BUILD_GATEWAY_PHONES_MAX_STORED_MB` | 1000 | the saved data of all phones together, each with the version before. **A share of its own:** it is not in `_MAX_STORED_MB` and takes no room from the builds, nor they from it. One save may have a quarter of it. A workspace with more than half of it opens no phone until it has deleted one | to the Mac `507 store_full`, `413 too_large`; to the owner `too_much_kept` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
 
-`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` has to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
+`build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` and `BUILD_GATEWAY_PHONES_MAX_STORED_MB` together have to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
 
 **The store fills up.** From 80 % on, `build-gateway` logs `the store for the files of builds is nearly full` with each new file. At the limit builds that return something are refused with `507`, and one whose result finds no room ends as `failed` and is not charged. What helps, in this order:
 
-1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005). Rows with `bytes = 0` take no room.
+1. Who has how much: `SELECT workspace_id, count(*), sum(bytes) >> 20 AS mb FROM build_gateway_files GROUP BY 1 ORDER BY 3 DESC;`, and the same with `build_gateway_install_files` for the files that iPhones install. Those stay as long as an installation is in force, up to a year after its last sign of life. Their maker can withdraw them (ADR 0005). Rows with `bytes = 0` take no room. The data of the phones is in `build_gateway_phone_files`, a share of its own.
 2. A shorter `BUILD_GATEWAY_RETENTION_DAYS`, then a restart: what is older is deleted at once.
 3. A larger bucket on a disk that has the space, then a larger `BUILD_GATEWAY_MAX_STORED_MB`.
 
@@ -1192,7 +1194,9 @@ One customer must not be able to fill the store or the memory for all others. Th
 
 **`the makers use most of the room that each of them has for sure`** comes from 80 % of 1000 MB on, a fifth of the store: about 8 customers with 100 MB of apps on iPhones each. Beyond that nobody is refused, and the files take the room of the builds. So make the store larger before it comes to that (number 3 above).
 
-Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file.
+**The share of the phones fills up.** From 80 % on the log says `the store for the data of phones is nearly full` with each save. Act then: at the limit a phone that is open cannot be saved any more, and its owner loses what he did since the last save. Raise `BUILD_GATEWAY_PHONES_MAX_STORED_MB`, after the quota and the disk.
+
+Never delete objects in the bucket by hand: the count does not see it, and the build still lists the file. Under `phones/` it is somebody's phone.
 
 **The store does not answer.** `build-gateway` logs `the object store does not work` with the reason. It answers `507 store_unavailable` to a file that comes in and `503 store_unavailable` to one that is asked for. A build that ends because of it is `failed` and is not charged. One whose command has failed is charged as always, also when the files that it wanted to return for that case find no store.
 
@@ -1237,6 +1241,8 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone (`DEMO_DIRECT=off`) |
 | `BUILD_GATEWAY_DEMO_STUN` | build-gateway | `stun.cloudflare.com:3478,stun.l.google.com:19302` | the servers that tell each side its outer address, up to four. They see both addresses, and nothing of the demo. When none answers all goes through `demo-gateway` |
 | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES` | build-gateway | the workspace of `BUILD_GATEWAY_STATIC_WORKSPACE` | the workspaces that may have an iPhone on "My phones", as UUIDs with commas (#865). All others may have Android phones. A value that is no UUID stops the start |
+| `BUILD_GATEWAY_PHONES_KEY`, `_PHONES_MAX_STORED_MB` | build-gateway | , 1000 | the data of the phones, below, 7.1 and 7.5 |
+| `BUILD_GATEWAY_PHONES_DATA` | build-gateway | `android,ios` | the platforms whose phones keep their data; `off` for none. A phone that has some is not opened then, rather than empty |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 5 | how long a pod may take to stop. It gives its phones to the next pod at once, and needs the time only when `build-gateway` does not answer. `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
@@ -1266,12 +1272,89 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds. From 2 on a workspace, and a person in all his workspaces, has at most one open phone fewer than that, 2 of 3 (`429 too_many_for_workspace`). The demos of his links come on top: they have the number of `_PER_WORKSPACE`.
 4. Android is on (7.7). An iPhone is only for the workspaces of `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, so without Android nobody else can make a phone: the page then says that new phones are switched off, and asks for no file.
 
-An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Wait until `SELECT count(*) FROM build_gateway_demos WHERE saves AND NOT order_done;` says 0: until then phones are being saved, and an older `build-gateway` takes their machines away. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
 
 ```sql
 UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
  WHERE status <> 'ended' AND link_id IN (SELECT id FROM build_gateway_demo_links WHERE owned);
 ```
+
+**What people do in their phones is kept** from the day on which `BUILD_GATEWAY_PHONES_KEY` is set, for each phone from its next opening on. Before that the page says that it is not. In this order:
+
+1. An image of `build-gateway` from a commit that has the folder `demo-device/internal/keep`: the program for the machines comes with it, and an older one saves nothing while the page says that it does. Then `gateway-bff` and the website of the same release.
+2. The edge leads the calls of the machines to `build-gateway`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/phones/00000000000000000000000000000000/openings/1/begin` answers `phones_unavailable`, not `404 page not found`. The time limit of 7.2 holds for a save too.
+3. Room for `BUILD_GATEWAY_PHONES_MAX_STORED_MB` beside the builds, in the quota and on the disk (7.5). **The store is all there is of a phone, and nothing makes a copy of it.** As long as it is `iogrid-minio`, it lies on one disk of one node, and with that disk every phone is empty. Before customers rely on it, take a store that does not hang on one disk (7.1).
+4. The key, made where nobody sees it, without the end of a line. **Its copy comes before its first use:** put it into the password store of whoever runs the service, by hand.
+
+   ```bash
+   (umask 077; openssl rand -hex 32 | tr -d '\n' > /dev/shm/phones-key)
+   kubectl -n iogrid create secret generic build-gateway-phones-key --from-file=BUILD_GATEWAY_PHONES_KEY=/dev/shm/phones-key
+   shred -u /dev/shm/phones-key
+   ```
+
+5. `kubectl apply` of `deployment.yaml` of `build-gateway`, or its restart where it has the setting already. Proof: its log has `phones in the browser that stay` with `"data":true`, and the call of step 2 answers `bad_key`.
+6. Open a phone, write something, pause it, open it again. Pause it.
+7. **The proof that the copy opens what the original has sealed, before the first customer.** Take the key out of the password store, by hand, into `/dev/shm/phones-key` (`umask 077` first), and put it in the place of the original:
+
+   ```bash
+   kubectl -n iogrid create secret generic build-gateway-phones-key --from-file=BUILD_GATEWAY_PHONES_KEY=/dev/shm/phones-key --dry-run=client -o yaml | kubectl replace -f -
+   shred -u /dev/shm/phones-key
+   kubectl -n iogrid rollout restart deploy/build-gateway
+   ```
+
+   The log has `phones in the browser that stay` with `"data":true` again, and the phone of step 6 opens with what was written in it. From here on the service runs with the copy, so there is no other key that anybody could miss. If the log says `do not fit` instead, the copy is not the key. Nobody has lost anything yet: empty the phone with the statements below, delete the Secret and begin again at step 4.
+
+*Who can read it:* whoever has both the database and this key, so whoever rules `build-gateway` or the cluster. The store alone, or a backup of the database alone, is worth nothing. The owner of the Mac where a phone is open can look into it while it is open.
+
+*Back:* first end what is open, or everybody who has a phone open loses what he does in it from the restart on. The pages say that it was for an update, and each phone is saved. When the second statement says 0, after a quarter of an hour at the most, go on:
+
+```sql
+UPDATE build_gateway_demos SET status = 'ended', reason = 'moving', ended_at = now() WHERE status <> 'ended' AND saves;
+SELECT count(*) FROM build_gateway_demos WHERE saves AND NOT order_done;
+```
+
+Then `BUILD_GATEWAY_PHONES_DATA: "off"` and a restart. Nothing is saved any more and nothing is deleted. A phone that has data is refused with `data_unavailable`, and opens as it was when the setting is gone; the others go on without. An older image of `build-gateway` knows nothing of the data and **opens every phone empty**. It does not touch what was saved: with the new image it is there again.
+
+| In the log of `build-gateway` | What it is |
+|---|---|
+| `the settings BUILD_GATEWAY_PHONES_* do not fit to the data of the phones …` | another key or another store than before. No phone with data is opened, and nothing is lost: put the old one back. For a move to another store copy everything under `phones/` first, while `_PHONES_DATA` is `off` |
+| `a phone could not be opened with its data`, `"why":"unreadable"`; `the data of a phone is damaged in the store` | its owner is asked whether he wants the version before. Two phones in a day: look at the store |
+| the same, `"why":"other_system"` | the image of that Mac is older than the data: take a newer one there. Until then the phone stays as it is |
+| `the end of an opening is in no save` | somebody has lost up to five minutes, and reads it on his page. `not_sent`: the line of the Mac or the store; `too_large`: a phone with more than a quarter of the share |
+| `the data of a phone cannot be reached` | the store does not answer, see 7.5 |
+| `the store of the phones has nothing of what the database names as saved last` | the database was set back, below |
+| `the store for the data of phones is full, so a phone is not opened` | nobody who has none open gets one, for he could not save it. 7.5: more room |
+
+*The database is set back* to an earlier day: a phone that was used since then names a version that was deleted. Its owner is asked for the version before, and if that is gone too it opens no more. **What he saved last still lies in the store**, under `phones/<id of the phone>/`, in files that no row of `build_gateway_phone_files` names, and the key in the row of the phone opens them. No program brings them back yet, and nothing deletes them. The statements below delete that key, and with it the last chance: so ask the developers first.
+
+**Only then, and only when he has said so,** or when the key is lost for good, this makes a phone empty that opens again. What it had is deleted within minutes, for good. *When the key is lost* every phone needs it, so leave out both `WHERE`, then restart `build-gateway`: as long as one of the ten phones that were saved last has the old key, its log says `do not fit`, and nothing is kept for anybody, nor for a phone that is empty already.
+
+```sql
+UPDATE build_gateway_phones SET version = 0, version_before = 0, data_key = NULL WHERE id = '<id of the phone>';
+UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the phone>';
+```
+
+**Before a Mac is updated, restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes.
+
+1. On the Mac: `iogridd pause`. It gets nothing new, and what runs goes on.
+2. In the database of `build-gateway`, with the id of the Mac. The pages say that it was for an update, and each phone is saved:
+
+   ```sql
+   UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
+     FROM build_gateway_builds b
+    WHERE b.id = d.order_id AND b.record->>'provider_id' = '<id of the Mac>' AND d.status <> 'ended';
+   ```
+
+3. Wait until this says 0. It takes about as long as an upload of the data, ten minutes at the most:
+
+   ```sql
+   SELECT count(*) FROM build_gateway_demos d JOIN build_gateway_builds b ON b.id = d.order_id
+    WHERE b.record->>'provider_id' = '<id of the Mac>' AND NOT d.order_done;
+   ```
+
+4. Update it, then `iogridd resume`.
+
+An owner who switches off his Mac without this costs his customers those minutes. They read from when on.
 
 **After an update of `demo-gateway`** the old pod is gone within seconds. Its log says `demo released, the pod stops` for each phone, the one of the new pod `demo taken` and `the device of a demo is back`. The visitor sees a still picture for a moment. The same holds for a drain of its node. A pod that crashes, or `kubectl delete pod --force`: the phones are back as soon as the old lease is over, 30 seconds at most.
 

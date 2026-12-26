@@ -125,6 +125,7 @@ var LargerBodies = map[string]int64{
 	"PUT /internal/v1/builds/{id}/artifacts-on-failure/{name}": sharedserver.OwnSize, // builds.Limits
 	"PUT /internal/v1/builds/{id}/statement":                   maxJSON,
 	"PUT /v1/phones/apps/{id}":                                 sharedserver.OwnSize, // phones.Take
+	"PUT /v1/phones/{phone}/openings/{opening}/data":           sharedserver.OwnSize, // phones.Save
 }
 
 func (h *handlers) mount(r chi.Router) {

@@ -322,7 +322,7 @@ describe("words", () => {
 
   it("each refusal that a visitor can get has its sentence", () => {
     const maker = ["no_app", "build_not_ready", "too_many_links", "one_at_a_time", "app_too_large", "app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android"];
-    const others = ["not_found", "over", "lost", "key_spent"]; // they do not answer a start
+    const others = ["not_found", "over", "lost", "key_spent", "saving"]; // they do not answer a start
     const start = all(/&Refusal\{"([a-z_]+)"/g).filter((c) => ![...maker, ...others].includes(c));
     expect(start.length).toBeGreaterThan(7);
     // The routes themselves say it, not demos.go.

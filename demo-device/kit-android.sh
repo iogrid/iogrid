@@ -3,12 +3,13 @@
 # bash kit-android.sh --phone <file.tar.gz> iogrid-phone with its files, in one folder, for the machines of Android orders. It finds them
 #                                           beside itself, also when a link on the PATH leads to it
 # bash kit-android.sh --try <folder>        both, and a trial of them in such a machine (try/android/try.sh)
+# bash kit-android.sh --stay <folder>       the kit, and a trial of a phone whose data is kept (try/stay/stay.sh)
 #
 # Runs on Linux for Intel with Go and a JDK. Google's kit comes from ANDROID_HOME, or it is fetched (android/kit.sh); nothing of it gets
 # into the files.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-[ $# -gt 0 ] || { sed -n '2,5p' "$0" >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,6p' "$0" >&2; exit 2; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -62,7 +63,17 @@ case "$1" in
     SOURCES="$here/try/android/probe" bash "$here/android/apk.sh" "$to/probe.apk"
     install -m 0755 "$here/try/android/try.sh" "$to/try.sh"
     ;;
-  -*) sed -n '2,5p' "$0" >&2; exit 2 ;;
+  --stay)
+    [ $# = 2 ] || exit 2
+    to="$(mkdir -p "$2" && cd "$2" && pwd)"
+    demo "$to/demo"
+    build ./try/stay "$to/stay"
+    export SOURCES="$here/try/stay/keeper" KEY="$work/key-of-the-trial"
+    UNSIGNED="$to/keeper-unsigned.apk" bash "$here/android/apk.sh" "$to/keeper.apk"
+    VERSION=2 bash "$here/android/apk.sh" "$to/keeper-2.apk"
+    install -m 0755 "$here/try/stay/stay.sh" "$to/stay.sh"
+    ;;
+  -*) sed -n '2,6p' "$0" >&2; exit 2 ;;
   *)
     demo "$work/demo"
     pack "$work/demo" "$1" run.sh demo-device inside phone.apk libopenh264.so.8 THIRD_PARTY.md licenses
