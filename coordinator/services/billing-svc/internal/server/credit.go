@@ -575,7 +575,7 @@ type phonesJSON struct {
 	GBDay        int64          `json:"gb_day,string"`
 	FirstMinutes int            `json:"first_minutes"`
 	DaySeconds   int64          `json:"day_seconds"`
-	Days         []phoneDayJSON `json:"days"` // that still run, one for a phone
+	Days         []phoneDayJSON `json:"days"` // that still run or ended a short time ago, the oldest of a phone first
 }
 
 type phoneDayJSON struct {
@@ -586,8 +586,8 @@ type phoneDayJSON struct {
 
 func toPhonesJSON(p ledger.PhonePrice) phonesJSON {
 	out := phonesJSON{Low: p.Low, GBDay: p.GBDay, FirstMinutes: p.First, DaySeconds: int64(p.Day / time.Second),
-		Days: make([]phoneDayJSON, 0, len(p.Current))}
-	for _, day := range p.Current {
+		Days: make([]phoneDayJSON, 0, len(p.Days))}
+	for _, day := range p.Days {
 		out.Days = append(out.Days, phoneDayJSON{day.PhoneID, day.Begins.UTC(), day.Minutes})
 	}
 	return out

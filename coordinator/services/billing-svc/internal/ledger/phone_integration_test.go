@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/phoneday"
 )
 
 const (
@@ -419,6 +420,7 @@ func TestWhatThePhonesOfAWorkspaceCost(t *testing.T) {
 	ws := l.funded(t, 1000)
 	l.runs(t, l.opens(t, ws, "old", base()), 30)
 	at := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	l.runs(t, l.opens(t, ws, "a", at.Add(-26*time.Hour)), 7) // a day that has ended
 	l.runs(t, l.opens(t, ws, "a", at), 12)
 	l.runs(t, l.opens(t, l.funded(t, 100), "of another", at), 12)
 	p, err := l.Phones(t.Context(), ws)
@@ -426,8 +428,41 @@ func TestWhatThePhonesOfAWorkspaceCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Low != lowPrice || p.GBDay != gbDay || p.First != 20 || p.Day != 24*time.Hour ||
-		len(p.Current) != 1 || p.Current[0].PhoneID != "a" || p.Current[0].Minutes != 12 || !p.Current[0].Begins.Equal(at) {
+		len(p.Days) != 2 || p.Days[0].PhoneID != "a" || p.Days[0].Minutes != 7 || !p.Days[0].Begins.Equal(at.Add(-26*time.Hour)) ||
+		p.Days[1].PhoneID != "a" || p.Days[1].Minutes != 12 || !p.Days[1].Begins.Equal(at) {
 		t.Errorf("%+v", p)
+	}
+}
+
+// Until the next slice the last minutes of a day that has ended are not charged. What a page counts
+// for them with the days that the ledger names is what the ledger charges then.
+func TestThePriceAfterTheEndOfADay(t *testing.T) {
+	l := fresh(t, wide)
+	ws := l.funded(t, 1000)
+	now := time.Now().Truncate(time.Second)
+	const minutes = 24*60 + 4 // the day ended four minutes ago
+	o := l.opens(t, ws, "a", now.Add(-minutes*time.Minute))
+	h := l.goesOn(t, o, minutes)
+	if h.EarnedMinutes >= 24*60 {
+		t.Fatalf("%d minutes are charged, none of the first day is left", h.EarnedMinutes)
+	}
+	p, err := l.Phones(t.Context(), ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told phoneday.Days
+	for _, d := range p.Days {
+		told = append(told, phoneday.Day{Begins: d.Begins, Full: d.Minutes})
+	}
+	rest := minutes - h.EarnedMinutes
+	low, after := told.Count(o.began.Add(time.Duration(h.EarnedMinutes)*time.Minute), rest, rest)
+	if full, ends := after.Left(now); full != 16 || ends == nil || !ends.Equal(o.began.Add(48*time.Hour)) {
+		t.Errorf("%d first minutes are left until %v", full, ends)
+	}
+	shown := h.earned() + h.prices().Of(rest, low)
+	closed, err := l.Close(t.Context(), o.id, ws, o.ran(minutes))
+	if err != nil || closed.Charged() != shown || shown != cost(24, 24*60-20) {
+		t.Errorf("%d is shown and %d charged, %v; want %d", shown, closed.Charged(), err, cost(24, 24*60-20))
 	}
 }
 

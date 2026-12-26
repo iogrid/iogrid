@@ -16,6 +16,9 @@ import (
 const (
 	First  = 20             // minutes of a day at the full price
 	Length = 24 * time.Hour // of a day
+	// Told is how old a day may be that billing-svc tells build-gateway: a minute that is not
+	// charged yet, however late, belongs to a day that began up to one Length before it.
+	Told = 2 * Length
 )
 
 // StartedGB is how many GB began in so many bytes: each costs one amount a day as long as the

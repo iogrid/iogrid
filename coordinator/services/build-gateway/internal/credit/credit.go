@@ -303,8 +303,8 @@ type Account struct {
 	Phones   Phones `json:"phones"`
 }
 
-// Phones is what the phones of "My phones" cost, and the days of them that have not ended. LowPrice
-// is 0 when billing-svc does not say it: then each minute has the full price.
+// Phones is what the phones of "My phones" cost, and their days, also those that ended a short time
+// ago. LowPrice is 0 when billing-svc does not say it: then each minute has the full price.
 type Phones struct {
 	LowPrice Amount     `json:"low_price_per_minute,string"`
 	GBDay    Amount     `json:"gb_day,string"`

@@ -13,21 +13,23 @@ import (
 // PhonePrice is what a phone of "My phones" costs: the first minutes of its day at the full
 // price of a minute, the others at the low one, and its data for each started GB and day.
 type PhonePrice struct {
-	Low     int64
-	GBDay   int64
-	First   int           // so many minutes of a day have the full price
-	Day     time.Duration // so long is a day
-	Current []PhoneDay
+	Low   int64
+	GBDay int64
+	First int           // so many minutes of a day have the full price
+	Day   time.Duration // so long is a day
+	Days  []PhoneDay
 }
 
-// PhoneDay is the day that a phone is in: when it began and how many of its minutes had the full price.
+// PhoneDay is one day of a phone: when it began and how many of its minutes had the full price.
 type PhoneDay struct {
 	PhoneID string
 	Begins  time.Time
 	Minutes int
 }
 
-// Phones answers what the phones of a workspace cost, with the days that still run.
+// Phones answers what the phones of a workspace cost, with their days: those that still run, and
+// those that ended a short time ago, because an open phone may have minutes of one that are not
+// charged yet. Whoever counts them needs the day they belong to.
 func (l *Ledger) Phones(ctx context.Context, workspace uuid.UUID) (PhonePrice, error) {
 	p := PhonePrice{First: phoneday.First, Day: phoneday.Length}
 	if err := l.pool.QueryRow(ctx, `
@@ -36,13 +38,13 @@ func (l *Ledger) Phones(ctx context.Context, workspace uuid.UUID) (PhonePrice, e
 		return p, err
 	}
 	rows, err := l.pool.Query(ctx, `
-		SELECT DISTINCT ON (phone_id) phone_id, begins_at, minutes FROM phone_day
+		SELECT phone_id, begins_at, minutes FROM phone_day
 		WHERE workspace_id = $1 AND begins_at > clock_timestamp() - $2::interval
-		ORDER BY phone_id, begins_at DESC`, workspace, phoneday.Length)
+		ORDER BY phone_id, begins_at`, workspace, phoneday.Told)
 	if err != nil {
 		return p, err
 	}
-	p.Current, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PhoneDay])
+	p.Days, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PhoneDay])
 	return p, err
 }
 

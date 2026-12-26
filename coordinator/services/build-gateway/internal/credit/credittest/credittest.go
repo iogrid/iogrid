@@ -497,7 +497,9 @@ func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Acco
 			Phones: credit.Phones{LowPrice: LowPrice, GBDay: GBDay}}
 		for _, phone := range slices.Sorted(maps.Keys(l.days)) {
 			for _, d := range l.days[phone] {
-				out.Phones.Days = append(out.Phones.Days, credit.PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
+				if d.Begins.After(l.now().Add(-phoneday.Told)) {
+					out.Phones.Days = append(out.Phones.Days, credit.PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
+				}
 			}
 		}
 		for _, h := range l.holds {
