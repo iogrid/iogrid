@@ -313,7 +313,7 @@ func TestIPhoneInUse(t *testing.T) {
 	if slices.ContainsFunc(its, stands) || slices.ContainsFunc(others, stands) {
 		t.Errorf("something stands still after a save: %v and %v", its, others)
 	}
-	if strings.Contains(o.log.String(), "written the settings") {
+	if strings.Contains(o.log.String(), "that keep the settings") || o.asksForSettings() != 0 {
 		t.Error("iOS's keeper of settings was ended while the app runs")
 	}
 	if o.times("xcrun simctl shutdown") != 0 || !strings.Contains(o.log.String(), "the phone stood still for 0.") {
@@ -615,6 +615,75 @@ func TestIPhoneSlowSettings(t *testing.T) {
 	o.ends(`{"last_save":1}`)
 	if strings.Count(o.log.String(), said) != 1 || o.times("xcrun simctl shutdown") != 1 {
 		t.Error("nobody says that the end may lack settings, or the phone does not end")
+	}
+}
+
+func (o *visitOnMac) asksForSettings() (n int) {
+	for _, one := range o.calls() {
+		if strings.HasPrefix(one, "xcrun simctl spawn") && strings.Contains(one, " defaults export ") {
+			n++
+		}
+	}
+	return n
+}
+
+// iOS's keeper of settings ends without writing down what it had in its memory. That happened on real Macs, twice.
+func TestIPhoneForgottenSettings(t *testing.T) {
+	const of, shared, putIn = "home/Library/Preferences/com.example.shop.plist ", "group-1/Library/Preferences/group.shop.plist ", "they are put in"
+	dict := func(inside string) string { return `<plist version="1.0"><dict>` + inside + "</dict></plist>" }
+	for name, c := range map[string]struct {
+		keeper, answer, was, sets, ofGroup string
+		want                               []string // in the package
+		putIn                              int
+	}{
+		"it forgets":                      {keeper: "forgets", was: "old", sets: "new", want: []string{of + "new"}, putIn: 1},
+		"there was no file":               {keeper: "forgets", sets: "first", want: []string{of + "first"}, putIn: 1},
+		"those of a shared folder":        {keeper: "forgets", was: "same", sets: "same", ofGroup: "both", want: []string{of + "same", shared + "both"}, putIn: 1},
+		"it forgets nothing":              {was: "old", sets: "new", want: []string{of + "new"}},
+		"it writes more than it has said": {keeper: "at its end", answer: "older", was: "old", sets: "newest", want: []string{of + "newest"}},
+		"it says that there are none":     {keeper: "forgets", answer: dict(""), was: dict("<key>a</key><true/>"), sets: "-", want: []string{of + dict("<key>a</key><true/>")[:60]}},
+		"the same in other words": {keeper: "forgets", answer: dict("<key>b</key><true/><key>a</key><true/>"), was: dict("<key>a</key><true/><key>b</key><true/>"), sets: "-",
+			want: []string{of + dict("<key>a</key><true/><key>b</key><true/>")[:60]}},
+		"it says nothing in time": {keeper: "forgets", answer: "late", was: "old", sets: "new", want: []string{of + "old"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := newIPhones(t)
+			was := toAsk
+			t.Cleanup(func() { toAsk = was })
+			if c.answer == "late" {
+				toAsk = 300 * time.Millisecond
+			}
+			t.Setenv("STAND_IN_SETTINGS", c.keeper)
+			t.Setenv("STAND_IN_ANSWER", c.answer)
+			o := opensIPhone(t, service).opened()
+			file := filepath.Join(o.home(), "Library/Preferences/com.example.shop.plist")
+			if c.was != "" {
+				must(t, os.WriteFile(file, []byte(c.was), 0o600))
+			}
+			if c.ofGroup != "" {
+				_, groups := o.containers()
+				must(t, os.RemoveAll(filepath.Join(groups[0][1], "Library/Preferences"))) // nobody has written any there
+				must(t, os.WriteFile(o.beside("settings of group.shop"), []byte(c.ofGroup), 0o600))
+			}
+			must(t, o.sets(c.sets))
+			from := time.Now()
+			o.ends(`{"last_save":1}`)
+			if took := time.Since(from); took > 20*time.Second {
+				t.Errorf("the end takes %v", took)
+			}
+			all := inside(t, service.Versions()[0].Package, "group.shop")
+			for _, want := range c.want {
+				if !slices.Contains(all, want) {
+					t.Errorf("%q is not in the save: %q", want, all)
+				}
+			}
+			if n := strings.Count(o.log.String(), putIn); n != c.putIn {
+				t.Errorf("it is said %d times that settings are put in", n)
+			}
+			if n := o.asksForSettings(); n != 2 {
+				t.Errorf("iOS is asked %d times", n)
+			}
+		})
 	}
 }
 

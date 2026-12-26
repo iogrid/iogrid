@@ -215,6 +215,8 @@ their phone.
     in its list of activities (`STOPPED`). When that does not come within a minute, or 30 s with Android, the log says what may be missing.
   - On a busy Mac an iPhone was off before iOS had written the settings of the last seconds down. So the app ends next, then iOS has to write
     them, and we wait for it.
+  - iOS's keeper of settings (`cfprefsd`) does not always write when it is told to end: seen twice on real Macs, once in 94 rounds of a trial. So
+    iOS is asked for the settings of each app before that, for 5 s at most, and what its files still lack when the phone is off is put in.
   - What the visitor touches and then closes the phone at once gets a second to reach the app.
 - **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
   goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with

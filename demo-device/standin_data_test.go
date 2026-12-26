@@ -178,7 +178,7 @@ func settingsKeeper([]string) error {
 				return nil
 			}
 			info, err := os.Stat(d.beside("settings in memory"))
-			if err == nil && time.Since(info.ModTime()) > 900*time.Millisecond && os.Getenv("STAND_IN_SETTINGS") != "slow" {
+			if err == nil && time.Since(info.ModTime()) > 900*time.Millisecond && os.Getenv("STAND_IN_SETTINGS") == "" {
 				_ = d.writesSettings()
 			}
 		}
@@ -186,6 +186,9 @@ func settingsKeeper([]string) error {
 	time.Sleep(max(300*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
 	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
 		time.Sleep(time.Minute)
+	}
+	if os.Getenv("STAND_IN_SETTINGS") == "forgets" {
+		return nil
 	}
 	return d.writesSettings()
 }
@@ -211,6 +214,41 @@ func (d device) hasLeft() (pid int, err error) {
 	}
 	go func() { _ = left.Wait() }()
 	return left.Process.Pid, d.lists(left.Process.Pid, 1, runtimeRoot(os.Getenv(standInFolder))+"/usr/sbin/cfprefsd agent")
+}
+
+// saysSettings is what iOS answers for a file without its ending: what it has in its memory, for the app or a shared folder.
+func (d device) saysSettings(file string) error {
+	home, groups := d.containers()
+	folder, memory, answer := home, "settings in memory", os.Getenv("STAND_IN_ANSWER")
+	if name := filepath.Base(file); name != "com.example.shop" {
+		i := slices.IndexFunc(groups, func(one [2]string) bool { return one[0] == name })
+		if i < 0 {
+			return errors.New("Domain " + file + " does not exist")
+		}
+		folder, memory = groups[i][1], "settings of "+name
+		if answer != "late" {
+			answer = ""
+		}
+	}
+	if filepath.Dir(file) != filepath.Join(folder, "Library/Preferences") {
+		return errors.New("Domain " + file + " does not exist")
+	}
+	its, _ := d.ofPhone()
+	if !slices.ContainsFunc(its, func(one process) bool { return keepsSettings(one.command) && alive(one.pid) }) {
+		return errors.New("nobody has them in his memory any more")
+	}
+	switch answer {
+	case "":
+		has, err := os.ReadFile(d.beside(memory))
+		fmt.Print(string(has))
+		return err
+	case "late":
+		time.Sleep(time.Minute)
+		return nil
+	default:
+		fmt.Print(answer)
+		return nil
+	}
 }
 
 func (d device) writesSettings() error {
