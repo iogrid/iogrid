@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/demo-device/internal/command"
@@ -40,6 +41,7 @@ func (p *Phone) Take(ctx context.Context, file string, most int64) (keep.Head, e
 
 // TakeInUse makes one of a phone that runs. The visitor sees the picture stand still for a moment.
 func (p *Phone) TakeInUse(ctx context.Context, file string, most int64) (keep.Head, error) {
+	p.Writes(ctx)
 	copied := Data + ".copy"
 	defer func() {
 		if _, err := sudo(context.WithoutCancel(ctx), packing, "rm", "-rf", "--one-file-system", copied); err != nil {
@@ -100,6 +102,28 @@ func asRoot(ctx context.Context, first []byte, args ...string) (told keep.Told, 
 	}
 	return told, json.Unmarshal(out.Bytes(), &told)
 }
+
+// AtRest is how long nobody has touched the phone before its data is taken: Android writes nothing that its owner chooses at once. READ in
+// version 14: a setting, and a right that an app has asked for, after up to 2 s, an exception for the battery after 5, which apps are switched
+// off and which folders he has opened to one after 10. Another one in tests.
+var AtRest = 11 * time.Second
+
+// Writes has Android write down what it would keep in its memory for longer than that. What its owner allows an app in the settings, as all
+// files, to be over other apps or to install some, it writes 30 minutes later (WRITE_DELAY in AppOpsCheckingServiceImpl.java), and when an app
+// was used after 20: it takes the rights away from one that it takes for unused. Else it writes them only when somebody switches it off, which
+// ends in the kernel and not in a container: that one is ended from outside. Both orders are Android's own.
+func (p *Phone) Writes(ctx context.Context) {
+	said, err := p.Root(ctx, ToOrder, "cmd appops write-settings && dumpsys usagestats flush")
+	if err == nil && !strings.Contains(said, "settings written") {
+		err = fmt.Errorf("it says %q", command.Tail(said, 200))
+	}
+	if err != nil {
+		p.Log("what Android has only in its memory may not be in this save, as what an app is allowed: %v", err)
+	}
+}
+
+// ToOrder is for Writes. When somebody ends this program there may be only seconds. Another one in tests.
+var ToOrder = 5 * time.Second
 
 // ToStop is for an app that leaves the glass, until Android says that it has stopped, and ToWrite for what it began then beside that. The
 // first needed 0.7 s. Others in tests.

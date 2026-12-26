@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { MAC_NEEDS, OWNER_MINUTE, OWNER_PHONE, OWNER_SHARE } from "@/content/products";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
 
@@ -30,4 +30,5 @@ it("the program has the same limits", () => {
 
 it("a minute of the owner is his share of what the customer pays", () => {
   expect(OWNER_MINUTE).toBe("0.425 GRID");
+  expect(OWNER_PHONE).toContain("then 0.0085 GRID a minute");
 });

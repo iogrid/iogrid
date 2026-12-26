@@ -85,7 +85,7 @@ function List({ workspace }: { workspace: string }) {
   const deleted = all.phones.filter((p) => p.state === "deleted");
   const asks = making || there.length === 0;
   const open = there.filter((p) => p.state === "running");
-  const all_open = together(there, all.credit);
+  const all_open = together(there, all.credit, all.together);
   return (
     <div className="max-w-3xl space-y-6">
       {all.platforms.length === 0 ? (
@@ -99,6 +99,7 @@ function List({ workspace }: { workspace: string }) {
           keeps={all.platforms.every((p) => all.keeps_data?.includes(p))}
           whole={all.platforms.filter((p) => all.whole?.includes(p))}
           credit={all.credit}
+          costs={all.new_phone}
           onMade={(phone) => {
             setMaking(false);
             setMade(phone.id);

@@ -7,8 +7,12 @@ import robots from "@/app/robots";
 import {
   ASK_FOR_INVITATION,
   GRID_PRICE,
+  KEEPING_PRICE,
+  LINK_PRICE,
   MY_PHONES,
   OWNER_MINUTE,
+  OWNER_PHONE,
+  PHONE_EXAMPLES,
   PRODUCTS,
   label,
   type Product,
@@ -332,8 +336,10 @@ function outdated(body: Element): Finding[] {
 /** The price of work by invitation, what the owner gets of it, or what a customer pays for the $GRID. */
 function isOurPrice(sentence: string, about: Key[]): boolean {
   if (about.length === 0 || !about.every(byInvitation)) return false;
-  const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price] : []));
-  const rest = [...prices, `${OWNER_MINUTE} for each minute`, `1 GRID costs ${GRID_PRICE}`].reduce(
+  // Whole, or each of its parts on a line of its own.
+  const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price, ...p.price.split("; ")] : []));
+  const owners = [OWNER_PHONE, `${OWNER_MINUTE} for each minute`, `${OWNER_MINUTE} a minute`];
+  const rest = [...prices, KEEPING_PRICE, PHONE_EXAMPLES, ...owners, `costs you ${LINK_PRICE}`, `1 GRID costs ${GRID_PRICE}`].reduce(
     (left, ours) => left.replace(ours, ""),
     sentence,
   );
@@ -485,11 +491,27 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
+  it.each([...PUBLIC, ...SIGNED_IN])("and $route never names the low price of a phone without that of a link", async ({ file, route }) => {
+    for (const { textContent: text } of await render(file, route)) {
+      if (/\b0\.0(?:1|085) GRID/.test(text ?? "")) expect(text).toMatch(/when others open it by a link, always 0\.(?:5|425) GRID a minute/i);
+    }
+  }, 60_000);
+
   it("and the price page says which minutes of a phone one pays", async () => {
     const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
     const [body] = await render(file, route);
     expect(body.textContent).toContain("Each started minute from the moment your phone is there until you press Pause");
-    expect(body.textContent).toContain("Its start costs nothing, and neither does a paused phone.");
+    expect(body.textContent).toContain("Its start costs nothing.");
+  }, 60_000);
+
+  it("and the price page says what a day is, what a day costs, and that saved data costs while a phone is paused", async () => {
+    const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
+    const [body] = await render(file, route);
+    for (const part of PRODUCTS.phones.price.split("; ")) expect(body.textContent).toContain(part);
+    expect(body.textContent).toContain("With the first minute that you pay for it, and it lasts 24 hours.");
+    expect(body.textContent).toContain(PHONE_EXAMPLES);
+    expect(body.textContent).toContain(`cost nothing while it is paused. What is saved in it costs ${KEEPING_PRICE}, open or paused.`);
+    expect(body.textContent).toContain("Nothing is deleted: the phone and what is saved in it stay for at least 30 days");
   }, 60_000);
 
   it("nor promised to a provider in the README, which has our prices and states", () => {
@@ -604,8 +626,9 @@ describe("the rules themselves", () => {
     "<h3>Residential proxy</h3><p>Not open yet</p><a href='/proxy'>Residential proxy: our plan</a>",
     "<p>A residential proxy is built and not open yet.</p>",
     "<p>Owners share their bandwidth.</p>",
-    "<h3>Phones in the browser (by invitation)</h3><p>0.5 GRID per started minute.</p>",
-    "<p>By invitation, a phone in the browser and an iOS build each cost 0.5 GRID per started minute.</p>",
+    `<h3>Phones in the browser (by invitation)</h3><p>${PRODUCTS.phones.price}.</p>`,
+    `<p>By invitation, a phone in the browser costs ${PRODUCTS.phones.price}.</p>`,
+    "<p>An iOS build, by invitation, costs 0.5 GRID per started minute.</p>",
     "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>I have an invitation</a>",
     "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",

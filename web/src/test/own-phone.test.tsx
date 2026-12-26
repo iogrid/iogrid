@@ -589,9 +589,9 @@ describe("the page of a phone", () => {
     await show();
     expect(screen.getByText("What you did last is being saved. Then your phone opens by itself.")).toBeVisible();
     expect(screen.getByRole("progressbar")).toBeVisible();
-    await later(9_000);
+    await later(40_000);
     expect(opened(), "it only looks").toBe(1);
-    expect(screen.queryByRole("button", { name: /Open|Start/ }), "a save takes some seconds").toBeNull();
+    expect(screen.queryByRole("button", { name: /Open|Start/ }), "a usual save takes that long").toBeNull();
     refused = {};
     state = "paused";
     await later(3_000);
@@ -600,7 +600,7 @@ describe("the page of a phone", () => {
   });
 
   it.each([
-    ["the save takes long", { data }, 20_000, `Open as it was ${when(data.saved_at)}`],
+    ["the save takes long", { data }, 45_000, `Open as it was ${when(data.saved_at)}`],
     ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, `Open as it was ${when(data.saved_at)}`],
     ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, `Open as it was ${when(data.saved_at)}`],
     ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, "Start it fresh"],

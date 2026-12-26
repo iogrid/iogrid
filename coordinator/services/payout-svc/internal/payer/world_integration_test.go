@@ -228,14 +228,25 @@ func (w *world) phone(owner uuid.UUID, slices int) (build string) {
 	return build
 }
 
+// cheap makes the slices of a phone from this one on such of the low price, 0.01 GRID a minute,
+// as they are once the first minutes of its day are over.
+func (w *world) cheap(build string, from int) {
+	w.Helper()
+	w.around(`UPDATE earning SET low_minutes = minutes, charged = 10000000 * minutes WHERE build_id = $1 AND part >= $2`, build, from)
+	w.around(`UPDATE credit_hold SET phone_id = 'a phone', low_price = 10000000, priced_minutes = reserved_minutes + earned_minutes,
+		earned_low = (SELECT sum(low_minutes) FROM earning WHERE build_id = $1) WHERE build_id = $1`, build)
+}
+
 // parts writes down a payout of these slices of a phone as billing-svc does.
 func (w *world) parts(owner uuid.UUID, wallet, build string, parts ...int) uuid.UUID {
 	w.Helper()
 	id := uuid.New()
-	w.around(`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network) VALUES ($1, $2, $3, $4, 'devnet')`,
-		id, owner, wallet, int64(len(parts))*slice)
-	w.around(`INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT $1, $2, n, $4 FROM unnest($3::int[]) n`,
-		id, build, parts, int64(slice))
+	w.around(`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network)
+		SELECT $1, $2, $3, sum(amount), 'devnet' FROM earning WHERE build_id = $4 AND part = ANY($5::int[])`,
+		id, owner, wallet, build, parts)
+	w.around(`INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+		SELECT $1, build_id, part, amount FROM earning WHERE build_id = $2 AND part = ANY($3::int[])`,
+		id, build, parts)
 	return id
 }
 

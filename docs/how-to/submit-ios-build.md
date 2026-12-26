@@ -539,7 +539,10 @@ not settled. A phone also has `earned_minutes` while it runs: the minutes that a
 what was given back later. `GET /v1/builds/credit` has `balance`: your credit, less each minute that your builds and phones have begun, so it goes down
 while they run. `available` is what a new order can use, `reserved` what is set aside, `used` what of that is used already. `runs` says it one by
 one: `build_id`, `phone` (left out for a build), `since`, `minutes` and `amount`, which together are `used`. It is not there when nothing runs, and for a
-moment when one of them has just been charged. All amounts are texts with whole numbers of 0.000000001 GRID: `"500000000"` is 0.5 GRID.
+moment when one of them has just been charged. `minutes` says how long the credit lasts for phones of "My phones", which get cheaper after
+the first 20 minutes of their day: `open` for all of them that are open now, together (left out when none is), and `phone` for a new one
+beside them. Neither goes over 129600, which is 90 days. All amounts are texts with whole numbers of 0.000000001 GRID: `"500000000"` is
+0.5 GRID.
 
 The status goes `awaiting_credit` (for a moment), `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,

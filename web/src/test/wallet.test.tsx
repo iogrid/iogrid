@@ -110,7 +110,83 @@ async function open() {
 const top = () => screen.getByTestId("wallet-link");
 const parts = () => screen.queryAllByTestId("part").map((p) => p.textContent);
 
+/** What build-gateway says of the balance: so many minutes for the phones that are open, and for one more. */
+const counted = (balance: number, held: number, minutes: { open?: number; phone: number }) => ({
+  balance: grid(balance),
+  available: grid(balance - held),
+  reserved: grid(held),
+  used: "0",
+  frozen: false,
+  minutes,
+  runs: minutes.open === undefined ? [] : [{ id: "r", phone: true, minutes: 1, amount: grid(0.5), since: "2026-12-26T12:59:00Z" }],
+});
+const CREDIT = "/api/v1/customer/credit";
+
 describe("one wallet", () => {
+  it("says beside the sum for how long the bought tokens are, with both prices of a phone", async () => {
+    answers[CREDIT] = counted(100, 0, { phone: 9_020 });
+    await open();
+    expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
+    const both = "for 6 days without a pause of a phone of “My phones”, or for 200 minutes of an iPhone build.";
+    expect(parts()[0]).toBe(`Bought100 GRIDFor phones and builds: enough ${both}`);
+    expect(screen.getByTestId("start")).toHaveTextContent(`100 GRID of them pay for phones and builds: enough ${both}`);
+    // As soon as earned tokens can be used too, one sentence is right for all of them.
+    cleanup();
+    answers[BALANCE] = bought({ available: grid(170) });
+    answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
+    answers[CREDIT] = counted(170, 0, { phone: 16_020 });
+    await open();
+    expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 11 days without a pause of a phone of “My phones”, or for 340 minutes of an iPhone build.");
+    expect(screen.getByTestId("start")).toHaveTextContent("Enough for 11 days without a pause");
+  });
+
+  it("warns by the minutes that the service counts, and says which tokens it means", async () => {
+    // 5 GRID are ten minutes of a first price, and 500 of a low one.
+    answers[BALANCE] = bought({ available: "0", reserved: grid(5) });
+    answers[CREDIT] = counted(5, 5, { open: 500, phone: 10 });
+    await open();
+    expect(screen.queryByTestId("low")).toBeNull();
+    cleanup();
+    answers[CREDIT] = counted(5, 5, { open: 12, phone: 10 });
+    await open();
+    expect(screen.getByTestId("low")).toHaveTextContent("Your tokens for phones are enough for 12 minutes more. A phone is paused when they are used up");
+    cleanup();
+    answers[CREDIT] = counted(5, 5, { open: 0, phone: 0 });
+    await open();
+    expect(screen.getByTestId("low")).toHaveTextContent("Your tokens for phones are nearly used up.");
+  });
+
+  it("puts days of saved data into one line, but not across what he earned or was paid between them", async () => {
+    const day = (id: number, at: string) => ({ id, at, kind: "storage", amount: `-${grid(0.1)}`, phone: true, gb: 1 });
+    answers[BALANCE] = bought({
+      lines: [
+        day(9, "2026-12-26T06:00:00Z"),
+        day(8, "2026-12-25T06:00:00Z"),
+        // here a build has ended
+        day(7, "2026-12-24T06:00:00Z"),
+        day(6, "2026-12-23T06:00:00Z"),
+        // here he was paid
+        day(5, "2026-12-22T06:00:00Z"),
+        // this one stands with his builds, and separates nothing
+        { id: 4, at: "2026-12-21T12:00:00Z", kind: "earned", amount: grid(8) },
+        day(3, "2026-12-21T06:00:00Z"),
+      ],
+    });
+    answers[`${EARNED}/builds`] = { builds: [build(1, "2026-12-24T12:00:00Z", 8, "payable")], more: false };
+    answers[EARNED] = earnings({
+      payouts: [{ id: "a", wallet: "7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xhcpb", builds: 1, amount: grid(3), created_at: "2026-12-22T12:00:00Z", paid_at: "2026-12-22T12:01:00Z", signature: "sig" }],
+    });
+    await open();
+    const rows = within(screen.getByTestId("history")).getAllByRole("listitem").map((r) => r.textContent!.replace(/\s/g, " "));
+    expect(rows).toEqual([
+      expect.stringMatching(/^What is saved in your phones, kept for 2 days.*−0\.2 GRID$/),
+      expect.stringMatching(/^Earned with your Mac, 4 minutes.*\+8 GRID$/),
+      expect.stringMatching(/^What is saved in your phones, kept for 2 days.*−0\.2 GRID$/),
+      expect.stringMatching(/^Paid out to your own wallet that ends in hcpb.*−3 GRID$/),
+      expect.stringMatching(/^What is saved in your phones, kept for 2 days.*−0\.2 GRID$/),
+    ]);
+  });
+
   it("shows what he has bought and earned as one sum, everywhere the same", async () => {
     await open();
     expect(top()).toHaveAccessibleName("Wallet 178 GRID");

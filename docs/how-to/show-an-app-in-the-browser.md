@@ -17,10 +17,12 @@ from your device: an Android app (`.apk`, for `arm64-v8a`), or, where iPhones ar
 holds `Name.app`). An app that one of your builds has made is there to choose too. It may have 250 MB, all of yours together
 1000 MB, and a file that does not fit is refused with a sentence that says why.
 
-**Open** shows it in a window of its own, on a mobile on the whole screen. It costs 0.5 GRID for each minute that has begun, from the moment a Mac
-works for you, and goes on until you press **Pause**, also when you close the page. The card says what you have and for how long it lasts. With nothing left
-the phone is paused by itself, and the button leads to the page where you buy tokens. A paused phone costs nothing and stays until you delete it;
-after that you can bring it back for 7 days.
+**Open** shows it in a window of its own, on a mobile on the whole screen. It costs 0.5 GRID a minute for the first 20 minutes of its day, then 0.01 GRID
+a minute. Each minute that has begun counts, from the moment your phone is there until you press **Pause**, also when you close the page. Its day
+begins with the first minute that you pay for it, and lasts 24 hours. The card says what you have and for how long it lasts. With nothing left
+the phone is paused by itself, and the button leads to the page where you buy tokens. What is saved in the phone costs 0.1 GRID a day for each started
+GB, open or paused. Without tokens for that nothing is deleted: it stays for at least 30 days. The phone stays until you delete it; after that you can
+bring it back for 7 days.
 
 **What you do in the phone is kept.** It is saved when you pause it, and every 5 minutes while you use it. The next time it opens as you left it,
 perhaps on another Mac: with your sign-ins, your settings and your files. The card says when it was saved last. When a Mac stops without a
@@ -192,7 +194,8 @@ A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 | the app, packed | 250 MB |
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
-those of a build, and its log is yours to read. **You pay from the moment in which the phone is there** (its first picture) to the end, without the time in
+those of a build, and its log is yours to read. It costs 0.5 GRID for each minute that has begun, however long it is open: only a phone of "My phones" gets
+cheaper after 20 minutes. **You pay from the moment in which the phone is there** (its first picture) to the end, without the time in
 which its connection was broken. The start of the machine costs nothing, and neither does a phone that never comes. For that a Mac works without pay, so
 in 24 hours the starts of your phones may take an hour longer than you and your visitors had them. After that a start is refused
 (`429 too_many_starts`) until a day has passed. Only who opens phones again and again and hardly uses one gets there. A start that fails

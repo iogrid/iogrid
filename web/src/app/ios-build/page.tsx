@@ -5,6 +5,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 import {
   CLOSED,
   GRID_PRICE,
+  LINK_PRICE,
   OWNERS_ARE_PAID,
   PRODUCTS,
   TEST_NETWORK,
@@ -48,7 +49,10 @@ export default function IosBuildPage() {
           Apple chip builds it in a virtual machine that is thrown away afterwards. You follow the
           log and download the finished app.
         </p>
-        <p>Others can try the app in the browser, on a simulated iPhone, when you send them a link.</p>
+        <p>
+          Others can try the app in the browser, on a simulated iPhone, when you send them a link.
+          Such a phone in the browser, by invitation, costs you {LINK_PRICE}.
+        </p>
         <div className="flex flex-wrap gap-3">
           <Link href={`${DOCS}/submit-ios-build.md`} className={BUTTON}>
             Build an app
@@ -61,8 +65,13 @@ export default function IosBuildPage() {
 
       <Section title="What it costs">
         <p>
-          By invitation: {iosBuild.price}, for a build and for a phone in the browser. It is taken
-          from your balance. You fill the balance through Ping: 1 GRID costs {GRID_PRICE}. {TEST_NETWORK}
+          An iOS build, by invitation, costs {iosBuild.price}. It is taken from your balance. You fill
+          the balance through Ping: 1 GRID costs {GRID_PRICE}. {TEST_NETWORK} A phone in the browser,
+          also by invitation, has{" "}
+          <Link href="/pricing" className="underline underline-offset-4">
+            a price of its own
+          </Link>
+          .
         </p>
       </Section>
 

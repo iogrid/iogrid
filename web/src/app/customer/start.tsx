@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatGrid } from "@/lib/grid";
 import { billingOf, listPhones, phonesOf, type Phone } from "@/lib/phones";
 import { missing, opens, pricePerMinute, sumNow, total, useWallet } from "@/lib/wallet";
-import { minutes, USES } from "./billing/words";
+import { enoughFor } from "./billing/words";
 
 const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
 
@@ -26,6 +26,7 @@ export function Start({ workspace }: { workspace: string }) {
   const has = balance ? total(balance) : 0n;
   const price = balance ? pricePerMinute(balance) : 0n;
   const buys = balance !== null && !opens(balance);
+  const begins = has === sum.all || sum.usable ? "Enough" : `${formatGrid(String(has))} of them pay for phones and builds: enough`;
   const run = phones?.filter((p) => p.state === "running").length ?? 0;
   return (
     <section data-testid="start" className="space-y-4 rounded-md border border-border bg-card p-4">
@@ -39,7 +40,7 @@ export function Start({ workspace }: { workspace: string }) {
             {phones?.length
               ? run
                 ? `${count(run)} open now.`
-                : "None is open now, so none uses tokens."
+                : "None is open now, so no minutes are counted."
               : "An iPhone or an Android phone with your app, here in your browser."}
           </p>
         </div>
@@ -53,9 +54,7 @@ export function Start({ workspace }: { workspace: string }) {
               ? loading
                 ? null
                 : missing(sum)
-              : has > 0n && price > 0n
-                ? `${has === sum.all || sum.usable ? "Enough" : `${formatGrid(String(has))} of them pay for phones and builds: enough`} for ${minutes(has / price)} of ${USES}.`
-                : "You pay for phones and builds with tokens."}
+              : ((has > 0n && balance && enoughFor(has, price, balance.now, begins)) || "You pay for phones and builds with tokens.")}
           </p>
         </div>
       </div>

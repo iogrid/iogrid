@@ -6,10 +6,10 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { formatGrid } from "@/lib/grid";
-import { LITTLE, phonesOf } from "@/lib/phones";
+import { howLong, LITTLE, phonesOf } from "@/lib/phones";
 import type { BalanceLine, OwnerEarnings, OwnerWallet } from "@/lib/types";
 import { missing, opens, pricePerMinute, sumOf, total, WALLET_PAGE, type Wallet } from "@/lib/wallet";
-import { minutes, USES } from "./words";
+import { enoughFor } from "./words";
 
 /**
  * What somebody has, all in one number, and what it is made of. Then for how long it is enough, and what
@@ -59,11 +59,12 @@ export function Balance({
   const has = total(balance);
   const held = has - BigInt((now ?? books).available); // what runs now can still use it
   const price = pricePerMinute(balance);
+  /** For how many minutes what runs now can go on. Undefined: nobody can say it. */
+  const lasts = now?.minutes?.open !== undefined ? BigInt(now.minutes.open) : price > 0n ? has / price : undefined;
   const frozen = books.frozen || now?.frozen;
   const buys = sells && !frozen;
   const from = whereFrom(books.lines);
   const bought = from !== undefined || sum.bought !== 0n;
-  const enough = has >= 0n && price > 0n ? `nough for ${minutes(has / price)} of ${USES}.` : "";
   // Then the number above is another one than what he can use.
   const apart = sum.earned === null || (sum.earned !== undefined && sum.earned > 0n && !sum.usable);
   return (
@@ -89,8 +90,8 @@ export function Balance({
               ? "There are no tokens here yet."
               : has < 0n
                 ? "A payment was given back after its tokens were used. The next tokens you buy fill this up first."
-                : enough && !apart
-                  ? `E${enough}`
+                : !apart
+                  ? enoughFor(has, price, now)
                   : null}
           </p>
           {label ? (
@@ -113,7 +114,7 @@ export function Balance({
         <ul aria-label="What it is made of" className="divide-y divide-border border-t border-border">
           {bought ? (
             <Part name={sum.earned === null ? "In your balance" : (from ?? "Bought")} amount={sum.bought}>
-              {apart && enough && has > 0n ? `For phones and builds: e${enough}` : null}
+              {apart && has > 0n ? enoughFor(has, price, now, "For phones and builds: enough") : null}
             </Part>
           ) : null}
           {earned}
@@ -138,11 +139,11 @@ export function Balance({
         <p role="alert" className="rounded-md border border-warning p-3 text-sm">
           These tokens cannot be used right now. Write to us, and we tell you why.
         </p>
-      ) : held > 0n && price > 0n && has / price < LITTLE ? (
+      ) : held > 0n && lasts !== undefined && lasts < LITTLE ? (
         <p role="status" data-testid="low" className="rounded-md border border-warning p-3 text-sm">
-          {has < price
+          {lasts <= 0n
             ? `Your tokens ${apart ? "for phones " : ""}are nearly used up.`
-            : `Your tokens ${apart ? "for phones " : ""}are enough for ${minutes(has / price)} more.`}{" "}
+            : `Your tokens ${apart ? "for phones " : ""}are enough for ${howLong(lasts)} more.`}{" "}
           A phone is paused when they are used up, and goes on when you have bought more.
           {buys ? (
             <>

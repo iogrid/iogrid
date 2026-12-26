@@ -798,7 +798,7 @@ describe("the apps of a phone", () => {
     all.phones = [];
     await show();
     expect(screen.getByRole("group", { name: "Which app shall it have first?" })).toBeVisible();
-    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByText("You can add more apps to a phone that stays. A minute costs the same with all of them.")).toBeVisible();
     expect(screen.getByLabelText(/^Name/)).toHaveAttribute("placeholder", "My Android phone");
     cleanup();
     all.whole = [];
@@ -809,8 +809,8 @@ describe("the apps of a phone", () => {
   });
 
   it.each([
-    ["android", "You can add more apps to an Android phone that stays. They cost nothing extra. An iPhone has this one app and nothing else."],
-    ["ios", "You can add more apps to an iPhone that stays. They cost nothing extra. An Android phone has this one app and nothing else."],
+    ["android", "You can add more apps to an Android phone that stays. A minute costs the same with all of them. An iPhone has this one app and nothing else."],
+    ["ios", "You can add more apps to an iPhone that stays. A minute costs the same with all of them. An Android phone has this one app and nothing else."],
   ] as const)("are promised for the kind that takes them, when he can have both: %s", async (kind, says) => {
     Object.assign(all, { phones: [], platforms: ["android", "ios"], whole: [kind] });
     await show();
@@ -820,7 +820,7 @@ describe("the apps of a phone", () => {
     cleanup();
     all.whole = ["android", "ios"];
     await show();
-    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByText("You can add more apps to a phone that stays. A minute costs the same with all of them.")).toBeVisible();
     expect(screen.getByLabelText(/^Name/)).not.toHaveAttribute("placeholder");
   });
 });

@@ -6,6 +6,7 @@ import {
   MAC_NEEDS,
   NO_LIMIT,
   OWNER_MINUTE,
+  OWNER_PHONE,
   OWNER_SHARE,
   OWNERS_ARE_PAID,
   PRODUCTS,
@@ -39,7 +40,7 @@ const STEPS = [
 const PAYOUTS = [
   {
     tier: "$GRID",
-    detail: `${OWNER_MINUTE} for each minute of an iOS build or a phone, by invitation. That is ${OWNER_SHARE} of what the customer pays. It is sent to your Solana wallet, on a test network and without value.`,
+    detail: `${OWNER_MINUTE} for each minute of an iOS build, by invitation. A phone in the browser, by invitation, brings ${OWNER_PHONE}. That is ${OWNER_SHARE} of what the customer pays for the minutes. It is sent to your Solana wallet, on a test network and without value.`,
   },
   {
     tier: "Cash",
@@ -210,8 +211,9 @@ export default function ProvidersPage() {
             </table>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            By invitation, customers pay {PRODUCTS.phones.price} for a build or
-            for a phone in the browser. See the{" "}
+            By invitation, customers pay {PRODUCTS.iosBuild.price} for an iOS
+            build. A phone in the browser, by invitation, costs them{" "}
+            {PRODUCTS.phones.price}. See the{" "}
             <Link
               href="/pricing"
               className="text-foreground underline-offset-2 hover:underline"

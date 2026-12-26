@@ -1,8 +1,10 @@
 package builds_test
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +23,20 @@ func (e *restartEnv) balance(t *testing.T) builds.Balance {
 }
 
 // prices are what the stand-in of billing-svc says with each balance.
-var prices = credit.Prices{IOS: credittest.Price, Android: credittest.Price}
+var (
+	prices      = credit.Prices{IOS: credittest.Price, Android: credittest.Price}
+	phonePrices = credit.Phones{LowPrice: credittest.LowPrice, GBDay: credittest.GBDay}
+)
+
+// onePhone is how long an amount is enough for one phone that never goes off: 24.2 GRID for each whole day.
+func onePhone(has credit.Amount) builds.Lasting {
+	const first, further = 20 * credittest.Price, (24*60 - 20) * credittest.LowPrice
+	days, rest := int(has/(first+further)), has%(first+further)
+	if rest < first {
+		return builds.Lasting{Phone: days*24*60 + int(rest/credittest.Price)}
+	}
+	return builds.Lasting{Phone: days*24*60 + 20 + int((rest-first)/credittest.LowPrice)}
+}
 
 // The balance goes down by the price of a minute with every minute that a phone runs, not in the
 // steps of the slices, and it does not jump when the phone ends.
@@ -29,7 +44,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e := newRestartEnv(t)
 	const have = 100 * credit.Grid
 	e.credit.Grant("ws-1", have)
-	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); !reflect.DeepEqual(got, want) {
+	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices, Phones: phonePrices, Minutes: onePhone(have)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("before: %+v, want %+v", got, want)
 	}
 	id := e.phone(t)
@@ -59,7 +74,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); !reflect.DeepEqual(got, want) {
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices, Phones: phonePrices, Minutes: onePhone(left)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("booked: %+v, want %+v", got, want)
 	}
 }
@@ -69,7 +84,7 @@ func TestBalance_OfTheWorkspaceOnly(t *testing.T) {
 	e.credit.Grant("ws-1", 100*credit.Grid)
 	e.phone(t)
 	e.credit.Freeze("ws-2", true)
-	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || !reflect.DeepEqual(got, builds.Balance{Frozen: true, Prices: prices}) {
+	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || !reflect.DeepEqual(got, builds.Balance{Frozen: true, Prices: prices, Phones: phonePrices}) {
 		t.Errorf("another workspace: %+v, %v", got, err)
 	}
 	e.credit.Away(true)
@@ -123,6 +138,65 @@ func TestBalance_WhatRunsNow(t *testing.T) {
 	got = e.balance(t)
 	if len(got.Runs) != 1 || got.Runs[0].BuildID != first || got.Balance != have-2*credittest.Price-got.Runs[0].Amount {
 		t.Errorf("after it: %+v", got)
+	}
+}
+
+// Somebody has closed a phone, and its order goes on until its data is saved: then it is not open any more, and the minutes that the
+// credit is enough for are the same as when its order has ended. So it is with one that was closed before its first picture.
+func TestBalance_APhoneThatIsOnlySaved(t *testing.T) {
+	for name, seen := range map[string]bool{"after its first picture": true, "before it": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 100*credit.Grid)
+			begun := e.clock.Now()
+			var first string
+			var closed *time.Time
+			e.shownOf = func(id string) (from, until *time.Time) {
+				if id != first {
+					return &begun, nil
+				}
+				if seen {
+					from = &begun
+				}
+				return from, closed
+			}
+			first = e.phone(t)
+			other := e.phone(t)
+			e.clock.Advance(5*time.Minute + 10*time.Second)
+			minutes := func() string {
+				said, err := json.Marshal(e.balance(t).Minutes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(said)
+			}
+			open := func() (all, ended int) {
+				for _, o := range e.balance(t).Open {
+					if all++; o.Ended {
+						ended++
+					}
+				}
+				return all, ended
+			}
+			if all, ended := open(); all != 2 || ended != 0 {
+				t.Fatalf("both are open: %d, ended %d", all, ended)
+			}
+			closed = new(e.clock.Now())
+			if all, ended := open(); all != 2 || ended != 1 {
+				t.Errorf("one is only saved: %d, ended %d", all, ended)
+			}
+			saved := minutes()
+			e.report(t, first, builds.StatusSucceeded, 0)
+			e.reconcile(t, first)
+			if ended := minutes(); saved != ended || !strings.Contains(ended, "open") {
+				t.Errorf("while it is saved %s, after it %s", saved, ended)
+			}
+
+			first, closed = other, new(e.clock.Now())
+			if m := e.balance(t).Minutes; m.Open != nil || m.Phone == 0 {
+				t.Errorf("only the last one is saved: %+v", m)
+			}
+		})
 	}
 }
 

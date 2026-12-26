@@ -28,6 +28,8 @@ function name(line: BalanceLine): string {
       return line.phone ? "Given back for a phone in the browser" : "Given back for a build";
     case "close":
       return `${line.phone ? "Phone in the browser" : "Build"}, ${minutes(line.minutes ?? 0)}`;
+    case "storage":
+      return `What is saved in a phone, kept for a day${line.gb ? `, ${line.gb} GB` : ""}`;
     case "send":
       return `Sent to ${whose(line)}`;
     case "send_back":
@@ -37,6 +39,38 @@ function name(line: BalanceLine): string {
     default:
       return "Changed";
   }
+}
+
+interface Row {
+  at: string;
+  line?: BalanceLine;
+  top?: TopUp;
+  /** What he has earned, and what of it has gone to his own wallet. */
+  build?: EarningBuild;
+  payout?: OwnerPayout;
+  /** So many days are together in it, and this is the first of them. */
+  days?: { many: number; first: string };
+}
+
+const dayOf = (at: string) => at.slice(0, 10);
+
+/** What is saved in phones is charged each day: with nothing between them, those days are one row. */
+function daysTogether(rows: Row[]): Row[] {
+  const out: Row[] = [];
+  for (const row of rows) {
+    const last = out.at(-1);
+    if (row.line?.kind !== "storage" || last?.line?.kind !== "storage") {
+      out.push(row);
+      continue;
+    }
+    const before = last.days ?? { many: 1, first: last.at };
+    out[out.length - 1] = {
+      ...last,
+      line: { ...last.line, amount: (BigInt(last.line.amount) + BigInt(row.line.amount)).toString() },
+      days: { many: before.many + (dayOf(row.at) === dayOf(before.first) ? 0 : 1), first: row.at },
+    };
+  }
+  return out;
 }
 
 /** Only an owner or admin of the workspace hears which wallet it was. */
@@ -87,7 +121,7 @@ export function History({
   const [all, setAll] = React.useState(false);
   const open = topups.filter((t) => isOpen(t) && t.id !== shown);
   const booked = new Set(lines.map((l) => l.topup));
-  const rows: { at: string; line?: BalanceLine; top?: TopUp; build?: EarningBuild; payout?: OwnerPayout }[] = [
+  const each: Row[] = [
     // What went from his builds into the balance is no second income: the builds stand here themselves.
     ...lines
       .filter((line) => !(earned && line.kind === "earned"))
@@ -100,6 +134,7 @@ export function History({
       .filter((t) => !isOpen(t) && t.state !== "given_up" && t.id !== shown && !booked.has(t.id))
       .map((top) => ({ at: top.created_at, top })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const rows = daysTogether(each);
   if (!open.length && !runs.length && !rows.length && !silent) return null;
   return (
     <section aria-labelledby="lines" data-testid="history" className="space-y-4 rounded-md border border-border bg-card p-4">
@@ -130,13 +165,18 @@ export function History({
             <span className="shrink-0 font-medium tabular-nums">{formatChange(`-${r.amount}`)}</span>
           </li>
         ))}
-        {(all ? rows : rows.slice(0, FIRST)).map(({ line, top, build, payout }) =>
+        {(all ? rows : rows.slice(0, FIRST)).map(({ line, top, days, build, payout }) =>
           line ? (
             <li key={line.id} data-testid="line" className="flex items-baseline justify-between gap-4 p-3 text-sm">
               <span>
-                {name(line)}
+                {days ? `What is saved in your phones, kept for ${days.many === 1 ? "a day" : `${days.many} days`}` : name(line)}
                 {line.kind === "topup" && top?.amount === line.amount ? ` for ${formatPrice(top.price, top.currency)}` : ""}
                 <span className="block text-xs text-muted-foreground">
+                  {days && days.many > 1 ? (
+                    <>
+                      <time dateTime={days.first}>{day(days.first)}</time> to{" "}
+                    </>
+                  ) : null}
                   <time dateTime={line.at}>{day(line.at)}</time>
                   {line.state === "on_its_way" ? ". On its way" : ""}
                   {line.reason ? `. ${line.reason[0]!.toUpperCase()}${line.reason.slice(1)}` : ""}

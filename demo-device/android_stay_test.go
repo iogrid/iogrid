@@ -32,14 +32,25 @@ type opening struct {
 }
 
 // newPhones is the service, with short times.
+// arrives waits until a save is there. A save has the disk of the machine write all that waits for it, and beside a large build that has
+// taken more than 10 s. So nothing here says how fast a save is: the limit is for a program that hangs.
+func arrives(is func() bool) bool {
+	for end := time.Now().Add(2 * time.Minute); !is(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 func newPhones(t *testing.T) *depot.Service {
 	service := depot.New()
 	t.Cleanup(service.Close)
 	service.Ends = 10
-	stop, write, pauses, spare, arrive := android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive
-	android.ToWrite, keep.Pauses, keep.Spare, toArrive = 0, []time.Duration{20 * time.Millisecond}, 0, 0
+	stop, write, pauses, spare, arrive, rest, order := android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest, android.ToOrder
+	android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest = 0, []time.Duration{20 * time.Millisecond}, 0, 0, 0
 	t.Cleanup(func() {
-		android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive = stop, write, pauses, spare, arrive
+		android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive, android.AtRest, android.ToOrder = stop, write, pauses, spare, arrive, rest, order
 	})
 	return service
 }
@@ -240,8 +251,7 @@ func TestSavesInUse(t *testing.T) {
 	o.versions(0)
 	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 	o.phone.Has("sudo -n "+self(t)+" keep copy", "docker pause iogrid-phone", "docker unpause iogrid-phone", "sudo -n "+self(t)+" keep take", "sudo -n rm -rf --one-file-system")
-	for end := time.Now().Add(5 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	o.versions(1)
 	if n := count(o.phone, "docker stop"); n != 0 || o.phone.Asks("container") == "" {
 		t.Error("the phone was ended for it")
@@ -275,8 +285,7 @@ func TestSaveInUseFails(t *testing.T) {
 	o.phone.Has("docker pause", "docker unpause", "docker pause", "docker unpause")
 	o.phone.Say("stands", "")
 	o.phone.Has("docker pause", "docker unpause", "sudo -n rm -rf", "docker pause", "docker unpause", "sudo -n rm -rf", "docker pause", "docker unpause", "sudo -n "+self(t)+" keep take")
-	for end := time.Now().Add(15 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	o.versions(1)
 	if o.phone.Asks("container") == "" || o.phone.Asks("stands still") != "" {
 		t.Error("the phone does not go on")
@@ -674,10 +683,12 @@ func TestStayTrial(t *testing.T) {
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
 	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
+	t.Run("rights", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=rights") })
 }
 
 func stayTrial(t *testing.T, first, another string, more ...string) {
 	phone, folder := madeup.New(t), t.TempDir()
+	phone.Say("times", "100ms") // a second of Android, and standin_test.go has the same for this program
 	try, out := filepath.Join(folder, "stay"), t.TempDir()
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
