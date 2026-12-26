@@ -166,6 +166,8 @@ func (d *demo) read(ctx context.Context, conn *websocket.Conn, ways *direct.Ways
 			d.out.message(wire.Clock)
 		case "keyframe":
 			d.tell("keyframe")
+		case "zone":
+			d.zoned(m.Name)
 		case "quality":
 			d.mu.Lock()
 			d.did++

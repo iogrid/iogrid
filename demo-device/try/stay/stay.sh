@@ -1,6 +1,7 @@
 #!/bin/bash
 # In a machine as for Android orders, as the command of an order: bash stay.sh. The results are in out/. No key, no address of ours.
 # Made by: bash kit-android.sh --stay <folder>
+# env SHORT=zone bash stay.sh: only that the phone has the time zone of its visitor, about 2 minutes.
 # env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 3 minutes.
 # env WHOLE=1 SHORT=1 bash stay.sh: only the page of the settings that would erase all data, about 2 minutes.
 # env WHOLE=1 SHORT=rights bash stay.sh: only what an owner allows an app and chooses on his phone, and whether the next opening has it, about 5 minutes.

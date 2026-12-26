@@ -491,6 +491,8 @@ func sudo(args []string) error {
 		return errors.Join(os.RemoveAll(folder), os.Rename(folder+" covered", folder))
 	case "/usr/sbin/chown":
 		return os.Chmod(folder, 0o755)
+	case "/bin/ln": // the time zone
+		return nil
 	}
 	return fmt.Errorf("sudo %v", args)
 }

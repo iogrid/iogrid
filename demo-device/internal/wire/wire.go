@@ -34,7 +34,7 @@ type Message struct {
 	ID    int     `json:"id"`
 	Text  string  `json:"text"`
 	Key   string  `json:"key"`
-	Name  string  `json:"name"` // button: home, back
+	Name  string  `json:"name"` // button: home, back. zone: his time zone, never into a log
 	To    string  `json:"to"`   // rotate: portrait, landscape
 	Link  string  `json:"link"` // link: with the number ID. It can hold a secret: never into a log
 	Want  string  `json:"want"` // codec: h264, jpeg

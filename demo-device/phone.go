@@ -141,6 +141,13 @@ func (p *phone) find(ctx context.Context) error {
 	return err
 }
 
+// zone gives this machine a time zone. Its simulated iPhones have no other one: the clock at the top and the apps follow it within seconds, also in a
+// phone that runs (measured with iOS 26.5). It is one that there is.
+func (p *phone) zone(ctx context.Context, name string) error {
+	_, err := run(ctx, time.Minute, "", "sudo", "-n", "/bin/ln", "-sfn", filepath.Join("/var/db/timezone/zoneinfo", name), "/etc/localtime")
+	return err
+}
+
 // begin switches it on. One that runs already may have a program open that was covered later, so it starts again.
 func (p *phone) begin(ctx context.Context) error {
 	if p.runs {
