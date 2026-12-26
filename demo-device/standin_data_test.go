@@ -103,7 +103,8 @@ func (d device) boot() error {
 	_, a := d.program(board, "/of/that/one")
 	b := errors.Join(os.RemoveAll(d.beside("settings in memory")), d.keepsSettings(first))
 	_, e := d.program(other, iOS+"/System/Library/CoreServices/SpringBoard.app/SpringBoard of another phone")
-	return errors.Join(a, b, c, e, os.WriteFile(d.beside("keychain in use"), keys, 0o600), os.WriteFile(d.beside("on"), nil, 0o600))
+	at := os.WriteFile(d.beside("ran at"), []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
+	return errors.Join(a, b, c, e, at, os.WriteFile(d.beside("keychain in use"), keys, 0o600), os.WriteFile(d.beside("on"), nil, 0o600))
 }
 
 // program starts one that only waits, and lists it for ps.

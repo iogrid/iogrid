@@ -30,6 +30,7 @@ const (
 type iPhone struct {
 	t                *trial
 	image            string // that copy
+	ran              string // when a phone ran here, as it was when all was as new
 	now, name, data  string
 	home, shared, at string // the folders of the app, and what has come out of a package
 }
@@ -101,7 +102,8 @@ func (p *iPhone) prepare() error {
 	if err := p.copies(p.data, p.image); err != nil {
 		return err
 	}
-	p.t.say("the %s of this machine ran at: %s; what is in it is copied: %.1f s", p.name, cmp.Or(p.last(), "never"), time.Since(from).Seconds())
+	p.ran = p.last()
+	p.t.say("the %s of this machine ran at: %s; what is in it is copied: %.1f s", p.name, cmp.Or(p.ran, "never"), time.Since(from).Seconds())
 	return nil
 }
 
@@ -159,6 +161,10 @@ func (p *iPhone) gone() error {
 	if !p.off() {
 		return errors.New("the phone does not go off")
 	}
+	if p.last() == p.ran {
+		p.t.say("the %s has not run here yet", p.name)
+		return nil
+	}
 	old := p.data + ".old"
 	if err := os.Rename(p.data, old); err != nil {
 		return err
@@ -169,7 +175,7 @@ func (p *iPhone) gone() error {
 	if err := os.RemoveAll(old); err != nil {
 		p.t.say("not all of the phone before is gone: %v", err) // its place is free
 	}
-	p.home, p.shared = "", ""
+	p.home, p.shared, p.ran = "", "", p.last()
 	p.t.say("the %s is as in a new machine: %.1f s", p.name, time.Since(from).Seconds())
 	return nil
 }

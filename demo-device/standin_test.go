@@ -134,6 +134,9 @@ func xcrun(args []string) error {
 				said = strings.ReplaceAll(said, `"lastBootedAt":"2026-12-24T23:47:13Z",`, "")
 			}
 		}
+		if at, err := os.ReadFile(d.beside("ran at")); err == nil {
+			said = strings.ReplaceAll(said, "2026-12-24T23:47:13Z", string(at))
+		}
 		fmt.Println(said)
 	case "spawn":
 		if filepath.Base(args[3]) == "letters" {

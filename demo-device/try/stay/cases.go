@@ -32,8 +32,9 @@ func (t *trial) run() error {
 	}
 
 	if short {
-		fmt.Println("--- a short run: without the phone of another machine, and without 3, 6, 7 and 8")
-	} else if there, err := t.brought(filepath.Join(t.apps, "phone.data")); err != nil {
+		fmt.Println("--- a short run: without 3, 6, 7 and 8")
+	}
+	if there, err := t.brought(filepath.Join(t.apps, "phone.data")); err != nil {
 		t.verdict(false, "the phone of another machine: %v", err)
 	} else if there {
 		fmt.Println("--- the phone of another machine goes on in this one")
@@ -46,6 +47,10 @@ func (t *trial) run() error {
 			t.verdict(false, "the phone of another machine: %v", err)
 		} else {
 			v.finds("on another machine the app finds all again", same())
+			time.Sleep(5 * time.Second)
+			before := v.gap(time.Now().Add(-4 * time.Second))
+			v.tap(1)
+			v.used(before)
 		}
 		t.verdict(v.close() == nil, "it is saved here, too")
 		t.anew()
