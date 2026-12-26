@@ -228,7 +228,8 @@ builds, that demo goes behind all the others, and the next one of the same maker
 it, that demo keeps its turn and is tried again 10 s later: the fault would hit the next one too. A demo that has its order keeps
 the place, so nothing of the maker's may hold up an order. Its source does not count among the uploads he may have at a time, nobody
 but us can send it, and the demo ends when there is no room for it. And every order runs on the Xcode that a build gets by default,
-whatever the app was built with: for another version there may be no trusted Mac. An app that needs a newer iOS than that one has
+whatever the app was built with: for another version there may be no trusted Mac. That is the one that the Mac has, of those that a
+build without a version may get (ADR 0003), so a Mac with macOS 15 takes phones too. An app that needs a newer iOS than that one has
 does not start in a demo. The names in the archives of a build are read for one call at a time in each pod, because that can take
 100 MB. So one customer waits for that once at a time, and not at all for a link that he may not have.
 
