@@ -493,7 +493,7 @@ test("the preview of a messenger tells nothing, and everybody gets the same page
     }));
     for (const o of others) expect(o).toEqual(one);
   }
-  expect((await get("/customer")).leadsTo).toMatch(/\/beta$/);
+  expect((await get("/customer")).leadsTo).toMatch(/\/beta\?callbackUrl=%2Fcustomer$/);
 
   // All else below /install/ is no page for a link, and the files of the installer stay what they are.
   for (const address of ["/install/x", "/install/b/x", "/install/B", "/install/b%23abc", "/install/macos"]) {

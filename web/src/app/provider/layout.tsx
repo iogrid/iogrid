@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AppShell } from "@/components/layout/app-shell";
+import { signedIn } from "@/lib/signed-in";
 
 export const metadata: Metadata = {
   title: { template: "%s — iogrid Provider", default: "Provider" },
@@ -12,7 +13,8 @@ const ITEMS = [
   { href: "/provider/earnings", label: "Earnings" },
 ];
 
-export default function ProviderLayout({ children }: { children: React.ReactNode }) {
+export default async function ProviderLayout({ children }: { children: React.ReactNode }) {
+  await signedIn("/provider");
   return (
     <AppShell persona="provider" title="Provider" items={ITEMS}>
       {children}

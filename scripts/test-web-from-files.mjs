@@ -14,7 +14,7 @@
 //   localhost, 5432, postgres and postgres. It changes the settings of that
 //   server and changes them back.
 
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -276,7 +276,8 @@ async function main() {
       },
       async open(link) {
         if (link.problem) return link;
-        const back = await go(link);
+        // The link in a mail of the website leads to a page with a button, which posts.
+        const back = await go(link, { method: app === "web" ? "POST" : "GET" });
         const answer = await go(`${base}/api/auth/session`);
         const session = await answer.json();
         return { user: session?.user, renewed: answer.headers.getSetCookie(), problem: `callback ${back.status} to ${back.headers.get("location")}` };
@@ -331,7 +332,47 @@ async function main() {
   check("the other server knows the same person", !!first.user?.id && elsewhere.user?.id === first.user.id, `${elsewhere.user?.id}, not ${first.user?.id}`);
   other.stop();
 
+  // The operator's program for a ready link, in the pod: with the settings of the
+  // server, and in its folder. For Next.js 127.0.0.1 is localhost, also in a link.
+  const site = base.replace("127.0.0.1", "localhost");
+  const readyLink = (env, ...args) =>
+    new Promise((done) =>
+      execFile(process.execPath, ["sign-in-link.cjs", ...args], { cwd: built.site, env: { AUTH_URL: site, ...env, IOGRID_IDENTITY_SVC_URL: id.url } }, (err, out, says) =>
+        done({ code: err?.code ?? 0, link: out.trim(), says: says.trim() })));
   if (app === "web") {
+    const link = await browser(base).ask();
+    const reader = browser(base);
+    for (const method of ["HEAD", "GET", "GET"]) await reader.go(link, { method });
+    const looked = await reader.go(link);
+    const page = await looked.text();
+    check("whoever only reads a sign-in link sees a page with a button", looked.status === 200 && page.includes('<form method="post">') && page.includes("person@example.org") && !page.includes("<script src"), `${looked.status} ${page}`);
+    const elsewhere = await reader.go(link, { method: "POST", headers: { "sec-fetch-site": "cross-site" } });
+    check("the button of another website does nothing", elsewhere.status === 200, `${elsewhere.status}`);
+    const opened = await Promise.all([browser(base), browser(base)].map((b) => b.open(link)));
+    check("the link still works after that, for one of two browsers", opened.filter((b) => b.user?.email === "person@example.org").length === 1, opened.map((b) => b.problem).join("; "));
+
+    id.invited = ["person@example.org"];
+    const made = await readyLink(files, " Person@Example.org", "168", "/provider?tab=1");
+    const through = made.link ? await browser(base).open(made.link) : {};
+    check("a ready link signs a person in, with the settings and the database of the server", made.code === 0 && through.user?.email === "person@example.org" && through.problem?.endsWith(`to ${site}/provider?tab=1`), `${made.says}; ${through.problem}`);
+    check("beside the link it says only until when", /^good once, until 20\S+Z$/.test(made.says), made.says);
+    check("and that is the time that was asked for", Math.abs(Date.parse(made.says.split(" ").at(-1)) - Date.now() - 168 * 3_600_000) < 60_000, made.says);
+    for (const [what, args, why] of [
+      ["an address that is not invited", ["stranger@example.org", "1", "/customer"], "not invited"],
+      ["more than seven days", ["person@example.org", "169", "/customer"], "usage"],
+      ["no time", ["person@example.org", "0", "/customer"], "usage"],
+      ["a time that is no number", ["person@example.org", "soon", "/customer"], "usage"],
+      ["a page of another website", ["person@example.org", "1", "https://other.example/"], "not one of this website"],
+      ["one that only looks like ours", ["person@example.org", "1", "//other.example/"], "not one of this website"],
+      ["another one of that kind", ["person@example.org", "1", "/\\other.example/"], "not one of this website"],
+    ]) {
+      const none = await readyLink(files, ...args);
+      check(`there is no ready link for ${what}`, none.code === 1 && none.link === "" && none.says.includes(why), JSON.stringify(none));
+    }
+    const shut = await readyLink({ ...files, DATABASE_BINDING_DIR: "/nowhere" }, "person@example.org", "1");
+    check("nor without a database", shut.code === 1 && shut.link === "", JSON.stringify(shut));
+    id.invited = [];
+
     const asked = id.asked.at(-1);
     check("identity-svc is asked for the person, with the service token", asked?.path === "/internal/v1/users/sign-in" && asked.authorization === `Bearer ${serviceToken}` && asked.email === "person@example.org");
     const two = [browser(base), browser(base)];
@@ -488,6 +529,16 @@ async function main() {
   check("without EMAIL_SERVER_USER the mail goes out and no login is sent", relay.mails.length > 0 && relay.logins.length === 0, `${relay.mails.length} mails, ${relay.logins.length} logins`);
   const modes = await db.guest.encrypted();
   check("sslmode=require is TLS", modes.length > 0 && modes.every(Boolean), `${modes}`);
+  if (app === "web") {
+    id.invited = ["person@example.org"];
+    for (const [query, works] of [["sslmode=require", true], [`sslmode=verify-full&sslrootcert=${encodeURIComponent(db.guest.ca)}`, true], ["sslmode=verify-full", false], ["sslmode=none", false]]) {
+      const made = await readyLink({ ...relayed, DATABASE_URL: db.guest.address(query), AUTH_URL: kept.base }, "person@example.org", "1");
+      const got = made.link ? await browser(kept.base).open(made.link) : { problem: made.says };
+      check(`a ready link with ${query.replace(/&.*/, " and a CA")} ${works ? "works" : "is not made"}`, (got.user?.email === "person@example.org") === works, got.problem);
+      check("and nothing of the address of the database is shown", quiet({ out: made.link + made.says }).length === 0);
+    }
+    id.invited = [];
+  }
   check("a role that may not make tables is no problem then", !kept.out.includes("tables are not ready"), kept.out);
   await db.guest.change(`REVOKE INSERT ON "verificationToken" FROM guest_${app}`);
   const [taken, questions] = [relay.mails.length, id.mails.length];

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"testing"
 
@@ -44,9 +45,13 @@ import (
 
 // pgFixture is duplicated from internal/auth/integration_test.go so the
 // handlers package can be exercised independently. Brings up a one-shot
-// Postgres + runs migrations.
+// Postgres + runs migrations. With DATABASE_URL set it empties that database
+// instead, which therefore has to be a throwaway one.
 func pgFixture(t *testing.T) (*pgxpool.Pool, func()) {
 	t.Helper()
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return emptied(t, dsn)
+	}
 	pool, err := dockertest.NewPool("")
 	if err != nil {
 		t.Skipf("dockertest pool unavailable: %v", err)
@@ -95,6 +100,26 @@ func pgFixture(t *testing.T) (*pgxpool.Pool, func()) {
 		_ = pool.Purge(resource)
 	}
 	return pgxPool, cleanup
+}
+
+// emptied hands out the database at dsn as the migrations leave it. A database that
+// is named and does not answer is a failure, not a reason to skip.
+func emptied(t *testing.T, dsn string) (*pgxpool.Pool, func()) {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("postgres: %v", err)
+	}
+	for _, s := range []string{`DROP SCHEMA public CASCADE`, `CREATE SCHEMA public`} {
+		if _, err := pool.Exec(ctx, s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	if err := idb.Apply(ctx, dsn); err != nil {
+		t.Fatalf("migrations: %v", err)
+	}
+	return pool, pool.Close
 }
 
 // seedUser is a tiny helper that mints a verified magic-link user for

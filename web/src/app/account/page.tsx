@@ -2,6 +2,7 @@ import type { Route } from "next";
 import { redirect } from "next/navigation";
 
 import { auth, signIn } from "@/lib/auth";
+import { isClosed } from "@/lib/closed";
 import { googleSignInEnabled } from "@/lib/google-oauth";
 import { organizationButton } from "@/lib/organization";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
@@ -51,12 +52,18 @@ export default async function AccountPage({
       redirect(url as Route);
     }
     const organization = organizationButton();
+    const invitedOnly = isClosed();
     return (
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
         signInWithEmail={signInWithEmail}
         callbackUrl={callbackUrl}
-        message={signInMessage(error)}
+        message={
+          invitedOnly && error === "AccessDenied"
+            ? "We cannot sign you in with this address: ioGrid is in private beta. Use the address of your invitation, or another way to sign in."
+            : signInMessage(error)
+        }
+        invitedOnly={invitedOnly}
         googleEnabled={googleSignInEnabled()}
         organization={organization}
         signInWithOrganization={signInWithOrganization}

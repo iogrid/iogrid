@@ -71,6 +71,10 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: identity-svc
+            # Closed: only an address on the list can sign in, on every way
+            # (docs/adr/0010-invited-only.md). The same value as in web.
+            - name: IOGRID_PRIVATE_BETA
+              value: "true"
             # JWT keys — prod mounts the SealedSecret `identity-svc-jwt`
             # at /etc/identity/jwt (read-only). For dev / e2e the same
             # mount can be left empty and JWT_KEYPAIR_AUTOGEN=1 set,

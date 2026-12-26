@@ -74,6 +74,11 @@ type Config struct {
 	MagicLinkUnknownIPPerHour int `env:"MAGIC_LINK_UNKNOWN_IP_PER_HOUR" envDefault:"300"`
 
 	// --- Behaviour toggles ---------------------------------------------
+	// InvitedOnly closes the installation: only the addresses that
+	// `identity-svc invited add` has written down sign in. The website has the
+	// setting too, with the same name.
+	InvitedOnly bool `env:"IOGRID_PRIVATE_BETA" envDefault:"false"`
+
 	// AllowedReturnHosts is the allow-list of hostnames that may appear
 	// in OAuth `return_to` and magic-link redirect URLs. Defends against
 	// open-redirect.

@@ -88,6 +88,9 @@ type Session struct {
 	ExpiresAt         time.Time
 	RevokedAt         *time.Time
 	StepUpUntil       *time.Time
+	// Address is the e-mail address that was proven when the session was opened;
+	// empty for a wallet, and for sessions from before this was written down.
+	Address string
 }
 
 // MagicLinkToken is an outstanding emailed link.

@@ -2,9 +2,9 @@ import Link from "next/link";
 import { headers } from "next/headers";
 
 import { ThemeToggle } from "@/components/theme-toggle";
-import { auth } from "@/lib/auth";
 import { apiUrl, siteUrl } from "@/lib/hosts";
 import { detectSystem } from "@/lib/pairing";
+import { signedIn } from "@/lib/signed-in";
 import { AddMachine } from "./add-machine";
 
 export const metadata = {
@@ -16,7 +16,7 @@ export const metadata = {
  * without a session to sign in and back here.
  */
 export default async function OnboardPage() {
-  const email = (await auth())?.user?.email;
+  const { email } = await signedIn("/onboard");
   const system = detectSystem((await headers()).get("user-agent") ?? "");
 
   return (

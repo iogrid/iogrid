@@ -225,7 +225,7 @@ func (s *Service) CompleteSiwsBinding(ctx context.Context, userID uuid.UUID, wal
 		// 5) If we just created a User, also mint a sign-in bundle so the
 		//    onboarding flow doesn't need a second round-trip.
 		if result.NewUser {
-			bundle, err := s.issueBundleTx(ctx, tx, bindUser, req, true, false)
+			bundle, err := s.issueBundleTx(ctx, tx, bindUser, "", req, true, false)
 			if err != nil {
 				return fmt.Errorf("siws: issue bundle: %w", err)
 			}
