@@ -50,12 +50,12 @@ const sells = (...topups: object[]) => ({ sells: true, broken: false, unit: Stri
 const size = (width: number, height: number) => Object.assign(window, { innerWidth: width, innerHeight: height });
 const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const { pathname, searchParams } = new URL(url, "http://localhost");
+  if (init.method === "POST" && pathname.endsWith("/billing/topups")) return Response.json({ id: TOPUP, pay_at: "https://pay.example/1", state: "waiting" }, { status: 201 });
   expect(searchParams.get("workspace_id")).toBe(WORKSPACE);
   const call = `${init.method ?? "GET"} ${pathname.replace(PLACE, "") || "/"}`;
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  if (call === "POST /api/v1/customer/billing/topups") return Response.json({ id: TOPUP, pay_at: "https://pay.example/1", state: "waiting" }, { status: 201 });
   if (pathname.endsWith("/billing/topups")) return shop ? Response.json(shop) : Response.json({ error: "owner_or_admin_only" }, { status: 403 });
   const last = state === "paused" ? { last: { at: "2026-12-26T00:00:00Z", reason: "paused" } } : {};
   const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...last, ...more };
