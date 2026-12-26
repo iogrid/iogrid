@@ -235,6 +235,10 @@ func startPeers(t *testing.T) (p *peers, address string) {
 	mux := http.NewServeMux()
 	mux.Handle(workloadsv1connect.NewWorkloadSubmissionServiceHandler(p))
 	mux.Handle(antiabusev1connect.NewAbuseFilterServiceHandler(p))
+	// And providers-svc for build-gateway: whose Mac it is. The charge of a build waits for that name, and its usage for the charge.
+	mux.HandleFunc("GET /internal/v1/providers/{id}/build-trust", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"trusted":true,"owner_user_id":%q}`, p.provider)
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return p, srv.URL
@@ -380,7 +384,7 @@ func usageReachesBilling(t *testing.T, w *world, n int, order []string) {
 	p, address := startPeers(t)
 	build, proxy := find(t, w, "build-gateway", suffix, addr), findProxy(t, w, suffix, addr, address, workspace)
 	build.env["BUILD_GATEWAY_STATIC_WORKSPACE"], build.env["BUILD_GATEWAY_REAP_INTERVAL"] = workspace, "1s"
-	build.env["BUILD_GATEWAY_ANDROID"] = "on"
+	build.env["BUILD_GATEWAY_ANDROID"], build.env["PROVIDERS_SVC_URL"] = "on", address
 	build.withLedger(t, suffix, workspace)
 	if n%2 == 0 { // without Valkey it has to work too
 		proxy.withValkey(t, w.valkey.admin.Options().Addr, w.valkey.number(t))
