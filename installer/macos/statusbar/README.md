@@ -1,21 +1,33 @@
 # iogridd-statusbar
 
-The menu bar icon of iogrid on macOS: a small Swift app with "Open iogrid.org",
-"About" and "Quit iogrid". It is a program of its own, so that a fault in it
-cannot stop the provider program (`iogridd`), and it is part of the `.pkg` only:
-`installer/macos/Makefile` builds it on a Mac, and the LaunchAgent
+The ioGrid icon at the top of the screen of a Mac: a small Swift app. It is a program of its
+own, so that a fault in it cannot stop the provider program (`iogridd`), and it is part of the
+`.pkg` only: `installer/macos/Makefile` builds it on a Mac, and the LaunchAgent
 `../launchagents/io.iogrid.statusbar.plist` starts it at login.
+
+Its first item is the way to the page that connects this Mac with an account
+([ADR 0011](../../../docs/adr/0011-a-mac-joins-without-the-terminal.md)):
+
+| State | What the icon and its first item say |
+|---|---|
+| not connected | "Connect" beside the icon; "Not connected yet. Connect this Mac" |
+| connected | "Choose what this Mac does for others" |
+| `iogridd` does not answer | "iogrid does not run. It starts again with this Mac" |
+
+Each click asks `iogridd` for a new address, so the item works today, after a restart and in
+a year. Below it are "Open iogrid.org", "About iogrid" and "Quit iogrid".
 
 ## How it talks to iogridd
 
-One line of JSON each way over the Unix socket
-`/Library/Application Support/iogrid/run/iogridd.sock`. The other end is
-`daemon/crates/core/src/control.rs`; `iogridd status`, `pause` and `resume` use it too.
-iogridd asks the kernel who is there and stops only for an administrator or for the
-person who installed it.
+One line of JSON to the Unix socket `/Library/Application Support/iogrid/run/iogridd.sock`,
+and lines of JSON back until the last one. The other end is
+`daemon/crates/core/src/control.rs`; `iogridd status`, `pause`, `resume` and `connect` use it
+too. iogridd asks the kernel who is there, and does more than say how it is only for an
+administrator or for the person who installed it.
 
-| Direction | Line | Meaning |
-|---|---|---|
-| app to iogridd | `{"cmd":"quit"}` | stop, until the Mac starts again |
-| iogridd to app | `{"ok":true}` | accepted, iogridd stops |
-| iogridd to app | `{"ok":false,"error":"..."}` | refused |
+| Line of the app | What comes back |
+|---|---|
+| `{"cmd":"status"}` | how it is, in words, and the exit code of `iogridd status`: 0 connected, 4 not connected |
+| `{"cmd":"connect"}` | the address of the page, with a secret for this Mac. The app opens it and keeps it nowhere |
+| `{"cmd":"quit"}` | iogridd stops until the Mac starts again |
+| any | `{"ok":false,"error":"..."}` where it refuses |

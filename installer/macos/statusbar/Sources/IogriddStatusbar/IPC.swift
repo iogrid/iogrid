@@ -1,171 +1,115 @@
-// IPC.swift — talk to the headless iogridd daemon over its Unix-domain
-// socket. The daemon runs in an account of its own; the kernel tells it who
-// asks, and it obeys administrators and the person who installed it.
+// Talks to the iogridd service over its Unix socket. The service runs in an account of its own;
+// the kernel tells it who asks, and it obeys administrators and the person who installed it.
 //
-// We deliberately use the raw `socket(2)` / `connect(2)` / `write(2)` /
-// `read(2)` BSD API rather than Foundation's `URLSession` (which only
-// speaks TCP) or `NWConnection` (whose `.unix` support is documented
-// only on macOS 14+, and we target macOS 13+). Three syscalls + a
-// 3-second receive timeout is enough.
+// It uses the calls of BSD: URLSession knows no Unix sockets, and those of NWConnection are
+// documented for macOS 14 and later only, while this app runs on 13.
 //
-// Wire protocol: newline-delimited JSON.
-//   request  : {"cmd":"quit"}\n
-//   response : {"ok":true}\n      | {"ok":false,"error":"<msg>"}\n
+//   question : {"cmd":"status"}\n
+//   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
+//              for 0, or {"ok":false,"error":"<why>"}\n
 //
-// The Rust daemon's matching server lives in
-//   daemon/crates/core/src/control.rs
-// and it listens on macOS only — Linux / Windows providers don't run this
-// status-bar app and therefore don't need the UDS listener either.
+// The other end is daemon/crates/core/src/control.rs.
 
 import Darwin
 import Foundation
 
-/// One-shot UDS client. No connection pooling — `Check for updates…`
-/// and `Quit` are infrequent user-driven actions.
 enum IogriddIPC {
-    /// Errors surfaced from the IPC helper. Mirrors what we want to log
-    /// in `main.swift::quitDaemon`.
+    /// What the service has answered.
+    struct Reply {
+        /// Its words, or the address of `connect`.
+        var said: [String] = []
+        /// As `iogridd` would end: for `status` 0 is connected and 4 is not connected yet.
+        var code = 0
+    }
+
     enum IPCError: Error, CustomStringConvertible {
-        case socketCreateFailed(errno: Int32)
-        case pathTooLong(path: String)
-        case connectFailed(errno: Int32, path: String)
-        case writeFailed(errno: Int32)
-        case readFailed(errno: Int32)
-        case invalidResponse(String)
-        case daemonRejected(message: String)
+        case unreachable(String)
+        case noAnswer(String)
+        case refused(String)
 
         var description: String {
             switch self {
-            case .socketCreateFailed(let e):
-                return "socket(AF_UNIX) failed: errno=\(e) (\(String(cString: strerror(e))))"
-            case .pathTooLong(let p):
-                return "socket path too long for sockaddr_un.sun_path: \(p)"
-            case .connectFailed(let e, let p):
-                return "connect(\(p)) failed: errno=\(e) (\(String(cString: strerror(e))))"
-            case .writeFailed(let e):
-                return "write() failed: errno=\(e) (\(String(cString: strerror(e))))"
-            case .readFailed(let e):
-                return "read() failed: errno=\(e) (\(String(cString: strerror(e))))"
-            case .invalidResponse(let body):
-                return "invalid IPC response: \(body)"
-            case .daemonRejected(let m):
-                return "daemon rejected command: \(m)"
+            case .unreachable(let why): return "iogridd does not run: \(why)"
+            case .noAnswer(let why): return "iogridd did not answer: \(why)"
+            case .refused(let why): return why
             }
         }
     }
 
-    /// Send a `{"cmd":"<command>"}` JSON-line and wait for the daemon's
-    /// reply (3-second receive timeout). Synchronous — call from a
-    /// background DispatchQueue.
-    static func send(command: String) -> Result<Void, IPCError> {
-        // The same path as in daemon/crates/platform-mac/src/service.rs.
-        send(command: command, socketPath: "/Library/Application Support/iogrid/run/iogridd.sock")
+    /// The same path as in daemon/crates/platform-mac/src/service.rs.
+    private static let socketPath = "/Library/Application Support/iogrid/run/iogridd.sock"
+    /// An answer is never longer.
+    private static let longest = 64 * 1024
+
+    /// Ask, and wait for the whole answer. Not on the main thread.
+    static func ask(_ command: String) -> Result<Reply, IPCError> {
+        func failed(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
+
+        let file = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard file >= 0 else { return .failure(.unreachable(failed("socket"))) }
+        defer { close(file) }
+
+        // A service that hangs does not hang this app. It may first ask macOS whether this
+        // person is an administrator, and look at the Mac.
+        var patience = timeval(tv_sec: 15, tv_usec: 0)
+        let size = socklen_t(MemoryLayout<timeval>.size)
+        _ = setsockopt(file, SOL_SOCKET, SO_RCVTIMEO, &patience, size)
+        _ = setsockopt(file, SOL_SOCKET, SO_SNDTIMEO, &patience, size)
+        // Writing to a service that has just ended is an error, and not the end of this app.
+        var yes: Int32 = 1
+        _ = setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let path = Array(socketPath.utf8)
+        // sun_path has room for 104 bytes with the zero at its end.
+        guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            return .failure(.unreachable("the path of the socket is too long"))
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(file, $0, length) }
+        }
+        guard connected == 0 else { return .failure(.unreachable(failed("connect"))) }
+
+        let question = Array("{\"cmd\":\"\(command)\"}\n".utf8)
+        guard write(file, question, question.count) == question.count else {
+            return .failure(.noAnswer(failed("write")))
+        }
+
+        var heard = [UInt8]()
+        var part = [UInt8](repeating: 0, count: 4096)
+        var reply = Reply()
+        while heard.count < longest {
+            let count = read(file, &part, part.count)
+            if count < 0 { return .failure(.noAnswer(failed("read"))) }
+            if count == 0 { break }
+            heard += part[0..<count]
+            while let end = heard.firstIndex(of: UInt8(ascii: "\n")) {
+                let line = Data(heard[..<end])
+                heard.removeSubrange(...end)
+                if let done = take(line, into: &reply) { return done }
+            }
+        }
+        return .failure(.noAnswer("it ended before it had answered"))
     }
 
-    /// Variant with an explicit socket path — used by unit tests that
-    /// don't want to depend on a real installation.
-    static func send(command: String, socketPath: String) -> Result<Void, IPCError> {
-        // sockaddr_un.sun_path is a fixed 104-byte buffer on Darwin.
-        // Reject pathologically long paths up front so we don't truncate
-        // silently and connect() to a wrong / nonexistent endpoint.
-        let pathBytes = Array(socketPath.utf8) + [0]
-        guard pathBytes.count <= 104 else {
-            return .failure(.pathTooLong(path: socketPath))
+    /// One line of the answer. The last one gives the result.
+    private static func take(_ line: Data, into reply: inout Reply) -> Result<Reply, IPCError>? {
+        guard let fields = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+            return .failure(.noAnswer("another program answers there"))
         }
-
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            return .failure(.socketCreateFailed(errno: errno))
-        }
-        defer { close(fd) }
-
-        // Apply a 3-second send + recv timeout so we don't hang the UI
-        // if the daemon has crashed mid-handler. It may first ask macOS if
-        // this person is an administrator.
-        var tv = timeval(tv_sec: 3, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        // Build sockaddr_un. The Darwin struct is fixed-size with a
-        // leading sun_len byte (BSD quirk Linux doesn't have). We write
-        // the path bytes into sun_path via unsafe pointer arithmetic.
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        addr.sun_len = UInt8(min(255, MemoryLayout<sockaddr_un>.size))
-        // Scope the exclusive access to addr.sun_path to its own closure so
-        // it ENDS before we take &addr below — Swift's exclusivity rule
-        // rejects nested overlapping mutable accesses to the same storage.
-        withUnsafeMutablePointer(to: &addr.sun_path) { sunPathPtr in
-            let raw = UnsafeMutableRawPointer(sunPathPtr)
-            let bytes = raw.assumingMemoryBound(to: UInt8.self)
-            for (i, b) in pathBytes.enumerated() {
-                bytes[i] = b
-            }
-        }
-        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let connectResult: Int32 = withUnsafePointer(to: &addr) { addrPtr in
-            addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { castPtr in
-                Darwin.connect(fd, castPtr, len)
-            }
-        }
-        guard connectResult == 0 else {
-            return .failure(.connectFailed(errno: errno, path: socketPath))
-        }
-
-        // Send the command. Wrap as a single line: the Rust side reads
-        // until newline, then parses serde_json::from_str on the prefix.
-        let payload = "{\"cmd\":\"\(command)\"}\n"
-        let payloadBytes = Array(payload.utf8)
-        let written = payloadBytes.withUnsafeBufferPointer { buf -> Int in
-            Darwin.write(fd, buf.baseAddress, buf.count)
-        }
-        if written != payloadBytes.count {
-            return .failure(.writeFailed(errno: errno))
-        }
-
-        // Read up to 256 bytes of response. The daemon's reply is a
-        // single newline-terminated JSON object well under that.
-        var responseBuf = [UInt8](repeating: 0, count: 256)
-        let readCount = responseBuf.withUnsafeMutableBufferPointer { buf -> Int in
-            Darwin.read(fd, buf.baseAddress, buf.count)
-        }
-        if readCount < 0 {
-            return .failure(.readFailed(errno: errno))
-        }
-        if readCount == 0 {
-            // Empty reply — treat as failure rather than success; the
-            // daemon-side handler always writes at least `{"ok":true}\n`.
-            return .failure(.invalidResponse("empty reply"))
-        }
-
-        let bodyData = Data(bytes: responseBuf, count: readCount)
-        guard let body = String(data: bodyData, encoding: .utf8) else {
-            return .failure(.invalidResponse("non-utf8"))
-        }
-        return parseResponse(body)
-    }
-
-    /// Parse the daemon's `{"ok":true}` / `{"ok":false,"error":"..."}`
-    /// response. Exposed `internal` so unit tests can hit it directly.
-    static func parseResponse(_ body: String) -> Result<Void, IPCError> {
-        // Strip trailing whitespace / newline.
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = trimmed.data(using: .utf8) else {
-            return .failure(.invalidResponse(body))
-        }
-        do {
-            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .failure(.invalidResponse(body))
-            }
-            let ok = obj["ok"] as? Bool ?? false
-            if ok {
-                return .success(())
-            } else {
-                let msg = (obj["error"] as? String) ?? "unspecified"
-                return .failure(.daemonRejected(message: msg))
-            }
-        } catch {
-            return .failure(.invalidResponse(body))
+        if let words = fields["say"] as? String { reply.said.append(words) }
+        switch fields["ok"] as? Bool {
+        case true?:
+            reply.code = fields["code"] as? Int ?? 0
+            return .success(reply)
+        case false?:
+            return .failure(.refused(fields["error"] as? String ?? "iogridd refused without a reason"))
+        default:
+            return nil
         }
     }
 }

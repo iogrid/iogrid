@@ -1,13 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>iogrid</title>
+    <title>ioGrid</title>
     <organization>org.iogrid</organization>
     <domains enable_localSystem="true"/>
-    <!-- Without hostArchitectures macOS takes the package for an Intel one and asks for Rosetta. -->
-    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="__HOST_ARCH__"/>
+    <!-- Without hostArchitectures macOS takes the package for an Intel one and asks a Mac with
+         an Apple chip for Rosetta. -->
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
     <welcome    file="Welcome.html"    mime-type="text/html"/>
     <license    file="License.html"    mime-type="text/html"/>
     <conclusion file="Conclusion.html" mime-type="text/html"/>
+    <!-- Before the password: a Mac that cannot earn hears it, and may go on. The limits are those
+         of the program and of the website (web/src/test/mac-needs.test.ts). -->
+    <installation-check script="canEarn()"/>
+    <script><![CDATA[
+        function canEarn() {
+            var memory = Math.floor(system.sysctl('hw.memsize') / 1073741824);
+            var major = parseInt(system.version.ProductVersion, 10);
+            var why = '';
+            if (system.sysctl('hw.optional.arm64') != 1) {
+                why = 'that needs a Mac with an Apple chip';
+            } else if (memory < 16) {
+                why = 'it has ' + memory + ' GB of memory, and 16 are needed';
+            } else if (major < 15) {
+                why = 'it has macOS ' + major + ', and 15 or newer is needed';
+            }
+            if (!why) { return true; }
+            my.result.type = 'Warn';
+            my.result.title = 'This Mac earns nothing today';
+            my.result.message = 'It cannot build apps or run phones for others: ' + why
+                + '. You can install ioGrid on it all the same.';
+            return false;
+        }
+    ]]></script>
     <volume-check>
         <allowed-os-versions>
             <os-version min="13.0"/>
@@ -19,8 +43,8 @@
             <line choice="org.iogrid.daemon"/>
         </line>
     </choices-outline>
-    <choice id="default" title="iogrid"/>
-    <choice id="org.iogrid.daemon" visible="false" title="iogrid">
+    <choice id="default" title="ioGrid"/>
+    <choice id="org.iogrid.daemon" visible="false" title="ioGrid">
         <pkg-ref id="org.iogrid.daemon"/>
     </choice>
 </installer-gui-script>
