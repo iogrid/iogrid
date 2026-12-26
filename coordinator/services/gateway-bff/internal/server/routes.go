@@ -71,8 +71,9 @@ type Deps struct {
 	Transport http.RoundTripper
 }
 
-// LargerBodies are the routes that take more than the usual size of a body.
+// LargerBodies are the routes that take another size of a body than the usual one.
 var LargerBodies = map[string]int64{
+	"POST /api/v1/wallet-proofs":                   4 << 10, // less: a proof has 1 KB
 	"POST /api/v1/webhooks/offramp/{providerName}": 1 << 20, // as billing-svc
 	"POST /api/v1/webhooks/ping":                   1 << 20, // as billing-svc
 	// The owner of a home pastes the addresses that it does not serve: 1 MB is 40,000 of them.
@@ -107,6 +108,9 @@ func Mount(deps Deps) func(chi.Router) {
 	}
 	// Ten install commands per user and hour, on each replica.
 	pairingLimiter := ratelimit.NewPer(10, time.Hour)
+	// The proofs of Ping, on each replica: many phones may share the address of one carrier, and
+	// one ask needs one proof, or a few when an answer was lost.
+	proofsOfCaller, proofsOfAsk := ratelimit.NewPer(60, 10*time.Minute), ratelimit.NewPer(10, time.Minute)
 
 	return func(r chi.Router) {
 		// Index lives under /v1 for symmetry with the other services
@@ -235,6 +239,12 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/earnings/wallet", api.SetWallet)
 				r.Post("/earnings/wallet/ask", api.AskForWallet)
 				r.Post("/earnings/wallet/undo", api.UndoWallet)
+				// The same wallet, connected with Ping, and taken off again.
+				r.Post("/earnings/wallet/connect", api.ConnectPing)
+				r.Get("/earnings/wallet/connect/{id}", api.ConnectingPing)
+				r.Post("/earnings/wallet/connect/{id}", api.ConnectingPing)
+				r.Delete("/earnings/wallet/connect/{id}", api.ConnectingPing)
+				r.Post("/earnings/wallet/disconnect", api.DisconnectWallet)
 				// payout-method is the user's election
 				// (CASH_USDC | FREE_VPN | CHARITY | UNSPECIFIED).
 				r.Get("/payout-method", api.GetProviderPayoutMethod)
@@ -373,6 +383,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/offramp/{providerName}", api.HandleOffRampWebhook)
 				r.Post("/ping", api.PingEvent)
 			})
+
+			// Ping brings what a wallet has signed. Without a login: see WalletProof.
+			r.With(ratelimit.PerCaller(proofsOfCaller)).Post("/wallet-proofs", api.WalletProof(proofsOfAsk))
 
 			// /vpn --------------------------------------------------------
 			r.Route("/vpn", func(r chi.Router) {

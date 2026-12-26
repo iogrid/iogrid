@@ -134,6 +134,23 @@ func (w *world) wallet(owner uuid.UUID) string {
 	return address
 }
 
+// pingWallet is the same for one that was connected with Ping.
+func (w *world) pingWallet(owner uuid.UUID) string {
+	w.Helper()
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		w.Fatal(err)
+	}
+	address, ask := payoutwallet.Base58(pub), strings.ReplaceAll(uuid.NewString(), "-", "")
+	text := payoutwallet.PingText(site, address, "devnet", ask, "2026-12-26T06:00:00.000Z", "2026-12-26T06:10:00.000Z")
+	w.do(`INSERT INTO payout_wallet_of (wallet, owner_user_id) VALUES ($1, $2)`, address, owner)
+	w.do(`WITH set AS (INSERT INTO payout_wallet (owner_user_id, wallet, network, number, signature, set_at, usable_at)
+		VALUES ($1, $2, 'devnet', $3, $4, now() - interval '9 days', now() - interval '6 days') RETURNING id)
+		INSERT INTO payout_wallet_message (wallet_id, message) SELECT id, $5 FROM set`,
+		owner, address, ask, payoutwallet.Base58(ed25519.Sign(key, []byte(text))), text)
+	return address
+}
+
 // approve writes down a payout of so many builds as billing-svc does.
 func (w *world) approve(owner uuid.UUID, wallet string, builds int) uuid.UUID {
 	w.Helper()

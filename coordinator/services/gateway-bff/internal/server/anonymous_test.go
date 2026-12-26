@@ -53,6 +53,7 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 		"GET /api/v1/offramp/providers":                true, // static list of partners
 		"POST /api/v1/webhooks/offramp/{providerName}": true, // billing-svc checks the partner's signature
 		"POST /api/v1/webhooks/ping":                   true, // billing-svc checks Ping's signature, then asks Ping
+		"POST /api/v1/wallet-proofs":                   true, // billing-svc checks the proof, and it becomes nobody's wallet before a login says yes
 	}
 	bff, n := startBFF("s3cret"), 0
 	err := chi.Walk(bff, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
