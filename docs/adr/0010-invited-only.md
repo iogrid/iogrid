@@ -72,10 +72,14 @@ who has already proven the address here, so it has to mean "it is his today".
   where mails of `identity-svc` leave, sees it on `/account/identifiers`, and can remove it.
 - **A removed account stays removed.** Its address is still the user's, so its next sign-in
   would join it again. `identity-svc` remembers the account at that user
-  (`removed_sign_ins`), and refuses it, also in the iPhone app.
+  (`removed_sign_ins`), and refuses it, also in the iPhone app. Whoever is in can remove any
+  account, so somebody who came through Apple's gap can do it to the owner's. The owner still
+  gets in with a mail and removes the other one; his own account an operator gives back.
 - **Nobody is written down before he may come in.** NextAuth makes a row for a person before
   `identity-svc` is asked for the user. So `web` asks for the list first, also for an account
-  at Google or Apple, and without an answer nobody comes in.
+  at Google or Apple, and without an answer nobody comes in. Not so at an installation's own
+  issuer (`IOGRID_OIDC_*`): there the issuer says who may come, `identity-svc` still refuses
+  who is not on the list, and the name of that person stays in the table of the website.
 
 *Rejected:* never to join by Apple's address. Who has signed in with a code before would then
 have two users with one address, and find an empty workspace whenever he takes the other way.

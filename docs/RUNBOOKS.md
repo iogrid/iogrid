@@ -573,6 +573,7 @@ He signs in with a code or a link and opens `https://<website host>/account/sign
 
 - **Who.** For everybody else there is no such page (404), and for him too as soon as both are stored. It takes something only in the first five minutes after a sign-in with a mail.
 - **Where.** In the table `sign_in_key` of the website's own database, which takes these two rows and no others. They are sealed with a key that is made from `AUTH_SECRET`: a copy of the database alone opens nothing. With another `AUTH_SECRET` they cannot be read, the log of `web` says so, and he types them in again.
+- **A database user that may not create tables.** Then the page always says "try again in a few minutes", and the log of `web` has the reason. An operator makes the table before: `CREATE TABLE sign_in_key (name TEXT PRIMARY KEY CHECK (name IN ('google', 'apple')), sealed TEXT NOT NULL, stored_at TIMESTAMPTZ NOT NULL DEFAULT now())`, and gives that user SELECT, INSERT and UPDATE on it.
 - **Something was wrong with it.** Until both are stored he can type one in again. After that: `DELETE FROM sign_in_key WHERE name = 'apple'` (or `'google'`) in that database. Its button is gone within a minute, and the page is there again.
 - **Afterwards** take the setting away: `kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY-`. What is stored stays.
 
