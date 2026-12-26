@@ -53,6 +53,14 @@ async function inside<T>(name: string, fn: (sql: postgres.Sql) => Promise<T>) {
 }
 const waysOf = (user: string) =>
   inside("identity", (sql) => sql`SELECT kind::text, subject, email::text, verified FROM identifiers WHERE user_id = ${user} ORDER BY kind::text`);
+/** What the website itself has written down about people. */
+const people = () => inside("web", (sql) => sql`SELECT name, email FROM "user" ORDER BY email`);
+/** What gateway-bff says to somebody who wants to be paid to another wallet. */
+const askForWallet = (page: Page) =>
+  page.evaluate(async () => {
+    const answer = await fetch("/api/v1/provide/earnings/wallet/ask", { method: "POST", headers: { "content-type": "application/json" }, body: '{"wallet":"none"}' });
+    return ((await answer.json()) as { code?: string }).code;
+  });
 const users = async () => (await inside("identity", (sql) => sql`SELECT count(*)::int AS n FROM users`))[0]!.n as number;
 
 /** Presses the button on our page, and the one on theirs. */
@@ -151,12 +159,15 @@ test("one person is one user, whichever way comes first", async () => {
   const link = await newPage();
   await withLink(link, ben.email);
   const { id } = await isIn(link, ben.email);
+  expect(await askForWallet(link)).not.toBe("sign_in_again");
   const [google, apple, again] = [await newPage(), await newPage(), await newPage()];
   await signIn(google, "Google", { claims: { ...ben, sub: "1002", name: "Ben Example" } });
   expect(await isIn(google, ben.email)).toMatchObject({ id, name: "Ben Example" });
   await signIn(apple, "Apple", { claims: { ...ben, sub: "003.ben" } });
   expect((await isIn(apple, ben.email)).id).toBe(id);
   expect((await waysOf(id)).map(({ kind }) => kind)).toEqual(["apple", "google", "magic_link"]);
+  // Whoever sits at a browser that is signed in there gets in so far, and not to the money.
+  for (const page of [google, apple]) expect(await askForWallet(page)).toBe("sign_in_again");
 
   // Google first, then a link.
   const kim = { sub: "1004", email: at("kim"), email_verified: true };
@@ -173,6 +184,38 @@ test("one person is one user, whichever way comes first", async () => {
     await isOut(other, "AccessDenied");
     await expect(other.getByRole("alert").first()).toContainText("Use another way to sign in");
   }
+});
+
+test("Google: an address that Google does not run signs nobody in, and he reads what helps", async () => {
+  const before = [await users(), await people()];
+  const page = await newPage();
+  await signIn(page, "Google", { claims: { sub: "1005", email: ann.email, email_verified: true, hd: undefined, name: "Somebody Else" } });
+  await isOut(page, "AddressNotAtGoogle");
+  await expect(page.getByText("sign in with the mail that we send you")).toBeVisible();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  expect([await users(), await people()]).toEqual(before);
+});
+
+test("an account that somebody has removed does not come back by its address", async () => {
+  const sue = { sub: "1006", email: at("sue"), email_verified: true };
+  const page = await newPage();
+  await signIn(page, "Google", { claims: sue });
+  const { id } = await isIn(page, sue.email);
+  await page.context().clearCookies();
+  await withLink(page, sue.email);
+  expect((await isIn(page, sue.email)).id).toBe(id);
+  await page.goto(`${grid.webUrl}/account/identifiers`);
+  const google = page.getByRole("listitem").filter({ hasText: /google/i });
+  await google.getByRole("button", { name: "Remove" }).click();
+  await expect(google).toHaveCount(0);
+
+  const other = await newPage();
+  await signIn(other, "Google", { claims: sue });
+  await isOut(other, "AccessDenied");
+  await expect(other.getByRole("alert").first()).toContainText("Use another way to sign in");
+  await withLink(other, sue.email);
+  expect((await isIn(other, sue.email)).id).toBe(id);
+  expect((await waysOf(id)).map(({ kind }) => kind)).toEqual(["magic_link"]);
 });
 
 test("nobody gets in with an answer that is not in order", async () => {
@@ -248,11 +291,11 @@ test("while ioGrid is closed only the invited come in, and who hides the address
   invited("add", at("ben"), at("zoe"));
   await grid.web.stop();
   await grid.web.start({ ...issuers.env, ...CLOSED });
-  const before = await users();
+  const before = [await users(), await people()];
 
   for (const whose of ["Google", "Apple"] as const) {
     const stranger = await newPage();
-    await signIn(stranger, whose, { claims: { sub: "777", email: at("stranger"), email_verified: true } });
+    await signIn(stranger, whose, { claims: { sub: "777", email: at("stranger"), email_verified: true, name: "A Stranger" } });
     await isOut(stranger, "AccessDenied");
     await expect(stranger.getByText("Use the address of your invitation")).toBeVisible();
     // Who was known before is no different.
@@ -269,7 +312,16 @@ test("while ioGrid is closed only the invited come in, and who hides the address
   await signIn(zoe, "Apple", { claims: { sub: "004.zoe", email: `z${run}@relay.example.org`, email_verified: "true", is_private_email: "true" }, user: { name: { firstName: "Zoe", lastName: "Example" } } });
   await isOut(zoe, "HiddenAddress");
   await expect(zoe.getByText("Please type the address that was invited below")).toBeVisible();
-  expect(await users()).toBe(before);
+
+  // Also when nobody can say who is invited.
+  await grid.identity.stop();
+  const early = await newPage();
+  await signIn(early, "Google", { claims: { sub: "778", email: at("early"), email_verified: true, name: "Too Early" } });
+  await isOut(early, "Configuration");
+  await grid.identity.start(CLOSED);
+
+  // Of whoever was refused nothing is written down, neither here nor there.
+  expect([await users(), await people()]).toEqual(before);
   await withLink(zoe, at("zoe"));
   await isIn(zoe, at("zoe"));
 });

@@ -7,7 +7,7 @@ import path from "node:path";
 import { decodeProtectedHeader, jwtVerify } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { appleSecret, cookiesForApple, fromApple, googleAndApple } from "@/lib/google-apple";
+import { appleSecret, cookiesForApple, fromApple, googleAndApple, runsMailbox } from "@/lib/google-apple";
 import { appleKeys, googleKeys } from "@/lib/sign-in-keys";
 
 // How people sign in with them is in tests/journey/google-apple.journey.ts.
@@ -89,6 +89,15 @@ it("makes a password for Apple that is signed, says who we are, and is good for 
     iat: expect.any(Number),
     exp: payload.iat! + 300,
   });
+});
+
+it("believes Google about the mailboxes that Google runs, and about no other", () => {
+  const runs = (host: string, hd?: string) => runsMailbox({ email: `a@${host}`, hd });
+  expect([runs("gmail.com"), runs("GoogleMail.com"), runs("example.org", "example.org")]).toEqual([true, true, true]);
+  for (const [host, hd] of [["example.org"], ["example.org", ""], ["notgmail.com"], ["gmail.com.example.org"]] as const) {
+    expect(runs(host, hd)).toBe(false);
+  }
+  expect(runsMailbox()).toBe(false);
 });
 
 describe("fromApple", () => {

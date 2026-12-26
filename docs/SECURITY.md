@@ -37,7 +37,7 @@ Read in the code on 26 December 2026. Whoever changes one of these files changes
 | An access token is good for 15 minutes. It is signed with Ed25519 or RS256, and whoever checks it takes the algorithm from the key, never from the token. Changing the key: [runbook](./runbooks/jwt-keypair-rotation.md) | [`tokens.go`](../coordinator/services/identity-svc/internal/tokens/tokens.go) |
 | A refresh token is good for 30 days and for one use. Only its SHA-256 is stored | [`service.go`](../coordinator/services/identity-svc/internal/auth/service.go) |
 | Everybody sees where he is signed in and can end each other sign-in | `/account/sessions` |
-| The wallet that gets the $GRID can be changed only in the first five minutes after a sign-in | [`earnings_wallet.go`](../coordinator/services/gateway-bff/internal/handlers/earnings_wallet.go) |
+| The wallet that gets the $GRID can be changed only in the first five minutes after a sign-in with a code or a link by mail, not after one with Google or Apple | [`earnings_wallet.go`](../coordinator/services/gateway-bff/internal/handlers/earnings_wallet.go) |
 | An API key made on the website is shown once. Only its SHA-256 is stored, and its owner can revoke it | [`api_keys.go`](../coordinator/services/billing-svc/internal/server/api_keys.go) |
 | Links that show or install an app have 256 random bits in the part of the address that a browser sends to nobody. Only their SHA-256 is stored | [ADR 0005](./adr/0005-install-links.md), [ADR 0006](./adr/0006-demo-in-the-browser.md) |
 | A provider's machine makes its own key pair when it is added, and signs who it is with every call | [`providerauth.go`](../coordinator/shared/providerauth/providerauth.go), [public API](./operator/public-api.md) |

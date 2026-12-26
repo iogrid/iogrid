@@ -593,11 +593,25 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 ```
 
 - **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
+- **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
+- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
 - **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, replace the Secret, sign in once, then revoke the first.
 - **When it does not work** the page says so, after about 10 seconds when nobody answers. The reason is in the log of `web`, in the line with `[auth][error]`: `invalid_client` = the key, the key id, the team id or the Services ID do not belong together, `signature verification failed` = the token was not signed by them, a `TimeoutError` = the way out on 443 is closed. Never a token, a name or an address of a person.
-- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`). The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address.
+- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`). The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address. Only who hides his address at Apple does not get in again before the button is back.
+- **The way back to an older image of `identity-svc`** needs one step before it. That one does not know Apple, so it would make a second user for everybody who has only that. Take the Secret of Apple away, then give each of them a row that it knows, and only then the image. It may run twice, and nothing has to be undone when the newer image comes back:
+
+  ```bash
+  kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "
+  INSERT INTO identifiers (user_id, kind, email, verified)
+  SELECT user_id, 'magic_link', email, true FROM identifiers
+  WHERE kind = 'apple' AND verified AND email IS NOT NULL
+  ON CONFLICT DO NOTHING"
+  ```
+
+  The table `removed_sign_ins` stays, but the older one does not read it: an account at Google that somebody had removed joins him again when it is used.
 
 ### Sign-in codes
 

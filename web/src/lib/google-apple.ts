@@ -99,6 +99,16 @@ export function cookiesForApple() {
   } as const;
 }
 
+/**
+ * Whether Google can say whose address this is now. It can for the mailboxes that it runs:
+ * gmail.com, or a company's at Google, which it names in `hd`. Of any other address it knows who
+ * had it on the day the Google account was made, and that may be years ago:
+ * https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+ */
+export function runsMailbox(profile?: Profile): boolean {
+  return !!profile?.hd || /@(gmail|googlemail)\.com$/i.test(profile?.email ?? "");
+}
+
 const yes = (said: unknown) => said === true || said === "true";
 
 /**

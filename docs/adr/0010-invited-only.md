@@ -55,6 +55,31 @@ in. That holds for every link by e-mail of `web`, also when it is open.
 that NextAuth writes, for a time and a page that the operator names. NextAuth checks it,
 and the lock is asked, as for any other link. There is no second kind of token.
 
+## Whose address it is, at Google and Apple
+
+Both send an address and the word "verified". That joins a new account of theirs to the user
+who has already proven the address here, so it has to mean "it is his today".
+
+- **Google** can say that of the mailboxes that it runs: gmail.com, googlemail.com, and those
+  of a company at Google, which it names in the token (`hd`). Of any other address it knows
+  who had it on the day the account was made. So `web` turns such an account away, whether
+  ioGrid is closed or not, and asks the person to sign in with a mail.
+- **Apple** has the same gap, and no sign for it: an account there may keep an address that
+  its owner has lost since, and Apple goes on calling it verified. **We accept that.** Whoever
+  still has such an account can join the ioGrid user of the one who has the address now, and
+  sees what he sees. He cannot turn the earnings to another wallet, for that wants a mail of
+  just now ([ADR 0009](0009-providers-earn.md)). The owner is told of the new way to sign in
+  where mails of `identity-svc` leave, sees it on `/account/identifiers`, and can remove it.
+- **A removed account stays removed.** Its address is still the user's, so its next sign-in
+  would join it again. `identity-svc` remembers the account at that user
+  (`removed_sign_ins`), and refuses it, also in the iPhone app.
+- **Nobody is written down before he may come in.** NextAuth makes a row for a person before
+  `identity-svc` is asked for the user. So `web` asks for the list first, also for an account
+  at Google or Apple, and without an answer nobody comes in.
+
+*Rejected:* never to join by Apple's address. Who has signed in with a code before would then
+have two users with one address, and find an empty workspace whenever he takes the other way.
+
 ## Signing in with a code
 
 Where the platform has a notification service that mails sign-in codes, `/account` asks

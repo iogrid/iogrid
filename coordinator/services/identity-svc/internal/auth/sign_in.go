@@ -38,6 +38,10 @@ var ErrInvalidSignIn = errors.New("auth: a sign-in needs a kind and an e-mail ad
 // same person.
 var ErrAddressTaken = Refusal{errors.New("auth: this address belongs to another account of the same provider; sign in by e-mail")}
 
+// ErrRemoved is an account at a provider that this user has removed. Its address is
+// still his, but he has said that nobody signs in with it any more.
+var ErrRemoved = Refusal{errors.New("auth: this account was removed from the user; sign in by e-mail")}
+
 // signedIn is the user of a sign-in.
 type signedIn struct {
 	user    *store.User
@@ -167,6 +171,15 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 	}
 
 	created := user == nil
+	if !created {
+		removed, err := s.Store.WasRemoved(ctx, tx, user.ID, in.Kind, in.Subject)
+		if err != nil {
+			return signedIn{}, err
+		}
+		if removed {
+			return signedIn{}, ErrRemoved
+		}
+	}
 	if created {
 		user = newUser
 		if err := s.Store.CreateUser(ctx, tx, user); err != nil {

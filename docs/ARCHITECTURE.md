@@ -338,7 +338,7 @@ Auth NEVER stores passwords. The web paths:
 2. **Google OAuth** — standard authorization-code flow. We pull `email`, `email_verified`, `name`, `picture`, `sub`. Additionally, Google's `id_token` may include `hd` (hosted domain — for Google Workspace users) which feeds enterprise routing. **The Google sign-in button is hidden in the UI until a real OAuth client is configured** — magic-link is the live path until then.
 3. **Sign in with Apple** — the same flow, but Apple answers with a form on its own page (`response_mode=form_post`), and our password there is a JWT that `web` signs for each call with the key from a mounted file. We keep `sub` and the address, which may be a relay address that Apple made up; the name comes once.
 
-At Google and Apple the `sub` is the person. An address joins a new `sub` to a user who has proven the same address, only when the provider calls it verified; a second account of the same provider with that address is refused.
+At Google and Apple the `sub` is the person. An address joins a new `sub` to a user who has proven the same address, only when the provider calls it verified and, at Google, runs the mailbox ([ADR 0010](./adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)); a second account of the same provider with that address is refused, and so is one that the user has removed.
 
 On **mobile (iOS)**, the path is **Sign in with Apple** (native ASAuthorization), which mints/links a `kind=apple` identifier through the same identity-svc. Apple gives one person the same `sub` in the app and on the website when the Services ID of the website is grouped with the App ID, so both are one user.
 

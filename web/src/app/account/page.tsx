@@ -72,7 +72,7 @@ export default async function AccountPage({
         message={
           (invitedOnly ? closedMessage(error) : undefined) ?? signInMessage(error)
         }
-        calm={error === "HiddenAddress"}
+        calm={error === "HiddenAddress" || error === "AddressNotAtGoogle"}
         invitedOnly={invitedOnly}
         googleEnabled={!!googleKeys()}
         signInWithApple={signInWithApple}

@@ -47,7 +47,7 @@ export async function signInAtIdentity(person: {
     signal: AbortSignal.timeout(10_000),
   });
   if (res.status === 409) {
-    throw new SignInRefused("the address belongs to another account of the same provider");
+    throw new SignInRefused("the address belongs to another account of the same provider, or this one was removed");
   }
   if (res.status === 403) {
     throw new SignInRefused("the address is not invited");

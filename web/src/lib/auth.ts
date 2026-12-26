@@ -6,8 +6,9 @@ import { authConfig, keepSession } from "@/auth.config";
 import { db } from "@/db/client";
 import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
+import { authLogger } from "@/lib/auth-logger";
 import { isClosed } from "@/lib/closed";
-import { cookiesForApple, fromApple, googleAndApple } from "@/lib/google-apple";
+import { cookiesForApple, fromApple, googleAndApple, runsMailbox } from "@/lib/google-apple";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
 import { isInvited, whileInvited } from "@/lib/invited";
@@ -20,6 +21,10 @@ import { mayMailLink } from "@/lib/sign-in-mail";
 /** A code comes by mail as a link does, and proves the same. */
 const asLink = (account?: { provider: string } | null) =>
   account?.provider === "code" ? { provider: "nodemailer" } : account;
+
+/** Google and Apple have an id for the person that never changes. */
+const byAccount = (account?: { provider: string } | null) =>
+  account?.provider === "google" || account?.provider === "apple";
 
 const adapter = db ? withLinks(signInAdapter(db)) : undefined;
 
@@ -81,17 +86,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig =
       if (email?.verificationRequest) return mayMailLink(account!.providerAccountId, "website");
       const apple = account?.provider === "apple" ? fromApple(profile) : undefined;
       const proven = addressIsProven({ account: asLink(account), profile: apple ?? profile });
-      // Nobody can have invited an address that Apple has made up for him, so he hears what
-      // helps. When identity-svc does not answer here, it says yes or no below.
-      if (proven === true && apple?.hidden && isClosed()) {
-        const invited = await isInvited(apple.email!.toLowerCase()).catch(() => true);
-        if (!invited) return "/account?error=HiddenAddress";
+      if (proven !== true || !byAccount(account)) return proven;
+      if (!apple && !runsMailbox(profile)) return "/account?error=AddressNotAtGoogle";
+      if (!isClosed()) return true;
+      // After a yes NextAuth writes down who this is, before identity-svc is asked in `jwt`. So
+      // it is asked here too, or we would keep the name of a stranger. A link or a code goes to
+      // the invited only.
+      try {
+        if (await isInvited((apple ?? profile)!.email!.toLowerCase())) return true;
+      } catch (cause) {
+        authLogger.error(new Error("identity-svc does not say who is invited", { cause }));
+        return "/account?error=Configuration"; // as for any other fault of ours
       }
-      return proven;
+      // Nobody can have invited an address that Apple has made up for him, so he hears what helps.
+      return apple?.hidden ? "/account?error=HiddenAddress" : false;
     },
     async jwt({ token, user, account, profile }) {
       if (!user || !account) return whileInvited(keepSession(token));
-      const byAccount = account.provider === "google" || account.provider === "apple";
       const apple = account.provider === "apple" ? fromApple(profile) : undefined;
       const person = provenPerson({
         account: asLink(account),
@@ -103,8 +114,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig =
         ...person,
         // An address that the organization's issuer has verified is as good as
         // one proven by a link: the same user, whichever way is used.
-        kind: byAccount ? (account.provider as "google" | "apple") : "magic_link",
-        subject: byAccount ? account.providerAccountId : undefined,
+        kind: byAccount(account) ? (account.provider as "google" | "apple") : "magic_link",
+        subject: byAccount(account) ? account.providerAccountId : undefined,
         webId: user.id,
       });
       if (apple?.name && !user.name) await adapter?.updateUser?.({ id: user.id!, name: apple.name });
@@ -113,8 +124,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig =
         ...person,
         uid,
         idp: "identity-svc",
-        // gateway-bff asks for a new sign-in before money goes another way.
-        signedInAt: new Date().toISOString(),
+        // gateway-bff wants a proof of just now before money goes another way. A mail is one. The
+        // others sign in whoever sits at a browser that is still signed in there.
+        signedInAt: asLink(account)?.provider === "nodemailer" ? new Date().toISOString() : undefined,
       };
     },
   },

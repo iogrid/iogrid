@@ -14,7 +14,7 @@ import (
 // is not listed here.
 
 // AskForWallet gives the number and the text that the wallet signs. It is the one step that
-// wants a sign-in of the last minutes: a browser that somebody left open cannot begin.
+// wants a sign-in by mail of the last minutes: a browser that somebody left open cannot begin.
 //
 //	POST /api/v1/provide/earnings/wallet/ask {"wallet": "..."}
 func (a *API) AskForWallet(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +25,7 @@ func (a *API) AskForWallet(w http.ResponseWriter, r *http.Request) {
 	}
 	if !claims.SignedInNow(time.Now()) {
 		writeError(w, http.StatusForbidden, "sign_in_again",
-			"Sign in again first: where your money goes can be changed only in the first five minutes after you signed in.")
+			"Sign in again first, with the mail that we send you: where your money goes can be changed only in the first five minutes after that.")
 		return
 	}
 	var in struct {

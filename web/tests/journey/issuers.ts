@@ -95,6 +95,7 @@ export async function startIssuers() {
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["RS256"],
           code_challenge_methods_supported: ["plain", "S256"],
+          authorization_response_iss_parameter_supported: true,
         });
       case "appleid.apple.com/.well-known/openid-configuration":
         return say({
@@ -125,7 +126,7 @@ export async function startIssuers() {
         grants.set(code, { ...q, host: url.hostname });
         answers.set(code, answer);
         issuers.nonce = q.nonce ?? "";
-        const fields: Record<string, string> = { ...(q.state && { state: q.state }) };
+        const fields: Record<string, string> = { ...(q.state && { state: q.state }), ...(!apple && { iss: "https://accounts.google.com" }) };
         if (answer.error) fields.error = answer.error;
         else fields.code = code;
         if (apple && answer.user) fields.user = JSON.stringify(answer.user);
@@ -164,6 +165,8 @@ export async function startIssuers() {
           iat: now,
           exp: now + 3_600,
           ...(grant!.nonce && { nonce: grant!.nonce }),
+          // A company's mailbox at Google.
+          ...(!apple && { hd: "example.org" }),
           ...answer!.claims,
         };
         return say({

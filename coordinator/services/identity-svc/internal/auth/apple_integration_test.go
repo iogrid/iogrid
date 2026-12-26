@@ -13,12 +13,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 )
@@ -236,6 +239,90 @@ func TestApple_JoinsByAProvenAddressAlone(t *testing.T) {
 	}
 	if _, _, err := p.svc.SignInUser(ctx, SignIn{Kind: store.KindApple, Email: "ann@example.org"}); !errors.Is(err, ErrInvalidSignIn) {
 		t.Errorf("Apple without an account: %v, want ErrInvalidSignIn", err)
+	}
+}
+
+// An account at Google or Apple that somebody has removed brings his address, and
+// still does not come back to him.
+func TestRemovedAccountStaysRemoved(t *testing.T) {
+	p, app := appPeople(t)
+	ctx := context.Background()
+	const email = "lea@example.org"
+	lea := p.webLink(email)
+	google := SignIn{Kind: store.KindGoogle, Subject: "lea", Email: email}
+	p.same("Google", lea, p.web(google))
+	res, err := app("lea", email, "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.same("the app", lea, res.Bundle.User)
+
+	ways, err := p.svc.Store.ListIdentifiersForUser(ctx, nil, lea.ID)
+	if err != nil || len(ways) != 3 {
+		t.Fatalf("%d ways to sign in, %v; want 3", len(ways), err)
+	}
+	for _, way := range ways {
+		if way.Kind == store.KindMagicLink {
+			continue
+		}
+		if err := p.svc.Store.WithTx(ctx, func(tx pgx.Tx) error {
+			return p.svc.Store.RemoveIdentifier(ctx, tx, way.ID, lea.ID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, attempt := range map[string]func() error{
+		"Google":               p.atWebsite(google),
+		"Apple at the website": p.atWebsite(webApple("lea", email)),
+		"Apple in the app":     func() error { _, err := app("lea", email, "true"); return err },
+	} {
+		if err := attempt(); !errors.Is(err, ErrRemoved) {
+			t.Errorf("%s: %v, want ErrRemoved", what, err)
+		}
+	}
+	p.same("a code", lea, p.webLink(email))
+	if n := p.count(`SELECT count(*) FROM identifiers WHERE user_id = $1`, lea.ID); n != 1 {
+		t.Errorf("%d ways to sign in, want the code alone", n)
+	}
+
+	// The account is not locked, only this user is closed to it: with an address of its own it
+	// is somebody else.
+	google.Email = "lea.new@example.org"
+	if u := p.web(google); u.ID == lea.ID {
+		t.Error("with a new address in the account that it was removed from")
+	}
+}
+
+// The way back to an identity-svc that does not know the kind apple: it finds people by their
+// rows of the kinds google and magic_link alone. The runbook has the SQL.
+func TestApple_WayBack(t *testing.T) {
+	p, app := appPeople(t)
+	book, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := regexp.MustCompile(`(?s)INSERT INTO identifiers .*?ON CONFLICT DO NOTHING`).Find(book)
+	if sql == nil {
+		t.Fatal("docs/RUNBOOKS.md does not say how to go back")
+	}
+	kim := p.web(webApple("kim", "kim@example.org"))
+	both := p.webLink("both@example.org")
+	p.same("a code, then Apple", both, p.web(webApple("both", "both@example.org")))
+	if _, err := app("unproven", "nobody@example.org", "false"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := p.db.Exec(context.Background(), string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for email, user := range map[string]*store.User{"kim@example.org": kim, "both@example.org": both} {
+		if n := p.count(`SELECT count(*) FROM identifiers WHERE kind = 'magic_link' AND verified AND email = $1 AND user_id = $2`, email, user.ID); n != 1 {
+			t.Errorf("an older identity-svc finds %d users for %s, want the one", n, email)
+		}
+	}
+	if n := p.count(`SELECT count(*) FROM identifiers WHERE kind = 'magic_link'`); n != 2 {
+		t.Errorf("%d rows of the kind magic_link, want 2", n)
 	}
 }
 
