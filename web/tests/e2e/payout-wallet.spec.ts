@@ -95,7 +95,7 @@ test("the wallet from before comes back by going back to it alone", async ({ pag
   await page.getByRole("button", { name: "Connect another wallet" }).click();
   await list(page).getByRole("button", { name: /Phantom/ }).click();
   await page.waitForFunction(() => (window as unknown as { phantom: { solana: { isConnected: boolean } } }).phantom.solana.isConnected);
-  await expect(page.getByRole("button", { name: "Go back to the one that ends in ELFx" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo, back to the one that ends in ELFx" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Use / })).toHaveCount(0);
 });
 

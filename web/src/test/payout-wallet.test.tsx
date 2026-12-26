@@ -122,7 +122,7 @@ describe("the wallet an owner is paid to", () => {
     connected(FIRST);
     show(wallet());
     expect(screen.getByText(OF_HIS)).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^(Use|Go back)/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Use|Undo)/ })).toBeNull();
   });
 
   it("offers his Ping wallet only where that is set, and lets go of one that is connected", async () => {
@@ -141,7 +141,7 @@ describe("the wallet an owner is paid to", () => {
 
     // Without a wallet before it, the way back and Disconnect would be the same.
     show(waits({ ping: true }));
-    expect(screen.queryByRole("button", { name: /^Go back/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     post.mockResolvedValue(none);
     await press("Disconnect the wallet that ends in kxXy");
     expect(post).not.toHaveBeenCalled();
@@ -150,14 +150,14 @@ describe("the wallet an owner is paid to", () => {
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "w-1" });
     cleanup();
     show(waits({ ping: true, before: SECOND }));
-    expect(await button("Go back to the one that ends in AWWM")).toBeVisible();
+    expect(await button("Undo, back to the one that ends in AWWM")).toBeVisible();
     expect(await button(/^Disconnect/)).toBeVisible();
   });
 
   it("undoes a change while the new wallet waits, and names the one that comes back", async () => {
     post.mockResolvedValue(wallet());
     show(waits({ id: "w-2", address: SECOND, before: FIRST }));
-    await press("Go back to the one that ends in kxXy");
+    await press("Undo, back to the one that ends in kxXy");
     expect(post).not.toHaveBeenCalled();
     await answer(/^Go back to the wallet/, "Go back");
     expect(await screen.findByText(OF_HIS)).toBeVisible();
@@ -168,7 +168,7 @@ describe("the wallet an owner is paid to", () => {
   it("offers only the way back for the wallet from before: to set it again would begin a new wait", async () => {
     connected(FIRST);
     show(waits({ id: "w-2", address: SECOND, before: FIRST }));
-    expect(await button("Go back to the one that ends in kxXy")).toBeVisible();
+    expect(await button("Undo, back to the one that ends in kxXy")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe("the wallet an owner is paid to", () => {
     post.mockResolvedValue(none);
     show(waits({ id: "w-2", address: SECOND }));
     expect(await button("Use the one that ends in kxXy")).toBeVisible(); // it does not come back by itself
-    expect(screen.queryByRole("button", { name: /^Go back/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
     await press("Disconnect the wallet that ends in AWWM");
     expect(post).not.toHaveBeenCalled();
     await answer(/^Disconnect the wallet/, "Disconnect");

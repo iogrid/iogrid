@@ -136,10 +136,10 @@ export function EarnedWallet({
               <Button look="line" disabled={busy !== null} onClick={pressed(() => setVisible(true))}>
                 {address || wallet ? "Connect another wallet" : "Connect a wallet"}
               </Button>
-              {/* Without one before it, there is Disconnect below. */}
+              {/* Without one before it, there is Disconnect below. The mail about a new wallet names both words. */}
               {wallet?.before && !wallet.usable ? (
                 <Button look="line" disabled={busy !== null} onClick={pressed(() => setAsks(true))}>
-                  Go back to the one that ends in {last(wallet.before)}
+                  Undo, back to the one that ends in {last(wallet.before)}
                 </Button>
               ) : null}
               {wallet && goesTo === "balance" ? (
