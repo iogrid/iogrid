@@ -105,6 +105,45 @@ func TestTheRunbookTellsAFalseAlarm(t *testing.T) {
 	if got := wrong(); len(got) != 0 {
 		t.Errorf("put right again, and the runbook calls %v wrong", got)
 	}
+
+	// The newer version is back. False alarms of the older one, open or closed, are taken away, and
+	// the next look raises again what is wrong by now. What is about something else stays.
+	_, after, _ = strings.Cut(after, "```sql\n")
+	takeAway, _, whole := strings.Cut(after, "```")
+	if !whole || !strings.HasPrefix(takeAway, "DELETE FROM alarm") {
+		t.Fatalf("not the lines of the runbook:\n%s", takeAway)
+	}
+	for id, closed := range map[string]bool{ended.id: true, runs.id: false} {
+		l.exec(t, `INSERT INTO alarm (kind, reference, text, closed_at) VALUES ('books_do_not_balance', $1,
+			'Build ' || $1 || ': its earning does not fit its charge and its refund.', CASE WHEN $2::boolean THEN now() END)`, id, closed)
+	}
+	l.exec(t, `INSERT INTO alarm (kind, reference, text, closed_at) VALUES ('books_do_not_balance', $1::text,
+		'The balance of workspace ' || $1::text || ' does not fit its entries and its open holds.', now())`, ws.String())
+	l.exec(t, `INSERT INTO alarm (kind, reference, text) VALUES ('books_do_not_balance', 'another', 'Payout another does not fit its builds.'),
+		('another', $1, 'Something else about this build.')`, ended.id)
+	l.around(t, `UPDATE earning SET charged = charged + 1 WHERE build_id = $1`, ended.id)
+	l.around(t, `UPDATE credit_account SET available = available + 1 WHERE workspace_id = $1`, ws)
+	books := func(want ...string) {
+		t.Helper()
+		if err := l.checkBooks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := l.pool.Query(t.Context(), `SELECT reference FROM alarm WHERE closed_at IS NULL`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(sorted(got...), sorted(want...)) {
+			t.Errorf("open are the alarms about %v (%v), want %v", got, err, want)
+		}
+	}
+	books(runs.id, "another", ended.id) // the two true ones are hidden by closed ones
+	l.exec(t, takeAway)
+	books(ended.id, ws.String(), "another", ended.id)
+
+	l.around(t, `UPDATE earning SET charged = charged - 1 WHERE build_id = $1`, ended.id)
+	l.around(t, `UPDATE credit_account SET available = available - 1 WHERE workspace_id = $1`, ws)
+	l.exec(t, `DELETE FROM alarm`)
+	books()
 }
 
 // After a restore the chain knows of payouts that the books have lost. The runbook says how a

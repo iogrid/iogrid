@@ -29,7 +29,9 @@ type PhoneDay struct {
 
 // Phones answers what the phones of a workspace cost, with their days: those that still run, and
 // those that ended a short time ago, because an open phone may have minutes of one that are not
-// charged yet. Whoever counts them needs the day they belong to.
+// charged yet. Whoever counts them needs the day they belong to. A phone that is open longer than
+// that may still have all its minutes uncharged: so also the days from one Length before the first
+// opening that goes on.
 func (l *Ledger) Phones(ctx context.Context, workspace uuid.UUID) (PhonePrice, error) {
 	p := PhonePrice{First: phoneday.First, Day: phoneday.Length}
 	if err := l.pool.QueryRow(ctx, `
@@ -39,8 +41,9 @@ func (l *Ledger) Phones(ctx context.Context, workspace uuid.UUID) (PhonePrice, e
 	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT phone_id, begins_at, minutes FROM phone_day
-		WHERE workspace_id = $1 AND begins_at > clock_timestamp() - $2::interval
-		ORDER BY phone_id, begins_at`, workspace, phoneday.Told)
+		WHERE workspace_id = $1 AND begins_at > least(clock_timestamp() - $2::interval,
+			(SELECT min(created_at) FROM credit_hold WHERE workspace_id = $1 AND phone_id <> '' AND closed_at IS NULL) - $3::interval)
+		ORDER BY phone_id, begins_at`, workspace, phoneday.Told, phoneday.Length)
 	if err != nil {
 		return p, err
 	}

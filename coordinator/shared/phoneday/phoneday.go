@@ -16,8 +16,11 @@ import (
 const (
 	First  = 20             // minutes of a day at the full price
 	Length = 24 * time.Hour // of a day
-	// Told is how old a day may be that billing-svc tells build-gateway: a minute that is not
-	// charged yet, however late, belongs to a day that began up to one Length before it.
+	// Told is up to which age billing-svc tells build-gateway every day: a minute that is not
+	// charged yet belongs to a day that began up to one Length before it, and is itself hardly
+	// older than a slice. Where nobody knows whose Mac a phone runs on, none of its minutes is
+	// charged before its end: of a phone that is open longer it tells the older days too, from one
+	// Length before its opening.
 	Told = 2 * Length
 )
 

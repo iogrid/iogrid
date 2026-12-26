@@ -1340,11 +1340,28 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 *Applying the files again switches it off:* `infra/k8s/base/build-gateway/configmap.yaml` says `BUILD_GATEWAY_PHONES_WHOLE: "off"`, so whoever applies the base takes back a platform that was named by hand. Name it again and restart `build-gateway`; nothing is lost in between, see above. When it is to stay on, change the file.
 
-**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again. `scripts/reroll-iogrid-deployments.sh` sets all images in one run and waits for none, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Nobody loses anything by that. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
+**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again, so its owner pays more than the page now says: the step below ends that. `scripts/reroll-iogrid-deployments.sh` sets all images in one run and waits for none, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
+
+*Then end what is still open at the old price.* Such a phone costs up to 720 GRID a day instead of about 24, and nothing ends it by itself. Do this in every roll-out of this release, also after the script, as soon as both services are new (`kubectl -n iogrid rollout status deployment/billing-svc`, then the same for `deployment/build-gateway`), in the database of `build-gateway`:
+
+```sql
+UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
+  FROM build_gateway_demo_links l, build_gateway_builds b
+ WHERE l.id = d.link_id AND l.owned AND b.id = d.order_id AND d.status <> 'ended'
+   AND b.credit->>'open' = 'true' AND b.credit->>'phone_id' IS NULL;
+```
+
+It ends the openings of "My phones" whose reservation names no phone, and nothing else: no link, and no phone that already has the new price. Each of them is saved first. Its page says that its machine gets an update and asks its owner to open it again; it does not open by itself. The new opening begins its day, with 20 minutes at 0.5 GRID. A phone on its owner's own Mac may be among them, although it cost nothing. When this says 0, after ten minutes at the most, none is left:
+
+```sql
+SELECT count(*)
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id JOIN build_gateway_builds b ON b.id = d.order_id
+ WHERE l.owned AND NOT d.order_done AND b.credit->>'open' = 'true' AND b.credit->>'phone_id' IS NULL;
+```
 
 *Together with the release of the home screen* it is one order: `demo-gateway`, `billing-svc`, `payout-svc`, `build-gateway`, `gateway-bff`, the website. `demo-gateway` and `billing-svc` do not wait for each other; `build-gateway` waits for the three before it.
 
-*Back:* the older website, then the older `build-gateway`. From then on every new opening costs 0.5 GRID a minute, and storage nothing. Then wait until no phone with two prices is open: `SELECT count(*) FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;` in the database of `billing-svc` says 0. An older `billing-svc` can neither go on with such a reservation nor close it: it is refused by the database, and the credit stays reserved until the new one is back. Then `payout-svc`, when its owners' parts with two prices are paid, and `billing-svc`. The table and the columns stay, and the migration does not go back.
+*Back:* the older website, then the older `build-gateway`. From then on every new opening costs 0.5 GRID a minute, and storage nothing. Then wait until no phone with two prices is open: `SELECT count(*) FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;` in the database of `billing-svc` says 0. An older `billing-svc` can neither go on with such a reservation nor close it: it is refused by the database, and the credit stays reserved until the new one is back. Then `payout-svc` and `billing-svc`. Do not wait until all owners are paid for their phones with two prices: whoever has set no wallet, or has less than 1 GRID together, is not paid at all, so that may never be. An owner with such a part who is not paid yet waits until the newer `payout-svc` is back, for the older one refuses his payout; what he earns meanwhile waits with it, and nothing of it is lost. The table and the columns stay, and the migration does not go back.
 
 *False alarms after that:* an older `billing-svc` counts each minute of a phone at the full price when it looks at its books, at its start and once a day. So it raises `Build …: its earning does not fit its charge and its refund.` for each phone that had minutes at the low price, once, although nothing is wrong. These lines, in the database of `billing-svc`, count them with their own prices and name what is really wrong:
 
@@ -1360,7 +1377,18 @@ HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
        coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0);
 ```
 
-An alarm with this text is true when its build is in the list, and false when it is not: close it. There is one alarm for a build and never a second, so a false one hides a true one that comes later. Run the lines once a day while the older `billing-svc` works, and once more when the newer one is back. A refund of such a phone is refused in the meantime: give the customer credit by hand.
+An alarm with this text is true when its build is in the list, and false when it is not: close it. A refund of such a phone is refused in the meantime: give the customer credit by hand.
+
+Whoever went back while a phone with two prices was still open gets a second one: `The balance of workspace … does not fit its entries and its open holds.` It is false when that workspace has a row in `SELECT workspace_id, build_id FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;`.
+
+There is one alarm for a build or a workspace and never a second, so a false one, also when it is closed, hides a true one that comes later. While the older `billing-svc` works, run the lines above once a day. When the newer one is back and no pod of the older one is left, take both kinds away and restart `billing-svc`: it looks at its books at its start, and raises again what is really wrong.
+
+```sql
+DELETE FROM alarm
+ WHERE kind = 'books_do_not_balance'
+   AND (text LIKE 'Build %: its earning does not fit its charge and its refund.'
+     OR text LIKE 'The balance of workspace % does not fit its entries and its open holds.');
+```
 
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:

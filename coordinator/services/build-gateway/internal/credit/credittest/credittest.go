@@ -495,16 +495,21 @@ func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Acco
 	err = l.step(ctx, Account, workspace, func() error {
 		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace], Prices: credit.Prices{IOS: Price, Android: Price},
 			Phones: credit.Phones{LowPrice: LowPrice, GBDay: GBDay}}
-		for _, phone := range slices.Sorted(maps.Keys(l.days)) {
-			for _, d := range l.days[phone] {
-				if d.Begins.After(l.now().Add(-phoneday.Told)) {
-					out.Phones.Days = append(out.Phones.Days, credit.PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
-				}
+		told := l.now().Add(-phoneday.Told)
+		for _, h := range l.holds {
+			if !h.Open || h.WorkspaceID != workspace {
+				continue
+			}
+			out.Reserved += h.Reserved
+			if from := h.Began.Add(-phoneday.Length); h.PhoneID != "" && from.Before(told) {
+				told = from
 			}
 		}
-		for _, h := range l.holds {
-			if h.Open && h.WorkspaceID == workspace {
-				out.Reserved += h.Reserved
+		for _, phone := range slices.Sorted(maps.Keys(l.days)) {
+			for _, d := range l.days[phone] {
+				if d.Begins.After(told) {
+					out.Phones.Days = append(out.Phones.Days, credit.PhoneDay{PhoneID: phone, Begins: d.Begins, Minutes: d.Full})
+				}
 			}
 		}
 		return nil

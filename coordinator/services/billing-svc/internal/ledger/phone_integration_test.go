@@ -466,6 +466,44 @@ func TestThePriceAfterTheEndOfADay(t *testing.T) {
 	}
 }
 
+// Where nobody knows whose Mac a phone runs on, none of its minutes is charged before its end,
+// after however many days. A page still shows what the ledger charges then.
+func TestThePriceOfAPhoneThatNobodyChargesBeforeItsEnd(t *testing.T) {
+	for _, hours := range []int{47, 49, 60} {
+		t.Run(fmt.Sprintf("%d hours", hours), func(t *testing.T) {
+			l := fresh(t, wide)
+			ws := l.funded(t, 100_000)
+			now, minutes := time.Now().Truncate(time.Second), hours*60
+			began := now.Add(-time.Duration(minutes) * time.Minute)
+			// Its day began in another opening, two hours before.
+			l.runs(t, l.opens(t, ws, "a", began.Add(-2*time.Hour)), 30)
+			o := l.opens(t, ws, "a", began)
+			l.exec(t, `UPDATE credit_hold SET created_at = $2 WHERE build_id = $1`, o.id, began)
+			for slice := 1; slice*10 < minutes; slice++ {
+				if _, err := l.Extend(t.Context(), o.id, ws, slice, slice*10+10, &Use{Began: began}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := l.Phones(t.Context(), ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var told phoneday.Days
+			for _, d := range p.Days {
+				told = append(told, phoneday.Day{Begins: d.Begins, Full: d.Minutes})
+			}
+			low, _ := told.Count(began, minutes, minutes)
+			h, err := l.Close(t.Context(), o.id, ws, o.ran(minutes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shown := h.prices().Of(minutes, low); shown != h.Charged() {
+				t.Errorf("%d is shown and %d charged", shown, h.Charged())
+			}
+		})
+	}
+}
+
 // ---- the data of a phone ----
 
 func today() time.Time { return time.Now().UTC().Truncate(24 * time.Hour) }
