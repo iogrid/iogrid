@@ -110,9 +110,10 @@ func (e *env) nobodyCould() (times []int) {
 	return times
 }
 
-// near compares seconds. A slow machine needs a few more.
+// near compares seconds. A slow machine needs a few more, and one less is right too: the relay sees that a line is
+// cut a moment after the test has cut it, and a second is 60 ms here.
 func near(got []int, want ...int) bool {
-	return slices.EqualFunc(got, want, func(g, w int) bool { return g >= w && g <= w+6 })
+	return slices.EqualFunc(got, want, func(g, w int) bool { return g >= w-1 && g <= w+6 })
 }
 
 // The line of the machine breaks: for a second, for 90 seconds, for longer than two minutes, for ten. It comes
