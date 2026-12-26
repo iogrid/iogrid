@@ -352,7 +352,7 @@ spec:
 # not, so build.iogrid.org fell through to Traefik's default 404 even though
 # the build-gateway pod was healthy (200 /healthz, full /v1/builds surface) and
 # all its peer-service env wiring (WORKLOADS_SVC_URL / BILLING_SVC_URL /
-# IDENTITY_SVC_URL / PROVIDERS_SVC_URL / NATS_URL + static API key + dispatch
+# PROVIDERS_SVC_URL / NATS_URL + static API key + dispatch
 # token) was in place. The cert (build-iogrid-org-tls) is cert-manager-issued
 # + ready.
 #

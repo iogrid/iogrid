@@ -7,7 +7,8 @@
 // EnsureSchema creates the tables on every start. A build is one row: `record`
 // holds what every release knows, `job` (builds.Job) what ADR 0003 added. They are
 // two columns because a pod of the release before writes `record` back without the
-// keys it does not know, and never touches `job`. workspace_id, status and
+// keys it does not know, and never touches `job`; `credit` (builds.Hold) is a third one
+// for the same reason. workspace_id, status and
 // submitted_at are columns so that the database can filter by them.
 package store
 
@@ -23,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
 
 // Postgres is a durable Store backed by a single `builds` table. Safe for
@@ -43,7 +45,6 @@ type persistedBuild struct {
 	ID                string            `json:"id"`
 	WorkspaceID       string            `json:"workspace_id"`
 	SubmittedByUserID string            `json:"submitted_by_user_id"`
-	CustomerWallet    string            `json:"customer_wallet,omitempty"`
 	GitURL            string            `json:"git_url"`
 	GitRef            string            `json:"git_ref"`
 	XcodeVersion      string            `json:"xcode_version"`
@@ -158,7 +159,6 @@ func toPersisted(b *builds.Build) *persistedBuild {
 		ID:                b.ID,
 		WorkspaceID:       b.WorkspaceID,
 		SubmittedByUserID: b.SubmittedByUserID,
-		CustomerWallet:    b.CustomerWallet,
 		GitURL:            b.GitURL,
 		GitRef:            b.GitRef,
 		XcodeVersion:      b.XcodeVersion,
@@ -188,7 +188,6 @@ func (p *persistedBuild) toBuild() *builds.Build {
 		ID:                p.ID,
 		WorkspaceID:       p.WorkspaceID,
 		SubmittedByUserID: p.SubmittedByUserID,
-		CustomerWallet:    p.CustomerWallet,
 		GitURL:            p.GitURL,
 		GitRef:            p.GitRef,
 		XcodeVersion:      p.XcodeVersion,
@@ -243,6 +242,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_builds (
 -- takes a weaker one, two pods that start together, or one of them and a request, would
 -- wait for each other.
 ALTER TABLE build_gateway_builds ADD COLUMN IF NOT EXISTS job JSONB;
+ALTER TABLE build_gateway_builds ADD COLUMN IF NOT EXISTS credit JSONB;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_builds_ws_submitted
     ON build_gateway_builds (workspace_id, submitted_at DESC);
 
@@ -304,7 +304,7 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) err
 	if b.Status == "" {
 		b.Status = builds.StatusQueued
 	}
-	record, job, err := encode(b)
+	record, job, hold, err := encode(b)
 	if err != nil {
 		return err
 	}
@@ -329,9 +329,9 @@ SELECT count(*) FROM build_gateway_builds WHERE workspace_id = $1 AND status NOT
 			return builds.ErrTooManyBuilds
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record, job)
-VALUES ($1, $2, $3, $4, $5, $6)
-`, b.ID, b.WorkspaceID, string(b.Status), b.SubmittedAt, record, job); err != nil {
+INSERT INTO build_gateway_builds (id, workspace_id, status, submitted_at, record, job, credit)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`, b.ID, b.WorkspaceID, string(b.Status), b.SubmittedAt, record, job, hold); err != nil {
 			return err
 		}
 		if b.Order != nil { // the key may be there from longer ago
@@ -354,6 +354,15 @@ ON CONFLICT (workspace_id, key) DO UPDATE
 		// error message stable with the InMemory store ("id collision") so
 		// the service layer's branching stays backend-agnostic.
 		return fmt.Errorf("build: insert (possible id collision): %w", err)
+	}
+	return nil
+}
+
+// RemoveUnpaid implements Store. Its key and its secrets go with it.
+func (s *Postgres) RemoveUnpaid(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM build_gateway_builds WHERE id = $1 AND status = $2`,
+		id, string(builds.StatusAwaitingCredit)); err != nil {
+		return fmt.Errorf("build: remove a refused order: %w", err)
 	}
 	return nil
 }
@@ -401,20 +410,38 @@ SELECT count(*) FROM build_gateway_builds
 	return n, nil
 }
 
-func encode(b *builds.Build) (record, job []byte, err error) {
+// persistedHold is the column credit. Its fields are those of builds.Hold, in that order.
+type persistedHold struct {
+	Open bool `json:"open,omitempty"` // asked for by its name: ListOpen, ListExpired
+	credit.Hold
+	APIKey  string         `json:"api_key"`
+	AskedAt time.Time      `json:"asked_at"`
+	End     builds.HoldEnd `json:"end,omitempty"`
+
+	Slice         int        `json:"slice,omitempty"`
+	NoAnswerSince *time.Time `json:"no_answer_since,omitempty"`
+	Refused       string     `json:"refused,omitempty"`
+
+	Owner string `json:"owner,omitempty"`
+}
+
+func encode(b *builds.Build) (record, job, hold []byte, err error) {
 	if record, err = json.Marshal(toPersisted(b)); err == nil {
 		job, err = json.Marshal(toPersistedJob(&b.Job))
 	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("build: marshal: %w", err)
+	if err == nil && b.Hold != nil {
+		hold, err = json.Marshal(persistedHold(*b.Hold))
 	}
-	return record, job, nil
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("build: marshal: %w", err)
+	}
+	return record, job, hold, nil
 }
 
 // Get implements Store — workspace-scoped for tenancy.
 func (s *Postgres) Get(ctx context.Context, workspaceID, id string) (*builds.Build, error) {
 	row := s.pool.QueryRow(ctx, `
-SELECT record, job FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
+SELECT record, job, credit FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
 `, id, workspaceID)
 	return scanBuild(row)
 }
@@ -423,7 +450,7 @@ SELECT record, job FROM build_gateway_builds WHERE id = $1 AND workspace_id = $2
 // mTLS callers only).
 func (s *Postgres) GetByIDInternal(ctx context.Context, id string) (*builds.Build, error) {
 	row := s.pool.QueryRow(ctx, `
-SELECT record, job FROM build_gateway_builds WHERE id = $1
+SELECT record, job, credit FROM build_gateway_builds WHERE id = $1
 `, id)
 	return scanBuild(row)
 }
@@ -440,25 +467,31 @@ func (s *Postgres) Update(ctx context.Context, id string, mutator func(*builds.B
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	row := tx.QueryRow(ctx, `
-SELECT record, job FROM build_gateway_builds WHERE id = $1 FOR UPDATE
+SELECT record, job, credit FROM build_gateway_builds WHERE id = $1 FOR UPDATE
 `, id)
 	b, err := scanBuild(row)
 	if err != nil {
 		return nil, err
 	}
+	before := b.Status
 	if err := mutator(b); err != nil {
 		return nil, err
 	}
-	record, job, err := encode(b)
+	record, job, hold, err := encode(b)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE build_gateway_builds
-   SET workspace_id = $2, status = $3, record = $4, job = $5
+   SET workspace_id = $2, status = $3, record = $4, job = $5, credit = $6
  WHERE id = $1
-`, b.ID, b.WorkspaceID, string(b.Status), record, job); err != nil {
+`, b.ID, b.WorkspaceID, string(b.Status), record, job, hold); err != nil {
 		return nil, fmt.Errorf("build: update: %w", err)
+	}
+	if neverOrdered(before, b.Status) {
+		if _, err := tx.Exec(ctx, `DELETE FROM build_gateway_orders WHERE build_id = $1`, b.ID); err != nil {
+			return nil, fmt.Errorf("build: free the key of an order: %w", err)
+		}
 	}
 	if b.HasSecrets && b.Status.Terminal() {
 		if _, err := tx.Exec(ctx, `DELETE FROM build_gateway_secrets WHERE build_id = $1`, b.ID); err != nil {
@@ -473,7 +506,7 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -517,9 +550,10 @@ DELETE FROM build_gateway_secrets s USING build_gateway_builds b
 		return nil, fmt.Errorf("build: delete secrets: %w", err)
 	}
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
  WHERE status NOT IN `+terminalStatuses+`
     OR record ? 'settle_due' OR record ? 'withdraw_due' OR job ? 'source_key'
+    OR credit ? 'open'
  ORDER BY submitted_at ASC`)
 }
 
@@ -528,10 +562,10 @@ const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejecte
 // ListExpired implements Store.
 func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured' FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
  WHERE status IN `+terminalStatuses+` AND submitted_at < $1
    AND (record->>'finished_at')::timestamptz < $1
-   AND NOT COALESCE(job ? 'purged_at', FALSE)
+   AND NOT COALESCE(job ? 'purged_at', FALSE) AND NOT COALESCE(credit ? 'open', FALSE)
    AND COALESCE((job->>'keep_until')::timestamptz < $3, TRUE)
  ORDER BY submitted_at ASC LIMIT $2`, before, limit, s.now())
 }
@@ -707,8 +741,8 @@ type scanRow interface {
 // translating pgx's no-rows sentinel into the store's ErrNotFound so the HTTP
 // layer keeps mapping it to 404.
 func scanBuild(row scanRow) (*builds.Build, error) {
-	var record, job []byte
-	if err := row.Scan(&record, &job); err != nil {
+	var record, job, hold []byte
+	if err := row.Scan(&record, &job, &hold); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -726,5 +760,13 @@ func scanBuild(row scanRow) (*builds.Build, error) {
 		}
 	}
 	b.Job = j.toJob()
+	if hold != nil {
+		var h persistedHold
+		if err := json.Unmarshal(hold, &h); err != nil {
+			return nil, fmt.Errorf("build: unmarshal credit: %w", err)
+		}
+		v := builds.Hold(h)
+		b.Hold = &v
+	}
 	return b, nil
 }

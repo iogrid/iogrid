@@ -1,13 +1,9 @@
-// Package metering emits per-build billable-time events.
+// Package metering tells billing-svc how many minutes a build ran, for the customer's page
+// about their usage.
 //
-// Each finished build produces exactly one event capturing wall-clock
-// minutes between start and finish. In production the event is published
-// to the NATS JetStream stream BILLING (see Subject), which billing-svc
-// consumes. The interface here lets us test without standing up NATS.
-//
-// We deliberately key the event by build_id + attempt_id so retries
-// (workloads-svc fails over to a different provider) bill independently —
-// the customer pays for each provider's wall-clock; failures don't bill.
+// It carries no money: what a build cost is the charge of its hold (ADR 0004), and what its
+// machine earns is counted from that. The event goes to the NATS JetStream stream BILLING
+// (see Subject). The interface here lets us test without NATS.
 package metering
 
 import (
@@ -21,17 +17,13 @@ import (
 // Event is the build-domain metering record. The NATS emitter maps it onto
 // the billing-svc wire envelope (BillingWireEvent) at publish time, so this
 // stays readable in build terms (build_id, billable_minutes) while the wire
-// carries what billing-svc's consumer expects (workload_id, cost_cents, …).
+// carries what billing-svc's consumer expects (workload_id, quantity, …).
 type Event struct {
 	BuildID string `json:"build_id"`
 	// Platform is "ios", also if it is empty, or "android".
-	Platform    string `json:"platform,omitempty"`
-	WorkspaceID string `json:"workspace_id"`
-	AttemptID   string `json:"attempt_id,omitempty"`
-	// ProviderID is the daemon that ran the build — the earnings the metered
-	// minutes credit against (#744). Empty → billing-svc writes a usage_event
-	// with no provider, so it never shows on any /provide earnings card.
-	ProviderID      string    `json:"provider_id,omitempty"`
+	Platform        string    `json:"platform,omitempty"`
+	WorkspaceID     string    `json:"workspace_id"`
+	AttemptID       string    `json:"attempt_id,omitempty"`
 	TerminalStatus  string    `json:"terminal_status"`
 	StartedAt       time.Time `json:"started_at"`
 	FinishedAt      time.Time `json:"finished_at"`
@@ -87,7 +79,7 @@ const (
 )
 
 // WireWorkloadType is the workload_type slug billing-svc stores on the
-// usage_event row and that providers-svc buckets earnings by.
+// usage_event row.
 const (
 	WireWorkloadType        = "IOS_BUILD"
 	WireWorkloadTypeAndroid = "ANDROID_BUILD"
@@ -104,20 +96,13 @@ func wireNames(platform string) (subject, workloadType string, err error) {
 	return "", "", fmt.Errorf("metering: a build for %q has no price", platform)
 }
 
-// ProviderShareCentsPerMinute is the provider's cut of one billed build-minute,
-// in cents. Mirrors vpn-svc's provider-share rating (the earnings card sums the
-// PROVIDER's share, not gross). Devnet placeholder until the shared price book
-// lands; iogrid targets ~50% of GitHub Actions macOS (~8¢/min) → ~4¢/min gross,
-// 85% provider share ≈ 3¢/min.
-const ProviderShareCentsPerMinute int64 = 3
-
 // BillingWireEvent is the exact JSON envelope billing-svc's metering consumer
 // decodes (internal/metering.Event in billing-svc). Field tags MUST match it
-// verbatim — workload_id, not build_id.
+// verbatim — workload_id, not build_id. CostCents is always 0: billing-svc adds it up, also
+// as the earnings of the provider that an event names, so a build names neither.
 type BillingWireEvent struct {
 	WorkloadID   string `json:"workload_id"`
 	WorkspaceID  string `json:"workspace_id"`
-	ProviderID   string `json:"provider_id,omitempty"`
 	WorkloadType string `json:"workload_type"`
 	Quantity     int64  `json:"quantity"`
 	CostCents    int64  `json:"cost_cents"`
@@ -126,17 +111,14 @@ type BillingWireEvent struct {
 }
 
 // toWire projects a build-domain Event onto the billing wire envelope. The
-// build id doubles as the workload id (billing dedupes on workload_id), the
-// quantity is billed minutes, and the cost is the provider's share of those
-// minutes — the number /provide earnings sums.
+// build id doubles as the workload id (billing dedupes on workload_id), and the
+// quantity is the minutes.
 func toWire(ev Event, workloadType string) BillingWireEvent {
 	return BillingWireEvent{
 		WorkloadID:   ev.BuildID,
 		WorkspaceID:  ev.WorkspaceID,
-		ProviderID:   ev.ProviderID,
 		WorkloadType: workloadType,
 		Quantity:     ev.BillableMinutes,
-		CostCents:    ev.BillableMinutes * ProviderShareCentsPerMinute,
 		Currency:     "USD",
 		RecordedAt:   ev.FinishedAt.UTC().Format(time.RFC3339),
 	}
@@ -149,8 +131,7 @@ type Publisher interface {
 }
 
 // NATSEmitter is the production Emitter: it marshals the billing wire envelope
-// and publishes it to the BILLING stream so billing-svc writes a usage_event
-// (provider-attributed) that surfaces on the /provide earnings card (#744).
+// and publishes it to the BILLING stream, so that billing-svc writes a usage_event.
 type NATSEmitter struct {
 	Pub Publisher
 }

@@ -6,7 +6,7 @@ import { EarningsChart } from "@/components/dashboard/earnings-chart";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { browserApi } from "@/lib/api";
-import { formatBytes, formatMoney } from "@/lib/format";
+import { formatBytes, formatMinutes, formatMoney } from "@/lib/format";
 import { WorkloadTypeNames, protoEnumName } from "@/lib/proto-enum";
 import type { ListUsageResponse, UsageRow } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -55,25 +55,27 @@ export function UsageView() {
         );
 
   const totalBytes = visible.reduce((acc, r) => acc + Number(r.bytes || 0), 0);
+  const totalMinutes = visible.reduce(
+    (acc, r) => acc + Number(r.buildMinutes || 0),
+    0,
+  );
   const totalCost = visible.reduce(
     (acc, r) => acc + Number(r.costMicros || 0),
     0,
   );
 
-  // Bucket the rows by day for the chart.
+  // Bucket the rows by day for the chart: minutes when there is no traffic to
+  // show, bytes otherwise.
+  const inMinutes = totalBytes === 0 && totalMinutes > 0;
   const buckets = new Map<string, number>();
   for (const r of visible) {
     const key = r.bucketStart.slice(0, 10);
-    buckets.set(key, (buckets.get(key) ?? 0) + Number(r.bytes || 0));
+    const amount = Number((inMinutes ? r.buildMinutes : r.bytes) || 0);
+    buckets.set(key, (buckets.get(key) ?? 0) + amount);
   }
   const chartPoints = Array.from(buckets.entries())
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([day, bytes]) => ({
-      bucket: day.slice(5),
-      // Express on a "GB" axis so the chart's currency-formatter
-      // (designed for earnings) still produces a useful label.
-      amount: bytes / 1024 ** 3,
-    }));
+    .map(([day, amount]) => ({ bucket: day.slice(5), amount }));
 
   return (
     <div className="space-y-6">
@@ -83,9 +85,16 @@ export function UsageView() {
           value={formatBytes(totalBytes)}
         />
         <StatsCard
-          label="Cost (last 30 days)"
-          value={formatMoney(totalCost / 1_000_000)}
+          label="Build minutes (last 30 days)"
+          value={formatMinutes(totalMinutes)}
+          hint="Builds and phones in the browser. What they cost stands on the Billing page."
         />
+        {totalCost > 0 ? (
+          <StatsCard
+            label="Cost without builds (last 30 days)"
+            value={formatMoney(totalCost / 1_000_000)}
+          />
+        ) : null}
         <StatsCard label="Records" value={visible.length} />
       </div>
 
@@ -117,7 +126,10 @@ export function UsageView() {
           No usage in this window.
         </div>
       ) : (
-        <EarningsChart data={chartPoints} currencyCode="USD" />
+        <EarningsChart
+          data={chartPoints}
+          format={inMinutes ? formatMinutes : formatBytes}
+        />
       )}
     </div>
   );

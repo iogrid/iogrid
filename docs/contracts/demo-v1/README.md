@@ -63,6 +63,10 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
   page ends nothing: a Mac works for him, and the demo runs until somebody ends it. The same comes from `POST /v1/demos/{id}/state`.
 - `{"t":"warning","reason":"idle","seconds":30}`: it ends soon, because nobody has touched it for as long as the maker of the link has
   set. Without such a setting the message never comes. `none`: it does not end any more.
+- The same message with `no_credit`: the credit of the one who pays lasts for `seconds` more, at most about 300. With `time_over`: so many
+  seconds are left of the minutes that the maker has set for one phone of this link, 60 at first. It comes again when the end moves by more
+  than three seconds, and `none` when it is off, because credit has come. No touch and no `stay` changes these two. A page counts down from
+  the last one it got. A reason it does not know: it ends soon, for whatever reason.
 
 - `{"t":"state","state":"reconnecting"}`: the line between the device and the relay [is broken](#a-line-that-breaks). What the visitor does
   now is dropped, so the page says that and takes nothing. The device's next `state` ends it. No device says this word: it is dropped.

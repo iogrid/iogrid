@@ -102,6 +102,95 @@ func demo(t *testing.T, w *world) {
 	shows(t, w, m, r.id(t), "ios")
 }
 
+// visit is one try of an app, as the page in his browser has it.
+type visit struct {
+	t             *testing.T
+	ctx           context.Context
+	client        *http.Client
+	conn          *websocket.Conn
+	address       string
+	ID, ViewerKey string
+}
+
+// visit starts a try with the reference of a link and connects the page to it.
+func (w *world) visit(t *testing.T, reference string) *visit {
+	t.Helper()
+	var started struct {
+		ID        string
+		ViewerKey string `json:"viewer_key"`
+	}
+	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &started); code != 201 {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
+	t.Cleanup(cancel)
+	v := &visit{t: t, ctx: ctx, client: w.client, ID: started.ID, ViewerKey: started.ViewerKey,
+		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + started.ID}
+	if err := v.comes(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = v.conn.CloseNow() })
+	return v
+}
+
+// comes connects the page to its phone, also again.
+func (v *visit) comes() error {
+	conn, _, err := websocket.Dial(v.ctx, v.address+"/view", &websocket.DialOptions{
+		HTTPClient: v.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})
+	if err != nil {
+		return err
+	}
+	conn.SetReadLimit(2 << 20)
+	v.conn = conn
+	return conn.Write(v.ctx, websocket.MessageText, []byte(`{"t":"view","key":"`+v.ViewerKey+`"}`))
+}
+
+func (v *visit) say(message map[string]any) {
+	v.t.Helper()
+	raw, _ := json.Marshal(message)
+	if err := v.conn.Write(v.ctx, websocket.MessageText, raw); err != nil {
+		v.t.Fatal(err)
+	}
+}
+
+// until reads up to the message that ok says yes to, and counts the pictures before it.
+func (v *visit) until(what string, ok func(picture bool, m map[string]any) bool) {
+	v.t.Helper()
+	for {
+		kind, raw, err := v.conn.Read(v.ctx)
+		if err != nil {
+			v.t.Fatalf("waiting for %s: %v", what, err)
+		}
+		var m map[string]any
+		if kind == websocket.MessageText {
+			if err := json.Unmarshal(raw, &m); err != nil {
+				v.t.Fatal(err)
+			}
+		}
+		if ok(kind == websocket.MessageBinary, m) {
+			return
+		}
+	}
+}
+
+// ends reads up to the end of the try and returns the reason that the page is told.
+func (v *visit) ends() (reason string) {
+	v.t.Helper()
+	for {
+		_, raw, err := v.conn.Read(v.ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+				v.t.Errorf("the end: %v", err)
+			}
+			return reason
+		}
+		var m struct{ T, State, Reason string }
+		if json.Unmarshal(raw, &m) == nil && m.T == "demo" && m.State == "ended" {
+			reason = m.Reason
+		}
+	}
+}
+
 // shows lets a stranger try the app of the build id on m, which has room for one machine and
 // has nothing to do.
 func shows(t *testing.T, w *world, m *mac, id, platform string) {
@@ -131,57 +220,8 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 			p.vm, _ = m.vm(t, "a", p.code)
 		}
 	}
-	var visit struct {
-		ID        string
-		ViewerKey string `json:"viewer_key"`
-	}
-	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
-		t.Fatalf("start: %d %s", code, body)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
-	address := strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
-	var conn *websocket.Conn
-	comes := func() (err error) {
-		conn, _, err = websocket.Dial(ctx, address+"/view", &websocket.DialOptions{
-			HTTPClient: w.client, HTTPHeader: http.Header{"Origin": {website}}, Subprotocols: []string{"iogrid-demo.v1"}})
-		if err != nil {
-			return err
-		}
-		conn.SetReadLimit(2 << 20)
-		return conn.Write(ctx, websocket.MessageText, []byte(`{"t":"view","key":"`+visit.ViewerKey+`"}`))
-	}
-	err := comes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.CloseNow() }()
-	say := func(message map[string]any) {
-		t.Helper()
-		raw, _ := json.Marshal(message)
-		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// until reads up to the message that ok says yes to, and counts the pictures before it.
-	until := func(what string, ok func(picture bool, m map[string]any) bool) {
-		t.Helper()
-		for {
-			kind, raw, err := conn.Read(ctx)
-			if err != nil {
-				t.Fatalf("waiting for %s: %v", what, err)
-			}
-			var m map[string]any
-			if kind == websocket.MessageText {
-				if err := json.Unmarshal(raw, &m); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if ok(kind == websocket.MessageBinary, m) {
-				return
-			}
-		}
-	}
+	visit := w.visit(t, reference)
+	say, until := visit.say, visit.until
 	for n := 2; n > 0; n-- {
 		until(fmt.Sprintf("%d builds before him", n), func(_ bool, m map[string]any) bool {
 			return m["t"] == "demo" && m["state"] == "waiting" && m["machine"] == true && m["builds_before"] == float64(n)
@@ -264,10 +304,10 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 			}
 			w.demos.start(t, w.bin)
 			eventually(t, "the visitor "+end.name, func() bool {
-				if comes() != nil {
+				if visit.comes() != nil {
 					return false
 				}
-				_, raw, err := conn.Read(ctx)
+				_, raw, err := visit.conn.Read(visit.ctx)
 				return err == nil && strings.Contains(string(raw), `"state":"running"`)
 			})
 			until("the phone as it was "+end.name, isWide)
@@ -288,7 +328,7 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		back := w.databasesAway(t)
 		from = time.Now()
 		until("pictures without the databases", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesAway })
-		if _, err := w.gateway.db.Exec(ctx, "SELECT 1"); err == nil {
+		if _, err := w.gateway.db.Exec(visit.ctx, "SELECT 1"); err == nil {
 			t.Error("the database was there all the time")
 		}
 		answers("without the databases")
@@ -296,14 +336,14 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		from = time.Now()
 		until("pictures with the databases again", func(picture bool, _ map[string]any) bool { return picture && time.Since(from) > databasesBack })
 		answers("with the databases again")
-		if err := comes(); err != nil { // his page is loaded again
+		if err := visit.comes(); err != nil { // his page is loaded again
 			t.Fatal(err)
 		}
 		until("the phone as it was, with the databases again", isWide)
 		answers("in the page that was loaded again")
 		var status string
 		var pods int64
-		if err := w.gateway.db.QueryRow(ctx, "SELECT status, epoch FROM build_gateway_demos WHERE id = $1 AND lease_until > now()", visit.ID).Scan(&status, &pods); err != nil || status != "running" {
+		if err := w.gateway.db.QueryRow(visit.ctx, "SELECT status, epoch FROM build_gateway_demos WHERE id = $1 AND lease_until > now()", visit.ID).Scan(&status, &pods); err != nil || status != "running" {
 			t.Errorf("the phone in the database: %q, %v", status, err)
 		}
 		t.Logf("after %s without the databases: the phone goes on, in its pod number %d", databasesAway, pods)
@@ -313,38 +353,20 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	}
 
 	say(map[string]any{"t": "end"})
-	reason := ""
-	for err == nil {
-		var raw []byte
-		if _, raw, err = conn.Read(ctx); err == nil {
-			var m struct{ T, State, Reason string }
-			if json.Unmarshal(raw, &m) == nil && m.T == "demo" && m.State == "ended" {
-				reason = m.Reason
-			}
-		}
-	}
-	if websocket.CloseStatus(err) != websocket.StatusNormalClosure || reason != "ended_by_visitor" {
-		t.Errorf("the end: %v, reason %q", err, reason)
+	if reason := visit.ends(); reason != "ended_by_visitor" {
+		t.Errorf("the end: reason %q", reason)
 	}
 	eventually(t, "the end of the order", func() bool { s := w.build(t, order).Status; return s == "succeeded" || s == "cancelled" })
 	w.paid(t, order, m) // by the maker, like each build
 
 	// Its key is worth nothing after the end, for the device too.
-	if _, resp, err := websocket.Dial(ctx, address+"/device", &websocket.DialOptions{
+	if _, resp, err := websocket.Dial(visit.ctx, visit.address+"/device", &websocket.DialOptions{
 		HTTPClient: w.client, HTTPHeader: http.Header{"Authorization": {"Bearer " + visit.ViewerKey}}, Subprotocols: []string{"iogrid-demo.v1"}}); err == nil || resp == nil || resp.StatusCode != 401 {
 		t.Errorf("a device after the end: %v %v", resp, err)
 	}
 	if platform == "ios" { // The Mac loses its power, and with it the phone. A build begins anew. A phone does not: it would be another one.
-		if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &visit); code != 201 {
-			t.Fatalf("start: %d %s", code, body)
-		}
-		var enough context.CancelFunc
-		ctx, enough = context.WithTimeout(context.Background(), 5*time.Minute)
-		defer enough()
-		address = strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + visit.ID
-		if err := comes(); err != nil {
-			t.Fatal(err)
-		}
+		visit = w.visit(t, reference)
+		until = visit.until
 		until("the second phone", func(picture bool, _ map[string]any) bool { return picture })
 		until("that it runs", func(_ bool, m map[string]any) bool { return m["t"] == "demo" && m["state"] == "running" })
 		_, body = w.ask(t, w.apiKey, "GET", "", "")
@@ -364,9 +386,7 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		if n := m.begun(t); n != begun {
 			t.Errorf("another machine was made for a phone that is over: %d", n-begun)
 		}
-		if bill := w.billing.of(order); len(bill) != 0 {
-			t.Errorf("its maker pays for a phone that the Mac has lost: %+v", bill)
-		}
+		w.paid(t, order, m) // what it ran
 	}
 	if code, body := w.ask(t, w.apiKey, "DELETE", "/"+id+"/demo-links/"+link.ID, ""); code != 204 {
 		t.Errorf("DELETE of the link: %d %s", code, body)
@@ -384,7 +404,7 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 			t.Error("demo-gateway printed what only the visitor knows")
 		}
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(visit.ctx.Err(), context.DeadlineExceeded) {
 		t.Error("it took too long")
 	}
 }

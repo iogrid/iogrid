@@ -49,7 +49,9 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		builds := r.With(callers.From(workload.BuildGateway))
 		builds.Post("/v1/credit/holds/{buildID}", d.reserve)
 		builds.Get("/v1/credit/holds/{buildID}", d.good)
+		builds.Post("/v1/credit/holds/{buildID}/extend", d.extend)
 		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
+		builds.Get("/v1/credit/accounts/{workspaceID}", d.account)
 
 		operators := r.With(callers.From(workload.GatewayBFF))
 		operators.Post("/v1/credit/holds/{buildID}/refund", d.refund)
@@ -80,6 +82,7 @@ type holdJSON struct {
 	ChargedMinutes  int        `json:"charged_minutes"`
 	Charged         int64      `json:"charged,string"`
 	Refunded        bool       `json:"refunded"`
+	Slice           int        `json:"slice,omitempty"` // the last one that a renewed hold grew by
 	CreatedAt       time.Time  `json:"created_at"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 }
@@ -93,13 +96,14 @@ func toJSON(h ledger.Hold) holdJSON {
 		BuildID: h.BuildID, WorkspaceID: h.WorkspaceID, State: state, PricePerMinute: h.Price,
 		ReservedMinutes: h.ReservedMinutes, Reserved: h.Reserved(),
 		ChargedMinutes: h.ChargedMinutes, Charged: h.Charged(), Refunded: h.Refunded,
-		CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
+		Slice: h.Slice, CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
 	}
 }
 
 var statusOf = map[string]int{
 	ledger.InsufficientCredit: http.StatusPaymentRequired,
 	ledger.AccountFrozen:      http.StatusForbidden,
+	ledger.KeyRevoked:         http.StatusForbidden,
 	ledger.DailyLimitReached:  http.StatusForbidden,
 	ledger.GrantTooLarge:      http.StatusForbidden,
 	ledger.GrantsUsedUp:       http.StatusForbidden,
@@ -197,6 +201,8 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		APIKey      string    `json:"api_key"` // its id, or its name in the settings of build-gateway
 		TimeoutSecs int       `json:"timeout_secs"`
 		Platform    string    `json:"platform"` // ios (also without it) or android
+		// A build without a time limit: timeout_secs is the first slice of its time.
+		Renewable bool `json:"renewable"`
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -211,8 +217,32 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 	}
 	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
 		BuildID: id, Platform: in.Platform, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
-		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second),
+		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second), Renewable: in.Renewable,
 	})
+	d.answer(w, r, toJSON(h), err)
+}
+
+// longestHold is what a hold may cover, so that no wrong number empties an account: as much
+// as a renewed one can ever need.
+const longestHold = int(longestRun / time.Minute)
+
+// extend takes the next slice for a build without a time limit: 200 with the hold, which
+// covers the minutes in all or as many of them as the credit pays for.
+func (d *CreditDeps) extend(w http.ResponseWriter, r *http.Request) {
+	id, ok := buildID(w, r)
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Slice       int       `json:"slice"`
+		Minutes     int       `json:"minutes"`
+	}
+	if !ok || !read(w, r, &in) {
+		return
+	}
+	if in.WorkspaceID == uuid.Nil || in.Slice < 1 || in.Minutes < 1 || in.Minutes > longestHold {
+		badRequest(w, "workspace_id, slice (from 1) and minutes (what the hold shall cover in all) are needed")
+		return
+	}
+	h, err := d.Ledger.Extend(r.Context(), id, in.WorkspaceID, in.Slice, in.Minutes)
 	d.answer(w, r, toJSON(h), err)
 }
 
@@ -236,8 +266,9 @@ func (d *CreditDeps) good(w http.ResponseWriter, r *http.Request) {
 	d.answer(w, r, out, err)
 }
 
-// longestRun is more than any build may take: a longer one has a start that was never set.
-const longestRun = 3 * 24 * time.Hour
+// longestRun is more than any build may take, also a phone in the browser, which has no time
+// limit: a longer one has a start that was never set. What is charged ends with the hold.
+const longestRun = 2 * 365 * 24 * time.Hour
 
 // closeHold takes either nothing but the workspace, or the start, the end and the Mac.
 func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
@@ -261,7 +292,7 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil && in.OwnerID == nil && in.OrderedBy == nil:
 	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.StartedAt.IsZero() ||
 		in.FinishedAt.Before(*in.StartedAt) || in.FinishedAt.Sub(*in.StartedAt) > longestRun:
-		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most three days later, and provider_id")
+		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most two years later, and provider_id")
 		return
 	case in.OwnerID != nil && *in.OwnerID == uuid.Nil || in.OrderedBy != nil && *in.OrderedBy == uuid.Nil:
 		badRequest(w, "owner_user_id and ordered_by are users: leave out who is not known")
@@ -333,6 +364,23 @@ func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.answer(w, r, struct{}{}, d.Ledger.Freeze(r.Context(), workspace, *in.Frozen, in.By, in.Reason))
+}
+
+// account is the credit of one workspace, for the workspace itself. Why it is frozen is for the
+// operators only.
+func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
+	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		badRequest(w, "invalid workspace id")
+		return
+	}
+	a, err := d.Ledger.Account(r.Context(), workspace)
+	d.answer(w, r, struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Available   int64     `json:"available,string"`
+		Reserved    int64     `json:"reserved,string"`
+		Frozen      bool      `json:"frozen"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil}, err)
 }
 
 type accountJSON struct {

@@ -214,8 +214,8 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 			if st := e.state(d); st.State == Ended {
 				t.Fatalf("%+v", st)
 			}
-			gone()
 			e.builds.NotAnew(e.pod().Used)
+			gone()
 			if _, err := e.builds.Job(bg, order); was != errors.Is(err, builds.ErrInvalidTransition) || !was && err != nil {
 				t.Errorf("a Mac asks for it: %v", err)
 			}
@@ -225,6 +225,9 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 				e.round()
 				if c := e.macs.Cancels(); len(c) != 1 || c[0] != order {
 					t.Errorf("cancelled: %v", c)
+				}
+				if h := e.stops(order); h.ChargedMinutes != 1 || h.Changes != 2 {
+					t.Errorf("what it ran is paid, once: %+v", h)
 				}
 				return
 			}
@@ -241,6 +244,9 @@ func TestFollow_TheMacIsGone(t *testing.T) {
 			e.round()
 			if st := e.state(d); st.State != Running {
 				t.Fatalf("%+v", st)
+			}
+			if h := e.credit.Hold(order); !h.Open || h.Changes != 1 {
+				t.Errorf("one hold for both Macs: %+v", h)
 			}
 		})
 	}
@@ -279,7 +285,7 @@ func TestExpire_SlowRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.builds = builds.NewService(builds.Options{Android: true, Store: store.NewPostgres(e.pool, nil), Dispatcher: slowMacs{e.macs, 1200 * time.Millisecond},
-		Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
+		Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	ctx, stop := context.WithTimeout(bg, 30*time.Second)
 	defer stop()
 	go e.pod().Run(ctx)

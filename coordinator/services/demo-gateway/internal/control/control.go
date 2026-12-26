@@ -104,6 +104,10 @@ type Answer struct {
 	Before    string     `json:"before"`     // the pod that had the demo until now
 	AwaySince *time.Time `json:"away_since"` // the device is on its way to this pod since then
 
+	// EndsInSeconds is there when build-gateway will end the phone soon, with EndsWhy as the reason.
+	EndsInSeconds *int   `json:"ends_in_seconds"`
+	EndsWhy       string `json:"ends_why"`
+
 	Direct bool     `json:"direct"` // visitor and device may look for a direct way
 	Stun   []string `json:"stun"`   // with these servers, host:port
 }

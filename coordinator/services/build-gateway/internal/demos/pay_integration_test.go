@@ -1,0 +1,257 @@
+//go:build integration
+
+package demos
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+)
+
+// since makes the machine of an order run for d already.
+func (e *env) since(order string, d time.Duration) {
+	e.t.Helper()
+	e.sql(`UPDATE build_gateway_builds SET record = jsonb_set(record, '{started_at}', to_jsonb(now() - $2::interval)) WHERE id = $1`,
+		order, fmt.Sprintf("%d milliseconds", d.Milliseconds()))
+}
+
+// asked moves the moments of the last question to billing-svc back by d.
+func (e *env) asked(order string, d time.Duration) {
+	e.t.Helper()
+	for _, at := range []string{"asked_at", "no_answer_since"} {
+		e.sql(`UPDATE build_gateway_builds SET credit = jsonb_set(credit, ARRAY[$3], to_jsonb(now() - $2::interval)) WHERE id = $1 AND credit ? $3`,
+			order, fmt.Sprintf("%d milliseconds", d.Milliseconds()), at)
+	}
+}
+
+// stops lets the machine of an ended phone stop, and the builds be closed.
+func (e *env) stops(order string) *credittest.Hold {
+	e.t.Helper()
+	e.round() // cancels the order
+	e.mac(order, builds.StatusCancelled)
+	e.settle()
+	e.settle() // once is enough
+	h := e.credit.Hold(order)
+	if h == nil || h.Open {
+		e.t.Fatalf("the hold is still open: %+v", h)
+	}
+	return h
+}
+
+// A phone runs for as long as there is credit. When it runs low the page is told, a payment in
+// the meantime takes that back, and at the end of the credit the phone ends.
+func TestPay_UsedUp(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	e.settle()
+	e.credit.Grant(maker, 12*credittest.Price)
+	d := e.start(reference)
+	epoch := e.running(d)
+	order := e.order(d.ID)
+	told := func() *HoldAnswer {
+		return e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+	}
+	if a := told(); a.EndsInSeconds != nil || a.EndsWhy != "" {
+		t.Fatalf("an end is announced while there is credit: %+v", a)
+	}
+
+	e.since(order, 8*time.Minute)
+	e.round() // gets the last two minutes
+	e.round() // and now there is no more
+	a := told()
+	if a.EndsInSeconds == nil || *a.EndsInSeconds < 225 || *a.EndsInSeconds > 240 || a.EndsWhy != NoCredit {
+		t.Fatalf("four minutes before the credit is used up: %+v", a)
+	}
+	if n := e.credit.Available(maker); n != 0 {
+		t.Errorf("%s are still available", n)
+	}
+
+	e.credit.Grant(maker, 3*credittest.Price)
+	e.asked(order, 31*time.Second)
+	e.round()
+	if a := told(); a.EndsInSeconds != nil || a.EndsWhy != "" {
+		t.Fatalf("the end is still announced after a payment: %+v", a)
+	}
+
+	e.round() // hears that three minutes were all
+	e.since(order, 15*time.Minute-time.Second)
+	e.round()
+	if st := e.state(d); st.State == Ended {
+		t.Fatalf("ended in a minute that is paid: %+v", st)
+	}
+	e.since(order, 15*time.Minute)
+	e.round()
+	e.ended(d, NoCredit)
+	if h := e.stops(order); h.ChargedMinutes != 15 || h.Charged != 15*credittest.Price {
+		t.Errorf("the charge: %+v", h)
+	}
+	if n := e.credit.Available(maker); n != 0 {
+		t.Errorf("%s are left", n)
+	}
+}
+
+// The maker of a link may say how much one phone of it may cost him at most. No visitor can move
+// that end, and the maker can take it back while the phone runs.
+func TestPay_TheMakersLimit(t *testing.T) {
+	e := newEnv(t)
+	app := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")).ID
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", OwnLimits{MaxMinutes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.MaxMinutes == nil || *l.MaxMinutes != 10 {
+		t.Fatalf("%+v", l)
+	}
+	_, reference, _ := strings.Cut(l.URL, "#")
+	d := e.start(reference)
+	epoch := e.running(d)
+	order := e.order(d.ID)
+	told := func() *HoldAnswer {
+		return e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Viewer: true, Device: true, Picture: true})
+	}
+	set := func(o OwnLimits) {
+		t.Helper()
+		if _, err := e.pod().SetLimits(bg, maker, app, l.ID, o); err != nil {
+			t.Fatal(err)
+		}
+		e.round()
+	}
+
+	e.since(order, 8*time.Minute)
+	e.round()
+	if a := told(); a.EndsInSeconds != nil {
+		t.Fatalf("two minutes before the end: %+v", a)
+	}
+	e.since(order, 9*time.Minute)
+	e.round()
+	if a := told(); a.EndsInSeconds == nil || *a.EndsInSeconds < 35 || *a.EndsInSeconds > 50 || a.EndsWhy != TimeOver {
+		t.Fatalf("a minute before the end: %+v", a)
+	}
+	set(OwnLimits{})
+	if a := told(); a.EndsInSeconds != nil || a.EndsWhy != "" {
+		t.Fatalf("the maker has taken his limit back: %+v", a)
+	}
+	e.since(order, 10*time.Minute-5*time.Second)
+	set(OwnLimits{MaxMinutes: 11})
+	if a := told(); a.EndsInSeconds == nil || a.EndsWhy != TimeOver {
+		t.Fatalf("a minute more: %+v", a)
+	}
+	set(OwnLimits{MaxMinutes: 10})
+	e.ended(d, TimeOver)
+	if h := e.stops(order); h.ChargedMinutes != 10 {
+		t.Errorf("a phone of ten minutes at most: %+v", h)
+	}
+}
+
+// billing-svc stays away: the phone goes on for a while without anybody being told, and then ends
+// by our fault. What it ran is charged when billing-svc is back.
+func TestPay_NoAnswer(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	epoch := e.running(d)
+	order := e.order(d.ID)
+	e.credit.Away(true)
+	e.since(order, 8*time.Minute)
+	e.round()
+	e.since(order, 24*time.Minute)
+	e.asked(order, 16*time.Minute)
+	e.round()
+	if a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true}); a.EndsInSeconds != nil || a.State.State == Ended {
+		t.Fatalf("14 minutes after the last paid one: %+v", a)
+	}
+	e.since(order, 25*time.Minute+30*time.Second)
+	e.asked(order, 18*time.Minute)
+	e.round()
+	e.ended(d, Interrupted)
+	e.credit.Away(false)
+	if h := e.stops(order); h.ChargedMinutes != 26 {
+		t.Errorf("the charge once billing-svc is back: %+v", h)
+	}
+}
+
+// Nobody ever came to the phone, so it ends by itself: its maker pays the few minutes that a
+// machine ran, and gets the rest of what was reserved back.
+func TestPay_NobodyCame(t *testing.T) {
+	for name, c := range map[string]struct {
+		begins  bool
+		minutes int64
+	}{
+		"its order waits for a Mac": {false, 0},
+		"it shows its picture":      {true, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			_, reference := e.link(maker)
+			e.settle()
+			e.credit.Grant(maker, 30*credittest.Price)
+			before := e.credit.Available(maker)
+			d := e.start(reference)
+			e.round()
+			order := e.order(d.ID)
+			if e.credit.Available(maker) >= before {
+				t.Fatal("nothing is reserved")
+			}
+			if c.begins {
+				e.begins(d)
+				epoch := e.shows(d)
+				e.since(order, 4*time.Minute+50*time.Second)
+				e.ago(d.ID, 5*time.Minute+10*time.Second)
+				e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+			} else {
+				e.ago(d.ID, 5*time.Minute+10*time.Second)
+			}
+			e.round()
+			if got := e.row(d); got != "ended left" {
+				t.Fatalf("%s", got)
+			}
+			h := e.stops(order)
+			if int64(h.ChargedMinutes) != c.minutes || int64(h.Charged) != c.minutes*int64(credittest.Price) {
+				t.Errorf("the charge: %+v", h)
+			}
+			if n := before - e.credit.Available(maker); int64(n) != c.minutes*int64(credittest.Price) {
+				t.Errorf("it cost %s", n)
+			}
+		})
+	}
+}
+
+func TestHTTP_TheMakersLimit(t *testing.T) {
+	e := newEnv(t)
+	h := e.api()
+	links := "/v1/builds/" + e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")).ID + "/demo-links"
+	mine := bearer("key-of-maker")
+	code, link, _ := call{"POST", links, `{"max_minutes":30}`, mine}.to(h)
+	if code != 201 || link["max_minutes"] != 30.0 {
+		t.Fatalf("%d %v", code, link)
+	}
+	one := links + "/" + link["id"].(string)
+	shown := func() any {
+		t.Helper()
+		code, all, _ := call{"GET", links, "", mine}.to(h)
+		if code != 200 {
+			t.Fatalf("%d %v", code, all)
+		}
+		return all["demo_links"].([]any)[0].(map[string]any)["max_minutes"]
+	}
+	if n := shown(); n != 30.0 {
+		t.Errorf("the list says %v", n)
+	}
+	for _, wrong := range []string{`{"max_minutes":-1}`, fmt.Sprintf(`{"max_minutes":%d}`, mostMinutes+1)} {
+		for _, c := range []call{{"POST", links, wrong, mine}, {"PUT", one, wrong, mine}} {
+			if code, no, _ := c.to(h); code != 400 || no["error"] != "wrong_limit" {
+				t.Errorf("%s %s: %d %v", c.method, wrong, code, no)
+			}
+		}
+	}
+	if code, l, _ := (call{"PUT", one, `{}`, mine}).to(h); code != 200 || l["max_minutes"] != nil {
+		t.Errorf("%d %v", code, l)
+	}
+	if n := shown(); n != nil {
+		t.Errorf("after it was taken back the list says %v", n)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
@@ -30,7 +31,7 @@ func (s *Service) Round(ctx context.Context) error {
 		defer cancel()
 		return f(ctx)
 	}
-	return errors.Join(step(s.expire), step(s.follow), s.promote(ctx), step(s.tidy))
+	return errors.Join(step(s.expire), step(s.follow), step(s.pay), s.promote(ctx), step(s.tidy))
 }
 
 // Run calls Round until ctx ends.
@@ -180,6 +181,8 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 					return s.done(ctx, d.ID)
 				case d.Pictured:
 					why = DeviceLost
+				case b.Hold != nil && b.Hold.End == builds.EndNotGood:
+					why = NoCredit
 				case b.StartedAt == nil:
 					why = NoMachine
 				}
@@ -190,7 +193,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 					return nil // it is recorded as ended in a moment
 				}
 				return err
-			case b.Status == builds.StatusAwaitingSource:
+			case b.Status == builds.StatusAwaitingCredit, b.Status == builds.StatusAwaitingSource:
 				return nil
 			}
 			v := s.builds.Views(ctx, b)[0]
@@ -250,15 +253,20 @@ func (s *Service) promote(ctx context.Context) error {
 		s.log.Warn("demo not ordered", slog.String("demo_id", c.id), slog.String("error", err.Error()))
 		ctx, cancelEnd := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancelEnd()
-		if final(err) {
+		var no *credit.Refusal
+		unpaid := errors.As(err, &no)
+		if unpaid && no.Code != credit.TryLater {
+			err = s.end(ctx, c.id, NoCredit)
+		} else if final(err) {
 			err = s.end(ctx, c.id, StartFailed)
 		} else {
-			// The next one a little later, by whichever pod. If the maker has too many builds,
-			// others go first. Anything else is a fault of ours, our database is away for
-			// example, and hits whoever is next: that does not cost him his turn.
+			// The next one a little later, by whichever pod. If the maker has too many builds, or
+			// no credit until one of them ends, others go first. Anything else is a fault of ours,
+			// our database or billing-svc is away for example, and hits whoever is next: that does
+			// not cost him his turn.
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos SET claimed_until = now() + interval '10 seconds', refused_at = CASE WHEN $2 THEN now() ELSE refused_at END WHERE id = $1`,
-				c.id, errors.Is(err, builds.ErrTooManyBuilds))
+				c.id, unpaid || errors.Is(err, builds.ErrTooManyBuilds))
 		}
 		if err != nil {
 			s.log.Warn("demo not given back", slog.String("demo_id", c.id), slog.String("error", err.Error()))

@@ -9,6 +9,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/install"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
@@ -111,7 +112,7 @@ func TestStartPurge_StartsAll(t *testing.T) {
 	st := askedStore{store.NewInMemory(time.Now), make(chan struct{}), make(chan struct{})}
 	files := askedInstalls{collect: make(chan struct{})}
 	startPurge(ctx, builds.NewService(builds.Options{
-		Store: st, Dispatcher: workloadclient.NewInMemory(time.Now), Storage: s3artifact.NewInMemory(),
+		Store: st, Dispatcher: workloadclient.NewInMemory(time.Now), Storage: s3artifact.NewInMemory(), Credit: credittest.New(),
 	}), install.New(install.Options{Store: files, Storage: s3artifact.NewInMemory()}), slog.Default())
 	for name, asked := range map[string]chan struct{}{"Purge": st.purge, "Sweep": st.sweep, "Sweep of the files for iPhones": files.collect} {
 		select {

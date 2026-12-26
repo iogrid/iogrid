@@ -1,10 +1,10 @@
 /**
  * Starts what a demo in the browser needs: build-gateway and demo-gateway on an empty
- * database, this website, and an edge in front of the two services. The Mac is this test:
- * it takes the order, and runs its script with the made-up device in a folder.
+ * database, billing-svc with credit for the maker, this website, and an edge in front of the two
+ * services. The Mac is this test: it takes the order, and runs its script with the made-up device in a folder.
  *
- * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the database `journey_demo` is
- * dropped), scripts/with-s3.sh around it, tar and python3; `pnpm install
+ * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the databases `journey_demo` and
+ * `journey_demo_billing` are dropped), scripts/with-s3.sh around it, tar and python3; `pnpm install
  * --frozen-lockfile` and `pnpm build` done in web/.
  */
 import { execFileSync, spawn } from "node:child_process";
@@ -20,6 +20,7 @@ import postgres from "postgres";
 
 import { eventually, layOut } from "../../../scripts/built-app.mjs";
 import { freePort, onFreePorts } from "../../../scripts/free-port.mjs";
+import { ledger } from "../journey/ledger";
 import { Service } from "../journey/services";
 
 const root = path.resolve(__dirname, "../../..");
@@ -104,12 +105,15 @@ async function begin(settings: Record<string, string>, inner: boolean) {
   const token = randomBytes(24).toString("hex");
   const dispatch = randomBytes(24).toString("hex");
   const apiKey = randomBytes(24).toString("hex");
+  const billing = await ledger(tmp, "journey_demo_billing", randomBytes(24).toString("hex"));
   const run = (name: string, port: number, env: Record<string, string>) =>
     new Service(name, port, { file: path.join(tmp, name), args: [], cwd: tmp }, { LISTEN_ADDR: `127.0.0.1:${port}`, DEMO_GATEWAY_TOKEN: token, ...env }, "/readyz");
   const all = {
+    billing: billing.service,
     // Without WORKLOADS_SVC_URL no Mac gets an order by itself: this test takes them.
     builds: run("build-gateway", builds, {
       DATABASE_URL: db.href,
+      ...billing.env,
       BUILD_GATEWAY_STATIC_API_KEY: apiKey,
       BUILD_GATEWAY_DISPATCH_TOKEN: dispatch,
       BUILD_GATEWAY_SECRETS_KEY: randomBytes(32).toString("hex"),
@@ -155,6 +159,7 @@ async function begin(settings: Record<string, string>, inner: boolean) {
     rmSync(tmp, { recursive: true, force: true });
   };
   try {
+    await billing.start();
     await all.builds.start();
     await Promise.all([all.demos.start(), all.web.start()]);
   } catch (err) {

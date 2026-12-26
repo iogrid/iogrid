@@ -4,6 +4,7 @@ package startup
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 	"github.com/iogrid/iogrid/coordinator/shared/workload/workloadtest"
@@ -52,7 +55,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	pod(identity, workload.IdentitySvc)
 	pod(bff, workload.GatewayBFF, workload.IdentitySvc, workload.BillingSvc, workload.BuildGateway)
 	pod(billing, workload.BillingSvc)
-	pod(build, workload.BuildGateway, workload.WorkloadsSvc)
+	pod(build, workload.BuildGateway, workload.WorkloadsSvc, workload.BillingSvc)
 	pod(work, workload.WorkloadsSvc)
 	pod(report, workload.TransparencyReport, workload.GatewayBFF)
 
@@ -60,7 +63,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	bff.env["IDENTITY_SVC_URL"], bff.env["BILLING_SVC_URL"] = "http://"+identity.health, "http://"+billing.health
 	bff.env["BUILD_GATEWAY_URL"] = "http://" + build.health
 	bff.env["JWKS_URL"] = "http://" + identity.health + "/v1/.well-known/jwks.json"
-	build.env["WORKLOADS_SVC_URL"] = "http://" + work.health
+	build.env["WORKLOADS_SVC_URL"], build.env["BILLING_SVC_URL"] = "http://"+work.health, "http://"+billing.health
 	work.env["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"] = build.env["BUILD_GATEWAY_DISPATCH_TOKEN_FILE"]
 	report.env["IOGRID_GATEWAY_BFF_URL"] = "http://" + bff.health
 
@@ -132,7 +135,11 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	start(others)
 
 	// The website for operators asks for the credit, and the report is published.
-	ask(bff, "GET", "/api/v1/admin/credit", "", from(workload.Admin, workload.GatewayBFF, user, person.ID, roles, "ADMIN"))
+	// It also gives this workspace the credit that a build needs.
+	operator := from(workload.Admin, workload.GatewayBFF, user, person.ID, roles, "ADMIN", "Content-Type", "application/json")
+	ask(bff, "GET", "/api/v1/admin/credit", "", operator)
+	ask(bff, "POST", "/api/v1/admin/credit/grants", fmt.Sprintf(
+		`{"id":%q,"workspace_id":%q,"amount":"100000000000","reason":"100 GRID to build with"}`, uuid.NewString(), workspace), operator)
 	billing.counted(t, "gateway-bff ok")
 	report.start(t, "transparency-report")
 	if err := <-report.exited; err != nil {
@@ -143,6 +150,7 @@ func TestServicesShowWhichOneTheyAre(t *testing.T) {
 	// A customer orders a build, and a Mac says through workloads-svc that it works on it.
 	id := submitBuild(t, build)
 	work.counted(t, "build-gateway ok")
+	billing.counted(t, "gateway-bff ok", "build-gateway ok")
 	ask(build, "POST", "/internal/v1/builds/"+id+"/heartbeat", "{}",
 		from(workload.WorkloadsSvc, workload.BuildGateway, "X-Iogrid-Dispatch-Token", build.value["BUILD_GATEWAY_DISPATCH_TOKEN"]))
 	build.counted(t, "workloads-svc ok")

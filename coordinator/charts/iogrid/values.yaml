@@ -83,7 +83,7 @@ services:
     image:
       repository: identity-svc
       tag: latest
-    allowFrom: [ingress, web, admin, gateway-bff, build-gateway]
+    allowFrom: [ingress, web, admin, gateway-bff]
     allowTo: [postgres, valkey, smtp, internet, kubernetes-api]
   providers-svc:
     image:
@@ -146,7 +146,7 @@ services:
       repository: build-gateway
       tag: latest
     allowFrom: [ingress, workloads-svc, demo-gateway, gateway-bff]
-    allowTo: [postgres, nats, s3, identity-svc, providers-svc, workloads-svc, billing-svc, internet, kubernetes-api]
+    allowTo: [postgres, nats, s3, providers-svc, workloads-svc, billing-svc, internet, kubernetes-api]
     showsItselfTo: [workloads-svc, billing-svc]
     # What demo-gateway shows. Needed when BUILD_GATEWAY_DEMOS is on.
     env:

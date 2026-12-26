@@ -27,7 +27,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
@@ -51,18 +50,23 @@ type Store interface {
 	CountOpen(ctx context.Context, workspaceID string) (int, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
+	// Update frees the Idempotency-Key of a build that goes from awaiting_credit to rejected:
+	// it was never ordered.
 	Update(ctx context.Context, id string, mutator func(*Build) error) (*Build, error)
+	// RemoveUnpaid removes a build that still waits for its credit, with its key and its
+	// secrets. Any other one stays as it is.
+	RemoveUnpaid(ctx context.Context, id string) error
 	// List returns the newest builds first. They have no EnvVars: that can be 256 KiB for
 	// each one.
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
 	// with: its status is not terminal, or it has ended and still has SettleDue
-	// or WithdrawDue (#843) or a SourceKey set. The stale-build reaper (#811)
+	// or WithdrawDue (#843) or a SourceKey set, or HoldsCredit. The stale-build reaper (#811)
 	// consults this to find rows stuck past their TTL with no daemon heartbeat so
 	// it can fail them rather than leak the slot forever. They have no EnvVars.
 	ListOpen(ctx context.Context) ([]*Build, error)
 	// ListExpired returns up to limit builds that ended before the given time and
-	// have no PurgedAt. They have no EnvVars.
+	// have no PurgedAt, unless they still hold credit. They have no EnvVars.
 	ListExpired(ctx context.Context, before time.Time, limit int) ([]*Build, error)
 	// Secrets returns the SealedSecrets that Create got, nil if there are none (any
 	// more). Update deletes them in the step in which a build becomes terminal.
@@ -147,6 +151,9 @@ type SubmitRequest struct {
 	WebhookSecret string `json:",omitzero"`
 	// Key makes it safe to send the order again, see Order; empty for none.
 	Key string `json:"-"`
+	// APIKey is the name of the API key that the order came with, never the key itself: its
+	// limits apply, and once it is revoked the build does not start.
+	APIKey string `json:"-"`
 }
 
 // Service ties the building blocks together.
@@ -156,14 +163,11 @@ type Service struct {
 	storage    s3artifact.Storage
 	webhooks   webhook.Dispatcher
 	metering   metering.Emitter
-	gridSettle gridsettle.Settler
-	wallets    gridsettle.WalletResolver
-	// providerWallets resolves a build's provider_id to the provider owner's
-	// $GRID payout wallet, for the settlement row (#748).
-	providerWallets gridsettle.ProviderWalletResolver
-	sealer          *Sealer
-	logger          *slog.Logger
-	now             func() time.Time
+	credit     Credit
+	owner      func(ctx context.Context, providerID string) (string, error)
+	sealer     *Sealer
+	logger     *slog.Logger
+	now        func() time.Time
 	// idGen produces a new opaque build id. Defaults to a 16-byte random
 	// hex string; overridden in tests for deterministic ids.
 	idGen     func() string
@@ -191,12 +195,14 @@ type Options struct {
 	Store      Store
 	Dispatcher workloadclient.Dispatcher
 	// Storage may be nil: then builds that need one are refused.
-	Storage         s3artifact.Storage
-	Webhooks        webhook.Dispatcher
-	Metering        metering.Emitter
-	GridSettle      gridsettle.Settler
-	Wallets         gridsettle.WalletResolver
-	ProviderWallets gridsettle.ProviderWalletResolver
+	Storage  s3artifact.Storage
+	Webhooks webhook.Dispatcher
+	Metering metering.Emitter
+	// Credit is where the builds are paid from. There is no way to do without it.
+	Credit Credit
+	// Owner says whose Mac it is: the id of a user, or "" for a Mac that does not exist.
+	// Without it no owner is ever named.
+	Owner func(ctx context.Context, providerID string) (string, error)
 	// Sealer may be nil: then builds with secrets are refused.
 	Sealer *Sealer
 	Logger *slog.Logger
@@ -209,26 +215,20 @@ type Options struct {
 	Android bool
 }
 
-// NewService builds a Service. Store and dispatcher MUST be non-nil — NewService
+// NewService builds a Service. Store, dispatcher and credit MUST be non-nil — NewService
 // panics otherwise to fail fast.
 func NewService(opts Options) *Service {
-	if opts.Store == nil || opts.Dispatcher == nil {
-		panic("builds.NewService: store and dispatcher are required")
+	if opts.Store == nil || opts.Dispatcher == nil || opts.Credit == nil {
+		panic("builds.NewService: store, dispatcher and credit are required")
 	}
 	if opts.Webhooks == nil {
 		opts.Webhooks = webhook.Noop{}
 	}
+	if opts.Owner == nil {
+		opts.Owner = func(context.Context, string) (string, error) { return "", nil }
+	}
 	if opts.Metering == nil {
 		opts.Metering = metering.NewInMemory()
-	}
-	if opts.GridSettle == nil {
-		opts.GridSettle = gridsettle.Noop{}
-	}
-	if opts.Wallets == nil {
-		opts.Wallets = gridsettle.NoopWalletResolver{}
-	}
-	if opts.ProviderWallets == nil {
-		opts.ProviderWallets = gridsettle.NoopProviderWalletResolver{}
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -244,26 +244,25 @@ func NewService(opts Options) *Service {
 	}
 	limits := opts.Limits.orDefaults()
 	return &Service{
-		store:           opts.Store,
-		dispatcher:      opts.Dispatcher,
-		storage:         opts.Storage,
-		webhooks:        opts.Webhooks,
-		metering:        opts.Metering,
-		gridSettle:      opts.GridSettle,
-		wallets:         opts.Wallets,
-		providerWallets: opts.ProviderWallets,
-		sealer:          opts.Sealer,
-		logger:          opts.Logger,
-		now:             opts.Now,
-		idGen:           opts.IDGen,
-		limits:          limits,
-		retention:       opts.Retention,
-		android:         opts.Android,
-		sources:         slots{most: parallelUploads, each: uploadsPerOwner},
-		demoSources:     slots{most: parallelUploads, each: uploadsPerOwner},
-		results:         slots{most: parallelUploads, each: uploadsPerOwner},
-		logReaders:      slots{most: parallelLogReaders, each: limits.LogReaders},
-		checks:          make(chan struct{}, parallelChecks),
+		store:       opts.Store,
+		dispatcher:  opts.Dispatcher,
+		storage:     opts.Storage,
+		webhooks:    opts.Webhooks,
+		metering:    opts.Metering,
+		credit:      opts.Credit,
+		owner:       opts.Owner,
+		sealer:      opts.Sealer,
+		logger:      opts.Logger,
+		now:         opts.Now,
+		idGen:       opts.IDGen,
+		limits:      limits,
+		retention:   opts.Retention,
+		android:     opts.Android,
+		sources:     slots{most: parallelUploads, each: uploadsPerOwner},
+		demoSources: slots{most: parallelUploads, each: uploadsPerOwner},
+		results:     slots{most: parallelUploads, each: uploadsPerOwner},
+		logReaders:  slots{most: parallelLogReaders, each: limits.LogReaders},
+		checks:      make(chan struct{}, parallelChecks),
 	}
 }
 
@@ -284,8 +283,9 @@ const (
 	androidDemoMemoryMiB = 4096 // it only runs a phone
 )
 
-// Submit validates the request and creates a Build. One that needs no source from
-// the customer goes to workloads-svc at once.
+// Submit validates the request, creates a Build and reserves what it may cost at most. One
+// that needs no source from the customer then goes to workloads-svc at once. A *credit.Refusal
+// says why there is no credit for it.
 func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, req SubmitRequest) (*Build, error) {
 	if err := validateSubmit(&req); err != nil {
 		return nil, err
@@ -302,7 +302,11 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			return nil, err
 		}
 		if before != nil {
-			return s.sameOrder(ctx, workspaceID, order, before)
+			b, err := s.sameOrder(ctx, workspaceID, order, before)
+			if !errors.Is(err, ErrNotFound) {
+				return b, err
+			}
+			// Refused for lack of credit just now: this one is a new order.
 		}
 	}
 	platform, version := cmp.Or(req.Platform, PlatformIOS), ""
@@ -322,9 +326,10 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		BuildCommand:      req.BuildCommand,
 		SigningTeamID:     req.SigningTeamID,
 		EnvVars:           req.EnvVars,
-		Status:            StatusQueued,
+		Status:            StatusAwaitingCredit,
 		SubmittedAt:       now,
-		Job: Job{Platform: platform, Source: req.Source, QueuedAt: &now, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, Nonce: req.Nonce,
+		Hold:              &Hold{Open: true, APIKey: req.APIKey, AskedAt: now},
+		Job: Job{Platform: platform, Source: req.Source, TimeoutSecs: req.TimeoutSecs, LeaseSecs: req.LeaseSecs, Nonce: req.Nonce,
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
@@ -334,9 +339,6 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		} else {
 			b.ResultsNote = ErrNoObjectStore.Error()
 		}
-	}
-	if b.Source == SourceUpload {
-		b.Status, b.QueuedAt = StatusAwaitingSource, nil
 	}
 	if s.storage == nil && (b.Source == SourceUpload || b.Returns()) {
 		return nil, ErrNoObjectStore
@@ -365,21 +367,14 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 	if req.WebhookURL != "" {
 		b.Webhook = &Webhook{URL: req.WebhookURL, Secret: req.WebhookSecret}
 	}
-	// Resolve the customer's $GRID wallet so the finished build can settle
-	// the provider's earnings (#718). Best-effort: an empty wallet (no
-	// binding / resolver error) just makes settlement a no-op later.
-	if s.wallets != nil && userID != "" {
-		if wallet, werr := s.wallets.ResolveWallet(ctx, userID); werr != nil {
-			s.logger.Warn("wallet resolve failed; build will not settle",
-				slog.String("build_id", b.ID), slog.String("error", werr.Error()))
-		} else {
-			b.CustomerWallet = wallet
-		}
-	}
 	err := s.store.Create(ctx, b, s.limits.OpenBuilds)
 	var before *OrderedBefore
 	if errors.As(err, &before) { // sent twice at the same time
-		return s.sameOrder(ctx, workspaceID, order, before)
+		b, err := s.sameOrder(ctx, workspaceID, order, before)
+		if errors.Is(err, ErrNotFound) { // and the other one was refused in between
+			err = ErrBillingUnavailable
+		}
+		return b, err
 	}
 	if errors.Is(err, ErrTooManyBuilds) {
 		return nil, fmt.Errorf("%w, at most %d at a time; wait for one of them, or cancel it", ErrTooManyBuilds, s.limits.OpenBuilds)
@@ -393,10 +388,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 		// Whoever has hung up sends the order again and gets this build.
 		ctx = context.WithoutCancel(ctx)
 	}
-	if b.Status == StatusAwaitingSource {
-		return b, nil
-	}
-	return s.dispatch(ctx, b)
+	return s.takeCredit(ctx, b, order != nil)
 }
 
 // errOldDispatcher: a workloads-svc from before ADR 0003 has taken the build and
@@ -587,6 +579,8 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		v := &View{Build: &c}
 		out[i] = v
 		switch {
+		case b.Status == StatusAwaitingCredit:
+			v.WaitingReason = "nobody knows yet whether your credit is enough; send the same order again"
 		case b.Status == StatusAwaitingSource:
 			v.WaitingReason = "the source has not been sent yet"
 		case b.Status.Terminal():
@@ -630,7 +624,7 @@ func (s *Service) Cancel(ctx context.Context, workspaceID, id, reason string) (*
 	reason = shortened(reason, maxReason)
 	err = s.dispatcher.Cancel(ctx, id, reason)
 	if errors.Is(err, workloadclient.ErrUnknownBuild) {
-		if b.Status == StatusQueued || b.Status == StatusAwaitingSource {
+		if b.Status == StatusQueued || b.Status == StatusAwaitingSource || b.Status == StatusAwaitingCredit {
 			updated, err := s.applyStatus(ctx, id, statusUpdate{
 				next: StatusCancelled, note: "cancelled: " + reason, exitCode: -1, withdraw: true,
 			})
@@ -666,7 +660,7 @@ type statusUpdate struct {
 	exitCode   int32
 	// startedAt is zero for a build that has not begun. A finishedAt of zero means now.
 	startedAt, finishedAt time.Time
-	// abandoned: no provider reported this outcome (see paysProvider).
+	// abandoned: no provider reported this outcome (see charged).
 	abandoned bool
 	// failure is who failed in the word of whoever ended the build, "" if they did not say
 	// it (see failureOf). measured is what the Mac says about itself.
@@ -677,18 +671,20 @@ type statusUpdate struct {
 	withdraw bool
 	// onlyFrom, if set, is the only status the update applies to.
 	onlyFrom Status
+	// end is what becomes of the credit of a build that ends free, "" for EndFree.
+	end HoldEnd
 }
 
-// paysProvider reports whether a build that has just ended is metered and settled, that
-// is whether its customer is charged for the time from StartedAt to FinishedAt: every build
-// that has begun, whatever its exit code says, for the command of the customer can bring
-// about each of them. docs/how-to/submit-ios-build.md tells it to the customer.
+// charged reports whether the customer pays for a build that has just ended, for the time
+// from StartedAt to FinishedAt: every build that has begun, whatever its exit code says, for
+// the command of the customer can bring about each of them.
+// docs/how-to/submit-ios-build.md tells it to the customer.
 //
 // Not so a build that was given up (OWNER DECISION, #843): its Mac was silent for 15
 // minutes or stopped its program, for the second time, or ReapStale failed the build.
 // Nobody knows whether, or for how long, it really ran. And not one that failed because
 // our store was full or away.
-func paysProvider(b *Build, abandoned bool) bool {
+func charged(b *Build, abandoned bool) bool {
 	return !abandoned && b.StartedAt != nil && !endedByStore(b)
 }
 
@@ -725,6 +721,7 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 			}
 		}
 		u.startedAt = st.StartedAt
+		u.providerID = cmp.Or(u.providerID, st.ProviderID) // no charge without the one who earned it
 		if err != nil && next == StatusRunning {
 			u.startedAt = s.now() // not known there: then this report is all there is
 		}
@@ -744,7 +741,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 	// 409 the caller (workloads-svc forwards best-effort and would just log the
 	// error). We silently keep the advanced status and warn. The mutator sets
 	// this flag and returns nil so the store leaves the record untouched.
-	var dropped, repeated bool
+	// unknown: the customer has not got the id of the build yet, so a webhook about it would
+	// tell them nothing.
+	var dropped, repeated, unknown bool
 	var gone []Artifact
 	updated, err := s.store.Update(ctx, id, func(curr *Build) error {
 		// The first final status ends the build, once: its repetition (a retry,
@@ -765,6 +764,7 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if !allowed {
 			return ErrInvalidTransition
 		}
+		unknown = curr.Status == StatusAwaitingCredit && next == StatusRejected
 		curr.Status = next
 		curr.StatusNote = note
 		curr.ExitCode = u.exitCode
@@ -791,15 +791,18 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		if next.Terminal() {
 			gone = curr.end(u)
 		}
-		if next.Terminal() && paysProvider(curr, u.abandoned) {
-			due := now.Add(settleRetry)
-			curr.SettleDue = &due
-			// billing-svc keeps one settlement per build and attempt id, so the
-			// attempt id must not change any more. It is unknown if the gateway
-			// stopped right after dispatching; a build is settled only once, so
-			// its own id serves as well.
-			if curr.ProviderAttemptID == "" {
-				curr.ProviderAttemptID = curr.ID
+		if next.Terminal() {
+			// The outbox: it is stored together with the status, so no end is without it.
+			pays := charged(curr, u.abandoned)
+			if curr.Hold != nil {
+				curr.Hold.End = cmp.Or(u.end, EndFree)
+				if pays {
+					curr.Hold.End = EndCharged
+				}
+			}
+			if pays || curr.HoldsCredit() {
+				due := now.Add(settleRetry)
+				curr.SettleDue = &due
 			}
 		}
 		return nil
@@ -821,7 +824,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		// transitioned. The poll path remains authoritative for the terminal.
 		return updated, nil
 	}
-	s.fireWebhook(ctx, updated, note)
+	if !unknown {
+		s.fireWebhook(ctx, updated, note)
+	}
 	for _, a := range gone {
 		s.remove(ctx, a.Key)
 	}
@@ -877,6 +882,8 @@ const settleRetry = time.Minute
 //   - the build is still queued here (the gateway stopped before it had
 //     dispatched it, or before it had noted that it did): submit it again,
 //     which changes nothing if workloads-svc has it already;
+//   - it still waits for its credit, and nobody has sent its order again: end it
+//     (expireCredit);
 //   - its customer had promised to ask for it and does not: cancel it (endLeft);
 //   - anything else that made no progress for ttl, measured from StartedAt or
 //     SubmittedAt, is failed. Nobody reported those, so nobody is paid. A phone in the
@@ -905,6 +912,10 @@ func (s *Service) ReapStale(ctx context.Context, ttl time.Duration) ([]string, e
 	for _, b := range open {
 		if b.Status.Terminal() {
 			ended = append(ended, b)
+			continue
+		}
+		if b.Status == StatusAwaitingCredit {
+			s.expireCredit(ctx, b)
 			continue
 		}
 		if b.Status == StatusAwaitingSource {
@@ -994,6 +1005,9 @@ func (s *Service) expireSource(ctx context.Context, b *Build) {
 	if b.SourceSeenAt != nil {
 		last = *b.SourceSeenAt
 	}
+	if b.Hold != nil && b.Hold.AskedAt.After(last) {
+		last = b.Hold.AskedAt // before that the customer could not send it
+	}
 	if s.now().Sub(last) < sourceWait {
 		return
 	}
@@ -1023,15 +1037,23 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 		if b.SourceKey != "" {
 			s.dropSource(ctx, b)
 		}
-		if b.SettleDue == nil {
+		if b.SettleDue == nil && !b.HoldsCredit() {
 			continue
 		}
 		// Moving SettleDue on claims the attempt, so that of several replicas
 		// only one makes it.
 		claimed, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
 			now := s.now()
-			if curr.SettleDue == nil || now.Before(*curr.SettleDue) {
+			if curr.SettleDue == nil && !curr.HoldsCredit() || curr.SettleDue != nil && now.Before(*curr.SettleDue) {
 				return errNotDue
+			}
+			if curr.HoldsCredit() && curr.Hold.End == "" {
+				// A pod of the release before has ended it: that one settles only what is
+				// charged, and does not know the hold.
+				curr.Hold.End = EndFree
+				if curr.SettleDue != nil || curr.SettledAt != nil {
+					curr.Hold.End = EndCharged
+				}
 			}
 			due := now.Add(settleRetry)
 			curr.SettleDue = &due
@@ -1049,8 +1071,25 @@ func (s *Service) finishEnded(ctx context.Context, ended []*Build, workloadsUp b
 var errNotDue = errors.New("builds: settlement not due")
 
 // takeBack records that workloads-svc took the build from its Mac, or got it back from
-// there: what that one did neither counts nor costs anything.
+// there: what that one did neither counts nor costs anything. A phone that ran is the exception.
 func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build, error) {
+	lives := b.endless() && b.StartedAt != nil
+	if lives && s.notAnew != nil { // not when its machine never came: the next Mac makes the first one, like for a build
+		var err error
+		if lives, err = s.notAnew(ctx, b.ID); err != nil {
+			return nil, err
+		}
+	}
+	if lives {
+		// No other Mac can go on with a phone: it has ended, and the minutes that it ran are paid.
+		ended, err := s.applyStatus(ctx, b.ID, statusUpdate{
+			next: StatusCancelled, note: "the " + b.Host() + " of this phone stopped", exitCode: -1, withdraw: true,
+		})
+		if err == nil {
+			s.withdraw(ctx, ended)
+		}
+		return ended, err
+	}
 	var begun bool
 	var old []Artifact
 	updated, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
@@ -1169,75 +1208,8 @@ func (s *Service) fireWebhook(ctx context.Context, b *Build, note string) {
 	s.webhooks.Enqueue(ctx, b.Webhook.URL, b.Webhook.Secret, ev)
 }
 
-// settle meters and settles a finished build, and records that once billing has
-// accepted both. If anything fails, SettleDue stays set and ReapStale tries again
-// (#843). Repeating it does not pay twice: billing-svc keeps one usage event per
-// build, and one settlement per build and attempt id.
-func (s *Service) settle(ctx context.Context, b *Build) {
-	ctx, cancel := context.WithTimeout(ctx, settleRetry)
-	defer cancel()
-	err := errors.Join(s.emitMetering(ctx, b), s.settleGrid(ctx, b))
-	if err == nil {
-		_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
-			now := s.now()
-			curr.SettleDue, curr.SettledAt = nil, &now
-			return nil
-		})
-	}
-	if err != nil {
-		s.logger.Warn("build not settled yet, will be tried again",
-			slog.String("build_id", b.ID), slog.String("error", err.Error()))
-	}
-}
-
-// settleGrid pays the provider's devnet $GRID for a finished build (#700/
-// #712). It computes consumed = billable-minutes × rate and POSTs it to
-// billing-svc. The customer wallet isn't resolvable from a build yet (it
-// carries a WorkspaceID, not a wallet) — the HTTPSettler treats an empty
-// wallet as a no-op, so this is wired + exercised ahead of the
-// workspace→wallet binding + build escrow tracked in #718.
-func (s *Service) settleGrid(ctx context.Context, b *Build) error {
-	if s.gridSettle == nil || b == nil || b.StartedAt == nil || b.FinishedAt == nil {
-		return nil
-	}
-	// identity-svc may have been away when the build was submitted.
-	customerWallet := b.CustomerWallet
-	if customerWallet == "" && b.SubmittedByUserID != "" {
-		w, err := s.wallets.ResolveWallet(ctx, b.SubmittedByUserID)
-		if err != nil {
-			return fmt.Errorf("customer wallet: %w", err)
-		}
-		customerWallet = w
-	}
-	consumed := gridsettle.BillableToAtomic(b.BillableMinutes(s.now()), gridsettle.DefaultRatePerMinuteAtomic)
-	// Resolve the provider's payout wallet (provider_id → owner user → bound
-	// $GRID wallet) so the settlement row says whose wallet earned it (#748). An
-	// owner without a wallet stays empty and settlement still records the row
-	// for later reconciliation. A failed lookup is not that: the row can be
-	// written only once, and would stay without the wallet.
-	var providerWallet string
-	if s.providerWallets != nil && b.ProviderID != "" {
-		w, err := s.providerWallets.ResolveProviderWallet(ctx, b.ProviderID)
-		if err != nil {
-			return fmt.Errorf("provider wallet: %w", err)
-		}
-		providerWallet = w
-	}
-	in := gridsettle.BuildSettleInput{
-		BuildID:        b.ID,
-		AttemptID:      b.ProviderAttemptID,
-		CustomerWallet: customerWallet, // empty until #718 — no-op then
-		ProviderWallet: providerWallet,
-		ProviderID:     b.ProviderID,
-		EscrowedAtomic: consumed,
-		ConsumedAtomic: consumed,
-	}
-	if err := s.gridSettle.SettleBuild(ctx, in); err != nil {
-		return fmt.Errorf("grid settle: %w", err)
-	}
-	return nil
-}
-
+// emitMetering tells billing-svc how many minutes the build ran, for the usage page. The
+// charge is that of its hold.
 func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 	if b == nil || b.StartedAt == nil || b.FinishedAt == nil {
 		return nil
@@ -1247,7 +1219,6 @@ func (s *Service) emitMetering(ctx context.Context, b *Build) error {
 		Platform:        b.Platform,
 		WorkspaceID:     b.WorkspaceID,
 		AttemptID:       b.ProviderAttemptID,
-		ProviderID:      b.ProviderID,
 		TerminalStatus:  string(b.Status),
 		StartedAt:       *b.StartedAt,
 		FinishedAt:      *b.FinishedAt,

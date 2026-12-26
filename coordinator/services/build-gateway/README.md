@@ -157,6 +157,8 @@ ok = hmac.compare_digest(expected, request.headers["X-Iogrid-Signature-256"])
 ## Status machine
 
 ```
+awaiting_credit ──► awaiting_source, or queued when the source is a repository; or rejected
+
 awaiting_source ──► queued ──► dispatched ──► running ──► succeeded | failed | timed_out
         │             │  ▲          │            │ │
         └── rejected ─┘  └──────────┴────────────┘ └─► cancelled

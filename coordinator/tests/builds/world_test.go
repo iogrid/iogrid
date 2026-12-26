@@ -4,7 +4,7 @@
 // Android (0007) with the real programs: the iogrid command, the services on a real Postgres and a real S3 server
 // behind the rules of the public edge, and iogridd on the "Mac". Only what is not
 // ours is a stand-in: Tart, the programs of macOS and of Linux and Google's kit
-// (daemon/crates/workload-ios/stand-in), and what billing-svc is told. Nothing here
+// (daemon/crates/workload-ios/stand-in). Nothing here
 // needs a Mac: the "build" is a shell command.
 //
 // .github/workflows/ios-builds-ci.yml runs it. It needs Go, Rust and protoc, a
@@ -27,7 +27,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -100,60 +99,22 @@ type world struct {
 	bin, standIn string // the folder with our programs, and the stand-in for those of a Mac
 	serviceToken string
 	apiKey       string // the customer's
-	foreignKey   string // of somebody else
+	foreignKey   string // of somebody else, in a workspace of his own
 	customer     user
-	billing      billing
+	foreigner    user
 	client       *http.Client
 	*front
 
-	identity, providers, workloads, gateway *service
-	demos                                   *service // it has no database
+	identity, providers, workloads, billing, gateway *service
+	demos                                            *service // it has no database
 }
 
 func (w *world) services() []*service {
-	return []*service{w.identity, w.providers, w.workloads, w.gateway}
+	return []*service{w.identity, w.providers, w.workloads, w.billing, w.gateway}
 }
 
 // user has signed in to identity-svc.
-type user struct{ id, wallet string }
-
-// billing is what billing-svc was told: the charges by build and attempt, which are the
-// key that it knows a repeated one by.
-type billing struct {
-	mu      sync.Mutex
-	charges map[string]map[string]charge
-}
-
-type charge struct {
-	BuildID        string `json:"build_id"`
-	AttemptID      string `json:"attempt_id"`
-	CustomerWallet string `json:"wallet_address"`
-	ProviderWallet string `json:"provider_wallet"`
-	ConsumedAtomic uint64 `json:"consumed_atomic"`
-}
-
-func (b *billing) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	var c charge
-	if r.URL.Path != "/v1/grid/build-end" || json.NewDecoder(r.Body).Decode(&c) != nil {
-		http.NotFound(rw, r)
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.charges[c.BuildID] == nil {
-		b.charges[c.BuildID] = map[string]charge{}
-	}
-	b.charges[c.BuildID][c.AttemptID] = c
-}
-
-func (b *billing) of(build string) (all []charge) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, c := range b.charges[build] {
-		all = append(all, c)
-	}
-	return all
-}
+type user struct{ id string }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
@@ -167,28 +128,26 @@ func newWorld(t *testing.T) *world {
 	}
 	w := &world{bin: t.TempDir(), standIn: standIn, apiKey: random(), foreignKey: random(), serviceToken: random()}
 	w.compile(t)
-	w.billing.charges = map[string]map[string]charge{}
-	billing := httptest.NewServer(&w.billing)
-	t.Cleanup(billing.Close)
 
 	w.identity = &service{name: "identity-svc", addr: freeport.Addr(t)}
 	w.providers = &service{name: "providers-svc", addr: freeport.Addr(t)}
 	w.workloads = &service{name: "workloads-svc", addr: freeport.Addr(t)}
+	w.billing = &service{name: "billing-svc", addr: freeport.Addr(t)}
 	w.gateway = &service{name: "build-gateway", addr: freeport.Addr(t)}
 	w.demos = &service{name: "demo-gateway", addr: freeport.Addr(t)}
 	w.front = newFront(t, append(w.services(), w.demos)...)
 	w.client = w.front.client(t)
 
-	identityToken, demoToken := random(), random()
+	demoToken := random()
 	common := []string{"IOGRID_SERVICE_TOKEN=" + w.serviceToken, "BUILD_GATEWAY_DISPATCH_TOKEN=" + random(),
 		// As in infra/k8s: the container has 512Mi.
 		"GOMEMLIMIT=400MiB"}
 	w.identity.env = append([]string{
-		"IDENTITY_INTERNAL_TOKEN=" + identityToken, "JWT_KEYPAIR_AUTOGEN=true", "JWT_AUTOGEN_DIR=" + t.TempDir(),
+		"IDENTITY_INTERNAL_TOKEN=" + random(), "JWT_KEYPAIR_AUTOGEN=true", "JWT_AUTOGEN_DIR=" + t.TempDir(),
 		// No address, so it keeps its sign-ins in memory. For one that does not answer it would wait 30 s.
 		"GOOGLE_CLIENT_ID=test", "GOOGLE_CLIENT_SECRET=test", "REDIS_URL=none",
 	}, common...)
-	w.providers.env = common
+	w.providers.env, w.billing.env = common, common
 	w.workloads.env = append([]string{
 		"PROVIDERS_SVC_URL=" + w.providers.url(), "BUILD_GATEWAY_INTERNAL_URL=" + w.gateway.url(), "FORWARDER_LISTEN_ADDR=127.0.0.1:0",
 		"WORKLOADS_SVC_BUILDS_PER_MAC=2",
@@ -196,13 +155,13 @@ func newWorld(t *testing.T) *world {
 	w.identity.database(t)
 	t.Cleanup(w.identity.kill)
 	w.identity.start(t, w.bin)
-	w.customer = w.user(t)
+	w.customer, w.foreigner = w.user(t), w.user(t)
 	kit := w.kit(t) // the made-up device plays both phones
 	w.gateway.env = append([]string{
 		"WORKLOADS_SVC_URL=" + w.workloads.url(), "PROVIDERS_SVC_URL=" + w.providers.url(),
-		"IDENTITY_SVC_URL=" + w.identity.url(), "IDENTITY_INTERNAL_TOKEN=" + identityToken, "BILLING_SVC_URL=" + billing.URL,
+		"BILLING_SVC_URL=" + w.billing.url(), "BUILD_GATEWAY_STATIC_WORKSPACE=" + workspace,
 		"BUILD_GATEWAY_STATIC_API_KEY=" + w.apiKey, "BUILD_GATEWAY_STATIC_USER=" + w.customer.id, "BUILD_GATEWAY_STATIC_PLAN=pro",
-		"BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=another-workspace:" + w.user(t).id + ":pro",
+		"BUILD_GATEWAY_STATIC_API_KEYS=" + w.foreignKey + "=" + foreignWorkspace + ":" + w.foreigner.id + ":pro",
 		"BUILD_GATEWAY_SECRETS_KEY=" + random() + random(), "BUILD_GATEWAY_REAP_INTERVAL=1s",
 		"BUILD_GATEWAY_S3_ENDPOINT=" + s3, "BUILD_GATEWAY_S3_REGION=us-east-1", "BUILD_GATEWAY_S3_BUCKET=builds",
 		"BUILD_GATEWAY_S3_ACCESS_KEY_ID=test", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY=test-secret",
@@ -214,11 +173,12 @@ func newWorld(t *testing.T) *world {
 		"POD_IP=127.0.0.1", "DEMO_GATEWAY_PODS_ADDR=" + freeport.Addr(t), "GOMEMLIMIT=200MiB"}
 	t.Cleanup(w.demos.kill)
 	w.demos.start(t, w.bin)
-	for _, s := range []*service{w.providers, w.workloads, w.gateway} {
+	for _, s := range []*service{w.providers, w.workloads, w.billing, w.gateway} {
 		s.database(t)
 		t.Cleanup(s.kill)
 		s.start(t, w.bin)
 	}
+	w.grant(t, workspace, 1000*grid) // the foreign workspace has none until a test gives it some
 	return w
 }
 
@@ -247,6 +207,7 @@ func (w *world) compile(t *testing.T) {
 	for name, pkg := range map[string]string{
 		"identity-svc": "../../services/identity-svc/cmd/identity-svc", "providers-svc": "../../services/providers-svc/cmd/providers-svc",
 		"workloads-svc": "../../services/workloads-svc/cmd/workloads-svc", "build-gateway": "../../services/build-gateway/cmd/build-gateway",
+		"billing-svc":  "../../services/billing-svc/cmd/billing-svc",
 		"demo-gateway": "../../services/demo-gateway/cmd/demo-gateway", "made-up-device": "../../../demo-device/internal/made-up-device",
 		"make-apk": "../../services/build-gateway/internal/apk/apktest/make-apk", "iogrid": "../../../cmd/iogrid",
 	} {
@@ -278,14 +239,14 @@ func (w *world) compile(t *testing.T) {
 	t.Logf("our programs were built in %s", time.Since(began).Round(time.Second))
 }
 
-// user makes an account with a wallet, which pays for builds and is paid for them.
+// user makes an account, by the signature of a wallet.
 func (w *world) user(t *testing.T) user {
 	t.Helper()
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := user{wallet: base58.Encode(public)}
+	wallet := base58.Encode(public)
 	post := func(path, body string) (out struct {
 		Challenge string
 		Binding   struct {
@@ -299,15 +260,9 @@ func (w *world) user(t *testing.T) user {
 		}
 		return out
 	}
-	challenge := post("start", `{"wallet_address":"`+u.wallet+`"}`).Challenge
+	challenge := post("start", `{"wallet_address":"`+wallet+`"}`).Challenge
 	signature := base58.Encode(ed25519.Sign(key, []byte(challenge)))
-	u.id = post("complete", `{"wallet_address":"`+u.wallet+`","signature":"`+signature+`","create_if_missing":true}`).Binding.UserID
-	// identity-svc has no route that sets the wallet for payments (#868).
-	if _, err := w.identity.db.Exec(context.Background(),
-		`INSERT INTO customer_wallet_bindings (user_id, wallet_address, wallet_provider) VALUES ($1, $2, 'phantom')`, u.id, u.wallet); err != nil {
-		t.Fatal(err)
-	}
-	return u
+	return user{id: post("complete", `{"wallet_address":"`+wallet+`","signature":"`+signature+`","create_if_missing":true}`).Binding.UserID}
 }
 
 // database makes an empty database for s beside the one of DATABASE_URL.
@@ -455,6 +410,10 @@ type view struct {
 		Simulators          []struct{ Name, OS string }
 	}
 	Statement json.RawMessage
+	Credit    struct {
+		Open           bool
+		ChargedMinutes int `json:"charged_minutes"`
+	}
 }
 
 type artifact struct {

@@ -2,15 +2,15 @@
 // identity-svc microservice.
 //
 // At boot we:
-//   1. Parse env config (config.Load)
-//   2. Open the Postgres pool + run goose migrations
-//   3. Open Redis (best-effort — failure falls back to in-memory rate
-//      limiter and OAuth state store)
-//   4. Build the Google OIDC client (if configured) + JWT signer +
-//      Stalwart SMTP sender
-//   5. Wire the auth.Service + handlers.API + bearer middleware onto
-//      the shared chi router
-//   6. Mark ready and serve on $LISTEN_ADDR
+//  1. Parse env config (config.Load)
+//  2. Open the Postgres pool + run goose migrations
+//  3. Open Redis (best-effort — failure falls back to in-memory rate
+//     limiter and OAuth state store)
+//  4. Build the Google OIDC client (if configured) + JWT signer +
+//     Stalwart SMTP sender
+//  5. Wire the auth.Service + handlers.API + bearer middleware onto
+//     the shared chi router
+//  6. Mark ready and serve on $LISTEN_ADDR
 //
 // /healthz + /readyz + /metrics come from the shared bootstrap.
 package main
@@ -241,14 +241,13 @@ func main() {
 		Health:      hr,
 		ListenAddr:  cfg.ListenAddr,
 		Mount: server.MountFunc(server.MountConfig{
-			API:           api,
-			Workspace:     wsHandler,
-			Identity:      idHandler,
-			Auth:          authHandler,
-			Signer:        signer,
-			InternalToken: os.Getenv("IDENTITY_INTERNAL_TOKEN"),
-			ServiceToken:  svcauth.FromEnv(logger),
-			Callers:       workload.NewReceiver(workload.IdentitySvc, logger),
+			API:          api,
+			Workspace:    wsHandler,
+			Identity:     idHandler,
+			Auth:         authHandler,
+			Signer:       signer,
+			ServiceToken: svcauth.FromEnv(logger),
+			Callers:      workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
 	})
 	authSvc.Wait()
