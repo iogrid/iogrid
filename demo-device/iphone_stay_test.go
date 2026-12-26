@@ -1,0 +1,639 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
+	depot "github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
+)
+
+// visitOnMac is an iPhone that stays, on a Mac that is new.
+type visitOnMac struct {
+	*world
+	device
+	service *depot.Service
+	stop    func() // somebody ends the program
+}
+
+// newIPhones is the service, with short times for iPhones, too.
+func newIPhones(t *testing.T) *depot.Service {
+	quickly(t)
+	leave, short, long, down := toLeave, shortStand, longStand, toWriteDown
+	toLeave = 0
+	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown = leave, short, long, down })
+	t.Setenv("STAND_IN_GROUPS", "group.shop")
+	return newPhones(t)
+}
+
+func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMac)) *visitOnMac {
+	t.Helper()
+	address, phoneKey := service.Open()
+	o := &visitOnMac{world: &world{t: t, folder: standInsFor(t), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}, service: service}
+	o.device = device{filepath.Join(o.folder, "Devices/SEVENTEEN/data")}
+	must(t, os.MkdirAll(o.data, 0o700))
+	t.Setenv("STAND_IN_DATA", o.data)
+	t.Cleanup(o.kills)
+	log.SetFlags(0)
+	log.SetOutput(o.log)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("log:\n%s\ncalls:\n%s\nthe service:\n%s", o.log, strings.Join(o.calls(), "\n"), strings.Join(service.Calls(), "\n"))
+		}
+	})
+	for _, does := range before {
+		does(o)
+	}
+	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
+		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), again: 2 * time.Second}
+	stopped, stop := context.WithCancel(context.Background())
+	var err error
+	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
+	must(t, err)
+	o.demo, o.stop = newDemo(s), stop
+	ctx, cancel := context.WithTimeout(stopped, time.Minute)
+	t.Cleanup(cancel)
+	go func() { o.ended <- o.demo.run(ctx) }()
+	return o
+}
+
+func (o *visitOnMac) opened() *visitOnMac {
+	o.t.Helper()
+	o.connected()
+	o.until("the app", isState(running))
+	return o
+}
+
+// ends closes the visit and wants what the service has heard at last.
+func (o *visitOnMac) ends(want string) {
+	o.t.Helper()
+	if err := o.end(); err != nil {
+		o.t.Errorf("the end: %v", err)
+	}
+	o.last(want)
+}
+
+func (o *visitOnMac) last(want string) {
+	o.t.Helper()
+	if said := o.service.Done(); said != want {
+		o.t.Errorf("the last word is %s and not %s", said, want)
+	}
+	if left, _ := filepath.Glob(filepath.Join(o.demo.work, "phone.copy-*")); left != nil {
+		o.t.Errorf("a copy is left: %v", left)
+	}
+}
+
+func (o *visitOnMac) times(call string) (n int) {
+	for _, one := range o.calls() {
+		if strings.HasPrefix(one, call) {
+			n++
+		}
+	}
+	return n
+}
+
+var found = regexp.MustCompile(`^the app: sign-in (NEW|SAME) (\S+), (\S+), setting (\S+), typed "(.*)", (.*?)(?:, group.*)?$`)
+
+// app is what the app has found when it was opened the first time.
+type finds struct{ sign, id, keys, setting, typed, left, all string }
+
+func (o *visitOnMac) app() (f finds) {
+	o.t.Helper()
+	o.has("the app: sign-in")
+	for _, call := range o.calls() {
+		if m := found.FindStringSubmatch(call); m != nil {
+			return finds{m[1], m[2], m[3], m[4], m[5], m[6], call}
+		}
+	}
+	o.t.Fatal("the app says nothing")
+	return
+}
+
+// same wants that the app goes on where the other phone was.
+func (o *visitOnMac) same(was finds) finds {
+	o.t.Helper()
+	is := o.app()
+	if is.sign != "SAME" || is.id != was.id || is.keys != was.keys {
+		o.t.Errorf("another phone: %s\nand not:       %s", is.all, was.all)
+	}
+	return is
+}
+
+// The visitor closes his iPhone and opens it later, on another Mac. Nobody waits for a second start.
+func TestIPhoneStays(t *testing.T) {
+	service := newIPhones(t)
+	first := opensIPhone(t, service).opened()
+	was := first.app()
+	if was.sign != "NEW" || !strings.Contains(was.all, "group.shop has NOTHING") {
+		t.Errorf("a new phone: %s", was.all)
+	}
+	first.send(`{"t":"text","text":"typed at last"}`)
+	first.has("letters: typed at last")
+	first.ends(`{"last_save":1}`)
+	first.has("xcrun simctl boot", "xcrun simctl get_app_container SEVENTEEN com.example.shop data", "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop",
+		"letters: typed", "xcrun simctl launch SEVENTEEN "+safari, "xcrun simctl shutdown SEVENTEEN")
+	v := service.Versions()[0]
+	if v.Recipe != "iphone-1" || v.System != "26.5" || bytes.Contains(v.Package, []byte("typed")) {
+		t.Errorf("the version: %s %s", v.Recipe, v.System)
+	}
+	for _, name := range []string{"half", "a picture", containerList} {
+		if parts := inside(t, v.Package, "group.shop"); slices.ContainsFunc(parts, func(one string) bool { return strings.Contains(one, name) }) {
+			t.Errorf("%s is in the package: %q", name, parts)
+		}
+	}
+
+	second := opensIPhone(t, service).opened()
+	is := second.same(was)
+	if is.typed != "typed at last" || is.setting != "of-"+was.id || is.left != "it has left" || !strings.Contains(is.all, "group.shop has group.shop-of-"+was.id) {
+		t.Errorf("the app has found: %s", is.all)
+	}
+	its, _ := second.ofPhone()
+	if slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) == "T" }) {
+		t.Errorf("the phone does not go on after the data is in: %v", its)
+	}
+	if n := second.times("xcrun simctl boot SEVENTEEN"); n != 1 || second.times("xcrun simctl install") != 1 {
+		t.Errorf("the phone was started %d times", n)
+	}
+	home, groups := second.containers()
+	for _, folder := range []string{home, groups[0][1]} {
+		if list, err := os.ReadFile(filepath.Join(folder, containerList)); err != nil || !strings.HasSuffix(string(list), " of "+second.data) {
+			t.Errorf("iOS's own list: %q, %v", list, err)
+		}
+	}
+	for _, name := range []string{"Library/Caches", "tmp"} {
+		if all, err := os.ReadDir(filepath.Join(home, name)); err != nil || len(all) != 0 {
+			t.Errorf("%s: %v, %v", name, all, err)
+		}
+	}
+	second.ends(`{"last_save":1}`)
+	if n := len(service.Versions()); n != 2 {
+		t.Errorf("%d versions", n)
+	}
+	for _, o := range []*visitOnMac{first, second} {
+		for _, secret := range []string{"THE KEY", "typed at last", was.id, was.keys, "openings/"} {
+			if strings.Contains(o.log.String(), secret) || secret == "THE KEY" && strings.Contains(strings.Join(o.calls(), "\n"), secret) {
+				t.Errorf("%q is where it should not be", secret)
+			}
+		}
+	}
+	third := opensIPhone(t, service).opened()
+	third.same(was)
+	third.ends(`{"last_save":1}`)
+}
+
+// inside lists what is in a package, each file with what it holds.
+func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
+	t.Helper()
+	folder := t.TempDir()
+	file := filepath.Join(folder, "phone.data")
+	must(t, os.WriteFile(file, raw, 0o600))
+	p, err := keep.Open(file)
+	must(t, err)
+	defer func() { _ = p.Close() }()
+	if !slices.Equal(p.Groups, groups) {
+		t.Errorf("the shared folders are %q", p.Groups)
+	}
+	b := belongings{groups: groups}
+	must(t, p.Unpack(t.Context(), b.parts(filepath.Join(folder))))
+	must(t, filepath.WalkDir(folder, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && path != file {
+			raw, _ := os.ReadFile(path)
+			name, _ := filepath.Rel(folder, path)
+			all = append(all, name+" "+string(raw[:min(len(raw), 60)]))
+		}
+		return err
+	}))
+	return all
+}
+
+// While he uses it the phone stands still for a moment, with all its programs, and goes on. Then the Mac is ended: what there is, is saved.
+func TestIPhoneInUse(t *testing.T) {
+	t.Setenv("STAND_IN_BUSY", "yes")
+	service := newIPhones(t)
+	service.Every = 1
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	number := func(all []string, name string) int {
+		for _, one := range all {
+			if n, is := strings.CutPrefix(one, name+" "); is {
+				k, _ := strconv.Atoi(n)
+				return k
+			}
+		}
+		t.Fatalf("no %s in the package: %q", name, all)
+		return 0
+	}
+	for i := range 3 {
+		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+		for end := time.Now().Add(10 * time.Second); len(service.Versions()) == i && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		}
+		if n := len(service.Versions()); n != i+1 {
+			t.Fatalf("%d versions after touch %d", n, i+1)
+		}
+		all := inside(t, service.Versions()[i].Package, "group.shop")
+		a, b := number(all, "home/Documents/count"), number(all, "group-1/count")
+		if a < 2 || a != b && a != b+1 {
+			t.Errorf("the copy is not of one moment: %d in the app's folder and %d in the shared one", a, b)
+		}
+		// iOS had it in its memory only, until it was asked to write it down.
+		if !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist of-"+was.id) {
+			t.Errorf("save %d has not the setting that the app has made: %q", i+1, all)
+		}
+		now, err := os.ReadFile(filepath.Join(o.home(), "Documents/count"))
+		must(t, err)
+		if n, _ := strconv.Atoi(string(now)); n <= a {
+			t.Errorf("the phone does not go on: %d after %d", n, a)
+		}
+	}
+	its, others := o.ofPhone()
+	if len(its) < 6 || len(others) != 2 {
+		t.Fatalf("the programs: %v and %v", its, others)
+	}
+	for _, one := range append(its, others...) {
+		if s := stateOf(one.pid); s == "T" {
+			t.Errorf("it stands still: %s", one.command)
+		}
+	}
+	if o.times("xcrun simctl shutdown") != 0 || !strings.Contains(o.log.String(), "the phone stood still for 0.") {
+		t.Error("the phone was ended for it, or nothing is said")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if n := len(service.Versions()); n != 3 {
+		t.Errorf("nobody has touched it, and there are %d versions", n)
+	}
+
+	must(t, o.sets("made-at-last"))
+	o.stop()
+	if err := o.wait(); err != nil && !errors.Is(err, context.Canceled) {
+		t.Errorf("it ends with %v", err)
+	}
+	o.last(`{"last_save":4}`)
+	if o.times("xcrun simctl shutdown") != 0 || o.times("xcrun simctl launch SEVENTEEN "+safari) != 1 {
+		t.Error("it takes its time")
+	}
+	its, others = o.ofPhone()
+	for _, one := range its {
+		if s := stateOf(one.pid); s != "T" {
+			t.Errorf("it is %s and not at a standstill: %s", s, one.command)
+		}
+	}
+	for _, one := range others {
+		if s := stateOf(one.pid); s == "T" {
+			t.Errorf("a program of another phone stands still: %s", one.command)
+		}
+	}
+	o.kills()
+	t.Setenv("STAND_IN_BUSY", "")
+	next := opensIPhone(t, service).opened()
+	if is := next.same(was); is.setting != "made-at-last" || is.left != "NOTHING" {
+		t.Errorf("a phone that was cut off: %s", is.all)
+	}
+	next.end()
+}
+
+// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
+func TestIPhoneSlowSettings(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	toWriteDown = 100 * time.Millisecond
+	t.Setenv("STAND_IN_SETTINGS", "slow")
+	o := opensIPhone(t, service).opened()
+	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	if len(service.Versions()) != 1 || !strings.Contains(o.log.String(), "the settings of the last seconds may not be in this save") {
+		t.Errorf("%d versions", len(service.Versions()))
+	}
+	o.ends(`{"last_save":2}`)
+}
+
+// Whoever plays does not wait for a copy that needs too long. The next one gets more time, and at last there is only the save at the end.
+func TestIPhoneShortStand(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	shortStand, longStand = 2, 5 // so many billionths of a second
+	o := opensIPhone(t, service).opened()
+	said := "this save does not count, the one before does: " + errStandsLong.Error()
+	for _, times := range []int{1, 2, 3, 4} { // after 2, after 4, and not any more
+		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+		for end := time.Now().Add(10 * time.Second); strings.Count(o.log.String(), said) < times && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		}
+	}
+	if n, looks := strings.Count(o.log.String(), said), o.times("ps "); n < 4 || looks != 6 {
+		t.Errorf("it is said %d times, and the phone was stopped %d times", n, looks/3)
+	}
+	its, _ := o.ofPhone()
+	if slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) == "T" }) {
+		t.Errorf("the phone does not go on: %v", its)
+	}
+	if n := len(service.Versions()); n != 0 {
+		t.Errorf("%d versions", n)
+	}
+	o.ends(`{"last_save":1}`)
+}
+
+// A phone that never ran, and one that has to be erased, are started more than once: the data is in the last of them.
+func TestIPhoneThatNeverRan(t *testing.T) {
+	service := newIPhones(t)
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.ends(`{"last_save":1}`)
+	for name, starts := range map[string]int{"new": 2, "cut": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("STAND_IN_PHONE", name)
+			o := opensIPhone(t, service, func(o *visitOnMac) {
+				if name == "cut" {
+					o.world.t.Setenv(standInFolder, o.folder)
+					must(t, os.WriteFile(theList(), []byte("com.apple.family "+runtimeRoot(o.folder)+"/Applications/Family.app\n"), 0o600))
+				}
+			}).opened()
+			o.same(was)
+			if n := o.times("xcrun simctl boot SEVENTEEN"); n != starts {
+				t.Errorf("%d starts and not %d", n, starts)
+			}
+			if left, _ := filepath.Glob(filepath.Join(o.demo.work, "phone.next-*")); len(left) != 1 {
+				t.Errorf("what was laid out: %v", left)
+			}
+			o.ends(`{"last_save":1}`)
+		})
+	}
+}
+
+// iOS asks a widget how it looks as soon as the app is in. It must not go on beside the data that comes, nor what iOS has read for it.
+func TestIPhoneWidget(t *testing.T) {
+	service := newIPhones(t)
+	t.Setenv("STAND_IN_WIDGET", "yes")
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	runs := func(o *visitOnMac, name string) bool {
+		its, _ := o.ofPhone()
+		return slices.ContainsFunc(its, func(one process) bool { return strings.Contains(one.command, name) })
+	}
+	// iOS starts its keeper of settings again when the app asks.
+	keepers := func(o *visitOnMac) int {
+		raw, _ := os.ReadFile(o.beside("programs"))
+		return strings.Count(string(raw), "cfprefsd")
+	}
+	if !runs(o, "Widget.appex") || keepers(o) != 1 {
+		t.Error("a phone without data is not touched")
+	}
+	o.ends(`{"last_save":1}`)
+	o = opensIPhone(t, service).opened()
+	o.same(was)
+	if runs(o, "Widget.appex") || keepers(o) != 2 || !runs(o, "SpringBoard") {
+		its, _ := o.ofPhone()
+		t.Errorf("there are %v", its)
+	}
+	o.ends(`{"last_save":1}`)
+	t.Setenv("STAND_IN_WIDGET", "")
+	o = opensIPhone(t, service).opened()
+	if keepers(o) != 1 {
+		t.Error("without a widget iOS has read nothing for the app")
+	}
+	o.ends(`{"last_save":1}`)
+}
+
+// The next version of the app shares other folders.
+func TestIPhoneNextVersionOfApp(t *testing.T) {
+	service := newIPhones(t)
+	t.Setenv("STAND_IN_GROUPS", "group.z group.a group.m")
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.ends(`{"last_save":1}`)
+	t.Setenv("STAND_IN_GROUPS", "group.z group.b group.m")
+	o = opensIPhone(t, service).opened()
+	is := o.same(was)
+	for _, want := range []string{"group.z has group.z-of-" + was.id, "group.m has group.m-of-" + was.id, "group.b has NOTHING"} {
+		if !strings.Contains(is.all, want) {
+			t.Errorf("not %s: %s", want, is.all)
+		}
+	}
+	if !strings.Contains(o.log.String(), "one shared folder less") {
+		t.Error("nothing is said of the one that is gone")
+	}
+	o.ends(`{"last_save":1}`)
+	// Without any, simctl says that there is no such file.
+	t.Setenv("STAND_IN_GROUPS", "")
+	o = opensIPhone(t, service)
+	o.connected()
+	if err := o.wait(); err == nil || !strings.Contains(err.Error(), "the app does not get what it had") {
+		t.Errorf("iOS does not name the folders: %v", err)
+	}
+	o.last(`{"last_save":0}`)
+	if n := len(service.Versions()); n != 2 {
+		t.Errorf("%d versions", n)
+	}
+}
+
+// Data that is no good overwrites nothing, and no phone starts with it.
+func TestIPhoneBadData(t *testing.T) {
+	service := newIPhones(t)
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.ends(`{"last_save":1}`)
+	good := service.Versions()[0]
+	for name, one := range map[string]struct {
+		change func(v *depot.Version)
+		want   string
+	}{
+		"another byte":     {func(v *depot.Version) { v.Package[len(v.Package)/2] ^= 1 }, "unreadable"},
+		"a later iOS":      {func(v *depot.Version) { v.System = "26.6" }, "other_system"},
+		"an Android phone": {func(v *depot.Version) { v.Recipe, v.System = "android-1", "34" }, "other_system"},
+		// Its checksum is right, and it says of itself that it has a shared folder more than it has.
+		"a part is missing": {func(v *depot.Version) {
+			v.Package = depot.Sealed(bytes.Replace(v.Package[:len(v.Package)-32], []byte(`["group.shop"]`), []byte(`["group.","g"]`), 1))
+		}, "unreadable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := newIPhones(t)
+			bad := good
+			bad.Package = bytes.Clone(good.Package)
+			one.change(&bad)
+			service.Keep(bad)
+			o := opensIPhone(t, service)
+			o.connected()
+			if err := o.wait(); err == nil {
+				t.Error("it ends as if all was well")
+			}
+			o.last(`{"last_save":0,"why":"` + one.want + `"}`)
+			if o.times("xcrun simctl boot") != 0 || len(service.Versions()) != 1 {
+				t.Error("a phone was started, or something was saved")
+			}
+		})
+	}
+	// An older iOS than this one is taken.
+	older := good
+	older.System = "26.4"
+	service.Keep(older)
+	o = opensIPhone(t, service).opened()
+	o.same(was)
+	o.ends(`{"last_save":1}`)
+}
+
+// What was never opened is not saved. What dies in use, or does not end, is.
+func TestIPhoneWhatIsSaved(t *testing.T) {
+	service := newIPhones(t)
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.ends(`{"last_save":1}`)
+	outside := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(outside, "somebody's"), nil, 0o600))
+	for name, one := range map[string]struct{ variable, value string }{
+		"its folder is another one": {"STAND_IN_HOME", outside},
+		"the sign does not come":    {"STAND_IN_SIGN", "no"},
+		"ps says something else":    {"STAND_IN_PS", "  PID  PPID COMMAND"},
+		"the phone has no programs": {"STAND_IN_PS", "   77     1 /usr/libexec/something"},
+		"the place is not taken":    {"STAND_IN_PLACE", "no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := signTime
+			signTime = 500 * time.Millisecond
+			defer func() { signTime = before }()
+			t.Setenv(one.variable, one.value)
+			o := opensIPhone(t, service)
+			if err := o.wait(); err == nil {
+				t.Error("nobody says what is wrong")
+			}
+			o.last(`{"last_save":0}`)
+		})
+	}
+	if _, err := os.Stat(filepath.Join(outside, "somebody's")); err != nil || len(service.Versions()) != 1 {
+		t.Errorf("something outside is gone, or there are %d versions: %v", len(service.Versions()), err)
+	}
+
+	t.Run("the phone does not go off", func(t *testing.T) {
+		t.Setenv("STAND_IN_SHUTDOWN", "no")
+		o := opensIPhone(t, service).opened()
+		o.same(was)
+		o.ends(`{"last_save":1}`)
+		its, _ := o.ofPhone()
+		if len(its) == 0 || slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) != "T" }) {
+			t.Errorf("its data was taken while it goes on: %v", its)
+		}
+	})
+	t.Run("the phone has gone off by itself", func(t *testing.T) {
+		o := opensIPhone(t, service).opened()
+		o.kills()
+		must(t, os.Remove(o.beside("on")))
+		o.ends(`{"last_save":1}`)
+	})
+	t.Run("the screen is gone", func(t *testing.T) {
+		t.Setenv("STAND_IN_SCREEN", "ends")
+		o := opensIPhone(t, service)
+		o.connected()
+		if err := o.wait(); err == nil {
+			t.Error("nobody says what is wrong")
+		}
+		o.last(`{"last_save":1}`)
+	})
+	o = opensIPhone(t, service).opened()
+	o.same(was)
+	o.ends(`{"last_save":1}`)
+}
+
+// Nothing of the data is asked for before the relay has taken its key.
+func TestIPhoneKeysFirst(t *testing.T) {
+	service := newIPhones(t)
+	address, phoneKey := service.Open()
+	service.Keep(depot.Version{Recipe: "iphone-1", System: "26.5", Package: []byte("something")})
+	folder := standInsFor(t)
+	t.Setenv("STAND_IN_DATA", filepath.Join(folder, "Devices/SEVENTEEN/data"))
+	s := settings{url: "ws://127.0.0.1:1", key: key, app: "app.zip", sources: "swift", work: t.TempDir(), reports: t.TempDir(), again: time.Second}
+	var err error
+	s.kept, err = newStay(address, phoneKey, s.work, nil)
+	must(t, err)
+	if err := newDemo(s).run(t.Context()); err == nil {
+		t.Error("without a relay it ends as if all was well")
+	}
+	if calls := service.Calls(); len(calls) != 0 {
+		t.Errorf("the service has heard %q", calls)
+	}
+}
+
+// The trial for a real Mac (try/stay), against the made-up iPhone, as TestStayTrial.
+func TestIPhoneStayTrial(t *testing.T) {
+	if os.Getenv("TRIAL") == "" {
+		t.Skip("NOT RUN: TRIAL is not set")
+	}
+	quickly(t)
+	try, apps := filepath.Join(t.TempDir(), "stay"), t.TempDir()
+	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, said)
+	}
+	for _, name := range []string{"keeper.zip", "keeper-2.zip", "keeper-unsigned.zip"} {
+		must(t, os.WriteFile(filepath.Join(apps, name), nil, 0o600))
+	}
+	t.Setenv("STAND_IN_GROUPS", "group.shop")
+	t.Setenv("STAND_IN_KEEPER", "yes")
+	for _, name := range []string{"the first Mac", "another one"} {
+		folder := standInsFor(t)
+		d, out := device{filepath.Join(folder, "Devices/SEVENTEEN/data")}, t.TempDir()
+		t.Cleanup(d.kills)
+		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
+		cmd := exec.Command(try, apps, out, self(t))
+		cmd.Dir = out
+		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		said, err := cmd.CombinedOutput()
+		t.Logf("%s: %v\n%s", name, err, said)
+		if err != nil {
+			t.Fail()
+		}
+		must(t, os.Rename(filepath.Join(out, "phone.data"), filepath.Join(apps, "phone.data")))
+	}
+}
+
+// An iPhone for one visit is as it was.
+func TestIPhoneNoStay(t *testing.T) {
+	w := newWorld(t)
+	w.connected()
+	w.until("the app", isState(running))
+	w.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	w.has("screen: touch down")
+	must(t, w.end())
+	for _, call := range w.calls() {
+		if strings.HasPrefix(call, "ps ") || strings.Contains(call, "get_app_container") || strings.Contains(call, "simctl shutdown") {
+			t.Errorf("a phone for one visit: %s", call)
+		}
+	}
+}
+
+// Whose folder it is stays as it was, also when nobody may write into it.
+func TestFill(t *testing.T) {
+	folder := t.TempDir()
+	from, to := filepath.Join(folder, "from"), filepath.Join(folder, "to")
+	for _, name := range []string{"from/shut/inner", "to/old/inner", "to/shut"} {
+		must(t, os.MkdirAll(filepath.Join(folder, name), 0o700))
+	}
+	must(t, errors.Join(os.WriteFile(filepath.Join(from, containerList), []byte("theirs"), 0o600), os.WriteFile(filepath.Join(to, containerList), []byte("ours"), 0o600),
+		os.WriteFile(filepath.Join(from, "file"), []byte("new"), 0o640), os.WriteFile(filepath.Join(to, "file"), []byte("old"), 0o600),
+		os.Symlink("file", filepath.Join(from, "link")), os.Chmod(filepath.Join(from, "shut"), 0o500)))
+	must(t, fill(to, from))
+	is := ""
+	all, err := os.ReadDir(to)
+	must(t, err)
+	for _, one := range all {
+		info, err := one.Info()
+		must(t, err)
+		is += fmt.Sprintln(info.Mode(), one.Name())
+	}
+	list, err := os.ReadFile(filepath.Join(to, containerList))
+	must(t, err)
+	if want := "-rw------- " + containerList + "\n-rw-r----- file\nLrwxrwxrwx link\ndr-x------ shut\n"; is != want || string(list) != "ours" {
+		t.Errorf("there is\n%sand not\n%s; the list is %s", is, want, list)
+	}
+	must(t, os.Chmod(filepath.Join(to, "shut"), 0o700))
+}

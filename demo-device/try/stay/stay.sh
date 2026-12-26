@@ -1,0 +1,16 @@
+#!/bin/bash
+# In a machine as for Android orders, as the command of an order: bash stay.sh. The results are in out/. No key, no address of ours.
+# Made by: bash kit-android.sh --stay <folder>
+# A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
+cd "$(dirname "$0")" || exit 1
+mkdir -p out build
+{
+  echo "machine: $(uname -srm), $(nproc) processors, $(free -m | awk '/^Mem/ { print $2 }') MB, $(df -m --output=avail /var/lib | tail -1) MB free"
+  ls -l phone.data 2> /dev/null
+  ./stay . out bash demo/run.sh
+  echo "stay: exit $?"
+} 2>&1 | tee out/log.txt
+echo "=== the cases"
+grep -E '^(GOOD|BAD )' out/log.txt
+tail -2 out/log.txt
+exit 0 # results come back only from an order that ends so

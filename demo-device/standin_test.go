@@ -32,6 +32,7 @@ const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
 	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
+	"ps": ps, "counts": counts, "settings": settingsKeeper,
 }
 
 func TestMain(m *testing.M) {
@@ -47,6 +48,12 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
 		}
+		os.Exit(0)
+	}
+	if folder := os.Getenv("AS_DEMO_IPHONE"); folder != "" {
+		launchdFolder, besides = folder, "swift"
+		toWrite, toLearn, soon, toLeave = 0, 0, 0, 0
+		main()
 		os.Exit(0)
 	}
 	toEnd, toSettle, toOpen = 0, 50*time.Millisecond, 0
@@ -87,6 +94,12 @@ func xcrun(args []string) error {
 		self, err := os.Executable()
 		return errors.Join(err, os.Symlink(self, args[len(args)-1]), note("compiled "+args[len(args)-3]))
 	}
+	d, stays := theDevice()
+	if stays {
+		if err := d.asked(args); err != nil {
+			return err
+		}
+	}
 	switch args[1] {
 	case "boot":
 		return learnt()
@@ -115,7 +128,7 @@ func xcrun(args []string) error {
 				{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5","runtimeRoot":%q}]}`, runtimeRoot(os.Getenv(standInFolder)))
 			return nil
 		}
-		said := phones
+		said := strings.ReplaceAll(phones, `"name":"iPhone 17",`, fmt.Sprintf(`"name":"iPhone 17","dataPath":%q,`, d.data))
 		if os.Getenv("STAND_IN_PHONE") == "new" {
 			if _, err := os.Stat(theList()); err != nil {
 				said = strings.ReplaceAll(said, `"lastBootedAt":"2026-12-24T23:47:13Z",`, "")
@@ -182,6 +195,12 @@ func xcrun(args []string) error {
 		app := exec.Command("sleep", "60")
 		if err := app.Start(); err != nil {
 			return err
+		}
+		if stays {
+			its, _ := d.ofPhone()
+			if err := d.lists(app.Process.Pid, its[0].pid, "/the/program/of "+args[len(args)-1]); err != nil {
+				return err
+			}
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
 	case "pbcopy":
@@ -446,6 +465,11 @@ func fakeLetters() error {
 			if err != nil {
 				return err
 			}
+			if d, stays := theDevice(); stays {
+				if err := d.types(string(text)); err != nil {
+					return err
+				}
+			}
 			said = "letters: " + string(text)
 		}
 		if err := note(said); err != nil {
@@ -521,6 +545,11 @@ func fakeScreen(args []string) error {
 	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
 		if err := note("screen: " + lines.Text()); err != nil {
 			return err
+		}
+		if d, stays := theDevice(); stays && os.Getenv("STAND_IN_KEEPER") != "" && strings.HasPrefix(lines.Text(), "touch up") {
+			if err := d.touches(); err != nil {
+				return err
+			}
 		}
 		mu.Lock()
 		switch words := strings.Fields(lines.Text()); words[0] {

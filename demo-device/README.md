@@ -166,13 +166,56 @@ demo-device (Go)
   ours ends the demo. When something else has the glass all the same, the app is brought back.
 - **Back** is a button of the page, home does nothing. Letters go in as keys; other scripts, and texts of more than 200 letters, through
   the clipboard. A field that takes no paste does not take those.
-- **An app has to have** code for `arm64-v8a`, or none of its own. An unsigned one is signed in the machine with a key that is thrown away. What
+- **An app has to have** code for `arm64-v8a`, or none of its own. An unsigned one is signed in the machine with a key that is thrown away (for a phone that stays: kept in its data). What
   Android refuses is said in a sentence. **There are no Google Play services,** no camera, no sensors; a film inside an app can stay black.
 - **`iogrid-phone`** (`cmd/iogrid-phone`, [the contract](../docs/contracts/builds-v1/README.md), section 5) is the same phone for the tests of
   an order: `start`, `picture`, `film start`, `film stop`, `stop`. It is closed in the same way, but nothing is switched off in it.
 
 **What was measured, and what not** (25 December 2026): the tests run against a made-up phone (`internal/android/madeup`), the encoder and the
 rule for the sockets are real. On a real phone nothing of this has run yet; `try/android` is made for that.
+
+## A phone that stays
+
+The machine under a phone is new each time. When the order has `PHONE_DATA_URL` and `PHONE_KEY`, the phone's data comes from the service before
+the start and goes back at the end ([ADR 0008](../docs/adr/0008-phones-that-stay.md), [the contract](../docs/contracts/phones-v1/README.md)). Without them
+nothing of this happens: the phone is there for one visit. `stay.go` says when, `internal/keep` how, and `android.go` and `iphone_stay.go` do it with
+their phone.
+
+**When it is saved.**
+
+- **At the end of the visit,** whenever the app was open: the app leaves the glass, the phone ends in order, the data is packed and sent, and only then
+  the service hears `done`. Touched or not: an app that starts may renew its sign-in, and the old one is then worth nothing.
+- **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
+  goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
+  at most 4 Mbit/s, so the picture keeps the line. A save in use is what a phone holds whose battery is taken out in that moment: files and
+  databases are whole, but what an app had only in its memory is not in it. iOS has the newest settings of an app (`UserDefaults`) in the memory of
+  one program for some seconds: that is told to end first, so it writes them down, and iOS starts it again when the app asks. An iPhone stands still
+  for a second at most: a copy that needs longer is given up, the next one may take 2 s, and one after that 4 s. After that there is only the save at the end.
+- **At `SIGTERM`** at once, without the time for the app and the phone to end in order: it is not known how long there is. That is like a save in use,
+  settings included.
+- **When the machine vanishes** the last save counts, so up to 5 minutes are lost.
+
+**What is in it for Android** (recipe `android-1`): all of `/data` with owners, rights, security labels and times, but caches and what Android makes again
+(`recipes.go`); beside it the key of an app that nobody has signed, else the next opening could not install it over the data. The app itself comes with
+the order each time. An app with another signature than the one in the data is refused with a sentence; an older version of the same app is taken.
+
+**What is in it for an iPhone** (recipe `iphone-1`): the keychain of the phone, the folder of the app, and the folders that it shares with other apps of
+its maker, by their names; without `Library/Caches` and `tmp`, which iOS itself empties. Not the permissions that the app was given (camera, notifications), no
+photos and nothing of Safari. The iPhone under it is another one each time. The keychain goes in while the phone is off, because iOS holds it open
+afterwards; the rest when the app is installed, before it is opened for the first time and while the phone stands still, so that no widget of the app
+goes on beside it. So an opening needs no second start of the phone. All programs of a simulated iPhone are children of its `launchd_sim`: that they stand
+still is a `SIGSTOP` for each. macOS does not say of a file that a program wrote into it through its memory, so at a standstill a file that looks
+unchanged is compared with its copy. A shared folder that the next version of the app does not have any more is dropped, and the log says so.
+
+**What a package may do.** It comes back from a store, and the apps in it are of strangers, so nothing in it is believed: a checksum over all of it is
+checked before anything of it is used; its size, the number of things and each path are limited; no path and no link leads out of the phone's
+folder; there are no devices, and only the attributes that the phone itself needs. It is unpacked beside the phone's folder and takes its place in one step.
+Only for Android the packing and unpacking runs as root, as a second start of this program (`demo-device keep`), and it ends as soon as the first one does.
+The files of a simulated iPhone belong to the user of the Mac, who has no more rights for this than for the rest.
+
+**What can go wrong,** and the word of the contract for it: the data does not come out as it was, or Android does not start with it (`unreadable`); it is of
+another system (`other_system`); it is too large (`too_large`); it could not be packed or sent (`not_packed`, `not_sent`). In each of them the
+versions before stay as they are, and the service decides which one is next.
 
 ## Checks
 
@@ -184,3 +227,6 @@ rule for the sockets are real. On a real phone nothing of this has run yet; `try
 | `bash kit-android.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT_ANDROID`, on Linux for Intel with a JDK. With `--phone` it makes `iogrid-phone` with its files, for the machines |
 | `TRIAL=1 bash check.sh -run AndroidTrial .` | the trial below against the made-up phone, two minutes |
 | `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |
+| `TRIAL=1 bash check.sh -run StayTrial .` | the next two against the made-up phones, four minutes |
+| `bash kit-android.sh --stay <folder>`, then in a Debian 13 machine for arm64 `bash stay.sh` | a phone that stays, against a stand-in for the service: an app that keeps a sign-in, a database and a count is opened, saved in use and at the end, and opened again in a phone that is new; the machine vanishes; the program is ended; the next version of the app and the one before it; data that is broken; an app without a signature. Each case prints `GOOD` or `BAD`. The phone's data lies in `out/phone.data`: beside `stay.sh` in the next machine, it is the first phone that is opened there |
+| `bash kit.sh --stay <folder>`, then on a Mac in a machine for one order `bash stay.sh` | the same cases with an iPhone. The app keeps things in the keychain, a setting, a file, a shared folder, a database and a file in its memory, and writes without a pause, so that a copy that is not of one moment is seen. For each new machine all that was in the iPhone of the machine at first is laid back, so an opening takes as long as in a new one: only for a machine that is thrown away. `env SHORT=1 bash stay.sh`: three openings only |
