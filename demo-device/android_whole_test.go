@@ -481,7 +481,8 @@ func TestNewWhole(t *testing.T) {
 	}
 }
 
-// A link reaches the app of the owner that has declared it. Android itself is never asked for any other program.
+// A link reaches the app of the owner that has declared it, and Android is asked for no other program. Only the address of a web page is
+// for whatever Android opens it with.
 func TestWholePhoneLink(t *testing.T) {
 	service := newPhones(t)
 	o := home(t, service, apps(theApp, films))
@@ -491,8 +492,17 @@ func TestWholePhoneLink(t *testing.T) {
 	o.phone.Say("link", "nobody")
 	o.send(linkMessage(2, badLink))
 	o.until("no app has it", isLinked(2, wire.NotOfThisApp))
+	o.phone.Say("link", "there")
+	o.send(linkMessage(3, "https://example.org/a?b='$(id)'"))
+	o.until("the browser has it", isLinked(3, wire.Opened))
+	o.send(linkMessage(4, "content://example.org"))
+	o.until("nobody gets it", isLinked(4, wire.NotOfThisApp))
 	var to []string
-	for _, one := range views(o.phone) {
+	all := views(o.phone)
+	if got := all[len(all)-1]; got != `adb shell am start -a android.intent.action.VIEW -d 'https://example.org/a?b='\''$(id)'\'''` {
+		t.Errorf("the page: %s", got)
+	}
+	for _, one := range all[:len(all)-1] {
 		_, app, _ := strings.Cut(one, " -p ")
 		to = append(to, app)
 	}

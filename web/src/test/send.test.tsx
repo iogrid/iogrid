@@ -57,7 +57,7 @@ const press = async (name: string | RegExp) => {
 };
 const field = () => screen.getByRole("textbox");
 const write = (value: string) => fireEvent.change(field(), { target: { value } });
-const page = (wallet = mine()) => <Wallet mine={wallet} set={() => {}} workspace={WORKSPACE} available={grid(100)} moved={moved} />;
+const page = (wallet = mine(), person = "ada") => <Wallet mine={wallet} set={() => {}} workspace={WORKSPACE} person={person} available={grid(100)} moved={moved} />;
 const show = async (wallet = mine()) => {
   const shown = render(page(wallet));
   await later(0);
@@ -289,6 +289,26 @@ describe("sending GRID to one's own wallet", () => {
     await press("Send GRID to my wallet");
     expect(screen.getByText(/on the way to your wallet/)).toBeVisible();
     expect(screen.queryByRole("textbox"), "one at a time").toBeNull();
+  });
+
+  it("a press without an answer is that of one person, and not of the next one who signs in here", async () => {
+    const hers = await show();
+    await lost();
+    hers.unmount();
+    const his = render(page(mine({ id: "9" }), "ben"));
+    await later(0);
+    await press("Send GRID to my wallet");
+    write("25");
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("Send 25 GRID");
+    his.unmount();
+    await show();
+    await press("Send GRID to my wallet");
+    write("25");
+    await press("Send 25 GRID");
+    const [first, other, again] = orders();
+    expect(other!.id).not.toBe(first!.id);
+    expect(again!.id, "and hers is still the same transfer").toBe(first!.id);
   });
 
   it("works where the browser keeps nothing", async () => {

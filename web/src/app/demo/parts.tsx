@@ -161,8 +161,9 @@ export function Waiting({ state, progress, happens, held, late, away }: WaitingP
 /**
  * Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it.
  * `locked`: the phone cannot be reached. What is in the field stays, and nothing new comes in that would be lost.
+ * `pastes`: he has come to paste something.
  */
-export function TypeField({ tell, wanted, locked }: { tell(m: ToServer): void; wanted: boolean; locked: boolean }) {
+export function TypeField({ tell, wanted, locked, pastes }: { tell(m: ToServer): void; wanted: boolean; locked: boolean; pastes: boolean }) {
   const field = React.useRef<HTMLInputElement>(null);
   const before = React.useRef("");
   // It is there because he has just asked for it.
@@ -183,6 +184,7 @@ export function TypeField({ tell, wanted, locked }: { tell(m: ToServer): void; w
           ref={field}
           className={cn("h-11 min-w-0 text-base", wanted && "border-primary")}
           aria-describedby={`${id}-hint`}
+          placeholder={pastes ? "Paste here" : undefined}
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"

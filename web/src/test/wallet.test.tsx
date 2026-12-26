@@ -140,6 +140,29 @@ describe("one wallet", () => {
     expect(screen.getByTestId("start")).toHaveTextContent("Enough for 11 days without a pause");
   });
 
+  const HOUR = 3_600_000;
+  const priced = (more: object = {}) => ({
+    price_per_minute: grid(0.5), low_price_per_minute: grid(0.01), first_minutes: 20, first_minutes_left: 0,
+    day_ends_at: new Date(Date.now() + HOUR).toISOString(), minutes: 40, storage_per_day: "0", storage_gb: 0, gb_day: grid(0.1), ...more,
+  });
+  it.each([
+    ["a phone is on its low price", 0.4, {}, {}, "Open a phone"],
+    ["its day has not begun, so its next minute has the first price", 0.4, {}, { first_minutes_left: 20, day_ends_at: undefined, minutes: 0 }, "Buy tokens"],
+    ["it is on his own Mac, which costs nothing", 0, {}, { free: true }, "Open a phone"],
+    ["not even one cheap minute is left", 0.009, {}, { minutes: 0 }, "Buy tokens"],
+    ["the only one on its low price is deleted", 0.4, { state: "deleted" }, {}, "Buy tokens"],
+  ])("leads to a phone or to more tokens as the card of the phone does: %s", async (_, has, state, cost, leads) => {
+    chosen = COMPANY; // nothing earned beside it
+    answers[BALANCE] = bought({ available: grid(has) });
+    const phone = { id: "a".repeat(32), name: "Shop", app: "Shop", platform: "android", stays: true, state: "paused", ...state, cost: priced(cost) };
+    const credit = { balance: grid(has), available: grid(has), frozen: false, prices_per_minute: { android: grid(0.5) } };
+    answers["/api/v1/customer/phones"] = { phones: [phone], platforms: ["android"], limit: 10, credit };
+    await open();
+    const start = within(screen.getByTestId("start"));
+    expect(start.queryAllByRole("link", { name: /^(Open a phone|Buy tokens)$/ }).map((l) => l.textContent)).toEqual([leads]);
+    expect(within(screen.getByTestId("balance")).queryAllByRole("link", { name: "Open a phone" })).toHaveLength(leads === "Open a phone" ? 1 : 0);
+  });
+
   it("warns by the minutes that the service counts, and says which tokens it means", async () => {
     // 5 GRID are ten minutes of a first price, and 500 of a low one.
     answers[BALANCE] = bought({ available: "0", reserved: grid(5) });

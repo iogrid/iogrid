@@ -77,6 +77,7 @@ beforeEach(() => {
   });
   const get = (path: string) => {
     if (path.includes("/customer/credit")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
+    if (path.includes("/customer/phones")) return Promise.resolve({ phones: [], platforms: [] });
     if (path.endsWith("/provide/earnings")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
     if (path.endsWith("/earnings/wallet")) return Promise.resolve({ network: "devnet", wallet: null });
     return path.includes("/billing/balance") ? balance(path) : topups(path);
