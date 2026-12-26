@@ -1,6 +1,6 @@
 /** /macs/new: which Mac, what it would bring, and the line or the file that connects it (#859). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { Get } from "@/components/macs/get";
