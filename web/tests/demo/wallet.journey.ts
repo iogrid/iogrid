@@ -173,7 +173,7 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/account/wallets", "/balance/earned#wallet"],
     ["/balance/wallets", "/balance/earned#wallet"],
     ["/account/sessions", "/you#sessions"],
-    ["/account/danger-zone", "/you#delete"],
+    ["/account/danger-zone", "/you"],
   ] as const) {
     await page.goto(`${web.site}${old}`);
     await expect(page, old).toHaveURL(`${web.site}${now}`);

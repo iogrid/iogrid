@@ -30,7 +30,7 @@ const nextConfig: NextConfig = {
         "/account/identifiers": "/you#identifiers",
         "/account/sessions": "/you#sessions",
         "/account/notifications": "/you#mails",
-        "/account/danger-zone": "/you#delete",
+        "/account/danger-zone": "/you",
         // The outside, until December 2026.
         "/customers": "/",
         "/signed-out": "/",

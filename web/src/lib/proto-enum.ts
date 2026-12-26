@@ -127,17 +127,17 @@ export function identifierKindLabel(
     case "IDENTIFIER_KIND_GOOGLE":
       return "Google";
     case "IDENTIFIER_KIND_MAGIC_LINK":
-      return "Magic-link email";
+      return "A code or a link by mail";
     case "IDENTIFIER_KIND_APPLE":
       return "Apple";
     case "IDENTIFIER_KIND_GITHUB":
       return "GitHub";
     case "IDENTIFIER_KIND_SOLANA":
-      return "Solana wallet";
+      return "A wallet";
     case "IDENTIFIER_KIND_UNSPECIFIED":
     case undefined:
-      return "Unknown";
+      return "Another way";
     default:
-      return full ?? "Unknown";
+      return "Another way";
   }
 }
