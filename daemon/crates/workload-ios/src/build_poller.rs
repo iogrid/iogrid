@@ -52,8 +52,10 @@ pub struct BuildPollerConfig {
 pub struct Now {
     /// A short text for the owner.
     pub state: String,
+    /// So many builds and phones run here.
+    pub customers: usize,
     /// The last build has ended, and the service knows that this Mac takes none: its owner
-    /// has paused it, or the program wants to start again.
+    /// has paused it, or the program ends for something new.
     pub at_rest: bool,
 }
 
@@ -99,7 +101,7 @@ struct Poller {
     gives_way: Option<Stop>,
     /// Whether this Mac can do what its owner allows for Android. `None`: he does not.
     android: Option<Result<(), String>>,
-    /// Why the owner wants no builds now.
+    /// Why this Mac takes nothing now, see [`Runner::why_none`].
     paused: Option<String>,
     /// See [`crate::mac::Outside::for_a_build`].
     home_known: bool,
@@ -234,6 +236,7 @@ impl Poller {
             }
             let now = Now {
                 state: self.state(),
+                customers: self.running.len(),
                 // The poll above has said the same to the service.
                 at_rest: self.paused.is_some() && self.running.is_empty(),
             };
@@ -282,7 +285,7 @@ impl Poller {
             }
             self.check_at = Instant::now();
         }
-        let paused = (self.runner.paused)();
+        let paused = self.runner.why_none().map(String::from);
         let home_known = self.runner.tart.images.outside.for_a_build().is_ok();
         if (&paused, home_known) != (&self.paused, self.home_known) {
             (self.paused, self.home_known) = (paused, home_known);
@@ -372,7 +375,7 @@ impl Poller {
         };
         // Also 0: so the service knows that this program hears what its owner switches off.
         let mut query = vec![("off_done", self.runner.changes.last_order().to_string())];
-        if self.runner.changes.wait() {
+        if self.runner.changes.moves() {
             query.push(("renews", "true".into()));
         }
         query.extend([

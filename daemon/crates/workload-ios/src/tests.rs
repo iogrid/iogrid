@@ -4473,12 +4473,18 @@ async fn a_pause_stops_the_taking_of_builds_and_a_download() {
 #[derive(Default)]
 struct Owner {
     waits: std::sync::atomic::AtomicBool,
+    /// Whoever is here may stay.
+    stays: std::sync::atomic::AtomicBool,
     orders: Mutex<Vec<SwitchOff>>,
 }
 
 impl Changes for Owner {
-    fn wait(&self) -> bool {
-        self.waits.load(std::sync::atomic::Ordering::Relaxed)
+    fn why_none(&self) -> Option<String> {
+        let waits = self.waits.load(std::sync::atomic::Ordering::Relaxed);
+        waits.then(|| "it updates itself".into())
+    }
+    fn moves(&self) -> bool {
+        self.why_none().is_some() && !self.stays.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn last_order(&self) -> u64 {
         self.orders.lock().unwrap().last().map_or(0, |o| o.order)
@@ -4512,6 +4518,34 @@ async fn the_owner_switches_something_off_on_the_website() {
         connection: true,
     };
     assert_eq!(first, wanted);
+}
+
+#[tokio::test]
+async fn a_new_version_waits_for_the_customer_who_is_here() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mac = Mac::new();
+    let owner = Arc::new(Owner::default());
+    let command = "echo begins; until [ -e go ]; do sleep 0.05; done";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).with_changes(owner.clone());
+    let program = mac.start_runner(runner, &service);
+    service.hears(ONE, "begins").await;
+    owner.stays.store(true, Relaxed);
+    owner.waits.store(true, Relaxed);
+    // The next customers read that this Mac is being prepared, and nobody moves the one here.
+    let why = "&cannot_build=preparing%3A+it+updates+itself";
+    wait_for("the reason", || service.last_poll().contains(why)).await;
+    assert!(!service.last_poll().contains("renews"));
+    let go = format!("state/tart/vms/iogridd-ios-{ONE}/home/build/repo/go");
+    mac.write(&go, "");
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    service.give(vec![build(TWO, "true")]);
+    service.more_polls(3).await;
+    assert!(!mac
+        .path(&format!("state/tart/vms/iogridd-ios-{TWO}"))
+        .exists());
+    owner.waits.store(false, Relaxed);
+    program.says("ready").await;
 }
 
 // What the router has open to the outside is open to the inside too.

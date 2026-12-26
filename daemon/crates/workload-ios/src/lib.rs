@@ -484,11 +484,13 @@ pub fn tools_host() {
 /// Says why the owner wants no builds now, if he does.
 type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// What the owner of this Mac changes while builds run.
+/// What changes while builds run: the choice of the owner, or the version of this program.
 pub trait Changes: Send + Sync {
-    /// The program starts again for something new as soon as no customer works here. It takes
-    /// nothing until then, and the service opens the phones that are here on other Macs.
-    fn wait(&self) -> bool;
+    /// The program ends for something new as soon as no customer works here, and takes nothing
+    /// until then. This says why.
+    fn why_none(&self) -> Option<String>;
+    /// The service opens the phones that are here on other Macs meanwhile.
+    fn moves(&self) -> bool;
     /// The last [`SwitchOff`] that is in the settings, or 0.
     fn last_order(&self) -> u64;
     /// He has switched something off on the website. The service says it again until
@@ -514,7 +516,10 @@ pub struct SwitchOff {
 struct Never;
 
 impl Changes for Never {
-    fn wait(&self) -> bool {
+    fn why_none(&self) -> Option<String> {
+        None
+    }
+    fn moves(&self) -> bool {
         false
     }
     fn last_order(&self) -> u64 {
@@ -658,10 +663,17 @@ impl Runner {
         self.limits.poll
     }
 
+    /// Why this Mac takes nothing, whatever it could do.
+    fn why_none(&self) -> Option<NotReady> {
+        let paused = (self.paused)().map(NotReady::Trouble);
+        // The customers read that this Mac is being prepared: it goes on by itself.
+        paused.or_else(|| self.changes.why_none().map(NotReady::Preparing))
+    }
+
     /// What this Mac can take. An error says why it cannot build now.
     async fn ready(&self) -> Result<Offer, NotReady> {
-        if let Some(why) = (self.paused)() {
-            return Err(why.into());
+        if let Some(why) = self.why_none() {
+            return Err(why);
         }
         match self.kind {
             RunnerKind::Tart => {

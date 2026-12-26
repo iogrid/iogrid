@@ -80,6 +80,9 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
             if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
                 words += &format!("\nkey under the results of builds: {key}");
             }
+            if !view.update.is_empty() {
+                words += &format!("\n{}", view.update);
+            }
             words
         }
         Health::NotPaired(why) => format!("iogridd runs, but {why}"),

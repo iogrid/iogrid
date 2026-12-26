@@ -1,5 +1,6 @@
 //! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
-//! `resume`, `stop`, `connect` and `ios-image`, and the menu bar app.
+//! `resume`, `stop`, `connect`, `update` and `ios-image`, and the menu bar app. The job of root
+//! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`).
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
@@ -29,6 +30,7 @@ use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
+use crate::program::{Itself, Program};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
 /// A question is never longer than this.
@@ -56,6 +58,8 @@ pub enum Ask {
     /// Where does the browser of this person connect this Mac, or change what it does? The
     /// address holds a secret that counts once, see [`crate::connect`].
     Connect,
+    /// Take the new version that is there.
+    Update,
     /// See [`ImageCmd`].
     IosImage {
         /// What to do.
@@ -80,20 +84,23 @@ struct Line {
     machine: Option<Machine>,
 }
 
-/// Whose this machine is and what it does for others. The menu bar app shows it, and says when
-/// it is not what the person has seen there the last time: any program in his account can have
-/// changed it with [`Ask::Connect`].
+/// Whose this machine is, what it does for others and which version it has. The menu bar app
+/// shows it, and says when the first two are not what the person has seen there the last time:
+/// any program in his account can have changed them with [`Ask::Connect`].
 #[derive(Debug, Serialize, Deserialize)]
 struct Machine {
     account: String,
     iphone: bool,
     android: bool,
     connection: bool,
+    #[serde(flatten)]
+    program: Itself,
 }
 
-impl From<&DaemonConfig> for Machine {
-    fn from(config: &DaemonConfig) -> Self {
+impl Machine {
+    fn new(config: &DaemonConfig, program: Itself) -> Self {
         Self {
+            program,
             account: config.account.clone(),
             iphone: config.ios_runner != RunnerChoice::Off,
             android: config.android_builds,
@@ -140,6 +147,8 @@ pub struct Control {
     pub shutdown: Arc<Notify>,
     /// Waits for the browser.
     pub connector: Arc<Connector>,
+    /// Knows whether there is a new version.
+    pub program: Arc<Program>,
     /// Who may do more than look.
     pub people: People,
 }
@@ -223,7 +232,7 @@ impl Control {
                     let (words, exit) = status::report(&config).await;
                     say(&mut to, &words).await?;
                     code = exit;
-                    machine = Some(Machine::from(&config));
+                    machine = Some(Machine::new(&config, self.program.itself()));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -240,6 +249,7 @@ impl Control {
                 say(&mut to, status::RESUMED).await?;
             }
             Ask::Quit => self.shutdown.notify_one(),
+            Ask::Update => say(&mut to, &self.program.press()).await?,
             // It gets into no log: `ask` is all that is written above.
             Ask::Connect => match self.connector.address().await {
                 Ok(address) => say(&mut to, &address).await?,
@@ -378,12 +388,13 @@ mod tests {
                 shutdown: Arc::new(Notify::new()),
                 dir,
             };
-            let renewal = crate::renewal::Renewal::new(service.shutdown.clone());
+            let renewal = Arc::new(crate::renewal::Renewal::new(service.shutdown.clone()));
             let control = Control {
                 state_dir: service.dir.path().into(),
                 scheduler: service.scheduler.clone(),
                 shutdown: Arc::clone(&service.shutdown),
-                connector: Arc::new(Connector::new(&config, Arc::new(renewal))),
+                connector: Arc::new(Connector::new(&config, renewal.clone())),
+                program: Arc::new(Program::new(renewal)),
                 people: People {
                     installed_by: service.dir.path().join("installed-by"),
                     // Nobody is in it.

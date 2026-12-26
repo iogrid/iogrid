@@ -1,0 +1,777 @@
+//! Which version of iogridd this machine should have, and the way to it (docs/adr/0012).
+//!
+//! Once a minute the program tells our service which version runs here and how far a new one
+//! is, and hears which one we want here. That is all the service can say: a version and
+//! whether it comes by itself. The rest is decided here and by root
+//! ([`iogrid_platform_mac::update_host`]), which takes only what Apple has signed for us.
+//!
+//! - A version that is only offered waits for the owner: the button on the website, in the menu
+//!   at the top of his screen, or `iogridd update`.
+//! - Then root fetches and checks it, while customers go on.
+//! - Then this machine takes nothing new, and when the last customer has ended, root puts the
+//!   new version in the place of this one.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use chrono::{DateTime, Local, Utc};
+use iogrid_platform_mac::update::{said, want, Said, Step, Version, Wish, WISH};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
+
+use crate::renewal::{Hold, Renewal};
+
+/// Between two looks at what root says.
+const LOOK: Duration = Duration::from_secs(5);
+/// Between two questions, if nothing has changed.
+const ASK: Duration = Duration::from_secs(60);
+/// The poller may have asked for a build just before this machine began to stay free.
+const SETTLED: Duration = Duration::from_secs(30);
+/// A version that comes now gives phones so long to move and to be saved.
+const GRACE: Duration = Duration::from_secs(180);
+/// Root has one try after the other. Longer than a download may take there.
+const STUCK: Duration = Duration::from_secs(5 * 3600);
+/// After a download that broke.
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+/// After a file that was not ours. We have to put another one there first.
+const REFUSED: Duration = Duration::from_secs(3600);
+
+/// The two files between this program and root.
+#[derive(Debug, Clone)]
+pub struct Files {
+    wish: PathBuf,
+    said: PathBuf,
+}
+
+impl Files {
+    /// Where the service of this Mac has them, if root listens there.
+    #[cfg(target_os = "macos")]
+    pub fn of_the_service(state_dir: &Path) -> Option<Self> {
+        let job = format!(
+            "/Library/LaunchDaemons/{}.plist",
+            iogrid_platform_mac::update_host::LABEL
+        );
+        Path::new(&job).exists().then(|| Self {
+            wish: state_dir.join(WISH),
+            said: iogrid_platform_mac::update::said_file(),
+        })
+    }
+
+    /// For coordinator/tests/builds, which plays root.
+    #[cfg(not(target_os = "macos"))]
+    pub fn of_the_service(state_dir: &Path) -> Option<Self> {
+        let said = std::env::var_os("IOGRID_TEST_UPDATE_SAID").map(PathBuf::from)?;
+        cfg!(feature = "stand-in-mac").then(|| Self {
+            wish: state_dir.join(WISH),
+            said,
+        })
+    }
+
+    /// What root says of `version`, and since when.
+    fn said_of(&self, version: Version) -> Option<(Said, Duration)> {
+        let since = age(&self.said)?;
+        said(&self.said)
+            .filter(|it| it.version == version)
+            .map(|it| (it, since))
+    }
+
+    /// Say it to root, and again when root does not react. What is written only by half is no
+    /// wish, so this file needs no other care.
+    fn put(&self, wish: Option<Wish>) -> std::io::Result<()> {
+        let before = std::fs::read_to_string(&self.wish).unwrap_or_default();
+        match wish {
+            None if before.is_empty() => Ok(()),
+            None => std::fs::write(&self.wish, ""),
+            Some(wish) => {
+                let same = before.parse() == Ok(wish);
+                if same && age(&self.wish).is_some_and(|age| age < ASK) {
+                    return Ok(());
+                }
+                tracing::info!(%wish, "asking root for a new version of this program");
+                want(&self.wish, wish)
+            }
+        }
+    }
+}
+
+/// `None`: it is not there. A clock that was set back makes it old: then it is tried again.
+fn age(file: &Path) -> Option<Duration> {
+    let changed = file.metadata().and_then(|it| it.modified()).ok()?;
+    let age = SystemTime::now().duration_since(changed);
+    Some(age.unwrap_or(Duration::MAX))
+}
+
+/// How it is with a new version here. The service and the website know these words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum State {
+    /// Nothing newer is meant for this machine.
+    #[default]
+    Current,
+    /// The owner can have one.
+    Offered,
+    /// Root gets it, or tries again soon.
+    Fetching,
+    /// It is here, and customers are too.
+    Waiting,
+    /// Root puts it in the place of this one.
+    Installing,
+    /// It does not come.
+    Failed,
+}
+
+/// The answer of the service. An older one does not know the question, and a newer one may say
+/// more.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Answer {
+    /// Empty: this machine has what it should have.
+    version: String,
+    /// It comes without the owner, or he has pressed the button on the website.
+    go: bool,
+    /// It waits for nobody.
+    now: bool,
+    /// From then on this machine gets no work without it.
+    by: Option<DateTime<Utc>>,
+    /// What is new, for the owner.
+    what: String,
+}
+
+/// What we want here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Offer {
+    version: Version,
+    go: bool,
+    now: bool,
+    by: Option<DateTime<Utc>>,
+    what: String,
+}
+
+/// What this program tells the service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Report {
+    version: &'static str,
+    os: &'static str,
+    arch: &'static str,
+    /// Whether this machine can do it itself.
+    can: bool,
+    state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wanted: Option<Version>,
+    /// So many are in the way.
+    customers: usize,
+    why: String,
+    /// The owner has said at this machine that he wants it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asked: Option<Version>,
+}
+
+/// For the menu at the top of the screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    /// The new version.
+    pub version: String,
+    /// How it is with it.
+    pub words: String,
+    /// The owner can say yes now.
+    pub can: bool,
+}
+
+/// What this program says of itself: the job of root asks for the first three, and wants them of
+/// every later version ([`iogrid_platform_mac::update_host::Program`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Itself {
+    /// Its version.
+    pub version: String,
+    /// The service has answered it since it began.
+    pub reached: bool,
+    /// Since so many seconds it runs.
+    pub up: u64,
+    /// The version that comes or could come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
+}
+
+#[derive(Debug, Default)]
+struct Now {
+    offer: Option<Offer>,
+    /// The version to which the owner has said yes at this machine.
+    asked: Option<Version>,
+    state: State,
+    why: String,
+    held_since: Option<Instant>,
+    reached: bool,
+    /// Customers on the connection of this machine.
+    traffic: usize,
+}
+
+/// See the module.
+#[derive(Debug)]
+pub struct Program {
+    own: Version,
+    began: Instant,
+    /// `None`: root does not listen here, so the owner runs the command of the installer.
+    files: Mutex<Option<Files>>,
+    renewal: Arc<Renewal>,
+    now: Mutex<Now>,
+    pressed: Notify,
+}
+
+/// What root should hear, and what the owner reads.
+struct Next {
+    state: State,
+    why: String,
+    hold: Hold,
+    wish: Option<Wish>,
+}
+
+impl Next {
+    fn new(state: State, hold: Hold, wish: Option<Wish>) -> Self {
+        Self {
+            state,
+            why: String::new(),
+            hold,
+            wish,
+        }
+    }
+}
+
+/// `held`: so long this machine has taken nothing new. `free`: nobody works here.
+fn next(
+    offer: Option<&Offer>,
+    go: bool,
+    said: Option<&(Said, Duration)>,
+    held: Duration,
+    free: bool,
+) -> Next {
+    let Some(offer) = offer else {
+        return Next::new(State::Current, Hold::No, None);
+    };
+    let fetch = Wish::Fetch(offer.version);
+    let after = |pause: Duration, since: &Duration| (*since >= pause).then_some(fetch);
+    let hold = if offer.now { Hold::All } else { Hold::New };
+    let why = said.map_or("", |(said, _)| &said.why).to_string();
+    match said.map(|(said, since)| (said.step, since)) {
+        // Also when nobody has asked again: it says why there is no button.
+        Some((Step::Failed, _)) => Next {
+            why,
+            ..Next::new(State::Failed, Hold::No, None)
+        },
+        _ if !go => Next::new(State::Offered, Hold::No, None),
+        // Done, and an older one runs: somebody has gone back by hand.
+        None | Some((Step::Done, _)) => Next::new(State::Fetching, Hold::No, Some(fetch)),
+        Some((Step::Fetching, since)) => Next::new(State::Fetching, Hold::No, after(STUCK, since)),
+        Some((Step::Later, since)) => Next {
+            why,
+            ..Next::new(State::Fetching, Hold::No, after(AGAIN, since))
+        },
+        Some((Step::Refused, since)) => Next {
+            why,
+            ..Next::new(State::Failed, Hold::No, after(REFUSED, since))
+        },
+        Some((Step::Ready, _)) => {
+            if free && held >= SETTLED || offer.now && held >= GRACE {
+                let install = Some(Wish::Install(offer.version));
+                Next::new(State::Installing, hold, install)
+            } else {
+                Next::new(State::Waiting, hold, None)
+            }
+        }
+        // It ends this program in a moment.
+        Some((Step::Installing, _)) => Next::new(State::Installing, hold, None),
+    }
+}
+
+impl Program {
+    /// `renewal` keeps this machine free when a new version is here.
+    pub fn new(renewal: Arc<Renewal>) -> Self {
+        Self {
+            own: Version::own(),
+            began: Instant::now(),
+            files: Mutex::default(),
+            renewal,
+            now: Mutex::default(),
+            pressed: Notify::new(),
+        }
+    }
+
+    /// Root listens to this program.
+    pub fn use_files(&self, files: Option<Files>) {
+        *self.files.lock() = files;
+    }
+
+    /// Ask and act until this future is dropped. `traffic` counts the customers on the connection
+    /// of this machine, `tell` gets the line for the owner.
+    pub async fn keep_current<T>(
+        &self,
+        http: &reqwest::Client,
+        base: &str,
+        provider_id: &str,
+        traffic: impl Fn() -> T,
+        tell: impl Fn(String),
+    ) where
+        T: std::future::Future<Output = usize>,
+    {
+        let base = base.trim_end_matches('/');
+        let url = format!("{base}/api/v1/providers/{provider_id}/program");
+        let mut last: Option<(Instant, Report)> = None;
+        loop {
+            let traffic = traffic().await;
+            self.now.lock().traffic = traffic;
+            let report = self.report();
+            let told = |(at, what): &(Instant, Report)| at.elapsed() < ASK && *what == report;
+            if !last.as_ref().is_some_and(told) {
+                self.ask(http, &url, &report).await;
+                last = Some((Instant::now(), report));
+            }
+            self.go_on();
+            tell(self.words());
+            tokio::select! {
+                () = tokio::time::sleep(LOOK) => {}
+                () = self.pressed.notified() => {}
+            }
+        }
+    }
+
+    fn report(&self) -> Report {
+        let can = self.files.lock().is_some();
+        let now = self.now.lock();
+        Report {
+            version: env!("CARGO_PKG_VERSION"),
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+            can,
+            state: now.state,
+            wanted: now.offer.as_ref().map(|it| it.version),
+            customers: self.renewal.customers() + now.traffic,
+            why: now.why.clone(),
+            asked: now.asked,
+        }
+    }
+
+    /// Without an answer this machine goes on with the last one.
+    async fn ask(&self, http: &reqwest::Client, url: &str, report: &Report) {
+        let question = http.post(url).json(report).timeout(Duration::from_secs(20));
+        let answer = match question.send().await {
+            Ok(answer) => answer,
+            Err(e) => return tracing::debug!(error = %e, "the service does not hear our version"),
+        };
+        let status = answer.status();
+        let answer = if status.is_success() {
+            match answer.json::<Answer>().await {
+                Ok(answer) => answer,
+                Err(e) => return tracing::warn!(error = %e, "which version should run here?"),
+            }
+        } else if status.is_client_error() {
+            // It does not know the question, or not this machine.
+            Answer::default()
+        } else {
+            return tracing::debug!(%status, "the service does not say which version should run");
+        };
+        let version = answer.version.parse().ok();
+        if version.is_none() && !answer.version.is_empty() {
+            tracing::warn!(answer.version, "this is not a version");
+        }
+        let version: Option<Version> = version.filter(|it| *it > self.own);
+        let mut now = self.now.lock();
+        now.reached = true;
+        now.offer = version.map(|version| Offer {
+            version,
+            go: answer.go,
+            now: answer.now,
+            by: answer.by,
+            what: answer.what.trim().to_string(),
+        });
+    }
+
+    /// One step further with the version that we want here.
+    fn go_on(&self) {
+        let files = self.files.lock().clone();
+        let mut now = self.now.lock();
+        let version = now.offer.as_ref().map(|it| it.version);
+        let said = files.as_ref().zip(version);
+        let said = said.and_then(|(files, version)| files.said_of(version));
+        let go =
+            files.is_some() && (version == now.asked || now.offer.as_ref().is_some_and(|it| it.go));
+        let held = now.held_since.map_or(Duration::ZERO, |it| it.elapsed());
+        let free = self.renewal.at_rest() && now.traffic == 0;
+        let mut next = next(now.offer.as_ref(), go, said.as_ref(), held, free);
+        self.renewal.hold(next.hold);
+        now.held_since =
+            (next.hold != Hold::No).then(|| now.held_since.unwrap_or_else(Instant::now));
+        if let Some(Err(e)) = files.map(|files| files.put(next.wish)) {
+            next.why = format!("it cannot write into its folder: {e}");
+        }
+        if next.state != now.state {
+            tracing::info!(state = ?next.state, why = next.why, ?version, "a new version");
+        }
+        (now.state, now.why) = (next.state, next.why);
+    }
+
+    /// The owner says yes at this machine. Returns what he reads.
+    pub fn press(&self) -> String {
+        let can = self.files.lock().is_some();
+        let mut now = self.now.lock();
+        let Some(offer) = &now.offer else {
+            return format!(
+                "iogridd {} is the newest version for this machine.",
+                self.own
+            );
+        };
+        let version = offer.version;
+        if can && now.state != State::Failed {
+            now.asked = Some(version);
+            drop(now);
+            self.pressed.notify_one();
+            return format!(
+                "Version {version} comes now, and takes over when nobody uses this machine. \
+                 'iogridd status' says how far it is."
+            );
+        }
+        drop(now);
+        self.words()
+    }
+
+    /// The line for the owner, or nothing.
+    pub fn words(&self) -> String {
+        let can = self.files.lock().is_some();
+        let now = self.now.lock();
+        let Some(offer) = &now.offer else {
+            return String::new();
+        };
+        let version = offer.version;
+        let customers = self.renewal.customers() + now.traffic;
+        let mut words = match now.state {
+            State::Current => return String::new(),
+            State::Offered => {
+                let mut words = format!("Version {version} is there.");
+                if !offer.what.is_empty() {
+                    words += &format!(" {}", offer.what);
+                }
+                words
+                    + if can {
+                        " To get it: iogridd update"
+                    } else {
+                        " To get it, run the command of the installation again, without a code: \
+                         https://iogrid.org/onboard"
+                    }
+            }
+            State::Fetching if now.why.is_empty() => format!("Version {version} is on its way."),
+            State::Fetching => {
+                format!(
+                    "Version {version} is not here yet: {}. It tries again.",
+                    now.why
+                )
+            }
+            State::Waiting if customers > 0 => format!(
+                "Version {version} is here. It takes over when nobody uses this machine; now \
+                 {customers} do."
+            ),
+            State::Waiting | State::Installing => format!("Version {version} takes over now."),
+            State::Failed => format!(
+                "Version {version} does not run here: {}. {} goes on.",
+                now.why, self.own
+            ),
+        };
+        if let Some(by) = offer.by.filter(|_| now.state != State::Installing) {
+            let by = by.with_timezone(&Local).format("%-d %B, %H:%M");
+            words += &format!(" Without it this machine gets no work from {by} on.");
+        }
+        words
+    }
+
+    /// What it says of itself on the control socket.
+    pub fn itself(&self) -> Itself {
+        let (can, words) = (self.files.lock().is_some(), self.words());
+        let now = self.now.lock();
+        Itself {
+            version: env!("CARGO_PKG_VERSION").into(),
+            reached: now.reached,
+            up: self.began.elapsed().as_secs(),
+            update: now.offer.as_ref().map(|offer| Update {
+                version: offer.version.to_string(),
+                words,
+                can: can && now.state == State::Offered,
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::post;
+
+    fn version(text: &str) -> Version {
+        text.parse().unwrap()
+    }
+
+    fn offer(go: bool, now: bool) -> Offer {
+        Offer {
+            version: version("9.0.1"),
+            go,
+            now,
+            by: None,
+            what: String::new(),
+        }
+    }
+
+    #[test]
+    fn each_step_of_root_has_a_next_one() {
+        let (no, new, all) = (Hold::No, Hold::New, Hold::All);
+        let fetch = Some(Wish::Fetch(version("9.0.1")));
+        let install = Some(Wish::Install(version("9.0.1")));
+        let sec = Duration::from_secs;
+        #[rustfmt::skip]
+        let table = [
+            // Only offered: root hears nothing.
+            (false, false, None, 0, 0, true, State::Offered, no, None),
+            (false, false, Some(Step::Ready), 9, 0, true, State::Offered, no, None),
+            (true, false, None, 0, 0, true, State::Fetching, no, fetch),
+            (true, false, Some(Step::Fetching), 600, 0, true, State::Fetching, no, None),
+            (true, false, Some(Step::Fetching), 20_000, 0, true, State::Fetching, no, fetch),
+            (true, false, Some(Step::Later), 500, 0, true, State::Fetching, no, None),
+            (true, false, Some(Step::Later), 700, 0, true, State::Fetching, no, fetch),
+            (true, false, Some(Step::Refused), 700, 0, true, State::Failed, no, None),
+            (true, false, Some(Step::Refused), 3700, 0, true, State::Failed, no, fetch),
+            (true, true, Some(Step::Failed), 99_999, 0, true, State::Failed, no, None),
+            (true, false, Some(Step::Done), 9, 0, true, State::Fetching, no, fetch),
+            // It is here. Nobody is cut, however long he stays.
+            (true, false, Some(Step::Ready), 9, 0, true, State::Waiting, new, None),
+            (true, false, Some(Step::Ready), 9, 40, true, State::Installing, new, install),
+            (true, false, Some(Step::Ready), 9, 999_999, false, State::Waiting, new, None),
+            (true, true, Some(Step::Ready), 9, 100, false, State::Waiting, all, None),
+            (true, true, Some(Step::Ready), 9, 200, false, State::Installing, all, install),
+            (true, false, Some(Step::Installing), 9, 40, true, State::Installing, new, None),
+        ];
+        for (go, at_once, step, since, held, free, state, hold, wish) in table {
+            let said = step.map(|step| {
+                let said = Said {
+                    version: version("9.0.1"),
+                    step,
+                    why: "because".into(),
+                };
+                (said, sec(since))
+            });
+            let offer = offer(go, at_once);
+            let next = next(Some(&offer), go, said.as_ref(), sec(held), free);
+            let what = format!("{go} {at_once} {step:?} {since} {held} {free}");
+            assert_eq!(
+                (next.state, next.hold, next.wish),
+                (state, hold, wish),
+                "{what}"
+            );
+            let says_why = matches!(step, Some(Step::Later | Step::Refused | Step::Failed));
+            assert_eq!(!next.why.is_empty(), says_why, "{what}");
+        }
+        let nothing = next(None, true, None, sec(0), true);
+        assert_eq!(
+            (nothing.state, nothing.hold, nothing.wish),
+            (State::Current, no, None)
+        );
+    }
+
+    /// The service: the last question, and the next answer with its status.
+    #[derive(Default)]
+    struct Service {
+        asked: Mutex<Vec<serde_json::Value>>,
+        answer: Mutex<(u16, serde_json::Value)>,
+    }
+
+    struct Machine {
+        dir: tempfile::TempDir,
+        service: Arc<Service>,
+        url: String,
+        program: Program,
+    }
+
+    impl Machine {
+        async fn new(can: bool) -> Self {
+            let service = Arc::new(Service::default());
+            let at = Arc::clone(&service);
+            let app = axum::Router::new().route(
+                "/program",
+                post(move |body: axum::Json<serde_json::Value>| async move {
+                    at.asked.lock().push(body.0);
+                    let (status, answer) = at.answer.lock().clone();
+                    let status = axum::http::StatusCode::from_u16(status).unwrap();
+                    (status, axum::Json(answer))
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/program", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let dir = tempfile::tempdir().unwrap();
+            let program = Program::new(Arc::new(Renewal::new(Arc::default())));
+            program.use_files(can.then(|| Files {
+                wish: dir.path().join(WISH),
+                said: dir.path().join("update.json"),
+            }));
+            Self {
+                dir,
+                service,
+                url,
+                program,
+            }
+        }
+
+        async fn hears(&self, status: u16, answer: serde_json::Value) {
+            *self.service.answer.lock() = (status, answer);
+            let http = reqwest::Client::new();
+            self.program
+                .ask(&http, &self.url, &self.program.report())
+                .await;
+            self.program.go_on();
+        }
+
+        fn root_says(&self, step: Step, why: &str) {
+            let said = Said {
+                version: version("9.0.1"),
+                step,
+                why: why.into(),
+            };
+            let said = serde_json::to_vec(&said).unwrap();
+            std::fs::write(self.dir.path().join("update.json"), said).unwrap();
+            self.program.go_on();
+        }
+
+        fn wish(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join(WISH)).unwrap_or_default()
+        }
+
+        fn told(&self) -> serde_json::Value {
+            self.service.asked.lock().last().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_offer_waits_for_the_owner() {
+        let mac = Machine::new(true).await;
+        let offer = serde_json::json!({
+            "version": "9.0.1", "way": "offer", "what": "Phones start faster.", "news": 1
+        });
+        mac.hears(200, offer.clone()).await;
+        assert_eq!(mac.told()["state"], "current");
+        assert_eq!(mac.told()["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(mac.wish(), "");
+        let words = "Version 9.0.1 is there. Phones start faster. To get it: iogridd update";
+        assert_eq!(mac.program.words(), words);
+        let update = mac.program.itself().update.unwrap();
+        assert!(update.can && update.words == words && update.version == "9.0.1");
+
+        let said = mac.program.press();
+        assert!(said.starts_with("Version 9.0.1 comes now"), "{said}");
+        mac.program.go_on();
+        assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        mac.hears(200, offer.clone()).await;
+        assert_eq!(mac.told()["asked"], "9.0.1");
+        assert_eq!(mac.told()["state"], "fetching");
+        assert_eq!(mac.told()["wanted"], "9.0.1");
+
+        // Root has it. A customer is here, and stays.
+        mac.program.renewal.set_work(1, false);
+        mac.root_says(Step::Ready, "");
+        assert!(mac.program.renewal.why_none().is_some() && !mac.program.renewal.moves());
+        assert!(
+            mac.program.words().ends_with("now 1 do."),
+            "{}",
+            mac.program.words()
+        );
+        mac.hears(200, offer.clone()).await;
+        assert_eq!(
+            (&mac.told()["state"], &mac.told()["customers"]),
+            (&"waiting".into(), &1.into())
+        );
+        // He has ended.
+        mac.program.renewal.set_work(0, true);
+        let long_ago = Instant::now().checked_sub(SETTLED);
+        mac.program.now.lock().held_since = long_ago;
+        mac.program.go_on();
+        assert_eq!(mac.wish(), "install 9.0.1\n");
+
+        // It does not run here. The machine works again with this version.
+        mac.root_says(Step::Failed, "it does not start");
+        assert!(mac.program.renewal.why_none().is_none());
+        assert_eq!(mac.wish(), "");
+        let words = mac.program.press();
+        assert!(
+            words.starts_with("Version 9.0.1 does not run here: it does not start."),
+            "{words}"
+        );
+        mac.hears(200, offer).await;
+        assert_eq!(mac.told()["why"], "it does not start");
+    }
+
+    #[tokio::test]
+    async fn we_can_change_our_mind() {
+        let mac = Machine::new(true).await;
+        let answer = serde_json::json!({"version": "9.0.1", "go": true});
+        mac.hears(200, answer.clone()).await;
+        assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        mac.root_says(Step::Ready, "");
+        assert!(mac.program.renewal.why_none().is_some());
+        // Without an answer it goes on with the last one.
+        mac.hears(503, serde_json::Value::Null).await;
+        assert!(mac.program.renewal.why_none().is_some());
+        for (status, answer) in [
+            (200, serde_json::json!({})),
+            (404, serde_json::json!({"error": "?"})),
+            // Never back, never the same, and no nonsense.
+            (
+                200,
+                serde_json::json!({"version": "0.0.1", "go": true, "now": true}),
+            ),
+            (
+                200,
+                serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "go": true}),
+            ),
+            (200, serde_json::json!({"version": "../9", "go": true})),
+        ] {
+            mac.hears(status, answer).await;
+            assert!(mac.program.renewal.why_none().is_none());
+            assert_eq!((mac.wish(), mac.program.words()), Default::default());
+        }
+        assert!(mac
+            .program
+            .press()
+            .ends_with("is the newest version for this machine."));
+        assert!(mac.program.itself().reached);
+    }
+
+    #[tokio::test]
+    async fn what_must_come_says_until_when_and_now_moves_the_phones() {
+        let mac = Machine::new(true).await;
+        let by = "2030-01-02T03:04:05Z";
+        let answer = serde_json::json!({"version": "9.0.1", "go": true, "by": by});
+        mac.hears(200, answer).await;
+        assert!(mac
+            .program
+            .words()
+            .contains(" Without it this machine gets no work from "));
+        mac.program.renewal.set_work(2, false);
+        mac.root_says(Step::Ready, "");
+        let answer = serde_json::json!({"version": "9.0.1", "go": true, "by": by, "now": true});
+        mac.hears(200, answer).await;
+        assert!(mac.program.renewal.moves());
+        assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
+        mac.program.go_on();
+        assert_eq!(mac.wish(), "install 9.0.1\n");
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_the_job_of_root_says_the_command() {
+        let machine = Machine::new(false).await;
+        let answer = serde_json::json!({"version": "9.0.1", "go": true});
+        machine.hears(200, answer).await;
+        let words = machine.program.press();
+        assert!(
+            words.contains("run the command of the installation again"),
+            "{words}"
+        );
+        assert!(!machine.program.itself().update.unwrap().can);
+        assert!(machine.program.renewal.why_none().is_none());
+    }
+}

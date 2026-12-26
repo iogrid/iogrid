@@ -191,8 +191,12 @@ impl Connector {
 }
 
 impl Changes for Connector {
-    fn wait(&self) -> bool {
-        self.renewal.is_wanted()
+    fn why_none(&self) -> Option<String> {
+        self.renewal.why_none()
+    }
+
+    fn moves(&self) -> bool {
+        self.renewal.moves()
     }
 
     fn last_order(&self) -> u64 {
@@ -567,7 +571,7 @@ mod tests {
             android,
             connection: false,
         };
-        assert_eq!((connector.last_order(), connector.wait()), (4, false));
+        assert_eq!((connector.last_order(), connector.moves()), (4, false));
         // An old one: he has switched it on again since.
         connector.switch_off(off(4, true, true));
         assert!(read().android_builds && !renewal.is_due());
@@ -583,7 +587,7 @@ mod tests {
             (RunnerChoice::Off, true)
         );
         assert!(now.give_space_back && now.last_switch_off == 5);
-        assert!(connector.last_order() == 5 && connector.wait() && renewal.is_due());
+        assert!(connector.last_order() == 5 && connector.moves() && renewal.is_due());
 
         // What is off already needs no new start, and it is told that it has heard it.
         let dir = tempfile::tempdir().unwrap();

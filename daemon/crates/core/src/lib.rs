@@ -27,6 +27,7 @@ pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
 pub mod pair;
+pub mod program;
 pub mod renewal;
 pub mod status;
 pub mod tunnel;
@@ -51,7 +52,6 @@ pub use iogrid_ui_bridge::{
 pub use workloads::{ActiveAssignment, ActiveRegistry, WorkloadRouter, WorkloadRouterRunners};
 
 pub mod pair_handler;
-pub mod updater;
 
 pub use pair_handler::SupervisorPairHandler;
 
@@ -160,11 +160,6 @@ pub struct DaemonConfig {
     /// mains power.
     #[serde(default)]
     pub keep_awake: bool,
-    /// Auto-update knobs. Disabled by default; provider opts in via
-    /// config.toml or the `/account/updates` web UI.
-    #[serde(default)]
-    pub updater: updater::UpdateConfig,
-
     /// VPN-542 (#542): VPN module configuration. `None` means
     /// disabled — pure SOCKS5 mode (the legacy default). The CLI
     /// flags `--vpn-svc / --vpn-listen-addr / --stun-server /
@@ -276,7 +271,6 @@ impl Default for DaemonConfig {
             ios_without_home_address: false,
             ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
-            updater: updater::UpdateConfig::default(),
             vpn: VpnConfig::default(),
         }
     }
@@ -370,7 +364,7 @@ impl DaemonConfig {
     /// Unrecognised / empty profile names are no-ops and return `false`.
     pub fn apply_scheduler_profile(&mut self, profile: &str) -> bool {
         // Only flip the four scheduler-owned fields. Everything else
-        // (coordinator URL, listen addresses, provider id, updater) stays
+        // (coordinator URL, listen addresses, provider id) stays
         // exactly as loaded so we don't clobber operator overrides.
         let sched = SchedulerConfig::default_for_profile(profile);
 
@@ -478,6 +472,7 @@ pub struct Supervisor {
     builds: Vec<&'static str>,
     shutdown: Arc<tokio::sync::Notify>,
     renewal: Arc<renewal::Renewal>,
+    program: Arc<program::Program>,
     connector: Arc<connect::Connector>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
@@ -525,8 +520,8 @@ impl Supervisor {
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
         let shutdown = Arc::new(tokio::sync::Notify::new());
         let renewal = Arc::new(renewal::Renewal::new(shutdown.clone()));
-        let (paused, renewed) = (scheduler.clone(), renewal.clone());
-        let why = move || why_paused(&paused).or_else(|| renewed.why_none());
+        let paused = scheduler.clone();
+        let why = move || why_paused(&paused);
         let connector = Arc::new(connect::Connector::new(&config, renewal.clone()));
         let changes = connector.clone();
         let ios = ios.ok().map(|r| r.pause_when(why).with_changes(changes));
@@ -583,6 +578,7 @@ impl Supervisor {
             ios,
             builds: builds.unwrap_or_default(),
             shutdown,
+            program: Arc::new(program::Program::new(renewal.clone())),
             renewal,
             connector,
             dispatch_cancel: None,
@@ -678,11 +674,14 @@ impl Supervisor {
             match control::listen(&service::socket()) {
                 Ok(listener) => {
                     self.close_the_local_port()?;
+                    let files = program::Files::of_the_service(&self.config.state_dir);
+                    self.program.use_files(files);
                     let control = control::Control {
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
                         connector: self.connector.clone(),
+                        program: self.program.clone(),
                         people: control::People {
                             installed_by: service::installed_by(),
                             admins: service::ADMINS,
@@ -840,6 +839,7 @@ impl Supervisor {
             runs,
             guard.known(),
             guard.shared(),
+            self.renewal.held(),
             offer,
         ));
         if shares {
@@ -979,7 +979,7 @@ impl Supervisor {
                 if let Some(runner) = self.ios.take() {
                     let (tx, rx) = tokio::sync::watch::channel(false);
                     let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
-                    renewal.set_at_rest(false);
+                    renewal.set_work(0, false);
                     let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
@@ -989,7 +989,7 @@ impl Supervisor {
                         runner,
                         move |now| {
                             view.lock().ios_builds = now.state;
-                            renewal.set_at_rest(now.at_rest);
+                            renewal.set_work(now.customers, now.at_rest);
                         },
                         rx,
                     );
@@ -1067,34 +1067,26 @@ impl Supervisor {
         tasks.spawn(route_frames(
             daemon_side.rx,
             router.clone(),
-            tunnel_manager,
+            tunnel_manager.clone(),
             guard.clone(),
         ));
 
-        // Auto-update polling worker. Only spawned when the operator
-        // opted in via config.toml. The default (disabled=true) makes
-        // this a no-op — the worker task exits immediately. See #59.
-        if !self.config.updater.disabled {
-            let ctx = updater::PollCtx {
-                config: self.config.updater.clone(),
-                current_version: env!("CARGO_PKG_VERSION").to_string(),
-                target: target_triple().to_string(),
-                layout: default_install_layout(),
-                fetcher: std::sync::Arc::new(updater::HttpFetcher::default()),
-            };
-            let _handle = updater::spawn_update_poll(ctx);
-            // We deliberately drop _handle — the supervisor doesn't yet
-            // surface UpdateState to the UI bridge in this PR. The
-            // follow-up "expose state to /api/v1/account/updates" PR
-            // will store the handle on `Supervisor` and forward it.
-            tracing::info!(
-                channel = %self.config.updater.channel.as_str(),
-                manifest_url = %self.config.updater.manifest_url,
-                "automatic updates are switched on, but this program does not hold the key \
-                 of a published manifest and will not install one"
+        #[cfg(not(target_os = "macos"))]
+        self.program
+            .use_files(program::Files::of_the_service(&self.config.state_dir));
+        if live_transport_config(&self.config).is_some() {
+            let (program, view) = (self.program.clone(), self.bridge.view.clone());
+            let http = coordinator_http(&self.config);
+            let (base, id) = (
+                self.config.coordinator_url.clone(),
+                self.config.provider_id.clone(),
             );
-        } else {
-            tracing::info!("automatic updates are off; run the install command again to update");
+            tasks.spawn(async move {
+                let traffic = || tunnel_manager.open_now();
+                let tell = |words| view.lock().update = words;
+                program.keep_current(&http, &base, &id, traffic, tell).await;
+                Ok(())
+            });
         }
 
         // Scheduler-pause watcher — if scheduler flips to Paused, revoke
@@ -1289,16 +1281,19 @@ async fn unshare_when_he_says(state_dir: &Path, guard: &iogrid_routing::EgressGu
     tracing::info!("this connection is no longer shared: no customer uses it from now on");
 }
 
-/// Keep `offer` in step with what is known about `home`, and whether it is `shared`.
+/// Keep `offer` in step with what is known about `home`, whether it is `shared`, and whether
+/// this machine is `held` free for a new version.
 async fn keep_offer_current(
     runs: Vec<String>,
     mut home: tokio::sync::watch::Receiver<Option<std::net::Ipv4Addr>>,
     mut shared: tokio::sync::watch::Receiver<bool>,
+    mut held: tokio::sync::watch::Receiver<renewal::Hold>,
     offer: tokio::sync::watch::Sender<Vec<String>>,
 ) -> anyhow::Result<()> {
     loop {
         let known = home.borrow_and_update().is_some();
-        let types = types_on_offer(&runs, known && *shared.borrow_and_update());
+        let free = *held.borrow_and_update() == renewal::Hold::No;
+        let types = types_on_offer(&runs, known && *shared.borrow_and_update() && free);
         offer.send_if_modified(|now| {
             let changed = *now != types;
             *now = types;
@@ -1307,6 +1302,7 @@ async fn keep_offer_current(
         let changed = tokio::select! {
             changed = home.changed() => changed,
             changed = shared.changed() => changed,
+            changed = held.changed() => changed,
         };
         if changed.is_err() {
             return Ok(());
@@ -1388,83 +1384,6 @@ async fn wait_for_shutdown(shutdown: Arc<tokio::sync::Notify>) {
             _ = tokio::signal::ctrl_c() => {}
             _ = notified => {}
         }
-    }
-}
-
-/// Best-effort guess of the rustc target triple of the running binary.
-/// Compiled in at build time. Used by the auto-updater to pick the
-/// right artifact entry from the manifest.
-pub fn target_triple() -> &'static str {
-    // The full triple isn't exposed via env! but the relevant pieces
-    // are: TARGET_OS, TARGET_ARCH, TARGET_ENV. We assemble the same
-    // form rustc uses for its `--target` flag.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        "x86_64-unknown-linux-gnu"
-    }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        "aarch64-unknown-linux-gnu"
-    }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        "x86_64-apple-darwin"
-    }
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        "aarch64-apple-darwin"
-    }
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        "x86_64-pc-windows-msvc"
-    }
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    {
-        "aarch64-pc-windows-msvc"
-    }
-    #[cfg(not(any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "aarch64"),
-        all(target_os = "macos", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "windows", target_arch = "x86_64"),
-        all(target_os = "windows", target_arch = "aarch64"),
-    )))]
-    {
-        "unsupported"
-    }
-}
-
-/// Resolve the directory the running daemon binary lives in. Falls back
-/// to a sensible OS-specific default if `current_exe()` is unavailable
-/// (e.g. test binaries running under cargo-nextest).
-pub fn default_install_layout() -> updater::InstallLayout {
-    let exe = std::env::current_exe().ok();
-    let (dir, name) = match exe {
-        Some(p) => {
-            let name = p
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "iogridd".into());
-            let dir = p
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(default_fallback_install_dir);
-            (dir, name)
-        }
-        None => (default_fallback_install_dir(), "iogridd".to_string()),
-    };
-    updater::InstallLayout::new(dir, name)
-}
-
-fn default_fallback_install_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        PathBuf::from(r"C:\Program Files\iogrid")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        PathBuf::from("/usr/local/iogrid")
     }
 }
 
@@ -1759,9 +1678,11 @@ mod tests {
     async fn the_proxy_is_on_offer_only_while_the_home_serves() {
         let (home, known) = tokio::sync::watch::channel(None);
         let (share, shared) = tokio::sync::watch::channel(true);
+        let renewal = renewal::Renewal::new(Arc::default());
         let runs = eligible_workload_types(true, &["IOS_BUILD"]);
         let (offer, mut offered) = tokio::sync::watch::channel(runs.clone());
-        let task = tokio::spawn(keep_offer_current(runs.clone(), known, shared, offer));
+        let held = renewal.held();
+        let task = tokio::spawn(keep_offer_current(runs.clone(), known, shared, held, offer));
         let proxy = |types: &Vec<String>| types.iter().any(|t| t == "BANDWIDTH");
         let wait = Duration::from_secs(5);
         for address in [None, Some([93, 184, 215, 14]), None] {
@@ -1778,6 +1699,11 @@ mod tests {
         offered.wait_for(proxy).await.unwrap();
         for yes in [false, true] {
             share.send_replace(yes);
+            offered.wait_for(|types| proxy(types) == yes).await.unwrap();
+        }
+        // It stays free for a new version.
+        for (hold, yes) in [(renewal::Hold::New, false), (renewal::Hold::No, true)] {
+            renewal.hold(hold);
             offered.wait_for(|types| proxy(types) == yes).await.unwrap();
         }
         home.send_replace(Some([80, 5, 6, 7].into()));
