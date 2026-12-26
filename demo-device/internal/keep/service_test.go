@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -105,6 +106,38 @@ func TestTriesAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The service can answer before the end of a package has been read here. Then the line still reads it when the call is over, and may use
+// nothing that others change. Only -race sees it.
+func TestReadsOnAfterTheAnswer(t *testing.T) {
+	service, s := quick(t)
+	must(t, s.Begin(t.Context()))
+	service.Fails("PUT /data", madeup.Fault{Status: 507})
+	body := lateEnd{strings.NewReader(strings.Repeat("a", 50_000)), make(chan struct{})}
+	begun := time.Now()
+	if err := s.Puts(t.Context(), body, 50_000); err == nil || time.Since(begun) > time.Second {
+		t.Fatalf("no early answer: %v after %v", err, time.Since(begun))
+	}
+	close(body.over)
+	keep.Silence, keep.Answer = 401*time.Millisecond, 401*time.Millisecond
+	time.Sleep(50 * time.Millisecond) // it reads the end now
+}
+
+type lateEnd struct {
+	io.Reader
+	over chan struct{}
+}
+
+func (l lateEnd) Read(b []byte) (int, error) {
+	n, err := l.Reader.Read(b)
+	if err == io.EOF {
+		select {
+		case <-l.over:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return n, err
 }
 
 // And with each of these there is no sense in another try.
