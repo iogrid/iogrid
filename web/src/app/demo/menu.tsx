@@ -8,7 +8,7 @@ import { isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState, PhoneButton } from "@/lib/demo/protocol";
 import { useVoice } from "@/lib/demo/voice";
 import type { Route } from "@/lib/demo/ways";
-import { NOT_IN_THE_ANDROID_PHONE } from "@/lib/demo/words";
+import { FORGOTTEN_LOCK, NOT_IN_THE_ANDROID_PHONE } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { End, Status } from "./parts";
@@ -114,6 +114,7 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
         </details>
       </div>
       {android && <p className="px-3 pb-3 pt-1 text-sm text-muted-foreground">{NOT_IN_THE_ANDROID_PHONE}</p>}
+      {android && props.whole && <p className="px-3 pb-3 pt-1 text-sm text-muted-foreground">{FORGOTTEN_LOCK}</p>}
     </Sheet>
   );
 });

@@ -102,6 +102,10 @@ const phoneOf = (m?: { platform?: string }): string => PHONES[platformOf(m ?? {}
 export const NOT_IN_THE_ANDROID_PHONE =
   "This Android phone has no Google services: signing in with Google, Google Maps and purchases do not work here. A video inside the app can stay black. That is because of this phone, not of the app.";
 
+/** To the owner of an Android phone. It is saved with its lock, and the version before mostly has it too. */
+export const FORGOTTEN_LOCK =
+  "Have you set a screen lock and forgotten how to open it? Then nobody can open this phone any more, and neither can we. Only one thing helps: delete it on the page with all your phones, and make a new one.";
+
 /** The states of the device while there is no picture. For `away` see voice.ts. */
 const DEVICE: Record<string, string> = {
   installing: "The app is being installed.",

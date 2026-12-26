@@ -253,6 +253,20 @@ describe("the page of a phone", () => {
       expect(screen.getByRole("application"), "the keys go to the phone").toHaveFocus();
     });
 
+    it("says plainly what helps when its lock cannot be opened any more, and only to its owner", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await press("Menu");
+      expect(screen.getByText(/^Have you set a screen lock and forgotten how to open it\? .* Only one thing helps: delete it on the page with all your phones, and make a new one\.$/)).toBeVisible();
+      cleanup();
+      begins();
+      await show();
+      await picture();
+      await press("Menu");
+      expect(screen.queryByText(/screen lock/), "a phone of a visitor has none").toBeNull();
+    });
+
     it("an iPhone has no way back, and a button of tomorrow is not shown", async () => {
       begins();
       await show();
@@ -260,6 +274,7 @@ describe("the page of a phone", () => {
       await press("Menu");
       expect(entries().slice(0, 3)).toEqual(["", "Home", "Turn"]);
       expect(document.body).not.toHaveTextContent("wings");
+      expect(screen.queryByText(/screen lock/)).toBeNull();
     });
 
     it("a link is for one of its apps", async () => {

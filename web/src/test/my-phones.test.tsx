@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MyPhones } from "@/app/customer/phones/my-phones";
 import { ApiError } from "@/lib/api";
-import { saved, stopped, together, usedSoFar, when, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+import { noLonger, ownerOf, saved, stopped, together, usedSoFar, when, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -694,6 +694,14 @@ describe("the apps of a phone", () => {
     expect(its().queryByRole("button", { name: "Add an app" })).toBeNull();
   });
 
+  it("are not there on a temporary phone: it has no next opening", async () => {
+    all.phones[0]!.stays = false;
+    await show();
+    expect(its().getByText("Android with Shop, temporary")).toBeVisible();
+    expect(its().queryByRole("list")).toBeNull();
+    expect(its().queryByRole("button", { name: "Add an app" })).toBeNull();
+  });
+
   it("get one more from his device, and he sees how far it is", async () => {
     await show();
     await press("Add an app", card("For Ada"));
@@ -770,7 +778,7 @@ describe("the apps of a phone", () => {
   it("says of an open phone that the change is there the next time, and which app was not installed", async () => {
     Object.assign(all.phones[0]!, { state: "running", opening: running, apps: [{ ...SHOP, not_installed: true }, { ...NOTES, waits: true, not_installed: true }] });
     await show();
-    expect(its().getByText(/^It could not be installed the last time\. Its file may be signed with another key than the version before, .*What is saved in it is still there\.$/)).toBeVisible();
+    expect(its().getByText(/^It could not be installed the last time\. Nothing that is saved in it is lost, and we try again each time you open the phone\. .* signed with another key than the version before: add another version of it\.$/)).toBeVisible();
     expect(its().getByText("There the next time you open the phone.")).toBeVisible();
     await press("Add an app", card("For Ada"));
     expect(its().getByText(/^Your phone is open\. The app is there the next time you open it\./)).toBeVisible();
@@ -790,12 +798,30 @@ describe("the apps of a phone", () => {
     all.phones = [];
     await show();
     expect(screen.getByRole("group", { name: "Which app shall it have first?" })).toBeVisible();
-    expect(screen.getByText("You can add more apps to it later. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).toHaveAttribute("placeholder", "My Android phone");
     cleanup();
     all.whole = [];
     await show();
     expect(screen.getByRole("group", { name: "Which app shall it have?" })).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).toHaveAttribute("placeholder", "As the app");
     expect(screen.queryByText(/more apps/)).toBeNull();
+  });
+
+  it.each([
+    ["android", "You can add more apps to an Android phone that stays. They cost nothing extra. An iPhone has this one app and nothing else."],
+    ["ios", "You can add more apps to an iPhone that stays. They cost nothing extra. An Android phone has this one app and nothing else."],
+  ] as const)("are promised for the kind that takes them, when he can have both: %s", async (kind, says) => {
+    Object.assign(all, { phones: [], platforms: ["android", "ios"], whole: [kind] });
+    await show();
+    expect(screen.getByRole("group", { name: "Which app shall it have?" })).toBeVisible();
+    expect(screen.getByText(says)).toBeVisible();
+    expect(screen.getByLabelText(/^Name/), "it depends on the app").not.toHaveAttribute("placeholder");
+    cleanup();
+    all.whole = ["android", "ios"];
+    await show();
+    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).not.toHaveAttribute("placeholder");
   });
 });
 
@@ -833,6 +859,22 @@ describe("what the tokens are for", () => {
   });
 });
 
+describe("an app whose file is gone", () => {
+  const says = (...apps: string[]) => stopped("app_gone", phone({ apps: apps.map((app) => ({ id: app, app, build_id: app, artifact: "a.apk" })) }));
+
+  it("can be added again, and removed when it is not the only one", () => {
+    expect(says("Shop", "Notes")).toMatchObject({ title: "One of its apps is missing.", text: expect.stringMatching(/Add it there again, .* Or remove it: you do not need a new phone\.$/) });
+    expect(says("Shop")).toMatchObject({ title: "Its app is missing.", text: expect.stringMatching(/Add the app again on the page with all your phones, .*You do not need a new phone\.$/) });
+    expect(says("Shop").text).not.toMatch(/remove/);
+  });
+
+  it("is named by the phone itself too, and on its card", () => {
+    const one = phone({ apps: [{ id: "a", app: "Shop", build_id: "b", artifact: "a.apk" }], last: { at: "2026-12-26T10:00:00Z", reason: "app_gone" } });
+    expect(ownerOf(one).ended({ reason: "app_gone" }).title).toBe("Its app is missing.");
+    expect(noLonger({ ...one, state: "paused" }).title).toBe("Its app is missing.");
+  });
+});
+
 describe("words", () => {
   const read = (file: string) => readFileSync(path.resolve(__dirname, "../../../coordinator/services/build-gateway/internal", file), "utf8");
   const all = (file: string, pattern: RegExp) => [...read(file).matchAll(pattern)].map((m) => m[1]!);
@@ -852,7 +894,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(40);
+    expect(new Set(codes).size).toBe(41);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

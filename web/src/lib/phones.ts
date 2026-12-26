@@ -192,6 +192,7 @@ const REFUSED: Record<string, string> = {
   other_phone: "This app is for the other kind of phone. An iPhone takes apps for the iPhone, an Android phone those for Android.",
   too_many_apps: "This phone is full: it can have 20 apps. Remove one first.",
   apps_too_large: "This phone is full: together its apps can have 150 MB. Remove one first, or make a new phone for this app.",
+  phone_temporary: "A temporary phone takes no other app, for it is gone after it was open once. Make a phone that stays.",
   last_app: "It is the only app of this phone. Add another one first, or delete the phone.",
   no_such_app: "This app is not on the phone any more.",
   phone_deleted: "This phone is deleted. Bring it back first.",
@@ -231,17 +232,23 @@ const STOPPED: Record<string, Words> = {
   device_lost: say("The machine stopped responding.", "We lost contact with the machine that had your phone. That was not your fault. Please open it again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
   no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
-  app_gone: say(
-    "One of its apps is missing.",
-    "We do not have its file any more, so your phone did not start. It cost you nothing. Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone.",
-    false,
-  ),
   no_machine: say("No machine was free.", "All our machines were busy for a long time. It cost you nothing. Please try again later."),
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
-export const stopped = (reason = ""): Words =>
-  STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again.");
+/** The file of an app is gone. The only one cannot be removed, so that is no way out then. */
+const missing = (only: boolean): Words =>
+  say(
+    only ? "Its app is missing." : "One of its apps is missing.",
+    `We do not have its file any more, so your phone did not start. It cost you nothing. ${
+      only
+        ? "Add the app again on the page with all your phones, and it goes on as it was. You do not need a new phone."
+        : "Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone."
+    }`,
+    false,
+  );
+export const stopped = (reason = "", phone?: Phone): Words =>
+  reason === "app_gone" ? missing(phone?.apps?.length === 1) : (STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again."));
 export const isPause = (words: Words) => words.title === PAUSED.title;
 
 /** How a phone is that was open in another place, and is not any more. */
@@ -332,7 +339,10 @@ export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
-  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } };
+  const its: Partial<Voice> = {
+    ...((phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } }),
+    ended: ({ reason }) => stopped(reason, phone),
+  };
   if (phone.stays)
     return {
       ...OWNER,
@@ -345,7 +355,7 @@ export function ownerOf(phone?: Phone): Voice {
     ...its,
     question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
     ended: ({ reason }) => {
-      const words = stopped(reason);
+      const words = stopped(reason, phone);
       return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
     },
     unknown: GONE,

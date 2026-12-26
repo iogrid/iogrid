@@ -1338,6 +1338,8 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 *To switch it off while phones are open:* `BUILD_GATEWAY_PHONES_WHOLE: "off"` and a restart of `build-gateway`; nobody has to be sent away first. A phone that is open stays as it is, home screen and all, and is saved whole when it is paused. From its next opening on, a phone with two apps shows the older one and nothing else. The other app stays in what is saved, with its data, and both are there again when its platform is named again; until then the card shows no list and takes no app. One phone does not open meanwhile: an Android phone whose owner has set a screen lock, for no app begins behind it (read in the program, not tried). It costs him nothing, and nothing of it is lost.
 
+*Applying the files again switches it off:* `infra/k8s/base/build-gateway/configmap.yaml` says `BUILD_GATEWAY_PHONES_WHOLE: "off"`, so whoever applies the base takes back a platform that was named by hand. Name it again and restart `build-gateway`; nothing is lost in between, see above. When it is to stay on, change the file.
+
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
 

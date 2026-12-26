@@ -21,8 +21,9 @@ interface Props {
 function says(app: AppOnPhone, platform: Phone["platform"]): string | undefined {
   if (app.waits) return "There the next time you open the phone.";
   if (app.not_installed) {
-    const why = platform === "android" ? "signed with another key than the version before, damaged, gone, or made for a newer Android" : "damaged, gone, or made for a newer iPhone";
-    return `It could not be installed the last time. Its file may be ${why}. Add another version of it. What is saved in it is still there.`;
+    // The machine tells no reason, so this says only what is certain, and then what it often is.
+    const why = platform === "android" ? "damaged, gone, made for a newer Android, or signed with another key than the version before" : "damaged, gone, or made for a newer iPhone";
+    return `It could not be installed the last time. Nothing that is saved in it is lost, and we try again each time you open the phone. If that does not help, its file may be ${why}: add another version of it.`;
   }
   return undefined;
 }
