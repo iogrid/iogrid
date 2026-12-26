@@ -4,11 +4,13 @@
 //! A script goes in over standard input, because it holds the customer's
 //! settings and secrets: a command line can be read by every program on the Mac.
 
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -34,6 +36,16 @@ mkdir -p "$HOME/build" && cd "$HOME/build" || exit 1
 const FOLDER_SHELL: &str = r#"IFS= read -r -d '' script; exec 3<&0 </dev/null
 ( cat <&3 >/dev/null 2>&1; kill -KILL 0 ) >/dev/null 2>&1 &
 ( exec 3<&-; eval "$script" ); printf '\n%s %s\n' "$0" "$?""#;
+
+/// Runs a command in a VM and has it wait for this Mac, so that nothing it says is lost. It
+/// is for the Perl of the VM, so nothing has to be put into an image.
+const FLOW: &str = include_str!("flow.pl");
+/// So much of it may be on the way. From twice as much on a VM with macOS 15 loses bytes.
+const ON_THE_WAY: usize = 128 * 1024;
+/// One answer of this Mac is for so much.
+const ANSWERED: usize = 16 * 1024;
+/// A file of which nothing comes for so long does not come any more.
+const STILL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 /// How long output may still come after the script has ended.
 const AFTER_END: Duration = Duration::from_secs(2);
@@ -82,8 +94,8 @@ impl Place {
         let marker = format!("iogrid-exit-{}", Uuid::new_v4().simple());
         let mut command = match self {
             Self::Vm { tools, home, name } => {
-                let mut c = tools.tart_child(home);
-                c.args(["exec", "-i", name, "/bin/bash", "-lc", VM_SHELL, &marker]);
+                let mut c = in_vm(tools, home, name);
+                c.args(["/bin/bash", "-lc", VM_SHELL, &marker]);
                 c
             }
             Self::Folder { dir, .. } => {
@@ -101,12 +113,18 @@ impl Place {
             group.store(id.unwrap_or(0), Ordering::Relaxed);
         }
         let stdin = child.stdin.take();
+        let in_vm = matches!(self, Self::Vm { .. });
+        let (came, coming) = mpsc::unbounded_channel();
+        let came = |n| {
+            if in_vm {
+                let _ = came.send(n);
+            }
+        };
         // At the same time: a login shell may print before it reads.
-        let (stdin, (code, last_words)) = tokio::join!(
-            self.send_script(stdin, script),
-            read_output(&mut child, &marker, masker, line)
-        );
-        drop(stdin);
+        let (code, last_words) = tokio::select! {
+            said = read_output(&mut child, &marker, masker, came, line) => said,
+            never = feed(stdin, script, coming) => match never {},
+        };
         let status = tokio::time::timeout(AFTER_END, child.wait()).await;
         drop(child);
         self.end().await;
@@ -148,20 +166,6 @@ impl Place {
         }
     }
 
-    /// Hand the script over. An error is not reported here: then the line with
-    /// the exit code is missing.
-    async fn send_script(&self, stdin: Option<ChildStdin>, script: &str) -> Option<ChildStdin> {
-        let mut pipe = stdin?;
-        let _ = pipe.write_all(script.as_bytes()).await;
-        match self {
-            Self::Vm { .. } => None,
-            Self::Folder { .. } => {
-                let _ = pipe.write_all(b"\0").await;
-                Some(pipe)
-            }
-        }
-    }
-
     /// Append `data` to `file`, a fixed name in the build's folder.
     pub(crate) async fn append(&self, file: &'static str, data: Bytes) -> Result<(), String> {
         let mut command = self.plain(&format!("cat >> {file}"), true);
@@ -181,39 +185,62 @@ impl Place {
         Err(format!("{status}; {}", last_line(&said)))
     }
 
-    /// Read `file`, a fixed name in the build's folder, as a stream. The stream
-    /// ends with an error when the file did not come through whole.
+    /// Read `file`, a fixed name in the build's folder, as a stream. When the file does not
+    /// come through whole the stream ends with an error, and `why` has it too.
     pub(crate) fn read(
         &self,
         file: &'static str,
+        why: Arc<OnceLock<String>>,
     ) -> Result<mpsc::Receiver<io::Result<Bytes>>, String> {
-        let mut command = self.plain(&format!("cat {file}"), false);
-        command.stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = spawn(command.stdin(Stdio::null()))?;
+        let mut command = match self {
+            Self::Vm { tools, home, name } => {
+                let mut c = in_vm(tools, home, name);
+                c.args(["/bin/bash", "-c", &in_build(&format!("cat {file}"))]);
+                c.stdin(Stdio::piped());
+                c
+            }
+            Self::Folder { .. } => {
+                let mut c = self.plain(&format!("cat {file}"), false);
+                c.stdin(Stdio::null());
+                c
+            }
+        };
+        let mut child = spawn(command.stdout(Stdio::piped()).stderr(Stdio::null()))?;
         let mut stdout = child.stdout.take().ok_or("no output")?;
+        let (came, coming) = mpsc::unbounded_channel();
+        let answers = child.stdin.take();
         let (tx, rx) = mpsc::channel(8);
-        tokio::spawn(async move {
+        let pass = async move {
             loop {
                 let mut chunk = vec![0; 128 * 1024];
-                let item = match stdout.read(&mut chunk).await {
-                    Ok(0) => break,
-                    Ok(n) => {
+                match tokio::time::timeout(STILL, stdout.read(&mut chunk)).await {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(n)) => {
                         chunk.truncate(n);
-                        Ok(Bytes::from(chunk))
+                        if tx.send(Ok(Bytes::from(chunk))).await.is_err() {
+                            return; // the upload is over, `child` is killed on drop
+                        }
+                        let _ = came.send(n);
+                        continue;
                     }
-                    Err(e) => Err(e),
-                };
-                if tx.send(item).await.is_err() {
-                    return; // the upload is over, `child` is killed on drop
+                    Ok(Err(e)) => _ = why.set(e.to_string()),
+                    Err(_) => _ = why.set(format!("nothing came for {} s", STILL.as_secs())),
                 }
+                let _ = tx.send(Err(io::Error::other("it broke off"))).await;
+                return;
             }
             match child.wait().await {
                 Ok(s) if s.success() => {}
                 _ => {
-                    let _ = tx
-                        .send(Err(io::Error::other("reading stopped early")))
-                        .await;
+                    let _ = why.set("it broke off".into());
+                    let _ = tx.send(Err(io::Error::other("it broke off"))).await;
                 }
+            }
+        };
+        tokio::spawn(async move {
+            tokio::select! {
+                () = pass => {}
+                never = feed(answers, "", coming) => match never {},
             }
         });
         Ok(rx)
@@ -228,8 +255,7 @@ impl Place {
                 if stdin {
                     c.arg("-i");
                 }
-                let text = format!("cd \"$HOME/build\" && {text}");
-                c.args([name, "/bin/bash", "-c", &text]);
+                c.args([name, "/bin/bash", "-c", &in_build(text)]);
                 c
             }
             Self::Folder { dir, .. } => {
@@ -239,6 +265,42 @@ impl Place {
             }
         }
     }
+}
+
+fn in_build(text: &str) -> String {
+    format!("cd \"$HOME/build\" && {text}")
+}
+
+/// `tart exec` for a command that says much. The command follows.
+fn in_vm(tools: &Tools, home: &Path, name: &str) -> Command {
+    let mut c = tools.tart_child(home);
+    c.args(["exec", "-i", name, "/usr/bin/perl", "-e", FLOW]);
+    c.args([ON_THE_WAY.to_string(), ANSWERED.to_string()]);
+    c
+}
+
+/// Hand the script over, and then say how much has come, for that is what a VM waits for. An
+/// error is not reported here: then the line with the exit code is missing. The input stays
+/// open until this is dropped.
+async fn feed(
+    stdin: Option<ChildStdin>,
+    script: &str,
+    mut coming: mpsc::UnboundedReceiver<usize>,
+) -> Infallible {
+    if let Some(mut pipe) = stdin {
+        // A zero byte is the end of it, so there can be none in it.
+        let script: Vec<u8> = script.bytes().filter(|b| *b != 0).chain([0]).collect();
+        let _ = pipe.write_all(&script).await;
+        let mut came = 0;
+        while let Some(n) = coming.recv().await {
+            came += n;
+            let answers = vec![b'+'; came / ANSWERED];
+            came %= ANSWERED;
+            let _ = pipe.write_all(&answers).await;
+        }
+        std::future::pending::<()>().await;
+    }
+    std::future::pending().await
 }
 
 const HOMEBREW: &str = "/opt/homebrew/bin:/usr/local/bin";
@@ -303,6 +365,7 @@ async fn read_output(
     child: &mut Child,
     marker: &str,
     masker: &Masker,
+    came: impl Fn(usize),
     mut line: impl FnMut(&'static str, &[u8]),
 ) -> (Option<i32>, String) {
     let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
@@ -315,6 +378,7 @@ async fn read_output(
     while out.is_some() || err.is_some() {
         tokio::select! {
             n = read_some(&mut out, &mut out_chunk), if out.is_some() => {
+                came(n);
                 let take = |raw: &[u8], masked: &[u8]| match end_of_script(raw, marker) {
                     Some(c) => {
                         code = Some(c);
@@ -330,6 +394,7 @@ async fn read_output(
                 }
             }
             n = read_some(&mut err, &mut err_chunk), if err.is_some() => {
+                came(n);
                 let take = |_: &[u8], masked: &[u8]| {
                     if !masked.is_empty() {
                         last_words = String::from_utf8_lossy(masked).into_owned();
@@ -572,14 +637,14 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let mut stream = place.read("source.tar.gz").unwrap();
+        let mut stream = place.read("source.tar.gz", Arc::default()).unwrap();
         let mut back = Vec::new();
         while let Some(chunk) = stream.recv().await {
             back.extend_from_slice(&chunk.unwrap());
         }
         assert!(back == data);
         // A missing file is an error, not an empty one.
-        let mut stream = place.read("result").unwrap();
+        let mut stream = place.read("result", Arc::default()).unwrap();
         assert!(stream.recv().await.unwrap().is_err());
     }
 }

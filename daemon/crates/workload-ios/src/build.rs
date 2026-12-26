@@ -1,5 +1,6 @@
 //! One build from its source to its results, the same in a VM and on the Mac.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -37,6 +38,9 @@ const SILENCE: Duration = Duration::from_secs(60);
 const TRIES: u32 = 40;
 /// Tries while the store of the service does not answer: two minutes with that pause.
 const TRIES_WITHOUT_STORE: u32 = 9;
+/// Tries to get a file out of the build's place. It does not depend on the service, so more of
+/// them would only cost the customer time.
+const TRIES_TO_READ: u32 = 3;
 /// Tries with a service that does not know files of a failed build, or is being updated.
 const TRIES_WITHOUT_ROUTE: u32 = 3;
 
@@ -704,9 +708,11 @@ async fn send_result(
 ) -> Result<(), End> {
     let no = |why: String| format!("{name} cannot be returned: {why}");
     let fault = |why| Err(End::Fault(Who::Results, why));
-    let (mut without_store, mut without_route) = (0, 0);
+    let (mut without_store, mut without_route, mut half) = (0, 0, 0);
     for _ in 0..TRIES {
-        let content = place.read(scripts::RESULT).map_err(lost)?;
+        let broke = Arc::new(OnceLock::new());
+        let content = place.read(scripts::RESULT, Arc::clone(&broke));
+        let content = content.map_err(lost)?;
         let sent = attempt.result(folder, name, size, sha256, content);
         let pause = match sent.await {
             Ok(Answer::Taken) => return Ok(()),
@@ -736,6 +742,19 @@ async fn send_result(
                 pause
             }
         };
+        if let Some(why) = broke.get() {
+            half += 1;
+            tracing::warn!(name, why, half, "a result does not come out of its build whole");
+            if half >= TRIES_TO_READ {
+                return fault(format!(
+                    "{name} could not be read out of the virtual machine whole, in \
+                     {TRIES_TO_READ} tries: {why}. This is the fault of this Mac, not of the build"
+                ));
+            }
+            // The service has nothing to do with it, so nobody waits for that.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         tokio::time::sleep(pause).await;
     }
     fault(format!("{name} could not be delivered"))

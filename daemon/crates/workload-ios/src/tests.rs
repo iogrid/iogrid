@@ -1802,6 +1802,51 @@ async fn a_damaged_source_is_not_built() {
     assert!(note.contains("did not arrive whole"), "{note}");
 }
 
+// A machine with macOS 15 loses what this Mac has not taken yet, from 256 KB on, and says nothing.
+#[tokio::test]
+async fn nothing_that_a_machine_says_is_lost() {
+    let mac = Mac::new();
+    mac.write("loses", include_str!("../stand-in/socket.pl"));
+    let command = "seq 1 700000 > numbers.txt; seq 1 100000; seq 100001 200000 >&2; echo over";
+    let mut a = upload(ONE, command);
+    a["artifact_paths"] = json!(["numbers.txt"]);
+    let service = Service::new(vec![a]).await;
+    service.seen().source = archive(&[("hello.txt", b"hi\n")]);
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], "succeeded", "{end}");
+    let seen = service.seen();
+    let numbers: Vec<u8> = (1..=700_000).flat_map(|n| format!("{n}\n").into_bytes()).collect();
+    assert!(numbers.len() > 4_000_000);
+    assert!(seen.results["numbers.txt"] == numbers, "the file is another one");
+    assert_eq!(seen.result_tries, 1);
+    assert!(seen.log.contains("stdout: over\n"));
+}
+
+#[tokio::test]
+async fn a_result_that_does_not_come_out_ends_the_order() {
+    let mac = Mac::new();
+    // The file is there, and from then on nobody can read it to its end.
+    let command = "echo the-app > App.ipa
+printf '#!/bin/bash\\n[ \"$1\" = result ] || exec /bin/cat \"$@\"\\nhead -c 3 result; HOW\\n' > \"$HOME/bin/cat\"; chmod +x \"$HOME/bin/cat\"";
+    for (how, why) in [
+        ("exec sleep 20", "in 3 tries: nothing came for 2 s."),
+        ("exit 1", "in 3 tries: it broke off."),
+    ] {
+        let mut a = build(ONE, &command.replace("HOW", how));
+        a["artifact_paths"] = json!(["*.ipa"]);
+        let service = Service::new(vec![a]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains("App.ipa could not be read"), "{end}");
+        assert!(note.contains(why), "{end}");
+        assert_eq!(end["failure"], "results", "{end}");
+        assert!(service.seen().results.is_empty());
+        program.end().await;
+    }
+}
+
 #[tokio::test]
 async fn a_result_is_sent_again_until_the_service_has_it() {
     let mac = Mac::new();

@@ -756,3 +756,35 @@ two name servers no name is found.
 **Not proven.** `native` builds in this account: Xcode was never used in it, and the account
 does not see certificates of the owner; the installer says so on such a Mac. And everything of
 `daemon/README.md` that needs this program itself.
+
+## Addendum 16 — a machine sends no more than the Mac has taken (#904)
+
+**The fault.** On a Mac with macOS 26 a file of 1.4 MB did not come out of a machine with macOS
+15.7.7: `tart exec` ended after 0.4 to 0.6 MB with "Transport became inactive", or stood still.
+300 KB came whole (MEASURED). The virtual socket of macOS 12 to 15 loses whole blocks of 64 KB
+once some 256 KB are on the way that the Mac has not taken, and tells neither side. It is so
+without Tart and without its program in the machine, and a machine with macOS 26 has none of it
+(READ, https://github.com/openai/tart/issues/1347). `tart exec` can even end with the command's
+own code. So a file cannot go on from where it broke off, and the log of a build can have holes.
+
+**The repair.** `flow.pl` runs each command in the machine that says much: every script, and the
+reading of a result. It passes on 128 KB at most, and then only as much as the Mac answers that it
+has taken: one byte for each 16 KB, over standard input, which stays open for that. It is one way
+for all machines, also those that lose nothing. It is Perl because each image has that already.
+
+**When a file does not come all the same.** After 30 s without a byte, or when the connection
+breaks, the file is read again from its beginning. After three tries the order ends with a
+sentence that names the file and says that the build is not at fault. Before, it stood until its
+time limit. The checksum of the whole file is compared as before.
+
+*Patterns:* flow control with a window and answers, at the level of the application; retry with a
+limit; a checksum from end to end.
+
+*Rejected:* a newer program of Tart in the image (the loss is below it); waiting longer; a file in
+parts of 100 KB with a `tart exec` for each (it does not help the log, and each needs a new
+connection); a fixed speed (a Mac whose line is slow takes less, and the rest is on the way
+again); a folder of the Mac that the machine can write to (files of a customer on the disk of the
+owner, and a way for the machine to his disk).
+
+**Not known:** whether a Mac that itself has macOS 15 loses bytes too. The repair does not depend
+on it.
