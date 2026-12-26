@@ -210,7 +210,7 @@ func move(from, to string) error {
 // toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
 var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
 
-// toWriteDown is for its keeper of settings while the phone is used: nobody notices. On a real Mac it needed 0.4 s at most, but one that iOS
+// toWriteDown is for its keeper of settings while the phone is used: nobody notices. On a real Mac it needed 1.5 s at most, but one that iOS
 // had started only 5 s before was still there after 2 s. Another one in tests.
 var toWriteDown = 5 * time.Second
 
