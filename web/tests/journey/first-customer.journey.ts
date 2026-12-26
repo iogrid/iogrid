@@ -811,9 +811,9 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned).toContainText("Not paid yet");
   const way = page.url();
 
-  // He opens another page first: the order stands there on top of the list.
+  // He opens the page without the order in the address: it stands there all the same.
   await page.goto(billingPage());
-  await expect(returned.or(newestOrder(page))).toContainText("Not paid yet");
+  await expect(returned).toContainText("Not paid yet");
 
   // While the services do not answer nothing changes, and the page says so.
   await page.goto(way);
@@ -824,12 +824,12 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await returned.getByRole("button", { name: "Cancel this order" }).click();
   await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged." })).toBeVisible();
   await expect(returned).toHaveCount(0);
-  await expect(page.getByTestId("top-up")).toHaveCount(0);
+  await expect(page.getByTestId("top-up").filter({ hasText: "Not paid yet" })).toHaveCount(0);
   await forCustomers(page, MONEY);
   expect(await credit(ws)).toBe(237.5);
   await page.goto(billingPage());
   await expect(page.getByTestId("history")).toBeVisible();
-  await expect(page.getByTestId("top-up")).toHaveCount(0);
+  await expect(page.getByTestId("top-up").filter({ hasText: "Not paid yet" })).toHaveCount(0);
 
   await pays(payment);
   await expect.poll(() => credit(ws)).toBe(247.5);

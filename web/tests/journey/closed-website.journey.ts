@@ -255,7 +255,7 @@ test("he signs out at once, and the page says so", async () => {
   await page.goto(`${grid.webUrl}/customer/billing`);
   await page.getByTestId("persona-switcher-trigger").click();
   await expect(page.getByText(AGENT)).toBeVisible();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You are signed out." })).toBeVisible();
   await expect(page).toHaveURL(/\/signed-out$/);
   expect(await session(page)).toBeUndefined();
