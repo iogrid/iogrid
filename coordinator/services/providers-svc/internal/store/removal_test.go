@@ -21,7 +21,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 	admin := uuid.NewString()
 	token := func(t *testing.T, owner string) string {
 		t.Helper()
-		tok, err := s.IssuePairingToken(ctx, owner, time.Minute)
+		tok, err := s.IssuePairingToken(ctx, owner, "", time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

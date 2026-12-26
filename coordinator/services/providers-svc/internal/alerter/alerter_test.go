@@ -76,7 +76,7 @@ func (f *fakeStore) SetPrimaryProvider(context.Context, string, string) (*store.
 func (f *fakeStore) SelectProviderForOwner(context.Context, string) (*store.Provider, error) {
 	panic("unused")
 }
-func (f *fakeStore) IssuePairingToken(context.Context, string, time.Duration) (string, error) {
+func (f *fakeStore) IssuePairingToken(context.Context, string, string, time.Duration) (string, error) {
 	panic("unused")
 }
 func (f *fakeStore) Pair(context.Context, string, *store.Provider) error { panic("unused") }

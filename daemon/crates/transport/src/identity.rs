@@ -21,7 +21,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum IdentityError {
     /// I/O failure while reading or writing the on-disk bundle.
-    #[error("identity I/O failed at {path}: {source}")]
+    #[error("{path} cannot be read or written: {source}")]
     Io {
         /// Path that was being read/written.
         path: PathBuf,
@@ -160,6 +160,7 @@ pub fn provider_token(dir: &Path, provider_id: &str) -> Result<String, IdentityE
 /// make the folder if it is missing. The file is there whole or not at all, a
 /// file that holds `data` already is not written again, and on Unix it has the
 /// mode 0600 from its first moment on. On Windows the folder's rights count.
+/// What root writes in the place of a file of somebody else belongs to him too.
 pub fn write_private(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();
@@ -179,15 +180,18 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<(), IdentityError> {
     }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
-    let written = write_new(&tmp, data).and_then(|()| std::fs::rename(&tmp, path));
+    let before = std::fs::symlink_metadata(path).ok();
+    let written = write_new(&tmp, data, before.as_ref()).and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     written.map_err(io(path))
 }
 
-/// Create a file that is not there yet, for its owner only, down to the disk.
-fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+/// Create a file that is not there yet, for its owner only, down to the disk. `before` is the
+/// one whose place it takes.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn write_new(path: &Path, data: &[u8], before: Option<&std::fs::Metadata>) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -198,6 +202,14 @@ fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
     let mut file = options.open(path)?;
     file.write_all(data)?;
+    #[cfg(unix)]
+    if let Some(before) = before {
+        use std::os::unix::fs::{fchown, MetadataExt};
+        let new = file.metadata()?;
+        if new.uid() == 0 && before.uid() != 0 {
+            fchown(&file, Some(before.uid()), Some(before.gid()))?;
+        }
+    }
     file.sync_all()
 }
 
@@ -419,7 +431,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // write_new makes the file; nothing comes between that and its mode.
         let new = dir.path().join("new");
-        write_new(&new, b"secret").unwrap();
+        write_new(&new, b"secret", None).unwrap();
         assert_eq!(std::fs::metadata(&new).unwrap().mode() & 0o777, 0o600);
 
         let key = dir.path().join("state/key.pem");

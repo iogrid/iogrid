@@ -541,6 +541,12 @@ export interface RunningNow {
 export interface MacSays {
   /** Empty: it can take one. "preparing: ..." passes by itself. */
   cannot_build: string;
+  /** Why it cannot get another image than it has: too little space for the iPhone, for example. */
+  cannot_fetch?: string;
+  /** Its owner has changed what it does. It takes that over when nothing runs there any more. */
+  renews?: boolean;
+  /** It hears what he switches off here. An older program does not. */
+  hears?: boolean;
 }
 
 export interface GetSchedulingConfigResponse {

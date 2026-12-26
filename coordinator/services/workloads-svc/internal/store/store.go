@@ -222,10 +222,43 @@ type Mac struct {
 	OwnerUserID string
 	// MacOS is the major version, 0 if unknown.
 	MacOS uint32
+	// Renews: its owner has changed what it does for others. It takes nothing more, and its
+	// program starts again when nothing runs there. That may be never for a phone, so phones go.
+	Renews bool
+	// OffOrder counts the orders of its owner to switch off OffPlatforms, and OffDone is the last
+	// one that the Mac has done, or -1 for a program that knows no such order. See Off.
+	OffOrder, OffDone int64
+	OffPlatforms      []string
+}
+
+// Hears reports whether its owner can switch something off on the website.
+func (m Mac) Hears() bool {
+	return !m.Native && m.OffDone >= 0
+}
+
+// Off is what the owner has switched off on the website and the Mac has not yet, and 0 if there is
+// nothing of the kind.
+func (m Mac) Off() (order int64, platforms []string) {
+	if m.OffOrder <= m.OffDone {
+		return 0, nil
+	}
+	return m.OffOrder, m.OffPlatforms
+}
+
+// switchOff notes one more order. A Mac may have done more of them than a database that was set
+// back knows about.
+func (m *Mac) switchOff(platforms []string) {
+	_, open := m.Off()
+	all := append(slices.Clone(open), platforms...)
+	slices.Sort(all)
+	m.OffOrder, m.OffPlatforms = max(m.OffOrder, m.OffDone)+1, slices.Compact(all)
 }
 
 // Takes reports whether the provider takes builds for a platform.
 func (m Mac) Takes(platform string) bool {
+	if m.Renews {
+		return false
+	}
 	if m.Platforms == nil {
 		return platform == PlatformIOS
 	}
@@ -334,7 +367,8 @@ type Assignment struct {
 	// the build may be handed to another provider (#843).
 	DeliveredAt time.Time
 	// LastSeenAt is the provider's last sign of life (poll or status report)
-	// while this attempt was live.
+	// while this attempt was live. Zero in one that was taken back because nothing was
+	// ever heard of it.
 	LastSeenAt time.Time
 }
 
@@ -397,8 +431,15 @@ type Store interface {
 	// not in the queue any more or the provider has max live builds already. Any
 	// number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
-	// SaveMac records a poll and fills in m.MacOS.
+	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
+	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
 	SaveMac(ctx context.Context, m *Mac) error
+	// Mac returns what a provider said in its last poll, or ErrNotFound.
+	Mac(ctx context.Context, providerID string) (Mac, error)
+	// SwitchOff notes that its owner wants these platforms switched off, see Mac.Off. It returns
+	// ErrNotFound for a Mac that he does not have, and ErrInvalidState for one that does not hear
+	// it, see Mac.Hears.
+	SwitchOff(ctx context.Context, providerID, ownerUserID string, platforms []string) error
 	// SetMacOS records the macOS version of a provider.
 	SetMacOS(ctx context.Context, providerID string, version uint32) error
 	// Macs returns the providers that have polled since then.
@@ -725,8 +766,38 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	mac.MacOS = m.macs[mac.ProviderID].MacOS
+	known := m.macs[mac.ProviderID]
+	mac.MacOS, mac.OffOrder, mac.OffPlatforms = known.MacOS, known.OffOrder, known.OffPlatforms
+	if !known.LastPollAt.IsZero() {
+		mac.OffDone = max(mac.OffDone, known.OffDone)
+	}
 	m.macs[mac.ProviderID] = *mac
+	return nil
+}
+
+func (m *memStore) Mac(_ context.Context, providerID string) (Mac, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	mac, ok := m.macs[providerID]
+	if !ok || mac.LastPollAt.IsZero() {
+		return Mac{}, ErrNotFound
+	}
+	return mac, nil
+}
+
+func (m *memStore) SwitchOff(_ context.Context, providerID, ownerUserID string, platforms []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mac, ok := m.macs[providerID]
+	switch {
+	case !ok || mac.OwnerUserID != ownerUserID:
+		return ErrNotFound
+	case !mac.Hears():
+		return ErrInvalidState
+	}
+	mac.switchOff(platforms)
+	m.macs[providerID] = mac
+	m.tell([]string{providerID})
 	return nil
 }
 

@@ -56,8 +56,19 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 view.version, view.provider_id
             );
             match view.pause_reason.as_deref() {
-                Some(reason) => words += &format!("\n{}", why_it_waits(reason)),
+                Some(reason) => {
+                    if let Some(why) = why_it_waits(reason, cfg.share_connection) {
+                        words += &format!("\n{why}");
+                    }
+                }
                 None => words += &format!(" ({})", view.state),
+            }
+            if !cfg.account.is_empty() {
+                words += &format!("\naccount: {}", cfg.account);
+            }
+            if !cfg.share_connection && !cfg.vpn.vpn_svc_url.trim().is_empty() {
+                words += "\nVPN exit: closed, because you do not share this connection. To \
+                          switch that on, run the install command with IOGRID_VPN=1";
             }
             if !view.ios_builds.is_empty() {
                 let only_android =
@@ -86,16 +97,18 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
 }
 
 /// Only the first two are a pause for the owner. The others hold back traffic and no
-/// builds. The reasons are those of [`iogrid_scheduler::PauseReason::slug`].
-fn why_it_waits(reason: &str) -> String {
+/// builds, so they say nothing about a machine that `shares` no connection. The reasons are
+/// those of [`iogrid_scheduler::PauseReason::slug`].
+fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
     let why = match reason {
         "manually_paused" => {
-            return "You have paused this machine: it takes no builds and no traffic. To go on: \
-                    iogridd resume"
-                .into()
+            let paused = "You have paused this machine: it takes no builds and no traffic. To \
+                          go on: iogridd resume";
+            return Some(paused.into());
         }
         "operations_pause" => {
-            return "iogrid has paused this machine: it takes no builds and no traffic now".into()
+            let paused = "iogrid has paused this machine: it takes no builds and no traffic now";
+            return Some(paused.into());
         }
         "user_active" => "somebody uses this machine (idle_only)",
         "cpu_cap" => "its processors are busy (cpu_cap_pct)",
@@ -104,7 +117,7 @@ fn why_it_waits(reason: &str) -> String {
         "outside_calendar" => "this is not one of the hours that you have set (calendar)",
         other => other,
     };
-    format!("Traffic waits now: {why}")
+    shares.then(|| format!("Traffic waits now: {why}"))
 }
 
 /// Pause this machine or let it go on, through the web interface of the daemon that
@@ -288,8 +301,16 @@ mod tests {
                 pause_reason: Some(reason.slug().into()),
                 ..Default::default()
             };
-            let cfg = machine(dir.path(), serve_view(view, None).await, true);
+            let mut cfg = machine(dir.path(), serve_view(view, None).await, true);
+            // No traffic waits where there is none.
+            let (said, _) = report(&cfg).await;
+            assert_eq!(said.lines().count() == 1, words.starts_with("Traffic"));
+            cfg.vpn.vpn_svc_url = "https://api.example".into();
+            let (said, _) = report(&cfg).await;
+            assert!(said.contains("VPN exit: closed"), "{said}");
+            cfg.share_connection = true;
             let (said, code) = report(&cfg).await;
+            assert!(!said.contains("VPN exit"), "{said}");
             let second = said.lines().nth(1).unwrap();
             assert!(second.starts_with(words), "{reason:?}: {said}");
             assert_eq!(

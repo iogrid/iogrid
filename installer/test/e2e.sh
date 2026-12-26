@@ -72,10 +72,10 @@ nothing_installed() {
     if id _iogrid >/dev/null 2>&1; then fail "$1: the account is there"; fi
     if dscl . -read /Groups/_iogrid >/dev/null 2>&1; then fail "$1: the group is there"; fi
     for path in "$public" "$tools" /private/var/log/iogrid "/Library/LaunchDaemons/$label.plist" \
-        /Library/LaunchDaemons/org.iogrid.vm-host.plist; do
+        /Library/LaunchDaemons/org.iogrid.vm-host.plist /Library/LaunchDaemons/org.iogrid.tools.plist; do
         [ ! -e "$path" ] || fail "$1: $path is there"
     done
-    for name in "$label" org.iogrid.vm-host; do
+    for name in "$label" org.iogrid.vm-host org.iogrid.tools; do
         if launchctl print "system/$name" >/dev/null 2>&1; then fail "$1: $name is loaded"; fi
     done
 }
@@ -345,6 +345,8 @@ if [ "$os" = darwin ]; then
     if sudo -u nobody "$program" pause >/dev/null 2>&1; then fail "every account can pause it"; fi
     # launchd starts the program for a connection. This one brings no order, so it ends.
     launchctl print system/org.iogrid.vm-host >/dev/null || fail "the service that starts virtual machines is not loaded"
+    launchctl print system/org.iogrid.tools >/dev/null || fail "the service that gets the tools is not loaded"
+    same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/tools.sock")" _iogrid:600 "owner and rights of the socket for the tools"
     same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/vm.sock")" _iogrid:600 "owner and rights of its socket"
     # The real ones, from the releases of their maker.
     same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"
@@ -758,6 +760,7 @@ elif [ "$os" = linux ]; then
     same "$rc" 0 "exit code"
     state=/var/lib/iogrid
     same "$(sudo sed -n 's/^provider_id = "\(.*\)"/\1/p' $state/config.toml)" "$id" "provider id"
+    sudo grep -qx 'share_connection = true' $state/config.toml || fail "the owner's word is not in the settings"
     no_copy "a VPN exit"
     if systemctl --user is-active --quiet iogridd; then fail "the service of the person still runs"; fi
     pid=$(systemctl show -p MainPID --value iogridd)
@@ -780,7 +783,16 @@ elif [ "$os" = linux ]; then
     install_with
     same "$rc" 0 "exit code"
     systemctl cat iogridd | grep -q '^AmbientCapabilities=CAP_NET_ADMIN' || fail "the update made an ordinary provider of it"
-    sudo "$program" --state-dir $state status || fail "status"
+    # shellcheck disable=SC2024 # what it says goes into a file of this account
+    sudo "$program" --state-dir $state status >"$work/out" || fail "status"
+    if grep "VPN exit: closed" "$work/out"; then fail "the update has closed the exit"; fi
+
+    step "A VPN exit whose settings do not say that its owner shares the connection stays closed"
+    sudo sed -i '/^share_connection/d' $state/config.toml
+    install_with
+    same "$rc" 0 "exit code"
+    grep -q "VPN exit: closed" "$work/out" || fail "it does not say so"
+    if sudo ss -lunp | grep ':51820 .*iogridd'; then fail "it listens for customers"; fi
 fi
 
 step "Uninstall: it finds the identity by itself"

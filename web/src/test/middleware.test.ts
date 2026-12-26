@@ -174,6 +174,24 @@ describe("the page of a customer's phone", () => {
   });
 });
 
+describe("the page that connects a Mac", () => {
+  // The browser alone knows what stands behind the "#", and a way over the sign-in loses it.
+  it.each(["true", "false"])("stays where it is without a session (closed: %s)", async (closed) => {
+    vi.stubEnv("IOGRID_PRIVATE_BETA", closed);
+    const answer = (await middleware(
+      new NextRequest("http://localhost:3000/connect", { headers: { host: "localhost:3000" } }),
+      {} as NextFetchEvent,
+    ))!;
+    vi.unstubAllEnvs();
+    expect([answer.status, answer.headers.get("location")]).toEqual([200, null]);
+    const policy = answer.headers.get("content-security-policy")!;
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("connect-src 'self' ");
+    expect(answer.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(config.matcher).toContain("/connect");
+  });
+});
+
 describe("the page of an install link", () => {
   const get = async (path: string) =>
     (await middleware(

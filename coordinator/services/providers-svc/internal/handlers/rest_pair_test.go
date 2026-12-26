@@ -45,7 +45,7 @@ func newDaemonCSRPEM(t *testing.T) (csrPEM string, priv *ecdsa.PrivateKey) {
 // the issued cert's public key MUST equal the CSR's public key.
 func TestPairDaemonREST_HappyPath(t *testing.T) {
 	h := newTestHandler(t)
-	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest", 0)
+	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest", "", 0)
 	csrPEM, priv := newDaemonCSRPEM(t)
 
 	body, _ := json.Marshal(map[string]string{
@@ -102,7 +102,7 @@ func TestPairDaemonREST_HappyPath(t *testing.T) {
 // keypair that the daemon can't verify it owns.
 func TestPairDaemonREST_RejectsEmptyCSR(t *testing.T) {
 	h := newTestHandler(t)
-	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest-empty", 0)
+	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest-empty", "", 0)
 	body, _ := json.Marshal(map[string]string{
 		"pairing_token": tok,
 		"csr_pem":       "",
@@ -121,7 +121,7 @@ func TestPairDaemonREST_RejectsEmptyCSR(t *testing.T) {
 // TestPairDaemonREST_RejectsMalformedCSR — bogus PEM, not a CSR.
 func TestPairDaemonREST_RejectsMalformedCSR(t *testing.T) {
 	h := newTestHandler(t)
-	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest-bad", 0)
+	tok, _ := h.Store.IssuePairingToken(context.Background(), "owner-rest-bad", "", 0)
 	body, _ := json.Marshal(map[string]string{
 		"pairing_token": tok,
 		"csr_pem":       "-----BEGIN CERTIFICATE REQUEST-----\nnotbase64\n-----END CERTIFICATE REQUEST-----\n",

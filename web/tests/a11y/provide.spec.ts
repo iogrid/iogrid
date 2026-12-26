@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 import { asOwner } from "../owner";
-import { signIn } from "../session";
+import { onAMac, signIn } from "../session";
 
 /**
  * Accessibility — WCAG 2.2 AA scan of the publicly-reachable surfaces.
@@ -18,6 +18,7 @@ import { signIn } from "../session";
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
  *   - /onboard (signed in; before and after the command is made, light
  *     and dark)
+ *   - /connect (a Mac that joins without the Terminal, step by step)
  *   - the pages of an owner of machines (signed in; light and dark, and
  *     on a mobile)
  *
@@ -145,6 +146,55 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`WCAG 2.2 AA — /connect, ${colorScheme}`, async ({ page, context }) => {
+    const mac = `v=1&s=${"0f".repeat(32)}&name=Mac+mini&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=60`;
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto(`/connect#${mac}`);
+    await expect(page.getByRole("heading", { name: "Open this on the Mac itself" })).toBeVisible();
+    await scan(page, `connect on another device, ${colorScheme}`);
+    await onAMac(context);
+    await page.goto("/connect");
+    await scan(page, `connect without a Mac, ${colorScheme}`);
+    await page.goto(`/connect#${mac}`);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Sign in to connect Mac mini" })).toBeVisible();
+    await scan(page, `connect without a session, ${colorScheme}`);
+
+    await signIn(context, { id: "00000000-0000-4000-8000-0000000000aa", email: "alice@example.com" });
+    await page.route("**/api/v1/provide/pairing-tokens/the-id", (r) => r.fulfill({ json: { state: "waiting" } }));
+    await page.route("**/api/v1/provide/pairing-tokens", (r) =>
+      r.fulfill({ status: 201, json: { id: "the-id", token: "t", expires_at: "2026-01-01T10:29:00Z", expires_in: 1800 } }),
+    );
+    await page.goto("/connect");
+    // By keyboard alone: switch it on, read what it means, connect.
+    await page.getByRole("switch", { name: "iPhone" }).focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("switch", { name: "iPhone" })).toBeChecked();
+    await expect(page.getByRole("heading", { name: "Before you say yes" })).toBeVisible();
+    await scan(page, `connect, ${colorScheme}`);
+    await context.route("http://127.0.0.1:7777/**", (r) => r.abort("connectionrefused"));
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("switch", { name: "Android" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "terms for owners" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.url()).toMatch(/chrome-error/);
+
+    await page.goto("/connect#connected");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Mac mini is connected" })).toBeVisible();
+    await scan(page, `connect, done, ${colorScheme}`);
+
+    // A Mac that cannot do it.
+    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}`);
+    await page.reload();
+    await expect(page.getByRole("switch", { name: "iPhone" })).toBeDisabled();
+    await scan(page, `connect, a small Mac, ${colorScheme}`);
+  });
+}
+
 const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/provider", "Mac with M4"],
   ["/provider/earnings", "Your own order, earns nothing"],
@@ -230,21 +280,26 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await context.close();
 });
 
-test("WCAG 2.2 AA — /provider, the question before a machine is removed", async ({ page, context }) => {
+test("WCAG 2.2 AA — /provider, the questions before a machine changes", async ({ page, context }) => {
   await asOwner(page, context);
   for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/provider");
     // By keyboard alone, and back.
-    const opener = page.getByRole("button", { name: "Remove this machine: Mac with M4" });
-    await opener.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Remove Mac with M4 from your account?" })).toBeFocused();
-    await scan(page, `the question, ${colorScheme}, ${width}`);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByRole("button", { name: "Keep it" }).press("Enter");
-    await expect(opener).toBeFocused();
+    for (const [button, question, no] of [
+      ["Switch off iPhone on Mac with M4", "Switch off iPhone on Mac with M4?", "Keep it on"],
+      ["Remove this machine: Mac with M4", "Remove Mac with M4 from your account?", "Keep it"],
+    ] as const) {
+      const opener = page.getByRole("button", { name: button });
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { name: question })).toBeFocused();
+      await scan(page, `${question} ${colorScheme}, ${width}`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.getByRole("button", { name: no, exact: true }).press("Enter");
+      await expect(opener).toBeFocused();
+    }
   }
 });
 

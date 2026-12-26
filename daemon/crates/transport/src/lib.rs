@@ -841,9 +841,16 @@ fn format_socket_addr_authority(addr: SocketAddr) -> String {
 fn parse_socket_addr_from_authority(authority: &str) -> Result<SocketAddr, TransportError> {
     let parsed = url::Url::parse(authority)
         .map_err(|e| TransportError::InvalidUrl(format!("authority parse: {e}")))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| TransportError::InvalidUrl("authority has no host".into()))?;
+    // Not `host_str`, which gives an IPv6 address in its brackets.
+    let ip: std::net::IpAddr = match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => ip.into(),
+        Some(url::Host::Ipv6(ip)) => ip.into(),
+        _ => {
+            return Err(TransportError::InvalidUrl(format!(
+                "no address in {authority}"
+            )))
+        }
+    };
     // `url::Url::port()` returns None when the explicit port equals the
     // scheme's default (e.g. 443 on https) — even when the URL string
     // CONTAINS `:443` literally. `format_ip_authority` upstream always
@@ -856,11 +863,6 @@ fn parse_socket_addr_from_authority(authority: &str) -> Result<SocketAddr, Trans
     let port = parsed
         .port_or_known_default()
         .ok_or_else(|| TransportError::InvalidUrl("authority has no port".into()))?;
-    // Brackets stripped by url::Url::host_str so v6 literals come back
-    // as `::1` not `[::1]`. parse::<IpAddr> handles both v4 and v6.
-    let ip: std::net::IpAddr = host
-        .parse()
-        .map_err(|e| TransportError::InvalidUrl(format!("authority ip parse ({host}): {e}")))?;
     Ok(SocketAddr::new(ip, port))
 }
 
@@ -1957,6 +1959,17 @@ mod tests {
         assert_eq!(lit, "https://127.0.0.1:1");
         // Invalidating an IP literal must be a no-op (and never panic).
         invalidate_resolved_host("127.0.0.1", 1);
+    }
+
+    // Whatever the resolver gives, the connection is made to it.
+    #[test]
+    fn every_resolved_address_can_be_dialled() {
+        for addr in ["203.0.113.7:443", "[2001:db8::7]:443", "[::1]:8443"] {
+            let addr: SocketAddr = addr.parse().unwrap();
+            let authority = format_ip_authority(addr.ip(), addr.port());
+            assert_eq!(parse_socket_addr_from_authority(&authority).unwrap(), addr);
+        }
+        assert!(parse_socket_addr_from_authority("https://example.com:443").is_err());
     }
 
     // ---- #253 supervisor-level pre-resolve --------------------------------

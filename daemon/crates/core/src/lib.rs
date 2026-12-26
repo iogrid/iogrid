@@ -19,12 +19,15 @@
 #![deny(missing_docs)]
 
 pub mod capability_report;
+pub mod connect;
 #[cfg(unix)]
 pub mod control;
 pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
+pub mod pair;
+pub mod renewal;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -90,6 +93,10 @@ pub struct DaemonConfig {
     /// Provider id assigned at pairing time (empty on first boot).
     #[serde(default)]
     pub provider_id: String,
+    /// How the owner recognises his account, for example "al…@example.com". It came with the
+    /// code that paired this machine, and an older one had none.
+    #[serde(default)]
+    pub account: String,
     /// Coordinator URL (gRPC over mTLS).
     pub coordinator_url: String,
     /// Daemon state dir — holds cert.pem, key.pem, config.toml, ledger.
@@ -98,6 +105,14 @@ pub struct DaemonConfig {
     pub ui_listen: std::net::SocketAddr,
     /// SOCKS5 acceptor address (bound to the WireGuard interface in prod).
     pub socks_listen: std::net::SocketAddr,
+    /// The website, where the owner connects this machine with his account.
+    #[serde(default = "default_web_url")]
+    pub web_url: String,
+    /// Whether customers use the internet through this machine's connection: proxy and VPN.
+    /// Only `iogridd configure` on the machine itself switches it on, for the next start; off
+    /// counts at once ([`unshare_when_he_says`]).
+    #[serde(default)]
+    pub share_connection: bool,
     /// Bandwidth cap, gigabytes per billing window.
     pub bandwidth_cap_gb: u64,
     /// CPU cap, percent of total system CPU.
@@ -119,6 +134,13 @@ pub struct DaemonConfig {
     /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
     #[serde(default)]
     pub android_builds: bool,
+    /// The last order of the owner on the website to switch something off that is in these
+    /// settings (`iogrid_workload_ios::SwitchOff`).
+    #[serde(default)]
+    pub last_switch_off: u64,
+    /// The owner has switched something off, and the next start gives him its space back.
+    #[serde(default)]
+    pub give_space_back: bool,
     /// Builds at the same time, for iOS and Android together: 1, or 2, which is Apple's
     /// limit for VMs with macOS. The Mac's memory says which two run beside each other.
     #[serde(default = "default_ios_max_builds")]
@@ -151,6 +173,9 @@ pub struct DaemonConfig {
     pub vpn: VpnConfig,
 }
 
+fn default_web_url() -> String {
+    "https://iogrid.org".into()
+}
 fn default_ios_max_builds() -> usize {
     1
 }
@@ -228,10 +253,13 @@ impl Default for DaemonConfig {
             .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"));
         Self {
             provider_id: String::new(),
+            account: String::new(),
             coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.to_string(),
             state_dir: home.join(".iogrid"),
             ui_listen: "127.0.0.1:7777".parse().expect("static loopback"),
             socks_listen: "127.0.0.1:7878".parse().expect("static loopback"),
+            web_url: default_web_url(),
+            share_connection: false,
             bandwidth_cap_gb: 50,
             cpu_cap_pct: 30,
             memory_cap_pct: 25,
@@ -241,6 +269,8 @@ impl Default for DaemonConfig {
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
+            last_switch_off: 0,
+            give_space_back: false,
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
             ios_without_home_address: false,
@@ -377,11 +407,11 @@ impl DaemonConfig {
         changed
     }
 
-    /// Persist this config to `state_dir/config.toml`.
+    /// Persist this config to `state_dir/config.toml`, whole or not at all: on a full disk
+    /// the one before stays. Without it the program does not know which machine this is.
     pub fn save(&self) -> anyhow::Result<()> {
-        std::fs::create_dir_all(&self.state_dir)?;
         let body = toml::to_string_pretty(self)?;
-        std::fs::write(self.config_path(), body)?;
+        iogrid_transport::identity::write_private(&self.config_path(), body.as_bytes())?;
         Ok(())
     }
 
@@ -423,11 +453,11 @@ impl iogrid_scheduler::IdleSource for PlatformIdleSource {
     }
 }
 
-/// Workload-type slugs this daemon advertises in its `DaemonHello`: every
-/// paired daemon takes `BANDWIDTH`, and a Mac whose owner allows a runner that
-/// works there takes its `builds` too (`iogrid_workload_ios::Runner::workload_types`).
-pub fn eligible_workload_types(builds: &[&str]) -> Vec<String> {
-    let types = ["BANDWIDTH"].iter().chain(builds);
+/// Workload-type slugs this daemon advertises in its `DaemonHello`: `BANDWIDTH` when its
+/// owner shares his connection, and a Mac whose owner allows a runner that works there
+/// takes its `builds` too (`iogrid_workload_ios::Runner::workload_types`).
+pub fn eligible_workload_types(shares: bool, builds: &[&str]) -> Vec<String> {
+    let types = shares.then_some(&"BANDWIDTH").into_iter().chain(builds);
     types.map(|t| (*t).to_string()).collect()
 }
 
@@ -447,6 +477,8 @@ pub struct Supervisor {
     /// What it builds, as workload types.
     builds: Vec<&'static str>,
     shutdown: Arc<tokio::sync::Notify>,
+    renewal: Arc<renewal::Renewal>,
+    connector: Arc<connect::Connector>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
     // doesn't see a closed channel and spin-loop. See #482.
@@ -473,6 +505,7 @@ impl Supervisor {
     pub fn new(config: DaemonConfig) -> Self {
         let public_ip = config.vpn.public_ip.trim().parse().ok();
         let guard = iogrid_routing::EgressGuard::new(&config.coordinator_url, public_ip);
+        guard.share(config.share_connection);
         let guard = Arc::new(guard);
         let settings = settings_for_builds(&config, &guard);
         let ios = iogrid_workload_ios::runner_for(config.ios_runner, &settings);
@@ -490,8 +523,13 @@ impl Supervisor {
         let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
-        let paused = scheduler.clone();
-        let ios = ios.ok().map(|r| r.pause_when(move || why_paused(&paused)));
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let renewal = Arc::new(renewal::Renewal::new(shutdown.clone()));
+        let (paused, renewed) = (scheduler.clone(), renewal.clone());
+        let why = move || why_paused(&paused).or_else(|| renewed.why_none());
+        let connector = Arc::new(connect::Connector::new(&config, renewal.clone()));
+        let changes = connector.clone();
+        let ios = ios.ok().map(|r| r.pause_when(why).with_changes(changes));
         let builds = ios.as_ref().map(|r| r.workload_types());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -544,7 +582,9 @@ impl Supervisor {
             runners,
             ios,
             builds: builds.unwrap_or_default(),
-            shutdown: Arc::new(tokio::sync::Notify::new()),
+            shutdown,
+            renewal,
+            connector,
             dispatch_cancel: None,
             build_poller: None,
         }
@@ -581,12 +621,18 @@ impl Supervisor {
         self.shutdown.clone()
     }
 
+    /// Says after [`Self::run`] whether the system has to start this program again.
+    pub fn renewal(&self) -> Arc<renewal::Renewal> {
+        self.renewal.clone()
+    }
+
     /// Everybody on the machine reaches the local web interface, and it cannot see who
     /// asks. Where the control socket does, only a program that may read the state folder
-    /// gets in there.
+    /// gets in there, and a browser with the secret that the control socket has given out.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn close_the_local_port(&mut self) -> anyhow::Result<()> {
         self.bridge.pair_handler = None;
+        self.bridge.door = Some(self.connector.clone());
         if self.bridge.bearer_snapshot().is_none() {
             let bearer = BridgeState::generate_bearer();
             iogrid_transport::identity::IdentityBundle::save_bearer(
@@ -636,6 +682,7 @@ impl Supervisor {
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
+                        connector: self.connector.clone(),
                         people: control::People {
                             installed_by: service::installed_by(),
                             admins: service::ADMINS,
@@ -786,9 +833,22 @@ impl Supervisor {
                 Ok(())
             });
         }
-        let runs = eligible_workload_types(&self.builds);
+        let shares = self.config.share_connection;
+        let runs = eligible_workload_types(shares, &self.builds);
         let (offer, offered_types) = tokio::sync::watch::channel(types_on_offer(&runs, false));
-        tasks.spawn(keep_offer_current(runs, guard.known(), offer));
+        tasks.spawn(keep_offer_current(
+            runs,
+            guard.known(),
+            guard.shared(),
+            offer,
+        ));
+        if shares {
+            let (state_dir, guard) = (self.config.state_dir.clone(), guard.clone());
+            tasks.spawn(async move {
+                unshare_when_he_says(&state_dir, &guard).await;
+                Ok(())
+            });
+        }
 
         // Workload dispatch router — wires either:
         //   * the real bidi gRPC stream (`iogrid_transport::spawn_live_dispatch`)
@@ -861,10 +921,10 @@ impl Supervisor {
 
                 let hello = iogrid_transport::DispatchHello {
                     provider_id: self.config.provider_id.clone(),
-                    // Phase 0: every paired daemon advertises BANDWIDTH so
-                    // the proxy-gateway SOCKS5 path can route customer
-                    // traffic, as long as it knows its home's address (see
-                    // `types_on_offer`). IOS_BUILD and ANDROID_BUILD are added when
+                    // BANDWIDTH, so that the proxy-gateway SOCKS5 path can route
+                    // customer traffic, as long as the owner shares his connection
+                    // and its address is known (see `types_on_offer`).
+                    // IOS_BUILD and ANDROID_BUILD are added when
                     // this Mac has a runner its owner allows. workloads-svc's scheduler hard-
                     // filters `ios_build` to providers that both advertise the
                     // type AND report Platform=macos, so non-Macs that somehow
@@ -894,7 +954,7 @@ impl Supervisor {
                     let report = capability_report::CapabilityReport {
                         coordinator_base_url: self.config.coordinator_url.clone(),
                         provider_id: self.config.provider_id.clone(),
-                        supported_types: eligible_workload_types(&self.builds),
+                        supported_types: eligible_workload_types(shares, &self.builds),
                         host_macos_version: host_macos_major(),
                         host: host::HostFacts::read(),
                     };
@@ -918,7 +978,8 @@ impl Supervisor {
                 // iOS (advertises the type); this branch has a provider id.
                 if let Some(runner) = self.ios.take() {
                     let (tx, rx) = tokio::sync::watch::channel(false);
-                    let view = self.bridge.view.clone();
+                    let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
+                    renewal.set_at_rest(false);
                     let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
@@ -926,7 +987,10 @@ impl Supervisor {
                         },
                         coordinator_http(&self.config),
                         runner,
-                        move |state| view.lock().ios_builds = state,
+                        move |now| {
+                            view.lock().ios_builds = now.state;
+                            renewal.set_at_rest(now.at_rest);
+                        },
                         rx,
                     );
                     self.build_poller = Some((tx, task));
@@ -958,11 +1022,30 @@ impl Supervisor {
                 daemon_side
             }
         };
+        // The owner has said yes in his browser, and what a virtual machine needs belongs to
+        // root.
+        if host_macos_major() > 0 {
+            let choice = self.config.ios_runner;
+            let settings = self.config.ios_settings();
+            let waits = self
+                .build_poller
+                .is_none()
+                .then(|| self.bridge.view.clone());
+            let renewal = self.renewal.clone();
+            tasks.spawn(async move {
+                get_tools(choice, &settings, waits, &renewal).await;
+                Ok(())
+            });
+        }
         // The poller clears up after interrupted builds before it asks for new
         // ones. A Mac that builds no more has to do it too.
         if self.build_poller.is_none() && host_macos_major() > 0 {
             let settings = self.config.ios_settings();
             tokio::spawn(async move { iogrid_workload_ios::sweep(&settings).await });
+        }
+        if self.config.give_space_back && host_macos_major() > 0 {
+            let connector = self.connector.clone();
+            tokio::spawn(async move { connector.give_space_back().await });
         }
         let router = Arc::new(WorkloadRouter::new(
             self.runners.clone(),
@@ -1180,29 +1263,52 @@ fn settings_for_builds(
     settings.seen_from_outside(move || guard.own_addresses(), needed)
 }
 
-/// The workload types on offer: all this machine `runs`, but the proxy only
-/// while the address of its home is known. Until then the egress guard refuses
-/// every customer.
-fn types_on_offer(runs: &[String], home_known: bool) -> Vec<String> {
+/// The workload types on offer: all this machine `runs`, but the proxy only while the
+/// egress guard lets customers out (`serves`).
+fn types_on_offer(runs: &[String], serves: bool) -> Vec<String> {
     let mut types = runs.to_vec();
-    types.retain(|t| home_known || t != "BANDWIDTH");
+    types.retain(|t| serves || t != "BANDWIDTH");
     types
 }
 
-/// Keep `offer` in step with what is known about `home`.
+/// The owner can switch it off while the program runs, on the website or with `iogridd
+/// configure`: both write it into the settings. Comes back when customers are off his
+/// connection. Also when the settings cannot be read, if that is no moment in which
+/// somebody writes them.
+async fn unshare_when_he_says(state_dir: &Path, guard: &iogrid_routing::EgressGuard) {
+    let mut unreadable = 0;
+    while unreadable < 3 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        match DaemonConfig::read(state_dir) {
+            Ok(config) if config.share_connection => unreadable = 0,
+            Ok(_) => break,
+            Err(_) => unreadable += 1,
+        }
+    }
+    guard.share(false);
+    tracing::info!("this connection is no longer shared: no customer uses it from now on");
+}
+
+/// Keep `offer` in step with what is known about `home`, and whether it is `shared`.
 async fn keep_offer_current(
     runs: Vec<String>,
     mut home: tokio::sync::watch::Receiver<Option<std::net::Ipv4Addr>>,
+    mut shared: tokio::sync::watch::Receiver<bool>,
     offer: tokio::sync::watch::Sender<Vec<String>>,
 ) -> anyhow::Result<()> {
     loop {
-        let types = types_on_offer(&runs, home.borrow_and_update().is_some());
+        let known = home.borrow_and_update().is_some();
+        let types = types_on_offer(&runs, known && *shared.borrow_and_update());
         offer.send_if_modified(|now| {
             let changed = *now != types;
             *now = types;
             changed
         });
-        if home.changed().await.is_err() {
+        let changed = tokio::select! {
+            changed = home.changed() => changed,
+            changed = shared.changed() => changed,
+        };
+        if changed.is_err() {
             return Ok(());
         }
     }
@@ -1378,6 +1484,37 @@ fn why_paused(scheduler: &SchedulerHandle) -> Option<String> {
     }
 }
 
+/// Let root get what the owner's choice needs. `waits`: without it there is no runner, so the
+/// program starts again when it is here, and until then the owner reads how it is.
+async fn get_tools(
+    choice: iogrid_workload_ios::RunnerChoice,
+    settings: &iogrid_workload_ios::Settings,
+    waits: Option<Arc<parking_lot::Mutex<DaemonStateView>>>,
+    renewal: &renewal::Renewal,
+) {
+    let tell = |words: String| {
+        if let Some(view) = &waits {
+            view.lock().ios_builds = words;
+        }
+    };
+    let mut pause = Duration::from_secs(60);
+    while let Some(order) = settings.missing(choice).await {
+        tracing::info!(?order, "getting the tools for virtual machines");
+        tell("none yet: this Mac gets the tools for virtual machines".into());
+        let Err(why) = settings.get_tools(order).await else {
+            if waits.is_some() {
+                renewal.ask();
+            }
+            return;
+        };
+        tracing::warn!(why, "no tools for virtual machines");
+        let minutes = pause.as_secs() / 60;
+        tell(format!("none: {why}; it tries again in {minutes} minutes"));
+        tokio::time::sleep(pause).await;
+        pause = (2 * pause).min(Duration::from_secs(3600));
+    }
+}
+
 /// Keep a Mac awake for as long as this process lives. `caffeinate -s` only
 /// holds on mains power, so a laptop on battery still sleeps.
 fn keep_awake() {
@@ -1515,12 +1652,65 @@ mod tests {
     }
 
     #[test]
-    fn eligible_types_follow_the_runner() {
-        assert_eq!(eligible_workload_types(&[]), ["BANDWIDTH"]);
+    fn eligible_types_are_what_the_owner_has_switched_on() {
+        let none: [&str; 0] = [];
+        assert_eq!(eligible_workload_types(false, &[]), none);
+        assert_eq!(eligible_workload_types(true, &[]), ["BANDWIDTH"]);
+        let builds = ["IOS_BUILD", "ANDROID_BUILD"];
+        assert_eq!(eligible_workload_types(false, &builds), builds);
         assert_eq!(
-            eligible_workload_types(&["IOS_BUILD", "ANDROID_BUILD"]),
+            eligible_workload_types(true, &builds),
             ["BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"]
         );
+    }
+
+    #[tokio::test]
+    async fn customers_use_the_connection_only_while_its_owner_shares_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let shares = |config: DaemonConfig| *Supervisor::new(config).guard.shared().borrow();
+        let mut config = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert!(!config.share_connection && !shares(config.clone()));
+        config.share_connection = true;
+        config.save().unwrap();
+        let on = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert!(shares(on.clone()));
+        // The settings of an earlier release do not have the line.
+        let path = dir.path().join("config.toml");
+        let body = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, body.replace("share_connection = true\n", "")).unwrap();
+        let older = DaemonConfig::load_or_init(dir.path()).unwrap();
+        assert!(older.web_url == on.web_url && !shares(older));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_owner_stops_sharing_while_the_program_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let set = |yes| {
+            let config = DaemonConfig {
+                share_connection: yes,
+                state_dir: dir.path().to_path_buf(),
+                ..DaemonConfig::default()
+            };
+            config.save().unwrap();
+        };
+        let guard = iogrid_routing::EgressGuard::new("http://127.0.0.1:1", None);
+        let ends_in = |seconds| {
+            let end = unshare_when_he_says(dir.path(), &guard);
+            tokio::time::timeout(Duration::from_secs(seconds), end)
+        };
+        set(true);
+        guard.share(true);
+        assert!(ends_in(60).await.is_err() && *guard.shared().borrow());
+        set(false);
+        ends_in(2).await.unwrap();
+        assert!(!*guard.shared().borrow());
+        // One look at a file that is just being written says nothing.
+        guard.share(true);
+        std::fs::write(&path, "").unwrap();
+        assert!(ends_in(2).await.is_err() && *guard.shared().borrow());
+        ends_in(4).await.unwrap();
+        assert!(!*guard.shared().borrow());
     }
 
     #[test]
@@ -1544,6 +1734,7 @@ mod tests {
         cfg.ios_runner = iogrid_workload_ios::RunnerChoice::Native;
         cfg.keep_awake = true;
         cfg.android_builds = true;
+        cfg.share_connection = true;
         cfg.ios_max_builds = 2;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
@@ -1552,7 +1743,7 @@ mod tests {
         let old: String = body
             .lines()
             .filter(|l| {
-                let new = ["ios_", "android_", "keep_awake"];
+                let new = ["ios_", "android_", "keep_awake", "share_"];
                 !new.iter().any(|begin| l.starts_with(begin))
             })
             .map(|l| format!("{l}\n"))
@@ -1561,15 +1752,16 @@ mod tests {
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
-        assert!(!cfg.keep_awake && !cfg.android_builds);
+        assert!(!cfg.keep_awake && !cfg.android_builds && !cfg.share_connection);
     }
 
     #[tokio::test]
-    async fn the_proxy_is_on_offer_only_while_the_homes_address_is_known() {
+    async fn the_proxy_is_on_offer_only_while_the_home_serves() {
         let (home, known) = tokio::sync::watch::channel(None);
-        let runs = eligible_workload_types(&["IOS_BUILD"]);
+        let (share, shared) = tokio::sync::watch::channel(true);
+        let runs = eligible_workload_types(true, &["IOS_BUILD"]);
         let (offer, mut offered) = tokio::sync::watch::channel(runs.clone());
-        let task = tokio::spawn(keep_offer_current(runs.clone(), known, offer));
+        let task = tokio::spawn(keep_offer_current(runs.clone(), known, shared, offer));
         let proxy = |types: &Vec<String>| types.iter().any(|t| t == "BANDWIDTH");
         let wait = Duration::from_secs(5);
         for address in [None, Some([93, 184, 215, 14]), None] {
@@ -1584,6 +1776,10 @@ mod tests {
         // Another address is no other offer.
         home.send_replace(Some([93, 184, 215, 14].into()));
         offered.wait_for(proxy).await.unwrap();
+        for yes in [false, true] {
+            share.send_replace(yes);
+            offered.wait_for(|types| proxy(types) == yes).await.unwrap();
+        }
         home.send_replace(Some([80, 5, 6, 7].into()));
         drop(home);
         task.await.unwrap().unwrap();
@@ -1753,6 +1949,30 @@ mod tests {
             let body = std::fs::read_to_string(cfg.config_path()).unwrap();
             assert!(body.contains(want), "the next save keeps {want}");
         }
+    }
+
+    #[test]
+    fn the_settings_are_replaced_and_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = DaemonConfig {
+            provider_id: "00000000-0000-0000-0000-000000000001".into(),
+            state_dir: dir.path().to_path_buf(),
+            ..DaemonConfig::default()
+        };
+        config.save().unwrap();
+        let before = std::fs::read(config.config_path()).unwrap();
+        // Another name for the same file: whatever is written into it, is seen here too.
+        let same = dir.path().join("same");
+        std::fs::hard_link(config.config_path(), &same).unwrap();
+
+        config.android_builds = true;
+        config.save().unwrap();
+        assert!(
+            std::fs::read(&same).unwrap() == before,
+            "it was written over"
+        );
+        assert!(DaemonConfig::read(dir.path()).unwrap().android_builds);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

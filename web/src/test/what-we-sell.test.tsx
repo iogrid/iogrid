@@ -467,8 +467,13 @@ function expectHonest(where: string, bodies: Element[]) {
 // ----------------------------------------------------------------- the tests
 
 describe("work that cannot be ordered is not sold", () => {
+  // Also with the sentences that wait for the next program, see programHasSwitches().
   it.each(PUBLIC)("on $route", async ({ file, route }) => {
-    expectHonest(route, await render(file, route));
+    for (const switches of ["", "true"]) {
+      vi.stubEnv("IOGRID_PROGRAM_HAS_SWITCHES", switches);
+      expectHonest(route, await render(file, route));
+    }
+    vi.unstubAllEnvs();
   }, 60_000);
 
   it("in the root layout: description, preview text, structured data", async () => {

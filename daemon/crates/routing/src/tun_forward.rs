@@ -231,9 +231,9 @@ mod imp {
             }))
         }
 
-        /// What this exit offers from now on: this home, while its address is
-        /// known, our rules stand and its traffic leaves where they say. Keeps
-        /// them in place.
+        /// What this exit offers from now on: this home, while its owner shares
+        /// it, its address is known, our rules stand and its traffic leaves where
+        /// they say. Keeps them in place.
         pub fn offer(self: &Arc<Self>) -> Offer {
             let (offer, offered) = watch::channel(None);
             tokio::spawn(self.clone().keep_offer(offer));
@@ -242,15 +242,19 @@ mod imp {
 
         async fn keep_offer(self: Arc<Self>, offer: watch::Sender<Option<Ipv4Addr>>) {
             let mut known = self.guard.known();
+            let mut shared = self.guard.shared();
             let mut look = tokio::time::interval(RULES_INTERVAL);
             look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut told = None;
             loop {
                 let address = *known.borrow_and_update();
-                let now = address.filter(|_| *self.open.read() && self.leaves_by_wan(&mut told));
+                let shares = *shared.borrow_and_update();
+                let serves = shares && *self.open.read() && self.leaves_by_wan(&mut told);
+                let now = address.filter(|_| serves);
                 offer.send_if_modified(|last| std::mem::replace(last, now) != now);
                 tokio::select! {
                     _ = known.changed() => {}
+                    _ = shared.changed() => {}
                     _ = look.tick() => {
                         let exit = self.clone();
                         let _ = tokio::task::spawn_blocking(move || exit.look_after_rules()).await;
@@ -674,6 +678,9 @@ mod imp {
             assert_eq!(next(&mut offer).await, Ok(None));
             machine.break_at(None);
             assert_eq!(next(&mut offer).await, Ok(Some(OUTSIDE)));
+
+            sink.guard.share(false);
+            assert_eq!(next(&mut offer).await, Ok(None));
         }
 
         /// The rules let traffic out by the interface `wan` only.

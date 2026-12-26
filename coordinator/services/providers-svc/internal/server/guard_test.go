@@ -80,7 +80,7 @@ func call(t *testing.T, method, url, token, body string) (int, string) {
 // pairing token, and returns its provider id and credential.
 func pair(t *testing.T, base string, st store.Store, name string) (id, cred string) {
 	t.Helper()
-	tok, err := st.IssuePairingToken(context.Background(), "99999999-9999-4999-8999-999999999999", time.Minute)
+	tok, err := st.IssuePairingToken(context.Background(), "99999999-9999-4999-8999-999999999999", "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

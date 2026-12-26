@@ -5,16 +5,18 @@ import Link from "next/link";
 import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
 import { BuildCheck, RemoveMachine } from "@/components/dashboard/machine-actions";
+import { MachineServices } from "@/components/dashboard/machine-services";
 import { CommandBox } from "@/components/ui/command-box";
-import { isMac, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
+import { isMac, isStopped, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
 import { inUse, NOTHING_RUNS } from "@/lib/running";
 import { cn } from "@/lib/utils";
 import type { GetCurrentStateResponse, MacSays, ProviderDashboard, ProviderRef, RunningNow } from "@/lib/types";
 
 /**
  * The machines of the owner (#318): what each can do now, what is missing, what its owner
- * does next, whether ioGrid has checked it, the way to remove it, and in small print what it is. Nothing is rendered without a machine: the way to add
- * one stands elsewhere (#313).
+ * does next, what it does for others and the way to switch that off, whether ioGrid has checked
+ * it, the way to remove it, and in small print what it is. Nothing is rendered without a
+ * machine: the way to add one stands elsewhere (#313).
  */
 export interface PairedMachinesCardProps {
   providers: ProviderRef[] | null | undefined;
@@ -26,6 +28,8 @@ export interface PairedMachinesCardProps {
   running?: RunningNow[];
   /** The owner has changed something: ask the server again. */
   onChange?: () => void;
+  /** See programHasSwitches(). */
+  switches?: boolean;
   /** Override "now" for deterministic tests. */
   nowMs?: number;
 }
@@ -36,6 +40,7 @@ export function PairedMachinesCard({
   macs,
   running = NOTHING_RUNS,
   onChange = () => {},
+  switches = false,
   nowMs,
 }: PairedMachinesCardProps) {
   if (!providers || providers.length === 0) return null;
@@ -63,6 +68,7 @@ export function PairedMachinesCard({
             says={macs ? (macs[p.id?.value ?? ""] ?? null) : undefined}
             running={running.filter((r) => r.provider_id === p.id?.value)}
             onChange={onChange}
+            switches={switches}
             nowMs={nowMs}
           />
         ))}
@@ -77,6 +83,7 @@ function Machine({
   says,
   running,
   onChange,
+  switches,
   nowMs,
 }: {
   provider: ProviderRef;
@@ -84,6 +91,7 @@ function Machine({
   says?: MacSays | null;
   running: RunningNow[];
   onChange: () => void;
+  switches: boolean;
   nowMs?: number;
 }) {
   const { name, technical } = machineName(provider);
@@ -112,7 +120,17 @@ function Machine({
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
-      {now.off ? null : <BuildCheck provider={provider} onChange={onChange} />}
+      {now.off || isStopped(provider) ? null : (
+        <MachineServices
+          provider={provider}
+          name={name}
+          says={says}
+          running={running.length}
+          onChange={onChange}
+          switches={switches}
+        />
+      )}
+      {now.off ? null : <BuildCheck provider={provider} onChange={onChange} switches={switches} />}
       {usage ? (
         <p className="text-muted-foreground">
           Its load now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of

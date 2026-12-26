@@ -206,6 +206,9 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 				// machine. A build begins anew on another one. A phone was in its machine, and a new one is not this phone.
 				return s.end(ctx, d.ID, DeviceLost)
 			}
+			if v.MacRenews {
+				return s.end(ctx, d.ID, Moving) // what it holds is saved, and it opens on another Mac
+			}
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
    SET builds_before = $2, builds_before_next = $3,
