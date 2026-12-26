@@ -58,9 +58,6 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 		return badWallet(err)
 	}
 	return l.wallet(ctx, owner, func(tx pgx.Tx, now Wallet) (*Refusal, error) {
-		if now.Address == wallet {
-			return nil, nil // it keeps the wait that it has stood
-		}
 		asked, err := tx.Exec(ctx, `
 			DELETE FROM payout_wallet_ask
 			 WHERE owner_user_id = $1 AND wallet = $2 AND number = $3 AND made_at > now() - $4::interval`,
@@ -69,6 +66,9 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 			return nil, err
 		}
 		if asked.RowsAffected() == 0 {
+			if now.Address == wallet {
+				return nil, nil // the same call again, also after he has chosen something else
+			}
 			return &Refusal{Code: NumberExpired, Message: "this text is no longer good. Sign a new one"}, nil
 		}
 		return l.put(ctx, tx, now, owner, wallet, number, signature, "", mailTo)

@@ -264,15 +264,27 @@ func TestWhereEarningsGo(t *testing.T) {
 	l.credits(t)
 	l.holds(t, home, owner, anHour, anHour)
 
-	// Also with the wallet that he has: it keeps the wait that it has stood.
-	if again := l.set(t, owner, w); again.ID != wallet.ID {
-		t.Errorf("a second wallet %d for the same address", again.ID)
+	// Also with the wallet that he has: it keeps the wait that it has stood. The same call again, late,
+	// does not take back what he chose after it.
+	a := l.asked(t, owner, w)
+	sign := func() {
+		t.Helper()
+		if err := l.SetWallet(t.Context(), owner, w.address, a.Number, w.sign(a.Text), mailTo); err != nil {
+			t.Fatal(err)
+		}
+		if again := l.has1(t, owner, w.address); again.ID != wallet.ID {
+			t.Errorf("a second wallet %d for the same address", again.ID)
+		}
 	}
+	sign()
 	goes(ToWallet, true)
+	l.chooses(t, owner, ToBalance)
+	sign()
+	goes(ToBalance, true)
 	l.chooses(t, owner, ToWallet)
 	l.chooses(t, owner, ToWallet)
-	if n := l.count(t, `earning_choice`); n != 3 { // the wallet, the balance, the wallet
-		t.Errorf("%d choices, want 3", n)
+	if n := l.count(t, `earning_choice`); n != 5 { // each change is one, the same again is none
+		t.Errorf("%d choices, want 5", n)
 	}
 	l.hours(t, customer, owner, 1)
 	l.credits(t)
