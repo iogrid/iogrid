@@ -1214,8 +1214,14 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   await page.goto(grid.webUrl);
   await expect(page).toHaveURL(`${grid.webUrl}/home`);
   await expect(page.getByTestId("balance")).toHaveText("117");
-  await page.goto(billingPage());
-  await expect(page.getByTestId("buy-tokens")).toBeVisible();
+  // From there one press leads to the page where he buys, and the button that pays stands on its first screen.
+  await page.getByRole("link", { name: "Buy", exact: true }).first().click();
+  await expect(page).toHaveURL(buyPage());
+  await expect(page.getByTestId("buy-tokens")).toContainText("Then you have 217 GRID");
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 664 });
+  await expect(page.getByRole("button", { name: "Pay $8.00" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(size);
 
   // In the workspace of somebody else there is what that has, and no word of what he earned but where it is.
   await inside("identity", (sql) => sql`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (${first.workspace}, ${id}, 'MEMBER')`);
