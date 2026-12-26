@@ -107,6 +107,9 @@ one account, and the payer reads its signature again. Nobody needs one: tokens a
 5. **Disconnect** ends a wallet, any wallet, at once and also while it waits. None comes back in its place. A payout that is not signed yet comes back to the owner; one that is signed runs to its end.
 6. The signed message is kept beside the wallet (`payout_wallet_message`), because its two times cannot be made again. The payer checks a wallet with a message by that text and every other one by the text of point 2 above.
 
+To the same wallet a customer can send GRID from his balance: a payout without builds ([ADR 0004, section 9](./0004-paying-for-builds.md#9-sending-to-a-wallet)).
+The limits per person and day count both together, one payout of a person is on its way at a time, and a send does not move the rhythm of the earnings.
+
 The part of the link before its `?` is the setting `IOGRID_PING_CONNECT`. Without it the pages do not speak of Ping; what is connected stays, and can be disconnected.
 
 *Patterns:* challenge and response; confirmation in the browser that began it, against a wallet that somebody else puts in its place; the first writer wins under a row lock; a public route that is limited by caller and by ask.

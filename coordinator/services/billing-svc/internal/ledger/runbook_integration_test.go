@@ -12,21 +12,27 @@ import (
 	"github.com/google/uuid"
 )
 
-// After a restore the chain knows of payouts that the books have lost. The runbook says how a
-// person enters them; this runs those very lines, because nobody tries them before that day.
-func TestTheRunbookEntersLostPayouts(t *testing.T) {
+// ofTheRunbook returns the lines of SQL number n of its section about a restore.
+func ofTheRunbook(t *testing.T, n int) string {
+	t.Helper()
 	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, part, _ := strings.Cut(string(text), "\n### 10.4 After a restore of the database\n")
 	part, _, _ = strings.Cut(part, "\n### ")
-	_, part, _ = strings.Cut(part, "```sql\n")
-	lines, _, found := strings.Cut(part, "```")
-	if !found {
-		t.Fatal("section 10.4 of the runbook has no lines of SQL")
+	all := strings.Split(part, "```sql\n")
+	if len(all) != 3 {
+		t.Fatalf("section 10.4 of the runbook has lines of SQL in %d places, not in 2", len(all)-1)
 	}
+	lines, _, _ := strings.Cut(all[n+1], "```")
+	return lines
+}
 
+// After a restore the chain knows of payouts that the books have lost. The runbook says how a
+// person enters them; this runs those very lines, because nobody tries them before that day.
+func TestTheRunbookEntersLostPayouts(t *testing.T) {
+	lines := ofTheRunbook(t, 0)
 	l := paying(t, 10, 1000, 10000)
 	owner, wallet := uuid.New(), newWallet()
 	l.setUsable(t, owner, wallet)
@@ -71,4 +77,38 @@ func TestTheRunbookEntersLostPayouts(t *testing.T) {
 	if n := l.count(t, `alarm`); n != 0 {
 		t.Errorf("%d alarms about the books", n)
 	}
+}
+
+// What a customer sent is lost in the same way, and he has it in his balance a second time.
+func TestTheRunbookEntersALostSend(t *testing.T) {
+	l := sending(t, 1000, 10_000)
+	ws, by, w := l.someone(t, 100)
+	filled := strings.NewReplacer(
+		"<owner>", by.String(),
+		"<workspace>", ws.String(),
+		"<amount>", "40000000000",
+		"<wallet>", w.Address,
+		"<transaction>", "the-lost-one",
+		"<your name>", "somebody",
+	).Replace(ofTheRunbook(t, 1))
+	if strings.Contains(filled, "'<") {
+		t.Fatalf("the runbook has a blank that this test does not fill:\n%s", filled)
+	}
+	l.exec(t, filled)
+	l.left(t, ws, 60)
+	last := l.can(t, ws, by).Last
+	if last == nil || last.State != SendArrived || last.Amount != 40*Grid || last.Signature == nil || *last.Signature != "the-lost-one" {
+		t.Errorf("entered: %+v", last)
+	}
+	if err := l.checkBooks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := l.count(t, `alarm`); n != 0 {
+		t.Errorf("%d alarms about the books", n)
+	}
+	// It is paid, so nothing brings it back.
+	if _, err := l.pool.Exec(t.Context(), `SELECT payout_return(payout_id, 'x') FROM wallet_send`); err == nil {
+		t.Error("it can be given back")
+	}
+	l.left(t, ws, 60)
 }

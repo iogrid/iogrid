@@ -1555,6 +1555,8 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
 
 **A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, Earnings and Billing offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
 
+**A customer sends GRID to his wallet** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)). It is offered wherever `IOGRID_PAYOUTS` is `devnet` and the person has a wallet that has stood its wait, and it goes out through `payout-svc` like the payout of an owner: the same limits, alarms and stops hold. Tokens bought in the last `IOGRID_SEND_AGE` wait. To stop it for one workspace, freeze it ([section 8](#8-credit-for-ios-builds-and-alarms)); for one person, stop his payouts (10.3): what is not signed yet comes back to the balance. What he sent: `sql "SELECT s.id, s.amount, p.created_at, p.paid_at, p.returned_at, p.return_reason, p.signature FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE s.workspace_id = '<workspace>'"`.
+
 ### 10.2 Alarms
 
 They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-and-alarms)). `payout-svc` raises each one again on the next day while the reason lasts. While it raises one that begins with "Nothing goes out", no payout is lost: they wait.
@@ -1608,6 +1610,25 @@ The books went back and the chain did not. Payouts of the lost time look unpaid,
      SELECT '<owner>', '<day>', '<wallet>', sum(amount), 'devnet' FROM builds RETURNING id
    )
    INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT p.id, build_id, part, builds.amount FROM p, builds;
+   SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
+    WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
+   COMMIT;
+   ```
+   **What a customer sent from his balance** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)) looks the same on the chain, and after the restore he has it in his balance a second time. It is a send when the owner of the wallet has no earnings, or when too little was payable for the amount; when it can be both, ask him. `<workspace>` is the one that he sent from. Its balance can go below zero by this, and that is right.
+   ```sql
+   BEGIN;
+   WITH p AS (
+     INSERT INTO owner_payout (owner_user_id, wallet, amount, network)
+     VALUES ('<owner>', '<wallet>', <amount>, 'devnet') RETURNING id
+   ), a AS (
+     UPDATE credit_account SET available = available - <amount>, updated_at = now()
+      WHERE workspace_id = '<workspace>' RETURNING workspace_id
+   ), s AS (
+     INSERT INTO wallet_send (id, workspace_id, payout_id, amount)
+     SELECT gen_random_uuid(), workspace_id, p.id, <amount> FROM p, a RETURNING id, workspace_id
+   )
+   INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
+   SELECT workspace_id, 'send', id::text, -<amount>, 0, '<your name>', 'lost in a restore' FROM s;
    SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
     WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
    COMMIT;

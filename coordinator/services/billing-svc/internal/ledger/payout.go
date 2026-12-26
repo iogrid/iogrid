@@ -13,19 +13,23 @@ import (
 // is paid what, and to which wallet; payout-svc, which holds the key, reads it from the
 // database, checks it once more and sends. Nothing else approves a payout.
 
+// earned is true for a payout p of what an owner earned, and false for what a customer sent.
+const earned = `NOT EXISTS (SELECT 1 FROM wallet_send s WHERE s.payout_id = p.id)`
+
 // nextPayout is true for a wallet w whose owner may get a payout now: none of his is open, and
 // the last one is as old as the rhythm, $1. Each payout that came back from this wallet since
 // the last paid one doubles the wait, up to a day, so that a wallet which cannot take GRID does
 // not cost a fee and an alarm every few minutes. The rhythm is only a rhythm: that no build is
 // paid twice is the work of payout_item_once and of the signed attempt. So a payout dated in the
-// future, from a time when the clock of the database was ahead, holds nothing up.
+// future, from a time when the clock of the database was ahead, holds nothing up. What he sent
+// himself is no part of the rhythm, but he waits while it is on its way.
 const nextPayout = `NOT EXISTS (
 	SELECT 1 FROM owner_payout p
 	 WHERE p.owner_user_id = w.owner_user_id
 	   AND ((p.paid_at IS NULL AND p.returned_at IS NULL)
-	     OR p.created_at <= clock_timestamp() AND p.created_at > now() - greatest($1::interval, least(interval '24 hours', $1::interval * power(2, (
+	     OR ` + earned + ` AND p.created_at <= clock_timestamp() AND p.created_at > now() - greatest($1::interval, least(interval '24 hours', $1::interval * power(2, (
 	            SELECT least(count(*), 20) FROM owner_payout r
-	             WHERE r.owner_user_id = w.owner_user_id AND r.wallet = w.wallet AND r.returned_at IS NOT NULL
+	             WHERE NOT EXISTS (SELECT 1 FROM wallet_send s WHERE s.payout_id = r.id) AND r.owner_user_id = w.owner_user_id AND r.wallet = w.wallet AND r.returned_at IS NOT NULL
 	               AND r.created_at > coalesce((SELECT max(o.created_at) FROM owner_payout o
 	                                             WHERE o.owner_user_id = w.owner_user_id AND o.paid_at IS NOT NULL
 	                                               AND o.created_at <= clock_timestamp()), '-infinity')))))))`
@@ -81,7 +85,7 @@ func (l *Ledger) lookForTooLarge(ctx context.Context) error {
 func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		// One approval after another: each counts against the limit for all.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('owner_payout', 0))`); err != nil {
+		if err := lockPayouts(ctx, tx); err != nil {
 			return err
 		}
 		// The wallet stays what it is until this payout is written.
@@ -101,22 +105,11 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 		if !wallet.Usable || !due {
 			return nil
 		}
-		// payout-svc counts a payout on the day on which it signs it. So it counts here on that day
-		// too, and as long as it is open on every day: what is approved never waits there for a
-		// limit that was not seen here.
-		var today time.Time
-		var own, all int64
-		if err := tx.QueryRow(ctx, `
-			SELECT d.today, coalesce(sum(p.amount) FILTER (WHERE p.owner_user_id = $1), 0)::bigint,
-			       coalesce(sum(p.amount), 0)::bigint
-			  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d
-			  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
-			       SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.day = d.today AND a.outcome IN ('', 'paid')))
-			 GROUP BY d.today`, owner).Scan(&today, &own, &all); err != nil {
+		d, err := l.paidToday(ctx, tx, owner)
+		if err != nil {
 			return err
 		}
-
-		ownRoom, allRoom := l.limits.PayoutOwnerPerDay-own, l.limits.PayoutAllPerDay-all
+		today, ownRoom, allRoom := d.today, l.limits.PayoutOwnerPerDay-d.own, l.limits.PayoutAllPerDay-d.all
 		var builds []string
 		var parts []int
 		var amount, sum int64
@@ -159,19 +152,46 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 	})
 }
 
-// withdraw takes the open payout of an owner back, unless something is signed for it that
-// may still pay it. First the lock, then the look: so it sees what was signed until now.
-func withdraw(ctx context.Context, tx pgx.Tx, owner uuid.UUID, why string) error {
+// lockPayouts lets one approval follow the other: each counts against the limit for all.
+func lockPayouts(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('owner_payout', 0))`)
+	return err
+}
+
+// ofDay is what is paid today: to one owner, and to all.
+type ofDay struct {
+	today    time.Time
+	own, all int64
+}
+
+// paidToday adds it up. payout-svc counts a payout on the day on which it signs it. So it counts
+// here on that day too, and as long as it is open on every day: what is approved never waits
+// there for a limit that was not seen here.
+func (l *Ledger) paidToday(ctx context.Context, tx pgx.Tx, owner uuid.UUID) (d ofDay, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT d.today, coalesce(sum(p.amount) FILTER (WHERE p.owner_user_id = $1), 0)::bigint,
+		       coalesce(sum(p.amount), 0)::bigint
+		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d
+		  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
+		       SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.day = d.today AND a.outcome IN ('', 'paid')))
+		 GROUP BY d.today`, owner).Scan(&d.today, &d.own, &d.all)
+	return d, err
+}
+
+// withdraw takes open payouts back, unless something is signed for one that may still pay it:
+// those for which which is true, with $1 in it. First the lock, then the look: so it sees what
+// was signed until now. Where they may be what somebody sent, the account is locked already.
+func withdraw(ctx context.Context, tx pgx.Tx, which string, id uuid.UUID, why string) error {
 	if _, err := tx.Exec(ctx, `
 		SELECT id FROM owner_payout
-		 WHERE owner_user_id = $1 AND paid_at IS NULL AND returned_at IS NULL FOR UPDATE`, owner); err != nil {
+		 WHERE `+which+` AND paid_at IS NULL AND returned_at IS NULL ORDER BY id FOR UPDATE`, id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `
 		UPDATE owner_payout p SET returned_at = now(), return_reason = $2
-		 WHERE owner_user_id = $1 AND paid_at IS NULL AND returned_at IS NULL
+		 WHERE `+which+` AND paid_at IS NULL AND returned_at IS NULL
 		   AND NOT EXISTS (SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.outcome IN ('', 'paid'))`,
-		owner, why)
+		id, why)
 	return err
 }
 
@@ -198,7 +218,7 @@ func (l *Ledger) lookAtPayouts(ctx context.Context) error {
 		     WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4
 		       AND e.payable_from < late.since AND w.usable_at < late.since
 		       AND NOT EXISTS (SELECT 1 FROM owner_payout p
-		                        WHERE p.owner_user_id = e.owner_user_id AND p.created_at BETWEEN late.since AND now())
+		                        WHERE p.owner_user_id = e.owner_user_id AND p.created_at BETWEEN late.since AND now() AND `+earned+`)
 		     GROUP BY e.owner_user_id HAVING sum(e.amount) >= $3)
 		INSERT INTO alarm (kind, reference, text)
 		SELECT 'owner_waits', ((now() AT TIME ZONE 'UTC')::date)::text,

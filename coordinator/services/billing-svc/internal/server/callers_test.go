@@ -70,6 +70,8 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"GET /v1/credit/accounts/{workspaceID}/balance": workload.GatewayBFF,
 		"GET /v1/credit/accounts/{workspaceID}/topups":  workload.GatewayBFF,
 		"POST /v1/credit/topups":                        workload.GatewayBFF,
+		"GET /v1/credit/accounts/{workspaceID}/sends":   workload.GatewayBFF,
+		"POST /v1/credit/sends":                         workload.GatewayBFF,
 		"POST /v1/credit/topups/{id}/cancel":            workload.GatewayBFF,
 		"GET /v1/credit/receipts":                       workload.GatewayBFF,
 		"POST /v1/credit/receipts/{id}/book":            workload.GatewayBFF,

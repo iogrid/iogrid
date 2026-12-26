@@ -64,8 +64,8 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 38 {
-		t.Errorf("%d routes were tried, want 38", n)
+	if n != 40 {
+		t.Errorf("%d routes were tried, want 40", n)
 	}
 }
 

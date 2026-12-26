@@ -172,6 +172,7 @@ func Load() (*Config, error) {
 	cfg.EventTooLong = duration("IOGRID_ALARM_EVENT_WAITS", "1h")
 	cfg.CreditLimits.EarningAge = duration("IOGRID_EARNING_AGE", "168h")
 	cfg.CreditLimits.WalletWait = duration("IOGRID_WALLET_WAIT", "168h")
+	cfg.CreditLimits.SendAge = duration("IOGRID_SEND_AGE", "168h")
 	web, err := url.Parse(cfg.WebBaseURL)
 	if err != nil || web.Host == "" {
 		bad = append(bad, fmt.Errorf("WEB_BASE_URL=%q is not an address such as https://iogrid.example", cfg.WebBaseURL))

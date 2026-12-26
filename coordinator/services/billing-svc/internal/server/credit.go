@@ -67,6 +67,8 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/credit/grants", d.grant)
 		operators.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
 		operators.Get("/v1/credit/accounts/{workspaceID}/balance", d.balance)
+		operators.Get("/v1/credit/accounts/{workspaceID}/sends", d.sends)
+		operators.Post("/v1/credit/sends", d.send)
 		operators.Get("/v1/credit", d.overview)
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
@@ -108,6 +110,10 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Phone   bool       `json:"phone,omitempty"`
 		Test    bool       `json:"test,omitempty"`
 		TopUp   *uuid.UUID `json:"topup,omitempty"`
+		EndsIn  string     `json:"ends_in,omitempty"`
+		State   string     `json:"state,omitempty"`
+		Sent    *string    `json:"signature,omitempty"`
+		Reason  string     `json:"reason,omitempty"`
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -177,6 +183,12 @@ var statusOf = map[string]int{
 	ledger.AskAnswered:        http.StatusConflict,
 	ledger.BadProof:           http.StatusBadRequest,
 	ledger.NotProven:          http.StatusConflict,
+	ledger.TooLittle:          http.StatusBadRequest,
+	ledger.PayoutsStopped:     http.StatusForbidden,
+	ledger.WalletChanged:      http.StatusConflict,
+	ledger.WalletWaits:        http.StatusConflict,
+	ledger.SendOpen:           http.StatusConflict,
+	ledger.TokensTooNew:       http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 	ledger.TooManyTopUps:      http.StatusConflict,

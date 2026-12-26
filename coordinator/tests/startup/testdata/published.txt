@@ -149,6 +149,8 @@ gateway-bff GET /api/v1/customer/billing/balance?workspace_id=11111111-1111-4111
 gateway-bff GET /api/v1/customer/billing/topups?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/topups fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","units":10}
 gateway-bff POST /api/v1/customer/billing/topups/{id}/cancel fault {"workspace_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff GET /api/v1/customer/billing/sends?workspace_id=11111111-1111-4111-8111-111111111111 fault
+gateway-bff POST /api/v1/customer/billing/sends fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1000000000","wallet":1}
 gateway-bff GET /api/v1/customer/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/builds/{id}/install-links fault {"workspace_id":"11111111-1111-4111-8111-111111111111"}
 gateway-bff GET /api/v1/customer/builds/{id}/install-links?workspace_id=11111111-1111-4111-8111-111111111111 fault
