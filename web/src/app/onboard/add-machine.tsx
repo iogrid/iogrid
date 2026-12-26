@@ -21,6 +21,7 @@ import {
   type MachineWatch,
 } from "@/lib/use-machine-watch";
 import { cn } from "@/lib/utils";
+import { OWNERS_ARE_PAID } from "@/content/products";
 
 /** The sign-in page, which leads back here. */
 const SIGN_IN = "/account?callbackUrl=%2Fonboard";
@@ -313,11 +314,11 @@ function NextSteps({ system }: { system: SystemId }) {
       {system === "mac" ? (
         <p className="mt-2 text-muted-foreground">
           The command also asks whether this Mac may build iPhone apps for
-          others, which is in preparation and cannot be ordered yet. Only a yes
-          switches that on. Then programs of people whom you do not know run on
-          it, each in a closed virtual machine that is deleted afterwards. That
-          needs macOS 15 or newer, 16 GB of memory and 90 GB of free space, of
-          which it keeps 50 GB. A Mac without Xcode needs 125 GB.
+          others. {OWNERS_ARE_PAID} Only a yes switches that on. Then programs
+          of people whom you do not know run on it, each in a closed virtual
+          machine that is deleted afterwards. That needs macOS 15 or newer, 16 GB
+          of memory and 90 GB of free space, of which it keeps 50 GB. A Mac
+          without Xcode needs 125 GB.
         </p>
       ) : null}
       <p className="mt-2 text-muted-foreground">

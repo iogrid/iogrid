@@ -19,7 +19,7 @@ module on the provider.
 | Bandwidth proxy | $0.30–0.60 / GB | Any | Yes (live HTTP) |
 | Docker compute | $0.02–0.10 / CPU-hr | Any with CPU/RAM headroom | No (batch / job) |
 | GPU inference | $0.20–2.00 / GPU-hr | NVIDIA Linux OR Apple Silicon | Mixed |
-| iOS build CI | **$0.04 / Xcode-minute** | Mac with Xcode | No (single-shot build) |
+| iOS build CI, by invitation | **0.5 GRID / started minute**, test network | Mac with Xcode | No (single-shot build) |
 
 ## Bandwidth proxy
 
@@ -36,8 +36,7 @@ How a request flows:
 5. Anti-abuse pre-flight: destination domain checked against CSAM hash, fraud
    blocklist, customer's allowed-categories.
 6. Bandwidth metered at coordinator (out + in), attributed to customer (for
-   billing) and provider (whose share is recorded;
-   [paying out](/billing/payouts/) is not open yet).
+   billing) and provider (whose share is recorded and not paid yet).
 7. Session sticky to same provider for up to 30 minutes (configurable).
 
 See [bandwidth proxy guide](/workloads/proxy/) for API details and code.
@@ -81,7 +80,7 @@ See [GPU workload guide](/workloads/gpu/).
 
 ## iOS build CI
 
-<Card title="The wedge. Real Macs, ephemeral Tart VMs, $0.04 / Xcode-minute." icon="seti:apple">
+<Card title="By invitation. Real Macs, ephemeral Tart VMs, 0.5 GRID / started minute." icon="seti:apple">
 
 - Customer sends the source + Xcode build command to the coordinator (or
   supplies the address of a public repository).
@@ -93,7 +92,8 @@ See [GPU workload guide](/workloads/gpu/).
 - VM runs the command. The Mac sends the results to the coordinator, which keeps them for
   3 days.
 - VM destroyed at end of build.
-- Build time metered, billed per Xcode-minute.
+- Each started minute costs 0.5 GRID, from a balance filled in advance. GRID is a token on
+  a test network, without value.
 
 This is the workload no other mesh runs today. Salad has gamer GPUs but zero
 Mac CI. Apple's licensing locks builds to Mac hardware → real supply
