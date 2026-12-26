@@ -57,18 +57,23 @@ export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | n
   return !limitIsZero && sharesConnection(p);
 }
 
+/** What it lacks for paid work. One that shares its connection is not only ready for that. */
+const lacking = (p: ProviderRef, needs: string) =>
+  sharesConnection(p) ? `Building apps and running phones needs ${needs}. Today it earns nothing.` : tooSmall(needs);
+
 /** What a Mac is that is too small to build apps, or nothing. The installer says the same. */
-function small({ hostInfo: host }: ProviderRef): Omit<MachineNow, "can"> | undefined {
+function small(p: ProviderRef): Omit<MachineNow, "can"> | undefined {
+  const host = p.hostInfo;
   const { memory, macos } = MAC_NEEDS;
   const it = { label: "Connected", tone: "neutral" } as const;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
-    return { ...it, why: tooSmall("an Apple chip, and this Mac has none"), other: true };
+    return { ...it, why: lacking(p, "an Apple chip, and this Mac has none"), other: true };
   }
   const mib = Number(host?.totalMemoryMib ?? 0);
   if (mib > 0 && mib < memory * 1024) {
     return {
       ...it,
-      why: tooSmall(`${memory} GB of memory, and this Mac has ${Math.floor(mib / 1024)}`),
+      why: lacking(p, `${memory} GB of memory, and this Mac has ${Math.floor(mib / 1024)}`),
       other: true,
     };
   }
@@ -76,7 +81,7 @@ function small({ hostInfo: host }: ProviderRef): Omit<MachineNow, "can"> | undef
   if (version < macos) {
     return {
       ...it,
-      why: tooSmall(`macOS ${macos} or newer, and this Mac has ${version}`),
+      why: lacking(p, `macOS ${macos} or newer, and this Mac has ${version}`),
       next: "To let it build apps: update macOS, then run this on the Mac:",
       switchOn: true,
     };
@@ -236,7 +241,7 @@ export function machineNow(
       label: "Connected",
       tone: "neutral",
       can,
-      why: tooSmall("a Mac with an Apple chip, and this is none"),
+      why: lacking(p, "a Mac with an Apple chip, and this is none"),
       other: true,
     };
   }
@@ -247,7 +252,9 @@ export function machineNow(
     can: can ?? "Customers cannot use it: nothing is switched on.",
     tone: "waits",
     why: "Building apps for customers is switched off on it. That is the work that is paid.",
-    next: "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
+    next: isOlder(p)
+      ? "To switch it on, run this on the Mac:"
+      : "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
     switchOn: true,
   };
 }

@@ -38,6 +38,7 @@ export function MachineServices({
   says,
   running,
   onChange,
+  switches,
 }: {
   provider: ProviderRef;
   name: string;
@@ -45,13 +46,15 @@ export function MachineServices({
   /** So many builds and phones run on it now. */
   running: number;
   onChange: () => void;
+  /** Whether there is a version to update to, see programHasSwitches(). */
+  switches: boolean;
 }) {
   const heading = React.useId();
   // What he has switched off here, until the Mac reports in without it.
   const [sent, setSent] = React.useState<string[]>([]);
   const open = sent.filter((platform) => SERVICES.some((s) => s.platform === platform && s.on(provider)));
   if (open.length < sent.length) setSent(open);
-  if (!says?.hears) return isOlder(provider) ? <Update provider={provider} /> : null;
+  if (!says?.hears) return switches && isOlder(provider) ? <Update provider={provider} /> : null;
   const path = `/api/v1/provide/machines/${encodeURIComponent(provider.id?.value ?? "")}/switch-off`;
 
   return (

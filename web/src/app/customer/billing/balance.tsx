@@ -83,12 +83,17 @@ export function useBalance(workspace: string, moved: string) {
     const seen = () => {
       if (document.visibilityState !== "hidden") void look();
     };
+    const kept = (e: PageTransitionEvent) => {
+      if (e.persisted) seen();
+    };
     document.addEventListener("visibilitychange", seen);
+    window.addEventListener("pageshow", kept);
     void look();
     return () => {
       gone = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("pageshow", kept);
     };
   }, [workspace, moved, asked]);
   return { balance, failed, again };

@@ -1,6 +1,7 @@
 import * as React from "react";
 import Link from "next/link";
 
+import { BEFORE } from "@/content/before-switches";
 import {
   CONNECTION,
   CONNECTION_OF_A_MAC,
@@ -16,15 +17,13 @@ type Row = [what: string, text: string];
 
 const { memory, memoryInUse, withXcode, withoutXcode, android } = MAC_NEEDS;
 
-const MAC: Row[] = [
+// `switches`: see programHasSwitches().
+const mac = (switches: boolean): Row[] => [
   [
     "What runs on it",
     "Apps of people whom you do not know: your Mac builds them, or runs them on a phone that a customer uses in the browser. Each one runs in a closed virtual machine, which is deleted afterwards. You are asked first, and a no leaves all of it off.",
   ],
-  [
-    "What it needs",
-    `It needs ${MAC_NEEDS_WORDS}`,
-  ],
+  ["What it needs", switches ? `It needs ${MAC_NEEDS_WORDS}` : BEFORE.macNeeds],
   [
     "What you earn",
     `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
@@ -39,19 +38,25 @@ const MAC: Row[] = [
   ],
 ];
 
-const MAC_DETAILS = [
+const macDetails = (switches: boolean) => [
   `While a build or a phone runs, it takes ${memoryInUse} GB of memory and most of the processors.`,
-  `It keeps ${withXcode.taken} GB of the disk for good for the iPhone, up to ${withoutXcode.taken} GB if Xcode is not on the Mac, and ${android.taken} GB for Android.`,
+  switches
+    ? `It keeps ${withXcode.taken} GB of the disk for good for the iPhone, up to ${withoutXcode.taken} GB if Xcode is not on the Mac, and ${android.taken} GB for Android.`
+    : BEFORE.macDisk,
   "The work uses your internet line, but it reaches neither your Mac nor the other devices in your home.",
-  "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights. For Android, Apple's Rosetta is installed too, under Apple's licence.",
-  CONNECTION_OF_A_MAC,
+  switches
+    ? "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights. For Android, Apple's Rosetta is installed too, under Apple's licence."
+    : BEFORE.macTools,
+  switches ? CONNECTION_OF_A_MAC : BEFORE.macConnection,
 ];
 
-const OTHERS: Row[] = [
-  ["What runs on it", `Nothing yet. ${CONNECTION}`],
+const others = (switches: boolean): Row[] => [
+  ["What runs on it", switches ? `Nothing yet. ${CONNECTION}` : BEFORE.connection],
   [
     "What you earn",
-    `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`,
+    switches
+      ? `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`
+      : BEFORE.othersEarn,
   ],
 ];
 
@@ -63,16 +68,18 @@ export function Conditions({
   system,
   folded,
   download,
+  switches,
 }: {
   system: SystemId;
   folded: boolean;
   /** Whether there is a file to download too. */
   download: boolean;
+  switches: boolean;
 }) {
   const words = (
     <>
       <dl className="space-y-3">
-        {(system === "mac" ? MAC : OTHERS).map(([what, text]) => (
+        {(system === "mac" ? mac : others)(switches).map(([what, text]) => (
           <div key={what} className="sm:grid sm:grid-cols-[8.5rem_1fr] sm:gap-4">
             <dt className="font-medium">{what}</dt>
             <dd className="text-muted-foreground">{text}</dd>
@@ -85,7 +92,7 @@ export function Conditions({
             Memory, disk and your internet line
           </summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
-            {MAC_DETAILS.map((line) => (
+            {macDetails(switches).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>

@@ -21,6 +21,7 @@ import {
   type MachineWatch,
 } from "@/lib/use-machine-watch";
 import { cn } from "@/lib/utils";
+import { BEFORE } from "@/content/before-switches";
 import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { Conditions } from "./conditions";
 
@@ -36,11 +37,14 @@ export function AddMachine({
   initialSystem,
   installation,
   macDownload = "",
+  switches = false,
 }: {
   initialSystem: SystemId;
   installation: Installation;
   /** The installer for a Mac, see macDownloadUrl(). It connects by /connect, with no command. */
   macDownload?: string;
+  /** See programHasSwitches(). */
+  switches?: boolean;
 }) {
   const [system, setSystem] = React.useState<SystemId>(initialSystem);
   const [issued, setIssued] = React.useState<IssuedCommand | null>(null);
@@ -102,7 +106,12 @@ export function AddMachine({
         </div>
       </fieldset>
 
-      <Conditions system={system} folded={issued !== null} download={download !== ""} />
+      <Conditions
+        system={system}
+        folded={issued !== null}
+        download={download !== ""}
+        switches={switches}
+      />
 
       {download && !issued ? (
         <section aria-labelledby="download-heading" className="space-y-3">
@@ -179,7 +188,7 @@ export function AddMachine({
           >
             <Status watch={watch} />
           </div>
-          {watch.end === "online" ? <NextSteps system={system} /> : null}
+          {watch.end === "online" ? <NextSteps switches={switches} system={system} /> : null}
           <div className="flex flex-wrap items-center gap-3">
             {watch.end === "online" ? (
               <Button asChild>
@@ -309,7 +318,7 @@ function Status({
 }
 
 /** What the program does from here on, and how to stop it. */
-function NextSteps({ system }: { system: SystemId }) {
+function NextSteps({ system, switches }: { system: SystemId; switches: boolean }) {
   const { stop, remove } = SYSTEMS.find((s) => s.id === system)!;
   return (
     <div className="rounded-md border border-border bg-card p-4 text-sm">
@@ -321,7 +330,9 @@ function NextSteps({ system }: { system: SystemId }) {
           do now and what is missing.
         </p>
       ) : null}
-      <p className="mt-2 text-muted-foreground">{system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}</p>
+      <p className="mt-2 text-muted-foreground">
+        {!switches ? BEFORE.connection : system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}
+      </p>
       <p className="mt-2 text-muted-foreground">
         To stop it until the machine starts again, or to remove it for good, run
         one of these on the machine

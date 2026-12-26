@@ -162,7 +162,7 @@ describe("AddMachine", () => {
   });
 
   it("says what the machine does from now on and how to stop it", async () => {
-    render(<AddMachine initialSystem="win" installation={IOGRID} />);
+    render(<AddMachine initialSystem="win" installation={IOGRID} switches />);
     await click(/get the command/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
@@ -179,9 +179,25 @@ describe("AddMachine", () => {
     expect(document.body).not.toHaveTextContent(/prepares itself|virtual machine/);
   });
 
+  // Until the installers fetch a program with the switches.
+  it("promises no switch that the program does not have", async () => {
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    const on = "The machine passes on customers' internet traffic as long as the program runs";
+    const box = screen.getByRole("region", { name: "Before you begin" });
+    expect(box).toHaveTextContent("90 GB of free space; 125 GB if Xcode is not on it. A smaller Mac earns nothing today.");
+    expect(box).toHaveTextContent(on);
+    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    expect(screen.getByRole("region", { name: "Before you begin" })).toHaveTextContent(on);
+    await click(/get the command/i);
+    states.id1 = { state: "online", name: "Desk" };
+    await pass(5_000);
+    expect(screen.getByText("What happens now").parentElement).toHaveTextContent(on);
+    expect(document.body).not.toHaveTextContent(/switch|0\.1\.7|Android|not open yet/);
+  });
+
   // installer/install.sh asks for the yes, see ask_about_ios there.
   it("says on a Mac what its owner agrees to, before there is a command", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} switches />);
     const box = screen.getByRole("region", { name: "Before you begin" });
     for (const words of [
       /Apps of people whom you do not know/,
@@ -220,7 +236,7 @@ describe("AddMachine", () => {
 
   it("offers a file for the Mac first, once there is one", async () => {
     const file = "https://releases.example/latest/iogrid.pkg";
-    render(<AddMachine initialSystem="mac" installation={IOGRID} macDownload={file} />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} macDownload={file} switches />);
     expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", file);
     expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
     expect(document.body).toHaveTextContent("With the download or the command you accept");

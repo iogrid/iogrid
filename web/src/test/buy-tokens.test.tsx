@@ -568,6 +568,157 @@ describe("coming back from the page of Ping", () => {
   });
 });
 
+describe("an order that is paid in another tab", () => {
+  const books = (grid: number, lines: object[] = []) => ({
+    available: String(grid * GRID),
+    reserved: "0",
+    frozen: false,
+    price_per_minute: String(GRID / 2),
+    low: false,
+    lines,
+  });
+  const LINE = { id: 1, kind: "topup", amount: String(50 * GRID), at: now, topup: OWN };
+  const added = () => top("added", { id: OWN, added: String(50 * GRID) });
+  const way = () => screen.queryByRole("link", { name: "Continue to the payment" });
+  const turns = (to: "hidden" | "visible") => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(to);
+    return act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+  /** An answer that comes when the test wants it. */
+  const late = () => {
+    let come!: (value: object) => void;
+    const answer = new Promise<object>((resolve) => (come = resolve));
+    return { answer, comes: (value: object) => act(async () => come(value)) };
+  };
+  /** What stood on the page after each change of it: the balance, and what is said of the order. */
+  const watch = () => {
+    const stood: string[] = [];
+    const look = () => {
+      const said = `${screen.queryByTestId("available")?.textContent}, ${panel()?.dataset.state ?? "no open order"}`;
+      if (stood.at(-1) !== said) stood.push(said);
+    };
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    look();
+    return stood;
+  };
+  const begins = async () => {
+    vi.useFakeTimers();
+    topups.mockResolvedValue(shop([waiting()]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toHaveTextContent("Not paid yet");
+    expect(way()).toHaveAttribute("href", PAY);
+    return watch();
+  };
+
+  it("is no open order any more as soon as the balance has its tokens, though the list of orders comes later", async () => {
+    const stood = await begins();
+    const list = late();
+    topups.mockReturnValue(list.answer);
+    balance.mockResolvedValue(books(150, [LINE]));
+    await passes(20_000);
+    expect(stood).toEqual(["100 GRID, waiting", "150 GRID, no open order"]);
+    expect(way()).toBeNull();
+    expect(screen.getAllByTestId("line")).toHaveLength(1);
+    expect(screen.queryByTestId("top-up")).toBeNull();
+    await list.comes(shop([added()]));
+    await passes(0);
+    expect(stood).toHaveLength(2);
+  });
+
+  it("asks for the rest at once when the balance knows first, and says it to whoever is back from Ping", async () => {
+    address = `topup=${OWN}`;
+    const stood = await begins();
+    balance.mockResolvedValue(books(150, [LINE]));
+    const list = late();
+    await passes(19_000);
+    topups.mockClear();
+    topups.mockReturnValue(list.answer);
+    await passes(1_000);
+    expect(topups).toHaveBeenCalled();
+    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+    await list.comes(shop([{ ...added(), test: true }]));
+    await passes(0);
+    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+    expect(panel()).toHaveTextContent("It was a test payment");
+    expect(stood).toEqual(["100 GRID, waiting", "150 GRID, added"]);
+  });
+
+  it("is not called added before the balance has its tokens, and nobody can pay it again meanwhile", async () => {
+    const stood = await begins();
+    const money = late();
+    balance.mockReturnValue(money.answer);
+    topups.mockResolvedValue(shop([added()]));
+    await passes(6_000);
+    expect(panel()).toHaveTextContent("Your payment is being confirmed");
+    expect(way()).toBeNull();
+    await money.comes(books(150, [LINE]));
+    expect(stood).toEqual(["100 GRID, waiting", "100 GRID, checking", "150 GRID, no open order"]);
+  });
+
+  it("is called added when the balance cannot be read", async () => {
+    address = `topup=${OWN}`;
+    await begins();
+    balance.mockRejectedValue(new ApiError(503, "unavailable", ""));
+    topups.mockResolvedValue(shop([added()]));
+    await passes(6_000);
+    expect(panel()).toHaveTextContent("50 GRID were added.");
+    expect(panel()).not.toHaveTextContent("You have");
+    expect(screen.getByText(/These numbers are not the newest/)).toBeInTheDocument();
+  });
+
+  it("does not take an old purchase for a new one when its line is too old to be listed", async () => {
+    vi.useFakeTimers();
+    const old = top("added", { id: "old", added: String(50 * GRID) });
+    topups.mockResolvedValue(shop([waiting(), old]));
+    render(<Billing />);
+    await passes(0);
+    const money = late();
+    balance.mockReturnValue(money.answer);
+    topups.mockResolvedValue(shop([added(), old]));
+    await passes(6_000);
+    expect(screen.getByTestId("top-up")).toHaveTextContent("In your balance");
+    expect(panel()).toHaveAttribute("data-state", "checking");
+  });
+
+  it.each([
+    ["he comes back to this tab", () => turns("visible")],
+    ["the browser shows the page as it was", () => act(async () => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })))],
+  ])("cannot be paid until our service has looked for its payment, when %s", async (_, back) => {
+    await begins();
+    if (back.toString().includes("visible")) {
+      await turns("hidden");
+      expect(way(), "already when he goes").not.toHaveAttribute("href");
+    }
+    const list = late();
+    topups.mockClear();
+    balance.mockClear();
+    topups.mockReturnValue(list.answer);
+    await back();
+    expect(topups.mock.calls[0]![0], "it reads the payment at Ping").toContain(`&returned=${OWN}`);
+    expect(balance).toHaveBeenCalledOnce();
+    expect(way()).toHaveAttribute("aria-disabled", "true");
+    expect(way()).not.toHaveAttribute("href");
+    expect(panel()).toHaveTextContent("please do not pay again");
+    await list.comes(shop([waiting()]));
+    expect(way()).toHaveAttribute("href", PAY);
+    expect(way()).toHaveAttribute("aria-disabled", "false");
+    expect(panel()).toHaveTextContent("We have no payment for 50 GRID for $4.00 yet.");
+  });
+
+  it("cannot be paid while there is no answer", async () => {
+    await begins();
+    topups.mockRejectedValue(new ApiError(503, "unavailable", ""));
+    await passes(6_000);
+    expect(panel()).toHaveTextContent("Not paid yet");
+    expect(way()).not.toHaveAttribute("href");
+    topups.mockResolvedValue(shop([waiting()]));
+    await passes(20_000);
+    expect(way()).toHaveAttribute("href", PAY);
+  });
+});
+
 describe("an order that is not wanted any more", () => {
   const cancel = async () => fireEvent.click(await screen.findByRole("button", { name: "Cancel this order" }));
 

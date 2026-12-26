@@ -105,7 +105,8 @@ ask_about_ios
 # What "configure" does with the answer.
 [ -z "\$IOGRID_IOS_RUNNER" ] || echo "ios_runner = \"\$IOGRID_IOS_RUNNER\"" >"\$STATE/config.toml"
 get_vm_tools
-[ -z "\$IOS_HINT" ] || say "\$IOS_HINT"
+hint=\$(ios_hint)
+[ -z "\$hint" ] || say "\$hint"
 EOF
     rm -f "$work/question"
     # As "curl | sh" runs it: the shell of the system, not bash.
@@ -160,6 +161,20 @@ for word in "do not know" "8 GB of memory" "closed virtual machine" "administrat
 done
 if grep -q 'Nobody can order\|GB free' "$work/question"; then fail "the question: $(cat "$work/question")"; fi
 case "$said" in *"so it earns nothing"*"iogridd connect"*) ;; *) fail "it does not say how to switch them on" ;; esac
+# A program without the third service has neither that word nor a switch for the network.
+knows=0
+run darwin-arm64 26 16 "" n ""
+case "$said" in
+    *"iogridd connect"*) fail "it names a command that its program does not have" ;;
+    *"so it earns nothing"*"IOGRID_IOS_RUNNER=tart"*) ;;
+    *) fail "it does not say how to switch them on: $said" ;;
+esac
+run darwin-arm64 26 8 "" - ""
+case "$said" in
+    *"needs 16 GB of memory, and this Mac has 8. Today it earns nothing."*) ;;
+    *) fail "a program without the switch: $said" ;;
+esac
+knows=1
 run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"

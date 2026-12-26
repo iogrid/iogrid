@@ -166,23 +166,23 @@ describe("PairedMachinesCard", () => {
   });
   it.each<[string, ProviderRef, RegExp, boolean]>([
     ["too little memory", host({ totalMemoryMib: "8192" }),
-      /needs 16 GB of memory, and this Mac has 8\. It is ready for sharing its network/, false],
+      /needs 16 GB of memory, and this Mac has 8\. Today it earns nothing/, false],
     ["an Intel processor", host({ architecture: "ARCHITECTURE_AMD64" }),
-      /needs an Apple chip, and this Mac has none\. It is ready for sharing its network/, false],
+      /needs an Apple chip, and this Mac has none\. Today it earns nothing/, false],
     ["an old macOS", host({ osVersion: "macOS 14.6 Sonoma" }),
-      /needs macOS 15 or newer, and this Mac has 14\. It is ready for .*update macOS/, true],
-    ["a no to builds", host({}), /switched off on it.*To switch it on, click the ioGrid icon.*run this on the Mac/, true],
+      /needs macOS 15 or newer, and this Mac has 14\. Today it earns nothing.*update macOS/, true],
+    ["a no to builds", host({}), /switched off on it.*To switch it on, run this on the Mac/, true],
     ["a no to builds, and nothing known of the Mac", { ...mac, capabilities: lent, hostInfo: { platform: "PLATFORM_MACOS" } },
       /switched off on it/, true],
-    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /needs a Mac with an Apple chip.*It is ready for sharing its network/, false],
+    ["no Mac", host({ platform: "PLATFORM_LINUX" }), /needs a Mac with an Apple chip.*Today it earns nothing/, false],
   ])("never shows a machine that earns nothing as one that takes orders: %s", (_, provider, why, command) => {
     const page = show(provider);
-    const small = /is ready for/.test(why.source);
+    const small = /Today it earns/.test(why.source);
     expect(badge()).toHaveTextContent(small ? /^Connected$/ : /^Online, earns nothing$/);
     expect(badge()).toHaveAttribute("data-status", small ? "neutral" : "waits");
     expect(page).toHaveTextContent("Customers can use it for internet traffic, which is not paid yet.");
     expect(page).toHaveTextContent(why);
-    expect(page).not.toHaveTextContent(/Takes orders/);
+    expect(page).not.toHaveTextContent(/Takes orders|not open yet/);
     if (command) {
       expect(screen.getByTestId("install-command")).toHaveTextContent(
         `curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`,
@@ -191,6 +191,17 @@ describe("PairedMachinesCard", () => {
     } else {
       expect(screen.queryByTestId("install-command")).toBeNull();
     }
+  });
+
+  // Its program has a switch for the connection, and that is off.
+  it.each([
+    ["8192", /^Connected$/, "this Mac has 8. It is ready for sharing its network; that is not open yet"],
+    ["24576", /^Takes no orders$/, "To switch it on, click the ioGrid icon at the top of its screen."],
+  ])("says of one with the switches what it is ready for: %s MiB", (totalMemoryMib, label, text) => {
+    const page = show({ ...host({ totalMemoryMib, daemonVersion: "0.1.7" }), capabilities: {} });
+    expect(badge()).toHaveTextContent(label);
+    expect(page).toHaveTextContent(text);
+    expect(page).not.toHaveTextContent("Customers can use it");
   });
 
   it("says so when it lends nothing at all", () => {
