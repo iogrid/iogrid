@@ -42,6 +42,22 @@ export function lineName(line: BalanceLine): string {
   }
 }
 
+const TITLES: Record<string, string> = {
+  grant: "Present",
+  topup: "Payment",
+  takeback: "Payment",
+  storage: "Phones",
+  send: "Sent",
+  send_back: "Came back",
+  earned: "Mac",
+};
+
+/** The same in one word, for Home. */
+export function lineTitle(line: BalanceLine): string {
+  if (line.kind === "close" || line.kind === "refund") return line.phone ? "Phone" : "Build";
+  return TITLES[line.kind] ?? "Changed";
+}
+
 interface Row {
   at: string;
   line?: BalanceLine;

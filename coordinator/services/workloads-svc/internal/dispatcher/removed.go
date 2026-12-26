@@ -21,10 +21,11 @@ func (d *D) Removed(ctx context.Context, providerID string) bool {
 
 // Allowed says whether the stream of a machine may stay, and whether it gets new traffic. It may not
 // stay when the owner has removed the machine, or when it has to get a new version of our program
-// at once (docs/adr/0012). If it has to get one before it takes new orders, what it has goes on.
+// at once (docs/adr/0012). If it has to get one before it takes new orders, or its owner has paused
+// it, what it has goes on. If nobody can say it now, it stays, and what held it back last goes on to.
 func (d *D) Allowed(ctx context.Context, providerID string) (stays, takesNew bool) {
 	t, err := d.trust(ctx, providerID)
-	return err != nil || !t.Removed && !t.Cut, err != nil || t.MustHave == ""
+	return err != nil || !t.Removed && !t.Cut, t.nothingNew() == ""
 }
 
 // Check is Allowed for a stream that is open. If nobody can say it now, all stays as it is.
@@ -39,7 +40,7 @@ func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	c.NothingNew = t.MustHave != ""
+	c.NothingNew = t.nothingNew() != ""
 	return true
 }
 

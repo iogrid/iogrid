@@ -1,6 +1,5 @@
 import * as React from "react";
 
-import { Logo } from "@/components/marketing-rich/Nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 const target = "inline-flex min-h-11 min-w-11 items-center rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
@@ -37,5 +36,38 @@ export function VisitorPage({ children }: { children: React.ReactNode }) {
         </nav>
       </footer>
     </div>
+  );
+}
+
+function Logo() {
+  return (
+    <svg
+      width="28"
+      height="28"
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+    >
+      <g stroke="#4257F5" strokeWidth="2.5" strokeLinecap="round">
+        <line x1="32" y1="10" x2="51.05" y2="21" />
+        <line x1="51.05" y1="21" x2="51.05" y2="43" />
+        <line x1="51.05" y1="43" x2="32" y2="54" />
+        <line x1="32" y1="54" x2="12.95" y2="43" />
+        <line x1="12.95" y1="43" x2="12.95" y2="21" />
+        <line x1="12.95" y1="21" x2="32" y2="10" />
+        <line x1="32" y1="10" x2="32" y2="54" strokeOpacity="0.55" />
+        <line x1="51.05" y1="21" x2="12.95" y2="43" strokeOpacity="0.55" />
+        <line x1="12.95" y1="21" x2="51.05" y2="43" strokeOpacity="0.55" />
+      </g>
+      <g fill="#4257F5">
+        <circle cx="32" cy="10" r="3.5" />
+        <circle cx="51.05" cy="21" r="3.5" />
+        <circle cx="51.05" cy="43" r="3.5" />
+        <circle cx="32" cy="54" r="3.5" />
+        <circle cx="12.95" cy="43" r="3.5" />
+        <circle cx="12.95" cy="21" r="3.5" />
+      </g>
+      <circle cx="32" cy="32" r="4.5" fill="#2EC78B" />
+    </svg>
   );
 }

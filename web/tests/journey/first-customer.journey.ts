@@ -54,18 +54,21 @@ test.afterEach(async ({}, info) => {
 });
 test.afterAll(() => grid?.stop());
 
+/** The website and the admin app have a door each. */
+const atAdmin = (page: Page) => page.url().startsWith(grid.adminUrl);
+
 async function fillIn(page: Page, email: string) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send magic link" }).click();
+  await page.getByLabel(atAdmin(page) ? "Email" : "Your mail address").fill(email);
+  await page.getByRole("button", { name: atAdmin(page) ? "Send magic link" : "Send me the link" }).click();
 }
 
 /** Asks for a link on the sign-in page and returns it from the mail. */
 async function askForLink(page: Page, url: string, email: string) {
   const before = grid.mail.mails.length;
   await page.goto(url);
-  await expect(page).toHaveURL(/\/account\?callbackUrl=/);
+  await expect(page).toHaveURL(atAdmin(page) ? /\/account\?callbackUrl=/ : /\/in\?to=/);
   await fillIn(page, email);
-  await page.waitForURL(/verify-request/);
+  await page.waitForURL(atAdmin(page) ? /verify-request/ : /\/in\?.*type=email/);
   return grid.link(email, WEB_LINK, before);
 }
 
@@ -200,7 +203,7 @@ test("a second person in the same browser sees nothing of the first", async () =
   await page.goto(`${grid.webUrl}/account`);
   const arrive = await slowAccountPage(page.context(), FIRST);
   await page.getByRole("button", { name: "Sign out" }).first().click();
-  await expect(page).toHaveURL(`${grid.webUrl}/signed-out`);
+  await expect(page).toHaveURL(`${grid.webUrl}/`);
   await arrive(); // the sign-out holds: the next page asks for a sign-in
 
   const own = await signIn(page.context(), SECOND);
@@ -285,11 +288,11 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
   const page = await (await browser.newContext()).newPage();
   const before = grid.mail.mails.length;
   await page.goto(`${grid.webUrl}/home`);
-  await page.getByLabel("Email").pressSequentially(letters);
-  expect(await page.getByLabel("Email").inputValue()).toBe(asDNS);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
-  await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+  await page.getByLabel("Your mail address").pressSequentially(letters);
+  expect(await page.getByLabel("Your mail address").inputValue()).toBe(asDNS);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
+  await expect(page.getByRole("heading", { name: "Look in your mail." })).toBeVisible();
   await openLink(page, await grid.link(asDNS, WEB_LINK, before));
   await expect(page.getByTestId("balance")).toBeVisible();
   const id = await userId(page);
@@ -462,7 +465,7 @@ test("an address gets so many links an hour at each door, and none uses up anoth
   await expect(alert).not.toHaveAttribute("data-read");
   expect([mailsTo(), mailsTo("+")]).toEqual([2 * LINKS_AN_HOUR, 2 * LINKS_AN_HOUR]);
   await fillIn(page, OTHER_ADDRESS);
-  await page.waitForURL(/verify-request/);
+  await page.waitForURL(/\/in\?.*type=email/);
 });
 
 test("a person who does not wait for the answer gets the mail, and one count for it", async () => {
@@ -875,7 +878,7 @@ test("back on a device without a session, the page says what became of the payme
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
     const main = page.locator("main");
-    await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
+    await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/in?${new URLSearchParams({ to: way })}`);
     await expect(main.getByRole("status")).toContainText(says);
     await expect(main).not.toContainText(/private beta|247|\$/);
     await forCustomers(page, ["main"]);
@@ -1135,6 +1138,8 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
   // It stands in the bar of the page with his Macs, and leads to the balance. Nothing is bought yet.
   await page.goto(`${grid.webUrl}/macs`);
   await expect(bar).toHaveText("17");
+  await expect(page.getByTestId("earned")).toContainText("17 GRID");
+  await expect(page.getByRole("list", { name: "What ran on it" }).getByRole("listitem")).toHaveText([/An app was built.*, 40 minutes\+17$/]);
   await bar.click();
   await expect(page).toHaveURL(billingPage());
   await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
@@ -1165,11 +1170,11 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
     await expect(path === "/home" ? page.getByTestId("balance") : bar, path).toHaveText("117");
     await fitsAPhone(page);
   }
+  // The public page is for strangers: it leads him inside, to the same number.
   await page.goto(grid.webUrl);
-  const mine = page.getByRole("region", { name: "Your account" });
-  await expect(mine).toContainText(HAS_A_MAC);
-  await expect(mine.getByRole("link", { name: "Your wallet: 117 GRID" })).toBeVisible();
-  await mine.getByRole("link", { name: "Buy tokens" }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/home`);
+  await expect(page.getByTestId("balance")).toHaveText("117");
+  await page.goto(billingPage());
   await expect(page.getByTestId("buy-tokens")).toBeVisible();
 
   // In the workspace of somebody else there is what that has, and no word of what he earned but where it is.

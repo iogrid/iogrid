@@ -62,11 +62,10 @@ function readyLink(address: string, hours = "24", landing = "/home", file = path
 /** Asks for a link by mail on the page where somebody lands who opens /home. */
 async function askForLink(page: Page, email: string) {
   await page.goto(`${grid.webUrl}/home`);
-  if (page.url().includes("/beta")) await page.getByRole("link", { name: "I have an invitation: sign in" }).click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
-  await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
+  await expect(page.getByRole("heading", { name: "Look in your mail." })).toBeVisible();
   return page.locator("main").innerText();
 }
 
@@ -77,16 +76,16 @@ const signedOut = async (page: Page) => {
   expect(own.status(), await own.text()).toBe(401);
   // With a cookie from before, the page itself leads away, and names itself.
   await page.goto(`${grid.webUrl}/balance`);
-  await expect(page).toHaveURL(/\/(account|beta)\?callbackUrl=%2Fbalance$/);
+  await expect(page).toHaveURL(/\/in\?to=%2Fbalance$/);
   await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
-  for (const at of ["home", "macs", "macs/new", "phones", "builds", "you"]) {
+  for (const at of ["home", "macs", "macs/new/get", "phones", "builds", "you"]) {
     await page.goto(`${grid.webUrl}/${at}`);
-    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at.replace("/", "%2F")}$`));
+    await expect(page).toHaveURL(new RegExp(`/in\\?to=%2F${at.replaceAll("/", "%2F")}$`));
   }
   // The window of a phone stands outside of them all.
   const phone = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;
   await page.goto(`${grid.webUrl}${phone}`);
-  await expect(page).toHaveURL((url) => ["/account", "/beta"].includes(url.pathname) && url.searchParams.get("callbackUrl") === phone);
+  await expect(page).toHaveURL((url) => url.pathname === "/in" && url.searchParams.get("to") === phone);
   // Nor does he buy without the page, at the website or behind it.
   const [some] = await inside("identity", (sql) => sql`SELECT id FROM workspaces LIMIT 1`);
   const data = { id: crypto.randomUUID(), workspace_id: some!.id, units: 10 };
@@ -246,23 +245,23 @@ test("who is invited buys tokens, with nothing but the ready link", async () => 
   await expect(elsewhere.getByRole("heading", { name: "Thank you." })).toBeVisible();
   await expect(elsewhere.getByText("10 GRID are in your balance.")).toBeVisible();
   await elsewhere.locator("main").getByRole("link", { name: "Sign in" }).click();
-  await expect(elsewhere).toHaveURL(/\/account\?callbackUrl=/);
-  await expect(elsewhere.getByLabel("Email")).toBeVisible();
+  await expect(elsewhere).toHaveURL(/\/in\?to=/);
+  await expect(elsewhere.getByLabel("Your mail address")).toBeVisible();
   await elsewhere.context().close();
 });
 
-test("he signs out at once, and the page says so", async () => {
+test("he signs out at once, and is outside", async () => {
   const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
   await page.goto(`${grid.webUrl}/balance`);
   await page.getByRole("link", { name: /^You, / }).click();
   await expect(page.getByRole("region", { name: "How you sign in" })).toContainText(AGENT);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "You are signed out." })).toBeVisible();
-  await expect(page).toHaveURL(/\/signed-out$/);
+  await expect(page.getByRole("heading", { name: "A phone in your browser." })).toBeVisible();
+  await expect(page).toHaveURL(`${grid.webUrl}/`);
   expect(await session(page)).toBeUndefined();
-  await page.locator("main").getByRole("link", { name: "Sign in again" }).click();
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByLabel("Email")).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/in$/);
+  await expect(page.getByLabel("Your mail address")).toBeVisible();
   await page.context().close();
 });
 

@@ -480,7 +480,7 @@ test("the preview of a messenger tells nothing, and everybody gets the same page
   for (const [address, title] of [["/install/b", "Your app is ready for your phone"], ["/install/i", "Somebody shares an app with you"]] as const) {
     const pages = await Promise.all([userAgent, "WhatsApp/2.24", "curl/8"].map((who) => get(address, { "user-agent": who })));
     for (const { status, body } of pages) {
-      expect(status, address).toBe(200); // although the rest leads to /beta, and without a redirect
+      expect(status, address).toBe(200); // although the rest leads to the sign-in, and without a redirect
       expect(body).toContain(`<title>${title}</title>`);
       expect(body).toContain(`<meta property="og:title" content="${title}"/>`);
       expect(body).toContain('<meta name="robots" content="noindex, nofollow"/>');
@@ -493,7 +493,7 @@ test("the preview of a messenger tells nothing, and everybody gets the same page
     }));
     for (const o of others) expect(o).toEqual(one);
   }
-  expect((await get("/home")).leadsTo).toMatch(/\/beta\?callbackUrl=%2Fhome$/);
+  expect((await get("/home")).leadsTo).toMatch(/\/in\?to=%2Fhome$/);
 
   // All else below /install/ is no page for a link, and the files of the installer stay what they are.
   for (const address of ["/install/x", "/install/b/x", "/install/B", "/install/b%23abc", "/install/macos"]) {

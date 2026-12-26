@@ -2,8 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { HasSession } from "@/components/enter-button";
-import { Nav } from "@/components/marketing-rich/Nav";
+import { EnterWord, HasSession } from "@/components/enter-button";
 import { landing } from "@/lib/landing";
 
 vi.mock("next/navigation", async (real) => ({ ...(await real<object>()), usePathname: () => "/" }));
@@ -13,15 +12,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it("the home page has the way to the sign-in, and says so when somebody is signed in", () => {
-  const { unmount } = render(<Nav />);
-  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/account?callbackUrl=%2Fhome");
-  expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/welcome");
-  expect(screen.getByRole("link", { name: "Become a provider" })).toHaveAttribute("href", "/providers");
+it("a public page has the way to the sign-in, and further in for whoever is signed in", () => {
+  const { unmount } = render(<EnterWord />);
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/in");
   unmount();
-  render(<HasSession value={true}><Nav /></HasSession>);
+  render(<HasSession value={true}><EnterWord /></HasSession>);
   expect(screen.getByRole("link", { name: "Open ioGrid" })).toHaveAttribute("href", "/home");
-  for (const name of ["Sign in", "Get started", "Become a provider"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
 });
 
 it.each([

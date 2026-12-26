@@ -226,6 +226,8 @@ type MachineProgram struct {
 	// Wanted is what we want there now, and Refused: until then it gets no orders.
 	Wanted  *programAnswer `json:"wanted,omitempty"`
 	Refused bool           `json:"refused"`
+	// PausedAt: since then its owner has paused it on the website.
+	PausedAt *time.Time `json:"paused_at,omitempty"`
 }
 
 func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) MachineProgram {
@@ -237,6 +239,9 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 		out.SeenAt = p.SaidAt
 	}
 	out.Silent = now.Sub(out.SeenAt) > silentAfter
+	if !p.PausedAt.IsZero() {
+		out.PausedAt = &p.PausedAt
+	}
 	if p.SaidAt.IsZero() {
 		out.State = "old"
 	} else {

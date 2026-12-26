@@ -70,7 +70,7 @@ func TestGetPairing_FollowsTheToken(t *testing.T) {
 				t.Fatalf("paired: %v, %v", got, err)
 			}
 
-			if err := h.Store.UpdateLastSeen(context.Background(), p.GetId().GetValue(), time.Now().Add(time.Second)); err != nil {
+			if _, err := h.Store.UpdateLastSeen(context.Background(), p.GetId().GetValue(), time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			if got, err = getPairing(h, "owner-1", id); err != nil || !got.GetOnline() {

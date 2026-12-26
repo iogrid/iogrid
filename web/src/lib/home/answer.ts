@@ -1,11 +1,12 @@
 import { ApiError } from "@/lib/api";
 import { protoTimestampToMillis } from "@/lib/format";
-import { isMac, machineName, machineNow, type MacState } from "@/lib/machine";
+import { doesPhones, isMac, isOlder, machineName, machineNow, sharesConnection, traffic, type MachineNow, type MacState } from "@/lib/machine";
 import type { Phones } from "@/lib/phones";
 import type {
   CustomerBalance,
   CustomerCredit,
   GetCurrentStateResponse,
+  MachineProgram,
   OwnerEarnings,
   ProviderDashboard,
   ProviderRef,
@@ -22,7 +23,8 @@ export type Part = "balance" | "earnings" | "macs" | "phones";
 /** "refused": not for whoever asks, so what was known before is not for him either. */
 export type Missing = Partial<Record<Part, "refused" | "silent">>;
 
-export interface HomeMac {
+/** One machine: what it is, what it does now, and why. */
+export interface HomeMac extends Omit<MachineNow, "state"> {
   id: string;
   name: string;
   mac: boolean;
@@ -30,10 +32,37 @@ export interface HomeMac {
   state: MacState | "works";
   /** When it was heard of the last time. */
   seen?: string;
-  /** Why it is so, where the word alone does not say it. */
-  why?: string;
   /** What runs on it now. */
   now: RunningNow[];
+  about: MacFacts;
+}
+
+/** The rest of it, for its own page. */
+export interface MacFacts {
+  /** The name that its network gave it, where its owner would not know it by that. */
+  technical?: string;
+  system?: string;
+  chip?: string;
+  processors?: number;
+  /** In GB. */
+  memory?: number;
+  /** Of the ioGrid program. */
+  version?: string;
+  added?: string;
+  /** What it may do for others. */
+  does: { iphone: boolean; android: boolean; connection: boolean };
+  /** It hears what its owner switches off here. */
+  hears: boolean;
+  /** Its program is from before the switches. */
+  older: boolean;
+  /** In percent. */
+  load?: { processors: number; memory: number };
+  /** Bytes in this month. */
+  traffic: number;
+  /** Whether ioGrid has looked at it. Undefined: that is not known. */
+  check?: { checked?: boolean; askedAt?: string | null; answeredAt?: string | null; reason?: string };
+  /** Undefined: that is not known. */
+  program?: MachineProgram;
 }
 
 export interface HomeAnswer {
@@ -102,17 +131,39 @@ async function macs(ask: Ask): Promise<HomeMac[]> {
 
 function oneMac(p: ProviderRef, state: GetCurrentStateResponse | null | undefined, dash: ProviderDashboard): HomeMac {
   const id = p.id?.value ?? "";
-  const says = machineNow(p, state, Date.now(), dash.macs ? (dash.macs[id] ?? null) : undefined);
-  const now = says.off ? [] : (dash.running ?? []).filter((r) => r.provider_id === id);
+  const says = dash.macs ? (dash.macs[id] ?? null) : undefined;
+  const program = dash.programs?.[id];
+  const is = machineNow(p, state, Date.now(), says, program);
+  const now = is.state === "silent" ? [] : (dash.running ?? []).filter((r) => r.provider_id === id);
   const heard = protoTimestampToMillis(p.lastSeenAt);
+  const { name, technical } = machineName(p);
+  const host = p.hostInfo;
+  const usage = is.state === "silent" ? undefined : state?.usage;
   return {
+    ...is,
     id,
-    name: machineName(p).name,
+    name,
     mac: isMac(p),
-    state: now.length > 0 ? "works" : says.state,
+    // A pause, and a stop of ioGrid, stand above what still runs there until its end.
+    state: now.length > 0 && is.state !== "paused" && is.state !== "stopped" ? "works" : is.state,
     seen: heard === null ? undefined : new Date(heard).toISOString(),
-    why: says.why,
     now,
+    about: {
+      technical,
+      system: host?.osVersion || undefined,
+      chip: host?.cpuModel || undefined,
+      processors: host?.cpuLogicalCores || undefined,
+      memory: Math.round(Number(host?.totalMemoryMib ?? 0) / 1024) || undefined,
+      version: host?.daemonVersion || undefined,
+      added: p.registeredAt ?? undefined,
+      does: { ...doesPhones(p), connection: sharesConnection(p, state) },
+      hears: !!says?.hears,
+      older: isOlder(p),
+      load: usage && { processors: usage.cpuPercent ?? 0, memory: usage.memoryPercent ?? 0 },
+      traffic: traffic(state),
+      check: p.buildCheck ?? undefined,
+      program,
+    },
   };
 }
 
@@ -131,7 +182,10 @@ function within<T>(ms: number, answer: Promise<T>): Promise<T> {
 
 const wasRefused = (e: unknown) => e instanceof ApiError && [401, 403, 404].includes(e.status);
 
-/** `person`: whose earnings they shall be. Those of somebody else do not come. */
+/**
+ * `person`: whose earnings they shall be. Those of somebody else do not come. `workspace`: empty when his
+ * workspaces do not answer. His Macs and what they earned belong to the person, so they come all the same.
+ */
 export async function homeOf(ask: Ask, workspace: string, person?: string): Promise<HomeAnswer> {
   const missing: Missing = {};
   const part = <T>(name: Part, ms: number, answer: Promise<T>): Promise<T | null> =>
@@ -139,12 +193,13 @@ export async function homeOf(ask: Ask, workspace: string, person?: string): Prom
       missing[name] = wasRefused(e) ? "refused" : "silent";
       return null;
     });
+  const inIt = <T>(call: () => Promise<T>) => (workspace ? call() : Promise.reject<T>(new Error("no workspace")));
   // Together: what goes from the earnings into the balance in between would be in both, or in none.
   const [has, earned, machines, all] = await Promise.all([
-    part("balance", MONEY, balance(ask, workspace)),
+    part("balance", MONEY, inIt(() => balance(ask, workspace))),
     part("earnings", MONEY, ask<OwnerEarnings>(`/api/v1/provide/earnings${person ? `?person=${person}` : ""}`).then(rightEarnings)),
     part("macs", REST, macs(ask)),
-    part("phones", REST, phones(ask, workspace)),
+    part("phones", REST, inIt(() => phones(ask, workspace))),
   ]);
   return { as_of: new Date().toISOString(), missing, balance: has, earnings: earned, macs: machines, phones: all };
 }

@@ -2,7 +2,7 @@
 
 > **WHAT:** What ioGrid does to protect customers, the homes of people who share a machine, accounts and its own services.
 > **AUTHORITY:** Canon. Each line names the file that does it. A line without a file does not belong here, and neither does a plan.
-> **POINTER:** Threats per kind of work: [`ARCHITECTURE.md`](./ARCHITECTURE.md) §9. Legal risk and acceptable use: [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §6. The same in short for everybody: `/security` on the website.
+> **POINTER:** Threats per kind of work: [`ARCHITECTURE.md`](./ARCHITECTURE.md) §9. Legal risk and acceptable use: [`BUSINESS-STRATEGY.md`](./BUSINESS-STRATEGY.md) §6. The same in short for everybody: `/help` on the website.
 
 Read in the code on 26 December 2026. Whoever changes one of these files changes the line here in the same pull request.
 

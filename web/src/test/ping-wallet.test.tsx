@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
 
@@ -250,7 +251,7 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fbalance" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/in?to=%2Fbalance" });
   });
 
   it("says when there is no answer, and goes on", async () => {
@@ -294,9 +295,12 @@ describe("a Ping wallet on the page Wallet", () => {
   });
 
   it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
-    mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
+    const from = new Date(Date.now() + 600_000).toISOString();
+    mine = { ...has(HIS, { usable: false, usable_at: from }), connects_ping: undefined };
     await show();
-    expect(screen.getByText(/is connected\. For your safety a new wallet waits until \d.* before it is used\. Nothing can be taken from it\.$/)).toBeVisible();
+    // After midnight it names the day too: the words of the page itself are asked for.
+    const waits = `is connected. For your safety a new wallet waits until ${formatWhen(from)} before it is used. Nothing can be taken from it.`;
+    expect(screen.getByText((text) => text.endsWith(waits))).toBeVisible();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });

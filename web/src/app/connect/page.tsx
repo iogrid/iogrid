@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 
-import { ThemeToggle } from "@/components/theme-toggle";
+import { Foot, Skip, TopLine } from "@/design";
 import { auth } from "@/lib/auth";
 import { ConnectMac } from "./connect-mac";
 
 export const metadata: Metadata = {
-  title: { absolute: "Connect this Mac — iogrid" },
+  title: { absolute: "Connect this Mac, ioGrid" },
   robots: { index: false },
 };
 
@@ -19,11 +19,15 @@ export default async function ConnectPage() {
   const user = (await auth())?.user;
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-12 sm:px-6 sm:py-16">
-      <div className="flex justify-end">
-        <ThemeToggle />
+    <>
+      <div className="io">
+        <Skip />
+        <TopLine me={user ? user.name || user.email || "You" : null} bare={!user} />
       </div>
-      <ConnectMac account={user ? { id: user.id ?? "", email: user.email ?? "" } : null} />
-    </main>
+      <main id="page" tabIndex={-1} className="io one outline-none">
+        <ConnectMac account={user ? { id: user.id ?? "", email: user.email ?? "" } : null} />
+        <Foot />
+      </main>
+    </>
   );
 }
