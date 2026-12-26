@@ -56,6 +56,7 @@ export function History({
   network,
   runs = [],
   shown,
+  sure = false,
   changed,
 }: {
   workspace: string;
@@ -65,6 +66,8 @@ export function History({
   network?: string;
   runs?: BalanceRun[];
   shown?: string;
+  /** Nobody has paid what waits for its money. */
+  sure?: boolean;
   changed: (id: string, canceled: boolean) => void;
 }) {
   const [all, setAll] = React.useState(false);
@@ -86,7 +89,7 @@ export function History({
       <ul aria-labelledby="lines" className="divide-y divide-border rounded-md border border-border">
         {open.map((t) => (
           <Order key={t.id} top={t}>
-            {t.state === "waiting" ? <NotPaid workspace={workspace} top={t} changed={(yes) => changed(t.id, yes)} /> : null}
+            {t.state === "waiting" ? <NotPaid workspace={workspace} top={t} sure={sure} changed={(yes) => changed(t.id, yes)} /> : null}
           </Order>
         ))}
         {runs.map((r) => (

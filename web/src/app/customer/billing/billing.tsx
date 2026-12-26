@@ -11,7 +11,7 @@ import { Balance, pricePerMinute, total, useBalance } from "./balance";
 import { BuyTokens } from "./buy-tokens";
 import { History } from "./history";
 import { Current } from "./orders";
-import { onItsWay, useShop } from "./shop";
+import { beside, booked, cameIn, isAhead, onItsWay, useShop } from "./shop";
 import { Wallet } from "./wallet";
 
 /** The tokens of a workspace: what is there, how to buy more, and what became of them. */
@@ -22,7 +22,7 @@ export function Billing() {
 }
 
 function Tokens({ workspace }: { workspace: string }) {
-  const { shop, back, failed, again } = useShop(workspace);
+  const { shop, back, failed, sure, again } = useShop(workspace);
   // The order that was cancelled on this page. The answer to that press is newer than the list.
   const [cancelled, setCancelled] = React.useState("");
   const notice = React.useRef<HTMLParagraphElement>(null);
@@ -30,13 +30,19 @@ function Tokens({ workspace }: { workspace: string }) {
     if (cancelled) notice.current?.focus(); // the button that he pressed is gone
   }, [cancelled]);
 
-  const topups = (shop?.topups ?? []).map((t) =>
-    t.id === cancelled && t.state === "waiting" ? { ...t, state: "given_up" as const } : t,
-  );
+  const orders = shop?.topups ?? [];
   // Changes when a purchase has come into the balance, or has gone out of it again.
-  const moved = topups.map((t) => `${t.added}-${t.taken_back}`).join();
+  const moved = orders.map(cameIn).join();
   const read = useBalance(workspace, moved);
   const { balance } = read;
+  const lines = balance?.books.lines;
+  const topups = orders
+    .map((t) => (t.id === cancelled && t.state === "waiting" ? { ...t, state: "given_up" as const } : t))
+    .map((t) => beside(t, balance, read.failed));
+  const ahead = orders.some((t) => isAhead(t, lines));
+  React.useEffect(() => {
+    if (ahead) again(); // the rest of what there is to say about that payment
+  }, [ahead, again]);
   const wallet = useFresh<OwnerWallet>(WALLET);
 
   // He is busy with his newest order, and with no older one: what became of that is in the list.
@@ -65,7 +71,8 @@ function Tokens({ workspace }: { workspace: string }) {
           key={current.id}
           workspace={workspace}
           top={current}
-          has={balance?.moved === moved ? total(balance) : null}
+          sure={sure}
+          has={balance && (balance.moved === moved || String(booked(current, lines)) === current.added) ? total(balance) : null}
           worth={(amount) => (price > 0n && amount > 0n ? amount / price : 0n)}
           changed={(yes) => changed(current.id, yes)}
         />
@@ -90,10 +97,11 @@ function Tokens({ workspace }: { workspace: string }) {
       <History
         workspace={workspace}
         topups={topups}
-        lines={balance?.books.lines ?? []}
+        lines={lines ?? []}
         network={wallet.value?.network}
         runs={balance?.now?.runs}
         shown={current?.id}
+        sure={sure}
         changed={changed}
       />
     </div>
