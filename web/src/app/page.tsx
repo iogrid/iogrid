@@ -24,7 +24,7 @@ export default function LandingPage() {
             real time. {OWNERS_ARE_PAID}
           </>
         }
-        primaryCta={{ href: "/providers", label: "Become a provider" }}
+        primaryCta={{ href: "/providers", label: "Become a provider, by invitation" }}
         secondaryCta={{ href: "/pricing", label: "Buy services" }}
         rightSlot={<TransparencyDemoEmbed />}
       />
