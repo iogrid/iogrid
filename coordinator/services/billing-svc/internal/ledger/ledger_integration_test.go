@@ -92,16 +92,21 @@ func connect(t *testing.T, dial func(context.Context, string, string) (net.Conn,
 
 func checkSums(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	// A test of older tables ends on the newest: the sums are read with those.
+	if err := db.MigrateUpFS(context.Background(), os.Getenv("DATABASE_URL"), store.Migrations, "migrations"); err != nil {
+		t.Errorf("the newest tables did not come: %v", err)
+		return
+	}
 	rows, err := pool.Query(context.Background(), `
 		SELECT a.workspace_id::text, a.available, a.reserved,
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.reserved) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
-		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back')), 0)::bigint,
-		       coalesce((SELECT sum(h.price * (h.reserved_minutes - h.first_minutes)) FROM credit_hold h
+		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back', 'storage')), 0)::bigint,
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low) - minutes_cost(h.price, h.low_price, h.first_minutes, h.first_low)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
-		       coalesce((SELECT sum(h.price * h.reserved_minutes) FROM credit_hold h
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
-		       coalesce((SELECT sum(h.price * h.charged_minutes) FROM credit_hold h WHERE h.workspace_id = a.workspace_id), 0)::bigint
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.charged_minutes, h.charged_low)) FROM credit_hold h WHERE h.workspace_id = a.workspace_id), 0)::bigint
 		       - coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'refund'), 0)::bigint
 		  FROM credit_account a`)
 	if err != nil {

@@ -22,9 +22,10 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string     // grant, topup, takeback, refund, close: what a build used, or send and send_back
+	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, or send and send_back
 	Amount  int64      // less than nothing for what went out
 	Minutes int        // of a build
+	GB      int        // of storage: so much was kept for a phone on that day
 	Phone   bool       // it was a phone in the browser and no build
 	Test    bool       // nobody paid for it
 	TopUp   *uuid.UUID // the purchase that it is, when he knows it
@@ -56,6 +57,7 @@ func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, err
 		rows, err := tx.Query(ctx, `
 			SELECT e.id, e.created_at, e.kind, e.available + e.reserved,
 			       CASE e.kind WHEN 'close' THEN coalesce(h.charged_minutes, 0) ELSE 0 END,
+			       CASE e.kind WHEN 'storage' THEN split_part(e.why, ' ', 1)::int ELSE 0 END,
 			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false), m.topup_id,
 			       coalesce(right(p.wallet, 4), ''),
 			       CASE WHEN e.kind <> 'send' THEN '' WHEN p.paid_at IS NOT NULL THEN 'arrived'

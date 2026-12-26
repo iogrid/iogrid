@@ -54,6 +54,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"POST /v1/credit/holds/{buildID}/extend":            workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/close":             workload.BuildGateway,
 		"GET /v1/credit/accounts/{workspaceID}":             workload.BuildGateway,
+		"POST /v1/credit/storage":                           workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/refund":            workload.GatewayBFF,
 		"POST /v1/credit/grants":                            workload.GatewayBFF,
 		"POST /v1/credit/accounts/{workspaceID}/freeze":     workload.GatewayBFF,

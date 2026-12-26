@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -75,6 +76,15 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	give := func(amount string) string {
 		return `{"id":"` + grant + `","workspace_id":"` + ws + `","amount":"` + amount + `","by":"op","reason":"trial"}`
 	}
+
+	// A phone of "My phones": its day begins half an hour before, and its data is a little over a GB.
+	phone := strings.TrimSuffix(renewable, "}") + `,"phone_id":"p1"}`
+	began := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Millisecond)
+	since := func(body string) string {
+		return strings.TrimSuffix(body, "}") + `,"started_at":"` + began.Add(-5*time.Second).Format(time.RFC3339Nano) + `","idle_seconds":5}`
+	}
+	today := time.Now().UTC().Format(time.DateOnly)
+	kept := `{"workspace_id":"` + ws + `","phone_id":"p1","day":"` + today + `","bytes":1073741825}`
 
 	came := func(amount string) string {
 		return `{"transaction":"` + aSignature + `","sender":"` + aSignature[:44] + `","amount":"` + amount + `","by":"op","reason":"seen on the chain","looked":true}`
@@ -165,6 +175,26 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 		{"all of it comes back", "POST", hold("b") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{
 			"charged": "6000000000", "refunded": true, "refunded_amount": "6000000000"}},
 
+		{"a phone of somebody", "POST", hold("d"), phone, 200, map[string]any{"state": "open", "reserved_minutes": 10.0,
+			"phone_id": "p1", "price_per_minute": "500000000", "low_price_per_minute": "10000000", "reserved": "5000000000"}},
+		{"again", "POST", hold("d"), phone, 200, map[string]any{"reserved": "5000000000"}},
+		{"another phone in its name", "POST", hold("d"), strings.Replace(phone, "p1", "p2", 1), 409, map[string]any{"code": "other_content"}},
+		{"it runs past the first minutes", "POST", hold("d") + "/extend", since(charged("1", "30", "22")), 200, map[string]any{
+			"reserved_minutes": 30.0, "reserved_low_minutes": 10.0, "earned_minutes": 22.0, "earned_low_minutes": 2.0, "reserved": "10100000000"}},
+		{"the same slice", "POST", hold("d") + "/extend", since(charged("1", "30", "25")), 200, map[string]any{"earned_minutes": 22.0, "earned_low_minutes": 2.0}},
+		{"what its day costs", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"phones": map[string]any{
+			"low_price_per_minute": "10000000", "gb_day": "100000000", "first_minutes": 20.0, "day_seconds": 86400.0,
+			"days": []any{map[string]any{"phone_id": "p1", "begins_at": began.Format(time.RFC3339Nano), "minutes": 20.0}}}}},
+		{"its end", "POST", hold("d") + "/close", `{"workspace_id":"` + ws + `","started_at":"` + began.Format(time.RFC3339Nano) + `","finished_at":"` +
+			began.Add(24*time.Minute).Format(time.RFC3339Nano) + `","provider_id":"` + mac + `","owner_user_id":"` + mac + `","ordered_by":"` + ws + `"}`, 200,
+			map[string]any{"charged_minutes": 24.0, "charged_low_minutes": 4.0, "charged": "10040000000"}},
+		{"it was our fault, once more", "POST", hold("d") + "/refund", `{"by":"op","reason":"our fault"}`, 200, map[string]any{
+			"refunded": true, "refunded_amount": "10040000000"}},
+		{"its data for a day", "POST", "/v1/credit/storage", kept, 200, map[string]any{"charged": "200000000"}},
+		{"the same day", "POST", "/v1/credit/storage", kept, 200, map[string]any{"charged": "200000000"}},
+		{"another day than today", "POST", "/v1/credit/storage", strings.Replace(kept, today, "2026-01-01", 1), 400, nil},
+		{"its data without credit", "POST", "/v1/credit/storage", strings.NewReplacer(ws, mac, `"p1"`, `"p2"`).Replace(kept), 402, map[string]any{"code": "insufficient_credit", "needed": "200000000"}},
+
 		{"alarm of another service", "POST", "/v1/alarms", `{"kind":"not_closed","reference":"b9","text":"Build b9 is not closed."}`, 200, nil},
 		{"alarm with the longest texts", "POST", "/v1/alarms", `{"kind":"` + wide(200) + `","reference":"` + wide(200) + `","text":"` + wide(2000) + `"}`, 200, nil},
 		{"no such alarm", "POST", "/v1/alarms/999999999/close", `{"by":"op"}`, 404, map[string]any{"code": "unknown_alarm"}},
@@ -197,8 +227,12 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 	if err := json.Unmarshal(asService(d, "GET", "/v1/credit", "").Body.Bytes(), &overview); err != nil {
 		t.Fatal(err)
 	}
-	if len(overview.Accounts) == 0 || overview.Accounts[0].WorkspaceID != ws || overview.Accounts[0].Available != "20000000000" ||
-		overview.Accounts[0].Reserved != "0" || overview.Accounts[0].FrozenAt != "" || overview.OpenHolds == nil {
+	// All of it, but what the data of the phone cost.
+	seen := false
+	for _, a := range overview.Accounts {
+		seen = seen || a.WorkspaceID == ws && a.Available == "19800000000" && a.Reserved == "0" && a.FrozenAt == ""
+	}
+	if !seen || overview.OpenHolds == nil {
 		t.Errorf("overview: %+v", overview)
 	}
 
