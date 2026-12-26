@@ -176,6 +176,17 @@ describe("one balance", () => {
       ["Use them for a phone", `/phones?workspace=${HIS}`],
       ["Buy GRID", "/balance/buy"],
     ]);
+    cleanup();
+    // His phone is open and needs more in a few minutes: that comes first.
+    answers[BALANCE] = bought({ available: grid(1), reserved: grid(4), lines: [{ id: 1, at: "2026-12-26T12:51:00Z", kind: "earned", amount: grid(5) }] });
+    answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(5) });
+    answers[CREDIT] = counted(5, 1, { open: 10, phone: 2 });
+    await open();
+    expect(screen.getByTestId("low")).toBeInTheDocument();
+    expect(ways()).toEqual([
+      ["Buy GRID", "/balance/buy"],
+      ["Send", "/balance/send"],
+    ]);
   });
 
   it("warns by the minutes that the service counts", async () => {

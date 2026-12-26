@@ -193,7 +193,8 @@ function Has({
   const sells = !!shop && (shop.sells || shop.broken);
   const buys = (sells || (!shop && failed)) && !(balance?.books.frozen || balance?.now?.frozen);
   const sends = !!mine && !!(mine.wallet || mine.connects_ping) && all !== null && all > 0n;
-  const onlyEarns = !!earned && !both && ready;
+  // Nobody sends away what his open phone needs in the next minutes: then more of it comes first.
+  const onlyEarns = !!earned && !both && ready && !(buys && balance && runs(balance).low);
   const usd = all !== null && all > 0n ? worth(all, shop) : null;
   return (
     <div data-testid="balance">
@@ -233,7 +234,7 @@ function Has({
           ) : null}
         </div>
       )}
-      <Says workspace={workspace} read={read} sum={sum} mine={mine} buys={buys} from={from} />
+      <Says workspace={workspace} read={read} sum={sum} mine={mine} from={from} />
       <div className="row" style={{ marginTop: "1.75rem" }}>
         {onlyEarns && sends ? (
           <>
@@ -270,32 +271,36 @@ function Has({
   );
 }
 
+/** What is set aside for what is open now, how many minutes all of it lasts, and whether that is little. */
+function runs(balance: NonNullable<Wallet["balance"]>) {
+  const { books, now } = balance;
+  const has = total(balance);
+  const held = has - BigInt((now ?? books).available);
+  const price = pricePerMinute(balance);
+  const lasts = now?.minutes?.open != null ? BigInt(now.minutes.open) : price > 0n ? has / price : undefined;
+  return { held, lasts, low: held > 0n && lasts !== undefined && lasts < LITTLE };
+}
+
 /** What there is to know about the number: only what is so right now. */
 function Says({
   workspace,
   read,
   sum,
   mine,
-  buys,
   from,
 }: {
   workspace: string;
   read: Wallet;
   sum: Sum;
   mine?: OwnerWallet | null;
-  buys: boolean;
   from: string;
 }) {
   const { balance, earnings, own } = read;
-  const link = useWorkspaceLink();
   const apart = useApart(read, sum);
   if (!balance) return null;
   const { books, now } = balance;
   const has = total(balance);
-  const held = has - BigInt((now ?? books).available);
-  const price = pricePerMinute(balance);
-  const lasts = now?.minutes?.open != null ? BigInt(now.minutes.open) : price > 0n ? has / price : undefined;
-  const low = held > 0n && lasts !== undefined && lasts < LITTLE;
+  const { held, lasts, low } = runs(balance);
   const says: React.ReactNode[] = [];
   if (books.frozen || now?.frozen) {
     says.push(
@@ -307,9 +312,8 @@ function Says({
   if (low) {
     says.push(
       <p key="low" role="status" data-testid="low" className="tell">
-        {lasts > 0n ? `Your GRID are enough for ${howLong(lasts)} more.` : "Your GRID are nearly used up."} A phone is paused when
-        they are used up, and goes on when you have more.{" "}
-        {buys ? <Link href={link("/balance/buy") as Route}>Buy GRID</Link> : null}
+        {lasts ? `Your GRID are enough for ${howLong(lasts)} more.` : "Your GRID are nearly used up."} A phone is paused when
+        they are used up, and goes on when you have more.
       </p>,
     );
   }

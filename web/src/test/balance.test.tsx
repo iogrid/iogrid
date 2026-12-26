@@ -244,7 +244,7 @@ describe("the balance", () => {
       await screen.findByTestId("available");
       if (says) {
         expect(screen.getByTestId("low")).toHaveTextContent(`${says} A phone is paused when they are used up`);
-        expect(within(screen.getByTestId("low")).getByRole("link", { name: "Buy GRID" })).toHaveAttribute("href", "/balance/buy");
+        expect(screen.getByRole("link", { name: "Buy GRID" })).toHaveAttribute("href", "/balance/buy");
       } else {
         expect(screen.queryByTestId("low")).toBeNull();
       }
