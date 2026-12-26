@@ -1182,7 +1182,7 @@ A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/00
 |---|---|
 | Give credit | Workspace, amount in GRID, reason. At most 1,000 at once and 10,000 in 24 hours for all workspaces. After a lost connection press the button again: the form books once |
 | Give the charge of a build back | The 32 characters of the build, and a reason. The whole charge, once. On a hold that is still open it ends the hold, and the build costs nothing |
-| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. A build that runs goes on and is charged; a phone in the browser ends within about 5 minutes and is charged for what it ran. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
+| Stop a workspace | Freeze, with a reason: no build of it is accepted or handed to a Mac. A build that runs goes on and is charged; a phone in the browser ends within about 5 minutes and is charged for what it ran. One on the customer's own Mac goes on, for it costs nothing. Unfreeze on the same form. Who did it and why stays, as entries of 0 in `credit_entry` |
 | See what waits | The open holds, the oldest first |
 
 Nothing checks that a workspace exists: a grant to a mistyped id stays there. The form shows the balance that an id has, or that it has none yet.
@@ -1195,6 +1195,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund. A phone may run that long: when `GET /v1/demos` of its owner has it, leave it |
 | The build ended at …, but its hold could not be closed | From `build-gateway`, an hour after the end. It goes on trying every minute. The log says why; when it cannot work, end the hold with a refund |
+| The balance of workspace … does not fit its entries and its open holds | Somebody wrote into the tables by hand, or an older `billing-svc` ended a phone that had taken slices. Compare `credit_account` with `credit_entry` and the open rows of `credit_hold`, and give no credit there before that is clear |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 
@@ -1208,7 +1209,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 
-Builds and phones that were ordered before are not charged. **The way back:** the image of `build-gateway` before. It asks for no hold and charges nothing. What is reserved for builds that were on their way stays so, until the new version is back and closes it, or an operator ends it with a refund.
+Builds and phones that were ordered before are not charged. **The way back:** the image of `build-gateway` before, and only that one goes back: an older `billing-svc` does not know the slices of the phones that run, and closes them with wrong entries. The old `build-gateway` asks for no hold and charges nothing. What is reserved for builds that were on their way stays so, until the new version is back and closes it, or an operator ends it with a refund.
 
 **The ledger on a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `/credit` and the first page of `admin` show an error; everything else goes on.
 
@@ -1240,7 +1241,7 @@ kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SER
   curl -s -w '\n%{http_code}\n' -H @- -d "{\"kind\":\"test\",\"reference\":\"$(date +%s)\",\"text\":\"A test of the alarms.\"}" localhost:18080/v1/alarms
 ```
 
-**The way back** is the image before: it does not know the new tables, and they stay as they are. Never run the migration backwards on a system with credit, it removes the ledger.
+**The way back**, only until a `build-gateway` that charges has run, is the image before: it does not know the new tables, and they stay as they are. After that `billing-svc` does not go back. Never run the migration backwards on a system with credit, it removes the ledger.
 
 ---
 

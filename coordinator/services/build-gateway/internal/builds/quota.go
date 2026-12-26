@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
@@ -18,7 +17,8 @@ import (
 // A slice also says what was used until then, and by whose Mac: billing-svc charges that and the
 // owner earns it while the phone still runs. The end charges the rest. The figure counts from the
 // begin of the phone, so nothing is charged twice, and what a slice could not say, the next one
-// does: as long as the owner is not known, for example.
+// does: as long as the owner is not known, for example. A phone on somebody's own Mac costs him
+// nothing, so it gives its hold back and takes no slices.
 //
 // billing-svc takes each slice once, by its number, and the number is stored here only after its
 // answer. So a question may be repeated after a lost answer or a restart.
@@ -33,10 +33,10 @@ const (
 	// billingRetry is that time after a question without an answer.
 	billingRetry = 10 * time.Second
 	// billingGrace is how long a phone goes on when billing-svc does not answer, counted from
-	// the end of what is paid. It is longer than a release of billing-svc with its way back or
-	// a change of its database takes. The minutes are booked by the next slice that it answers,
-	// so they cost us something only when it stays away: 15 minutes for each phone.
-	billingGrace = 15 * time.Minute
+	// the end of what is paid. Only its owner or an empty balance ends a phone, and a fault of
+	// ours is neither. The minutes are booked by the next slice that billing-svc answers, or at
+	// the end, so we lose only what there is no credit for then: at most a day for each phone.
+	billingGrace = 24 * time.Hour
 )
 
 // Quota says how long a phone may go on.
@@ -68,6 +68,8 @@ func (s *Service) Renew(ctx context.Context, b *Build) (Quota, error) {
 	}
 	until := b.paidUntil()
 	switch {
+	case b.onOwnMac():
+		return Quota{}, nil // it costs nothing, also while its hold could not be closed yet
 	case h.Refused == credit.Insufficient:
 		return Quota{Until: &until, Over: !now.Before(until)}, nil
 	case h.Refused != "":
@@ -105,6 +107,9 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 	if err != nil {
 		s.logger.WarnContext(ctx, "a slice of a phone that nobody earns yet", "build_id", b.ID, "err", err)
 	}
+	if b.orderedBy(owner) {
+		return s.giveBack(ctx, b, owner, now)
+	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
 	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, used+sliceMinutes, b.use(owner, used))
 	cancel()
@@ -120,9 +125,7 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 			return nil // it has ended, or another process has asked too and was first
 		}
 		curr.Hold.AskedAt = now
-		if curr.ProviderID == b.ProviderID {
-			curr.Hold.Owner = cmp.Or(curr.Hold.Owner, owner)
-		}
+		curr.Hold.Owner = cmp.Or(curr.Hold.Owner, owner)
 		switch {
 		case !answered:
 			if curr.Hold.NoAnswerSince == nil {
@@ -143,11 +146,46 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 	return stored.Hold, nil
 }
 
-// use is what the next slice charges: nothing on somebody's own Mac, or as long as the owner is
-// not known. Nor after b went to a second Mac: slices may have charged for the first one, and
-// billing-svc lets a build have only one that earns.
+// giveBack ends the hold of a phone on somebody's own Mac: he pays nothing for it, so it must not
+// run out of credit. The owner is stored first, so that billing-svc is told the same each time.
+// Without an answer it is asked again.
+func (s *Service) giveBack(ctx context.Context, b *Build, owner string, now time.Time) (*Hold, error) {
+	b, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		curr.Hold.Owner, curr.Hold.AskedAt = cmp.Or(curr.Hold.Owner, owner), now
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store whose Mac it is: %w", err)
+	}
+	if !b.HoldsCredit() || !b.onOwnMac() || b.Status.Terminal() {
+		return b.Hold, nil // another process was first, or it has ended, and its end closes the hold
+	}
+	closed, err := s.closeHold(ctx, b)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err() // we stop; that says nothing about billing-svc
+	}
+	if err != nil {
+		s.logger.WarnContext(ctx, "the hold of a phone on its owner's Mac is still open", "build_id", b.ID, "err", err)
+	}
+	stored, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		switch {
+		case !curr.HoldsCredit():
+		case closed != nil:
+			curr.Hold.Hold, curr.Hold.Open, curr.Hold.Refused, curr.Hold.NoAnswerSince = *closed, false, "", nil
+		case curr.Hold.NoAnswerSince == nil:
+			curr.Hold.NoAnswerSince = &now
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store that the hold is closed: %w", err)
+	}
+	return stored.Hold, nil
+}
+
+// use is what the next slice charges: nothing as long as the owner is not known.
 func (b *Build) use(owner string, minutes int) *credit.Use {
-	if owner == "" || owner == NoOwner || strings.EqualFold(owner, b.SubmittedByUserID) || b.GivenBack > 0 {
+	if owner == "" || owner == NoOwner {
 		return nil
 	}
 	return &credit.Use{Minutes: minutes, ProviderID: b.ProviderID, OwnerID: owner, OrderedBy: b.SubmittedByUserID}

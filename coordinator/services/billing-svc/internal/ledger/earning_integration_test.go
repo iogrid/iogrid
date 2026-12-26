@@ -559,14 +559,17 @@ func TestTheBooks(t *testing.T) {
 	l.exec(t, `DELETE FROM earning WHERE build_id = $1`, lost)
 	l.exec(t, `UPDATE earning SET charged = charged * 2 WHERE build_id = $1`, changed)
 	l.exec(t, `UPDATE owner_payout SET amount = amount + 1 WHERE id = $1`, id)
+	l.extend(t, l.phone(t, ws), ws, 1, 20, 20)
+	l.exec(t, `UPDATE credit_account SET available = available + 1 WHERE workspace_id = $1`, ws)
 	for range 2 {
-		if n := found(); n != 3 {
-			t.Errorf("%d alarms, want 3", n)
+		if n := found(); n != 4 {
+			t.Errorf("%d alarms, want 4", n)
 		}
 	}
 	// Put right again, for the look that ends every test.
 	l.exec(t, `UPDATE earning SET charged = charged / 2 WHERE build_id = $1`, changed)
 	l.exec(t, `UPDATE owner_payout SET amount = amount - 1 WHERE id = $1`, id)
+	l.exec(t, `UPDATE credit_account SET available = available - 1 WHERE workspace_id = $1`, ws)
 	guards("ENABLE")
 	l.closed(t, lost, ws, ranFor(time.Minute, mac, owner, uuid.New()))
 	l.exec(t, `DELETE FROM alarm`)

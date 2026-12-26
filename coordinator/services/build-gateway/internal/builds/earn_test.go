@@ -40,13 +40,19 @@ func part(slice, minutes int) credittest.Part {
 // phoneOf is phone for a person.
 func (e *restartEnv) phoneOf(t *testing.T, person string) string {
 	t.Helper()
+	id := e.orderOf(t, person)
+	e.report(t, id, builds.StatusRunning, 0)
+	return id
+}
+
+func (e *restartEnv) orderOf(t *testing.T, person string) string {
+	t.Helper()
 	req := minutesOf(validSubmit(), builds.NoTimeLimit)
 	req.APIKey, req.DemoID = "key-1", "demo-1"
 	b, err := e.gateway().Submit(bg, "ws-1", person, "free", req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.report(t, b.ID, builds.StatusRunning, 0)
 	return b.ID
 }
 
@@ -158,35 +164,74 @@ func TestEarn_OwnerNotKnownAtFirst(t *testing.T) {
 	}
 }
 
-// A phone on somebody's own Mac costs him nothing, neither while it runs nor at its end, also
-// when the owner is known only then.
+// A phone on somebody's own Mac costs him nothing and holds none of his credit, so however long it
+// runs, it never ends for the lack of it.
 func TestEarn_OnHisOwnMac(t *testing.T) {
-	for name, before := range map[string]bool{"known from the first slice": true, "known only at the end": false} {
+	for name, c := range map[string]struct {
+		noOwner, noBilling time.Duration // how long nobody says whose Mac it is, and then billing-svc is away
+		slices             int
+	}{
+		"known from the first slice": {},
+		"known later":                {noOwner: 15 * time.Minute, slices: 2},
+		"billing-svc is away":        {noBilling: 30 * time.Hour},
+	} {
 		t.Run(name, func(t *testing.T) {
 			e := newRestartEnv(t)
 			away, _ := e.owned(strings.ToUpper(buyer))
-			*away = !before
-			const have = 100 * credittest.Price
+			const have = 30 * credittest.Price
 			e.credit.Grant("ws-1", have)
 			id := e.phoneOf(t, buyer)
-			e.runs(t, id, 25*time.Minute)
-			if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || (e.stored(t, id).Hold.Owner != "") != before {
-				t.Fatalf("while it runs: %+v", h)
+			goesOn := func(d time.Duration) {
+				t.Helper()
+				if first, _ := e.goesOn(t, id, d); first != (builds.Quota{}) {
+					t.Fatalf("after %s: %+v", e.ranFor(t, id), first)
+				}
 			}
-			used := credit.Amount(0)
-			if !before {
-				used = 25 * credittest.Price // as far as we know then
+			*away = true
+			goesOn(c.noOwner)
+			*away = false
+			e.credit.Away(true)
+			goesOn(c.noBilling)
+			e.credit.Away(false)
+			goesOn(24 * time.Hour)
+
+			h, b := e.credit.Hold(id), e.stored(t, id)
+			if h.Open || h.Charged != 0 || h.Earned != nil || h.Slice != c.slices || b.Hold.Open || b.Hold.End != "" {
+				t.Errorf("while it runs: %+v, the build has %+v", h, b.Hold)
 			}
-			if got := e.balance(t); got.Used != used || got.Balance != have-used {
-				t.Errorf("while it runs he has %+v, want %d used", got, used)
+			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have}); got != want {
+				t.Errorf("while it runs he has %+v, want %+v", got, want)
 			}
-			*away = before
 			e.report(t, id, builds.StatusSucceeded, 0)
 			e.left(t, have)
-			if h, b := e.credit.Hold(id), e.stored(t, id); h.Open || h.Charged != 0 || h.Earned != nil || b.Hold.End != builds.EndOwn || b.SettleDue != nil {
-				t.Errorf("at its end: %+v, the build has %+v", h, b.Hold)
+			if b = e.stored(t, id); b.Hold.End != builds.EndOwn || b.SettleDue != nil {
+				t.Errorf("at its end the build has %+v, due %v", b.Hold, b.SettleDue)
 			}
 		})
+	}
+}
+
+// Nobody says whose Mac it is while the phone runs, so it holds credit like any other. The end
+// finds out, and everything comes back.
+func TestEarn_OnHisOwnMacAsTheEndFindsOut(t *testing.T) {
+	e := newRestartEnv(t)
+	away, _ := e.owned(buyer)
+	*away = true
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.runs(t, id, 25*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || e.stored(t, id).Hold.Owner != "" {
+		t.Fatalf("while it runs: %+v", h)
+	}
+	if got := e.balance(t); got.Used != 25*credittest.Price || got.Balance != have-got.Used {
+		t.Errorf("while it runs he has %+v", got)
+	}
+	*away = false
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.left(t, have)
+	if h, b := e.credit.Hold(id), e.stored(t, id); h.Open || h.Charged != 0 || h.Earned != nil || b.Hold.End != builds.EndOwn || b.SettleDue != nil {
+		t.Errorf("at its end: %+v, the build has %+v", h, b.Hold)
 	}
 }
 
@@ -203,69 +248,51 @@ func TestEarn_NobodyToPay(t *testing.T) {
 	e.wantCharged(t, id, 25)
 }
 
-// The Mac fell silent and the phone went to another one. What the slices charged for the first
-// stays, and nothing of the second is earned by the owner of the first.
+// The first Mac gave the phone back before it ran there. Its minutes belong to the second one.
 func TestEarn_ASecondMac(t *testing.T) {
 	const second = "0b6c1d8e-2f3a-4b5c-8d7e-9f0a1b2c3d4e"
-	for name, c := range map[string]struct {
-		slices, minutes int // of the first Mac; charged in all
-		alarm           string
-	}{
-		"before a slice":        {0, 13, ""},
-		"after a slice charged": {1, 6, "close_with_other_numbers "},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newRestartEnv(t)
-			e.owner = func(_ context.Context, mac string) (string, error) {
-				return map[string]string{"mac-1": macOwner, "mac-2": second}[mac], nil
-			}
-			id := e.phoneOf(t, buyer)
-			for range c.slices {
-				e.slice(t, id)
-			}
-			e.disp.SetState(id, workloadclient.State{Status: "running", ProviderID: "mac-2", GivenBack: 1, StartedAt: e.clock.Now()})
-			if b := e.reconcile(t, id); b.ProviderID != "mac-2" || b.GivenBack != 1 || b.Hold.Owner != "" {
-				t.Fatalf("on the second Mac: %+v, %+v", b, b.Hold)
-			}
-			if _, q := e.goesOn(t, id, 13*time.Minute); q != (builds.Quota{}) {
-				t.Fatalf("the second Mac: %+v", q)
-			}
-			if h := e.credit.Hold(id); h.EarnedMinutes != 6*c.slices || h.EarnedBy(second) != 0 {
-				t.Fatalf("while it runs: %+v", h)
-			}
-			if _, err := e.gateway().UpdateStatus(bg, id, builds.StatusSucceeded, "", "mac-2", 0); err != nil {
-				t.Fatal(err)
-			}
-			h := e.credit.Hold(id)
-			if h.Open || h.ChargedMinutes != c.minutes || h.EarnedBy(macOwner) != 6*c.slices || h.EarnedBy(second) != c.minutes-6*c.slices {
-				t.Errorf("at its end: %+v", h)
-			}
-			if a := strings.Join(e.credit.Alarms(), " "); (a == "") != (c.alarm == "") || !strings.HasPrefix(a, c.alarm) {
-				t.Errorf("alarms: %q, want %q", a, c.alarm)
-			}
-		})
+	e := newRestartEnv(t)
+	e.owner = func(_ context.Context, mac string) (string, error) {
+		return map[string]string{"mac-1": macOwner, "mac-2": second}[mac], nil
+	}
+	id := e.orderOf(t, buyer)
+	e.disp.SetState(id, workloadclient.State{Status: "running", ProviderID: "mac-2", GivenBack: 1, StartedAt: e.clock.Now()})
+	if b := e.reconcile(t, id); b.ProviderID != "mac-2" || b.GivenBack != 1 || b.StartedAt == nil {
+		t.Fatalf("on the second Mac: %+v", b)
+	}
+	e.runs(t, id, 13*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 12 || h.EarnedBy(second) != 12 {
+		t.Fatalf("while it runs: %+v", h)
+	}
+	if _, err := e.gateway().UpdateStatus(bg, id, builds.StatusSucceeded, "", "mac-2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if h := e.credit.Hold(id); h.Open || h.ChargedMinutes != 13 || h.EarnedBy(second) != 13 {
+		t.Errorf("at its end: %+v", h)
+	}
+	if a := e.credit.Alarms(); len(a) != 0 {
+		t.Errorf("alarms: %q", a)
 	}
 }
 
-// What the slices charged stays used when a phone waits for its second Mac, and when it ends there
-// without a run: the balance does not jump up for a moment.
-func TestEarn_BalanceOfATakenPhone(t *testing.T) {
+// The Mac of a phone stops: that is its end. What the slices charged stays, and the minutes since
+// then are charged as well.
+func TestEarn_ItsMacStops(t *testing.T) {
 	e := newRestartEnv(t)
 	e.owned(macOwner)
 	const have = 100 * credittest.Price
 	e.credit.Grant("ws-1", have)
 	id := e.phoneOf(t, buyer)
 	e.slice(t, id)
+	e.goesOn(t, id, 3*time.Minute)
 	e.disp.SetState(id, workloadclient.State{Status: "queued", GivenBack: 1})
-	e.reconcile(t, id)
-	if got := e.balance(t); got.Balance != have-6*credittest.Price {
-		t.Fatalf("waiting: %+v", got)
+	if b := e.reconcile(t, id); b.Status != builds.StatusCancelled {
+		t.Fatalf("it is %s", b.Status)
 	}
-	e.cancelled(t, id)
-	if h := e.credit.Hold(id); h.Open || h.ChargedMinutes != 6 || h.Earned[0] != part(1, 6) {
-		t.Errorf("cancelled: %+v", h)
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 6), part(0, 3)}) {
+		t.Errorf("at its end: %+v", h)
 	}
-	if got, want := e.balance(t), (builds.Balance{Balance: have - 6*credittest.Price, Available: have - 6*credittest.Price}); got != want {
-		t.Errorf("cancelled: %+v, want %+v", got, want)
+	if got, want := e.balance(t), (builds.Balance{Balance: have - 9*credittest.Price, Available: have - 9*credittest.Price}); got != want {
+		t.Errorf("he has %+v, want %+v", got, want)
 	}
 }

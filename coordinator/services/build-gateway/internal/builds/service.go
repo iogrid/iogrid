@@ -793,6 +793,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 				curr.Hold.End = cmp.Or(u.end, EndFree)
 				if pays {
 					curr.Hold.End = EndCharged
+					if curr.onOwnMac() {
+						curr.Hold.End = EndOwn
+					}
 				}
 			}
 			if pays || curr.HoldsCredit() {
@@ -1090,9 +1093,6 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 			return nil // the customer has not seen anything of that Mac
 		}
 		curr.StartedAt, curr.ProviderID = nil, ""
-		if curr.Hold != nil {
-			curr.Hold.Owner = "" // of that Mac
-		}
 		curr.StatusNote = "the " + curr.Host() + " that had the build disappeared, another one starts it anew"
 		if curr.Status == StatusRunning {
 			curr.Status = StatusDispatched

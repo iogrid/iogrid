@@ -275,7 +275,7 @@ func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, erro
 }
 
 // checkBooks compares what the triggers and the code should have kept in step, and raises
-// an alarm for each build and each payout where that is not so.
+// an alarm for each build, each payout and each balance where that is not so.
 func (l *Ledger) checkBooks(ctx context.Context) error {
 	_, err := l.pool.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text)
@@ -300,6 +300,16 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		                    WHERE i.payout_id = p.id AND (i.amount <> e.amount OR e.owner_user_id IS DISTINCT FROM p.owner_user_id
 		                       OR i.held <> (p.returned_at IS NULL) OR (i.held AND e.reversed_at IS NOT NULL)))
 		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id)
+		    UNION ALL
+		    -- A slice reserves without an entry, so an open phone holds more than its entries say.
+		    SELECT a.workspace_id::text, 'The balance of workspace ' || a.workspace_id || ' does not fit its entries and its open holds.'
+		      FROM credit_account a
+		      LEFT JOIN (SELECT workspace_id, sum(available) AS available, sum(reserved) AS reserved
+		                   FROM credit_entry GROUP BY workspace_id) e USING (workspace_id)
+		      LEFT JOIN (SELECT workspace_id, sum(price * (reserved_minutes - first_minutes)) AS slices FROM credit_hold
+		                  WHERE closed_at IS NULL AND first_minutes IS NOT NULL GROUP BY workspace_id) h USING (workspace_id)
+		     WHERE a.available <> coalesce(e.available, 0) - coalesce(h.slices, 0)
+		        OR a.reserved <> coalesce(e.reserved, 0) + coalesce(h.slices, 0)
 		) wrong
 		    ON CONFLICT (kind, reference) DO NOTHING`)
 	return err

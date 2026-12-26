@@ -235,7 +235,7 @@ func (s *Service) nameOwner(ctx context.Context, b *Build) (*Build, error) {
 		return b, nil
 	}
 	owner, err := s.ownerOf(ctx, b)
-	// A slice of a phone may have stored the owner before, but never the end.
+	// A slice of a phone may have stored the owner, also at the same moment as its end.
 	if err != nil || owner == b.Hold.Owner && !b.onOwnMac() {
 		return b, err
 	}
@@ -271,12 +271,14 @@ func (s *Service) ownerOf(ctx context.Context, b *Build) (string, error) {
 }
 
 // onOwnMac reports whether the Mac belongs to whoever ordered b, as far as its owner is known.
-func (b *Build) onOwnMac() bool {
-	return b.Hold.Owner != "" && strings.EqualFold(b.Hold.Owner, b.SubmittedByUserID)
+func (b *Build) onOwnMac() bool { return b.orderedBy(b.Hold.Owner) }
+
+func (b *Build) orderedBy(owner string) bool {
+	return owner != "" && strings.EqualFold(owner, b.SubmittedByUserID)
 }
 
-// closeHold charges the time that b ran, or gives everything back. It returns what billing-svc
-// has now.
+// closeHold charges the time that b ran, or gives everything back; so it does for a phone that
+// still runs. It returns what billing-svc has now.
 func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error) {
 	var run *credit.Run
 	if b.Hold.End == EndCharged {
@@ -301,6 +303,9 @@ func (s *Service) closeHold(ctx context.Context, b *Build) (*credit.Hold, error)
 		s.logger.Error("billing-svc does not close the hold of a build",
 			slog.String("build_id", b.ID), slog.String("error", err.Error()))
 		return &b.Hold.Hold, nil
+	}
+	if b.FinishedAt == nil {
+		return nil, fmt.Errorf("close the hold: %w", err)
 	}
 	if since := s.now().Sub(*b.FinishedAt); since >= alarmAfter {
 		s.logger.Error("the credit of a build that has ended is still reserved",

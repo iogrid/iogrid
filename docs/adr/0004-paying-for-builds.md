@@ -84,8 +84,11 @@ the slice is never visible as a limit.
 - **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
 - **The balance ends:** the ledger gives the minutes that it still pays for. The page is told about 5 minutes ahead, the phone ends
   with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
-- **No answer:** the phone goes on for 15 minutes beyond what is reserved, longer than a release with its way back or a failover of the
-  database. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so what is at risk is 7.5 GRID.
+- **No answer:** the phone goes on for 24 hours beyond what is reserved: nothing ends a phone but its owner or an empty balance, and a
+  fault of our own service is neither. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so at
+  risk is only what there is no credit for by then, at most 720 GRID a phone. A **new** phone without an answer is refused, as any order.
+- **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
+  about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
 - *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
@@ -108,7 +111,7 @@ exactly this time**, source and results included (#887).
 | the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free |
 | cancelled after `running` | until the last sign of life of the Mac |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
-| the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order |
+| the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order. A phone gives it back at its first slice (section 4) |
 
 - The customer's command rules the VM and can bring about each end in the last row (READ `D:tests.rs:567-585`). **Our own
   faults there are charged too; an operator gives the charge back (`refund`).** One is free by itself since #887: a build that

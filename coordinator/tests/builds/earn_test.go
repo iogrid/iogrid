@@ -218,7 +218,8 @@ func phoneEarns(t *testing.T, w *world) {
 	p.charged(m, 25, map[int]int{2: 12, 3: 6, 4: 6, 0: 1})
 }
 
-// On his own Mac a phone costs nothing, and nobody earns: not while it runs, and not at its end.
+// On his own Mac a phone costs nothing, and nobody earns: his credit is back while it runs, and
+// its end changes nothing.
 func phoneOnOwnMac(t *testing.T, w *world) {
 	m := w.macOf(t, w.customer, 1)
 	m.trust(t)
@@ -227,9 +228,17 @@ func phoneOnOwnMac(t *testing.T, w *world) {
 	w.free(t, id)
 
 	p := w.phone(t, reference, m)
-	for i, minute := range []int{6, 12} {
-		p.runs(minute)
-		p.takes(i+1, 0, 0)
+	p.runs(6)
+	p.until("the hold closed", func(bool, map[string]any) bool {
+		var closed bool
+		if err := w.billing.db.QueryRow(p.ctx, `SELECT closed_at IS NOT NULL FROM credit_hold WHERE build_id = $1`, p.order).Scan(&closed); err != nil {
+			t.Fatal(err)
+		}
+		return closed
+	})
+	p.runs(12)
+	if now := w.balance(t, w.apiKey); now.Balance != p.paid.Balance || now.Available != p.paid.Balance || now.Used != 0 {
+		t.Errorf("he has %+v while it runs, and before %+v", now, p.paid)
 	}
 	p.stops(13)
 	w.free(t, p.order)
