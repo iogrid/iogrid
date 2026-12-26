@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
-import { OWNER } from "@/lib/phones";
+import { OWNER, type PhoneCredit } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -31,7 +31,12 @@ class Socket {
   close() {}
 }
 
-let state: "paused" | "running";
+let state: "paused" | "running" | "deleted";
+let stays: boolean;
+/** Of the opening, once it has a picture. */
+let picture_at: string | undefined;
+let credit: PhoneCredit;
+const GRID = 1_000_000_000;
 let refused: Record<string, [number, string]>;
 const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const { pathname, searchParams } = new URL(url, "http://localhost");
@@ -40,7 +45,9 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  return Response.json({ id: ID, name: "For Ada", app: "Shop", platform: "android", stays: true, state });
+  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state };
+  if (call === "GET /api/v1/customer/phones") return Response.json({ phones: [{ ...phone, opening: { number: 1, ...demo, picture_at } }], credit });
+  return Response.json(phone);
 });
 const opened = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
 
@@ -71,6 +78,15 @@ beforeEach(() => {
   localStorage.clear();
   window.name = "";
   state = "paused";
+  stays = true;
+  picture_at = undefined;
+  credit = {
+    balance: String(23 * GRID),
+    available: "0",
+    used: "0",
+    frozen: false,
+    prices_per_minute: { ios: String(GRID / 2), android: String(GRID / 2) },
+  };
   refused = {};
   Socket.all = [];
   fetched.mockClear();
@@ -148,6 +164,85 @@ describe("the page of a phone", () => {
     expect(screen.getByText(/your tokens are nearly used up/)).toBeInTheDocument();
     all.push(document.body.textContent);
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted/i);
+  });
+
+  it("shows in its menu what it has used and what is left", async () => {
+    picture_at = new Date(Date.now() - 11.5 * 60_000).toISOString();
+    begins();
+    await show();
+    await picture();
+    await press("Menu");
+    const menu = within(screen.getByRole("dialog", { name: "Shop" }));
+    expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID, enough for 46 minutes.");
+    const buy = menu.getByRole("link", { name: "Buy tokens" });
+    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy, "the phone stays").toHaveAttribute("target", "_blank");
+    // He has bought some in the other tab.
+    credit.balance = String(33 * GRID);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID, enough for 66 minutes.");
+    // No answer: the last numbers stay.
+    refused["GET /api/v1/customer/phones"] = [503, "busy"];
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID");
+  });
+
+  it("leads to buying when the tokens run out, beside the phone", async () => {
+    begins();
+    await show();
+    await picture();
+    expect(document.body).not.toHaveTextContent("Buying keeps this phone open.");
+    await say({ t: "warning", reason: "no_credit", seconds: 300 });
+    const warning = screen.getByText(/your tokens are nearly used up/).closest("[role=status]")!;
+    expect(warning).toHaveTextContent("Buying keeps this phone open.");
+    const buy = within(warning.parentElement!).getByRole("link", { name: "Buy tokens" });
+    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy).toHaveAttribute("target", "_blank");
+  });
+
+  describe("that is temporary", () => {
+    beforeEach(() => {
+      stays = false;
+      window.name = `iogrid-phone-${ID}`;
+      begins();
+    });
+
+    it("says before and after that it goes for good", async () => {
+      await show();
+      await act(async () => Socket.all[0]!.onopen!());
+      await picture();
+      await press("Menu");
+      await press("Pause the phone");
+      expect(screen.getByText("It uses no tokens then. It is temporary, so it goes for good. Its app is still here.")).toBeInTheDocument();
+      await press("Pause it");
+      await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+      expect(screen.getByRole("heading", { name: "This phone was temporary and is gone." })).toHaveFocus();
+      expect(screen.getByText("Its app is still here.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+      expect(closed, "he has to read it").not.toHaveBeenCalled();
+    });
+
+    it("does not offer to open it again when the tokens are used up", async () => {
+      await show();
+      await say({ t: "demo", ...demo, state: "ended", reason: "no_credit" });
+      expect(screen.getByRole("heading", { name: "Your tokens are used up." })).toHaveFocus();
+      expect(screen.getByText("This phone was temporary and is gone. Its app is still here.")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Buy tokens" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    });
+  });
+
+  it("says that it is deleted, not that it is paused", async () => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await picture();
+    state = "deleted";
+    await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
+    expect(screen.getByRole("heading", { name: "This phone is deleted." })).toHaveFocus();
+    expect(screen.getByText("You can bring it back for 7 days, on the page with all your phones.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    expect(closed, "he has to read it").not.toHaveBeenCalled();
   });
 
   it("is paused only after a question, and says that it is", async () => {
@@ -238,7 +333,7 @@ describe("the page of a phone", () => {
     await show();
     await picture();
     await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
-    expect(closed).toHaveBeenCalledOnce();
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
   });
 
   it.each([

@@ -91,18 +91,27 @@ export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) 
   // A new connection says the same again. Only an end that is much later is another one: there was credit meanwhile.
   const known = closed !== undefined && end < closed.end + 60_000 && (closed.last || !last);
   const shown = told && !known;
-  const why = useVoice().because[reason];
+  const { because, buy } = useVoice();
+  const why = because[reason];
+  const buys = shown && reason === "no_credit" && buy;
   return (
     <div className={shown ? "mt-3 flex items-start gap-2 rounded-lg border border-border bg-background py-1 pl-4 pr-1 text-sm" : "sr-only"}>
       {/* It is there before it says something: only then a screen reader reads that out. Not each minute, because of the "timer". */}
-      <p role="status" className="min-w-0 flex-1 py-3">
-        {shown && (
-          <React.Fragment key={`${last}`}>
-            This phone ends <span role="timer">{soon(left)}</span>
-            {why && `: ${why}`}.
-          </React.Fragment>
+      <div className="min-w-0 flex-1">
+        <p role="status" className={buys ? "pt-3" : "py-3"}>
+          {shown && (
+            <React.Fragment key={`${last}`}>
+              This phone ends <span role="timer">{soon(left)}</span>
+              {why && `: ${why}`}.{buys && " Buying keeps this phone open."}
+            </React.Fragment>
+          )}
+        </p>
+        {buys && (
+          <a href={buys} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center font-medium underline underline-offset-4">
+            Buy tokens
+          </a>
         )}
-      </p>
+      </div>
       {shown && (
         <Button
           variant="ghost"

@@ -22,6 +22,10 @@ export interface Voice {
   looks: string;
   /** Behind "This phone ends in about 5 minutes: ". */
   because: Record<string, string>;
+  /** Where whoever pays for it buys tokens. It opens beside the phone, so that this stays. */
+  buy?: string;
+  /** What it has used so far, in the menu. */
+  used?: React.ReactNode;
   /** Over the picture that stands still: the page has lost its line, and the phone goes on. */
   cut: string;
   /** The end was wanted, and nobody has heard it. */

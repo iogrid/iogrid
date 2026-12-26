@@ -111,6 +111,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     Object.assign(p, { state: "paused", opening: undefined, last: { at: new Date().toISOString(), reason } });
     device.tell({ ...device.now, t: "demo", state: "ended", reason });
     device.now = { ...device.now, state: "starting", reason: undefined };
+    if (!p.stays) phones.splice(phones.indexOf(p), 1); // the service keeps no temporary phone whose opening is over
   };
   await context.route(`${web.site}/api/**`, async (route) => {
     const request = route.request();
@@ -243,6 +244,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     } else {
       await dot(its).click();
       await expect(its.getByRole("dialog")).toBeVisible();
+      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID, enough for 200 minutes.");
       await keep(its, `${on}-6-menu`);
       await its.keyboard.press("Escape");
       await press(its, "Pause the phone");
@@ -279,7 +281,8 @@ for (const on of ["computer", "mobile"] as const) {
     const its = on === "computer" ? (await Promise.all([his.page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), his.page);
     await expect(glass(its)).toBeVisible();
     await expect(its).toHaveTitle(/^Corner shop is ready/);
-    const says = its.getByText(CUT).filter({ visible: true });
+    const seen = (text: string) => its.locator("p:not([role=status])").filter({ hasText: text, visible: true });
+    const says = seen(CUT);
     const touches = () => his.device.said.filter((m) => m.t === "touch").length;
     const tap = async () => {
       const at = (await glass(its).boundingBox())!;
@@ -308,7 +311,7 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(says).toBeVisible({ timeout: 7_000 });
     await its.getByRole("button", { name: "Pause it" }).click();
     await its.getByRole("dialog").getByRole("button", { name: "Pause it" }).click();
-    await expect(its.getByText(/^Your phone is not paused yet/).filter({ visible: true })).toBeVisible();
+    await expect(seen("Your phone is not paused yet")).toBeVisible();
     await keep(its, `${on}-14-pause-not-heard`);
     his.device.quiet = false;
     await expect.poll(() => his.device.said.some((m) => m.t === "end"), { timeout: 20_000 }).toBe(true);
@@ -316,6 +319,60 @@ for (const on of ["computer", "mobile"] as const) {
     his.pause(his.phones[0]!, "ended_by_visitor");
     if (on === "mobile") await expect(its.getByRole("heading", { name: "Your phone is paused." })).toBeVisible();
     await gone;
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const on of ["computer", "mobile"] as const) {
+  test(`${on}: two open phones share the tokens, one can buy beside a phone, and a temporary one goes for good`, async () => {
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on, 6.5);
+    const { page, phones } = his;
+    const about = { app: "Corner shop", platform: "android" } as const;
+    phones.push({ ...about, id: id(1), name: "Corner shop", stays: false, state: "paused" });
+    phones.push({ ...about, id: id(2), name: "Second", stays: true, state: "paused" });
+    await page.reload();
+    const open = card(page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
+    await expect(glass(its)).toBeVisible();
+    Object.assign(phones[1]!, { state: "running", opening: { ...phones[0]!.opening, number: 2 } });
+
+    his.device.tell({ t: "warning", reason: "no_credit", seconds: 300 });
+    const warning = its.locator("p[role=status]").filter({ hasText: "This phone ends", visible: true });
+    await expect(warning).toHaveText("This phone ends in about 5 minutes: your tokens are nearly used up. Buying keeps this phone open.");
+    await accessible(its, "nearly without tokens");
+    await keep(its, `${on}-15-warning`);
+    // Billing opens beside the phone, and that stays.
+    const [billing] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("link", { name: "Buy tokens" }).filter({ visible: true }).click()]);
+    await expect(billing).toHaveURL(new RegExp(`/customer/billing\\?workspace=${WORKSPACE}$`));
+    await billing.close();
+    await expect(glass(its)).toBeVisible();
+
+    await dot(its).click();
+    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await accessible(its, "the menu with two phones");
+    await keep(its, `${on}-16-menu-of-two`);
+    await its.keyboard.press("Escape");
+
+    const list = on === "computer" ? page : await his.context.newPage();
+    await list.goto(`${web.site}/customer/phones`);
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(list.getByText(/enough for/)).toHaveCount(1);
+    await accessible(list, "two open phones");
+    await keep(list, `${on}-17-two-phones`);
+
+    await card(list).getByRole("button", { name: "Pause" }).click();
+    await expect(list.getByRole("dialog", { name: "Pause “Corner shop”?" })).toContainText("It is temporary, so it goes for good. Its app is still here.");
+    await accessible(list, "the question before a temporary phone goes");
+    await keep(list, `${on}-18-pause-temporary`);
+    await list.getByRole("button", { name: "Pause it" }).click();
+    await expect(list.getByText("“Corner shop” was temporary and is gone. Its app is still here.")).toBeVisible();
+    await expect(card(list)).toHaveCount(0);
+    await keep(list, `${on}-19-temporary-gone`);
+    await expect(its.getByRole("heading", { name: "This phone was temporary and is gone." })).toBeVisible();
+    await accessible(its, "the end of a temporary phone");
+    await keep(its, `${on}-20-gone`);
     await his.end();
     await browser.close();
   });

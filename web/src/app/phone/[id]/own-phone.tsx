@@ -13,9 +13,11 @@ import { isPhone, recall, remember } from "@/lib/demo/calls";
 import { goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
-import { Speaks } from "@/lib/demo/voice";
+import { Speaks, type Voice } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
-import { billingOf, isPause, NO_TOKENS, onePhone, openPhone, OWNER, phonesOf, takeBegins, why, type Phone } from "@/lib/phones";
+import { billingOf, DELETED, GONE, isPause, NO_TOKENS, onePhone, openPhone, ownerOf, phonesOf, takeBegins, why, type Phone } from "@/lib/phones";
+
+import { Used } from "./used";
 
 type Stage =
   | { at: "looks" }
@@ -102,10 +104,25 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
 
   const over = (words: Words) => {
     remember({});
-    // He has paused it, here or on the page with all phones. A window of its own has nothing more to say.
-    if (isPause(words) && isOwnWindow()) window.close();
     setStage({ at: "message", words });
+    if (!isPause(words)) return;
+    // For the service a phone that somebody deletes is paused first. Only the phone itself knows the difference.
+    const instead = (words: Words) => setStage((was) => (was.at === "message" && isPause(was.words) ? { at: "message", words } : was));
+    onePhone(workspace, id)
+      .then(
+        (p) => (p.state === "deleted" ? DELETED : undefined),
+        (e: unknown) => (e instanceof ApiError && e.code === "not_found" ? GONE : undefined),
+      )
+      .then((other) => {
+        if (other) instead(other);
+        // He has paused it, here or on the page with all phones. A window of its own has nothing more to say.
+        else if (isOwnWindow()) window.close();
+      });
   };
+  const voice = React.useMemo<Voice>(
+    () => ({ ...ownerOf(phone), buy: billingOf(workspace), used: <Used workspace={workspace} id={id} /> }),
+    [phone, workspace, id],
+  );
 
   switch (stage.at) {
     case "looks":
@@ -146,7 +163,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
         <Room>
           <Message key={title} title={title} text={text}>
             <div className="flex flex-wrap gap-3">
-              {stage.words === NO_TOKENS && (
+              {title === NO_TOKENS.title && (
                 <Button asChild size="lg">
                   <a href={billingOf(workspace)} target={isOwnWindow() ? "_blank" : undefined} rel="noopener">
                     Buy tokens
@@ -185,7 +202,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       );
     case "open":
       return (
-        <Speaks value={OWNER}>
+        <Speaks value={voice}>
           <Player
             key={stage.opening.id}
             buildUrl={buildUrl}
@@ -197,7 +214,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
             end={false}
             onOver={over}
             onElsewhere={() => setStage({ at: "elsewhere", opening: stage.opening })}
-            onGone={() => over(OWNER.unknown)}
+            onGone={() => over(voice.unknown)}
             onHere={nothing}
           />
         </Speaks>

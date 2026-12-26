@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MyPhones } from "@/app/customer/phones/my-phones";
 import { ApiError } from "@/lib/api";
-import { stopped, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+import { stopped, together, usedSoFar, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -378,10 +378,39 @@ describe("the tokens on a card", () => {
     expect(cost()).toContain("You have no tokens left.");
   });
 
-  it("leads to buying when all that is left is held for something else", async () => {
+  it("does not promise minutes that are held for something else", async () => {
     all.credit = money(5, 0);
     await show();
-    expect(buys()).toHaveTextContent("Buy tokens to open it");
+    expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
+    expect(within(card()).getByRole("link", { name: "Buy more tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(cost()).toContain("You have 5 GRID, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
+    expect(cost()).not.toMatch(/enough for|no tokens left/);
+  });
+
+  it("says once for all open phones how long the tokens last", async () => {
+    all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other", platform: "ios", state: "running", opening: running })];
+    all.credit = money(6.5, 1);
+    await show();
+    expect(screen.getByText(/^Two phones are open/)).toHaveTextContent(
+      "Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes. Buy tokens",
+    );
+    expect(screen.getAllByText(/enough for/)).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Buy tokens" })).toHaveLength(1);
+    for (const name of ["Shop", "Other"]) {
+      expect(within(card(name)).getByText(/started minute/)).toHaveTextContent(
+        "0.5 GRID for each started minute while it is open. It goes on until you pause it, also when you close its window.",
+      );
+    }
+  });
+
+  it("promises nothing for a second phone while the first one uses the tokens", async () => {
+    all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other" })];
+    all.credit = money(10, 5);
+    await show();
+    expect(cost()).toContain("You have 10 GRID, enough for 20 minutes.");
+    expect(within(card("Other")).getByText(/started minute/).textContent).toBe("0.5 GRID for each started minute while it is open.");
+    expect(within(card("Other")).getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.queryByText(/phones are open/)).toBeNull();
   });
 
   it("does not shut him out of a phone that runs on its last tokens", async () => {
@@ -479,6 +508,35 @@ describe("a phone", () => {
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
   });
 
+  it("asks before it closes a temporary phone, and says that it is gone", async () => {
+    all.phones = [phone({ stays: false, state: "running", opening: running })];
+    await show();
+    await press("Pause");
+    expect(calls("POST")).toEqual([]);
+    const question = within(card()).getByRole("dialog", { name: "Pause “Shop”?" });
+    expect(question).toHaveTextContent("It is temporary, so it goes for good. Its app is still here.");
+    await press("Keep it open");
+    expect(calls("POST")).toEqual([]);
+    await press("Pause");
+    fetched.mockImplementationOnce(async () => {
+      all.phones = []; // the service keeps no temporary phone that is closed
+      return new Response(null, { status: 204 });
+    });
+    await press("Pause it");
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Shop" })).toBeNull());
+    expect(screen.getByText("“Shop” was temporary and is gone. Its app is still here.")).toHaveAttribute("role", "status");
+  });
+
+  it("does not say that a temporary phone is gone when it is not", async () => {
+    all.phones = [phone({ stays: false, state: "running", opening: running })];
+    refused[`POST /${ONE}/pause`] = [503, "busy"];
+    await show();
+    await press("Pause");
+    await press("Pause it");
+    expect(within(card()).getByRole("alert")).toHaveTextContent("Too much is going on");
+    expect(screen.queryByText(/is gone/)).toBeNull();
+  });
+
   it("says why it was not paused", async () => {
     all.phones = [phone({ state: "running", opening: running })];
     refused[`POST /${ONE}/pause`] = [503, "busy"];
@@ -521,6 +579,40 @@ describe("a phone", () => {
     await press("Bring back Shop");
     await waitFor(() => expect(card()).toBeVisible());
     expect(screen.queryByRole("heading", { name: "Deleted" })).toBeNull();
+  });
+});
+
+describe("what the tokens are for", () => {
+  const now = Date.parse("2026-12-26T10:00:00Z");
+  const since = (seconds: number) => phone({ state: "running", opening: { ...running, picture_at: new Date(now - seconds * 1000).toISOString() } });
+
+  it.each<[number, string | undefined, string, number]>([
+    [0, undefined, "1", 0.5],
+    [59, "0", "1", 0.5],
+    [61, grid(5), "2", 1],
+    // The clock here is ten minutes ahead: no more than what is taken off.
+    [660, grid(1), "2", 1],
+    [-30, undefined, "1", 0.5],
+  ])("each started minute counts: %d seconds, taken off %s", (seconds, used, minutes, tokens) => {
+    const so_far = usedSoFar(since(seconds), { ...money(100), used }, now);
+    expect(String(so_far?.minutes)).toBe(minutes);
+    expect(so_far?.tokens).toBe(grid(tokens));
+  });
+
+  it("says nothing before the first picture, or without a price", () => {
+    expect(usedSoFar(phone({ state: "running", opening: running }), money(100), now)).toBeUndefined();
+    expect(usedSoFar(since(10), undefined, now)).toBeUndefined();
+    expect(usedSoFar(since(10), { ...money(100), prices_per_minute: {} }, now)).toBeUndefined();
+  });
+
+  it("is one sum for all open phones", () => {
+    const open = [since(1), since(1), since(1)];
+    expect(together(open, money(100))).toEqual({ text: "Three phones are open: together 1.5 GRID a minute. You have 100 GRID, enough for 66 minutes.", little: false });
+    expect(together(open.slice(1), money(1))).toEqual({ text: "Two phones are open: together 1 GRID a minute. You have 1 GRID, enough for 1 minute.", little: true });
+    expect(together(open.slice(1), money(0.5))?.text).toBe("Two phones are open: together 1 GRID a minute. You have no tokens left.");
+    expect(together(open.slice(2), money(100))).toBeUndefined();
+    expect(together(open, undefined)).toBeUndefined();
+    expect(together(open, { ...money(100), prices_per_minute: {} })).toBeUndefined();
   });
 });
 

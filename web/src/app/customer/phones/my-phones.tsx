@@ -1,11 +1,12 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Plus } from "lucide-react";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
-import { bringBack, listPhones, NOT_KEPT, why, type Phone, type Phones } from "@/lib/phones";
+import { billingOf, bringBack, listPhones, NOT_KEPT, together, wasTemporary, why, type Phone, type Phones } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { NewPhone } from "./new-phone";
@@ -64,6 +65,8 @@ function List({ workspace }: { workspace: string }) {
   const { all, failed, again, add } = usePhones(workspace);
   const [making, setMaking] = React.useState(false);
   const [made, setMade] = React.useState<string>();
+  /** The name of a temporary phone that he has just closed. */
+  const [gone, setGone] = React.useState<string>();
   if (!all) {
     return failed ? (
       <section role="alert" className="rounded-md border border-border bg-card p-4 text-sm">
@@ -81,6 +84,8 @@ function List({ workspace }: { workspace: string }) {
   const there = all.phones.filter((p) => p.state !== "deleted");
   const deleted = all.phones.filter((p) => p.state === "deleted");
   const asks = making || there.length === 0;
+  const open = there.filter((p) => p.state === "running");
+  const all_open = together(there, all.credit);
   return (
     <div className="max-w-3xl space-y-6">
       {all.platforms.length === 0 ? (
@@ -95,6 +100,7 @@ function List({ workspace }: { workspace: string }) {
           onMade={(phone) => {
             setMaking(false);
             setMade(phone.id);
+            setGone(undefined);
             add(phone);
           }}
           onClose={there.length ? () => setMaking(false) : undefined}
@@ -104,13 +110,37 @@ function List({ workspace }: { workspace: string }) {
           <Plus aria-hidden="true" className="h-4 w-4" /> New phone
         </Button>
       )}
+      <p role="status" className={gone ? "rounded-md border border-border bg-card p-4 text-sm" : "sr-only"}>
+        {gone && wasTemporary(`“${gone}”`)}
+      </p>
       {there.length > 0 && (
         <>
           <p className="text-sm text-muted-foreground">{NOT_KEPT}</p>
+          {all_open && (
+            <p className="rounded-md border border-border bg-card p-4 text-sm">
+              {all_open.text}
+              {all_open.little && (
+                <>
+                  {" "}
+                  <Link href={billingOf(workspace)} className="font-medium underline underline-offset-4">
+                    Buy tokens
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
           <ul aria-label="Phones" className="space-y-4">
             {there.map((p) => (
               <li key={p.id}>
-                <PhoneCard workspace={workspace} phone={p} credit={all.credit} isNew={p.id === made} onChanged={again} />
+                <PhoneCard
+                  workspace={workspace}
+                  phone={p}
+                  credit={all.credit}
+                  others={open.some((o) => o.id !== p.id)}
+                  isNew={p.id === made}
+                  onChanged={again}
+                  onGone={() => setGone(p.name)}
+                />
               </li>
             ))}
           </ul>
