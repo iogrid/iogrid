@@ -72,7 +72,9 @@ export async function doorPage(way: "in" | "ask", query: DoorQuery) {
     "use server";
     const email = String(form.get("email") ?? "");
     if (!email) return;
-    redirect((await afterMail(next, () => signIn("nodemailer", { email, redirectTo: next, redirect: false }))) as Route);
+    const to = await afterMail(next, () => signIn("nodemailer", { email, redirectTo: next, redirect: false }));
+    // To this door, and not over an address that only leads here: that one would stay in the address bar.
+    redirect((/\/verify-request\b/.test(to) ? "/in?type=email" : to.replace(/^\/account\?/, "/in?")) as Route);
   }
 
   const problem = (closed ? closedMessage(query.error) : undefined) ?? signInMessage(query.error);

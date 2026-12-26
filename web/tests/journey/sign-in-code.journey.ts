@@ -164,11 +164,10 @@ test("from the home page: \"Sign in\" leads into the console, and the next time 
   await expect(page).toHaveURL(`${grid.webUrl}/welcome`);
   await page.getByRole("link", { name: /My machines and earnings/ }).click();
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
-  // The sign of the console leads to the console, and the public page has the way back.
+  // The sign of the console leads to the console, and so does the public page: he is signed in.
   await page.getByRole("link", { name: "ig, iogrid home" }).click();
   await expect(page).toHaveURL(`${grid.webUrl}/provider`);
   await page.goto(grid.webUrl);
-  await page.getByRole("banner").getByRole("link", { name: "Open ioGrid" }).click();
   await expect(page).toHaveURL(`${grid.webUrl}/provider`);
   await page.goto(`${grid.webUrl}/customer`);
   await expect(page.getByTestId("customer-dashboard")).toBeVisible();
