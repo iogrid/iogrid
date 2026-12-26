@@ -67,15 +67,16 @@ SELECT id, CASE
     WHEN viewer_seen_at = created_at AND created_at + $2::interval < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
     WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
-  END AS why
+  END AS why, viewer_seen_at
   FROM build_gateway_demos WHERE status <> 'ended'`,
 		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil)
 	if err != nil {
 		return err
 	}
 	type demo struct {
-		ID  string
-		Why *string
+		ID   string
+		Why  *string
+		Seen time.Time
 	}
 	open, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
 	if err != nil {
@@ -83,11 +84,32 @@ SELECT id, CASE
 	}
 	var failed error
 	for _, d := range open {
-		if d.Why != nil {
+		switch {
+		case d.Why == nil:
+		case Reason(*d.Why) == Left:
+			failed = errors.Join(failed, s.left(ctx, d.ID, d.Seen))
+		default:
 			failed = errors.Join(failed, s.end(ctx, d.ID, Reason(*d.Why)))
 		}
 	}
 	return failed
+}
+
+// left ends a demo whose visitor is away, unless he has come since expire read when he was last seen:
+// then he keeps his phone, or his place. A visit that is being written down is waited for.
+func (s *Service) left(ctx context.Context, id string, seen time.Time) error {
+	var came bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT viewer_seen_at <> $2 FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, id, seen).Scan(&came)
+		if err != nil || came {
+			return err
+		}
+		return end(ctx, tx, id, Left)
+	})
+	if err == nil && !came {
+		s.log.Info("demo ended", slog.String("demo_id", id), slog.String("reason", string(Left)))
+	}
+	return err
 }
 
 // follow looks at the orders: how far they are, whether one has ended without its demo,

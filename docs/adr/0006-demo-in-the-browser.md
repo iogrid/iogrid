@@ -176,6 +176,8 @@ tab that iOS throws away were not tried there.
 - The window has no way back into the page (`opener` is cut at once). The two talk over a `BroadcastChannel` with a random name, which no other
   website can hear: how the phone stands, and the key of the demo, so that the page can open it again after the window was closed. Never the link.
 - One of the two shows the phone, never both. The page says that the phone is in its own window, and has "Bring it to the front" and "End the demo".
+- Several pages with one link: "Open" first looks for a demo that another page has begun, and a page whose window is gone looks for it every
+  5 seconds. So there is one phone, and each page says where it is.
 - Where the browser refuses the window, or gives a tab, the phone stands in the page at full height.
 
 *Rejected:* `noopener`. The page would not learn whether the browser has refused the window, and could not bring it to the front.
