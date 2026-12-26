@@ -77,6 +77,11 @@
     color: var(--soft);
     margin-bottom: 0.75rem;
   }
+  .low1 {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--fg);
+  }
   .pbig .btn {
     padding: 0 0.375rem;
   }
@@ -355,14 +360,10 @@
   .ph1.cols .hold {
     position: relative;
     inset: auto;
-    width: min(calc((100dvh - 56px) * var(--glass, 0.46)), calc(100vw - 40rem));
-    aspect-ratio: var(--glass, 0.46);
-    border-radius: 2rem;
-    box-shadow: 0 0 0 11px #0B0C12, 0 0 0 13px rgba(255, 255, 255, 0.4);
-  }
-  .ph1.cols .hold > * {
-    border-radius: 2rem;
-    overflow: clip;
+    width: calc(100dvh * var(--glass, 0.46));
+    height: 100dvh;
+    /* The two sides of the phone. Above and below there is no room for it: that belongs to the picture. */
+    box-shadow: 11px 0 0 #0B0C12, -11px 0 0 #0B0C12, 13px 0 0 rgba(255, 255, 255, 0.4), -13px 0 0 rgba(255, 255, 255, 0.4);
   }
   .ph1 .s1 {
     align-self: stretch;

@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import { FocusedHeading } from "@/components/visitor-message";
-import { Logo, Phone as Drawn } from "@/design";
+import { Logo, Phone as Drawn, Still } from "@/design";
 import { isOwnWindow } from "@/lib/demo/own-window";
 import { aboutOf, homeOf, phonesOf, type Phone } from "@/lib/phones";
 import { useTitle } from "@/lib/use-title";
@@ -21,8 +21,10 @@ interface Own {
   phone?: Phone;
   /** He has just bought so many GRID for it: "25". */
   paid?: string;
+  /** What the page shows has stood there for a moment (lib/use-settled.ts): its buttons take a press. */
+  ready: boolean;
 }
-export const Mine = React.createContext<Own>({ workspace: "", id: "" });
+export const Mine = React.createContext<Own>({ workspace: "", id: "", ready: true });
 export const useMine = () => React.useContext(Mine);
 
 /** This page has a window for itself. Our server does not know that. */
@@ -72,7 +74,7 @@ export function AllPhones({ full }: { full?: boolean }) {
 }
 
 /** The page about this phone, beside it: what he does there does not close the phone. */
-export const aboutIt = ({ workspace, id }: Own, bring = false) => `${aboutOf(workspace, id)}${bring ? "&bring=1" : ""}`;
+export const aboutIt = ({ workspace, id }: Pick<Own, "workspace" | "id">, bring = false) => `${aboutOf(workspace, id)}${bring ? "&bring=1" : ""}`;
 
 /** The whole screen, and nothing else on the page can be moved. `app`: the phone is there. */
 export const Whole = ({ of, children }: { of: "app" | "wait"; children: React.ReactNode }) => (
@@ -97,7 +99,7 @@ interface ToldProps {
 /** The phone does not run: what happened, what is safe, one button. */
 export function Told({ title, tab = title, text, now, children, after }: ToldProps) {
   useTitle(tab ?? undefined); // he may be in another one
-  const { phone } = useMine();
+  const { phone, ready } = useMine();
   return (
     <section className="head field night msgp">
       <header className="top">
@@ -110,7 +112,9 @@ export function Told({ title, tab = title, text, now, children, after }: ToldPro
           <p role="status" className={now ? "lead mt-3.5" : "vh"}>
             {now}
           </p>
-          <div className="row mt-6">{children}</div>
+          <Still ready={ready} className="row mt-6">
+            {children}
+          </Still>
           {after}
         </div>
         <div className="mpic">

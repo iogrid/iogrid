@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import { Button } from "@/design";
-import { payAndOpen, type Offer } from "@/lib/pay-and-open";
+import { payAndOpen, useCameBack, type Offer } from "@/lib/pay-and-open";
 import { why } from "@/lib/phones";
 
 /** For a phone that has no GRID left: he pays on the page of Ping, comes back into the phone, and it opens. */
@@ -11,6 +11,7 @@ export function BuyAndOpen({ workspace, id, offer, goesOn }: { workspace: string
   const [busy, setBusy] = React.useState(false);
   const [mistake, setMistake] = React.useState<string>();
   const purchase = React.useRef(crypto.randomUUID());
+  useCameBack(() => setBusy(false));
   const go = async () => {
     setBusy(true);
     setMistake(undefined);

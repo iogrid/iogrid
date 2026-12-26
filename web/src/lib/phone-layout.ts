@@ -1,6 +1,5 @@
 import * as React from "react";
 
-import { isPhone } from "@/lib/demo/calls";
 import { isOwnWindow } from "@/lib/demo/own-window";
 
 /**
@@ -22,16 +21,16 @@ const HIGH = 480;
 /** What a line needs below the picture, and what it needs beside it. */
 const LINE = 96;
 const EDGE = 104;
-/** On a touch screen the picture keeps its full height, so both columns have to fit into what it leaves. */
-const COLUMNS = 520;
+/** The picture has the whole height of the page, so both columns have to fit into what it leaves. */
+const COLUMNS = 600;
 /** A window of its own is as wide as its phone, or nearly: some systems give it a little more. */
 const NEARLY = 0.15;
 
-export function layoutOf({ width, height }: Room, shape: number, { touch, own }: { touch: boolean; own: boolean }): Layout {
+export function layoutOf({ width, height }: Room, shape: number, own: boolean): Layout {
   const beside = width - Math.min(width, height * shape);
   const below = height - Math.min(height, width / shape);
   const itsShape = own && Math.abs(width / height / shape - 1) < NEARLY;
-  if (width >= WIDE && height >= HIGH && !itsShape && (!touch || beside >= COLUMNS)) return "cols";
+  if (width >= WIDE && height >= HIGH && !itsShape && beside >= COLUMNS) return "cols";
   if (itsShape) return "only";
   if (below >= LINE) return "under";
   return beside >= EDGE ? "beside" : "only";
@@ -39,7 +38,7 @@ export function layoutOf({ width, height }: Room, shape: number, { touch, own }:
 
 /** For the window as it is, and again when it changes. */
 export function useLayout(shape: number): Layout {
-  const look = () => layoutOf({ width: window.innerWidth, height: window.innerHeight }, shape, { touch: isPhone(), own: isOwnWindow() });
+  const look = () => layoutOf({ width: window.innerWidth, height: window.innerHeight }, shape, isOwnWindow());
   const [layout, setLayout] = React.useState(look);
   const now = React.useRef(look);
   now.current = look;

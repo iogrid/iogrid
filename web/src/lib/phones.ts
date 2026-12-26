@@ -443,6 +443,23 @@ export function saved(phone: Phone): string | undefined {
   }
   return at ? `Saved ${at}. It opens as you left it.` : "What you do on it is saved.";
 }
+/** The last save did not work, so what he did since the one before is lost. */
+export const losesWork = ({ trouble }: Phone) => !!trouble && trouble !== "other_system" && trouble !== "unreadable";
+
+/** In the list with all of them, before he opens one again and works on. The page about it says why, and what helps. */
+export function warnsOf(phone: Phone, credit?: PhoneCredit): string | undefined {
+  if (phone.state !== "paused" || !phone.stays) return undefined;
+  const { data, trouble } = phone;
+  const lack = lacksKeeping(phone, credit);
+  return (
+    list([
+      losesWork(phone) && (data ? "What you did on it last is lost." : "What you did on it is lost."),
+      trouble === "unreadable" && "It does not start with what was saved last.",
+      lack && `${lack.held ? "Your GRID are held, and none is left" : "You have too few GRID"} to keep what is on it${lack.until ? `: it stays at least until ${lack.until}` : ""}.`,
+    ]) || undefined
+  );
+}
+
 /** An Android phone is saved with its apps, an iPhone without them. */
 function tooLarge({ platform, apps = [] }: Phone): string {
   const large = "elete large files on it, such as downloads.";
@@ -605,19 +622,23 @@ export const keepingOne = (cost?: PhoneCost): string | undefined =>
 
 /** What it costs to keep what is saved on a phone, open or paused. Undefined: nothing, or nobody can say it. */
 export function keepingCosts(phone: Phone, credit?: PhoneCredit): string | undefined {
-  const { cost, storage_unpaid_since: since } = phone;
-  const day = units(cost?.storage_per_day);
-  if (phone.state === "deleted" || !cost || day <= 0n) return undefined;
+  const { cost } = phone;
+  if (phone.state === "deleted" || !cost || units(cost.storage_per_day) <= 0n) return undefined;
   const price = `${formatGrid(cost.storage_per_day)} a day for ${cost.storage_gb} GB`;
-  // With GRID there again it is paid within minutes: then nothing is missing.
-  if (!since || (credit && units(credit.available) >= day)) return `Keeping what is saved on it costs ${price}, also while it is paused.`;
-  const why =
-    credit && units(credit.balance) >= day
-      ? "Your GRID are held for what is open now, and none is left to keep what is saved on it"
-      : "You have too few GRID to keep what is saved on it";
-  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
-  const kept = until > Date.now() ? `Nothing is deleted: we keep it at least until ${dayOf(until)}.` : "It is still there: buy GRID to keep it.";
+  const lack = lacksKeeping(phone, credit);
+  if (!lack) return `Keeping what is saved on it costs ${price}, also while it is paused.`;
+  const why = lack.held ? "Your GRID are held for what is open now, and none is left to keep what is saved on it" : "You have too few GRID to keep what is saved on it";
+  const kept = lack.until ? `Nothing is deleted: we keep it at least until ${lack.until}.` : "It is still there: buy GRID to keep it.";
   return `${why} (${price}). ${kept}`;
+}
+
+/** Nobody pays for keeping what is saved on it. `held`: he has the GRID, and they are held for what is open. `until`: a day, while that is to come. */
+function lacksKeeping({ cost, storage_unpaid_since: since }: Phone, credit?: PhoneCredit): { held: boolean; until?: string } | undefined {
+  const day = units(cost?.storage_per_day);
+  // With GRID there again it is paid within minutes: then nothing is missing.
+  if (!since || day <= 0n || (credit && units(credit.available) >= day)) return undefined;
+  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
+  return { held: !!credit && units(credit.balance) >= day, until: until > Date.now() ? dayOf(until) : undefined };
 }
 
 /** What the GRID of a workspace are for a phone. Undefined: nobody can say it now. */
@@ -726,6 +747,9 @@ export function takeBegins(id: string): boolean {
   }
 }
 
+/** In a tab: he has paid for this phone, and it opens when that has arrived (lib/pay-and-open.ts). */
+export const PAID = "iogrid-phone-is-paid";
+
 const PAUSES = "iogrid-phone-pauses";
 
 /** On the page with all phones, before it pauses one. */
@@ -776,6 +800,11 @@ export function goToPhone(workspace: string, id: string, runs: boolean, shape: (
   if (!runs || there !== `/phone/${id}`) {
     mark(own);
     own.location.replace(address);
+  }
+  try {
+    sessionStorage.removeItem(PAID); // its window has that now: this tab does not open it a second time
+  } catch {
+    // Nothing was kept.
   }
   own.focus();
   return true;

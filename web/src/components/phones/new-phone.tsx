@@ -22,7 +22,7 @@ import {
   type PhoneCost,
   type Phones,
 } from "@/lib/phones";
-import { inCents, payAndOpen, useOffer, type Offer } from "@/lib/pay-and-open";
+import { inCents, payAndOpen, useCameBack, useOffer, type Offer } from "@/lib/pay-and-open";
 import type { Platform } from "@/lib/platform";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
@@ -102,6 +102,7 @@ function Form({ workspace, all, has }: { workspace: string; all: Phones; has: bo
   const wallet = useWallet();
   const router = useRouter();
   const names = React.useId();
+  useCameBack(() => setPaying(false));
 
   const cost = all.new_phone?.[kind];
   const pays = paysOf(all, kind, cost, offer);
@@ -278,7 +279,7 @@ function Form({ workspace, all, has }: { workspace: string; all: Phones; has: bo
                 then={!busy && cost ? `${short(BigInt(cost.price_per_minute))} a minute, at most ${mostOfDay(cost)} a day` : null}
               >
                 {send.busy ? (
-                  <OnItsWay share={send.share!} app={app} doing="We make your phone" onStop={send.stop} />
+                  <OnItsWay share={send.share!} app={app} doing="We make your phone" ready={send.ready} onStop={send.stop} />
                 ) : (
                   <Button type="submit" wide busy={paying} aria-describedby={cost ? "price" : undefined}>
                     {pays.can === "buy" ? `Buy for ${pays.offer.price} and open it` : pays.can === "open" ? "Open it" : "Make it"}

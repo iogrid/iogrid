@@ -2,11 +2,12 @@
 
 import * as React from "react";
 
-import { AppSign, Button, Progress, Row, Rows, Sheet } from "@/design";
+import { AppSign, Button, Progress, Row, Rows, Sheet, Still } from "@/design";
 import { ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { KIND, listApps, sendApp, TAKES, wasStopped, why, type PhoneApp, type Sent } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
+import { useSettled } from "@/lib/use-settled";
 import { cn } from "@/lib/utils";
 
 /** A file from this device, or an app that is here already. */
@@ -81,6 +82,7 @@ export function useSend(workspace: string, kind: Platform) {
   }, [workspace]);
 
   const busy = share !== undefined;
+  const ready = useSettled(busy); // "Stop" can stand where he has pressed "Open it"
   // He would lose what has arrived so far.
   React.useEffect(() => {
     if (!busy) return;
@@ -111,7 +113,7 @@ export function useSend(workspace: string, kind: Platform) {
     }
     setShare(undefined);
   };
-  return { all, most, share, busy, no, setNo, send, stop: () => stop.current?.abort() };
+  return { all, most, share, busy, ready, no, setNo, send, stop: () => stop.current?.abort() };
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long" });
@@ -247,7 +249,7 @@ export function ChooseApp({ word, hint, kind, app, then, here, busy, no, instead
 }
 
 /** How far it is. At the end of the file the service still looks into it, and nobody knows for how long. */
-export function OnItsWay({ share, app, doing, onStop }: { share: number; app?: App; doing: string; onStop(): void }) {
+export function OnItsWay({ share, app, doing, ready, onStop }: { share: number; app?: App; doing: string; ready: boolean; onStop(): void }) {
   const percent = Math.floor(share * 100);
   const file = app && isFile(app) ? app : undefined;
   const goes = file && percent < 100;
@@ -262,9 +264,11 @@ export function OnItsWay({ share, app, doing, onStop }: { share: number; app?: A
           <span className="small soft">
             {percent} %, {formatBytes(share * file.size)} of {formatBytes(file.size)}
           </span>
-          <Button look="word" onClick={onStop}>
-            Stop
-          </Button>
+          <Still ready={ready}>
+            <Button look="word" onClick={onStop}>
+              Stop
+            </Button>
+          </Still>
         </div>
       ) : null}
     </div>

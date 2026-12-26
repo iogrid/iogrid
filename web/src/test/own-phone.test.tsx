@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
-import { markPaid, paidFor } from "@/lib/pay-and-open";
+import { markPaid, paidFor, takeWish } from "@/lib/pay-and-open";
 import { clock, OWNER, pausesHere, when, type Phone, type PhoneCredit } from "@/lib/phones";
+
+import { settles } from "./settles";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -53,6 +55,7 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
+  if (call === "POST /api/v1/customer/billing/topups") return Response.json({ id: TOPUP, pay_at: "https://pay.example/1", state: "waiting" }, { status: 201 });
   if (pathname.endsWith("/billing/topups")) return shop ? Response.json(shop) : Response.json({ error: "owner_or_admin_only" }, { status: 403 });
   const last = state === "paused" ? { last: { at: "2026-12-26T00:00:00Z", reason: "paused" } } : {};
   const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...last, ...more };
@@ -70,6 +73,11 @@ const show = async () => {
   await act(async () => {});
 };
 const press = async (name: string) => {
+  await settles(screen.getByRole("button", { name }));
+  await tooSoon(name);
+};
+/** The second press of a double one, or any other that comes before he can have read what stands there. */
+const tooSoon = async (name: string) => {
   await act(async () => {
     const button = screen.getByRole("button", { name });
     button.focus();
@@ -241,7 +249,7 @@ describe("the page of a phone", () => {
       await show();
       await act(async () => Socket.all[0]!.onopen!());
       await say({ t: "demo", ...demo });
-      await press("Stop");
+      await tooSoon("Stop");
       expect(Socket.all[0]!.sent.map((m) => m.t)).not.toContain("end");
       await later(1_100);
       await press("Stop");
@@ -385,10 +393,10 @@ describe("the page of a phone", () => {
   });
 
   describe("that he has just paid for", () => {
-    const topup = (state: string, more: object = {}) => ({ id: TOPUP, units: 25, amount: String(25 * GRID), price: 200, currency: "USD", state, added: "0", taken_back: "0", created_at: "2026-12-26T00:00:00Z", ...more });
+    const topup = (state: string, more: object = {}) => ({ id: TOPUP, units: 25, amount: String(25 * GRID), price: 200, currency: "USD", state, added: state === "added" ? String(25 * GRID) : "0", taken_back: "0", created_at: "2026-12-26T00:00:00Z", ...more });
     beforeEach(() => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      markPaid({ topup: TOPUP, phone: ID, workspace: WORKSPACE, at: Date.now() });
+      markPaid({ topup: TOPUP, phone: ID, workspace: WORKSPACE });
     });
     it("opens by itself as soon as the payment has arrived, and not before", async () => {
       shop = sells(topup("checking"));
@@ -421,13 +429,218 @@ describe("the page of a phone", () => {
       await later(3_000);
       expect(opened()).toBe(1);
     });
-    it("never pays for another phone by it", async () => {
-      markPaid({ topup: TOPUP, phone: "b".repeat(32), workspace: WORKSPACE, at: Date.now() });
+    const waits = () => sells(topup("waiting", { pay_at: "https://pay.example/1" }));
+    it("still leads him into the phone when he goes on paying and comes back a second time", async () => {
+      shop = waits();
+      await show();
+      await later(13_000);
+      expect(localStorage.getItem("iogrid-pays-for-phone")).toBeNull();
+      fireEvent.click(screen.getByRole("link", { name: "Go on paying" }));
+      expect(takeWish(TOPUP)).toMatchObject({ phone: ID, workspace: WORKSPACE });
+    });
+    it("says so many GRID as have arrived, and not as many as were ordered", async () => {
+      shop = sells(topup("added", { added: String(20 * GRID) }));
+      await show();
+      await later(100);
+      expect(screen.getAllByText("Your 20 GRID are here")[0]).toBeVisible();
+    });
+    it("opens at once by his own press, whatever became of the payment", async () => {
+      shop = waits();
+      begins();
+      await show();
+      expect(opened()).toBe(1);
+      expect(paidFor(ID), "the payment does not open it once more").toBeUndefined();
+    });
+    it("waits for the payment after his press when he has no GRID yet, and offers no second purchase", async () => {
+      shop = waits();
+      begins();
+      refused["POST /open"] = [402, "no_credit"];
+      await show();
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("For Ada opens when your GRID are here.");
+      delete refused["POST /open"];
+      shop = sells(topup("added"));
+      await later(3_000);
+      expect(opened()).toBe(2);
+      expect(screen.getAllByText("Your 25 GRID are here")[0]).toBeVisible();
+    });
+    it("opens nothing by itself hours later", async () => {
+      shop = waits();
+      await show();
+      await later(13_000);
+      cleanup(); // the logo, "Back", another address
+      await later(6 * 3_600_000);
       shop = sells(topup("added"));
       await show();
       await later(4_000);
       expect(opened()).toBe(0);
       expect(screen.getByRole("button", { name: "Open it" })).toBeEnabled();
+    });
+    it("stops waiting after an hour on a page that nobody closes", async () => {
+      shop = waits();
+      await show();
+      await later(61 * 60_000);
+      shop = sells(topup("added"));
+      await later(10_000);
+      expect(opened()).toBe(0);
+      expect(screen.getByRole("button", { name: "Open it" })).toBeEnabled();
+    });
+    it("leads to the sign-in, and still waits when he comes back from there", async () => {
+      const assign = vi.fn();
+      vi.stubGlobal("location", { ...window.location, assign, pathname: `/phone/${ID}`, search: `?workspace=${WORKSPACE}` });
+      refused["GET /"] = refused["GET /api/v1/customer/billing/topups"] = [401, "unauthenticated"];
+      await show();
+      expect(assign).toHaveBeenCalledWith(expect.stringContaining(encodeURIComponent(`/phone/${ID}?workspace=${WORKSPACE}`)));
+      expect(paidFor(ID)).toBeDefined();
+    });
+    it("is not waited for by somebody else on the same browser", async () => {
+      refused["GET /"] = [404, "not_found"];
+      refused["GET /api/v1/customer/billing/topups"] = [403, "not_a_member"];
+      await show();
+      await later(20_000);
+      expect(opened()).toBe(0);
+      expect(screen.getByRole("heading", { level: 1 })).not.toHaveTextContent("when your GRID are here");
+      expect(paidFor(ID)).toBeUndefined();
+    });
+    it.each(["taken_back", "closed"])("does not say that he has not paid when the payment is %s", async (state) => {
+      shop = sells(topup(state));
+      await show();
+      await later(100);
+      expect(screen.getByText("Your balance says what became of your payment.")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Look at my balance" })).toHaveAttribute("href", `/balance?workspace=${WORKSPACE}`);
+      expect(document.body).not.toHaveTextContent(/nothing was charged/);
+      expect(opened()).toBe(0);
+    });
+    it("can be bought for once more after \"Back\" from the page of Ping", async () => {
+      sessionStorage.clear();
+      shop = sells();
+      more = { cost: { price_per_minute: "500000000", low_price_per_minute: "10000000", first_minutes: 20, first_minutes_left: 20, minutes: 0, storage_per_day: "0", storage_gb: 0, gb_day: "100000000" } };
+      const assign = vi.fn();
+      vi.stubGlobal("location", { ...window.location, assign, pathname: `/phone/${ID}`, search: "" });
+      await show();
+      const buy = screen.getByRole("button", { name: "Buy for 2 dollars and open it" });
+      const ordered = () => fetched.mock.calls.filter(([url, init]) => init?.method === "POST" && url.includes("/topups")).map(([, init]) => (JSON.parse(String(init!.body)) as { id: string }).id);
+      fireEvent.click(buy);
+      fireEvent.click(buy);
+      await later(50);
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(ordered(), "two presses are one purchase").toHaveLength(1);
+      expect(buy).toHaveAttribute("aria-busy", "true");
+      await act(async () => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+      expect(buy).not.toHaveAttribute("aria-busy");
+      fireEvent.click(buy);
+      await later(50);
+      const [first, again] = ordered();
+      expect(again, "and so is a third one").toBe(first);
+    });
+    it("never pays for another phone by it", async () => {
+      markPaid({ topup: TOPUP, phone: "b".repeat(32), workspace: WORKSPACE });
+      shop = sells(topup("added"));
+      await show();
+      await later(4_000);
+      expect(opened()).toBe(0);
+      expect(screen.getByRole("button", { name: "Open it" })).toBeEnabled();
+    });
+  });
+
+  describe("does nothing by a press that was meant for what stood there before", () => {
+    const ends = () => Socket.all.flatMap((s) => s.sent).filter((m) => m.t === "end").length;
+    const inLine = async () => {
+      await act(async () => Socket.all.at(-1)!.onopen!());
+      await say({ t: "demo", ...demo, state: "waiting", place: 3, waited_seconds: 5 });
+    };
+
+    it("\"Open it\" twice does not give up his place in the line", async () => {
+      await show();
+      await press("Open it");
+      await inLine();
+      await tooSoon("Stop waiting");
+      expect(ends()).toBe(0);
+      await press("Stop waiting");
+      expect(ends()).toBe(1);
+    });
+
+    it("\"Open it\" twice does not throw away what its Mac has not saved yet", async () => {
+      const at = "2026-12-25T10:00:00Z";
+      more = { keeps_data: true, data: { version: 7, saved_at: at }, last: { at, reason: "device_lost" } };
+      await show();
+      refused["POST /open"] = [409, "saving"];
+      state = "saving";
+      await press("Open it");
+      delete refused["POST /open"];
+      const now = `Do not wait, open it as ${when(at)}`;
+      await tooSoon(now);
+      expect(chosen()).toEqual([undefined]);
+      await press(now);
+      expect(chosen()).toEqual([undefined, { now: true }]);
+    });
+
+    it("\"Stop waiting\" twice does not open it again", async () => {
+      more = { keeps_data: true };
+      begins();
+      await show();
+      await inLine();
+      await press("Stop waiting");
+      state = "paused";
+      await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+      await tooSoon("Open it again");
+      expect(opened()).toBe(1);
+      await press("Open it again");
+      expect(opened()).toBe(2);
+    });
+
+    it("\"Pause\" twice does not close one for one time, which is gone then", async () => {
+      stays = false;
+      begins();
+      await show();
+      await act(async () => Socket.all.at(-1)!.onopen!());
+      await picture();
+      await press("Menu");
+      await press("Pause");
+      await tooSoon("Pause it");
+      expect(screen.getByRole("dialog", { name: "Pause For Ada?" })).toHaveTextContent("It was made for one time, so it goes for good.");
+      expect(ends()).toBe(0);
+      await press("Pause it");
+      expect(ends()).toBe(1);
+    });
+  });
+
+  describe("before the picture, on a mobile", () => {
+    const back = () =>
+      act(async () => {
+        window.history.replaceState(null, "");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    const ends = () => Socket.all.flatMap((s) => s.sent).filter((m) => m.t === "end").length;
+    beforeEach(() => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" })));
+    afterEach(async () => {
+      cleanup(); // the page takes its own entry out of the history, and that is heard a little later
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it.each<[string, object, boolean, string, string, string]>([
+      ["his place in the line", { state: "waiting", place: 3 }, true, "Stop waiting?", "You lose your place in the line.", "Stop waiting"],
+      ["one for one time", { state: "waiting", place: 3 }, false, "Stop waiting?", "You lose your place in the line. It was made for one time, so it goes for good. Its app is still here.", "Stop waiting"],
+      ["one that starts", { state: "starting" }, true, "Stop it?", "Then it does not open now.", "Stop"],
+    ])("one step back asks before it ends %s", async (_, now, kept, title, text, yes) => {
+      stays = kept;
+      more = { keeps_data: true };
+      begins();
+      await show();
+      await act(async () => Socket.all.at(-1)!.onopen!());
+      await say({ t: "demo", ...demo, ...now });
+      await back();
+      expect(ends()).toBe(0);
+      const asks = screen.getByRole("dialog", { name: title });
+      expect(asks).toHaveTextContent(text);
+      await back(); // once more: it goes, and nothing else happens
+      expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+      expect(ends()).toBe(0);
+      await back();
+      const button = within(screen.getByRole("dialog", { name: title })).getByRole("button", { name: yes });
+      await settles(button);
+      fireEvent.click(button);
+      await act(async () => {});
+      expect(ends()).toBe(1);
     });
   });
 

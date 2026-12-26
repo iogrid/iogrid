@@ -34,6 +34,8 @@ export interface ViewProps extends WaitingProps {
   question: React.RefObject<HTMLDialogElement>;
   /** He wants the end: he is asked first, where something is gone by it. */
   onEnd(): void;
+  /** One step back before there is a picture. It is mostly a slip, so he is always asked. */
+  onBack(): void;
   two: boolean;
   onTwo(on: boolean): void;
   keys: boolean;
@@ -54,7 +56,7 @@ export interface ViewProps extends WaitingProps {
 }
 
 /** All that one can do with an open phone beside touching it, for whatever stands around the picture. */
-export function useView({ hello, picture, locked, warning, question, onEnd, onLetter, tell, toApp }: ViewProps) {
+export function useView({ hello, picture, locked, warning, question, onBack, onLetter, tell, toApp }: ViewProps) {
   const menu = React.useRef<HTMLDialogElement>(null);
   const link = React.useRef<HTMLDialogElement>(null);
   /** The text field is open, to type or to paste. */
@@ -77,7 +79,7 @@ export function useView({ hello, picture, locked, warning, question, onEnd, onLe
     else if (link.current?.open) link.current.close();
     else if (question.current?.open) question.current.close();
     else if (typing) setTyping(undefined);
-    else if (!picture) onEnd();
+    else if (!picture) onBack();
     else if (buttons.some((b) => b === "back")) push("back");
     else menu.current!.showModal();
   };

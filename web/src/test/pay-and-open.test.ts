@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Shop, TopUp } from "@/app/customer/billing/shop";
-import { forgetPaid, inCents, markPaid, offerOf, paidFor, payAndOpen, takeWish, useArrival } from "@/lib/pay-and-open";
+import { forgetPaid, inCents, markPaid, makeWish, offerOf, paidFor, payAndOpen, takeWish, useArrival } from "@/lib/pay-and-open";
 
 const GRID = 1_000_000_000;
 const PHONE = "a".repeat(32);
@@ -70,26 +70,42 @@ describe("the wish to open a phone", () => {
     expect(takeWish(TOPUP)).toBeUndefined();
   });
   it("belongs to one phone in one tab", () => {
-    markPaid({ phone: PHONE, topup: TOPUP, workspace: WORKSPACE, at: Date.now() });
+    markPaid({ phone: PHONE, topup: TOPUP, workspace: WORKSPACE });
     expect(paidFor("b".repeat(32))).toBeUndefined();
-    expect(paidFor(PHONE)).toBe(TOPUP);
+    expect(paidFor(PHONE)).toMatchObject({ topup: TOPUP });
     forgetPaid();
+    expect(paidFor(PHONE)).toBeUndefined();
+  });
+  it("is there once more for whoever goes on paying", async () => {
+    await pays();
+    takeWish(TOPUP);
+    makeWish({ phone: PHONE, topup: TOPUP, workspace: WORKSPACE });
+    expect(takeWish(TOPUP)).toMatchObject({ phone: PHONE, workspace: WORKSPACE });
+  });
+  it("is over after an hour also on the page of the phone, and in one from before", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    markPaid({ phone: PHONE, topup: TOPUP, workspace: WORKSPACE });
+    vi.setSystemTime(Date.now() + 61 * 60_000);
+    expect(paidFor(PHONE)).toBeUndefined();
+    sessionStorage.setItem("iogrid-phone-is-paid", `${PHONE} ${TOPUP}`);
     expect(paidFor(PHONE)).toBeUndefined();
   });
 });
 
 describe("the payment on its way", () => {
   const told = vi.fn();
-  const runs = async (...states: (TopUp["state"] | "gone" | "no answer")[]) => {
+  const runs = async (...states: (TopUp["state"] | "gone" | "no answer" | number)[]) => {
     vi.useFakeTimers();
     told.mockReset();
     let i = 0;
     fetched.mockImplementation(async () => {
       const state = states[Math.min(i++, states.length - 1)]!;
       if (state === "no answer") return Response.json({ error: "busy" }, { status: 503 });
+      if (typeof state === "number") return Response.json({ error: "no" }, { status: state });
       return Response.json(shop({ topups: state === "gone" ? [] : [topup(state)] }));
     });
-    renderHook(() => useArrival(WORKSPACE, TOPUP, told));
+    const at = Date.now();
+    renderHook(() => useArrival(WORKSPACE, { topup: TOPUP, at }, told));
     await act(async () => void (await vi.advanceTimersByTimeAsync(3_000 * (states.length + 5))));
     return told.mock.calls.map(([is]) => is as string);
   };
@@ -97,11 +113,22 @@ describe("the payment on its way", () => {
     ["has arrived", ["checking", "checking", "added"], ["here"]],
     ["arrives although our service was away for a moment", ["no answer", "checking", "added"], ["here"]],
     ["was given up", ["waiting", "given_up"], ["none"]],
-    ["is one that he never made", ["gone"], ["none"]],
+    ["went back to him", ["checking", "taken_back"], ["other"]],
+    ["was closed by one of us", ["closed"], ["other"]],
+    ["was too late", ["expired"], ["none"]],
+    ["is one that he never made", ["gone"], ["not_his"]],
+    ["cannot be seen without a sign-in", ["checking", 401], ["signed_out"]],
+    ["is of a workspace that is not his any more", [403], ["not_his"]],
+    ["is nowhere", [404], ["not_his"]],
+    ["is not paid, and the fifth look fails", ["waiting", "waiting", "waiting", "waiting", "no answer", "waiting", "added"], ["unpaid", "here"]],
     ["needs a person", ["checking", "help"], ["help"]],
     ["is still not paid after a while, and then it is", ["waiting", "waiting", "waiting", "waiting", "waiting", "waiting", "added"], ["unpaid", "here"]],
   ])("%s", async (_, states, says) => {
     expect(await runs(...states)).toEqual(says);
+  });
+  it("is waited for an hour and no longer: later nobody may be there, and an open phone costs", async () => {
+    expect(await runs(...Array<"waiting">(1_201).fill("waiting"), "added")).toEqual(["unpaid", "late"]);
+    expect(fetched.mock.calls.length).toBeLessThan(1_205);
   });
   it("is asked about no more once that is known", async () => {
     await runs("added");

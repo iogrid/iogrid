@@ -17,7 +17,7 @@ export function usePause(workspace: string, onChanged: () => void, onGone: (name
     pausesHere(id);
     try {
       await pausePhone(workspace, id);
-      if (stays) say(`${name} is paused. Everything on it is kept.`);
+      if (stays) say(`${name} is paused.`); // what became of the things on it nobody knows yet
       else onGone(name);
     } catch (e) {
       say(`${name} is not paused. ${why(e)}`);
@@ -30,6 +30,8 @@ export function usePause(workspace: string, onChanged: () => void, onGone: (name
   const name = last.current?.name;
   return {
     busy,
+    /** The question is open. */
+    asks: !!asks,
     ask: (phone: Phone) => (phone.stays ? void now(phone) : setAsks(phone)),
     question: (
       <Question open={!!asks} title={`Pause ${name}?`} yes="Pause it" no="Keep it open" onClose={() => setAsks(undefined)} onYes={() => void now(last.current!)}>

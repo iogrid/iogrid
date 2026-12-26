@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, devices, expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 import { when, type AppOnPhone, type Phone, type PhoneCredit } from "../../src/lib/phones";
 import type { Platform } from "../../src/lib/platform";
@@ -205,9 +205,11 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     pause,
     list,
     sells: () => void (shop = { topups: [] }),
+    /** He has come back from the page of Ping without having paid. */
+    unpaid: () => void Object.assign(shop!.topups[0]!, { state: "waiting", pay_at: `${web.site}/balance?topup=${TOPUP}` }),
     /** What he has bought has arrived. */
     paid() {
-      Object.assign(shop!.topups[0]!, { state: "added" });
+      Object.assign(shop!.topups[0]!, { state: "added", added: grid(25), pay_at: undefined });
       credit.balance = credit.available = grid(25);
     },
     async end() {
@@ -282,7 +284,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const room = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     if (on === "computer") {
       // Not a window of its own: then what it costs stands at its left, what he can do at its right, and it has the full height.
-      expect(room.height - whole.height, "nearly the full height").toBeLessThan(72);
+      expect(room.height - whole.height, "the full height").toBeLessThanOrEqual(2);
       await expect(page.getByTestId("used")).toContainText("1.5 GRID so far");
       await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
     } else {
@@ -310,7 +312,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause Corner shop" }).click()]);
       expect(closed).toBe(its);
-      await expect(page.getByText("Corner shop is paused. Everything on it is kept.")).toBeVisible();
+      await expect(page.getByText("Corner shop is paused.")).toBeVisible();
     } else {
       await dot(page).click();
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -630,6 +632,14 @@ test("without GRID one press pays, and then the phone opens by itself; rename, d
     expect(his.openings()).toBe(0);
     await accessible(page, "his payment is on its way");
     await keep(page, `${on}-32-paid`);
+    if (on === "mobile") {
+      // He has only looked at it, and pays the second time. From there he comes back into the phone as well.
+      his.unpaid();
+      await page.getByRole("link", { name: "Go on paying" }).click({ timeout: 25_000 });
+      await expect(page).toHaveURL(`${web.site}/balance?topup=${TOPUP}`);
+      await page.waitForURL(new RegExp(`/phone/${id(1)}`));
+      expect(his.openings()).toBe(0);
+    }
     his.paid();
     await expect(glass(page)).toBeVisible({ timeout: 15_000 });
     expect(his.openings()).toBe(1);
@@ -654,6 +664,132 @@ test("without GRID one press pays, and then the phone opens by itself; rename, d
     expect(his.said).toEqual(["POST Corner shop/open", "PATCH Corner shop", "DELETE For Ada", "POST For Ada/bring-back"]);
     await his.end();
   }
+  await browser.close();
+});
+
+/** So fast that nobody has read anything between the two. */
+const QUICK = 160;
+for (const [on, width, height] of [["computer", 1280, 800], ["mobile", 390, 844], ["mobile", 360, 740], ["mobile", 320, 568]] as const) {
+  test(`${width} wide: a second quick press answers no question and opens nothing, wherever it lands`, async () => {
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on);
+    const { page, phones, said } = his;
+    await page.setViewportSize({ width, height });
+    const tap = async (what: Locator) => {
+      const b = (await what.boundingBox())!;
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      return on === "computer" ? page.mouse.click(x, y) : page.touchscreen.tap(x, y);
+    };
+    /** The second press on what stands there then. Nobody can say where that is with other words, or larger letters. */
+    const twice = async (first: Locator, then: Locator) => {
+      await first.scrollIntoViewIfNeeded();
+      await tap(first);
+      await sleep(QUICK);
+      await tap(then);
+      await sleep(400);
+    };
+    const button = (name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true });
+    const asks = page.getByRole("dialog");
+    const opening = { number: 1, state: "running", app: "Corner shop", waited_seconds: 1, picture_at: ago(2) } as const;
+
+    // For one time: with a pause it is gone for good.
+    phones.push({ ...aPhone, id: id(1), name: "Corner shop", stays: false, keeps_data: false, state: "running", opening });
+    await his.list();
+    await twice(button("Pause Corner shop"), asks.getByRole("button", { name: "Pause it" }));
+    expect(said).toEqual([]);
+    await expect(asks, "he can still read it").toContainText("It was made for one time, so it goes for good.");
+    await asks.getByRole("button", { name: "Pause it" }).click();
+    await expect(page.getByText("“Corner shop” was made for one time and is gone.")).toBeVisible();
+    expect(said.splice(0)).toEqual(["POST Corner shop/pause"]);
+
+    // An app with all that it saved, and then the whole phone.
+    const apps = [onPhone(1, "Corner shop"), onPhone(2, "Notes")];
+    phones.push({ ...aPhone, id: id(2), name: "For Ada", apps, last: { at: ago(60), reason: "paused" } });
+    await page.goto(`${web.site}/phones/${id(2)}?workspace=${WORKSPACE}`);
+    await twice(button("Take it off Notes"), asks.getByRole("button", { name: "Take it off" }));
+    expect(said).toEqual([]);
+    await asks.getByRole("button", { name: "Keep it" }).click();
+    await twice(button("Delete For Ada"), asks.getByRole("button", { name: "Delete it" }));
+    expect(said).toEqual([]);
+    await asks.getByRole("button", { name: "Keep it" }).click();
+    await expect(asks).toHaveCount(0);
+
+    // Two are before him: his place, and then what he does not want to pay for.
+    const step = (state: "starting" | "waiting", more: object = {}) => ({ t: "demo", app: "Corner shop", platform: "android", waited_seconds: 3, start_up_to_seconds: 240, state, ...more }) as const;
+    his.device.now = step("waiting", { place: 3 });
+    his.device.steps = [[60_000, step("starting")]];
+    const door = `${web.site}/phone/${id(2)}?workspace=${WORKSPACE}`;
+    const ended = () => his.device.said.filter((m) => m.t === "end").length;
+    await page.goto(door);
+    await twice(button("Open it"), button("Stop waiting"));
+    expect(ended()).toBe(0);
+    const over = expect.poll(ended).toBe(1).then(() => his.pause(phones[0]!, "ended_by_visitor"));
+    await expect(page.locator("main [aria-disabled=true]")).toHaveCount(0);
+    await twice(button("Stop waiting"), button("Open it again"));
+    await over;
+    expect(his.openings()).toBe(1);
+    await expect(button("Open it again")).toBeVisible();
+
+    // What its Mac has not saved yet.
+    Object.assign(phones[0]!, { state: "saving", data: { version: 7, saved_at: ago(3) }, last: { at: ago(0), reason: "device_lost" }, saves_until: ago(-10) });
+    await page.goto(door);
+    await expect(button("Open it")).toBeVisible();
+    his.chosen.length = 0;
+    his.refuse(409, "saving");
+    await twice(button("Open it"), page.getByRole("button", { name: /^Do not wait/ }));
+    expect(his.chosen).toEqual([null]);
+    await his.end();
+    await browser.close();
+  });
+}
+
+test("on a computer the picture is as large as its tab lets it be, also when he turns the phone", async () => {
+  const browser = await chromium.launch({ channel: "chromium" });
+  for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080]] as const) {
+    const his = await customer(browser, "computer");
+    const { page } = his;
+    his.phones.push({ ...aPhone, id: id(1), name: "Corner shop" });
+    await page.setViewportSize({ width, height });
+    await page.goto(`${web.site}/phone/${id(1)}?workspace=${WORKSPACE}`);
+    await page.getByRole("button", { name: "Open it", exact: true }).click();
+    await expect(glass(page)).toBeVisible({ timeout: 20_000 });
+    const free = async () => {
+      const b = (await glass(page).boundingBox())!;
+      return [b.width > b.height ? "turned" : "upright", Math.min(width - b.width, height - b.height) <= 2 ? "as large as it can be" : `${b.width} x ${b.height}`];
+    };
+    await expect.poll(free, `${width} x ${height}`).toEqual(["upright", "as large as it can be"]);
+    await page.getByRole("button", { name: "Turn it", exact: true }).click();
+    await expect.poll(free, `${width} x ${height}, turned`).toEqual(["turned", "as large as it can be"]);
+    await fits(page);
+    await press(page, "Turn it");
+    await expect.poll(free, `${width} x ${height}, turned back`).toEqual(["upright", "as large as it can be"]);
+    await his.end();
+  }
+  await browser.close();
+});
+
+test("one step back before there is a picture asks him, and his place in the line stays", async () => {
+  const browser = await chromium.launch({ channel: "chromium" });
+  const his = await customer(browser, "mobile");
+  const { page } = his;
+  his.phones.push({ ...aPhone, id: id(1), name: "Corner shop" });
+  const step = (state: "starting" | "waiting", more: object = {}) => ({ t: "demo", app: "Corner shop", platform: "android", waited_seconds: 3, start_up_to_seconds: 240, state, ...more }) as const;
+  his.device.now = step("waiting", { place: 3 });
+  his.device.steps = [[60_000, step("starting")]];
+  await page.goto(`${web.site}/phone/${id(1)}?workspace=${WORKSPACE}`);
+  await page.getByRole("button", { name: "Open it", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Two are before you." })).toBeVisible();
+  await page.touchscreen.tap(200, 300); // a browser counts a step back only after a touch
+  await page.goBack({ waitUntil: "commit" }).catch(() => undefined);
+  const asks = page.getByRole("dialog", { name: "Stop waiting?" });
+  await expect(asks).toContainText("You lose your place in the line.");
+  expect(his.device.said.filter((m) => m.t === "end")).toEqual([]);
+  await accessible(page, "the question in the line");
+  await keep(page, "mobile-35-stop-waiting");
+  await asks.getByRole("button", { name: "Keep waiting" }).click();
+  await expect(page.getByRole("heading", { name: "Two are before you." })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/phone/${id(1)}`);
+  await his.end();
   await browser.close();
 });
 

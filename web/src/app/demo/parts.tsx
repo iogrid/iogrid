@@ -243,6 +243,10 @@ interface QuestionProps {
   /** He goes on. What he does next may belong somewhere else than to the button that asked. */
   onGoOn?(): void;
   onClose(): void;
+  /** It is open. */
+  asked?: boolean;
+  /** What ends by it: his place in the line, a phone that starts, or one that runs. */
+  ends?: "line" | "start" | "phone";
 }
 
 /** Before the end: the next demo has to wait for a machine again. */

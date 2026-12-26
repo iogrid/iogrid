@@ -15,7 +15,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { usualSeconds } from "@/lib/demo/progress";
 import type { DemoState } from "@/lib/demo/protocol";
 import { Speaks, type Voice } from "@/lib/demo/voice";
-import { forgetPaid, paidFor, useArrival, useOffer } from "@/lib/pay-and-open";
+import { forgetPaid, makeWish, paidFor, useArrival, useOffer, type Paid } from "@/lib/pay-and-open";
 import {
   billingOf,
   clock,
@@ -26,6 +26,7 @@ import {
   isPausedHere,
   isUsedUp,
   lacksApp,
+  losesWork,
   nextMinutes,
   noLonger,
   onePhone,
@@ -42,6 +43,7 @@ import {
   type Over,
   type Phone,
 } from "@/lib/phones";
+import { useSettled } from "@/lib/use-settled";
 
 import { aboutIt, AllPhones, Mine, Told, useMine, useOwnWindow, Way, Whole } from "./frame";
 import { OWN } from "./own-view";
@@ -52,7 +54,7 @@ type Stage =
   /** It is paused, and he has come by its address: nothing happens before he presses "Open it". */
   | { at: "door"; note?: string }
   /** He has paid for it a moment ago. It opens as soon as that has arrived. `unpaid`: it does not look as if. */
-  | { at: "pays"; topup: string; unpaid?: string | true }
+  | { at: "pays"; paid: Paid; unpaid?: string | true }
   | { at: "opens" }
   /** A Mac still saves what he did the last time. Then it opens by itself. */
   | { at: "saves"; long: boolean }
@@ -78,6 +80,13 @@ const AGAIN = 3_000;
  */
 const LONG = 45_000;
 
+/** He has paid, and it went back or was closed by one of us. */
+const PAYS_OTHER: Over = {
+  title: "The phone did not open.",
+  text: "Your balance says what became of your payment.",
+  again: false,
+  why: "payment",
+};
 const PAYS_HELP: Over = {
   title: "Your payment needs a look.",
   text: "Ping has said something about it that we do not understand yet. The phone stays as it is. Your balance says what happens next.",
@@ -116,6 +125,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     wasPausedHere(id); // before: this time he has not
     try {
       const { id: opening, viewer_key: key, ...first } = await openPhone(workspace, id, choice);
+      forgetPaid(); // it is open: what he has paid for does not open it once more
       const was = recall();
       // After a reload the bar goes on, and so does a pause that nobody has heard yet. A new "Open" is another wish.
       remember({ id: opening, key, ...(was.id === opening && { start: was.start, ending: again ? was.ending : undefined }) });
@@ -123,6 +133,8 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "";
       if (code === "saving") return setStage({ at: "saves", long: false });
+      const bought = code === "no_credit" && paidFor(id); // it is on its way
+      if (bought) return setStage({ at: "pays", paid: bought });
       if (code === "data_unreadable") {
         const now = await onePhone(workspace, id).catch(() => undefined);
         if (now?.data) return setStage({ at: "choice", phone: now });
@@ -136,30 +148,33 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     if (begun.current) return;
     begun.current = true;
     if (isOwnWindow()) fit();
-    const topup = paidFor(id);
+    const bought = paidFor(id);
     const begins = takeBegins(id);
-    if (topup) setStage({ at: "pays", topup });
-    else if (begins) void open();
+    // His press counts first: he may have GRID by now. If not, `open` waits for the payment.
+    if (begins) void open();
+    else if (bought) setStage({ at: "pays", paid: bought });
     onePhone(workspace, id).then(
       (p) => {
         setPhone(p);
-        if (begins || topup) return;
+        if (begins || bought) return;
         // He has loaded the page again, or comes back to a phone that has gone on without him.
         if (p.state === "running") void open(undefined, true);
         else setStage({ at: "door" });
       },
       (e: unknown) => {
-        if (!begins && !topup) no(e); // else the start says it
+        if (begins) return; // the start says it
+        if (!bought || (e instanceof ApiError && [401, 403, 404].includes(e.status))) no(e);
       },
     );
   }, [id, workspace, open, no]);
 
-  useArrival(workspace, stage.at === "pays" ? stage.topup : undefined, (is, top) => {
+  useArrival(workspace, stage.at === "pays" ? stage.paid : {}, (is, top) => {
     if (is === "unpaid") return setStage((s) => (s.at === "pays" ? { ...s, unpaid: top?.pay_at ?? true } : s));
+    if (is === "signed_out") return no(new ApiError(401, "unauthenticated", "")); // after that it goes on here
     forgetPaid();
-    if (is === "help") return setStage({ at: "message", words: PAYS_HELP });
-    if (is === "none") return setStage({ at: "door", note: "You did not pay, and nothing was charged." });
-    setPaid(top && atMost(BigInt(top.amount)));
+    if (is === "help" || is === "other") return setStage({ at: "message", words: is === "help" ? PAYS_HELP : PAYS_OTHER });
+    if (is !== "here") return setStage({ at: "door", note: is === "none" ? "You did not pay, and nothing was charged." : undefined });
+    setPaid(top && atMost(BigInt(top.added)));
     void open();
   });
 
@@ -253,7 +268,10 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     }),
     [phone, workspace],
   );
-  const mine = React.useMemo(() => ({ workspace, id, phone, paid }), [workspace, id, phone, paid]);
+  // What comes in the place of something that he could press waits a moment. The first thing on the page does not.
+  const first = stage.at === "looks" || (stage.at === "pays" && !stage.unpaid);
+  const ready = useSettled(first ? undefined : stage.at === "message" ? stage.words.title : `${stage.at} ${stage.at === "saves" && stage.long}`);
+  const mine = React.useMemo(() => ({ workspace, id, phone, paid, ready }), [workspace, id, phone, paid, ready]);
 
   const page = () => {
     switch (stage.at) {
@@ -283,7 +301,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
               text="If you have just paid, it takes a moment: then the phone opens by itself. If you have not, nothing was charged."
             >
               {stage.unpaid === true ? null : (
-                <a className="btn" href={stage.unpaid}>
+                <a className="btn" href={stage.unpaid} onClick={() => makeWish({ topup: stage.paid.topup, phone: id, workspace })}>
                   Go on paying
                 </a>
               )}
@@ -469,7 +487,7 @@ function Message({ words, now, onOpen }: { words: Over; now?: Phone; onOpen(): v
   const none = isUsedUp(words);
   const own = useOwnWindow();
   return (
-    <Told title={words.title} text={words.text} now={now && saved(now)}>
+    <Told title={words.title} text={isPause(words) && now && losesWork(now) ? "Its minutes cost nothing now." : words.text} now={now && saved(now)}>
       {none ? <Buys goesOn /> : wentWithThem(words) ? <ToBalance>Buy GRID</ToBalance> : null}
       {words.why === "payment" ? <ToBalance>Look at my balance</ToBalance> : null}
       {lacksApp(words) ? (

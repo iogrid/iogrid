@@ -71,6 +71,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const video = React.useRef<HTMLVideoElement>(null);
   const glass = React.useRef<HTMLCanvasElement>(null);
   const question = React.useRef<HTMLDialogElement>(null);
+  const [asked, setAsked] = React.useState(false);
   const [state, setState] = React.useState(first && { ...first, at: Date.now() });
   const [hello, setHello] = React.useState<Hello>();
   const [device, setDevice] = React.useState<string>();
@@ -290,8 +291,12 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   };
   /** Who loses nothing by it is not asked. */
   const ask = () => {
-    if (voice.asks === "open" ? runs : voice.asks) question.current!.showModal();
+    if (voice.asks === "open" ? runs : voice.asks) askHim();
     else setEnding(true);
+  };
+  const askHim = () => {
+    setAsked(true);
+    question.current!.showModal();
   };
 
   const says = (
@@ -330,6 +335,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         warning={warning}
         question={question}
         onEnd={ask}
+        onBack={askHim}
         two={two}
         onTwo={setTwo}
         keys={keys}
@@ -360,7 +366,17 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         />
       </look.View>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
-      <look.Question ref={question} onEnd={() => setEnding(true)} onGoOn={toApp} onClose={toPicture} />
+      <look.Question
+        ref={question}
+        asked={asked}
+        ends={runs ? "phone" : waits ? "line" : "start"}
+        onEnd={() => setEnding(true)}
+        onGoOn={toApp}
+        onClose={() => {
+          setAsked(false);
+          toPicture();
+        }}
+      />
     </>
   );
 }

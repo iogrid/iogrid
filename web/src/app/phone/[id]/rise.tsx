@@ -3,9 +3,9 @@
 import * as React from "react";
 
 import { FocusedHeading } from "@/components/visitor-message";
-import { Logo, Phone as Drawn, type PhoneKind } from "@/design";
+import { Logo, Phone as Drawn, Still, type PhoneKind } from "@/design";
 
-import { Way } from "./frame";
+import { useMine, Way } from "./frame";
 
 /** "25 seconds", "1½ minutes", as the number and its word. */
 export function inWords(seconds: number): [string, string] {
@@ -14,9 +14,6 @@ export function inWords(seconds: number): [string, string] {
   const halves = Math.round(s / 30);
   return [`${Math.floor(halves / 2)}${halves % 2 ? "½" : ""}`, "minutes"];
 }
-
-/** So long a press does nothing: he has pressed "Open it" twice, and "Stop" may stand where that was. */
-const TWICE = 1_000;
 
 interface Props {
   /** Behind the number, or alone: "until My iPhone opens". */
@@ -37,7 +34,7 @@ interface Props {
 
 /** A phone opens: the colour rises over the whole page, and is the bar that says how far it is. */
 export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, stop = "Stop", onStop }: Props) {
-  const since = React.useRef(Date.now());
+  const { ready } = useMine();
   const number = seconds === undefined ? undefined : inWords(seconds);
   const full = Math.round(share * 1000) / 10;
   const layer = (up: boolean) => (
@@ -80,17 +77,11 @@ export function Rise({ title, seconds, share = 0, steps, at, note, warn, kind, s
         <Drawn kind={kind} state="starts" />
       </div>
       {onStop ? (
-        <div className="rb row">
-          <button
-            type="button"
-            className="btn w1"
-            onClick={() => {
-              if (Date.now() - since.current > TWICE) onStop();
-            }}
-          >
+        <Still ready={ready} className="rb row">
+          <button type="button" className="btn w1" onClick={onStop}>
             {stop}
           </button>
-        </div>
+        </Still>
       ) : null}
       <div role="progressbar" className="vh" aria-label="How far it is" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(full)} aria-valuetext={number ? `about ${number.join(" ")}` : undefined} />
     </div>

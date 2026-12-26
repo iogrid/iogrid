@@ -12,7 +12,9 @@ import { OnePhone } from "@/components/phones/one-phone";
 import { Said } from "@/design";
 import { ApiError } from "@/lib/api";
 import { takeWish } from "@/lib/pay-and-open";
-import { noLonger, ownerOf, saved, stopped, together, usedSoFar, when, why, type Phone, type PhoneApp, type PhoneCost, type Phones } from "@/lib/phones";
+import { noLonger, ownerOf, saved, stopped, together, usedSoFar, warnsOf, when, why, type Phone, type PhoneApp, type PhoneCost, type Phones } from "@/lib/phones";
+
+import { settles } from "./settles";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -151,7 +153,13 @@ class Upload {
   }
 }
 
-const press = (name: string | RegExp, within_: HTMLElement = document.body) => act(async () => void fireEvent.click(within(within_).getByRole("button", { name })));
+const button = (name: string | RegExp, within_: HTMLElement = document.body) => within(within_).getByRole("button", { name });
+/** The second press of a double one, or any other that comes before he can have read what stands there. */
+const tooSoon = (name: string | RegExp, within_?: HTMLElement) => act(async () => void fireEvent.click(button(name, within_)));
+const press = async (name: string | RegExp, within_?: HTMLElement) => {
+  await settles(button(name, within_));
+  await tooSoon(name, within_);
+};
 const calls = (method: string) => asked.filter((a) => a.method === method).map(({ path, body }) => [path.replace(PLACE, ""), body]);
 const card = (name = "Shop") => screen.getByRole("article", { name });
 const file = new File(["an app"], "Shop.apk");
@@ -600,9 +608,51 @@ describe("my phones", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("My phone is open.");
     await press("Pause Shop");
     expect(calls("POST")).toEqual([[`/${ONE}/pause`, undefined]]);
-    expect(await screen.findByText("Shop is paused. Everything on it is kept.")).toBeVisible();
+    expect(await screen.findByText("Shop is paused."), "nobody knows yet whether all of it was saved").toBeVisible();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Pause Shop" })).toBeNull());
     expect(localStorage.getItem("iogrid-phone-pauses")).toBe(ONE); // for the window that shows it
+  });
+
+  describe("that are paused say what he has to know before he works on", () => {
+    const data = { version: 7, saved_at: new Date(Date.now() - 86_400_000).toISOString() };
+    const until = new Date(Date.now() + 29 * 86_400_000).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+    const costs = { ...COST, minutes: 0, storage_per_day: grid(0.1), storage_gb: 1 };
+    it.each<[string, Partial<Phone>, string | undefined]>([
+      ["what he did last could not be saved", { data, trouble: "too_large" }, "What you did on it last is lost."],
+      ["nothing could be saved", { trouble: "cut_off" }, "What you did on it is lost."],
+      ["it did not start with what was saved", { data, trouble: "unreadable" }, "It does not start with what was saved last."],
+      ["nothing is lost", { data, trouble: "other_system" }, undefined],
+      ["all is well", { data }, undefined],
+      ["nobody pays for what is kept", { data, storage_unpaid_since: data.saved_at, cost: costs }, `You have too few GRID to keep what is on it: it stays at least until ${until}.`],
+      ["it is open", { data, trouble: "too_large", state: "running", opening: running }, undefined],
+      ["it is for one time", { trouble: "too_large", stays: false }, undefined],
+    ])("%s", async (_, part, says) => {
+      all.credit = money(0);
+      const one = phone({ keeps_data: true, last: { at: data.saved_at, reason: "paused" }, ...part });
+      all.phones = [one];
+      await show();
+      expect(warnsOf(one, all.credit)).toBe(says);
+      if (says) expect(card()).toHaveTextContent(says);
+      else expect(card()).not.toHaveTextContent(/lost|too few/);
+      cleanup();
+      all.phones = [one, ...["c", "d", "e", "f", "0"].map((c) => phone({ id: c.repeat(32), name: `Other ${c}` }))];
+      await show(); // many of them, as rows
+      const row = within(document.querySelector<HTMLElement>(".plist")!).getByRole("link", { name: "Shop" }).closest("li")!;
+      if (says) expect(row).toHaveTextContent(says);
+      else expect(row).not.toHaveTextContent(/lost|too few/);
+    });
+  });
+
+  it("are not opened again by a second press on Pause", async () => {
+    all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other" })];
+    await show();
+    await press("Pause Shop");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pause Shop" })).toBeNull());
+    await tooSoon("Open Other"); // they have changed their places
+    await tooSoon("Open Shop");
+    expect(assigned).not.toHaveBeenCalled();
+    await press("Open Shop");
+    expect(assigned).toHaveBeenCalledTimes(1);
   });
 
   it("say why one was not paused", async () => {
@@ -619,7 +669,15 @@ describe("my phones", () => {
     await show();
     await press("Pause Shop");
     expect(calls("POST")).toEqual([]);
-    expect(screen.getByRole("dialog", { name: "Pause Shop?" })).toHaveTextContent("It was made for one time, so it goes for good. Its app is still here.");
+    const asks = screen.getByRole("dialog", { name: "Pause Shop?" });
+    expect(asks).toHaveTextContent("It was made for one time, so it goes for good. Its app is still here.");
+    // He has pressed twice, and has not read the question: that is no answer, wherever the second press lands.
+    await tooSoon("Pause it");
+    await tooSoon("Keep it open");
+    await act(async () => void fireEvent.click(asks));
+    expect(calls("POST")).toEqual([]);
+    expect(asks).toBeVisible();
+    expect(button("Pause it")).toBeVisible();
     await press("Keep it open");
     expect(calls("POST")).toEqual([]);
     await press("Pause Shop");
@@ -849,6 +907,8 @@ describe("the page about a phone", () => {
     await press("Keep it");
     expect(calls("DELETE")).toEqual([]);
     await press("Delete Shop");
+    await tooSoon("Delete it");
+    expect(calls("DELETE")).toEqual([]);
     await press("Delete it");
     expect(calls("DELETE")).toEqual([[`/${ONE}`, undefined]]);
     expect(router.push).toHaveBeenCalledWith(`/phones?workspace=${WORKSPACE}`);
@@ -857,6 +917,10 @@ describe("the page about a phone", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Shop is deleted." })).toBeVisible();
     await press("Bring it back");
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Shop" })).toBeVisible());
+    await tooSoon(/^Open/); // it stands where "Bring it back" stood
+    expect(assigned).not.toHaveBeenCalled();
+    await press(/^Open/);
+    expect(assigned).toHaveBeenCalledTimes(1);
   });
 
   it("says of a phone that is not there any more that it is gone", async () => {
@@ -986,6 +1050,8 @@ describe("the apps of a phone", () => {
     await press("Keep it", asks);
     expect(calls("DELETE")).toEqual([]);
     await press("Take it off Notes");
+    await tooSoon("Take it off", screen.getByRole("dialog"));
+    expect(calls("DELETE")).toEqual([]);
     await press("Take it off", screen.getByRole("dialog"));
     expect(calls("DELETE")).toEqual([[`/${ONE}/apps/${NOTES.id}`, undefined]]);
     await waitFor(() => expect(rows()).toEqual(["Shop"]));

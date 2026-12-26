@@ -4,30 +4,35 @@ import { describe, expect, it } from "vitest";
 import { inWords } from "@/app/phone/[id]/rise";
 import { layoutOf } from "@/lib/phone-layout";
 
-const [IPHONE, ANDROID, TURNED] = [402 / 874, 360 / 640, 874 / 402];
-const mobile = { touch: true, own: false };
-const computer = { touch: false, own: false };
-const window = { touch: false, own: true };
+const [IPHONE, ANDROID] = [402 / 874, 360 / 640];
+const [TURNED, ANDROID_TURNED] = [1 / IPHONE, 1 / ANDROID];
+/** A window for this phone alone, or a page like each other. */
+const [window, page] = [true, false];
 
 describe("around the picture of a phone", () => {
-  it.each<[string, { width: number; height: number }, number, typeof mobile, string]>([
-    ["a mobile held upright shows an iPhone and nothing else", { width: 390, height: 844 }, IPHONE, mobile, "only"],
-    ["also with the bars of its browser", { width: 390, height: 664 }, IPHONE, mobile, "only"],
-    ["an Android is lower: a line fits below it", { width: 390, height: 844 }, ANDROID, mobile, "under"],
-    ["a turned phone leaves much", { width: 390, height: 844 }, TURNED, mobile, "under"],
-    ["he holds his own one on its side as well", { width: 844, height: 390 }, TURNED, mobile, "only"],
-    ["his is on its side, and the other is not", { width: 844, height: 390 }, IPHONE, mobile, "beside"],
-    ["a tablet has room for both columns", { width: 1180, height: 820 }, IPHONE, mobile, "cols"],
-    ["but not for a phone that is turned: then the picture is the larger one", { width: 1180, height: 820 }, TURNED, mobile, "under"],
-    ["a tab on a computer", { width: 1280, height: 800 }, IPHONE, computer, "cols"],
-    ["a tab on a computer, turned", { width: 1280, height: 800 }, TURNED, computer, "cols"],
-    ["a narrow tab", { width: 700, height: 800 }, IPHONE, computer, "beside"],
+  it.each<[string, { width: number; height: number }, number, boolean, string]>([
+    ["a mobile held upright shows an iPhone and nothing else", { width: 390, height: 844 }, IPHONE, page, "only"],
+    ["also with the bars of its browser", { width: 390, height: 664 }, IPHONE, page, "only"],
+    ["an Android is lower: a line fits below it", { width: 390, height: 844 }, ANDROID, page, "under"],
+    ["a turned phone leaves much", { width: 390, height: 844 }, TURNED, page, "under"],
+    ["he holds his own one on its side as well", { width: 844, height: 390 }, TURNED, page, "only"],
+    ["his is on its side, and the other is not", { width: 844, height: 390 }, IPHONE, page, "beside"],
+    ["a tablet has room for both columns", { width: 1180, height: 820 }, IPHONE, page, "cols"],
+    ["but not for a phone that is turned: then the picture is the larger one", { width: 1180, height: 820 }, TURNED, page, "under"],
+    ["a tab on a computer", { width: 1280, height: 800 }, IPHONE, page, "cols"],
+    ["also a small one", { width: 1280, height: 720 }, ANDROID, page, "cols"],
+    ["turned the picture is the larger one there too", { width: 1280, height: 800 }, TURNED, page, "under"],
+    ["and may need the whole page", { width: 1280, height: 720 }, ANDROID_TURNED, page, "only"],
+    ["or nearly", { width: 1440, height: 900 }, ANDROID_TURNED, page, "only"],
+    ["only a very wide screen has room beside that", { width: 3440, height: 1440 }, ANDROID_TURNED, page, "cols"],
+    ["the picture does not get smaller for the columns", { width: 1000, height: 900 }, IPHONE, page, "beside"],
+    ["a narrow tab", { width: 700, height: 800 }, IPHONE, page, "beside"],
     ["a window of its own has the shape of its phone", { width: 367, height: 800 }, IPHONE, window, "only"],
     ["and some systems make it a little wider", { width: 410, height: 800 }, IPHONE, window, "only"],
     ["turned it is wide, and still nothing but the phone", { width: 1000, height: 460 }, TURNED, window, "only"],
     ["he makes it wide himself", { width: 1280, height: 800 }, IPHONE, window, "cols"],
-  ])("%s", (_, room, shape, where, is) => {
-    expect(layoutOf(room, shape, where)).toBe(is);
+  ])("%s", (_, room, shape, own, is) => {
+    expect(layoutOf(room, shape, own)).toBe(is);
   });
 });
 

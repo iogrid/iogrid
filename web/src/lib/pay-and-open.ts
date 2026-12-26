@@ -6,6 +6,7 @@ import { PATH, type Shop, type TopUp } from "@/app/customer/billing/shop";
 import { GRID } from "@/design/amount";
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
+import { PAID } from "@/lib/phones";
 import { UUID } from "@/lib/uuid";
 
 /**
@@ -84,12 +85,17 @@ const AN_HOUR = 60 * 60_000;
 export async function payAndOpen(offer: Offer, workspace: string, phone: string, id: string): Promise<void> {
   const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units: offer.units });
   if (!top.pay_at) throw new ApiError(0, "no_page_to_pay", "");
+  makeWish({ topup: top.id, phone, workspace });
+  window.location.assign(top.pay_at);
+}
+
+/** Before he goes to the page of Ping, each time: whoever comes back from there goes on into this phone. */
+export function makeWish(wish: Omit<Wish, "at">): void {
   try {
-    localStorage.setItem(WISH, JSON.stringify({ topup: top.id, phone, workspace, at: Date.now() } satisfies Wish));
+    localStorage.setItem(WISH, JSON.stringify({ ...wish, at: Date.now() } satisfies Wish));
   } catch {
     // Then he comes back to his balance, and opens the phone himself.
   }
-  window.location.assign(top.pay_at);
 }
 
 /** Back from the page of Ping with this purchase: the phone it was for. Once. */
@@ -104,20 +110,25 @@ export function takeWish(topup: string): Wish | undefined {
   }
 }
 
-const PAID = "iogrid-phone-is-paid";
+/** A purchase that a phone waits for, and since when. */
+export interface Paid {
+  topup: string;
+  at: number;
+}
 
 /** For the page of the phone: he has paid for it a moment ago, in this tab. An address alone says nothing. */
-export function markPaid({ phone, topup }: Wish): void {
+export function markPaid({ phone, topup }: Omit<Wish, "at">): void {
   try {
-    sessionStorage.setItem(PAID, `${phone} ${topup}`);
+    sessionStorage.setItem(PAID, `${phone} ${topup} ${Date.now()}`);
   } catch {
     // Then the phone's page shows its button.
   }
 }
-export function paidFor(phone: string): string | undefined {
+/** For an hour. After that it opens only by a press: from then on it costs, and he may not be there. */
+export function paidFor(phone: string): Paid | undefined {
   try {
-    const [of, topup] = (sessionStorage.getItem(PAID) ?? "").split(" ");
-    return of === phone ? topup : undefined;
+    const [of, topup, at] = (sessionStorage.getItem(PAID) ?? "").split(" ");
+    return of === phone && topup && Date.now() - Number(at) < AN_HOUR ? { topup, at: Number(at) } : undefined;
   } catch {
     return undefined;
   }
@@ -134,38 +145,46 @@ const LOOKS = 3_000;
 /** Whoever has paid is told of within these looks. After them he has come back without. */
 const PATIENCE = 5;
 
-/** `unpaid`: he has come back and has not paid, and still can. */
-export type Arrival = "here" | "unpaid" | "none" | "help";
+/**
+ * `unpaid`: he has come back and has not paid, and still can. `none`: he did not pay. `other`: he has, and it did not become
+ * GRID, or not for long. `late`: nobody waits for it any more. `signed_out`, `not_his`: our service does not tell him.
+ */
+export type Arrival = "here" | "unpaid" | "none" | "other" | "help" | "late" | "signed_out" | "not_his";
+
+const NO: Record<number, Arrival> = { 401: "signed_out", 403: "not_his", 404: "not_his" };
 
 /** How it stands with a purchase: our service reads the payment itself. It is told when that is known, and each time it is another one. */
-export function useArrival(workspace: string, topup: string | undefined, told: (is: Arrival, top?: TopUp) => void): void {
+export function useArrival(workspace: string, { topup, at = 0 }: Partial<Paid>, told: (is: Arrival, top?: TopUp) => void): void {
   const tell = React.useRef(told);
   tell.current = told;
   React.useEffect(() => {
     if (!topup) return;
     let gone = false;
     let looks = 0;
+    let unpaid = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** What is known now, and the last word on it. */
+    const ask = async (): Promise<[TopUp | undefined, Arrival?]> => {
+      try {
+        const top = (await readShop(workspace, topup)).topups.find((t) => t.id === topup);
+        if (!top) return [undefined, "not_his"];
+        if (top.state === "waiting" || top.state === "checking") return [top];
+        if (top.state === "added") return [top, "here"];
+        if (top.state === "help") return [top, "help"];
+        return [top, top.state === "taken_back" || top.state === "closed" ? "other" : "none"];
+      } catch (e) {
+        return [undefined, e instanceof ApiError ? NO[e.status] : undefined]; // else it asks again
+      }
+    };
     const look = async () => {
-      const top = await readShop(workspace, topup).then(
-        (shop) => shop.topups.find((t) => t.id === topup) ?? null,
-        () => undefined, // it asks again
-      );
+      const [top, is] = await ask();
       if (gone) return;
       looks++;
-      switch (top === null ? "gone" : top?.state) {
-        case "added":
-          return tell.current("here", top!);
-        case "help":
-          return tell.current("help", top!);
-        case "waiting":
-          if (looks === PATIENCE) tell.current("unpaid", top!);
-          break;
-        case "checking":
-        case undefined:
-          break;
-        default:
-          return tell.current("none");
+      if (Date.now() - at > AN_HOUR) return tell.current("late");
+      if (is) return tell.current(is, top);
+      if (top?.state === "waiting" && looks >= PATIENCE && !unpaid) {
+        unpaid = true;
+        tell.current("unpaid", top);
       }
       timer = setTimeout(look, LOOKS);
     };
@@ -174,5 +193,16 @@ export function useArrival(workspace: string, topup: string | undefined, told: (
       gone = true;
       clearTimeout(timer);
     };
-  }, [workspace, topup]);
+  }, [workspace, topup, at]);
+}
+
+/** "Back" from the page of Ping: some browsers show this page then just as he has left it, with its button still busy. */
+export function useCameBack(then: () => void): void {
+  const now = React.useRef(then);
+  now.current = then;
+  React.useEffect(() => {
+    const shown = (e: PageTransitionEvent) => e.persisted && now.current();
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
 }

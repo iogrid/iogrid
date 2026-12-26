@@ -7,15 +7,16 @@ import { AppLink } from "@/app/demo/link";
 import { Countdown, TypeField, useSoon, Warning, type Warned } from "@/app/demo/parts";
 import type { Look } from "@/app/demo/player";
 import { useView, type ViewProps } from "@/app/demo/use-view";
-import { Button, Logo, short } from "@/design";
+import { Button, Logo, short, Still } from "@/design";
 import { isPhone } from "@/lib/demo/calls";
 import { fromHomeScreen, goFull, mayBeFull } from "@/lib/demo/full-screen";
 import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
 import { TELLS_YOU } from "@/lib/demo/words";
 import { useLayout } from "@/lib/phone-layout";
-import { aheadOf, billingOf, inLine, inMinutes, type Phone } from "@/lib/phones";
+import { aheadOf, billingOf, FOR_GOOD, inLine, inMinutes, type Phone } from "@/lib/phones";
 import { platformOf } from "@/lib/platform";
+import { useSettled } from "@/lib/use-settled";
 import { cn } from "@/lib/utils";
 
 import { AllPhones, Told, useMine, Way, Whole } from "./frame";
@@ -330,25 +331,33 @@ function Opens({ state, progress, happens, held, late, away, name, onStop }: Vie
 const asleep = (held: boolean) => (isPhone() && !held ? " Touch the page now and then, so that your screen stays on." : "");
 
 /** Before something goes that is not kept. The safe answer is the full button. */
-const OwnQuestion: Look["Question"] = React.forwardRef(function OwnQuestion({ onEnd, onGoOn, onClose }, ref) {
+const OwnQuestion: Look["Question"] = React.forwardRef(function OwnQuestion({ onEnd, onGoOn, onClose, asked, ends = "phone" }, ref) {
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const id = React.useId();
   const { question } = useVoice();
+  const { phone } = useMine();
+  const ready = useSettled(`${asked} ${ends}`); // the picture can come while he reads
+  const gone = phone?.stays === false ? ` ${FOR_GOOD}` : "";
+  const words = {
+    phone: { ...question, no: "Keep it open" },
+    line: { title: "Stop waiting?", text: `You lose your place in the line.${gone}`, yes: "Stop waiting", no: "Keep waiting" },
+    start: { title: "Stop it?", text: `Then it does not open now.${gone}`, yes: "Stop", no: "Let it open" },
+  }[ends];
   const then = (what?: () => void) => () => {
     own.current!.close();
     what?.();
   };
   return (
     <dialog ref={own} className="sheet" aria-labelledby={id} onClose={onClose}>
-      <h2 id={id}>{question.title}</h2>
-      <p>{question.text}</p>
-      <div className="row mt-6">
-        <Button onClick={then(onGoOn)}>Keep it open</Button>
+      <h2 id={id}>{words.title}</h2>
+      <p>{words.text}</p>
+      <Still ready={ready} className="row mt-6">
+        <Button onClick={then(onGoOn)}>{words.no}</Button>
         <Button look="line" onClick={then(onEnd)}>
-          {question.yes}
+          {words.yes}
         </Button>
-      </div>
+      </Still>
     </dialog>
   );
 });

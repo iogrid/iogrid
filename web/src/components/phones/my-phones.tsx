@@ -24,12 +24,14 @@ import {
   needsTokens,
   together,
   usedSoFar,
+  warnsOf,
   wasTemporary,
   why,
   type Phone,
   type PhoneCredit,
   type Phones,
 } from "@/lib/phones";
+import { useSettled } from "@/lib/use-settled";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { Place, Whose } from "./place";
@@ -96,10 +98,12 @@ interface GoInProps {
   credit?: PhoneCredit;
   small?: boolean;
   describedBy?: string;
+  /** False: something else stood here a moment ago (lib/use-settled.ts). To open a phone costs, so that takes his own press. */
+  ready?: boolean;
 }
 
 /** The one button that opens a phone, or leads into the one that is open. With too little for a minute it leads to more. */
-export function GoIn({ phone, workspace, credit, small, describedBy }: GoInProps) {
+export function GoIn({ phone, workspace, credit, small, describedBy, ready = true }: GoInProps) {
   const open = isOpen(phone);
   if (needsTokens(phone, credit)) {
     return (
@@ -109,7 +113,13 @@ export function GoIn({ phone, workspace, credit, small, describedBy }: GoInProps
     );
   }
   return (
-    <Button small={small} about={phone.name} aria-describedby={describedBy} onClick={() => goToPhone(workspace, phone.id, open, (own) => phoneWindow("", own))}>
+    <Button
+      small={small}
+      about={phone.name}
+      aria-describedby={describedBy}
+      aria-disabled={!ready || undefined}
+      onClick={() => ready && goToPhone(workspace, phone.id, open, (own) => phoneWindow("", own))}
+    >
       {open ? "Go in" : "Open"}
     </Button>
   );
@@ -148,6 +158,8 @@ function List({ workspace }: { workspace: string }) {
   const [gone, setGone] = React.useState<string>();
   const pause = usePause(workspace, again, setGone);
   const router = useRouter();
+  // After a pause the phones change their places, and after a question the page lies under his finger again.
+  const ready = useSettled(all && `${pause.asks} ${all.phones.filter(isOpen).map((p) => p.id)}`);
   const none = all?.phones.length === 0;
   React.useEffect(() => {
     if (none && !gone) router.replace(`${PLACES.phones}/new?${new URLSearchParams({ workspace })}` as Route);
@@ -190,8 +202,11 @@ function List({ workspace }: { workspace: string }) {
         <h2 id={`n-${p.id}`} className="n">
           {p.name}
         </h2>
-        <p className="s">{doesNow(p, all.credit)}</p>
-        <GoIn small phone={p} workspace={workspace} credit={all.credit} describedBy="price" />
+        <p className="s">
+          {doesNow(p, all.credit)}
+          {warnsOf(p, all.credit) ? <b className="low1">{warnsOf(p, all.credit)}</b> : null}
+        </p>
+        <GoIn small phone={p} workspace={workspace} credit={all.credit} describedBy="price" ready={ready} />
         {isOpen(p) ? (
           <Button look="word" about={p.name} busy={pause.busy === p.id} onClick={() => pause.ask(p)}>
             Pause
@@ -212,9 +227,9 @@ function List({ workspace }: { workspace: string }) {
         </Picture>
       }
       title={<Link href={aboutOf(workspace, p.id) as Route}>{p.name}</Link>}
-      more={doesNow(p, all.credit)}
+      more={[doesNow(p, all.credit), warnsOf(p, all.credit)].filter(Boolean).join(". ")}
     >
-      <GoIn small phone={p} workspace={workspace} credit={all.credit} describedBy="price" />
+      <GoIn small phone={p} workspace={workspace} credit={all.credit} describedBy="price" ready={ready} />
     </Row>
   );
   const nothing = there.length > 0 && list.length === 0 ? <p className="soft">No phone has this name.</p> : null;

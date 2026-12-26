@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, Input, Phone as Drawn, Row, Rows, Section, useSay } from "@/design";
+import { AppSign, Button, Input, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
 import { isOpen } from "@/lib/home/words";
 import { useOffer } from "@/lib/pay-and-open";
 import {
@@ -39,6 +39,7 @@ import {
   type PhoneCredit,
   type Phones,
 } from "@/lib/phones";
+import { useSettled } from "@/lib/use-settled";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
 import { formatGrid } from "@/lib/grid";
@@ -77,6 +78,8 @@ function Look({ workspace, id, bring }: { workspace: string; id: string; bring?:
   const { all, failed, again } = usePhones(workspace);
   const [gone, setGone] = React.useState<string>();
   const phone = all?.phones.find((p) => p.id === id);
+  // Where "Pause" or "Bring it back" stood, "Open" or "Buy" can stand a moment later.
+  const ready = useSettled(phone && `${isOpen(phone)} ${phone.state === "deleted"}`);
   const mine = (
     <Link className="btn" href={phonesOf(workspace) as Route}>
       My phones
@@ -118,7 +121,7 @@ function Look({ workspace, id, bring }: { workspace: string; id: string; bring?:
         </Deleted>
       </Place>
     );
-  return <About workspace={workspace} all={all} phone={phone} failed={!!failed} again={again} bring={bring} onGone={setGone} />;
+  return <About workspace={workspace} all={all} phone={phone} failed={!!failed} ready={ready} again={again} bring={bring} onGone={setGone} />;
 }
 
 function Deleted({ workspace, phone, onBack, children }: { workspace: string; phone: Phone; onBack(): void; children: React.ReactNode }) {
@@ -169,12 +172,13 @@ interface Props {
   all: Phones;
   phone: Phone;
   failed: boolean;
+  ready: boolean;
   bring?: boolean;
   again(): void;
   onGone(name: string): void;
 }
 
-function About({ workspace, all, phone, failed, bring, again, onGone }: Props) {
+function About({ workspace, all, phone, failed, ready, bring, again, onGone }: Props) {
   const { id, name, platform, cost, stays } = phone;
   const { credit } = all;
   const say = useSay();
@@ -223,7 +227,7 @@ function About({ workspace, all, phone, failed, bring, again, onGone }: Props) {
               <p role="status" className="lead" style={{ marginTop: 10 }}>
                 {news(phone, credit)}
               </p>
-              <div className="row" style={{ marginTop: 22 }}>
+              <Still ready={ready} className="row mt-[22px]">
                 {!buys ? (
                   <GoIn phone={phone} workspace={workspace} credit={credit} describedBy="price" />
                 ) : credit?.frozen ? (
@@ -242,7 +246,7 @@ function About({ workspace, all, phone, failed, bring, again, onGone }: Props) {
                     Pause
                   </Button>
                 ) : null}
-              </div>
+              </Still>
               <p id="price" className="small soft" style={{ marginTop: 18 }}>
                 {cost ? nextMinutes(cost) : has ? `${formatGrid(has.price)} for each started minute.` : "It costs GRID for each started minute, from the moment it is there."}
                 {!cost?.free && !buys && !others && credit ? ` ${enough(credit, platform, cost)}` : ""}
@@ -408,7 +412,7 @@ function OnIt({ workspace, phone, takes, bring, again }: { workspace: string; ph
       ) : (
         <div className="gob" style={{ marginTop: 18 }}>
           {send.busy ? (
-            <OnItsWay share={send.share!} app={app} doing="It goes on your phone" onStop={send.stop} />
+            <OnItsWay share={send.share!} app={app} doing="It goes on your phone" ready={send.ready} onStop={send.stop} />
           ) : (
             <>
               <ChooseApp
