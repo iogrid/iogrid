@@ -179,12 +179,17 @@ func (l *Ledger) Choose(ctx context.Context, owner uuid.UUID, to string) error {
 		if to == ToWallet && now.ID == 0 {
 			return &Refusal{Code: NoWallet, Message: "there is no wallet to send them to. Connect one first"}, nil
 		}
-		_, err := tx.Exec(ctx, `
-			INSERT INTO earning_choice (owner_user_id, goes_to)
-			SELECT $1, $2 WHERE $2 IS DISTINCT FROM (SELECT goes_to FROM earning_choice WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1)`,
-			owner, to)
-		return nil, err
+		return nil, choose(ctx, tx, owner, to)
 	})
+}
+
+// choose keeps a choice when it is another one than the last. The lock of the owner's wallet is held.
+func choose(ctx context.Context, tx pgx.Tx, owner uuid.UUID, to string) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO earning_choice (owner_user_id, goes_to)
+		SELECT $1, $2 WHERE $2 IS DISTINCT FROM (SELECT goes_to FROM earning_choice WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1)`,
+		owner, to)
+	return err
 }
 
 // sendsToWallet says whether the earnings of an owner go to his wallet now.

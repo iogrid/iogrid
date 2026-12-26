@@ -250,19 +250,29 @@ func TestWhereEarningsGo(t *testing.T) {
 	refused(t, l.Choose(t.Context(), owner, ToWallet), NoWallet, "")
 	goes(ToBalance, false)
 
-	// A wallet alone changes nothing: he may want it only to send to.
-	wallet := l.set(t, owner, newWallet())
+	// He signs with his wallet that he wants to be paid to it: that is his choice too.
+	w := newWallet()
+	wallet := l.set(t, owner, w)
+	goes(ToWallet, true)
+	if n := l.count(t, `payout_wallet_mail WHERE text LIKE '%From then on your earnings go to this wallet.%'`); n != 1 {
+		t.Errorf("%d mails say where his earnings go, want 1", n)
+	}
+	l.chooses(t, owner, ToBalance)
 	goes(ToBalance, true)
 	l.hours(t, customer, owner, 1)
 	l.day(t)
 	l.credits(t)
 	l.holds(t, home, owner, anHour, anHour)
 
-	l.chooses(t, owner, ToWallet)
-	l.chooses(t, owner, ToWallet)
+	// Also with the wallet that he has: it keeps the wait that it has stood.
+	if again := l.set(t, owner, w); again.ID != wallet.ID {
+		t.Errorf("a second wallet %d for the same address", again.ID)
+	}
 	goes(ToWallet, true)
-	if n := l.count(t, `earning_choice`); n != 1 {
-		t.Errorf("%d choices, want 1", n)
+	l.chooses(t, owner, ToWallet)
+	l.chooses(t, owner, ToWallet)
+	if n := l.count(t, `earning_choice`); n != 3 { // the wallet, the balance, the wallet
+		t.Errorf("%d choices, want 3", n)
 	}
 	l.hours(t, customer, owner, 1)
 	l.credits(t)
@@ -300,6 +310,7 @@ func TestWhereEarningsGo(t *testing.T) {
 func TestTheChoiceIsReadUnderTheLock(t *testing.T) {
 	l, o, customer, owner := earning(t, wide)
 	l.set(t, owner, newWallet())
+	l.chooses(t, owner, ToBalance)
 	l.hours(t, customer, owner, 1)
 	o.first = func() { l.chooses(t, owner, ToWallet) }
 	l.credits(t)

@@ -76,10 +76,14 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 }
 
 // put makes a wallet that has proven itself the one of an owner, and writes to him. The lock of
-// his wallet is held. A Ping wallet comes with the message that it has signed.
+// his wallet is held. A Ping wallet comes with the message that it has signed. Without one the wallet
+// has signed the text of the ledger, that the earnings are to be paid to it: that is his choice too.
 func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID, wallet, number, signature, message, mailTo string) (*Refusal, error) {
-	if now.Address == wallet {
-		return nil, nil // it keeps the wait that it has stood
+	if now.Address == wallet { // it keeps the wait that it has stood
+		if message == "" {
+			return nil, choose(ctx, tx, owner, ToWallet)
+		}
+		return nil, nil
 	}
 	var of uuid.UUID
 	if _, err := tx.Exec(ctx,
@@ -105,12 +109,12 @@ func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID
 		owner, wallet, Network, number, signature, l.limits.WalletWait).Scan(&id, &usable); err != nil {
 		return nil, err
 	}
-	sends, err := sendsToWallet(ctx, tx, owner)
-	if err != nil {
-		return nil, err
-	}
-	then := "What you earn at ioGrid stays in your balance there until you send it to a wallet."
 	if message != "" {
+		sends, err := sendsToWallet(ctx, tx, owner)
+		if err != nil {
+			return nil, err
+		}
+		then := "What you earn at ioGrid stays in your balance there until you send it to a wallet."
 		if sends {
 			then = "From then on what you earn at ioGrid goes to it."
 		}
@@ -124,15 +128,15 @@ func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID
 				"Then change how you sign in: somebody else has used your account.\r\n",
 			wallet, usable.UTC().Format("2 January 2006, 15:04 UTC"), then))
 	}
-	if sends {
-		then = "From then on your earnings go to this wallet."
+	if err := choose(ctx, tx, owner, ToWallet); err != nil {
+		return nil, err
 	}
 	return nil, writeTo(ctx, tx, mailTo, "ioGrid: a new wallet for your earnings", fmt.Sprintf(
 		"Your account at ioGrid has a new wallet for its earnings:\r\n\r\n%s\r\n\r\n"+
-			"Nothing is paid to it until %s. %s\r\n\r\n"+
+			"Nothing is paid to it until %s. From then on your earnings go to this wallet.\r\n\r\n"+
 			"If this was not you, sign in to ioGrid, open the page Earnings and press Undo or Disconnect before that time. "+
 			"Then change how you sign in: somebody else has used your account.\r\n",
-		wallet, usable.UTC().Format("2 January 2006, 15:04 UTC"), then))
+		wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
 }
 
 // UndoWallet takes back a wallet that still waits. The one before it counts again at once.
