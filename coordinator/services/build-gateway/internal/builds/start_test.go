@@ -173,6 +173,31 @@ func TestStart_CountedByAnOlderPod(t *testing.T) {
 	e.wantCharged(t, id, 9)
 }
 
+// A phone is open while the release of before gives way to this one. The slices of the older pod counted its start, and what
+// they have charged stays charged, for the owner of the Mac too. Nothing comes on top, and nobody is woken up.
+func TestStart_SlicesOfAnOlderPod(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 100*credittest.Price)
+	id, _ := e.opened(t, 4*time.Minute)
+	knows, begun := e.shown, e.stored(t, id).StartedAt
+	e.shown = func() (from, until *time.Time) { return begun, nil } // as that pod counts
+	e.passes(t, id, 5*time.Minute+10*time.Second)
+	charged := e.credit.Hold(id).EarnedMinutes
+	if charged != 5 {
+		t.Fatalf("the older pod has charged %d minutes", charged)
+	}
+	e.shown = knows
+	e.passes(t, id, 30*time.Second)
+	if got := e.balance(t); got.Used != credittest.Price*credit.Amount(charged) {
+		t.Errorf("in its second minute, with %d charged: %+v", charged, got)
+	}
+	e.closes(t, id, 0)
+	h := e.credit.Hold(id)
+	if h.Open || h.ChargedMinutes != charged || h.EarnedBy(macOwner) != charged || len(e.credit.Alarms()) != 0 || e.stored(t, id).SettleDue != nil {
+		t.Errorf("%+v, alarms %v, want %d minutes", h, e.credit.Alarms(), charged)
+	}
+}
+
 // A build works from the first second of its machine, and pays from there.
 func TestStart_NotOfABuild(t *testing.T) {
 	e := newRestartEnv(t)

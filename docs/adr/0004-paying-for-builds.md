@@ -94,7 +94,7 @@ the slice is never visible as a limit.
   our program in the machine comes before the phone starts, so it says nothing about that. It counts until somebody ends the phone, not until its machine has
   stopped. The slices, the end of the credit, `max_minutes`, the balance, the charge, the usage page and what the owner of the Mac earns take this one time from
   one function (`counts`), so no two of them differ. At the end it is stored once and said again as it is. A phone that never shows a picture costs nothing. One
-  whose Mac is lost before that is started by the next Mac, free as well; after it the phone is over, and the next opening is a new start. The 10 minutes are held
+  whose Mac is lost before that is started by the next Mac, free as well; after it the phone is over, and the next opening is a new start. Up to 10 minutes are held
   from the order on, so a start without credit is still refused, and the first slice is asked for 5 minutes after the picture. A build works from its first second,
   so for builds nothing changes.
   *A free start is no way to a free Mac:* the place, the held credit and the 15 minutes for a start limit one phone, and nothing limited how often. So in
