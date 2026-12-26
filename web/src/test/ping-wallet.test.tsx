@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { useFresh } from "@/lib/use-while-seen";
 
 const PATH = "/api/v1/provide/earnings/wallet";
 const HIS = "7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xhcpb";
@@ -38,8 +39,13 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(button(name));
   await later(0);
 };
+/** As the Billing page has it. What can be sent is in send.test.tsx. */
+function Card() {
+  const { value, set } = useFresh<OwnerWallet>(PATH);
+  return <Wallet mine={value} set={set} workspace="w-1" moved={() => {}} />;
+}
 const show = async () => {
-  const page = render(<Wallet />);
+  const page = render(<Card />);
   await later(0);
   return page;
 };
@@ -53,6 +59,7 @@ beforeEach(() => {
   asked = waiting;
   get.mockImplementation(async (path: string) => {
     if (path === PATH) return mine;
+    if (path.startsWith("/api/v1/customer/billing/sends")) return { offered: false };
     return typeof asked === "function" ? asked() : asked;
   });
   post.mockImplementation(async (path: string) => {
@@ -184,6 +191,25 @@ describe("a Ping wallet on the Billing page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("shows the wallet when his yes had arrived, and he says no because he heard nothing", async () => {
+    await show();
+    await press("Connect my Ping wallet");
+    asked = proven;
+    await later(2_100);
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("Yes");
+    // Without an answer to the no either, nobody knows it, and the question stays.
+    del.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("No, this is not my wallet");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.queryByText("Nothing was connected.")).toBeNull();
+    del.mockResolvedValueOnce(has()); // the ledger leaves a wallet that is connected
+    await press("No, this is not my wallet");
+    expect(screen.getByText("The wallet that ends in hcpb is connected.")).toHaveFocus();
+    expect(screen.queryByText("Nothing was connected.")).toBeNull();
+    expect(button(/^Disconnect/)).toBeVisible();
+  });
+
   it("knows when he has said yes in another tab", async () => {
     await show();
     await press("Connect my Ping wallet");
@@ -198,6 +224,7 @@ describe("a Ping wallet on the Billing page", () => {
     mine = has(OTHER, { ping: false });
     await show();
     expect(screen.getByText(/^Your wallet that ends in AWWM is connected\./)).toBeVisible();
+    expect(button(/^Disconnect.*the wallet that ends in AWWM$/)).toBeVisible(); // any wallet
     await press("Connect my Ping wallet");
     asked = proven;
     await later(2_100);

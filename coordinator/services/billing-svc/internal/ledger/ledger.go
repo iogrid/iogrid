@@ -52,6 +52,12 @@ const (
 	AskAnswered        = "ask_answered"
 	BadProof           = "bad_proof"
 	NotProven          = "not_proven"
+	TooLittle          = "too_little"
+	PayoutsStopped     = "payouts_stopped"
+	WalletChanged      = "wallet_changed"
+	WalletWaits        = "wallet_waits"
+	SendOpen           = "send_open"
+	TokensTooNew       = "tokens_too_new"
 )
 
 // What a customer waits for when the answer is TryAgainLater: it fits once the
@@ -92,6 +98,7 @@ type Limits struct {
 
 	EarningAge time.Duration // from the close of a build until what it earned is payable
 	WalletWait time.Duration // from the day a wallet is set until it can be paid to
+	SendAge    time.Duration // from the day tokens are bought until they can be sent to a wallet
 	Site       string        // its name stands in the text that an owner signs for his wallet
 	// PingConnect is the link that opens Ping, up to its question mark. Empty: nobody connects a Ping wallet.
 	PingConnect string
@@ -103,7 +110,7 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0020, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0021, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool
@@ -145,17 +152,10 @@ type account struct {
 func (l *Ledger) locked(ctx context.Context, workspace uuid.UUID, fn func(pgx.Tx, account) (*Refusal, error)) error {
 	var no *Refusal
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO credit_account (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, workspace); err != nil {
+		a, err := lockAccount(ctx, tx, workspace)
+		if err != nil {
 			return err
 		}
-		var a account
-		if err := tx.QueryRow(ctx,
-			`SELECT available, reserved, frozen_at IS NOT NULL FROM credit_account WHERE workspace_id = $1 FOR UPDATE`,
-			workspace).Scan(&a.available, &a.reserved, &a.frozen); err != nil {
-			return err
-		}
-		var err error
 		no, err = fn(tx, a)
 		return err
 	})
@@ -163,6 +163,17 @@ func (l *Ledger) locked(ctx context.Context, workspace uuid.UUID, fn func(pgx.Tx
 		return no
 	}
 	return err
+}
+
+func lockAccount(ctx context.Context, tx pgx.Tx, workspace uuid.UUID) (a account, err error) {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO credit_account (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, workspace); err != nil {
+		return a, err
+	}
+	err = tx.QueryRow(ctx,
+		`SELECT available, reserved, frozen_at IS NOT NULL FROM credit_account WHERE workspace_id = $1 FOR UPDATE`,
+		workspace).Scan(&a.available, &a.reserved, &a.frozen)
+	return a, err
 }
 
 type entry struct {
@@ -587,7 +598,10 @@ func (l *Ledger) Freeze(ctx context.Context, workspace uuid.UUID, frozen bool, w
 		_, err := tx.Exec(ctx, `
 			UPDATE credit_account SET frozen_at = CASE WHEN $2 THEN now() END, frozen_why = CASE WHEN $2 THEN $3 ELSE '' END
 			 WHERE workspace_id = $1`, workspace, frozen, why)
-		return nil, err
+		if err != nil || !frozen {
+			return nil, err
+		}
+		return nil, withdraw(ctx, tx, `id IN (SELECT payout_id FROM wallet_send WHERE workspace_id = $1)`, workspace, "your credit was frozen")
 	})
 }
 

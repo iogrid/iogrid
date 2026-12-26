@@ -264,18 +264,24 @@ func (t *turn) cost(ctx context.Context, a *approval, opens bool, final chain.Ti
 	if opens {
 		cost += int64(rent)
 	}
-	var today, lamports, grid, open int64
+	var today, sends, lamports, grid, open int64
 	err = t.db.QueryRow(ctx, `
-		SELECT coalesce(sum(lamports) FILTER (WHERE outcome <> 'lost' AND day = (now() AT TIME ZONE 'UTC')::date), 0),
-		       coalesce(sum(lamports) FILTER (WHERE outcome = ''), 0),
-		       coalesce(sum(amount) FILTER (WHERE outcome = ''), 0),
-		       count(*) FILTER (WHERE outcome = '')
-		FROM payout_attempt`).Scan(&today, &lamports, &grid, &open)
+		SELECT coalesce(sum(a.lamports) FILTER (WHERE a.outcome <> 'lost' AND a.day = (now() AT TIME ZONE 'UTC')::date), 0),
+		       coalesce(sum(a.lamports) FILTER (WHERE a.outcome <> 'lost' AND a.day = (now() AT TIME ZONE 'UTC')::date AND s.id IS NOT NULL), 0),
+		       coalesce(sum(a.lamports) FILTER (WHERE a.outcome = ''), 0),
+		       coalesce(sum(a.amount) FILTER (WHERE a.outcome = ''), 0),
+		       count(*) FILTER (WHERE a.outcome = '')
+		FROM payout_attempt a LEFT JOIN wallet_send s ON s.payout_id = a.payout_id`).Scan(&today, &sends, &lamports, &grid, &open)
 	if err != nil {
 		return 0, err
 	}
 	if today+cost > t.set.LamportsPerDay {
 		t.alarm(ctx, "fees", "The fees of today are used up. The payouts that are left wait for tomorrow.")
+		return 0, nil
+	}
+	// Whoever sends from a balance needs no work for it. So the owners keep half of the day.
+	if a.sent != nil && sends+cost > t.set.LamportsPerDay/2 {
+		t.alarm(ctx, "fees of sends", "What customers send has used up its half of the fees of today. What else they send waits for tomorrow; owners are still paid.")
 		return 0, nil
 	}
 	// What is under way may be off the balance already: it is taken off once more, so a payout

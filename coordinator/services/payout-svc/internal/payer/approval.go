@@ -2,6 +2,7 @@ package payer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -22,6 +23,14 @@ type approval struct {
 	stopped bool // his payouts are
 	now     wallet
 	builds  []build
+	sent    *sent // instead of builds, when a customer sends from his balance
+}
+
+// sent is what a customer sends to his wallet.
+type sent struct {
+	amount int64 // as he said it
+	gone   int64 // what the ledger took off the balance of his workspace for it, and did not give back
+	frozen bool  // his workspace is
 }
 
 // wallet is the one that its owner signed for last.
@@ -62,7 +71,7 @@ type verdict struct {
 
 // check goes through an approval once more. It believes neither the sum nor the wallet that
 // billing-svc wrote down: who can write to that table cannot make the owner's signature, nor
-// a closed build with its charge.
+// a closed build with its charge, nor an entry of the ledger.
 func (a approval) check(site string) verdict {
 	if a.stopped {
 		return verdict{back: "your payouts were stopped"}
@@ -75,6 +84,15 @@ func (a approval) check(site string) verdict {
 	}
 	if !a.now.proven(site, a.owner) {
 		return verdict{wrong: "its owner did not sign for the wallet"}
+	}
+	if s := a.sent; s != nil {
+		if s.frozen {
+			return verdict{back: "your credit was frozen"}
+		}
+		if len(a.builds) > 0 || s.amount <= 0 || s.amount != a.amount || s.gone != a.amount {
+			return verdict{wrong: "it is not what left the balance"}
+		}
+		return verdict{}
 	}
 	var sum int64
 	for _, b := range a.builds {
@@ -122,6 +140,19 @@ func (t *turn) approval(ctx context.Context, id uuid.UUID) (*approval, error) {
 	}
 	if len(found) == 0 {
 		return nil, nil
+	}
+	var s sent
+	err = t.db.QueryRow(ctx, `
+		SELECT s.amount, c.frozen_at IS NOT NULL, coalesce((
+		       SELECT -sum(e.available) FROM credit_entry e
+		        WHERE e.kind IN ('send', 'send_back') AND e.reference = s.id::text AND e.workspace_id = s.workspace_id), 0)::bigint
+		FROM wallet_send s JOIN credit_account c ON c.workspace_id = s.workspace_id
+		WHERE s.payout_id = $1`, id).Scan(&s.amount, &s.frozen, &s.gone)
+	switch {
+	case err == nil:
+		a.sent = &s
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("read what a customer sends: %w", err)
 	}
 	rows, _ = t.db.Query(ctx, `
 		SELECT i.build_id, i.amount, coalesce(e.owner_user_id, $2), coalesce(e.ordered_by, $2), e.charged,

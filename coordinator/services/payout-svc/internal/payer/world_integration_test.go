@@ -25,6 +25,7 @@ const (
 	grid   = 1_000_000_000
 	earned = 25_500_000_000 // for one build of an hour: 85 of 100 of 30 GRID
 	slice  = 4_250_000_000  // for ten minutes of a phone
+	fifty  = 50 * grid      // what a customer sends
 	ledger = "../../../billing-svc/internal/store/"
 	sol    = 1_000_000_000 // in lamports
 )
@@ -168,6 +169,49 @@ func (w *world) approve(owner uuid.UUID, wallet string, builds int) uuid.UUID {
 		w.around(`INSERT INTO owner_payout_item (payout_id, build_id, amount) VALUES ($1, $2, $3)`, id, build, int64(earned))
 	}
 	return id
+}
+
+// sends takes 50 GRID off a new balance of 80 and approves its way to a wallet, as billing-svc does.
+func (w *world) sends(owner uuid.UUID, wallet string) (payout, workspace uuid.UUID) {
+	w.Helper()
+	id, payout, workspace := uuid.New(), uuid.New(), uuid.New()
+	err := pgx.BeginFunc(w.Context(), w.db, func(tx pgx.Tx) error {
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO credit_account (workspace_id, available) VALUES ($1, $2)`, []any{workspace, int64(80*grid - fifty)}},
+			{`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who) VALUES ($1, 'grant', $2, $3, 0, 'a test')`,
+				[]any{workspace, uuid.NewString(), int64(80 * grid)}},
+			{`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network) VALUES ($1, $2, $3, $4, 'devnet')`,
+				[]any{payout, owner, wallet, int64(fifty)}},
+			{`INSERT INTO wallet_send (id, workspace_id, payout_id, amount) VALUES ($1, $2, $3, $4)`, []any{id, workspace, payout, int64(fifty)}},
+			{`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who) VALUES ($1, 'send', $2, $3, 0, 'a test')`,
+				[]any{workspace, id.String(), int64(-fifty)}},
+		} {
+			if _, err := tx.Exec(w.Context(), q.sql, q.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		w.Fatal(err)
+	}
+	return payout, workspace
+}
+
+// left holds the balance of a workspace, and the sum of its entries, against what should be there.
+func (w *world) left(workspace uuid.UUID, want int64) {
+	w.Helper()
+	var has, entries int64
+	if err := w.db.QueryRow(w.Context(), `SELECT available, (SELECT sum(available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id)::bigint
+		FROM credit_account a WHERE workspace_id = $1`, workspace).Scan(&has, &entries); err != nil {
+		w.Fatal(err)
+	}
+	if has != want || entries != want {
+		w.Errorf("the balance is %d and its entries say %d, want %d", has, entries, want)
+	}
 }
 
 // phone is one that runs: its hold is open, and each of its slices charged ten minutes.
@@ -339,6 +383,6 @@ func (w *world) sent(want int) {
 // clear empties the books.
 func (w *world) clear() {
 	w.Helper()
-	w.around(`DELETE FROM payout_attempt; DELETE FROM payout_look; DELETE FROM payout_known; DELETE FROM owner_payout_item;
+	w.around(`DELETE FROM payout_attempt; DELETE FROM payout_look; DELETE FROM payout_known; DELETE FROM owner_payout_item; DELETE FROM wallet_send; DELETE FROM credit_entry;
 		DELETE FROM owner_payout; DELETE FROM earning; DELETE FROM credit_hold; DELETE FROM credit_account; DELETE FROM alarm`)
 }
