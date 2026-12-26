@@ -160,6 +160,8 @@ func TestWhole_AVisitorGetsOneApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Nothing gives such a link a list. If something ever did, its visitors would still have no way out of the one app.
+	e.sql(`INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes) SELECT 'by mistake', id, build_id, artifact, app, 'com.example.shop', 1 FROM build_gateway_demo_links WHERE id = $1`, l.ID)
 	_, reference, _ := strings.Cut(l.URL, "#")
 	d, err := e.demos().Start(bg, reference)
 	if err != nil {
@@ -480,8 +482,8 @@ func TestWhole_TheListOfAnOrderStays(t *testing.T) {
 	e.come(d)
 	e.files.FailPuts(errors.New("the store is away")) // the order is made, and its source does not get through
 	_ = e.demos().Round(bg)
-	e.eventually("the order", func() bool {
-		return one[bool](e, `SELECT order_id IS NOT NULL AND ordered_at IS NULL FROM build_gateway_demos`)
+	e.eventually("the order, given back for a second try", func() bool { // that is 10 s later, and a pod that still sends has it for longer
+		return one[bool](e, `SELECT order_id IS NOT NULL AND ordered_at IS NULL AND claimed_until < now() + interval '11 seconds' FROM build_gateway_demos`)
 	})
 	e.files.FailPuts(nil)
 	e.added(p, "cinema.apk", apkOf("Cinema", "1"))
