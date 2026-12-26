@@ -1905,8 +1905,8 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
 | `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait |
-| `fetching` with a reason | It tries again every ten minutes: no room on the disk (1000 MB are needed), or the download broke off |
-| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 

@@ -139,6 +139,9 @@ pub struct Said {
     /// Why it did not work.
     #[serde(default)]
     pub why: String,
+    /// So often it was like that. The next try waits longer each time.
+    #[serde(default)]
+    pub times: u32,
 }
 
 /// Where root says it.

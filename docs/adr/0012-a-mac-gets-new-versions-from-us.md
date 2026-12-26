@@ -27,15 +27,19 @@ and once a minute, with the credential of its machine: `POST /api/v1/providers/{
 says its version, how far a new one is, how many customers it waits for, and why something failed.
 The answer says which version it should have. Nothing listens on the Mac, and nobody has to open
 anything at home. A Mac that was off hears it when it is back. An older server answers 404, and
-then nothing happens.
+then nothing happens. Any other refusal is no answer: the Mac goes on with the last one.
 
 **No customer is cut off** (but with `now`). First the Mac loads and checks the new version while
 its customers go on. Then it takes nothing new: no build, no phone, no traffic. When the last
 customer has ended, it changes. While phones are open for days it waits for days; after 24 hours
 the log of `providers-svc` says so, and `must` with `now` for that one Mac is our choice, never
 automatic. With `now` an open phone is saved and closed, its customer opens it on another Mac, and
-a build goes to another Mac; the program begins after three minutes at the latest. Customers of
-the VPN are not counted: their connection stops for the seconds of the restart and goes on.
+a build goes to another Mac; the program begins at the latest three minutes after it has heard that
+word. Customers of the VPN are not counted: their connection stops for the seconds of the restart
+and goes on. An image for builds that is being prepared is not waited for: that begins again.
+
+While root makes the change nobody can come, also when we stop the version meanwhile. The new program
+takes its first order when it has proved itself: until then root may take it away again.
 
 **The change is made by root, not by the account that runs customers' work.** `iogridd` writes one
 line into its folder, `fetch 0.1.8` or `install 0.1.8`, and a service of its own,
@@ -49,15 +53,29 @@ name. It takes nothing but such a line:
    the services, and runs the installer that the new, signed program carries. So a new version can
    bring a new service. The installer keeps every choice and switches nothing on: a service that the
    settings do not name is off.
-3. **prove.** The new program has to run for a minute AND have an answer from our service, within ten
-   minutes. While this Mac does not reach our service at all, the clock stands still.
+3. **prove.** The new program has to run for a minute AND have an answer from our service that knows
+   this machine, within ten minutes. While this Mac does not reach our service at all, the clock
+   stands still.
 4. **go back.** Otherwise the old version is put back, and the owner and we read why. That needs no
    room on the disk: nothing is copied. A version that failed on this Mac is not tried there again,
    only a newer one.
 
 What is in the middle stands in a journal. After a power cut in the middle the old version comes
 back and it is tried again; the third time it counts as failed. The old `org.iogrid.update` stays
-until the new version has proved itself, so what goes back is a program that has worked.
+until the new version has proved itself, so what goes back is a program that has worked. After a
+change, or after a way back, that process ends: only the program that is there now takes the next
+line.
+
+**Nothing leaves a Mac without a program for ever.** On the way back each step is done, whatever went
+wrong before it, and `iogridd` is started in any case. What did not work is tried again after 10, 20,
+40 and then every 80 minutes, and at once when the Mac starts: launchd starts the job every ten
+minutes, and it ends at once when nothing is left to do. A word like "installing" that no job stands
+behind any more becomes "it broke off".
+
+**What may pass does not count against a version.** When the installer says that something is in its
+way, before it has changed anything (a port in use, for example), the old program just goes on, and it
+is tried again after 10, 20, 40 minutes and so on, twelve times in all. After a file that is not ours
+the pause doubles too, from an hour up to a day, because each try loads all of it.
 
 **Whose a file is, macOS says.** Before anything is unpacked, `pkgutil --check-signature` has to say
 that Apple has accepted the package (notarized) and that it is of our team. Then
@@ -75,7 +93,7 @@ one more secret that somebody has to keep and can lose, after which no Mac could
 | Who has | can | cannot |
 |---|---|---|
 | our download server | hold updates back; serve another file, which is refused and shown to us | run anything of his, or bring an older version |
-| our API | press Macs to a genuine, newer version, let them take no orders, end what runs with `now` | name an address, a file, an older or a foreign version; switch a service on |
+| our API | press Macs to a genuine, newer version, also to one that we have taken back, let them take no orders, end what runs with `now` | name an address, a file, an older or a foreign version; switch a service on |
 | the account `_iogrid` of a Mac | ask root for a genuine newer version at a bad moment; say a wrong version | become root, put another program there, or open root's folder |
 | the network | hold updates back | anything else: TLS, and the signature is in the file |
 | our signing service | everything, as before with every download | |
@@ -94,9 +112,13 @@ The program that makes the change is the OLD one, so these are for ever:
 - `iogridd version` begins with `iogridd <version> `;
 - `iogridd installer` prints the installer, which begins with `#!/bin/sh`, and
   `install.sh update <folder>` does the change and ends with 0 only when it is done;
-- the socket answers `{"cmd":"status"}` with `machine.version`, `machine.reached` and `machine.up`.
+- the socket answers `{"cmd":"status"}` with `machine.version`, `machine.reached` and `machine.up`;
+- the job of root is `iogrid-update update-host`, it reads `update-wanted` and can read the journal and
+  the other files that an older one has left in its folder;
+- an older version starts with the settings that a newer one has written: it skips what it does
+  not know.
 
-Tests hold the last three. A change of our team at Apple needs a version in between that trusts both.
+Tests hold those of the program, the installer and the socket. A change of our team at Apple needs a version in between that trusts both.
 
 ## Consequences
 

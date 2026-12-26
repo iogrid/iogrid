@@ -37,6 +37,11 @@ const STUCK: Duration = Duration::from_secs(5 * 3600);
 const AGAIN: Duration = Duration::from_secs(10 * 60);
 /// After a file that was not ours. We have to put another one there first.
 const REFUSED: Duration = Duration::from_secs(3600);
+/// No pause is longer than this.
+const DAY: Duration = Duration::from_secs(24 * 3600);
+/// Root is never at the change for so long: then its last word was lost, on a full disk for
+/// example.
+const CHANGE: Duration = Duration::from_secs(3600);
 
 /// The two files between this program and root.
 #[derive(Debug, Clone)]
@@ -69,12 +74,10 @@ impl Files {
         })
     }
 
-    /// What root says of `version`, and since when.
-    fn said_of(&self, version: Version) -> Option<(Said, Duration)> {
+    /// What root says, and since when.
+    fn word(&self) -> Option<(Said, Duration)> {
         let since = age(&self.said)?;
-        said(&self.said)
-            .filter(|it| it.version == version)
-            .map(|it| (it, since))
+        said(&self.said).map(|it| (it, since))
     }
 
     /// Say it to root, and again when root does not react. What is written only by half is no
@@ -202,6 +205,8 @@ struct Now {
     state: State,
     why: String,
     held_since: Option<Instant>,
+    /// Root could read then that it should make the change.
+    begun: Option<Instant>,
     reached: bool,
     /// Customers on the connection of this machine.
     traffic: usize,
@@ -251,6 +256,8 @@ fn next(
     };
     let fetch = Wish::Fetch(offer.version);
     let after = |pause: Duration, since: &Duration| (*since >= pause).then_some(fetch);
+    let times = said.map_or(0, |(said, _)| said.times);
+    let longer = |pause: Duration| DAY.min(pause * 2_u32.pow(times.clamp(1, 9) - 1));
     let hold = if offer.now { Hold::All } else { Hold::New };
     let why = said.map_or("", |(said, _)| &said.why).to_string();
     match said.map(|(said, since)| (said.step, since)) {
@@ -265,11 +272,11 @@ fn next(
         Some((Step::Fetching, since)) => Next::new(State::Fetching, Hold::No, after(STUCK, since)),
         Some((Step::Later, since)) => Next {
             why,
-            ..Next::new(State::Fetching, Hold::No, after(AGAIN, since))
+            ..Next::new(State::Fetching, Hold::No, after(longer(AGAIN), since))
         },
         Some((Step::Refused, since)) => Next {
             why,
-            ..Next::new(State::Failed, Hold::No, after(REFUSED, since))
+            ..Next::new(State::Failed, Hold::No, after(longer(REFUSED), since))
         },
         Some((Step::Ready, _)) => {
             if free && held >= SETTLED || offer.now && held >= GRACE {
@@ -280,8 +287,21 @@ fn next(
             }
         }
         // It ends this program in a moment.
-        Some((Step::Installing, _)) => Next::new(State::Installing, hold, None),
+        Some((Step::Installing, since)) if *since < CHANGE => {
+            Next::new(State::Installing, hold, None)
+        }
+        Some((Step::Installing, _)) => Next::new(State::Fetching, Hold::No, Some(fetch)),
     }
+}
+
+/// Whether root changes the program now, or may have begun: `begun` is how long ago it could read
+/// that wish for the last time. It says `Installing` first of all.
+fn is_root_at_it(word: Option<&(Said, Duration)>, begun: Option<Duration>) -> bool {
+    word.is_some_and(|(said, since)| match said.step {
+        Step::Installing => *since < CHANGE,
+        Step::Ready => begun.is_some_and(|begun| begun < ASK),
+        _ => false,
+    })
 }
 
 impl Program {
@@ -369,10 +389,12 @@ impl Program {
                 Ok(answer) => answer,
                 Err(e) => return tracing::warn!(error = %e, "which version should run here?"),
             }
-        } else if status.is_client_error() {
-            // It does not know the question, or not this machine.
+        } else if status == reqwest::StatusCode::NOT_FOUND {
+            // An older one does not know the question.
             Answer::default()
         } else {
+            // Also when it does not know this machine: then this program has not proved that it
+            // can work here.
             return tracing::debug!(%status, "the service does not say which version should run");
         };
         let version = answer.version.parse().ok();
@@ -380,14 +402,21 @@ impl Program {
             tracing::warn!(answer.version, "this is not a version");
         }
         let version: Option<Version> = version.filter(|it| *it > self.own);
+        // It is shown in a terminal.
+        let what = answer.what.chars().take(300);
+        let what: String = what.map(|c| if c.is_control() { ' ' } else { c }).collect();
         let mut now = self.now.lock();
         now.reached = true;
+        if answer.now && !now.offer.as_ref().is_some_and(|it| it.now) {
+            // The time for the phones begins with this word, however long it has waited.
+            now.held_since = now.held_since.map(|_| Instant::now());
+        }
         now.offer = version.map(|version| Offer {
             version,
             go: answer.go,
             now: answer.now,
             by: answer.by,
-            what: answer.what.trim().to_string(),
+            what: what.trim().to_string(),
         });
     }
 
@@ -396,13 +425,24 @@ impl Program {
         let files = self.files.lock().clone();
         let mut now = self.now.lock();
         let version = now.offer.as_ref().map(|it| it.version);
-        let said = files.as_ref().zip(version);
-        let said = said.and_then(|(files, version)| files.said_of(version));
+        let word = files.as_ref().and_then(Files::word);
+        let said = word.as_ref().filter(|(it, _)| Some(it.version) == version);
         let go =
             files.is_some() && (version == now.asked || now.offer.as_ref().is_some_and(|it| it.go));
         let held = now.held_since.map_or(Duration::ZERO, |it| it.elapsed());
         let free = self.renewal.at_rest() && now.traffic == 0;
-        let mut next = next(now.offer.as_ref(), go, said.as_ref(), held, free);
+        let mut next = next(now.offer.as_ref(), go, said, held, free);
+        let begun = now.begun.map(|it| it.elapsed());
+        if next.hold == Hold::No && is_root_at_it(word.as_ref(), begun) {
+            // Whatever we want by now. And this may be the new program: root can still take it
+            // away, so nobody comes before it has proved itself.
+            let new = word.is_some_and(|(it, _)| it.version > self.own);
+            let state = if new { State::Installing } else { next.state };
+            next = Next::new(state, Hold::New, None);
+        }
+        if matches!(next.wish, Some(Wish::Install(_))) {
+            now.begun = Some(Instant::now());
+        }
         self.renewal.hold(next.hold);
         now.held_since =
             (next.hold != Hold::No).then(|| now.held_since.unwrap_or_else(Instant::now));
@@ -554,6 +594,8 @@ mod tests {
             (true, true, Some(Step::Ready), 9, 100, false, State::Waiting, all, None),
             (true, true, Some(Step::Ready), 9, 200, false, State::Installing, all, install),
             (true, false, Some(Step::Installing), 9, 40, true, State::Installing, new, None),
+            // Its last word was lost.
+            (true, false, Some(Step::Installing), 3700, 40, true, State::Fetching, no, fetch),
         ];
         for (go, at_once, step, since, held, free, state, hold, wish) in table {
             let said = step.map(|step| {
@@ -561,6 +603,7 @@ mod tests {
                     version: version("9.0.1"),
                     step,
                     why: "because".into(),
+                    times: 1,
                 };
                 (said, sec(since))
             });
@@ -574,6 +617,25 @@ mod tests {
             );
             let says_why = matches!(step, Some(Step::Later | Step::Refused | Step::Failed));
             assert_eq!(!next.why.is_empty(), says_why, "{what}");
+        }
+        // Each time it waits longer, but never more than a day.
+        for (step, times, hours, again) in [
+            (Step::Refused, 3, 3, false),
+            (Step::Refused, 3, 4, true),
+            (Step::Refused, 99, 23, false),
+            (Step::Refused, 99, 24, true),
+            (Step::Later, 4, 1, false),
+            (Step::Later, 4, 2, true),
+        ] {
+            let said = Said {
+                version: version("9.0.1"),
+                step,
+                why: String::new(),
+                times,
+            };
+            let said = (said, sec(hours * 3600));
+            let next = next(Some(&offer(true, false)), true, Some(&said), sec(0), true);
+            assert_eq!(next.wish == fetch, again, "{step:?} {times} {hours}");
         }
         let nothing = next(None, true, None, sec(0), true);
         assert_eq!(
@@ -636,14 +698,28 @@ mod tests {
         }
 
         fn root_says(&self, step: Step, why: &str) {
-            let said = Said {
-                version: version("9.0.1"),
-                step,
-                why: why.into(),
-            };
-            let said = serde_json::to_vec(&said).unwrap();
-            std::fs::write(self.dir.path().join("update.json"), said).unwrap();
+            self.root_says_of("9.0.1", step, why);
+        }
+
+        fn root_says_of(&self, version: &str, step: Step, why: &str) {
+            let said = serde_json::json!({"version": version, "step": step, "why": why});
+            std::fs::write(self.dir.path().join("update.json"), said.to_string()).unwrap();
             self.program.go_on();
+        }
+
+        fn is_closed(&self) -> bool {
+            self.program.renewal.why_none().is_some()
+        }
+
+        /// Nobody is here, and root has been asked for the change.
+        async fn installs(&self) {
+            let answer = serde_json::json!({"version": "9.0.1", "go": true});
+            self.hears(200, answer).await;
+            self.root_says(Step::Ready, "");
+            self.program.renewal.set_work(0, true);
+            self.program.now.lock().held_since = Instant::now().checked_sub(SETTLED);
+            self.program.go_on();
+            assert_eq!(self.wish(), "install 9.0.1\n");
         }
 
         fn wish(&self) -> String {
@@ -784,6 +860,102 @@ mod tests {
         mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
         mac.program.go_on();
         assert_eq!(mac.wish(), "install 9.0.1\n");
+    }
+
+    /// It has waited for a day for a phone, and now we say that it must come now.
+    #[tokio::test]
+    async fn the_time_for_the_phones_begins_with_our_now() {
+        let mac = Machine::new(true).await;
+        let answer = serde_json::json!({"version": "9.0.1", "go": true});
+        mac.hears(200, answer).await;
+        mac.program.renewal.set_work(1, false);
+        mac.root_says(Step::Ready, "");
+        mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE * 2);
+        mac.program.go_on();
+        assert_eq!(mac.wish(), "");
+        let answer = serde_json::json!({"version": "9.0.1", "go": true, "now": true});
+        for _ in 0..2 {
+            mac.hears(200, answer.clone()).await;
+            assert!(mac.program.renewal.moves());
+            assert_eq!(mac.wish(), "");
+        }
+        mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
+        mac.hears(200, answer).await;
+        assert_eq!(mac.wish(), "install 9.0.1\n");
+    }
+
+    /// Whatever we say meanwhile, nobody may come on a Mac that root is changing.
+    #[tokio::test]
+    async fn nobody_comes_while_root_is_at_work() {
+        for (status, answer) in [
+            (200, serde_json::json!({})),
+            (404, serde_json::json!({"error": "?"})),
+            (429, serde_json::json!({"error": "?"})),
+        ] {
+            // It has just been asked.
+            let mac = Machine::new(true).await;
+            mac.installs().await;
+            mac.hears(status, answer.clone()).await;
+            assert!(mac.is_closed(), "{status}");
+            // It is at work.
+            mac.root_says(Step::Installing, "");
+            mac.hears(status, answer.clone()).await;
+            assert!(mac.is_closed(), "{status}");
+            // It has ended.
+            for step in [Step::Later, Step::Refused, Step::Failed, Step::Done] {
+                mac.root_says(step, "because");
+                mac.program.renewal.set_work(1, false);
+                assert!(!mac.is_closed(), "{status} {step:?}");
+            }
+        }
+    }
+
+    /// The new program takes nobody before it has proved itself: root may still take it away.
+    #[tokio::test]
+    async fn the_new_program_waits_for_its_proof() {
+        let mac = Machine::new(true).await;
+        mac.root_says_of(env!("CARGO_PKG_VERSION"), Step::Installing, "");
+        assert!(mac.is_closed());
+        assert_eq!(mac.program.words(), "");
+        mac.root_says_of(env!("CARGO_PKG_VERSION"), Step::Done, "");
+        assert!(!mac.is_closed());
+    }
+
+    #[tokio::test]
+    async fn only_a_yes_of_our_service_proves_that_it_is_reached() {
+        for (status, reached) in [
+            (400, false),
+            (401, false),
+            (403, false),
+            (429, false),
+            (503, false),
+            // An older service does not know the question.
+            (404, true),
+            (200, true),
+        ] {
+            let mac = Machine::new(true).await;
+            mac.hears(status, serde_json::json!({})).await;
+            assert_eq!(mac.program.itself().reached, reached, "{status}");
+        }
+        // And what it does not say changes nothing.
+        let mac = Machine::new(true).await;
+        mac.hears(200, serde_json::json!({"version": "9.0.1"}))
+            .await;
+        mac.hears(429, serde_json::json!({})).await;
+        assert_eq!(mac.told()["wanted"], "9.0.1");
+    }
+
+    #[tokio::test]
+    async fn the_words_of_our_service_move_nothing_in_a_terminal() {
+        let mac = Machine::new(true).await;
+        let what = "Phones \u{1b}[2Jstart\nfaster.";
+        mac.hears(200, serde_json::json!({"version": "9.0.1", "what": what}))
+            .await;
+        assert!(
+            !mac.program.words().contains(['\u{1b}', '\n']),
+            "{:?}",
+            mac.program.words()
+        );
     }
 
     #[tokio::test]

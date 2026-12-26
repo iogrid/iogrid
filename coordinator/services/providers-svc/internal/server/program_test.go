@@ -155,6 +155,8 @@ func TestAVersionComesToAMac(t *testing.T) {
 
 	// Who may say what.
 	says(id, "", quiet, http.StatusUnauthorized)
+	// So a Mac sees whether we are there (daemon/crates/platform-mac/src/update_host.rs).
+	says("00000000-0000-0000-0000-000000000000", "", "", http.StatusUnauthorized)
 	says(id, otherCred, quiet, http.StatusForbidden)
 	for _, bad := range []string{`{}`, `{"version":"0.1.7","state":"dancing"}`, `{"version":"0.1.7","state":"current","asked":"the newest"}`, `[`} {
 		says(id, cred, bad, http.StatusBadRequest)
