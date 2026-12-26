@@ -64,6 +64,13 @@ type Config struct {
 	SMTPPassword string `env:"SMTP_PASSWORD" envDefault:""`
 	SMTPStartTLS bool   `env:"SMTP_STARTTLS" envDefault:"true"`
 
+	// --- Sign-in codes --------------------------------------------------
+	// The notification service of the platform that mails the codes. Without an
+	// address nobody signs in with one. Its token is the one of this pod, for the
+	// audience of that service.
+	NoticeURL       string `env:"IOGRID_NOTICE_URL"`
+	NoticeTokenPath string `env:"IOGRID_NOTICE_TOKEN_PATH" envDefault:"/var/run/secrets/notice/token"`
+
 	// --- Magic-link / rate limits --------------------------------------
 	MagicLinkTTL             time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`
 	MagicLinkPerEmailPerHour int           `env:"MAGIC_LINK_PER_EMAIL_PER_HOUR" envDefault:"3"`

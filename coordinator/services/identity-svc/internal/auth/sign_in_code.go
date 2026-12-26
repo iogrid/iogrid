@@ -1,0 +1,129 @@
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
+)
+
+// Notices mails a sign-in code.
+type Notices interface {
+	// Ready says whether a mail can leave now, without one.
+	Ready(ctx context.Context) error
+	SendCode(ctx context.Context, to, code string, goodFor time.Duration) error
+}
+
+// The rules of a sign-in code (docs/adr/0010-invited-only.md).
+const (
+	CodeGoodFor     = 10 * time.Minute
+	codeWrongTries  = 5
+	codesPerMailbox = 5   // in an hour
+	codesInAll      = 100 // in an hour
+	browserSecret   = 32  // characters at least
+
+	// ErrNoMail: no mail can leave now, for whomever.
+	ErrNoMail = fault.Away("auth: a sign-in code cannot be mailed just now")
+)
+
+// ErrNoBrowser refuses a question that does not say which browser asks.
+var ErrNoBrowser = errors.New("auth: a sign-in code belongs to a browser, and none is named")
+
+// SendsCodes says whether somebody can sign in with a code.
+func (s *Service) SendsCodes() bool { return s.Notices != nil }
+
+// AskForCode is somebody at the website who wants a code by mail. secret is what the
+// cookie of the browser has: the code is good only together with it.
+//
+// Nothing that she hears depends on whether the address has an account or is
+// invited: that is asked after the answer, and then the mail leaves or stays. A mail
+// service that is away, and a limit, show for every address.
+func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string) error {
+	email, err := plainAddress(email)
+	if err != nil {
+		return err
+	}
+	if len(secret) < browserSecret {
+		return ErrNoBrowser
+	}
+	if s.reached(ctx, s.perCaller(DoorCode, sourceIP)) != "" {
+		return store.ErrTooManyCodes
+	}
+	if err := s.Notices.Ready(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrNoMail, err)
+	}
+	id, err := s.Store.CountCodeQuestion(ctx, store.CodeQuestion{
+		Address: email, Mailbox: mailbox(email), Browser: tokens.SHA256Hex(secret),
+	}, codesPerMailbox, codesInAll)
+	if err != nil {
+		return err
+	}
+	s.mails.Go(func() { s.mailCode(context.WithoutCancel(ctx), id, email, secret) })
+	return nil
+}
+
+// mailCode makes the code of a question and has it mailed, if one may leave.
+func (s *Service) mailCode(ctx context.Context, id int64, email, secret string) {
+	ctx, cancel := context.WithTimeout(ctx, lastMail)
+	defer cancel()
+	err := s.mayEnter(ctx, nil, email)
+	if errors.Is(err, ErrNotInvited) {
+		s.Logger.Warn("a sign-in code stays here: the address is not invited")
+		return
+	}
+	var code string
+	if err == nil {
+		code, err = newCode()
+	}
+	if err == nil {
+		err = s.Store.SetCode(ctx, id, codeHash(secret, email, code), codesInAll)
+	}
+	if err == nil {
+		err = s.Notices.SendCode(ctx, email, code, CodeGoodFor)
+	}
+	if err != nil {
+		s.Logger.Error("a sign-in code was not sent", slog.String("error", err.Error()))
+	}
+}
+
+// UseCode uses up the code of this address and this browser. It proves the address
+// as a link does; whether the person comes in is asked after it, where every sign-in
+// of the website ends (SignInUser). The other answers are ErrCodeWrong, ErrCodeOld
+// and ErrCodeTries of the store, the same for an address that has got no mail.
+func (s *Service) UseCode(ctx context.Context, email, secret, code string) error {
+	email, err := plainAddress(email)
+	if err != nil {
+		return err
+	}
+	if len(secret) < browserSecret {
+		return ErrNoBrowser
+	}
+	return s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), CodeGoodFor, codeWrongTries)
+}
+
+// newCode returns six digits, each of the million as likely as the others.
+func newCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n), nil
+}
+
+// codeHash is keyed with the secret of the browser, which is stored nowhere: a
+// million codes are tried in a moment by whoever reads the table.
+func codeHash(secret, email, code string) string {
+	h := hmac.New(sha256.New, []byte(secret))
+	h.Write([]byte(email + "\n" + code))
+	return hex.EncodeToString(h.Sum(nil))
+}

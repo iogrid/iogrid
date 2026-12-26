@@ -119,6 +119,7 @@ or one IPv6 network (/64):
 
 | Service | What is limited | For one caller | For all without an address |
 |---|---|---|---|
+| identity-svc | sign-in codes an hour, at the website; besides, 5 for one mailbox and 100 in all, counted in the database | `MAGIC_LINK_PER_IP_PER_HOUR`: 30 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
 | identity-svc | sign-in mails an hour, at the API and at the website each; over it only addresses with an account get one; besides, 3 for one e-mail address | `MAGIC_LINK_PER_IP_PER_HOUR`: 30 | `MAGIC_LINK_UNKNOWN_IP_PER_HOUR`: 300 |
 | gateway-bff, each replica | requests a second without a login, and at once | `ANONYMOUS_RATE_PER_SEC`: 10, `ANONYMOUS_BURST`: 20 | `ANONYMOUS_UNKNOWN_IP_RATE_PER_SEC`: 100, `ANONYMOUS_UNKNOWN_IP_BURST`: 200 |
 | telemetry-svc, each replica | subscriptions to the status page a minute | 60 | 300 |

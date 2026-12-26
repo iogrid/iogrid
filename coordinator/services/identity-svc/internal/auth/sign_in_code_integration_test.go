@@ -1,0 +1,410 @@
+//go:build integration
+
+package auth
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
+)
+
+// postOffice stands in for the notification service.
+type postOffice struct {
+	mu   sync.Mutex
+	away error // no mail can leave
+	lost error // it takes none
+	sent []string
+}
+
+func (o *postOffice) Ready(context.Context) error { return o.away }
+
+func (o *postOffice) SendCode(_ context.Context, to, code string, goodFor time.Duration) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.sent = append(o.sent, fmt.Sprint(to, " ", code, " ", goodFor))
+	return o.lost
+}
+
+const (
+	laptop = "the-secret-in-the-cookie-of-her-laptop"
+	other  = "the-secret-in-the-cookie-of-somebody-else"
+)
+
+type codes struct {
+	people
+	office *postOffice
+	log    *bytes.Buffer
+}
+
+func newCodes(t *testing.T) codes {
+	c := codes{newPeople(t), &postOffice{}, &bytes.Buffer{}}
+	c.svc.Notices = c.office
+	c.svc.MagicLinkPerIPPerHour = 1000
+	c.svc.Logger = slog.New(slog.NewTextHandler(c.log, nil))
+	return c
+}
+
+// ask returns the code that was mailed, or "".
+func (c codes) ask(email, browser string) string {
+	c.Helper()
+	c.office.sent = nil
+	if err := c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7"); err != nil {
+		c.Fatalf("%s asks for a code: %v", email, err)
+	}
+	c.svc.Wait()
+	if len(c.office.sent) == 0 {
+		return ""
+	}
+	var to, code, good string
+	if _, err := fmt.Sscan(c.office.sent[0], &to, &code, &good); err != nil || len(c.office.sent) != 1 || to != email || good != "10m0s" {
+		c.Fatalf("mailed: %v", c.office.sent)
+	}
+	return code
+}
+
+func (c codes) use(what, email, browser, code string, want error) {
+	c.Helper()
+	if err := c.svc.UseCode(context.Background(), email, browser, code); !errors.Is(err, want) || (want == nil) != (err == nil) {
+		c.Errorf("%s: %v, want %v", what, err, want)
+	}
+}
+
+func (c codes) refused(what, email string, want error) {
+	c.Helper()
+	if err := c.svc.AskForCode(context.Background(), email, laptop, "203.0.113.7"); !errors.Is(err, want) {
+		c.Errorf("%s: %v, want %v", what, err, want)
+	}
+}
+
+// ago makes every question older.
+func (c codes) ago(d time.Duration) {
+	c.Helper()
+	if _, err := c.db.Exec(context.Background(), `UPDATE sign_in_codes SET asked_at = asked_at - make_interval(secs => $1)`, d.Seconds()); err != nil {
+		c.Fatal(err)
+	}
+}
+
+// not returns six digits that are not this code.
+func not(code string) string {
+	if code == "000000" {
+		return "000001"
+	}
+	return "000000"
+}
+
+func TestCode_WorksOnceForThisAddressInThisBrowser(t *testing.T) {
+	c := newCodes(t)
+	code := c.ask(ann, laptop)
+	if !regexp.MustCompile(`^[0-9]{6}$`).MatchString(code) {
+		t.Fatalf("the code is %q", code)
+	}
+	c.use("another browser", ann, other, code, store.ErrCodeOld)
+	c.use("another address", "bob@example.org", laptop, code, store.ErrCodeOld)
+	c.use("no code", ann, laptop, "", store.ErrCodeWrong)
+	c.use("no browser", ann, "", code, ErrNoBrowser)
+	c.use("capitals are the same address", "ANN@Example.org", laptop, code, nil)
+	c.use("a second time", ann, laptop, code, store.ErrCodeOld)
+	if left := c.count(`SELECT count(*) FROM users`); left != 0 {
+		t.Errorf("a code makes %d users; SignInUser does that", left)
+	}
+}
+
+func TestCode_Ages(t *testing.T) {
+	c := newCodes(t)
+	code := c.ask(ann, laptop)
+	c.ago(9*time.Minute + 50*time.Second)
+	c.use("wrong, before the ten minutes are over", ann, laptop, not(code), store.ErrCodeWrong)
+	c.ago(11 * time.Second)
+	c.use("after ten minutes", ann, laptop, code, store.ErrCodeOld)
+}
+
+// A new code ends the one before it, in the same browser. A question from anywhere
+// else ends nothing: else a stranger who knows her address keeps her out.
+func TestCode_TheNewestCounts(t *testing.T) {
+	c := newCodes(t)
+	first := c.ask(ann, laptop)
+	c.ask(ann, other)
+	c.use("while somebody else asks", ann, laptop, first, nil)
+
+	old, young := c.ask(ann, laptop), c.ask(ann, laptop)
+	for old == young {
+		young = c.ask(ann, laptop)
+	}
+	c.use("the older code", ann, laptop, old, store.ErrCodeWrong)
+	c.use("the newest", ann, laptop, young, nil)
+	c.use("the older one, after the newest was used", ann, laptop, old, store.ErrCodeOld)
+}
+
+func TestCode_FiveWrongTries(t *testing.T) {
+	c := newCodes(t)
+	code := c.ask(ann, laptop)
+	for i := range 4 {
+		c.use(fmt.Sprint("wrong try ", i+1), ann, laptop, not(code), store.ErrCodeWrong)
+	}
+	c.use("the fifth", ann, laptop, not(code), store.ErrCodeTries)
+	c.use("the right one, too late", ann, laptop, code, store.ErrCodeTries)
+	c.use("a new one", ann, laptop, c.ask(ann, laptop), nil)
+
+	// All at once: no try gets by because another one is not written down yet.
+	code = c.ask(ann, laptop)
+	var all sync.WaitGroup
+	var mu sync.Mutex
+	heard := map[string]int{}
+	for range 30 {
+		all.Go(func() {
+			err := c.svc.UseCode(context.Background(), ann, laptop, not(code))
+			mu.Lock()
+			heard[err.Error()]++
+			mu.Unlock()
+		})
+	}
+	all.Wait()
+	if heard[store.ErrCodeWrong.Error()] != 4 || heard[store.ErrCodeTries.Error()] != 26 {
+		t.Errorf("30 wrong tries at once: %v", heard)
+	}
+	c.use("after them", ann, laptop, code, store.ErrCodeTries)
+}
+
+// One code signs in once, also when it comes twice at the same moment.
+func TestCode_TwiceAtOnce(t *testing.T) {
+	c := newCodes(t)
+	for range 3 {
+		code := c.ask(ann, laptop)
+		var all sync.WaitGroup
+		var mu sync.Mutex
+		good := 0
+		for range 10 {
+			all.Go(func() {
+				if c.svc.UseCode(context.Background(), ann, laptop, code) == nil {
+					mu.Lock()
+					good++
+					mu.Unlock()
+				}
+			})
+		}
+		all.Wait()
+		if good != 1 {
+			t.Errorf("one code was good %d times", good)
+		}
+	}
+}
+
+func TestCode_FiveInAnHour(t *testing.T) {
+	c := newCodes(t)
+	const box = "ann@gmail.com"
+	for i, spelling := range []string{box, "a.n.n@gmail.com", "ann+x@gmail.com", "ANN@googlemail.com", box} {
+		if c.svc.AskForCode(context.Background(), spelling, laptop, "203.0.113.7") != nil {
+			t.Errorf("code %d is refused", i+1)
+		}
+	}
+	c.svc.Wait()
+	mails := len(c.office.sent)
+	c.refused("the sixth", box, store.ErrTooManyCodes)
+	c.refused("the sixth, in another spelling", "an.n+y@gmail.com", store.ErrTooManyCodes)
+	c.svc.Wait()
+	if mails != 5 || len(c.office.sent) != 5 {
+		t.Errorf("mails: %d, and %d after the refusal", mails, len(c.office.sent))
+	}
+	c.ask("bob@example.org", laptop)
+	c.ago(59 * time.Minute)
+	c.refused("in the 59th minute", box, store.ErrTooManyCodes)
+	c.ago(2 * time.Minute)
+	if c.ask(box, laptop) == "" {
+		t.Error("no code after an hour")
+	}
+	if n, err := c.svc.Store.PurgeSignInCodes(context.Background()); err != nil || n != 6 || c.count(`SELECT count(*) FROM sign_in_codes`) != 1 {
+		t.Errorf("deleted: %d, %v", n, err)
+	}
+}
+
+// The limits are those of all replicas: ten questions at once are not more than one
+// after the other.
+func TestCode_FiveAtOnce(t *testing.T) {
+	c := newCodes(t)
+	var all sync.WaitGroup
+	for range 20 {
+		all.Go(func() { _ = c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7") })
+	}
+	all.Wait()
+	c.svc.Wait()
+	if len(c.office.sent) != 5 || c.count(`SELECT count(*) FROM sign_in_codes`) != 5 {
+		t.Errorf("%d mails to one address", len(c.office.sent))
+	}
+}
+
+func TestCode_AHundredOfAll(t *testing.T) {
+	c := newCodes(t)
+	fill := func(n int, hash string) {
+		t.Helper()
+		if _, err := c.db.Exec(context.Background(), `INSERT INTO sign_in_codes (address, mailbox, browser, code_hash)
+			SELECT 'p' || i, 'p' || i, '', $2 FROM generate_series(1, $1) i`, n, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fill(500, "") // of people who get none: they keep nobody out
+	fill(99, "x")
+	if c.ask(ann, laptop) == "" {
+		t.Fatal("the hundredth code is not made")
+	}
+	c.refused("the next one", "bob@example.org", store.ErrTooManyCodes)
+	c.ago(time.Hour)
+	c.ask("bob@example.org", laptop)
+
+	// Two are asked for when one is left.
+	fill(98, "x")
+	id := func() int64 {
+		t.Helper()
+		id, err := c.svc.Store.CountCodeQuestion(context.Background(), store.CodeQuestion{Address: ann, Mailbox: ann, Browser: laptop}, 5, codesInAll)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, second := id(), id()
+	if err := c.svc.Store.SetCode(context.Background(), first, "x", codesInAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.svc.Store.SetCode(context.Background(), second, "x", codesInAll); !errors.Is(err, store.ErrTooManyCodes) {
+		t.Errorf("the hundred and first: %v", err)
+	}
+}
+
+func TestCode_OneCallerAsksForMany(t *testing.T) {
+	c := newCodes(t)
+	c.svc.MagicLinkPerIPPerHour = 3
+	for i := range 3 {
+		c.ask(fmt.Sprintf("p%d@example.org", i), laptop)
+	}
+	c.refused("the fourth address", "p4@example.org", store.ErrTooManyCodes)
+	if err := c.svc.AskForCode(context.Background(), "p4@example.org", laptop, "203.0.113.8"); err != nil {
+		t.Errorf("somebody else: %v", err)
+	}
+	if _, err := c.svc.RequestMagicLink(context.Background(), ann, "", "203.0.113.7", store.IntentSignIn); err != nil {
+		t.Errorf("the links have a count of their own: %v", err)
+	}
+	c.svc.Wait()
+}
+
+// While it is closed, a stranger and a guest hear the same at every step.
+func TestCode_Closed(t *testing.T) {
+	c := newCodes(t)
+	c.invite(ann)
+	c.svc.InvitedOnly = true
+	const eve = "eve@example.org"
+	code := c.ask(ann, laptop)
+	if code == "" || c.ask(eve, laptop) != "" {
+		t.Fatalf("her code is %q, and the stranger has a mail: %v", code, c.office.sent)
+	}
+	if n := c.count(`SELECT count(*) FROM sign_in_codes WHERE code_hash <> ''`); n != 1 {
+		t.Errorf("%d codes were made", n)
+	}
+	for i := range 6 {
+		hers, his := c.svc.UseCode(context.Background(), ann, laptop, not(code)), c.svc.UseCode(context.Background(), eve, laptop, not(code))
+		if hers == nil || his == nil || hers.Error() != his.Error() {
+			t.Errorf("wrong try %d: she hears %v, he %v", i+1, hers, his)
+		}
+	}
+	for i := range 6 {
+		hers := c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7")
+		his := c.svc.AskForCode(context.Background(), eve, laptop, "203.0.113.7")
+		if fmt.Sprint(hers) != fmt.Sprint(his) || (i >= 4) != errors.Is(hers, store.ErrTooManyCodes) {
+			t.Errorf("question %d: she hears %v, he %v", i+2, hers, his)
+		}
+	}
+	c.svc.Wait()
+
+	// Who was taken off the list meanwhile proves the address, and does not come in.
+	c.ago(time.Hour)
+	code = c.ask(ann, laptop)
+	c.uninvite(ann)
+	c.use("off the list", ann, laptop, code, nil)
+	c.staysOutside("with a good code", c.atWebsite(SignIn{Kind: store.KindMagicLink, Email: ann}))
+	if c.ask(ann, laptop) != "" {
+		t.Error("a mail to somebody who is off the list")
+	}
+}
+
+func TestCode_WhenTheMailServiceIsAway(t *testing.T) {
+	c := newCodes(t)
+	c.invite(ann)
+	c.svc.InvitedOnly = true
+	c.office.away = errors.New("connection refused")
+	for _, email := range []string{ann, "eve@example.org"} {
+		c.refused(email, email, ErrNoMail)
+	}
+	c.svc.Wait()
+	if len(c.office.sent) != 0 || c.count(`SELECT count(*) FROM sign_in_codes`) != 0 {
+		t.Error("it counts, or mails, what cannot leave")
+	}
+	// It answers, and then does not take the mail: she hears nothing of it, as nobody does.
+	c.office.away, c.office.lost = nil, errors.New("the mail was not sent: recipient-refused")
+	code := c.ask(ann, laptop)
+	if !strings.Contains(c.log.String(), "recipient-refused") {
+		t.Errorf("the log does not say why: %s", c.log)
+	}
+	if strings.Contains(c.log.String(), code) || strings.Contains(c.log.String(), laptop) {
+		t.Errorf("the log has a code or a cookie: %s", c.log)
+	}
+}
+
+func TestCode_WhatIsStored(t *testing.T) {
+	c := newCodes(t)
+	code := c.ask(ann, laptop)
+	var row string
+	if err := c.db.QueryRow(context.Background(), `SELECT r::text FROM sign_in_codes r`).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(row, code) || strings.Contains(row, laptop) {
+		t.Errorf("the table has the code or the cookie: %s", row)
+	}
+	// Whoever reads the table does not find the code by trying all of them.
+	for _, key := range []string{"", ann} {
+		if strings.Contains(row, codeHash(key, ann, code)) {
+			t.Error("the hash needs no secret")
+		}
+	}
+	if codeHash(laptop, ann, code) == codeHash(laptop, "bob@example.org", code) || codeHash(laptop, ann, code) == codeHash(other, ann, code) {
+		t.Error("the hash is good for another address or browser")
+	}
+}
+
+func TestCode_NoPlainAddress(t *testing.T) {
+	c := newCodes(t)
+	for _, typed := range []string{"", "ann", "Ann <ann@example.org>", "ann@example.org,bob@example.org", "ann@example.org\nBcc: b@example.org"} {
+		c.refused(typed, typed, mail.ErrNotOneAddress)
+	}
+	if err := c.svc.AskForCode(context.Background(), ann, "short", "203.0.113.7"); !errors.Is(err, ErrNoBrowser) {
+		t.Errorf("a cookie that anybody guesses: %v", err)
+	}
+	c.svc.Wait()
+	if len(c.office.sent) != 0 {
+		t.Errorf("mails: %v", c.office.sent)
+	}
+}
+
+// Each of the million is as likely as the others, those with a zero in front too.
+func TestNewCode(t *testing.T) {
+	first := map[byte]int{}
+	for range 20_000 {
+		code, err := newCode()
+		if err != nil || len(code) != 6 {
+			t.Fatal(code, err)
+		}
+		first[code[0]]++
+	}
+	for digit := byte('0'); digit <= '9'; digit++ {
+		if first[digit] < 1_700 || first[digit] > 2_300 {
+			t.Errorf("%c is the first digit of %d of 20000", digit, first[digit])
+		}
+	}
+}

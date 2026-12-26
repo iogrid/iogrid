@@ -5,10 +5,13 @@ import { auth, signIn } from "@/lib/auth";
 import { isClosed } from "@/lib/closed";
 import { googleSignInEnabled } from "@/lib/google-oauth";
 import { organizationButton } from "@/lib/organization";
+import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { ACCOUNT_NAV } from "@/app/account/nav";
 import { ProfileCard } from "./profile-card";
+import { anotherAddress, sendCode, signInWithCode } from "./code-actions";
+import { CodeForm } from "./code-form";
 import { SignInPanel } from "./sign-in";
 
 export const metadata = { title: "Account — iogrid" };
@@ -53,6 +56,9 @@ export default async function AccountPage({
     }
     const organization = organizationButton();
     const invitedOnly = isClosed();
+    const byCode = await signsInByCode();
+    const waiting = byCode ? await asked() : undefined;
+    const sent = waiting && { email: waiting.email, at: waiting.at, ago: Math.round((Date.now() - waiting.at) / 1_000) };
     return (
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
@@ -67,7 +73,17 @@ export default async function AccountPage({
         googleEnabled={googleSignInEnabled()}
         organization={organization}
         signInWithOrganization={signInWithOrganization}
-        emailEnabled={!organization || !!process.env.EMAIL_SERVER_HOST}
+        code={
+          byCode ? (
+            <CodeForm
+              sent={sent}
+              sendCode={sendCode}
+              signIn={signInWithCode.bind(null, callbackUrl ?? "/")}
+              anotherAddress={anotherAddress}
+            />
+          ) : undefined
+        }
+        emailEnabled={!!process.env.EMAIL_SERVER_HOST}
       />
     );
   }
