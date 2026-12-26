@@ -10,11 +10,13 @@ on:
     paths:
       - "demo-device/**"
       - "docs/contracts/demo-v1/**"
+      - "docs/contracts/phones-v1/**"
       - ".github/workflows/demo-device-ci.yml"
   pull_request:
     paths:
       - "demo-device/**"
       - "docs/contracts/demo-v1/**"
+      - "docs/contracts/phones-v1/**"
       - ".github/workflows/demo-device-ci.yml"
 
 permissions:

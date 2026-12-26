@@ -30,6 +30,22 @@ func (a *API) PingEvent(w http.ResponseWriter, r *http.Request) {
 	a.askLedger(w, r, http.MethodPost, "/v1/credit/ping/events", header, bytes.NewReader(body))
 }
 
+// Payment handles GET /api/v1/payments/{id}?workspace_id=<id>: what became of one order, for the
+// buyer whom Ping has sent back to a device where nobody is signed in. The path is public: the two
+// ids stand in the address he comes back to, and nobody can guess them. billing-svc answers with
+// the state and the number of tokens alone, and does not know the one id without the other.
+func (a *API) Payment(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, chi.URLParam(r, "id"), "id")
+	if !ok {
+		return
+	}
+	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
+	if !ok {
+		return
+	}
+	a.askLedger(w, r, http.MethodGet, "/v1/credit/accounts/"+ws.String()+"/topups/"+id.String(), nil, nil)
+}
+
 // Balance handles GET /api/v1/customer/billing/balance?workspace_id=<id>, for every member.
 func (a *API) Balance(w http.ResponseWriter, r *http.Request) {
 	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")

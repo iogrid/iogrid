@@ -3,6 +3,7 @@ package madeup
 import (
 	"bufio"
 	"cmp"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -37,7 +38,7 @@ func adb(args []string) error {
 		return note("adb %s", strings.Join(args, " "))
 	}
 	args = args[2:]
-	if asks("container") == "" || asks("cable") == "" {
+	if asks("container") == "" || asks("cable") == "" || asks("stands still") != "" {
 		return errors.New("adb: device '127.0.0.1:5555' not found")
 	}
 	if !strings.Contains(strings.Join(args, " "), "app_process") {
@@ -50,7 +51,14 @@ func adb(args []string) error {
 		fmt.Println("device")
 	case "install":
 		return install(args[len(args)-1])
+	case "uninstall":
+		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
+		return errors.Join(say("apps", strings.Join(apps, " ")), say("keys of "+args[1], ""))
 	case "logcat":
+		if args[len(args)-1] == "KEEPER:I" {
+			fmt.Print(asks("keeper"))
+			return nil
+		}
 		fmt.Print(asks("probe") + "\n")
 	case "exec-out":
 		fmt.Print("\x89PNG and the rest")
@@ -73,12 +81,74 @@ func install(file string) error {
 	case !a.Signed:
 		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates]", file)
 	}
+	keys := cmp.Or(a.Keys, "signatures:[5e1ec7ed], past signatures:[]")
+	if its := asks("keys of " + a.Package); its != "" && its != keys {
+		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package %s signatures do not match newer version; ignoring!]", file, a.Package)
+	}
 	fmt.Println("Performing Streamed Install\nSuccess")
-	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("keys of "+a.Package, cmp.Or(a.Keys, "signatures:[5e1ec7ed], past signatures:[]")))
+	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("version of "+a.Package, strconv.Itoa(max(a.Version, 1))), say("keys of "+a.Package, keys),
+		say("path of "+a.Package, fmt.Sprintf("/data/app/~~%s==/%s-%s==/base.apk", rand.Text(), a.Package, rand.Text())))
+}
+
+// opens is what an app does with its files. At its first start it makes a sign-in, and later it finds it. What the visitor has typed it
+// writes down when it leaves the glass, as many do.
+func opens(app string) error {
+	if app == "org.iogrid.phone" && asks("runs") == keeper {
+		return say("files of "+keeper+"/files/left", asks("files of "+keeper+"/files/touches"))
+	}
+	if app == keeper {
+		return keeperFinds()
+	}
+	if app == "org.iogrid.phone" {
+		if typed := asks("typed"); typed != "" {
+			return errors.Join(say("files of "+asks("runs")+"/files/typed", typed), say("typed", ""))
+		}
+		return nil
+	}
+	signIn, says := "files of "+app+"/files/sign-in", "SAME"
+	if asks(signIn) == "" {
+		says = "NEW"
+		if err := say(signIn, rand.Text()); err != nil {
+			return err
+		}
+	}
+	return errors.Join(note("the app: sign-in %s %s, typed %q", says, asks(signIn), asks("files of "+app+"/files/typed")), say("files of "+app+"/cache/picture", "made again"))
+}
+
+// leaves: an app that is not on the glass any more writes down what it has a moment later, and then Android says that it has stopped.
+func leaves() (stopped bool) {
+	at, err := strconv.ParseInt(asks("left at"), 10, 64)
+	if err != nil {
+		return true
+	}
+	if long, _ := time.ParseDuration(cmp.Or(asks("leaves"), "50ms")); time.Since(time.UnixMilli(at)) < long {
+		return false
+	}
+	_ = errors.Join(opens("org.iogrid.phone"), say("left at", ""))
+	return true
+}
+
+// itsActivities is Android's list of what is open, as grep leaves it.
+func itsActivities() {
+	home, app := "STOPPED", "RESUMED"
+	if asks("front") == "org.iogrid.phone/org.iogrid.phone.Home" {
+		home, app = "RESUMED", "PAUSED"
+		if leaves() {
+			app = "STOPPED"
+		}
+	}
+	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
+	fmt.Printf(one, "org.iogrid.phone/.Home", home)
+	if runs := asks("runs"); runs != "" {
+		fmt.Printf(one, runs+"/.Main", app)
+	}
 }
 
 // shell does the few things that this program asks of Android's shell. root: they come from docker exec.
 func shell(script string, root bool) error {
+	if strings.HasPrefix(script, "am start -a android.intent.action.VIEW ") {
+		return view(script)
+	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
 	}
@@ -111,6 +181,10 @@ func shell(script string, root bool) error {
 			fmt.Println("default via 192.0.2.1")
 		case what == "ip -o -4":
 			fmt.Println("inet 192.0.2.7")
+		case what == "cmd package list" && last == "-f":
+			for _, name := range names("-3") {
+				fmt.Printf("package:%s=%s\n", asks("path of "+name), name)
+			}
 		case what == "cmd package list":
 			for _, name := range names(last) {
 				fmt.Println("package:" + name)
@@ -133,10 +207,17 @@ func shell(script string, root bool) error {
 			fmt.Println("    signatures=PackageSignatures{8d1c0ae version:3, signatures:[a11ad401], past signatures:[]}")
 		case strings.HasPrefix(what, "dumpsys package "):
 			fmt.Printf("    signatures=PackageSignatures{1f2e3d4 version:2, %s}\n", asks("keys of "+words[2]))
+		case what == "dumpsys activity activities":
+			if asks("activities") != "no" {
+				itsActivities()
+			}
 		case what == "dumpsys statusbar":
 			fmt.Printf("  mDisplayId=0\n    mDisabled1=0x%s\n    mDisabled2=0x0\n", asks("bar"))
 		case strings.HasPrefix(what, "wm user-rotation"):
 			err = say("wide", map[string]string{"0": "", "1": "yes"}[last])
+		case words[0] == "ls": // nothing is there
+		case words[0] == "echo":
+			fmt.Println(last)
 		case words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
 			return fmt.Errorf("sh: %s: not found", line)
@@ -163,6 +244,25 @@ func face(at time.Time) string {
 	return "2186"
 }
 
+// view is what Android does with a link. It repeats the link in all that it says.
+func view(script string) error {
+	_, link, _ := strings.Cut(script, " -d ")
+	fmt.Printf("Starting: Intent { act=android.intent.action.VIEW dat=%s }\n", link)
+	switch asks("link") {
+	case "nobody":
+		return fmt.Errorf("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=%s flg=0x10000000 }", link)
+	case "refused":
+		return fmt.Errorf("\nException occurred while executing 'start':\njava.lang.SecurityException: Permission Denial: %s", link)
+	case "":
+		if strings.HasSuffix(link, " -p '"+probe+"'") {
+			return probeOpens(link)
+		}
+	case "there":
+		fmt.Println("Warning: Activity not started, intent has been delivered to currently running top-most instance.")
+	}
+	return say("front", asks("runs")+"/.Link")
+}
+
 func start(activity string) error {
 	if asks("start") == "fails" {
 		fmt.Println("Error: Activity class {" + activity + "} does not exist.")
@@ -181,7 +281,12 @@ func start(activity string) error {
 			return err
 		}
 	}
-	return errors.Join(say("runs", name), say("front", name+"/"+class))
+	front := say("front", name+"/"+class)
+	leaves() // the one before, if it had the time
+	if name == "org.iogrid.phone" {
+		return errors.Join(front, say("left at", strconv.FormatInt(time.Now().UnixMilli(), 10))) // over the app, which runs on
+	}
+	return errors.Join(front, say("left at", ""), opens(name), say("runs", name))
 }
 
 func names(which string) (all []string) {
@@ -337,6 +442,12 @@ func eye() error {
 				if app == probe {
 					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
 				}
+				if app == keeper && words[1] == "down" {
+					name := "files of " + keeper + "/files/touches"
+					n, _ := strconv.Atoi(asks(name))
+					_ = say(name, strconv.Itoa(n+1))
+					_ = say("keeper", fmt.Sprintf("%s\ntouch %d\n", asks("keeper"), n+1))
+				}
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
@@ -355,7 +466,7 @@ func eye() error {
 			case "text":
 				now.number++
 				text, _ := hex.DecodeString(words[1])
-				_ = note("eye: text %s", text)
+				_ = errors.Join(note("eye: text %s", text), say("typed", asks("typed")+string(text)))
 				if app == probe {
 					written += string(text)
 					_ = probeSays("text %s", written)

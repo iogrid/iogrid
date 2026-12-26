@@ -305,7 +305,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/phones/{id}", api.Phone)
 				r.Patch("/phones/{id}", api.RenamePhone)
 				r.Delete("/phones/{id}", api.Phone)
-				r.Post("/phones/{id}/open", api.PhoneStep("open"))
+				r.Post("/phones/{id}/open", api.OpenPhone)
 				r.Post("/phones/{id}/pause", api.PhoneStep("pause"))
 				r.Post("/phones/{id}/bring-back", api.PhoneStep("bring-back"))
 			})
@@ -390,6 +390,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/offramp/{providerName}", api.HandleOffRampWebhook)
 				r.Post("/ping", api.PingEvent)
 			})
+			r.Get("/payments/{id}", api.Payment)
 
 			// Ping brings what a wallet has signed. Without a login: see WalletProof.
 			r.With(ratelimit.PerCaller(proofsOfCaller)).Post("/wallet-proofs", api.WalletProof(proofsOfAsk))

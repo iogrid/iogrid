@@ -71,6 +71,42 @@ UPDATE build_gateway_builds
 	}
 }
 
+// The owner of a Mac reads what runs on it, of every workspace, and nothing else.
+func TestListRunningOn(t *testing.T) {
+	s, name := holdStore(t)
+	now := time.Now().UTC()
+	for i, c := range []struct {
+		mac    string
+		status builds.Status
+	}{{"mac-1", builds.StatusRunning}, {"mac-2", builds.StatusRunning}, {"mac-3", builds.StatusRunning}, {"mac-1", builds.StatusDispatched}, {"", builds.StatusRunning}} {
+		b := &builds.Build{ID: fmt.Sprint(name, i), WorkspaceID: fmt.Sprint(name, i), Status: c.status, ProviderID: name + c.mac, SubmittedAt: now.Add(time.Duration(i) * time.Second)}
+		b.DemoID = "demo"
+		if err := s.Create(t.Context(), b, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ macs, want []string }{
+		{[]string{name + "mac-1", name + "mac-2"}, []string{name + "1", name + "0"}},
+		{[]string{name + "mac-4"}, nil},
+		{nil, nil},
+	} {
+		found, err := s.ListRunningOn(t.Context(), c.macs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, b := range found {
+			got = append(got, b.ID)
+			if b.DemoID != "demo" {
+				t.Errorf("%s is no phone any more", b.ID)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("on %q: %q, want %q", c.macs, got, c.want)
+		}
+	}
+}
+
 // A refused order leaves nothing: no build, no secret and no key.
 func TestHold_RemoveUnpaid(t *testing.T) {
 	s, name := holdStore(t)

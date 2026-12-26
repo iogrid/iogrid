@@ -115,6 +115,19 @@ export function History({
                       .<Notes top={{ ...top, taken_back: "0", test: false }} />
                     </>
                   ) : null}
+                  {line.kind === "topup" && top?.receipt ? (
+                    <a
+                      href={top.receipt}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-3 inline-block py-1 underline underline-offset-4"
+                    >
+                      Receipt{" "}
+                      <span className="sr-only">
+                        for {formatGrid(top.amount)}, {day(line.at)}, opens in a new tab
+                      </span>
+                    </a>
+                  ) : null}
                 </span>
               </span>
               <span className="shrink-0 font-medium tabular-nums">{formatChange(line.amount)}</span>

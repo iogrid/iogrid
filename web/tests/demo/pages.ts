@@ -11,6 +11,8 @@ export async function openPhone(page: Page, open = starts(page)): Promise<Page> 
     return page;
   }
   const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);
+  // The window is there before its page is: until then it has nothing to measure.
+  await phone.waitForURL(/^https?:/);
   return phone;
 }
 

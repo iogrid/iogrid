@@ -24,13 +24,14 @@ export const REASONS: Record<string, Words> = {
   idle: say("The demo has ended.", nobody("a while")),
   time_over: say("Time is up.", "This demo had a set end. The machine is being deleted, along with everything you typed."),
   no_credit: say("This phone is not paid for any more.", "The app's maker pays for the phone, and there is no credit for it at the moment. Please tell the person who gave you the link."),
-  device_lost: say("The machine stopped responding.", "We lost contact with the Mac that was running the app. That was not your fault. Please start again."),
+  device_lost: say("The machine stopped responding.", "We lost contact with the machine that was running the app. That was not your fault. Please start again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
   no_room: say("The app did not start.", "Its maker keeps so many files with us that there is no room to start it. Please tell the person who gave you the link."),
-  no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
+  no_machine: say("No machine was free.", "All our machines were busy for a long time. This start does not count. Please try again later."),
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
   switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),
   interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
+  moving: say("The demo has ended.", "The machine that was running the app gets an update. Please start again: the app comes up on another one."),
 };
 
 /** Why it is over, in the words of the server. */
@@ -125,20 +126,18 @@ export const LOCKED = "You can type again when the phone is back.";
 export function waitingFor(s: DemoState, device?: string): string {
   if (s.state !== "waiting") {
     if (device === "booting") return `The simulated ${phoneOf(s)} is starting up.`;
-    return (device && DEVICE[device]) || "A Mac is preparing a fresh machine for you.";
+    return (device && DEVICE[device]) || "A fresh machine is being prepared for you.";
   }
-  const { builds_before: n } = s;
-  const builds = n === 1 ? "1 build is ahead of you" : n ? `${n} builds are ahead of you` : "";
-  if (s.machine) {
-    if (builds) return `${builds}.`;
-    return n === 0 ? "It is your turn. We are waiting for a free Mac." : "We are waiting for a free Mac.";
-  }
-  const place = s.place && s.place > 1 ? `You are number ${s.place} in line.` : "You are next in line.";
-  return builds ? `${place} ${builds} too.` : place;
+  // What the others wait with is nothing to him: a phone, or a build. Who stands in line before him and has
+  // an order already is in both numbers, so their sum would count him twice.
+  const others = Math.max(s.machine ? 0 : (s.place ?? 1) - 1, s.builds_before ?? 0);
+  if (others > 0) return others === 1 ? "1 other is before you." : `${others} others are before you.`;
+  if (!s.machine) return "You are next in line.";
+  return s.builds_before === 0 ? "It is your turn. We are waiting for a free machine." : "We are waiting for a free machine.";
 }
 
 /** For each who waits: it does not go on for ever. */
-export const A_WAIT_ENDS = "If no Mac becomes free for a long time, the demo ends, and this start does not count.";
+export const A_WAIT_ENDS = "If no machine becomes free for a long time, the demo ends, and this start does not count.";
 
 /** "2 minutes", "40 seconds" */
 const long = (seconds: number) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`);

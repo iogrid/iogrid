@@ -149,7 +149,7 @@ func (e *env) ownPhone(person, workspace string) string {
 }
 
 func (e *env) open(link string) (*Started, error) {
-	d, _, err := e.pod().StartOwned(bg, link, func(demo string) string { return demo + demo }, func(pgx.Tx, string) error { return nil })
+	d, _, err := e.pod().StartOwned(bg, link, Opening{Key: func(demo string) string { return demo + demo }, Also: func(pgx.Tx, string) (string, error) { return "", nil }})
 	return d, err
 }
 

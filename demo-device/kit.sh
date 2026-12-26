@@ -1,11 +1,12 @@
 #!/bin/bash
 # bash kit.sh <kit.tar.gz>     the kit that build-gateway puts into the order of a demo
 # bash kit.sh --try <folder>   an order that tries the same kit on a Mac, without a relay (try/try.sh)
+# bash kit.sh --stay <folder>  the same kit, and a trial of a phone whose data is kept (try/stay/stay-iphone.sh)
 #
 # Runs on Linux with Go. The same source gives the same bytes, for the same version of Go.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-[ $# -gt 0 ] || { sed -n '2,3p' "$0" >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,4p' "$0" >&2; exit 2; }
 
 build() { # <package> <to>
   (cd "$here" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ${inner:+-tags "$inner"} -trimpath -buildvcs=false -ldflags='-s -w' -o "$2" "$1")
@@ -30,6 +31,16 @@ if [ "$1" = --try ]; then
   mkdir -p "$to/probe"
   install -m 0644 "$here/try/probe/Probe.swift" "$here/try/probe/Info.plist" "$to/probe/"
   install -m 0755 "$here/try/try.sh" "$to/try.sh"
+  exit 0
+fi
+
+if [ "$1" = --stay ]; then
+  to="$(mkdir -p "$2" && cd "$2" && pwd)"
+  fill "$to/demo"
+  build ./try/stay "$to/stay"
+  mkdir -p "$to/keeper"
+  install -m 0644 "$here"/try/stay/keeper-ios/* "$to/keeper/"
+  install -m 0755 "$here/try/stay/stay-iphone.sh" "$to/stay.sh"
   exit 0
 fi
 

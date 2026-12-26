@@ -111,7 +111,7 @@ describe("PairedMachinesCard", () => {
 
   it("says first what keeps it away from orders, whatever it said before", () => {
     says("", { ...mac, lastSeenAt: "2026-12-20T11:54:00Z" });
-    expect(badge()).toHaveTextContent(/^Not reachable since/);
+    expect(badge()).toHaveTextContent(/^Off or offline since/);
     cleanup();
     says("", mac, report());
     expect(badge()).toHaveTextContent(/^Paused$/);
@@ -144,8 +144,8 @@ describe("PairedMachinesCard", () => {
   it.each<[string, ProviderRef, GetCurrentStateResponse | null, RegExp, RegExp]>([
     ["paused by its owner", mac, report(), /^Paused$/, /run there: iogridd resume/],
     ["silent", { ...mac, lastSeenAt: "2026-12-20T11:54:00Z" }, report("ACTIVE"),
-      /^Not reachable since .*20.*\d:\d\d/, /switched on, awake and online.*FileVault.*remove the machine here too/],
-    ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not reachable$/, /switched on/],
+      /^Off or offline since .*20/, /switched on, awake and online.*FileVault.*remove the machine here too/],
+    ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not seen yet$/, /switched on/],
     ["suspended", { ...mac, status: "PROVIDER_STATUS_SUSPENDED" }, report("ACTIVE"),
       /^Stopped by iogrid$/, /support@iogrid\.org/],
     ["new", { ...mac, capabilities: {} }, report("ACTIVE"), /^Connected$/, /has not said yet/],

@@ -143,6 +143,12 @@ test("the picture and the fingers go over to the direct way, and back when the l
   await expect(page.getByRole("status").first()).toHaveText("Shop is running.");
   await shows(page, "start", true);
 
+  await press(page, "Open a link in the app");
+  await page.getByRole("dialog").getByRole("textbox").fill("example://connect");
+  await page.getByRole("button", { name: "Open the link" }).click();
+  await expect(page.getByText("The link is open.")).toBeVisible();
+  await shows(page, "tapped", true);
+
   // His network lets nothing through any more.
   await lose(100);
   const cut = Date.now();
@@ -170,8 +176,8 @@ test("the picture and the fingers go over to the direct way, and back when the l
   await isOn(page, "direct");
   await shows(page, "typed", true);
   await isLive(page);
-  // Down and up of three taps, three keys, two turns and a start.
-  await end(2 * 3 + 3 + 2 + 1);
+  // Down and up of three taps, three keys, two turns, a start and a link.
+  await end(2 * 3 + 3 + 2 + 1 + 1);
   expect(await counts("demo_gateway_direct_pictures_total")).toBeGreaterThan(100);
 });
 

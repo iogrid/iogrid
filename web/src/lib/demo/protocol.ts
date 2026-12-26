@@ -48,11 +48,16 @@ export type FromServer =
   | Hello
   | { t: "state"; state: string } // of the device, or of the relay about it: see isCut
   | { t: "keyboard"; shown: boolean }
+  | Linked
   | { t: "line" } // the relay has read ours
   | Ways
   | ({ t: "offer"; try: number } & End)
   | Candidate
   | Way;
+
+const LINKED = ["opened", "not_of_this_app", "failed"] as const;
+/** What became of the link with this number. */
+export type Linked = { t: "link"; id: number; is: (typeof LINKED)[number] };
 
 /** Whether the page may try to reach the device directly, and with which STUN servers (host:port). */
 export type Ways = { t: "ways"; direct: false } | { t: "ways"; direct: true; stun: string[] };
@@ -89,6 +94,7 @@ export type Does = (
   | { t: "button"; name: "home" | "back" }
   | { t: "rotate"; to: "portrait" | "landscape" }
   | { t: "restart" }
+  | { t: "link"; id: number; link: string }
 ) & { n?: number };
 
 export type ToServer =
@@ -115,6 +121,7 @@ const known: Record<string, (m: Fields) => boolean> = {
   hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined,
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
+  link: (m) => number(m.id) && (LINKED as readonly unknown[]).includes(m.is),
   line: () => true,
   ways: (m) => m.direct === false || (m.direct === true && Array.isArray(m.stun) && m.stun.every(text)),
   offer: (m) => number(m.try) && text(m.ufrag) && text(m.pwd) && text(m.fingerprint),
@@ -203,6 +210,13 @@ export function keyMessage(
   // The names of keys are Latin words. One key of an Arabic keyboard gives two letters.
   return Array.from(e.key).length === 1 || /[^ -~]/.test(e.key) ? { t: "text", text: e.key } : null;
 }
+
+/**
+ * The browser is still putting this letter together, as for Chinese and Japanese: it gives the
+ * result to a text field alone, and none to the picture of a phone.
+ */
+export const isLost = (e: Pick<KeyboardEvent, "key" | "isComposing">): boolean =>
+  e.isComposing || e.key === "Process";
 
 const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

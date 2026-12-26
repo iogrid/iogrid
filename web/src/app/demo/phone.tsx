@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { Fingers, other, type Point } from "@/lib/demo/fingers";
 import { KeyFinger } from "@/lib/demo/key-finger";
-import { keyMessage, textMessages, type ToServer } from "@/lib/demo/protocol";
+import { isLost, keyMessage, textMessages, type ToServer } from "@/lib/demo/protocol";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -24,13 +24,15 @@ interface Props {
   keys: boolean;
   /** The id of the text that says so. */
   keysHelp: string;
+  /** He has typed a letter that cannot reach the app from here. */
+  onLost(): void;
 }
 
 /** So often the relay hears that the point of the keys moves: that is no touch, but he is there. */
 const STAY_EVERY = 10_000;
 
 /** The screen of the phone. */
-export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, locked, two, keys, keysHelp }, ref) {
+export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, opens, locked, two, keys, keysHelp, onLost }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const surface = React.useRef<HTMLDivElement>(null);
@@ -105,6 +107,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
         onKeyDown={(e) => {
           // Alone it would open the menu of some browsers. Here it is for two fingers.
           if (e.key === "Alt") return e.preventDefault();
+          if (!locked && isLost(e.nativeEvent)) onLost();
           const m = keyMessage(e.nativeEvent);
           if (!m) return;
           e.preventDefault();

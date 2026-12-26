@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -15,6 +17,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/phones"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -26,9 +29,16 @@ import (
 //	BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES
 //	                                 the workspaces that may have an iPhone, with commas; default the one of
 //	                                 BUILD_GATEWAY_STATIC_WORKSPACE, which is our own (#865). Android is open to all.
-//	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host.
+//	BUILD_GATEWAY_PHONES_KEY         random text of at least 32 characters, for the data of the phones: with it the key of each
+//	                                 phone is encrypted. It never changes: without it nobody can read that data again.
+//	                                 Not set: a phone stays, but its data is not kept.
+//	BUILD_GATEWAY_PHONES_DATA        the platforms whose data is kept, default android,ios; off for none.
+//	BUILD_GATEWAY_PHONES_MAX_STORED_MB
+//	                                 what is kept of all phones together, default 1000. One phone may have a quarter of it. It
+//	                                 lies beside the files of builds (BUILD_GATEWAY_S3_*), under phones/.
+//	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
-func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, callers *workload.Receiver) func(chi.Router) {
+func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, callers *workload.Receiver) func(chi.Router) {
 	h := phones.HTTP{Token: strings.TrimSpace(os.Getenv(svcauth.EnvVar)), Callers: callers}
 	// The host that the machines of demos connect to is this service for everybody outside: wss is https there.
 	h.Base = "http" + strings.TrimRight(strings.TrimPrefix(os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"), "ws"), "/")
@@ -43,17 +53,79 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 	if err != nil {
 		refuse(logger, "BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: "+err.Error())
 	}
-	s, err := phones.New(phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger})
+	o := phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger}
+	if o.Data, err = phoneData(logger, storage, h.Base); err != nil {
+		refuse(logger, err.Error())
+	}
+	s, err := phones.New(o)
 	if err != nil {
 		refuse(logger, err.Error())
 	}
 	if err := s.EnsureSchema(ctx); err != nil {
 		refuse(logger, err.Error())
 	}
+	if err := fits(ctx, s); err != nil {
+		// Builds and demos go on. The phones with data are refused, with words that say why.
+		logger.ErrorContext(ctx, "the settings BUILD_GATEWAY_PHONES_* do not fit to the data of the phones, so none is kept, and no phone that has some is opened", "err", err)
+		o.Data = nil
+		if s, err = phones.New(o); err != nil {
+			refuse(logger, err.Error())
+		}
+	}
 	go s.Run(ctx)
-	logger.InfoContext(ctx, "phones in the browser that stay", "iphone_workspaces", len(iphones))
+	logger.InfoContext(ctx, "phones in the browser that stay", "iphone_workspaces", len(iphones), "data", o.Data != nil)
 	h.Service = s
 	return h.Mount
+}
+
+func fits(ctx context.Context, s *phones.Service) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return s.Fits(ctx)
+}
+
+// phoneData reads the settings for the data of the phones, nil when it is not kept.
+func phoneData(logger *slog.Logger, storage s3artifact.Storage, base string) (*phones.Data, error) {
+	platforms, err := platformsOf(os.Getenv("BUILD_GATEWAY_PHONES_DATA"))
+	if err != nil {
+		return nil, fmt.Errorf("BUILD_GATEWAY_PHONES_DATA: %w", err)
+	}
+	key := strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PHONES_KEY")) // the end of a line does not count, see newWrapping
+	missing := ""
+	switch {
+	case len(platforms) == 0:
+		return nil, nil
+	case key == "":
+		missing = "BUILD_GATEWAY_PHONES_KEY"
+	case storage == nil:
+		missing = "an object store"
+	case base == "http" || base == "":
+		missing = "BUILD_GATEWAY_DEMO_DEVICE_URL"
+	}
+	if missing != "" {
+		logger.Warn("the data of phones is not kept", "missing", missing)
+		return nil, nil
+	}
+	return &phones.Data{Storage: storage, Secret: key, URL: base, Platforms: platforms, Most: numberEnv(logger, "BUILD_GATEWAY_PHONES_MAX_STORED_MB") << 20}, nil
+}
+
+// platformsOf reads a list of platforms: all of them without one, and none for off.
+func platformsOf(list string) ([]string, error) {
+	all := []string{builds.PlatformAndroid, builds.PlatformIOS}
+	switch strings.TrimSpace(list) {
+	case "":
+		return all, nil
+	case "off":
+		return nil, nil
+	}
+	var some []string
+	for p := range strings.SplitSeq(list, ",") {
+		if p = strings.TrimSpace(p); !slices.Contains(all, p) {
+			return nil, fmt.Errorf("%q is not one of android, ios", p)
+		}
+		some = append(some, p)
+	}
+	return some, nil
 }
 
 // workspaces reads a list of ids; without one it is our own. gateway-bff names a workspace in small letters.

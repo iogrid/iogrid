@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
-import { OWNER, type PhoneCredit } from "@/lib/phones";
+import { clock, OWNER, pausesHere, when, type Phone, type PhoneCredit } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -31,7 +31,8 @@ class Socket {
   close() {}
 }
 
-let state: "paused" | "running" | "deleted";
+let state: Phone["state"];
+let more: Partial<Phone>;
 let stays: boolean;
 /** Of the opening, once it has a picture. */
 let picture_at: string | undefined;
@@ -45,10 +46,14 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state };
+  const last = state === "paused" ? { last: { at: "2026-12-26T00:00:00Z", reason: "paused" } } : {};
+  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...last, ...more };
   if (call === "GET /api/v1/customer/phones") return Response.json({ phones: [{ ...phone, opening: { number: 1, ...demo, picture_at } }], credit });
   return Response.json(phone);
 });
+/** What the page has said when it opened the phone. */
+const chosen = () => fetched.mock.calls.filter(([url, init]) => init?.method === "POST" && url.includes("/open")).map(([, init]) => (init!.body ? (JSON.parse(String(init!.body)) as object) : undefined));
+const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const opened = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
 
 const say = (m: object) => act(async () => Socket.all.at(-1)!.onmessage!({ data: JSON.stringify(m) }));
@@ -78,6 +83,7 @@ beforeEach(() => {
   localStorage.clear();
   window.name = "";
   state = "paused";
+  more = {};
   stays = true;
   picture_at = undefined;
   credit = {
@@ -113,6 +119,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -172,7 +179,7 @@ describe("the page of a phone", () => {
     await show();
     await picture();
     await press("Menu");
-    const menu = within(screen.getByRole("dialog", { name: "Shop" }));
+    const menu = within(screen.getByRole("dialog", { name: "For Ada" }));
     expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID, enough for 46 minutes.");
     const buy = menu.getByRole("link", { name: "Buy tokens" });
     expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
@@ -279,6 +286,19 @@ describe("the page of a phone", () => {
     vi.useRealTimers();
   });
 
+  it.each<[Partial<Phone>, string]>([
+    [{ keeps_data: true }, "You can wait, or pause it and open it on another machine, as it was saved last."],
+    [{ keeps_data: false }, "You can wait, or pause it."],
+  ])("says what he can do when its Mac has no line: %j", async (part, words) => {
+    more = part;
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "running" });
+    await say({ t: "state", state: "away" });
+    expect(screen.getByRole("status")).toHaveTextContent(words);
+    expect(screen.getByRole("status").textContent!.endsWith(words)).toBe(true);
+  });
+
   it("goes on with a pause that nobody has heard, after a reload, and not after a new Open", async () => {
     begins();
     await show();
@@ -381,21 +401,45 @@ describe("the page of a phone", () => {
     });
   });
 
-  it("closes its own window when it is paused, also from the page with all phones", async () => {
+  it.each([
+    ["in the window itself", "ended_by_visitor", false],
+    ["on the page with all phones", "paused", true],
+  ])("closes its own window when it is paused %s", async (_, reason, onTheOtherPage) => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await picture();
+    if (onTheOtherPage) pausesHere(ID);
+    await say({ t: "demo", ...demo, state: "ended", reason });
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  });
+
+  it("leaves its own window with a word when it is paused on another device", async () => {
+    pausesHere(ID); // the last time, and that is over
     window.name = `iogrid-phone-${ID}`;
     begins();
     await show();
     await picture();
     await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
-    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { name: "Your phone is paused." })).toHaveFocus();
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it("has the name that its owner gave it, not the one of its app", async () => {
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "waiting", place: 1 });
+    expect(screen.getByRole("heading", { name: /^Waiting to start For Ada/ })).toBeVisible();
+    await picture();
+    expect(document.title).toMatch(/^For Ada is ready/);
   });
 
   it.each([
     ["no_credit", "Your tokens are used up.", true],
-    ["device_lost", "The Mac stopped responding.", false],
+    ["device_lost", "The machine stopped responding.", false],
     ["start_failed", "The app did not start.", false],
     ["no_room", "There is no room to open it.", false],
-    ["no_machine", "No Mac was free.", false],
+    ["no_machine", "No machine was free.", false],
     ["a_new_word", "Your phone has stopped.", false],
   ])("says why it has stopped: %s", async (reason, title, buys) => {
     window.name = `iogrid-phone-${ID}`;
@@ -425,7 +469,113 @@ describe("the page of a phone", () => {
     expect(screen.queryAllByRole("button", { name: "Open again" })).toHaveLength(again ? 1 : 0);
   });
 
+  const data = { version: 7, saved_at: new Date(Date.now() - 1_000).toISOString() };
+  const before = { version: 6, saved_at: new Date(Date.now() - 86_400_000).toISOString() };
+
+  it("waits until all is saved, and then opens by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    refused["POST /open"] = [409, "saving"];
+    state = "saving";
+    begins();
+    await show();
+    expect(screen.getByText("What you did last is being saved. Then your phone opens by itself.")).toBeVisible();
+    expect(screen.getByRole("progressbar")).toBeVisible();
+    await later(9_000);
+    expect(opened(), "it only looks").toBe(1);
+    expect(screen.queryByRole("button", { name: /Open|Start/ }), "a save takes some seconds").toBeNull();
+    refused = {};
+    state = "paused";
+    await later(3_000);
+    expect(chosen()).toEqual([undefined, undefined]);
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it.each([
+    ["the save takes long", { data }, 20_000, `Open as it was ${when(data.saved_at)}`],
+    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, `Open as it was ${when(data.saved_at)}`],
+    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, `Open as it was ${when(data.saved_at)}`],
+    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, "Start it fresh"],
+  ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, button) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    refused["POST /open"] = [409, "saving"];
+    state = "saving";
+    const until = new Date(Date.now() + 1_000).toISOString();
+    more = { ...part, saves_until: until };
+    begins();
+    await show();
+    await later(ms);
+    expect(screen.queryByText(/is being saved/) === null, "nobody knows that of a Mac that has gone").toBe(ms === 0);
+    expect(screen.getByRole("button", { name: button })).toHaveAccessibleDescription(
+      `We wait for the machine at the longest until ${clock(until)}. If you open the phone now, everything that the machine has not saved yet is lost.`,
+    );
+    refused = {};
+    await press(button);
+    expect(chosen()).toEqual([undefined, { now: true }]);
+    expect(Socket.all).toHaveLength(1);
+    await later(9_000);
+    expect(opened(), "it is open, and nothing asks any more").toBe(2);
+  });
+
+  it("asks what to do when the phone does not start with what was saved last", async () => {
+    refused["POST /open"] = [409, "data_unreadable"];
+    more = { data, before, trouble: "unreadable" };
+    begins();
+    await show();
+    expect(screen.getByRole("heading", { name: "For Ada does not start with what was saved last." })).toHaveFocus();
+    expect(screen.getByText(/Anything you did after that is lost then/)).toBeVisible();
+    await press("Try once more");
+    expect(chosen().at(-1)).toEqual({ version: 7 });
+    refused = {};
+    await press(`Open as it was ${when(before.saved_at)}`);
+    expect(chosen().at(-1)).toEqual({ version: 6 });
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it("does not offer an older one that is not there", async () => {
+    refused["POST /open"] = [409, "data_unreadable"];
+    more = { data, trouble: "unreadable" };
+    begins();
+    await show();
+    expect(screen.getByText(/there is nothing older/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Open as it was/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try once more" })).toBeEnabled();
+  });
+
+  it("says after the end what is saved, as soon as that is known", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    more = { keeps_data: true, data: before };
+    begins();
+    await show();
+    await picture();
+    state = "saving";
+    await say({ t: "demo", ...demo, state: "ended", reason: "moving" });
+    expect(screen.getByRole("heading", { name: "The machine of your phone gets an update." })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("What you did in it is being saved.");
+    state = "paused";
+    more = { keeps_data: true, data };
+    await later(3_000);
+    expect(screen.getByRole("status")).toHaveTextContent(`Saved ${when(data.saved_at)}. It opens as you left it.`);
+    const asked = fetched.mock.calls.length;
+    await later(9_000);
+    expect(fetched.mock.calls.length, "then it asks no more").toBe(asked);
+  });
+
+  it.each<[Partial<Phone>, string]>([
+    [{ keeps_data: true }, "It uses no tokens then. What you did in it is saved."],
+    [{ keeps_data: false }, "It uses no tokens then. What you do in it is not saved: each time you open it, its app starts fresh."],
+    [{ stays: false }, "It uses no tokens then. It is temporary, so it goes for good. Its app is still here."],
+  ])("says before the pause what becomes of it: %j", async (part, words) => {
+    more = part;
+    begins();
+    await show();
+    await picture();
+    await press("Menu");
+    await press("Pause the phone");
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
   it("says when somebody else's window has taken it, and takes it back", async () => {
+    state = "running";
     begins();
     await show();
     await act(async () => Socket.all[0]!.onclose!({ code: 4409 }));
@@ -433,5 +583,22 @@ describe("the page of a phone", () => {
     await press("Use it here");
     expect(Socket.all).toHaveLength(2);
     expect(opened(), "it is the same opening").toBe(1);
+  });
+
+  it.each([
+    ["paused", true, "Your phone is paused."],
+    ["paused", false, "This phone was temporary and is gone."],
+    ["deleted", true, "This phone is deleted."],
+  ] as const)("does not say that it is open elsewhere once it is not: %s, stays: %s", async (then, always, title) => {
+    stays = always;
+    state = "running";
+    begins();
+    await show();
+    await act(async () => Socket.all[0]!.onclose!({ code: 4409 }));
+    expect(screen.getByRole("heading", { name: "This phone is open in another tab or window." })).toBeVisible();
+    state = then;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Use it here" })).toBeNull();
   });
 });

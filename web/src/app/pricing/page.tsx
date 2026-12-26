@@ -38,7 +38,7 @@ export default function PricingPage() {
       <PageHero
         eyebrow="Pricing"
         title="Pay by the minute."
-        subtitle={`${CLOSED} There is no monthly fee: you pay the minutes in which a Mac works for you.`}
+        subtitle={`${CLOSED} There is no monthly fee, and starting a phone costs nothing.`}
       />
 
       <Cards id="tiers" title="What you can use today" products={ALL_PRODUCTS.filter((p) => "price" in p)} />

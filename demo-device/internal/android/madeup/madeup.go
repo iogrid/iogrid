@@ -1,16 +1,20 @@
 // Package madeup is a phone with Android that is none: stand-ins for docker, adb, sudo and the programs that sign an app, for the
 // tests of all that uses internal/android. They keep what they were told in a folder, and answer from it. So a program that is closed by
-// nobody can be opened, and adb is reached when no rule was laid before it.
+// nobody can be opened, and adb is reached when no rule was laid before it. What Android keeps in /data is in the folder for that, so it
+// goes along when the data goes into another phone, and an app that is opened finds there whether it has run before.
 //
 // A test program calls Main first in its TestMain: under the name of a stand-in it is that stand-in.
 package madeup
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +23,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/h264"
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 )
 
 const folderName = "MADE_UP_PHONE"
@@ -130,6 +135,7 @@ func (p *Phone) Crash() {
 type APK struct {
 	Package string `json:"package"`
 	Start   string `json:"start"` // what its icons open; empty: it has none
+	Version int    `json:"version"`
 	Signed  bool   `json:"signed"`
 	Refused string `json:"refused"` // Android's name for what is wrong with it
 	Keys    string `json:"keys"`    // as Android prints them, when it is not the maker's own alone
@@ -144,9 +150,12 @@ func (p *Phone) File(a APK) string {
 	return file
 }
 
+// OurKeys are those of our own app, when it is not the usual build of ours.
+var OurKeys string
+
 // Programs is a folder with what we bring along, as far as a made-up phone needs it.
 func (p *Phone) Programs() string {
-	raw, err := json.Marshal(APK{Package: "org.iogrid.phone", Signed: true})
+	raw, err := json.Marshal(APK{Package: "org.iogrid.phone", Signed: true, Keys: OurKeys})
 	must(p.t, err)
 	folder := filepath.Join(p.Folder, "programs")
 	must(p.t, errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(filepath.Join(folder, "phone.apk"), raw, 0o600)))
@@ -159,14 +168,26 @@ func (p *Phone) Programs() string {
 // From here on it is one of the stand-ins.
 
 func write(folder, name, value string) error {
-	file := filepath.Join(folder, name)
+	file := at(folder, name)
 	next := fmt.Sprintf("%s.%d", file, os.Getpid())
-	return errors.Join(os.WriteFile(next, []byte(value), 0o600), os.Rename(next, file))
+	return errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(next, []byte(value), 0o600), os.Rename(next, file))
 }
 
 func read(folder, name string) string {
-	raw, _ := os.ReadFile(filepath.Join(folder, name))
+	raw, _ := os.ReadFile(at(folder, name))
 	return string(raw)
+}
+
+// at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
+func at(folder, name string) string {
+	kind, _, _ := strings.Cut(name, " of ")
+	if slices.Contains([]string{"apps", "off", "home", "icon", "keys", "path", "version", "broken"}, kind) {
+		return filepath.Join(folder, "data", "system", name)
+	}
+	if kind == "files" {
+		return filepath.Join(folder, "data", "data", strings.TrimPrefix(name, "files of "))
+	}
+	return filepath.Join(folder, name)
 }
 
 func say(name, value string) error { return write(os.Getenv(folderName), name, value) }
@@ -187,7 +208,7 @@ func note(format string, args ...any) error {
 	}
 	defer func() { _ = f.Close() }()
 	line := fmt.Sprintf(format, args...)
-	if os.Getenv("DEMO_DEVICE_KEY") != "" {
+	if os.Getenv("DEMO_DEVICE_KEY") != "" || os.Getenv("PHONE_KEY") != "" {
 		line = "THE KEY IS IN THE ENVIRONMENT " + line
 	}
 	_, err = f.WriteString(strings.ReplaceAll(line, "\n", "; ") + "\n")
@@ -214,7 +235,19 @@ func docker(args []string) error {
 		}
 		fmt.Printf("true 4242 %s %s\n", asks("container"), address)
 	case "rm", "stop":
-		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""))
+		if args[0] == "stop" {
+			leaves()
+		}
+		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""), say("stands still", ""))
+	case "pause", "unpause":
+		still := map[string]string{"pause": "yes"}[args[0]]
+		if asks("container") == "" || asks("stands still") == still {
+			return fmt.Errorf("Error response from daemon: cannot %s", args[0])
+		}
+		if asks("stands") == "never" {
+			return errors.New("Error response from daemon: cannot freeze")
+		}
+		return say("stands still", still)
 	case "run":
 		if why := asks("dies"); why != "" {
 			return nil
@@ -232,7 +265,7 @@ func docker(args []string) error {
 			}
 		}
 		return errors.Join(say("rules in the phone", ""), say("rules in the phone, iptables", ""), say("front", "com.android.launcher3/com.android.launcher3.Launcher"),
-			say("begun", time.Now().Format(time.RFC3339Nano)), say("off", ""), say("bar", "0"), say("home", ""))
+			say("begun", time.Now().Format(time.RFC3339Nano)), say("bar", "0"))
 	case "logs":
 		fmt.Println(asks("dies"))
 	case "exec":
@@ -249,7 +282,7 @@ func inside(args []string) error {
 	case args[1] == "/system/bin/getprop":
 		begun, err := time.Parse(time.RFC3339Nano, asks("begun"))
 		long, _ := time.ParseDuration(asks("boot"))
-		if err == nil && time.Since(begun) >= long {
+		if err == nil && time.Since(begun) >= long && asks("broken") == "" {
 			fmt.Println("1")
 		}
 		return nil
@@ -285,14 +318,17 @@ func openOrShut(open bool, what string) {
 }
 
 func sudo(args []string) error {
+	if err := note("sudo %s", strings.Join(args, " ")); err != nil {
+		return err
+	}
+	args = args[1:]                            // -n
+	if len(args) > 1 && args[1] == keep.Word { // the program itself, which here is a test and nobody's root
+		os.Exit(keep.Helper(args[2:]))
+	}
 	stdin, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
 	}
-	if err := note("sudo %s", strings.Join(args, " ")); err != nil {
-		return err
-	}
-	args = args[1:] // -n
 	where := "rules at the machine"
 	if args[0] == "nsenter" {
 		where, args = "rules in the phone", args[4:]
@@ -303,6 +339,23 @@ func sudo(args []string) error {
 			return errors.New("modprobe: FATAL: Module binder_linux not found")
 		}
 	case "chmod":
+	case "rm":
+		if args[1] != "-rf" || args[2] != "--one-file-system" {
+			return fmt.Errorf("sudo %v", args)
+		}
+		for _, file := range args[3:] {
+			if !strings.HasPrefix(file, filepath.Join(os.Getenv(folderName), "data")) {
+				return fmt.Errorf("sudo %v", args)
+			}
+			if err := os.RemoveAll(file); err != nil {
+				return err
+			}
+		}
+	case "cp": // the trial, for try/stay
+		if len(args) != 4 || args[1] != "-a" {
+			return fmt.Errorf("sudo %v", args)
+		}
+		return os.CopyFS(args[3], os.DirFS(args[2]))
 	case "install":
 		file := args[len(args)-1]
 		if args[1] == "-d" {
@@ -327,13 +380,18 @@ func sudo(args []string) error {
 			return say(jumps, args[4])
 		}
 	default:
+		if len(args) == 3 && args[1] == "list" { // the trial, for try/stay
+			cmd := exec.Command(args[0], args[1:]...)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			return cmd.Run()
+		}
 		return fmt.Errorf("sudo %v", args)
 	}
 	return nil
 }
 
 func keytool(args []string) error {
-	return errors.Join(note("keytool %s", strings.Join(args, " ")), os.WriteFile(args[slices.Index(args, "-keystore")+1], []byte("a key"), 0o600))
+	return errors.Join(note("keytool %s", strings.Join(args, " ")), os.WriteFile(args[slices.Index(args, "-keystore")+1], []byte(rand.Text()), 0o600))
 }
 
 func apksigner(args []string) error {
@@ -344,7 +402,11 @@ func apksigner(args []string) error {
 	if err != nil {
 		return err
 	}
-	a.Signed = true
+	key, err := os.ReadFile(args[slices.Index(args, "--ks")+1])
+	if err != nil {
+		return err
+	}
+	a.Signed, a.Keys = true, fmt.Sprintf("signatures:[%.8x], past signatures:[]", sha256.Sum256(key))
 	raw, err := json.Marshal(a)
 	return errors.Join(err, os.WriteFile(args[slices.Index(args, "--out")+1], raw, 0o600))
 }

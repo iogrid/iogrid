@@ -17,8 +17,14 @@ const FITS = 28;
 const FROM_PICTURE = 40;
 /** From the edge of the screen to the middle of the button. */
 const FROM_EDGE = 20;
-/** The corners of phones are round: so far from the side, the lowest line is seen on each of them. */
+/** The corners of phones are round: so far from the side, the button below the picture is seen on each of them. */
 const FROM_CORNER = 64;
+/**
+ * So much of the width in the lowest line. There an iPhone has nothing but its line in the middle, and with the
+ * keyboard the smiley at the left end and the microphone at the right one. We are not told when the keyboard is
+ * there, so the button rests where it lies on no key at all.
+ */
+const BESIDE_THE_MICROPHONE = 0.75;
 /** Half of the lowest 34 points of an iPhone, where iOS keeps the buttons of an app away. Android has its own bar there. */
 const LOWEST = 17;
 
@@ -31,7 +37,7 @@ export function restsAt(room: Size, shape: number): Spot {
   const below = (room.height - Math.min(room.height, room.width / shape)) / 2;
   if (beside >= FITS) return { x: room.width - Math.max(beside / 2, beside - FROM_PICTURE), y: room.height * 0.6 };
   if (below >= FITS) return { x: room.width - FROM_CORNER, y: room.height - below / 2 };
-  return { x: room.width - FROM_CORNER, y: room.height - LOWEST };
+  return { x: room.width * BESIDE_THE_MICROPHONE, y: room.height - LOWEST };
 }
 
 /** Where somebody lets it go, it goes on to the nearest edge. */

@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
 	"github.com/iogrid/iogrid/demo-device/internal/h264"
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	"github.com/iogrid/iogrid/demo-device/internal/paint"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
@@ -73,6 +76,9 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
+		if lost := r.kept.end(ctx, r.phone.TakeInUse, r.off, r.phone.Take); lost != nil {
+			err = lost
+		}
 		// The machine is there for this one demo, so nobody needs what Android has not written down yet.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
@@ -80,8 +86,15 @@ func (r *robot) show(ctx context.Context) (err error) {
 			r.log("the phone is not off: %v", err)
 		}
 	}()
+	fetched, err := r.comesBack(ctx)
+	if err != nil {
+		return err
+	}
 	from := time.Now()
 	if err := r.phone.Start(ctx); err != nil {
+		if fetched && errors.Is(err, android.ErrNoStart) && ctx.Err() == nil {
+			return r.kept.because(fmt.Errorf("%w: %w", keep.ErrUnreadable, err))
+		}
 		return err
 	}
 	if err := r.phone.Ours(ctx); err != nil {
@@ -111,6 +124,9 @@ func (r *robot) show(ctx context.Context) (err error) {
 	if err := r.phone.Open(ctx, r.app, true); err != nil {
 		return err
 	}
+	if r.kept != nil {
+		r.kept.opened = true
+	}
 	seen := r.appears(ctx)
 	r.log("the app has started: %.1f s", time.Since(from).Seconds())
 	r.give(r)
@@ -124,6 +140,7 @@ func (r *robot) show(ctx context.Context) (err error) {
 	})
 	beside.Go(func() { r.watch(ctx) })
 	beside.Go(func() { r.act(ctx) })
+	beside.Go(func() { r.kept.inUse(ctx, r.phone.TakeInUse) })
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -133,6 +150,44 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		return err
 	}
+}
+
+// comesBack gives the phone the data that it had the last time. fetched: there was some.
+func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
+	if r.kept == nil {
+		return false, nil
+	}
+	// The apps in the data begin with Android, so both keys have to be worth nothing before that.
+	select {
+	case <-r.line.Spent():
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	head, err := r.kept.fetch(ctx, keep.RecipeAndroid, keep.Android14)
+	if err != nil || head == nil {
+		return false, err
+	}
+	from := time.Now()
+	r.phone.Signer = head.Signer
+	if err := r.phone.Put(ctx, r.kept.file); err != nil {
+		return false, r.kept.because(err)
+	}
+	r.log("the phone has it: %d things, %.1f MB, %.1f s", head.Things, float64(head.Bytes)/1e6, time.Since(from).Seconds())
+	return true, nil
+}
+
+// off ends the phone so that its data can be taken. An app writes down what was done last when it leaves the glass, and Android what
+// it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
+func (r *robot) off(ctx context.Context) error {
+	if err := r.phone.Leave(ctx); err != nil {
+		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
+	}
+	err := r.phone.Stop(ctx, true)
+	if err == nil {
+		return nil
+	}
+	r.log("the phone does not end by itself: %v", err)
+	return r.phone.Stop(ctx, false)
 }
 
 func (r *robot) sees(g android.Glass) { r.paint.Take(g.Width, g.Height, g.Stride, g.Pixels) }
@@ -281,6 +336,8 @@ func (r *robot) act(ctx context.Context) {
 			}
 		case "restart":
 			r.restart(ctx)
+		case "link":
+			r.openLink(ctx, m)
 		}
 	}
 }
