@@ -330,7 +330,7 @@ describe("a new phone", () => {
 
 describe("the tokens on a card", () => {
   const cost = () => within(card()).getByText(/a minute|by the minute/).textContent;
-  const buys = () => within(card()).queryByRole("link", { name: /Buy tokens/ });
+  const buys = () => within(card()).queryByRole("link", { name: /Buy (more )?tokens/ });
 
   it("shows the price, what there is, and how long that lasts", async () => {
     await show();
@@ -354,10 +354,13 @@ describe("the tokens on a card", () => {
     expect(cost()).toContain("You have no tokens left.");
   });
 
-  it("leads to buying when all that is left is held for something else", async () => {
+  it("says that his tokens are only reserved, seconds after a pause or while something else runs", async () => {
     all.credit = money(5, 0);
     await show();
-    expect(buys()).toHaveTextContent("Buy tokens to open it");
+    expect(cost()).toContain("You have 5 GRID, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
+    expect(cost()).not.toContain("enough for");
+    expect(buys()).toHaveTextContent("Buy more tokens");
+    expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
   });
 
   it("does not shut him out of a phone that runs on its last tokens", async () => {

@@ -66,6 +66,8 @@ export function PhoneCard({ workspace, phone, credit, isNew, onChanged }: Props)
   const runs = phone.state === "running";
   const tokens = lasts(credit, platform);
   const buys = !runs && (tokens?.none || credit?.frozen);
+  /** He has enough, and it is not free yet: seconds after a pause, or as long as something else of his runs. */
+  const held = buys && !credit?.frozen && tokens!.minutes > 0n;
 
   const step = async (what: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
@@ -118,8 +120,8 @@ export function PhoneCard({ workspace, phone, credit, isNew, onChanged }: Props)
       <div className="mt-4 flex flex-wrap gap-2">
         <div className="flex gap-2">
           {buys ? (
-            <Button asChild size="lg">
-              <Link href={billingOf(workspace)}>Buy tokens to open it</Link>
+            <Button asChild size="lg" variant={held ? "secondary" : "default"}>
+              <Link href={billingOf(workspace)}>{held ? "Buy more tokens" : "Buy tokens to open it"}</Link>
             </Button>
           ) : (
             <Button ref={open} size="lg" className="min-w-28" aria-describedby={`${title}-cost`} onClick={() => goToPhone(workspace, id, runs, (own) => phoneWindow("", own))}>
@@ -186,7 +188,13 @@ function Cost({ tokens, credit, workspace, runs }: { tokens: ReturnType<typeof l
   if (!tokens || !credit) return <>It uses tokens by the minute while it is open.{runs && GOES_ON}</>;
   const price = `${formatGrid(tokens.price)} a minute`;
   if (credit.frozen) return <>{price}. Your tokens cannot be used right now. Write to us, and we tell you why.</>;
-  const have = tokens.minutes > 0n ? `You have ${formatGrid(credit.balance)}, enough for ${minutes(tokens.minutes)}.` : "You have no tokens left.";
+  const all = `You have ${formatGrid(credit.balance)}`;
+  const have =
+    tokens.minutes <= 0n
+      ? "You have no tokens left."
+      : tokens.none && !runs
+        ? `${all}, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
+        : `${all}, enough for ${minutes(tokens.minutes)}.`;
   return (
     <>
       {price} while it is open. {have}
