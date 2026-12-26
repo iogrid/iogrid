@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
@@ -98,6 +99,36 @@ func (a *API) BuyTopUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.askLedger(w, r, http.MethodPost, "/v1/credit/topups", nil, bytes.NewReader(body))
+}
+
+// CancelTopUp handles POST /api/v1/customer/billing/topups/{id}/cancel {"workspace_id"}: the
+// buyer gives up an order that nobody has paid. Whoever may buy may also give up.
+func (a *API) CancelTopUp(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, chi.URLParam(r, "id"), "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "workspace_id is needed")
+		return
+	}
+	role, ok := a.workspaceRole(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace cancels an order")
+		return
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	a.askLedger(w, r, http.MethodPost, "/v1/credit/topups/"+id.String()+"/cancel", nil, bytes.NewReader(body))
 }
 
 func mayBuy(role identityv1.Role) bool {

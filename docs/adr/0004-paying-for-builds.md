@@ -228,8 +228,9 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    *Rejected:* packs of 100 GRID, which make the smallest purchase 200 minutes; an invitation, which lets nobody in by himself.
 2. **The order is stored first, with the exact body of the call** (a reservation), then the payment is made. The order's id makes
    the call repeatable, so one without an answer is repeated and stays one payment; workspace and order together are the reference
-   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters, and never its name, which is often an
-   address. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
+   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters as a sign, "ioGrid balance 2EC2-26E6",
+   and never its name, which is often an address and which its owner writes himself. Our page shows the same sign beside the balance
+   and at the press, so a buyer can compare. It never says "your": a way to a payment can be passed on. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
    and no order stays that would hang: the next press is a new one. When an answer names a wallet that is not ours, nobody gets
    its address, we call it off, and an alarm says so. Ten orders of a workspace can wait for their money at once, each for 16
    minutes: this protects what all share at Ping, and is no limit on buying.
@@ -241,6 +242,10 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    is open, the server reads its payment, at most every four seconds for all who look, so the page changes by itself also when the
    event is late. Each end has a sentence and a next step: added, being checked, not paid in time, given up, late, paid twice,
    another amount, taken back. A payment that did not work is still open and can be paid: one order, one payment, one credit.
+   "Being confirmed" stands there only when Ping says that the money is on its way; before that it is "not paid yet", with the way
+   to the payment. An owner or admin cancels an order that nobody has paid: Ping ends the payment first, and only then the page
+   stops showing it. Money that comes after all is credit like any late one. **On a device without a session** the way back leads to
+   `/payment`: it thanks, offers the sign-in, and is the same for every address, so it tells nobody whether an order exists.
 5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
    of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
    from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
@@ -296,7 +301,8 @@ unique key of the entry. In CAP terms consistency: without the ledger nothing is
 `B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping.
 
 **The balance** on the customer's page: tokens now, what is held for what runs, and the 50 newest lines of what came in and went
-out, in plain words. It warns when less is left than a build of an hour holds. Every member may look, an owner or admin buys.
+out, in plain words, each purchase once and orders that are open first. It warns when a phone or build that runs has little time left,
+or when nothing more can be started. Every member may look, an owner or admin buys.
 
 **A Ping wallet of his own**, to keep the tokens there and pay from there, comes later and in a record of its own. Its place is here, in
 the ledger: money that comes from such a wallet is a line like the others, once per transaction, and reserve, close and refund stay

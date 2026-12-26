@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { signOut } from "next-auth/react";
 import { Cpu, Boxes, ShieldCheck, UserCircle2, ChevronDown, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -25,12 +26,12 @@ const PERSONAS: {
   blurb: string;
 }[] = [
   { id: "provider", href: "/provider", label: "Provider", icon: Cpu,         blurb: "Share idle hardware + bandwidth" },
-  { id: "customer", href: "/customer", label: "Customer", icon: Boxes,       blurb: "Buy residential proxy" },
+  { id: "customer", href: "/customer", label: "Customer", icon: Boxes,       blurb: "Phones in the browser, builds, proxy" },
   { id: "vpn",      href: "/vpn",      label: "VPN",      icon: ShieldCheck, blurb: "Unmetered private routing" },
-  { id: "account",  href: "/account",  label: "Account",  icon: UserCircle2, blurb: "Profile, billing, sign out" },
+  { id: "account",  href: "/account",  label: "Account",  icon: UserCircle2, blurb: "Profile, sign out" },
 ];
 
-export function PersonaSwitcher({ active }: { active: ConsumerPersona }) {
+export function PersonaSwitcher({ active, email }: { active: ConsumerPersona; email?: string | null }) {
   const [open, setOpen] = React.useState(false);
   const buttonRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -131,16 +132,24 @@ export function PersonaSwitcher({ active }: { active: ConsumerPersona }) {
             })}
           </ul>
           <div className="border-t border-border p-1">
-            <Link
-              href="/api/auth/signout"
+            {email ? (
+              <p className="break-all px-3 py-2 text-xs text-muted-foreground" data-testid="signed-in-as">
+                Signed in as {email}
+              </p>
+            ) : null}
+            <button
+              type="button"
               role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded-sm px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => {
+                setOpen(false);
+                void signOut({ callbackUrl: "/signed-out" });
+              }}
+              className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               data-testid="persona-switcher-signout"
             >
               <LogOut className="h-4 w-4" aria-hidden />
               Sign out
-            </Link>
+            </button>
           </div>
         </div>
       ) : null}

@@ -9,10 +9,11 @@ import { formatBytes, formatMinutes, formatMoney } from "@/lib/format";
 import { WorkloadTypeNames, protoEnumName } from "@/lib/proto-enum";
 import type { ListUsageResponse } from "@/lib/types";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { Start } from "./start";
 
 /**
- * Customer overview pulls aggregate usage from the BFF and renders the
- * spend headline + bytes-by-workload chart.
+ * What a customer comes for first (his phones and his tokens), then what he used
+ * this month.
  *
  * The workspace comes from the server (`useWorkspace`), which makes one for a
  * person who has none (#232).
@@ -21,7 +22,7 @@ export function CustomerOverview() {
   const { id: wsId, error: wsError } = useWorkspace();
   const [usage, setUsage] = React.useState<ListUsageResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [err, setErr] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
 
   React.useEffect(() => {
     if (!wsId) return;
@@ -35,19 +36,11 @@ export function CustomerOverview() {
     browserApi()
       .get<ListUsageResponse>(`/api/v1/customer/usage?${qs.toString()}`)
       .then(setUsage)
-      .catch((e) => setErr((e as Error).message))
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, [wsId]);
 
   if (!wsId) return <WorkspaceNotice error={wsError} />;
-  if (loading) {
-    return (
-      <div className="rounded-md border border-border p-8 text-center text-sm text-muted-foreground dark:border-border">
-        Loading workspace…
-      </div>
-    );
-  }
-
   const rows = usage?.rows ?? [];
   const totalCostMicros = rows.reduce(
     (acc, r) => acc + Number(r.costMicros || 0),
@@ -79,43 +72,33 @@ export function CustomerOverview() {
 
   return (
     <div className="space-y-6" data-testid="customer-dashboard">
-      {err ? (
-        <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning dark:border-warning/40 dark:bg-warning/15 dark:text-warning">
-          Couldn&apos;t load usage: {err}
-        </div>
-      ) : null}
+      <Start workspace={wsId} />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatsCard
-          label="Build minutes this month"
+          label="Minutes this month"
           value={formatMinutes(totalMinutes)}
-          hint="Builds and phones in the browser. What they cost stands on the Billing page."
+          hint="Phones in the browser and builds. What they cost stands on the Billing page."
         />
         {totalCostMicros > 0 ? (
           <StatsCard
-            label="Spend this month, without builds"
+            label="Cost of data this month"
             value={formatMoney(totalCostMicros / 1_000_000, "USD")}
             hint={new Date().toLocaleString(undefined, { month: "long", year: "numeric" })}
           />
         ) : null}
-        <StatsCard
-          label="Bytes transferred"
-          value={formatBytes(totalBytes)}
-          hint="Across all workloads"
-        />
-        <StatsCard
-          label="Workload types"
-          value={byType.size}
-          hint="Active categories"
-        />
+        {totalBytes > 0 ? <StatsCard label="Data this month" value={formatBytes(totalBytes)} hint="What went through home connections." /> : null}
       </div>
 
       <section>
-        <h2 className="text-lg font-semibold">Usage by workload type</h2>
+        <h2 className="text-lg font-semibold">What you used this month</h2>
         <ul className="mt-3 divide-y divide-border rounded-md border border-border dark:divide-border dark:border-border">
           {byType.size === 0 ? (
             <li className="p-4 text-sm text-muted-foreground">
-              No usage yet. Submit your first workload through the API or
-              the workloads tab.
+              {loading
+                ? "Loading…"
+                : failed
+                  ? "This cannot be read right now. Your tokens are not touched by that. Please load the page again in a minute."
+                  : "Nothing yet this month."}
             </li>
           ) : (
             Array.from(byType.entries()).map(([k, v]) => (
@@ -137,14 +120,14 @@ export function CustomerOverview() {
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <QuickLink
-          href="/customer/api-keys"
-          label="API keys"
-          description="Create and revoke"
+          href="/customer/phones"
+          label="My phones"
+          description="Open, pause, and make a new one"
         />
         <QuickLink
-          href="/customer/workloads"
-          label="Workloads"
-          description="Live status feed"
+          href="/customer/usage"
+          label="Usage"
+          description="Minutes and data, day by day"
         />
         <QuickLink
           href="/customer/billing"
@@ -180,15 +163,15 @@ function QuickLink({
 function workloadLabel(k: string): string {
   switch (k) {
     case "WORKLOAD_TYPE_BANDWIDTH":
-      return "Bandwidth (residential)";
+      return "Residential proxy";
     case "WORKLOAD_TYPE_DOCKER":
-      return "Docker container";
+      return "Containers";
     case "WORKLOAD_TYPE_GPU":
-      return "GPU compute";
+      return "GPU";
     case "WORKLOAD_TYPE_IOS_BUILD":
-      return "iOS build";
+      return "iPhones and iPhone builds";
     case "WORKLOAD_TYPE_ANDROID_BUILD":
-      return "Android build";
+      return "Android phones and Android builds";
     default:
       return k;
   }
