@@ -507,7 +507,7 @@ export function ownerOf(phone?: Phone): Voice {
       // Nothing is lost by it, so nobody is asked. What is not kept is gone.
       asks: phone.keeps_data ? false : "open",
       question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: list([OWNER.question.text, !phone.keeps_data && NOT_KEPT]) },
-      ...(phone.keeps_data && { away: away("pause it and open it on another Mac, as it was saved last") }),
+      ...(phone.keeps_data && { untilWhen: (_, page) => `It keeps everything. ${GOES_ON(page)}`, away: away("pause it and open it on another Mac, as it was saved last") }),
     };
   return {
     ...OWNER,
@@ -680,7 +680,7 @@ export function together(phones: Phone[], credit: PhoneCredit | undefined, sum?:
   if (!credit || prices.length < 2 || prices.some((p) => p <= 0n)) return undefined;
   const price = prices.reduce((sum, p) => sum + p, 0n);
   const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
-  return { text: `${howMany(prices.length)} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit, minutes)}`, little: minutes < LITTLE };
+  return { text: `${howMany(prices.length)} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit, minutes, howLong)}`, little: minutes < LITTLE };
 }
 
 const howMany = (n: number) => NUMBERS[n] ?? n;

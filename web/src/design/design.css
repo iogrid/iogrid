@@ -2136,6 +2136,8 @@
   .hs .ics .tile > span {
     overflow: hidden;
     max-width: 6.6em;
+    margin-block: -0.2em;
+    line-height: 1.6;
     white-space: nowrap;
     text-overflow: ellipsis;
   }

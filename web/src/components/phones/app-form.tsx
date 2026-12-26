@@ -139,10 +139,17 @@ export function ChooseApp({ word, hint, kind, app, then, here, busy, no, instead
   const [over, setOver] = React.useState(false);
   const [looks, setLooks] = React.useState(false);
   const pick = () => file.current!.click();
+  // On a mobile the button of the page stands over the end of it.
+  const says = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (no) says.current?.scrollIntoView?.({ block: "nearest" });
+  }, [no]);
   const name = app && (isFile(app) ? app.name : app.artifact);
   const more = app && (isFile(app) ? `${formatBytes(app.size)}, ${then}` : `${app.sent ? "Brought" : "Built"} on ${day(app.built_at)}, ${then}`);
   return (
     <div
+      ref={says}
+      className="scroll-mb-44 scroll-mt-24"
       onDragOver={(e) => {
         e.preventDefault();
         setOver(true);

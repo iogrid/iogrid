@@ -330,6 +330,10 @@ function OnIt({ workspace, phone, takes, bring, again }: { workspace: string; ph
       return ended === was.after ? was : undefined;
     });
   }, [number, ended]);
+  // He has come for this from another page.
+  React.useEffect(() => {
+    if (bring && takes) list.current?.scrollIntoView?.({ block: "center" });
+  }, [bring, takes]);
   const had = React.useRef(adds);
   React.useEffect(() => {
     if (had.current && !adds) add.current?.focus();

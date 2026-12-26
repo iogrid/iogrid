@@ -204,15 +204,13 @@ interface EntryProps {
 export function Entry({ name, line, on, off, onClick }: EntryProps) {
   const id = React.useId();
   return (
-    <li>
-      {/* Only its name is the name of the button. The line below says more of it. */}
-      <button type="button" disabled={off} aria-pressed={on} aria-labelledby={`${id}n`} aria-describedby={line ? `${id}l` : undefined} onClick={onClick}>
-        <span className={line ? "ent" : undefined}>
-          <span id={`${id}n`}>{name}</span>
-          {on ? <span aria-hidden="true"> (on)</span> : null}
-          {line ? <small id={`${id}l`}>{line}</small> : null}
-        </span>
+    <li className={line ? "ent" : undefined}>
+      {/* Only its name is the button's own text, and all of the row presses it. */}
+      <button type="button" disabled={off} aria-pressed={on} aria-describedby={line ? id : undefined} onClick={onClick}>
+        {name}
+        {on ? <span aria-hidden="true">&nbsp;(on)</span> : null}
       </button>
+      {line ? <small id={id}>{line}</small> : null}
     </li>
   );
 }

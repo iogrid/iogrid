@@ -325,7 +325,7 @@ describe("the page of a phone", () => {
       expect(screen.queryByRole("button", { name: "Menu" }), "nothing lies on the picture").toBeNull();
       expect(screen.getByRole("heading", { level: 1, name: "For Ada" })).toBeVisible();
       expect(screen.getByTestId("used")).toHaveTextContent("3.5 GRID so far0.5 a minute for 13 more minutes, then 0.01. Never more than 24.2 a day.23 GRID left, enough for 7 full days");
-      expect(screen.getByText("If you only close this page, it stays open and goes on costing.")).toBeVisible();
+      expect(screen.getByText("It keeps everything. If you only close this page, it stays open and goes on costing.")).toBeVisible();
       await press("All its apps");
       await press("Back");
       await press("Turn it");
@@ -335,7 +335,7 @@ describe("the page of a phone", () => {
       expect(bring).toHaveAttribute("href", `/phones/${ID}?workspace=${WORKSPACE}&bring=1`);
       expect(bring, "the phone stays").toHaveAttribute("target", "_blank");
       await press("More");
-      const names = [...screen.getByRole("dialog", { name: "More" }).querySelectorAll("button")].map((b) => b.querySelector("span span")?.textContent ?? "");
+      const names = [...screen.getByRole("dialog", { name: "More" }).querySelectorAll("button")].map((b) => b.textContent);
       expect(names, "what stands beside the phone is not in it a second time").toEqual(["", "Paste text", "Open a link", "Use a text field", "Two fingers", "Tap with keys"]);
       await press("Close the menu");
       await press("Pause");
@@ -431,7 +431,7 @@ describe("the page of a phone", () => {
   describe("that is a whole one", () => {
     const HERS = { buttons: ["back", "home"] };
     const pressed = () => Socket.all.at(-1)!.sent.filter((m) => m.t === "button");
-    const entries = () => [...screen.getByRole("dialog", { name: "For Ada" }).querySelectorAll("button")].map((b) => b.querySelector("span span")?.textContent ?? "");
+    const entries = () => [...screen.getByRole("dialog", { name: "For Ada" }).querySelectorAll("button")].map((b) => b.textContent);
 
     it("has its name over it, not that of one of its apps", async () => {
       more = { apps: [{ id: "1", app: "Shop", build_id: "b", artifact: "a" }, { id: "2", app: "Notes", build_id: "c", artifact: "a" }] };

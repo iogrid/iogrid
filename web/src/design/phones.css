@@ -434,9 +434,26 @@
     color: var(--soft);
   }
   .quiet .ent {
-    display: block;
+    position: relative;
     padding: 0.625rem 0;
-    min-height: 3.125rem;
+  }
+  .quiet .ent button {
+    min-height: 0;
+  }
+  .quiet .ent button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .quiet .ent button:focus-visible {
+    outline: 0;
+  }
+  .quiet .ent button:focus-visible::after {
+    outline: 3px solid var(--focus, var(--o));
+    border-radius: 10px;
+  }
+  .quiet .ent:has(:disabled) small {
+    opacity: 0.5;
   }
   .thinw {
     position: absolute;
@@ -846,6 +863,11 @@
       font-size: 2.2px;
     }
   }
+}
+
+/* The line at the top, over the dark of an open phone. */
+body:has(#page > .head.night.on) .top {
+  color: #FFFFFF;
 }
 
 /* The bar and the foot make room for the one button. */

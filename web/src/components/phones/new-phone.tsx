@@ -268,22 +268,14 @@ function Form({ workspace, all, has }: { workspace: string; all: Phones; has: bo
                 </p>
               ) : null}
               <Decide
-                line={
-                  busy ? null : (
+                has={
+                  !busy && all.credit ? (
                     <>
-                      {all.credit ? (
-                        <span>
-                          You have <b>{atMost(BigInt(all.credit.balance))} GRID</b>
-                        </span>
-                      ) : null}
-                      {cost ? (
-                        <span>
-                          {short(BigInt(cost.price_per_minute))} a minute, at most {mostOfDay(cost)} a day
-                        </span>
-                      ) : null}
+                      You have <b>{atMost(BigInt(all.credit.balance))} GRID</b>
                     </>
-                  )
+                  ) : null
                 }
+                then={!busy && cost ? `${short(BigInt(cost.price_per_minute))} a minute, at most ${mostOfDay(cost)} a day` : null}
               >
                 {send.busy ? (
                   <OnItsWay share={send.share!} app={app} doing="We make your phone" onStop={send.stop} />
