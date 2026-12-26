@@ -46,7 +46,8 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 			return refuse(reason, 0, 0), nil
 		}
 		more := int64(max(minutes-h.ReservedMinutes, 0))
-		if pays := a.available / h.Price; pays < more {
+		// Money that went back to its buyer may have left the balance below zero.
+		if pays := max(a.available, 0) / h.Price; pays < more {
 			if pays == 0 {
 				return refuse(InsufficientCredit, h.Price*more, a.available), nil
 			}

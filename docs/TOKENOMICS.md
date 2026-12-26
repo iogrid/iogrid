@@ -42,7 +42,7 @@ Consumers MUST resolve the mint via indirection, never by hard-coding:
 | Consumer | Indirection key |
 |---|---|
 | iogrid mobile (Expo) | `EXPO_PUBLIC_GRID_TOKEN_MINT` |
-| coordinator vpn-svc | `GRID_TOKEN_MINT_ADDRESS` |
+| coordinator vpn-svc, billing-svc | `GRID_TOKEN_MINT_ADDRESS` |
 | **Ping mobile** | `expoConfig.extra.iogridTokenMint` — Ping tracks THIS file as the upstream value |
 
 **Cutover rule (owed to Ping, per their contract §"iogrid side owes Ping"):**

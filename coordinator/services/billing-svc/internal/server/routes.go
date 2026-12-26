@@ -50,6 +50,7 @@ type Deps struct {
 var LargerBodies = map[string]int64{
 	"POST /v1/stripe/webhook":                 1 << 20,
 	"POST /v1/offramp/webhook/{providerName}": 1 << 20,
+	"POST /v1/credit/ping/events":             1 << 20,
 }
 
 // Mount attaches the billing-svc routes onto the shared chi router.
@@ -113,11 +114,11 @@ func Mount(d Deps) func(chi.Router) {
 		sPath, sh := billingv1connect.NewSubscriptionServiceHandler(subs, faults)
 		r.Mount(sPath, sh)
 
-		// $GRID — session-end (#597), balance. Mounted
+		// $GRID — session-end (#597). Mounted
 		// as flat /v1/grid/* (not nested under the /v1 Route block above
 		// because the call sequence already established the sub-router;
 		// the helper attaches via the outer r).
-		mountGrid(r, d.Grid, d.Callers)
+		mountGrid(r, d.Grid)
 		mountCredit(r, d.Credit, d.Callers)
 	}
 }

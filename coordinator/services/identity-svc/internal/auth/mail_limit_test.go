@@ -3,8 +3,10 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -136,6 +138,37 @@ func TestCountMail(t *testing.T) {
 }
 
 // Who keeps asking gets the next link an hour after the first one all the same.
+// While the installation is closed only the caller counts, for whomever he asks. There
+// is no database here, so the refusal cannot depend on the list.
+func TestCountMail_WhileClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Options{Limiter: ratelimit.NewMemory(), Logger: slog.New(slog.DiscardHandler), InvitedOnly: true})
+		check := func(what string, got, want asked) {
+			t.Helper()
+			if got != want {
+				t.Errorf("%s: %+v, want %+v", what, got, want)
+			}
+		}
+		of := func(n int) (addresses []string) {
+			for range n {
+				addresses = append(addresses, rand.Text()+"@example.org")
+			}
+			return addresses
+		}
+		for range 2 {
+			for _, door := range []Door{DoorAPI, DoorStepUp, DoorWebsite} {
+				check("one address", count(t, s, door, home, slices.Repeat([]string{"kate@example.org"}, 12)...), asked{notCounted: 12})
+				check("others", count(t, s, door, home, of(20)...), asked{notCounted: 18, refused: 2})
+				check("the first again", count(t, s, door, home, "kate@example.org"), asked{refused: 1})
+				check("somebody else", count(t, s, door, "203.0.113.8", "kate@example.org"), asked{notCounted: 1})
+				check("nobody knows who", count(t, s, door, "", of(301)...), asked{notCounted: 300, refused: 1})
+			}
+			check("the console", count(t, s, DoorConsole, home, of(40)...), asked{notCounted: 40})
+			time.Sleep(time.Hour)
+		}
+	})
+}
+
 func TestCountMail_ARefusalMovesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, all := New(Options{Limiter: ratelimit.NewMemory()}), asked{}

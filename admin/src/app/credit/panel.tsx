@@ -10,6 +10,9 @@ import { ApiError, browserApi } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { formatGrid, parseGrid } from "@/lib/grid";
 
+import { Money } from "./money";
+import { Receipts } from "./receipts";
+
 type Account = {
   workspace_id: string;
   available: string;
@@ -32,8 +35,9 @@ const BUILD = "[0-9a-fA-F]{32}";
 const clean = (id: string) => id.trim().toLowerCase();
 
 /**
- * Gives credit, gives the charge of a build back, freezes a workspace, and shows
- * the balances and the holds that are still open.
+ * Gives credit and takes it back, gives the charge of a build back, freezes a workspace,
+ * decides about payments through Ping that are no credit, makes credit of other money that
+ * came to our wallet, and shows the balances and the holds that are still open.
  */
 export function CreditPanel() {
   const [data, setData] = React.useState<Overview | null>(null);
@@ -55,11 +59,15 @@ export function CreditPanel() {
 
   return (
     <div className="space-y-8">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <GrantForm workspace={workspace} setWorkspace={setWorkspace} account={account} known={data !== null} done={load} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-4">
+        <AmountForm entry={GIVE} workspace={workspace} setWorkspace={setWorkspace} account={account} known={data !== null} done={load} />
+        <AmountForm entry={TAKE} workspace={workspace} setWorkspace={setWorkspace} account={account} known={data !== null} done={load} />
         <RefundForm build={build} setBuild={setBuild} done={load} />
         <FreezeForm workspace={workspace} setWorkspace={setWorkspace} account={account} done={load} />
       </div>
+
+      <Receipts booked={load} />
+      <Money booked={load} />
 
       {error ? (
         <p
@@ -141,9 +149,25 @@ type WorkspaceProps = {
   done: () => Promise<void>;
 };
 
-function GrantForm({ workspace, setWorkspace, account, known, done }: WorkspaceProps & { known: boolean }) {
+const GIVE = { title: "Give credit", path: "/api/v1/admin/credit/grants", said: "given" };
+const TAKE = {
+  title: "Take credit back",
+  path: "/api/v1/admin/credit/takebacks",
+  said: "taken back",
+  note: "At most what the workspace was given. When it is spent already, the balance goes below zero, and new builds wait until it is filled up.",
+};
+
+/** Gives an amount to a workspace, or takes it from there. */
+function AmountForm({
+  entry,
+  workspace,
+  setWorkspace,
+  account,
+  known,
+  done,
+}: WorkspaceProps & { known: boolean; entry: { title: string; path: string; said: string; note?: string } }) {
   // Made when the form opens and kept until the answer is there: a second press, or
-  // one more try after a lost connection, books the same grant once.
+  // one more try after a lost connection, books the same entry once.
   const [id, setId] = React.useState(() => crypto.randomUUID());
   const [amount, setAmount] = React.useState("");
   const [reason, setReason] = React.useState("");
@@ -158,7 +182,7 @@ function GrantForm({ workspace, setWorkspace, account, known, done }: WorkspaceP
     }
     void send(async () => {
       try {
-        await browserApi().post("/api/v1/admin/credit/grants", {
+        await browserApi().post(entry.path, {
           id,
           workspace_id: clean(workspace),
           amount: units,
@@ -172,12 +196,12 @@ function GrantForm({ workspace, setWorkspace, account, known, done }: WorkspaceP
       setId(crypto.randomUUID());
       setAmount("");
       setReason("");
-      return `${formatGrid(units)} given.`;
+      return `${formatGrid(units)} ${entry.said}.`;
     });
   }
 
   return (
-    <Form title="Give credit" onSubmit={submit}>
+    <Form title={entry.title} onSubmit={submit}>
       <Field label="Workspace" value={workspace} set={setWorkspace} pattern={UUID} />
       {known && new RegExp(`^${UUID}$`).test(workspace.trim()) ? (
         <p className="text-xs text-muted-foreground" data-testid="workspace-balance">
@@ -185,8 +209,9 @@ function GrantForm({ workspace, setWorkspace, account, known, done }: WorkspaceP
         </p>
       ) : null}
       <Field label="Amount in GRID" value={amount} set={setAmount} />
+      {entry.note ? <p className="text-xs text-muted-foreground">{entry.note}</p> : null}
       <Field label="Reason" value={reason} set={setReason} />
-      <Button type="submit" disabled={busy}>Give credit</Button>
+      <Button type="submit" disabled={busy}>{entry.title}</Button>
     </Form>
   );
 }

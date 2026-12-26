@@ -52,13 +52,15 @@ connections:
   - {from: web, to: gateway-bff, port: 8080, token: shown, at: "web/src/lib/bff-proxy.ts"}
   - {from: web, to: identity-svc, port: 8080, token: shown, at: "web/src/lib/identity.ts"}
   - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts"}
+  # The operator names the mail server, which may run in the same cluster.
+  - {from: web, to: anywhere, port: 587, at: "web/src/lib/link-mail.ts"}
 
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
   # Before each mail with a sign-in link: without it none leaves.
   - {from: admin, to: identity-svc, port: 8080, token: shown, at: "admin/src/lib/sign-in-mail.ts"}
   - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
-  # The operator names the mail server, which may run in the same cluster.
+  # As for web.
   - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
 
   - {from: gateway-bff, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/gateway-bff/internal/config/config.go"}
@@ -91,7 +93,9 @@ connections:
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go"}
   # The alarms, to the operators of the installation.
   - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
-  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"}
+  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"} # and Ping, internal/ping/client.go
+  # A node of the Solana chain: what has a transaction brought to our wallet?
+  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/chain/chain.go"}
 
   # payout-svc holds the key of the paying wallet. It reads the approved payouts in the database
   # `billing` and asks a node of the test network. Nobody connects to it, also no collector.

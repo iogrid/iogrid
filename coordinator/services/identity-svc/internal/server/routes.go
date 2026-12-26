@@ -93,6 +93,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		// the parent OUTSIDE the bearer Group above — these are reached by
 		// trusted services, not user sessions.
 		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken, cfg.Callers))
+		r.Post("/internal/v1/invited", cfg.API.InternalInvited(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails", cfg.API.InternalSignInMail(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails/leaves", cfg.API.InternalSignInMailLeaves(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails/failed", cfg.API.InternalSignInMailFailed(cfg.ServiceToken, cfg.Callers))

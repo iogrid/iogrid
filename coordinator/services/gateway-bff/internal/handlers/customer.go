@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,12 +18,10 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
-	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/sse"
 
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
-	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 )
 
@@ -416,75 +413,6 @@ func (a *API) ListCustomerVPNSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Clients != nil {
 		req.Header.Set("Authorization", "Bearer "+a.Clients.IdentityRaw.ServiceToken)
-	}
-	client := a.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		writeFault(w, r, err)
-		return
-	}
-	defer resp.Body.Close()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
-}
-
-// GetCustomerBalance returns the caller's prepaid $GRID balance + the
-// grace-overage owed (founder-ruled prepaid + capped-grace model, #632).
-//
-//	GET /api/v1/customer/billing/balance
-//	-> 200 { wallet, balance_atomic, balance_grid,
-//	         grace_overage_owed_atomic, grace_overage_cap_atomic,
-//	         available_atomic }
-//	   409 no_wallet_bound  — user must bind a Solana wallet first
-//	   503 unavailable      — billing-svc URL not wired, or no balance to show
-//
-// It resolves the caller's bound wallet (identity-svc) then forwards to
-// billing-svc /v1/grid/balance, which has no balance to show today and
-// always answers 503. Anti-fake-state (#417): on any upstream
-// failure we propagate the error status rather than emitting a fake $0
-// balance — the web surface shows an explicit banner.
-func (a *API) GetCustomerBalance(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.FromContext(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
-		return
-	}
-	if strings.TrimSpace(a.BillingSvcBaseURL) == "" {
-		writeError(w, http.StatusServiceUnavailable, "unavailable",
-			"billing-svc not configured (BILLING_SVC_URL unset)")
-		return
-	}
-	ctx := clients.WithCallerClaims(r.Context(), claims)
-	wresp, err := a.Clients.Auth.ListBoundWallets(ctx, &identityv1.ListBoundWalletsRequest{})
-	if err != nil {
-		writeUpstreamError(w, r, err)
-		return
-	}
-	var wallet string
-	for _, b := range wresp.GetBindings() {
-		if addr := strings.TrimSpace(b.GetAddress()); addr != "" {
-			wallet = addr
-			break
-		}
-	}
-	if wallet == "" {
-		// No wallet bound — the user can't hold or top up $GRID yet. This
-		// is an actionable state (bind a wallet), NOT an outage; surface it
-		// distinctly so the panel can render a "connect wallet" CTA.
-		writeError(w, http.StatusConflict, "no_wallet_bound",
-			"bind a Solana wallet to view your prepaid $GRID balance")
-		return
-	}
-	upstream := strings.TrimRight(a.BillingSvcBaseURL, "/") +
-		"/v1/grid/balance?wallet=" + url.QueryEscape(wallet)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstream, nil)
-	if err != nil {
-		writeFault(w, r, err)
-		return
 	}
 	client := a.HTTPClient
 	if client == nil {

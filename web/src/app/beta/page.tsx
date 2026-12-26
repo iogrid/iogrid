@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
@@ -10,11 +10,17 @@ export const metadata: Metadata = {
 };
 
 /**
- * Destination of every app entry point while IOGRID_PRIVATE_BETA=true
- * (see src/middleware.ts): the control plane is off, so a sign-in would
- * only end in an error.
+ * Where every page of the app leads somebody without a session while the website
+ * is closed (src/middleware.ts), and where people with an invitation go on to the
+ * sign-in, and back to the page they came for.
  */
-export default function BetaPage() {
+export default async function BetaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ callbackUrl?: string | string[] }>;
+}) {
+  const wanted = String((await searchParams).callbackUrl ?? "");
+  const callbackUrl = wanted.startsWith("/") ? wanted : "/customer";
   return (
     <MarketingShell>
       <PageHero
@@ -30,6 +36,12 @@ export default function BetaPage() {
           >
             Contact us
           </a>
+          <Link
+            href={`/account?${new URLSearchParams({ callbackUrl })}` as Route}
+            className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            I have an invitation: sign in
+          </Link>
           <Link
             href="/"
             className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"

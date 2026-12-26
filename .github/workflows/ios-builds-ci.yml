@@ -60,10 +60,14 @@ concurrency:
 
 jobs:
   whole-way:
-    name: iOS builds, the whole way
+    name: iOS builds, the whole way (${{ matrix.part }} of ${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3] # as in TestBuilds; TestParts compares them
     runs-on: ubuntu-24.04
-    # Thirteen minutes on sixteen cores (four of them credit that runs out); on four, and with nothing in the cache, iogridd alone takes three more.
-    timeout-minutes: 32
+    # A part takes about seven minutes; with nothing in the cache iogridd alone takes three more.
+    timeout-minutes: 18
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
@@ -95,7 +99,16 @@ jobs:
             coordinator/tests/builds/go.sum
             demo-device/go.sum
 
+      # The program itself, for as long as nothing it is made of changes.
+      - name: Cache iogridd
+        id: iogridd
+        uses: actions/cache@v4
+        with:
+          path: daemon/target/debug/iogridd
+          key: ios-builds-${{ runner.os }}-iogridd-${{ hashFiles('daemon/**', 'proto/**', 'coordinator/tests/builds/world_test.go', '.github/actions/install-protoc/**', '.github/workflows/ios-builds-ci.yml') }}
+
       - name: Cache cargo registry + target
+        if: steps.iogridd.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -114,4 +127,5 @@ jobs:
           # iogridd is built for this run only.
           CARGO_INCREMENTAL: '0'
           CARGO_PROFILE_DEV_DEBUG: '0'
-        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 28m .
+          IOGRIDD: ${{ steps.iogridd.outputs.cache-hit == 'true' && format('{0}/daemon/target/debug/iogridd', github.workspace) || '' }}
+        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 15m -run '^(TestParts|TestBuilds)$/^${{ matrix.part }}$' .
