@@ -15,7 +15,7 @@ import path from "node:path";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 
 import { startPhones, type Stage } from "../demo/stage";
-import { type Installation, startInstallation } from "./services";
+import { type Installation, openLink, startInstallation } from "./services";
 
 const EMAIL = `phone.owner.${Date.now().toString(36)}@example.org`;
 const LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
@@ -69,7 +69,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await page.getByRole("button", { name: "Send magic link" }).click();
   await page.waitForURL(/verify-request/);
   const link = await grid.link(EMAIL, LINK);
-  await page.goto(link);
+  await openLink(page, link);
   await expect(page).toHaveURL(phonesPage);
   const workspace = await page.evaluate(async () => {
     const r = await fetch("/api/customer/workspaces/init", { method: "POST" });

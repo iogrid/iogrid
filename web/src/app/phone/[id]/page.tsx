@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { VisitorPage } from "@/components/visitor-page";
 import { buildUrl } from "@/lib/hosts";
+import { signedIn } from "@/lib/signed-in";
 
 import { OwnPhone } from "./own-phone";
 
@@ -24,14 +25,16 @@ interface Props {
 
 /**
  * /phone/<id>?workspace=<id>: one phone of a customer (ADR 0008), for whoever is signed in
- * (src/middleware.ts). It is outside of /customer, whose frame has no place around a phone.
+ * (src/middleware.ts, and here for a session that has ended). It is outside of /customer, whose frame has no place around a phone.
  */
 export default async function PhonePage({ params, searchParams }: Props) {
-  const [{ id }, { workspace }] = await Promise.all([params, searchParams]);
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   if (!/^[0-9a-f]{32}$/.test(id)) notFound();
+  const workspace = typeof query.workspace === "string" ? query.workspace : "";
+  await signedIn(`/phone/${id}?${new URLSearchParams({ workspace })}`);
   return (
     <VisitorPage>
-      <OwnPhone buildUrl={buildUrl()} id={id} workspace={typeof workspace === "string" ? workspace : ""} />
+      <OwnPhone buildUrl={buildUrl()} id={id} workspace={workspace} />
     </VisitorPage>
   );
 }

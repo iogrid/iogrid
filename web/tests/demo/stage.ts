@@ -48,6 +48,7 @@ function website(port: number, tmp: string, outside: string) {
     AUTH_URL: `http://localhost:${port}`,
     AUTH_TRUST_HOST: "true",
     AUTH_SECRET: (process.env.AUTH_SECRET ??= randomBytes(24).toString("hex")), // a test that signs somebody in needs it too
+    DATABASE_URL: "postgres://nobody@127.0.0.1:9/none", // a page of a signed-in person needs the settings, and here never the database
     IOGRID_BUILD_URL: outside,
   }, "/healthz");
 }
