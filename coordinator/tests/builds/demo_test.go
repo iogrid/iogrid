@@ -244,6 +244,9 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 		if m["t"] == "demo" && m["platform"] != platform {
 			t.Errorf("before the app: %v", m)
 		}
+		if m["buttons"] != nil {
+			t.Errorf("a visitor has the buttons of an owner: %v", m)
+		}
 		// The page has a button for Back where the device says that it is an Android.
 		return m["t"] == "hello" && (m["platform"] == "android") == (platform == "android")
 	})

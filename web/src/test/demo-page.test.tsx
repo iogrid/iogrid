@@ -981,7 +981,7 @@ describe("a demo", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^The simulated iPhone is starting up\.$/);
     pass(80);
     expect(bar()[1]).toBe("Phone starts. This takes longer than usual.");
-    expect(screen.getByText(/If the app does not start, this page tells you\./)).toBeVisible();
+    expect(screen.getByText(/If it does not start, this page tells you\./)).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(/^The simulated iPhone is starting up\. This takes longer than usual\.$/);
     expect(Number(bar()[0])).toBeLessThan(95);
     say({ t: "state", state: "launching" });

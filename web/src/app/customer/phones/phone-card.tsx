@@ -19,6 +19,7 @@ import {
   lasts,
   NO_TOKENS,
   pausePhone,
+  removeApp,
   renamePhone,
   isLost,
   saved,
@@ -28,6 +29,9 @@ import {
   type PhoneCredit,
 } from "@/lib/phones";
 
+import { Apps } from "./apps";
+import { Question } from "./question";
+
 const KIND = { android: "Android", ios: "iPhone" } as const;
 
 /** What the phone does now, in one line. */
@@ -35,7 +39,7 @@ function doesNow(phone: Phone, hasTokens: boolean): string {
   const { opening, last, state } = phone;
   if (state === "saving" && !isLost(phone)) return "Paused, and being saved";
   if (state !== "running") {
-    const words = last && stopped(last.reason);
+    const words = last && stopped(last.reason, phone);
     // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
     const over = words === NO_TOKENS && hasTokens;
     return words && !isPause(words) && !over ? `Paused. ${words.title}` : "Paused";
@@ -49,6 +53,8 @@ function doesNow(phone: Phone, hasTokens: boolean): string {
 interface Props {
   workspace: string;
   phone: Phone;
+  /** It has a home screen, and as many apps as he puts on it. */
+  whole: boolean;
   credit?: PhoneCredit;
   /** Another phone is open, and uses the same tokens. */
   others: boolean;
@@ -59,7 +65,7 @@ interface Props {
   onGone(): void;
 }
 
-export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, onGone }: Props) {
+export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onChanged, onGone }: Props) {
   const { id, name, platform } = phone;
   const [renames, setRenames] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -73,6 +79,8 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
   }, [isNew]);
 
   const runs = phone.state === "running";
+  // Whatever is added is there at the next opening, and a temporary phone has none.
+  const lists = whole && phone.stays;
   const tokens = lasts(credit, platform);
   const buys = !runs && (tokens?.none || credit?.frozen);
   /** There are some, but they are held for something else. */
@@ -122,7 +130,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
           )}
           <p className="text-sm text-muted-foreground">
             {KIND[platform] ?? "Phone"}
-            {phone.app !== name && ` with ${phone.app}`}
+            {!lists && phone.app !== name && ` with ${phone.app}`}
             {!phone.stays && ", temporary"}
           </p>
           <p role="status" className="mt-1 text-sm font-medium">
@@ -162,6 +170,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
       <p id={`${title}-cost`} className="mt-3 text-sm text-muted-foreground">
         <Cost tokens={tokens} credit={credit} platform={platform} workspace={workspace} runs={runs} others={others} />
       </p>
+      {lists && <Apps workspace={workspace} phone={phone} busy={busy} onChanged={onChanged} onRemove={(app) => void step(() => removeApp(workspace, id, app.id))} />}
       {failed && (
         <p role="alert" className="mt-3 rounded-md border border-warning p-3 text-sm">
           {failed}
@@ -170,7 +179,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
 
       <Question ref={deletes} title={`Delete “${name}”?`} yes="Delete it" no="Keep it" onYes={() => void close(deletePhone)}>
         {runs && "It is open, and is closed by that. "}
-        {phone.stays ? `You can bring it back for 7 days. After that it is gone, with its app${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
+        {phone.stays ? `You can bring it back for 7 days. After that it is gone for good, with its ${phone.apps && phone.apps.length > 1 ? "apps" : "app"}${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
       </Question>
       {!phone.stays && (
         <Question ref={pauses} title={`Pause “${name}”?`} yes="Pause it" no="Keep it open" onYes={() => void close(pausePhone)}>
@@ -180,34 +189,6 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
     </article>
   );
 }
-
-const Question = React.forwardRef<HTMLDialogElement, { title: string; yes: string; no: string; onYes(): void; children: React.ReactNode }>(
-  function Question({ title, yes, no, onYes, children }, ref) {
-    const id = React.useId();
-    const shut = (e: React.MouseEvent) => e.currentTarget.closest("dialog")!.close();
-    return (
-      <dialog ref={ref} aria-labelledby={id} className="m-auto max-w-sm rounded-lg border border-border bg-background p-6 text-foreground backdrop:bg-neutral-900/60">
-        <h3 id={id} className="text-lg font-semibold">
-          {title}
-        </h3>
-        <p className="mt-2 text-muted-foreground">{children}</p>
-        <div className="mt-6 flex gap-2">
-          <Button
-            onClick={(e) => {
-              shut(e);
-              onYes();
-            }}
-          >
-            {yes}
-          </Button>
-          <Button variant="secondary" onClick={shut}>
-            {no}
-          </Button>
-        </div>
-      </dialog>
-    );
-  },
-);
 
 interface CostProps extends Pick<Props, "workspace" | "credit" | "others"> {
   tokens: ReturnType<typeof lasts>;

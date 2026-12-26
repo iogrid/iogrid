@@ -27,7 +27,8 @@ import (
 type opening struct {
 	*green
 	service *depot.Service
-	stop    func() // somebody ends the program
+	stop    func()         // somebody ends the program
+	hello   map[string]any // what the device says first
 }
 
 // newPhones is the service, with short times.
@@ -65,7 +66,8 @@ func opensAt(t *testing.T, service *depot.Service, address, phoneKey string, app
 		}
 	})
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second}
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner}
+	ofOwner = nil
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -82,7 +84,7 @@ func opensAt(t *testing.T, service *depot.Service, address, phoneKey string, app
 func (o *opening) opened() *opening {
 	o.t.Helper()
 	o.inJPEG()
-	o.until("the app", isState(running))
+	o.hello = o.until("the app", isState(running))[0].message
 	o.until("a picture", isJPEG)
 	return o
 }
@@ -669,6 +671,12 @@ func TestStayTrial(t *testing.T) {
 		t.Skip("NOT RUN: TRIAL is not set")
 	}
 	withVideo(t)
+	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
+	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
+	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
+}
+
+func stayTrial(t *testing.T, first, another string, more ...string) {
 	phone, folder := madeup.New(t), t.TempDir()
 	try, out := filepath.Join(folder, "stay"), t.TempDir()
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
@@ -677,15 +685,16 @@ func TestStayTrial(t *testing.T) {
 	app := madeup.APK{Package: "org.iogrid.keeper", Start: ".Main", Signed: true}
 	next, unsigned := app, app
 	next.Version, unsigned.Signed = 2, false
-	for name, one := range map[string]madeup.APK{"keeper.apk": app, "keeper-2.apk": next, "keeper-unsigned.apk": unsigned} {
+	second := madeup.APK{Package: "org.iogrid.probe", Start: ".Main", Signed: true}
+	for name, one := range map[string]madeup.APK{"keeper.apk": app, "keeper-2.apk": next, "keeper-unsigned.apk": unsigned, "second.apk": second} {
 		must(t, os.Rename(phone.File(one), filepath.Join(folder, name)))
 	}
 	// As the image of a machine has it.
 	must(t, os.MkdirAll(filepath.Join(phone.Folder, "data", "system"), 0o700))
 	must(t, os.WriteFile(filepath.Join(phone.Folder, "data", "system", "prepared"), []byte("yes"), 0o600))
-	for _, name := range []string{"the first Mac", "another one"} {
+	for _, name := range []string{first, another} {
 		cmd := exec.Command(try, folder, out, self(t))
-		cmd.Env = append(os.Environ(), "AS_DEMO_DEVICE="+phone.Folder, "AS_DEMO_PROGRAMS="+programsOf(phone), "STAY_DATA="+filepath.Join(phone.Folder, "data"), "STAY_PROGRAM="+self(t))
+		cmd.Env = append(append(os.Environ(), more...), "AS_DEMO_DEVICE="+phone.Folder, "AS_DEMO_PROGRAMS="+programsOf(phone), "STAY_DATA="+filepath.Join(phone.Folder, "data"), "STAY_PROGRAM="+self(t))
 		said, err := cmd.CombinedOutput()
 		t.Logf("%s: %v\n%s", name, err, said)
 		if err != nil {

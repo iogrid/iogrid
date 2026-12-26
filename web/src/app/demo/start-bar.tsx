@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils";
  * aloud, once; nothing here is live.
  */
 export function StartBar({ progress, late }: { progress?: Progress; late: boolean }) {
-  const { start } = useVoice();
+  const { start, steps } = useVoice();
+  const names = { ...STEP_NAMES, ...steps };
   const at = progress ? STEPS.indexOf(progress.step) : -1;
   const left = progress && secondsLeft(progress);
   const time = late ? TAKES_LONGER : at < 1 ? "The bar starts when a machine is working for you" : timeLeft(left ?? 0);
@@ -25,7 +26,7 @@ export function StartBar({ progress, late }: { progress?: Progress; late: boolea
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={known ? Math.floor(share * 100) : undefined}
-        aria-valuetext={progress && `${STEP_NAMES[progress.step]}. ${time}.`}
+        aria-valuetext={progress && `${names[progress.step]}. ${time}.`}
         className="h-3 overflow-hidden rounded-full bg-muted ring-1 ring-inset ring-border forced-colors:border"
       >
         <div
@@ -50,7 +51,7 @@ export function StartBar({ progress, late }: { progress?: Progress; late: boolea
             >
               {i < at ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i === at && <span className="h-2 w-2 rounded-full bg-primary forced-colors:bg-[Highlight]" />}
             </span>
-            {STEP_NAMES[step]}
+            {names[step]}
             {i < at && <span className="sr-only">: done</span>}
           </li>
         ))}

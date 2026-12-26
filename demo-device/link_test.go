@@ -103,7 +103,7 @@ func TestLinkFails(t *testing.T) {
 func TestDeclared(t *testing.T) {
 	t.Setenv("STAND_IN_INFO", appLinks)
 	folder := standInsFor(t)
-	must(t, ditto([]string{"-x", folder}))
+	must(t, ditto([]string{"-x", "-k", filepath.Join(folder, "no zip"), folder}))
 	app, none := filepath.Join(folder, "Shop.app"), filepath.Join(folder, "None.app")
 	p := &phone{others: []program{{}, {info: map[string]any{"CFBundleURLTypes": []any{map[string]any{"CFBundleURLSchemes": []any{"Calendar"}}}}}}}
 	for _, c := range []struct {

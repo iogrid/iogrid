@@ -171,6 +171,11 @@ export function SendToWallet({
             <Transfer signature={seen.signature} network={network} />
           </p>
         ) : null}
+        {seen?.state === "arrived" ? (
+          <p className="mt-1 text-muted-foreground">
+            Your wallet app may not list this test token yet. The link shows the transfer: your GRID is there all the same.
+          </p>
+        ) : null}
       </div>
       {underway ? null : open && pressed.current ? (
         <Form

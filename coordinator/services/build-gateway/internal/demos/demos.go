@@ -74,6 +74,7 @@ const (
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
 	NoRoom         Reason = "no_room"        // the files of whoever pays take up all of his room
+	AppGone        Reason = "app_gone"       // the file of an app of a whole phone is not there any more
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
@@ -146,6 +147,7 @@ type Limits struct {
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
+	Apps            int64         // bytes of all apps of one phone together, when it has several: with Android they are in each save of its data
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	FreeStarts      time.Duration // in 24 hours, of a workspace, and also of a person: see freeStarts
@@ -161,7 +163,7 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
-		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
+		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20), Apps: cmp.Or(l.Apps, 150<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute), FreeStarts: cmp.Or(l.FreeStarts, time.Hour),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		SaveWithin:     cmp.Or(l.SaveWithin, 10*time.Minute),
@@ -189,6 +191,9 @@ type Options struct {
 	// Stun (host:port), which see the addresses of both. The owner of a Mac has a switch of his own.
 	Direct bool
 	Stun   []string
+	// Whole are the platforms whose phones their owners get as a whole, with a home screen and several apps. On another one such
+	// a phone opens like that of a visitor, with its oldest app and nothing else of the phone.
+	Whole  []string
 	Limits Limits
 }
 
@@ -219,6 +224,7 @@ type Service struct {
 	builds    Builds
 	log       *slog.Logger
 	on        bool
+	whole     []string // see Options
 	page      string
 	deviceURL string
 	kits      map[string][]kitFile // by the platform of the app
@@ -246,7 +252,7 @@ func New(o Options) (*Service, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, limits: o.Limits.orDefaults()}
+	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, whole: o.Whole, limits: o.Limits.orDefaults()}
 	s.calls, s.checks = make(chan struct{}, s.limits.Calls), make(chan struct{}, 2)
 	s.reads, s.keeping = make(chan struct{}, 1), make(chan struct{}, 1)
 	if !o.On {
@@ -294,7 +300,7 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA`)
+  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -322,6 +328,21 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 
+-- The apps of an owned link, see apps.go. The link itself has the oldest one.
+CREATE TABLE IF NOT EXISTS build_gateway_demo_link_apps (
+    id                TEXT PRIMARY KEY,
+    link_id           TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
+    build_id          TEXT NOT NULL,
+    artifact          TEXT NOT NULL,
+    app               TEXT NOT NULL,
+    app_id            TEXT NOT NULL,   -- what the app itself calls itself, '': nobody can read it
+    bytes             BIGINT NOT NULL,
+    not_installed     BOOLEAN NOT NULL DEFAULT FALSE, -- at the last opening
+    added_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_link_apps_link ON build_gateway_demo_link_apps (link_id);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_link_apps_build ON build_gateway_demo_link_apps (build_id);
+
 CREATE TABLE IF NOT EXISTS build_gateway_demos (
     id                 TEXT PRIMARY KEY,
     link_id            TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
@@ -347,6 +368,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ended_at           TIMESTAMPTZ,
     ends_at            TIMESTAMPTZ, -- if nothing changes. NULL: no end in sight
     ends_why           TEXT NOT NULL DEFAULT '',
+    apps               JSONB, -- of the phone of its owner, as its order has them. NULL: one for visitors, or it has no order yet
     -- For a phone that keeps its data, see owned.go.
     data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not
     data_key_sha256    BYTEA,                    -- of the key for that in its order

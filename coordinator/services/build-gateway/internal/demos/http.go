@@ -227,6 +227,9 @@ var statusOf = map[*Refusal]int{
 
 // StatusOf is the status of the answer with a Refusal. All those that are not in statusOf are 409.
 func StatusOf(no *Refusal) int {
+	if no.Code == ErrNoSuchApp.Code {
+		return http.StatusNotFound
+	}
 	for known, status := range statusOf {
 		if known.Code == no.Code {
 			return status

@@ -23,7 +23,7 @@ func TestStopped(t *testing.T) {
 		"Android says nothing":   {"", false},
 		"Android says something": {"Can't find service: activity", false},
 	} {
-		if is := stopped(one.list); is != one.want {
+		if is := stopped(one.list, home); is != one.want {
 			t.Errorf("%s: %v", name, is)
 		}
 	}

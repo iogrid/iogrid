@@ -1,6 +1,8 @@
 #!/bin/bash
 # In a machine as for Android orders, as the command of an order: bash stay.sh. The results are in out/. No key, no address of ours.
 # Made by: bash kit-android.sh --stay <folder>
+# env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 3 minutes.
+# env WHOLE=1 SHORT=1 bash stay.sh: only the page of the settings that would erase all data, about 2 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build
@@ -10,6 +12,7 @@ mkdir -p out build
   ./stay . out bash demo/run.sh
   echo "stay: exit $?"
 } 2>&1 | tee out/log.txt
+[ ! -d out/pictures ] || (cd out && tar -czf pictures.tar.gz pictures && mv pictures ../build/) # an order returns 50 files at most
 echo "=== the cases"
 grep -E '^(GOOD|BAD )' out/log.txt
 tail -2 out/log.txt

@@ -97,6 +97,10 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
   execFileSync("python3", ["-m", "zipfile", "-c", "Shop.app.zip", "Shop.app"], { cwd: tmp });
   program("coordinator/services/build-gateway", "./internal/apk/apktest/make-apk", path.join(tmp, "make-apk"));
   execFileSync(path.join(tmp, "make-apk"), [tmp, "Shop", "com.example.shop", "1.4.0", "0"]);
+  // Another app than the one above, for a phone that has several.
+  const another = path.join(tmp, "another");
+  mkdirSync(another);
+  execFileSync(path.join(tmp, "make-apk"), [another, "Cinema", "com.example.cinema", "2.0.0", "0"]);
   const results = {
     ios: { order: { artifact_paths: ["build/*.app"] }, name: "Shop.app.zip", app: readFileSync(path.join(tmp, "Shop.app.zip")) },
     // As a build without a key returns it: the machine of a demo signs it for itself.
@@ -187,7 +191,7 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
     /** What becomes of the visitors' connections: broken, or dead without a word to either end. */
     lines: front.lines,
     /** The apps in it: as a build returns them. */
-    apps: { ios: results.ios.app, android: results.android.app },
+    apps: { ios: results.ios.app, android: results.android.app, another: readFileSync(path.join(another, "unsigned.apk")) },
     stop,
     log: () => Object.values(all).map((s) => `──── ${s.name}\n${s.log()}`).join("\n"),
 

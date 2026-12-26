@@ -183,7 +183,7 @@ func TestThereAndBack(t *testing.T) {
 	p, err := keep.Open(file)
 	must(t, err)
 	defer func() { _ = p.Close() }()
-	if string(p.Signer) != "a key" || p.System != "34" || p.Things != int64(len(want)) || keep.Fits(p.Recipe, p.System, "android-1", "34") != nil {
+	if string(p.Signer) != "a key" || p.System != "34" || p.Things != int64(len(want)) || keep.Fits(p.Recipe, p.System, "34", "android-1") != nil {
 		t.Errorf("its head: %+v", p.Head)
 	}
 	to := filepath.Join(t.TempDir(), "next")
@@ -545,7 +545,7 @@ func TestVersions(t *testing.T) {
 		{"iphone-1", "34", "34", keep.ErrOther}, {"android-1", "26.5", "26.5.0", nil}, {"android-1", "26.5.1", "26.5", keep.ErrOther}, {"android-1", "26.10", "26.9", keep.ErrOther},
 		{"android-1", "26.4", "26.5", nil}, {"android-1", "26", "26.0", nil}, {"android-1", "", "34", keep.ErrUnreadable}, {"android-1", "thirty", "34", keep.ErrUnreadable},
 	} {
-		if err := keep.Fits(one.recipe, one.system, "android-1", one.ours); !errors.Is(err, one.want) || (err == nil) != (one.want == nil) {
+		if err := keep.Fits(one.recipe, one.system, one.ours, "android-1"); !errors.Is(err, one.want) || (err == nil) != (one.want == nil) {
 			t.Errorf("%+v: %v", one, err)
 		}
 	}

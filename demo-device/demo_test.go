@@ -85,17 +85,24 @@ func (s *safe) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); 
 func (s *safe) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // newWorld starts a demo with stand-ins and returns when the relay has its connection.
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T, others ...func(*settings)) *world {
 	w := &world{t: t, folder: standInsFor(t), relay: newRelay(t), ended: make(chan error, 1), log: &safe{}}
 	log.SetFlags(0)
 	log.SetOutput(w.log)
 	t.Cleanup(func() {
+		if locked := w.demo != nil && w.demo.whole == nil; locked && slices.ContainsFunc(w.calls(), func(c string) bool { return c == "screen: whole" || c == "screen: home" }) {
+			t.Error("a phone that is locked to its app opens its home screen, or iOS's edges")
+		}
 		if t.Failed() {
 			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
 		}
 	})
-	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), first: 2 * time.Second})
+	s := settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
+		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), first: 2 * time.Second}
+	for _, change := range others {
+		change(&s)
+	}
+	w.demo = newDemo(s)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()
@@ -109,7 +116,7 @@ func standInsFor(t *testing.T) string {
 	self, err := os.Executable()
 	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
 	for name := range standIns {
-		if !slices.Contains([]string{"screen", "counts", "settings", "leaves"}, name) { // that one is compiled, and these are no programs of the Mac
+		if !slices.Contains([]string{"screen", "counts", "settings", "leaves", "rests"}, name) { // that one is compiled, and these are no programs of the Mac
 			must(t, os.Symlink(self, filepath.Join(bin, name)))
 		}
 	}

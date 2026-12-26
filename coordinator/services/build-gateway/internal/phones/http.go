@@ -47,6 +47,8 @@ const (
 //	GET    .../phones/{id}
 //	PATCH  .../phones/{id}              another name
 //	DELETE .../phones/{id}              for 7 days it can be brought back
+//	POST   .../phones/{id}/apps         one more app, or a new build of one that is there
+//	DELETE .../phones/{id}/apps/{app}
 //	POST   .../phones/{id}/open         201 with a new opening, 200 with the one that goes on; the key for the page
 //	POST   .../phones/{id}/pause
 //	POST   .../phones/{id}/bring-back
@@ -80,6 +82,10 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Patch("/{id}", h.rename)
 		r.Delete("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return nil, h.Service.Delete(r.Context(), workspace, id)
+		}))
+		r.Post("/{id}/apps", h.addApp)
+		r.Delete("/{id}/apps/{app}", h.about(func(r *http.Request, workspace, id string) (any, error) {
+			return h.Service.RemoveApp(r.Context(), workspace, id, chi.URLParam(r, "app"))
 		}))
 		r.Post("/{id}/open", h.open)
 		r.Post("/{id}/pause", h.about(func(r *http.Request, workspace, id string) (any, error) {
@@ -138,6 +144,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 		"phones": all, "platforms": h.Service.Platforms(workspace),
 		// The platforms whose data is kept when a phone is paused.
 		"keeps_data": h.Service.platformsKept(),
+		// The platforms whose phones have a home screen, and as many apps as their owner puts on them.
+		"whole": platforms(h.Service.demos.Whole),
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
@@ -218,6 +226,16 @@ func (h HTTP) make(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
+}
+
+func (h HTTP) addApp(w http.ResponseWriter, r *http.Request) {
+	var body NewApp
+	if !read(w, r, &body) {
+		return
+	}
+	h.about(func(r *http.Request, workspace, id string) (any, error) {
+		return h.Service.AddApp(r.Context(), workspace, id, body)
+	})(w, r)
 }
 
 func (h HTTP) rename(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,13 +45,16 @@ func (s *Service) CreateOwned(ctx context.Context, owner auth.Identity, buildID,
 		return nil, err
 	}
 	_, nobodys := newKey() // the reference is forgotten here, so nobody can start it as a visitor
-	l := &Link{ID: newID(), BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
+	l := &Link{ID: newID(), BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
 	expires, starts, _, _ := OwnLimits{}.stored()
 	return l, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, made_with, owned)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE) RETURNING created_at`,
 			l.ID, nobodys, b.ID, owner.WorkspaceID, owner.UserID, l.Artifact, l.App, l.Platform, expires, starts, owner.KeyName).Scan(&l.CreatedAt); err != nil {
+			return err
+		}
+		if err := insertApp(ctx, tx, l.ID, OwnedApp{ID: l.ID, App: l.App, BuildID: b.ID, Artifact: l.Artifact, Bytes: found.SizeBytes, appID: app.id}); err != nil {
 			return err
 		}
 		return also(tx, l)
@@ -173,7 +177,7 @@ func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx)
 
 // EndOwned is PauseOwned for good: the link is over, nobody waits for a last save, and nothing keeps the app for it any more.
 func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
-	var build string
+	var needed []string
 	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		// Before pause, which locks the phone: see StartOwned.
 		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
@@ -183,14 +187,14 @@ func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) e
 			return err
 		}
 		return tx.QueryRow(ctx, `
-UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND owned RETURNING build_id`, link).Scan(&build)
+UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND owned
+RETURNING ARRAY(SELECT build_id FROM build_gateway_demo_link_apps WHERE link_id = $1 UNION SELECT build_id)`, link).Scan(&needed)
 	})
 	if err != nil {
 		return err
 	}
-	// The link has ended, whatever happens to the files.
-	if err := s.keep(ctx, build); err != nil && !errors.Is(err, builds.ErrNoSuchFile) {
-		s.log.Warn("the results of a build are kept too long", slog.String("build_id", build), slog.String("error", err.Error()))
+	for _, build := range needed {
+		s.unneeded(ctx, build)
 	}
 	return nil
 }
@@ -217,6 +221,9 @@ type Machine struct {
 	Ended bool
 	// Saves: it has the data, so its order goes on after the end of the visit until it says that all is saved.
 	Saves bool
+
+	link string
+	apps []listedApp // of the phone of its owner, nil for one with a single app
 }
 
 // WithMachine does f with the machine of a demo while nobody else changes the two, and keeps what f has made of Saves.
@@ -224,7 +231,7 @@ func (s *Service) WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var m Machine
 		err := tx.QueryRow(ctx, `
-SELECT data_key_sha256, status = 'ended', saves FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, demo).Scan(&m.Key, &m.Ended, &m.Saves)
+SELECT data_key_sha256, status = 'ended', saves, link_id, apps FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, demo).Scan(&m.Key, &m.Ended, &m.Saves, &m.link, &m.apps)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoDemo
 		}
@@ -252,26 +259,30 @@ type Stand struct {
 	SavesUntil *time.Time `json:"-"`
 	// Away: it has ended while its machine had no line, and nobody has heard of that since.
 	Away bool `json:"-"`
+
+	apps []listedApp // see Waits
 }
 
 // StandOf says where these demos stand, for whoever has made sure that he may know it. One that nobody
-// knows any more is left out.
-func (s *Service) StandOf(ctx context.Context, ids []string) (map[string]Stand, error) {
+// knows any more is left out. It takes more than one look, so q has to be a transaction that sees one moment: a demo that ends
+// between two of them would run and be over at once.
+func (s *Service) StandOf(ctx context.Context, q Reader, ids []string) (map[string]Stand, error) {
 	all := map[string]Stand{}
 	if len(ids) == 0 {
 		return all, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended_at + $1::interval END,
-       status = 'ended' AND EXISTS (SELECT FROM build_gateway_demo_gaps g WHERE g.demo_id = d.id AND g.back_at IS NULL)
+       status = 'ended' AND EXISTS (SELECT FROM build_gateway_demo_gaps g WHERE g.demo_id = d.id AND g.back_at IS NULL), apps
   FROM build_gateway_demos d WHERE id = ANY($2)`, s.limits.SaveWithin, ids)
 	if err != nil {
 		return nil, err
 	}
 	var id string
 	var d Stand
-	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt, &d.SavesUntil, &d.Away}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt, &d.SavesUntil, &d.Away, &d.apps}, func() error {
 		all[id] = d
+		d.apps = nil // the next row reads into its own
 		return nil
 	}); err != nil {
 		return nil, err
@@ -280,7 +291,7 @@ SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended
 		if d.State.State == Ended {
 			continue // how it ended is all that is to be known
 		}
-		st, err := s.state(ctx, id)
+		st, err := s.stateIn(ctx, q, id)
 		if errors.Is(err, ErrNoDemo) {
 			delete(all, id)
 			continue
@@ -293,6 +304,9 @@ SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended
 	}
 	return all, nil
 }
+
+// Whole says whether a phone of this platform has a home screen and more than one app for its owner, or is the one of a visitor.
+func (s *Service) Whole(platform string) bool { return slices.Contains(s.whole, platform) }
 
 // MostBytes is what an app may have.
 func (s *Service) MostBytes() int64 { return s.limits.App }
@@ -313,13 +327,14 @@ func (s *Service) Look(ctx context.Context, platform string, f io.ReadSeeker, si
 		return "", ctx.Err()
 	}
 	if platform == builds.PlatformAndroid {
-		return androidApp(f, size)
+		app, err := androidApp(f, size)
+		return app.name, err
 	}
 	app, err := simulatorApp(f, size)
 	if errors.Is(err, errNotAnApp) {
 		return "", whyNoSimulatorApp(f, size)
 	}
-	return app, err
+	return app.name, err
 }
 
 // whyNoSimulatorApp tells the app for real iPhones, which people take most often by mistake, from all other files.

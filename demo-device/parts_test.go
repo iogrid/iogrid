@@ -262,7 +262,7 @@ func TestStrokes(t *testing.T) {
 func TestQuieten(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "device", "disabled.plist")
 	const off = "\t<key>com.apple.mediaanalysisd</key>\n\t<true/>\n\t<key>com.apple.parsecd</key>\n\t<true/>\n\t<key>com.apple.parsec-fbf</key>\n\t<true/>\n"
-	must(t, quieten(file))
+	must(t, quieten(file, false))
 	first, err := os.ReadFile(file)
 	must(t, err)
 	if want := strings.Replace(noServices, "</dict>", off+"</dict>", 1); string(first) != want {
@@ -277,13 +277,13 @@ func TestQuieten(t *testing.T) {
 		"<plist version=\"1.0\">\n<dict/>\n</plist>\n": "<plist version=\"1.0\">\n<dict>\n" + off + "</dict>\n</plist>\n",
 	} {
 		must(t, os.WriteFile(file, []byte(before), 0o600))
-		must(t, quieten(file))
+		must(t, quieten(file, false))
 		if raw, _ := os.ReadFile(file); string(raw) != after {
 			t.Errorf("%q became %q", before, raw)
 		}
 	}
 	must(t, os.WriteFile(file, []byte("bplist00"), 0o600))
-	if raw, _ := os.ReadFile(file); quieten(file) == nil || string(raw) != "bplist00" {
+	if raw, _ := os.ReadFile(file); quieten(file, false) == nil || string(raw) != "bplist00" {
 		t.Error("a file that is not understood was changed")
 	}
 }

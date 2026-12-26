@@ -318,7 +318,7 @@ function CopyLink({ link }: { link: string }) {
   return (
     <div className="mt-3">
       <p className="text-muted-foreground">
-        Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.
+        Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link in the app”.
       </p>
       <Button type="button" variant="outline" className="mt-2" onClick={copy}>
         Copy the link

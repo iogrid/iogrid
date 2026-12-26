@@ -45,6 +45,12 @@ import (
 //	                                 how much longer the starts of a workspace may take in 24
 //	                                 hours than it had phones, default 60. A start is free.
 //
+//	BUILD_GATEWAY_PHONES_WHOLE       the platforms on which the phone of its owner has a home screen and as
+//	                                 many apps as he puts on it, such as android,ios. Without a value, or with
+//	                                 off, there is none: a new image alone changes no phone. On another
+//	                                 platform it opens like that of a visitor, with his oldest app. This
+//	                                 is the way back, not an older image.
+//
 // There is no setting for how long a phone runs: it runs until somebody ends it. What a link
 // allows beyond that is up to its maker, see demos.OwnLimits.
 //
@@ -57,9 +63,13 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		}
 		return func(chi.Router) {}, nil
 	}
+	whole, err := platformsOf(cmp.Or(strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PHONES_WHOLE")), "off"))
+	if err != nil {
+		refuse(logger, "BUILD_GATEWAY_PHONES_WHOLE: "+err.Error())
+	}
 	page := os.Getenv("BUILD_GATEWAY_DEMO_PAGE_URL")
 	o := demos.Options{
-		Pool: pool, Builds: svc, Logger: logger, On: on,
+		Pool: pool, Builds: svc, Logger: logger, On: on, Whole: whole,
 		PageURL: page, DeviceURL: os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"),
 		Limits: demos.Limits{
 			Orders:        int(numberEnv(logger, "BUILD_GATEWAY_DEMO_ORDERS")),
@@ -71,7 +81,6 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 			FreeStarts:    time.Duration(numberEnv(logger, "BUILD_GATEWAY_DEMO_FREE_START_MINUTES")) * time.Minute,
 		},
 	}
-	var err error
 	if o.Direct, o.Stun, err = direct(os.Getenv); err != nil {
 		refuse(logger, err.Error())
 	}
@@ -99,7 +108,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	svc.NotAnew(d.Used)
 	svc.AskAboutPhones(d)
 	go d.Run(ctx) // also when they are off: what runs has to end
-	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct))
+	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct), slog.Any("whole_phones", whole))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}

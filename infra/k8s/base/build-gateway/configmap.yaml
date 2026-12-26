@@ -25,7 +25,9 @@
 # workspaces in BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES may have an iPhone there, without it
 # the one of BUILD_GATEWAY_STATIC_WORKSPACE. BUILD_GATEWAY_DEMO_ORDERS, 1 without a value,
 # is how many phones run at once for all customers together. What people do in their phones is
-# kept from the day on which the Secret build-gateway-phones-key is there.
+# kept from the day on which the Secret build-gateway-phones-key is there. A phone has a home
+# screen and several apps on the platforms in BUILD_GATEWAY_PHONES_WHOLE, such as android,ios:
+# each comes in when it has passed on a real Mac, with a picture of its home screen.
 #
 # Builds for Android (docs/RUNBOOKS.md, 7.7) are off: an order for one is refused with
 # platform_off, and so is a link to a demo of such an app. `on` only when every pod of
@@ -56,6 +58,7 @@ data:
   WORKLOADS_SVC_URL: "http://workloads-svc.iogrid.svc.cluster.local:8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
   PROVIDERS_SVC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"
+  BUILD_GATEWAY_PHONES_WHOLE: "off"
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"
   BUILD_GATEWAY_STATIC_WORKSPACE: "18c9fd5d-2427-4335-90cb-a024da462edf"
   BUILD_GATEWAY_STATIC_USER: "a7a93576-aebb-453e-bfc5-f9c31514e9da"
