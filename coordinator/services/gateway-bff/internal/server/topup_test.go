@@ -68,6 +68,26 @@ func till(t *testing.T, m member, status int) (http.Handler, *[]heard) {
 	return r, got
 }
 
+// Who comes back from Ping without a login asks with the two ids of the address, and with both.
+func TestAPaymentWithoutALogin(t *testing.T) {
+	const id = "33333333-3333-4333-8333-333333333333"
+	const path = "/api/v1/payments/" + id + "?workspace_id="
+	h, got := till(t, member{}, 200)
+	if code := send(h, "GET", path+team, "", ""); code != 200 || len(*got) != 1 || (*got)[0].line != "GET /v1/credit/accounts/"+team+"/topups/"+id {
+		t.Errorf("%d, and billing-svc heard %+v", code, *got)
+	}
+	*got = nil
+	for _, wrong := range []string{path, path + "mine", "/api/v1/payments/mine?workspace_id=" + team} {
+		if code := send(h, "GET", wrong, "", ""); code != 400 || len(*got) != 0 {
+			t.Errorf("%s: %d, and billing-svc heard %+v", wrong, code, *got)
+		}
+	}
+	h, _ = till(t, member{}, 404)
+	if code := send(h, "GET", path+team, "", ""); code != 404 {
+		t.Errorf("an order that is none: %d", code)
+	}
+}
+
 // Only an owner or admin of a workspace buys for it, and billing-svc hears from the login who it was.
 func TestWhoMayBuyCredit(t *testing.T) {
 	const id = "33333333-3333-4333-8333-333333333333"

@@ -90,6 +90,14 @@ describe("what a customer used", () => {
     expect(screen.queryByText(/\$/)).toBeNull();
   });
 
+  it("has a line for each day, the newest first", async () => {
+    rows.push(row({ buildMinutes: "5", bucketStart: "2026-12-24T23:00:00Z" }));
+    const { container } = render(<UsageView />);
+    await screen.findByRole("heading", { name: "Each day" });
+    expect(screen.getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Dec 2610 min", "Dec 245 min"]);
+    expect([...container.querySelectorAll<HTMLElement>("li [aria-hidden]")].map((bar) => bar.style.width)).toEqual(["100%", "50%"]);
+  });
+
   it("shows a cost for the rest only, and says so", async () => {
     rows.push(traffic);
     render(<UsageView />);

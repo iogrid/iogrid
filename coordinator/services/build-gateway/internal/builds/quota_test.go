@@ -102,6 +102,21 @@ func TestQuota_UsedUp(t *testing.T) {
 	e.left(t, 0)
 }
 
+// The machine needs some seconds to end it. The minute that they begin is not charged, and the
+// usage page does not count it either.
+func TestQuota_UsedUpEndsLater(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 23*credittest.Price)
+	id := e.phone(t)
+	if _, last := e.goesOn(t, id, time.Hour); !last.Over {
+		t.Fatalf("after %s: %+v", e.ranFor(t, id), last)
+	}
+	e.clock.Advance(20 * time.Second)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 23)
+	e.left(t, 0)
+}
+
 // How long before the end it is known: with a price of half a GRID and any balance above a slice.
 func TestQuota_WarnedInTime(t *testing.T) {
 	for minutes := 12; minutes <= 31; minutes++ {

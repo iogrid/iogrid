@@ -305,6 +305,11 @@ test("he types with the keyboard in the picture, and his own comes only when he 
     await tap(x, 0.79);
     await page.waitForTimeout(150);
   }
+  // Where an iPhone has the smiley and the microphone: they are the phone's, and not our button's.
+  const touches = () => phone.said.filter((m) => m.t === "touch" && m.phase === "down").length;
+  const before = touches();
+  for (const x of [0.11, 0.87, 0.92]) await tap(x, 0.96);
+  await expect.poll(touches).toBe(before + 3);
   await page.waitForTimeout(600);
   await keep(page, "keyboard-in-the-picture");
   await dot(page).tap();

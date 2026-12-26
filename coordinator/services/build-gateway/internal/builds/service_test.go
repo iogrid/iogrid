@@ -229,7 +229,7 @@ func TestLifecycle_RunSucceed(t *testing.T) {
 	}
 	// Provider goes running.
 	fx.clock.Advance(5 * time.Second)
-	if _, err := svc.UpdateStatus(ctx, b.ID, builds.StatusRunning, "vm-booted", "", 0); err != nil {
+	if _, err := svc.UpdateStatus(ctx, b.ID, builds.StatusRunning, "vm-booted", "mac-1", 0); err != nil {
 		t.Fatalf("running update: %v", err)
 	}
 	// Append some log lines.
