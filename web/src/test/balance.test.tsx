@@ -149,6 +149,14 @@ describe("the balance", () => {
     expect(screen.getByTestId("line")).toHaveTextContent("+50 GRID");
   });
 
+  it("has that line also when nothing was booked yet", async () => {
+    books.mockResolvedValue(balance({ available: "20000000000", reserved: "30000000000", lines: [] }));
+    now.mockResolvedValue({ ...running(20n * GRID, 1), runs: [{ build_id: "a", phone: true, since: at, minutes: 1, amount: "500000000" }] });
+    render(show());
+    expect(await screen.findByTestId("runs")).toHaveTextContent("1 minute so far");
+    expect(screen.queryByTestId("line")).toBeNull();
+  });
+
   it("asks again at once when something was booked between the two answers, and only once", async () => {
     const before = balance({ available: "20000000000", reserved: "30000000000" });
     const run = { build_id: "a", phone: true, since: at, minutes: 5, amount: "2500000000" };
