@@ -15,6 +15,8 @@ import (
 type Limits struct {
 	// Source and Result are the most bytes of one file.
 	Source, Result int64
+	// PhoneSource is the most for the source of an order that we make ourselves, for a phone in the browser: up to twenty apps and our program.
+	PhoneSource int64
 	// BuildBytes and BuildFiles are the most that the results of one build may have
 	// together. The program on a Mac returns at most MaxResults files.
 	BuildBytes int64
@@ -36,7 +38,7 @@ type Limits struct {
 
 // DefaultLimits are the Limits of an installation that sets none.
 var DefaultLimits = Limits{
-	Source: 300 << 20, Result: 500 << 20, BuildBytes: 1000 << 20, BuildFiles: MaxResults,
+	Source: 300 << 20, PhoneSource: 700 << 20, Result: 500 << 20, BuildBytes: 1000 << 20, BuildFiles: MaxResults,
 	CustomerBytes: 2500 << 20, StoredBytes: 5000 << 20, OpenBuilds: 20, LogReaders: 20, List: 100,
 }
 
@@ -47,7 +49,7 @@ func (l Limits) orDefaults() Limits {
 	share := func(all int64) int64 { return max(0, min(all/5*2, all-result)) }
 	return Limits{
 		CustomerApps: cmp.Or(l.CustomerApps, share(customer)), StoredApps: cmp.Or(l.StoredApps, share(stored)),
-		Source: cmp.Or(l.Source, d.Source), Result: result,
+		Source: cmp.Or(l.Source, d.Source), PhoneSource: max(cmp.Or(l.PhoneSource, d.PhoneSource), l.Source), Result: result,
 		BuildBytes: cmp.Or(l.BuildBytes, d.BuildBytes), BuildFiles: cmp.Or(l.BuildFiles, d.BuildFiles),
 		CustomerBytes: customer, StoredBytes: stored,
 		OpenBuilds: cmp.Or(l.OpenBuilds, d.OpenBuilds), LogReaders: cmp.Or(l.LogReaders, d.LogReaders),

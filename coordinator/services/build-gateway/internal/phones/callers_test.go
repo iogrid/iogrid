@@ -38,7 +38,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		}, "Authorization", workload.GatewayBFF)
 		return nil
 	})
-	if inside != 10 {
-		t.Errorf("%d routes for gateway-bff, and the list at Mount has 10", inside)
+	if inside != 12 {
+		t.Errorf("%d routes for gateway-bff, and the list at Mount has 12", inside)
 	}
 }

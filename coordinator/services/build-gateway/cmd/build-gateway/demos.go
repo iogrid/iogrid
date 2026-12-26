@@ -45,6 +45,10 @@ import (
 //	                                 how much longer the starts of a workspace may take in 24
 //	                                 hours than it had phones, default 60. A start is free.
 //
+//	BUILD_GATEWAY_PHONES_WHOLE       on (default) or off: the phone of its owner has a home screen and as
+//	                                 many apps as he puts on it. Off, it opens like that of a visitor,
+//	                                 with his oldest app. This is the way back, not an older image.
+//
 // There is no setting for how long a phone runs: it runs until somebody ends it. What a link
 // allows beyond that is up to its maker, see demos.OwnLimits.
 //
@@ -59,7 +63,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	}
 	page := os.Getenv("BUILD_GATEWAY_DEMO_PAGE_URL")
 	o := demos.Options{
-		Pool: pool, Builds: svc, Logger: logger, On: on,
+		Pool: pool, Builds: svc, Logger: logger, On: on, OneApp: !offOn(logger, "BUILD_GATEWAY_PHONES_WHOLE"),
 		PageURL: page, DeviceURL: os.Getenv("BUILD_GATEWAY_DEMO_DEVICE_URL"),
 		Limits: demos.Limits{
 			Orders:        int(numberEnv(logger, "BUILD_GATEWAY_DEMO_ORDERS")),
@@ -99,7 +103,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	svc.NotAnew(d.Used)
 	svc.AskAboutPhones(d)
 	go d.Run(ctx) // also when they are off: what runs has to end
-	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct))
+	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct), slog.Bool("whole_phones", on && !o.OneApp))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
@@ -117,6 +121,11 @@ func onOff(logger *slog.Logger, name string) bool {
 	}
 	refuse(logger, name+" must be on or off")
 	return false
+}
+
+// offOn reads a switch that is on without a word.
+func offOn(logger *slog.Logger, name string) bool {
+	return strings.TrimSpace(os.Getenv(name)) == "" || onOff(logger, name)
 }
 
 // usualStun are free, and promise nothing: without them all goes through demo-gateway.

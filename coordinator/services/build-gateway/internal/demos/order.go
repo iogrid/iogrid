@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,10 @@ const (
 	// And these two for a phone that keeps its data (docs/contracts/phones-v1).
 	envData    = "PHONE_DATA_URL"
 	secretData = "PHONE_KEY"
+	// And these two for the phone of its owner, which has more than one app and a home screen: see apps.go.
+	envHome = "DEMO_HOME"
+	envApps = "DEMO_APPS"
+	appList = "app/apps.json"
 	// The kit is a script and a few small programs.
 	kitFiles = 1000
 	kitBytes = 64 << 20
@@ -40,6 +45,13 @@ const (
 
 // appPath is where the app lies in the source of the order.
 var appPath = map[string]string{builds.PlatformIOS: "app/app.zip", builds.PlatformAndroid: "app/app.apk"}
+
+// sourceFile is a file in the source of an order beside the kit.
+type sourceFile struct {
+	name string
+	size int64
+	open func() (io.ReadCloser, error)
+}
 
 // kitFile is a file of the program for the device.
 type kitFile struct {
@@ -87,11 +99,11 @@ func readKit(raw []byte) ([]kitFile, error) {
 	return files, nil
 }
 
-// writeSource writes the source of an order: the kit, and the app at its path. The same input always
+// writeSource writes the source of an order: the kit, and what the phone shall have. The same input always
 // gives the same bytes, because the checksum has to be known before the first of them is
 // sent, and a second try has to send the same.
-func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size int64) error {
-	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // the app is a zip already
+func writeSource(w io.Writer, kit []kitFile, files []sourceFile) error {
+	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // an app is a zip already
 	if err != nil {
 		return err
 	}
@@ -115,8 +127,16 @@ func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size i
 			return err
 		}
 	}
-	if err := put(appAt, 0o644, size, app); err != nil {
-		return err
+	for _, f := range files {
+		body, err := f.open()
+		if err != nil {
+			return err
+		}
+		err = put(f.name, 0o644, f.size, body)
+		_ = body.Close()
+		if err != nil {
+			return err
+		}
 	}
 	return errors.Join(t.Close(), z.Close())
 }
@@ -124,6 +144,8 @@ func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size i
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
 	id, link, workspace, user, key, build, artifact, platform, order, dataURL string
+	// apps are those of the phone of its owner. A demo without any shows the one of its link, and nothing else of the phone.
+	apps []listedApp
 }
 
 // turn is the place of a demo d in the line: the makers take turns. Those of one workspace are one
@@ -147,6 +169,7 @@ const turn = `LATERAL (SELECT
 func (s *Service) claim(ctx context.Context) (c claimed, ok bool, err error) {
 	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		var busy int
+		var owned bool
 		if err := tx.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_demos
  WHERE status <> 'ended' AND (order_id IS NOT NULL OR claimed_until > now())
@@ -154,12 +177,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url
+SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url, d.apps, l.owned
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL, &c.apps, &owned)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -167,7 +190,12 @@ SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.ar
 			return err
 		}
 		ok = true
-		_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET claimed_until = now() + $2::interval WHERE id = $1`, c.id, s.limits.claim)
+		if owned && c.order == "" { // a second try has to send what the first one said
+			if c.apps, err = s.wholePhone(ctx, tx, c.link); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET claimed_until = now() + $2::interval, apps = $3 WHERE id = $1`, c.id, s.limits.claim, orNull(c.apps))
 		return err
 	})
 	return c, ok, err
@@ -180,38 +208,22 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 	if kit == nil {
 		return ErrOff
 	}
-	b, err := s.builds.Get(ctx, c.workspace, c.build)
+	files, err := s.filesOf(ctx, c)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(b.Artifacts, func(a builds.Artifact) bool { return a.Name == c.artifact })
-	if i < 0 {
-		return ErrAppGone
-	}
-	size := b.Artifacts[i].SizeBytes
 	if c.order == "" {
 		if c.order, err = s.submit(ctx, c); err != nil || c.order == "" {
 			return err
 		}
 	}
-	source := func(w io.Writer) error {
-		_, f, err := s.builds.OpenResult(ctx, c.workspace, c.build, c.artifact)
-		if errors.Is(err, builds.ErrNoSuchFile) {
-			return ErrAppGone
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		return writeSource(w, kit, appPath[c.platform], f, size)
-	}
 	sum := sha256.New()
 	n := counter{Writer: sum}
-	if err := source(&n); err != nil {
+	if err := writeSource(&n, kit, files); err != nil {
 		return err
 	}
 	r, w := io.Pipe()
-	go func() { w.CloseWithError(source(w)) }()
+	go func() { w.CloseWithError(writeSource(w, kit, files)) }()
 	_, err = s.builds.PutDemoSource(ctx, c.workspace, c.order, hex.EncodeToString(sum.Sum(nil)), n.n, r)
 	_ = r.CloseWithError(io.ErrClosedPipe) // whatever was not read
 	if err != nil {
@@ -219,6 +231,54 @@ func (s *Service) order(ctx context.Context, c claimed) error {
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE build_gateway_demos SET ordered_at = COALESCE(ordered_at, now()) WHERE id = $1`, c.id)
 	return err
+}
+
+// filesOf are the files of an order beside the kit: the app of a link, or the apps of the phone of its owner and their list.
+func (s *Service) filesOf(ctx context.Context, c claimed) ([]sourceFile, error) {
+	app := func(build, artifact, at string) (sourceFile, error) {
+		b, err := s.builds.Get(ctx, c.workspace, build)
+		if err != nil {
+			return sourceFile{}, err
+		}
+		i := slices.IndexFunc(b.Artifacts, func(a builds.Artifact) bool { return a.Name == artifact })
+		if i < 0 {
+			return sourceFile{}, ErrAppGone
+		}
+		return sourceFile{name: at, size: b.Artifacts[i].SizeBytes, open: func() (io.ReadCloser, error) {
+			_, f, err := s.builds.OpenResult(ctx, c.workspace, build, artifact)
+			if errors.Is(err, builds.ErrNoSuchFile) {
+				return nil, ErrAppGone
+			}
+			return f, err
+		}}, nil
+	}
+	if len(c.apps) == 0 {
+		f, err := app(c.build, c.artifact, appPath[c.platform])
+		return []sourceFile{f}, err
+	}
+	type entry struct {
+		File string `json:"file"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	var files []sourceFile
+	var list []entry
+	for i, a := range c.apps {
+		f, err := app(a.Build, a.Artifact, pathOf(c.platform, i))
+		if err != nil {
+			return nil, err
+		}
+		files, list = append(files, f), append(list, entry{File: f.name, ID: a.AppID, Name: a.App})
+	}
+	body, err := json.Marshal(list)
+	return append(files, sourceFile{name: appList, size: int64(len(body)), open: func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(body)), nil
+	}}), err
+}
+
+// pathOf is where the app number i of the phone of its owner lies in the source.
+func pathOf(platform string, i int) string {
+	return fmt.Sprintf("app/%d%s", i+1, path.Ext(appPath[platform]))
 }
 
 type counter struct {
@@ -255,6 +315,9 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	env := map[string]string{
 		envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
 		envLimit: strconv.Itoa(builds.NoTimeLimit),
+	}
+	if len(c.apps) > 0 {
+		env[envApp], env[envApps], env[envHome] = pathOf(c.platform, 0), appList, "1"
 	}
 	secrets := map[string]string{secretKey: key}
 	var dataHash []byte

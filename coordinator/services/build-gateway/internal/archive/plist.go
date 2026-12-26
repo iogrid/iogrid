@@ -59,6 +59,16 @@ func (r *room) take(n int) error {
 	return nil
 }
 
+// BundleID is the identifier that this Info.plist of an app names, or "" when nobody can read one there.
+func BundleID(infoList []byte) string {
+	left := room(usual.values)
+	l, _ := readList(infoList, &left)
+	if id := l.text("CFBundleIdentifier"); isBundleID(id) {
+		return id
+	}
+	return ""
+}
+
 // readList reads a property list in one of the two forms of today and takes the memory for
 // its values from r.
 func readList(b []byte, r *room) (list, error) {

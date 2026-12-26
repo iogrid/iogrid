@@ -1820,7 +1820,7 @@ func TestTidy(t *testing.T) {
 func TestEnsureSchema_ManyAtOnce(t *testing.T) {
 	e := newEnv(t)
 	for range 10 {
-		e.sql(`DROP TABLE build_gateway_demo_gaps, build_gateway_demos, build_gateway_demo_links`)
+		e.sql(`DROP TABLE build_gateway_demo_gaps, build_gateway_demos, build_gateway_demo_link_apps, build_gateway_demo_links`)
 		var wg sync.WaitGroup
 		for range 5 {
 			s := e.pod()

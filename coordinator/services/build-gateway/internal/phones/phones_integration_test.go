@@ -54,6 +54,9 @@ type env struct {
 	off       bool // demos are switched off
 	noAndroid bool
 	places    int // for phones at a time; 0 is the default, one
+	oneApp    bool
+	appsMost  int64 // of all apps of a phone together
+	noKeep    bool  // the results of a build cannot be kept
 
 	data    *s3artifact.InMemory // of the phones
 	real    s3artifact.Storage   // in its place
@@ -96,8 +99,8 @@ func newEnv(t *testing.T) *env {
 func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
-		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places},
+		Pool: e.pool, Builds: keeper{e.builds, e.noKeep}, On: !e.off, OneApp: e.oneApp, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
+		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places, Apps: e.appsMost},
 	}
 	if e.noAndroid {
 		o.KitAndroid = nil
@@ -726,7 +729,7 @@ type failing struct {
 	why error
 }
 
-func (f failing) KeepApp(context.Context, string) error { return f.why }
+func (f failing) KeepApps(context.Context, string, demos.Also) error { return f.why }
 
 // The app cannot be kept: then there is no phone that would be broken tomorrow.
 func TestMake_WithoutItsApp(t *testing.T) {

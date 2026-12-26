@@ -718,8 +718,8 @@ func (s *Service) alive(place string) (stop func()) {
 }
 
 // Done takes the word of a machine that its phone is off, and that nothing more comes. why says that the end of the opening is in
-// no save. The owner may open the phone again at once.
-func (s *Service) Done(ctx context.Context, phone string, number int64, key string, last int64, why string) error {
+// no save, and apps what happened to an app of the phone (demos.AppsDone). The owner may open the phone again at once.
+func (s *Service) Done(ctx context.Context, phone string, number int64, key string, last int64, why string, apps map[string]string) error {
 	if last < 0 || !whys[why] {
 		return ErrBody
 	}
@@ -727,13 +727,23 @@ func (s *Service) Done(ctx context.Context, phone string, number int64, key stri
 	if err != nil {
 		return err
 	}
+	var let []string
 	err = s.demos.WithMachine(ctx, o.demo, func(tx pgx.Tx, m *demos.Machine) error {
-		o, err = lookLocked(ctx, tx, phone, number)
-		if err != nil {
+		// Once without the lock of the phone: that comes after the one of its apps, as everywhere.
+		if o, err = look(ctx, tx, phone, number); err != nil {
 			return err
 		}
 		if o.done && sameKey(key, o.key) {
 			return nil // the answer was lost
+		}
+		if err := o.may(key); err != nil {
+			return err
+		}
+		if let, err = s.demos.AppsDone(ctx, tx, m, apps, s.oldest(ctx, phone, true)); err != nil {
+			return err
+		}
+		if o, err = lookLocked(ctx, tx, phone, number); err != nil {
+			return err
 		}
 		if err := o.may(key); err != nil {
 			return err
@@ -748,6 +758,11 @@ UPDATE build_gateway_phone_openings SET done_at = now(), why = CASE WHEN $3 = ''
 	}
 	if err != nil || o.done {
 		return err
+	}
+	for _, build := range let {
+		if err := s.demos.KeepApp(ctx, build); err != nil && !errors.Is(err, demos.ErrAppGone) {
+			s.log.WarnContext(ctx, "the file of a removed app is kept too long", "phone_id", phone, "build_id", build, "err", err)
+		}
 	}
 	switch {
 	case why == unreadable, why == otherSystem:
