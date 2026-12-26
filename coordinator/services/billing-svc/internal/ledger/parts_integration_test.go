@@ -665,3 +665,27 @@ func TestTheBooksOfAPhone(t *testing.T) {
 		})
 	}
 }
+
+// Slices of two phones, and the end of one of them, go out together: each with its own number.
+func TestTwoPhonesInOnePayout(t *testing.T) {
+	l := paying(t, 1, 1000, 1000)
+	a, b := l.earningPhone(t, 100), l.earningPhone(t, 100)
+	b.owner = a.owner
+	l.setUsable(t, a.owner, newWallet())
+	l.slices(t, a, 1)
+	l.slices(t, b, 1)
+	if _, err := l.Extend(t.Context(), a.id, a.ws, 2, 30, a.used(15)); err != nil {
+		t.Fatal(err)
+	}
+	l.closed(t, b.id, b.ws, b.ran(9))
+	if _, err := l.Extend(t.Context(), a.id, a.ws, 3, 40, a.used(25)); err != nil {
+		t.Fatal(err)
+	}
+	l.day(t)
+	p := l.one(t, a.owner)
+	if p.Amount != owners(34) || len(p.Builds) != 5 {
+		t.Errorf("the payout: %+v", p)
+	}
+	l.pay(t, p)
+	l.shows(t, a.owner, Sum{2, owners(34)}, map[string]Sum{Paid: {2, owners(34)}})
+}

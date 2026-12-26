@@ -355,3 +355,68 @@ func TestEarn_ItsMacStops(t *testing.T) {
 		t.Errorf("he has %+v, want %+v", got, want)
 	}
 }
+
+// The phone on somebody's own Mac ends while its first slice still asks whose Mac it is, and at
+// that moment the end gets no answer to the same question. The slice stores the owner on a phone
+// that has ended, and the end still takes nothing.
+func TestEarn_OnHisOwnMacEndsWhileASliceAsks(t *testing.T) {
+	for name, lost := range map[string]bool{"billing-svc answers": false, "the first close is lost": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			var id string
+			asked := 0
+			e.owner = func(context.Context, string) (string, error) {
+				switch asked++; asked {
+				case 1: // the slice
+					e.report(t, id, builds.StatusSucceeded, 0)
+					return buyer, nil
+				case 2: // its end
+					return "", errors.New("providers-svc is away")
+				}
+				return buyer, nil
+			}
+			const have = 100 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id = e.phoneOf(t, buyer)
+			e.clock.Advance(6 * time.Minute)
+			if lost {
+				n := 0
+				e.credit.Lose(func(step, _ string, done bool) error {
+					if step == credittest.Close && done {
+						if n++; n == 1 {
+							return errors.New("connection reset")
+						}
+					}
+					return nil
+				})
+			}
+			if _, err := e.gateway().Renew(bg, e.stored(t, id)); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				e.clock.Advance(2 * time.Minute)
+				e.reconcile(t, id)
+			}
+			b, h := e.stored(t, id), e.credit.Hold(id)
+			if h.Open || h.Charged != 0 || h.Earned != nil || b.Hold.End != builds.EndOwn || b.SettleDue != nil || len(e.credit.Alarms()) != 0 {
+				t.Errorf("%+v, the build %+v, due %v, alarms %q", h, b.Hold, b.SettleDue, e.credit.Alarms())
+			}
+			e.left(t, have)
+		})
+	}
+}
+
+// A phone waits for its Mac before it begins: the wait is never charged, by no slice.
+func TestEarn_NotForTheWait(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	id := e.orderOf(t, buyer)
+	e.clock.Advance(40 * time.Minute)
+	e.report(t, id, builds.StatusRunning, 0)
+	e.runs(t, id, 13*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 11 {
+		t.Errorf("after 13 minutes: %+v", h)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 13)
+}

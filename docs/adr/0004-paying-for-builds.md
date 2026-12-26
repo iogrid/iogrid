@@ -121,7 +121,7 @@ exactly this time**, source and results included (#887).
 | the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free. A phone starts nowhere else: see the next two rows |
 | the same silence, for a phone | what its slices have charged stays charged: the full minutes until the last slice, of the silent time too. What came after that slice is free. An operator can give back the slices too (`refund`, for the parts that are in no payout yet) |
 | the program says that it was stopped, for a phone | every started minute until then: that is the end of the phone |
-| cancelled after `running` | until the last sign of life of the Mac |
+| cancelled after `running` | until the last sign of life of the Mac. A phone at least what its slices have charged: when the program of the Mac had been silent for some minutes before, up to 14 minutes more |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
 | the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order. A phone gives it back at its first slice (section 4) |
 
