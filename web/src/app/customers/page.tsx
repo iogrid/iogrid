@@ -33,7 +33,7 @@ const PHONE = [
   },
   {
     title: "Keep it",
-    body: "The phone stays until you delete it. While it is paused it costs nothing. What you do inside the app is not kept yet: each time the app starts fresh.",
+    body: "The phone stays until you delete it. While it is paused it costs nothing. Its card says whether what you do in it is saved.",
   },
 ];
 
