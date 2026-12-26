@@ -1,0 +1,217 @@
+import type { LedgerLine } from "@/design";
+import { nameOf, type TopUp } from "@/components/balance/shop";
+import type { BalanceLine, CustomerCredit } from "@/lib/types";
+import { dayOf, dollars, many, monthOf, whenOf } from "./words";
+
+/** So many lines of each kind the server gives at most. A kind that is full may have older ones. */
+const FULL = 50;
+
+const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
+const utcDay = (iso: string) => iso.slice(0, 10);
+
+/**
+ * Below this line the list may have gaps: older lines of a kind exist that it does not hold.
+ * Undefined: the list holds everything.
+ */
+function gapBelow(lines: BalanceLine[]): number | undefined {
+  const oldest = ["usual", "storage", "earned"].flatMap((kind) => {
+    const of = lines.filter((l) => kindOf(l) === kind);
+    return of.length >= FULL ? [Math.min(...of.map((l) => l.id))] : [];
+  });
+  return oldest.length ? Math.max(...oldest) : undefined;
+}
+
+/** The list holds everything there has ever been. */
+export const goesBack = (lines: BalanceLine[]) => gapBelow(lines) === undefined;
+
+/**
+ * What somebody had after each line. The books are the sum of all lines, so it is counted back from what
+ * he has now. Null where that is not known: below a gap; and below what his Mac earned, for the rest of that
+ * day, because that line is the sum of a day whose hours are not told.
+ */
+export function thenHad(lines: BalanceLine[], has: bigint): Map<number, bigint | null> {
+  const gap = gapBelow(lines);
+  const then = new Map<number, bigint | null>();
+  let rest = has;
+  let summed = "";
+  for (const line of lines) {
+    const known = (gap === undefined || line.id >= gap) && utcDay(line.at) !== summed;
+    then.set(line.id, known ? rest : null);
+    rest -= BigInt(line.amount);
+    if (line.kind === "earned") summed = utcDay(line.at);
+  }
+  return then;
+}
+
+export interface Names {
+  /** The name of his Mac, when he has one and no other. */
+  mac?: string;
+  /** Where the receipt of a purchase is. */
+  receipt: (topup: string) => string;
+}
+
+/** What a line is, and what there is to say about it. */
+export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, string?] {
+  const minutes = many(l.minutes ?? 0, "minute");
+  const wallet = l.ends_in ? `The wallet that ends in ${l.ends_in}.` : undefined;
+  switch (l.kind) {
+    case "topup":
+      return ["Bought", "Paid with Ping."];
+    case "grant":
+      return ["A present", "From ioGrid."];
+    case "takeback":
+      return ["Money back", "You got this payment back."];
+    case "refund":
+      return [l.phone ? "A phone" : "An app", "Given back to you."];
+    case "close":
+      return l.phone ? ["A phone", `Open for ${minutes}.`] : ["An app", `Built for ${minutes}.`];
+    case "storage":
+      return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
+    case "send":
+      return [
+        l.ends_in ? "Sent to a wallet" : "Sent",
+        [wallet, l.state === "on_its_way" ? "On its way." : ""].filter(Boolean).join(" ") || undefined,
+      ];
+    case "send_back":
+      return ["Came back", ["It did not arrive.", l.reason ? `${l.reason}.` : "", wallet].filter(Boolean).join(" ")];
+    case "earned": {
+      const what = [l.builds ? many(l.builds, "app") : "", l.phones ? many(l.phones, "phone") : ""].filter(Boolean);
+      return [names.mac ?? "Your Mac", what.length ? `Worked for ${what.join(" and ")}.` : undefined];
+    }
+    default:
+      return ["Changed"];
+  }
+}
+
+export interface Line extends LedgerLine {
+  /** When it was, to put it into its month. */
+  at: string;
+  kind: string;
+  /** Of a send, or of one that came back. */
+  signature?: string;
+  reason?: string;
+}
+
+/** The days that a phone was kept, with nothing between them, are one line. */
+function daysTogether(lines: Line[]): Line[] {
+  const all: (Line & { days?: number })[] = [];
+  for (const line of lines) {
+    const last = all.at(-1);
+    if (line.kind === "storage" && last?.kind === "storage") {
+      const days = (last.days ?? 1) + 1;
+      all[all.length - 1] = {
+        ...last,
+        days,
+        amount: last.amount + line.amount,
+        more: `Kept for ${days} days.`,
+      };
+    } else {
+      all.push(line);
+    }
+  }
+  return all;
+}
+
+/** Everything that has changed the balance, newest first. */
+export function history({
+  lines,
+  has,
+  topups,
+  names,
+}: {
+  lines: BalanceLine[];
+  /** The sum of the books: what is free and what is set aside. */
+  has: bigint;
+  topups: TopUp[];
+  names: Names;
+}): Line[] {
+  const then = thenHad(lines, has);
+  const bought = new Map(topups.map((t) => [t.id, t]));
+  const all: Line[] = lines.map((l) => {
+    const [name, about] = title(l, names);
+    const top = l.topup ? bought.get(l.topup) : undefined;
+    return {
+      id: String(l.id),
+      kind: l.kind,
+      at: l.at,
+      amount: BigInt(l.amount),
+      then: then.get(l.id) ?? null,
+      title: name,
+      more: l.kind === "topup" && top ? `${dollars(top.price, top.currency)}, paid with Ping.` : about,
+      when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
+      link: l.kind === "topup" && l.topup ? { href: names.receipt(l.topup), word: "receipt" } : undefined,
+      signature: l.signature,
+      reason: l.reason,
+    };
+  });
+  // A purchase from before the oldest line of the list is not lost: it stands where its day is.
+  const told = new Set(lines.map((l) => l.topup));
+  for (const t of topups) {
+    if (told.has(t.id) || BigInt(t.added) <= 0n || nameOf(t) !== "In your balance") continue;
+    const line: Line = {
+      id: `order-${t.id}`,
+      kind: "topup",
+      at: t.created_at,
+      amount: BigInt(t.added),
+      then: null,
+      title: "Bought",
+      more: `${dollars(t.price, t.currency)}, paid with Ping.`,
+      when: whenOf(t.created_at),
+      link: { href: names.receipt(t.id), word: "receipt" },
+    };
+    const place = all.findIndex((l) => l.at < line.at);
+    if (place < 0) all.push(line);
+    else all.splice(place, 0, line);
+  }
+  return daysTogether(all);
+}
+
+export interface Month {
+  name: string;
+  lines: Line[];
+  /** What came and what went in it. Only of a month of which every line is there. */
+  sums?: { came: bigint; went: bigint };
+}
+
+/** The history by months. */
+export function months(lines: Line[], books: BalanceLine[]): Month[] {
+  const gap = gapBelow(books);
+  const until = gap === undefined ? undefined : books.find((l) => l.id === gap)?.at;
+  const all: Month[] = [];
+  for (const line of lines) {
+    const name = monthOf(line.at);
+    if (all.at(-1)?.name === name) all.at(-1)!.lines.push(line);
+    else all.push({ name, lines: [line] });
+  }
+  return all.map((month) => {
+    const whole = until === undefined || (monthOf(until) !== month.name && month.lines[0].at > until);
+    if (!whole) return month;
+    const came = month.lines.reduce((sum, l) => (l.amount > 0n ? sum + l.amount : sum), 0n);
+    const went = month.lines.reduce((sum, l) => (l.amount < 0n ? sum - l.amount : sum), 0n);
+    return { ...month, sums: { came, went } };
+  });
+}
+
+/** What runs right now, before it is in the books: so much of it is used so far. */
+export function running(now: CustomerCredit | null, has: bigint, books: bigint): Line[] {
+  const runs = now?.runs ?? [];
+  const used = runs.reduce((sum, r) => sum + BigInt(r.amount), 0n);
+  // Only when the two answers are of the same moment, what he had after it is known too.
+  const fits = books - used === has;
+  let then = has;
+  return runs.map((run) => {
+    const amount = -BigInt(run.amount);
+    const line: Line = {
+      id: `run-${run.build_id}`,
+      kind: "run",
+      at: new Date().toISOString(),
+      amount,
+      then: fits ? then : null,
+      title: run.phone ? "A phone" : "An app",
+      more: `${run.phone ? "Open" : "Being built"} for ${many(run.minutes, "minute")} so far.`,
+      when: "Now",
+    };
+    then -= amount;
+    return line;
+  });
+}

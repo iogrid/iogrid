@@ -1,0 +1,225 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { Route } from "next";
+
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import { atMost, Button, Decide, Foot, Head, short } from "@/design";
+import { ApiError, browserApi } from "@/lib/api";
+import { howLong } from "@/lib/phones";
+import { useLate } from "@/lib/use-late";
+import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { sumOf, useWallet } from "@/lib/wallet";
+import { PATH, useShop, type Shop, type TopUp } from "./shop";
+import { dollars } from "./words";
+
+/** After so long without a key we say what is wrong with a number. */
+const TYPED = 600;
+/** The amounts with a button of their own, in whole GRID, and the one that stands there at first. */
+const AMOUNTS = [25, 50, 100, 250];
+const FIRST = 100;
+
+/** "1,000" and "1 000" are a thousand. "10.5" and "1,5" are no whole number: null. */
+export function whole(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d+$/.test(t) && !/^\d{1,3}([,\s'’]\d{3})+$/.test(t)) return null;
+  return Number(t.replace(/\D/g, ""));
+}
+
+const plain = (n: number) => n.toLocaleString("en-US");
+
+/** What is wrong with a number, or nothing. */
+function wrong(text: string, shop: Shop): string {
+  const units = whole(text);
+  if (units === null) return `Write a number from ${plain(shop.min_units)} to ${plain(shop.max_units)}.`;
+  if (units < shop.min_units) return `From ${plain(shop.min_units)} GRID on.`;
+  if (units > shop.max_units) return `${plain(shop.max_units)} GRID at a time. You can buy as often as you like.`;
+  return "";
+}
+
+/** How many, what it costs, what he has then: and one button that leads to Ping's page. */
+export function Buy({ units }: { units?: number }) {
+  const { id, error } = useWorkspace();
+  const link = useWorkspaceLink();
+  return (
+    <main id="page" tabIndex={-1} className="io has-bar has-decide outline-none">
+      <Head title="Buy GRID" back={{ href: link("/balance"), word: "Balance" }}>
+        {id ? <Shelf key={id} workspace={id} units={units} /> : error ? <WorkspaceNotice error={error} /> : <p className="soft">One moment.</p>}
+      </Head>
+      <Foot />
+    </main>
+  );
+}
+
+function Shelf({ workspace, units }: { workspace: string; units?: number }) {
+  const { shop, failed, again } = useShop(workspace);
+  const late = useLate(!shop && !failed);
+  const link = useWorkspaceLink();
+  const open = shop?.topups.find((t) => t.state === "waiting");
+  const checking = shop?.topups.find((t) => t.state === "checking");
+  return (
+    <div data-testid="buy-tokens" style={{ marginTop: "1.75rem" }}>
+      {open || checking ? (
+        <p className="key" data-testid="open-order" style={{ marginBottom: 20 }}>
+          {open
+            ? `You have an order of ${short(BigInt(open.amount))} GRID that is not paid yet.`
+            : `Your payment for ${short(BigInt(checking!.amount))} GRID is on its way.`}{" "}
+          <Link href={link("/balance") as Route}>See it</Link>
+        </p>
+      ) : null}
+      {shop?.sells ? (
+        <Order workspace={workspace} shop={shop} first={units} ordered={again} />
+      ) : shop?.broken ? (
+        <p role="status" className="lead">
+          GRID cannot be bought right now, for something is wrong with our connection to Ping. We know about it. What you have
+          paid already is not lost: it comes as soon as the connection is back. Do not pay a second time.
+        </p>
+      ) : shop ? (
+        <p className="lead">There is nothing to buy here. Only whoever looks after this balance can buy for it.</p>
+      ) : !failed ? (
+        <p role="status" className="soft">
+          {late ? "We cannot reach ioGrid. We try again by ourselves." : "One moment."}
+        </p>
+      ) : null}
+      <p role="status" className={failed ? "soft" : "vh"}>
+        {failed ? "Your purchases cannot be read right now. Nothing is lost, and this page keeps trying." : ""}
+      </p>
+    </div>
+  );
+}
+
+function Order({ workspace, shop, first, ordered }: { workspace: string; shop: Shop; first?: number; ordered: () => void }) {
+  // Kept until there is an answer: a second press, or one more try after a lost
+  // connection, is the same purchase.
+  const [id, setId] = React.useState(() => crypto.randomUUID());
+  const [text, setText] = React.useState(() => String(Math.min(Math.max(first ?? FIRST, shop.min_units), shop.max_units)));
+  const [busy, setBusy] = React.useState(false);
+  // What our service said about the last press.
+  const [error, setError] = React.useState("");
+  // What is wrong with the number is said when he has stopped typing, not at his first key.
+  const [told, setTold] = React.useState(false);
+  const field = React.useRef<HTMLInputElement>(null);
+  const has = sumOf(useWallet()).all;
+
+  const mistake = wrong(text, shop);
+  React.useEffect(() => {
+    if (told || !text.trim()) return;
+    const timer = setTimeout(() => setTold(true), TYPED);
+    return () => clearTimeout(timer);
+  }, [told, text]);
+  const units = mistake ? 0 : (whole(text) ?? 0);
+  const price = units ? dollars(units * shop.unit_price, shop.currency) : "";
+  const says = told ? mistake : "";
+  const then = has === null || !units ? undefined : has + BigInt(shop.unit) * BigInt(units);
+
+  function write(value: string) {
+    setText(value);
+    setTold(false);
+    setError("");
+  }
+
+  async function buy(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (mistake) {
+      setTold(true);
+      field.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units });
+      setId(crypto.randomUUID());
+      ordered();
+      if (top.pay_at) window.location.assign(top.pay_at);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) {
+        setError("There is no answer right now. Nothing was charged. Try again in a moment: it stays one purchase.");
+        return;
+      }
+      setId(crypto.randomUUID()); // that one is over: the next press is a new one
+      ordered();
+      setError(
+        e.code === "other_content"
+          ? "Your last try has arrived after all, with the number that stood here then. You find it on the page Balance."
+          : `${e.message}.`.replace(/\.\.$/, "."),
+      );
+    } finally {
+      // Also when the page of Ping opens: the browser may bring this one back as it was.
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={buy} noValidate className="two" style={{ marginTop: 0 }}>
+      <div>
+        <label className="buyn" htmlFor="tokens">
+          <span className="vh">
+            How many GRID, {plain(shop.min_units)} to {plain(shop.max_units)}
+          </span>
+          <input
+            ref={field}
+            id="tokens"
+            className="num"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={String(shop.max_units).length + 1}
+            value={text}
+            onChange={(e) => write(e.target.value)}
+            style={{ "--d": Math.max(1, text.length) } as React.CSSProperties}
+            aria-invalid={says !== ""}
+            aria-describedby="tokens-sum"
+          />
+          <span className="gu" aria-hidden="true">
+            GRID
+          </span>
+        </label>
+        <p id="tokens-sum" role="status" className={says ? "h3 no" : "h3"}>
+          {says || price || " "}
+        </p>
+        <div className="chips" style={{ marginTop: "1.25rem" }}>
+          {AMOUNTS.filter((n) => n >= shop.min_units && n <= shop.max_units).map((n) => (
+            <Button key={n} look="line" small aria-pressed={units === n} aria-label={`${n} GRID`} onClick={() => write(String(n))}>
+              {n}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="card">
+        {units && shop.unit_minutes > 0 ? (
+          <p>
+            Enough for at least <b>{howLong(BigInt(units * shop.unit_minutes))}</b> with a phone.
+          </p>
+        ) : null}
+        <p className="soft" style={{ marginTop: 8 }}>
+          {then !== undefined ? (
+            <>
+              Then you have <b className="num">{atMost(then)} GRID</b>. They
+            </>
+          ) : (
+            "Your GRID"
+          )}{" "}
+          are here as soon as Ping tells us that it is paid.
+        </p>
+        <Decide
+          has={has === null ? undefined : `You have ${atMost(has)}`}
+          then={then === undefined ? undefined : `then ${atMost(then)} GRID`}
+        >
+          <p role="alert" className={error ? "mistake" : "vh"}>
+            {error}
+          </p>
+          <Button type="submit" wide busy={busy}>
+            {busy ? "One moment." : price ? `Pay ${price} with Ping` : "Pay with Ping"}
+          </Button>
+        </Decide>
+        <p className="small" style={{ marginTop: 12 }}>
+          Ping is our payment service. It takes your card, and you come back by yourself.
+          {shop.label ? ` Its page says: ${shop.label}.` : ""}
+          {shop.test ? <span data-testid="only-a-test"> Today it is a test: no real money moves.</span> : null}
+        </p>
+      </div>
+    </form>
+  );
+}
