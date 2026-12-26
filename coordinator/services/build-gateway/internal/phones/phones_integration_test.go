@@ -53,6 +53,13 @@ type env struct {
 	credit    *credittest.Ledger
 	off       bool // demos are switched off
 	noAndroid bool
+	orders    int // that run at a time, 0 for one
+
+	data    *s3artifact.InMemory // of the phones
+	real    s3artifact.Storage   // in its place
+	dataKey string
+	most    int64    // of the data of all phones
+	kept    []string // the platforms whose data is kept
 }
 
 func newEnv(t *testing.T) *env {
@@ -76,12 +83,13 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New()}
+	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New(),
+		data: s3artifact.NewInMemory(), dataKey: "the keys of the data are wrapped with this text", kept: []string{builds.PlatformAndroid, builds.PlatformIOS}}
 	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.demos().EnsureSchema(ctx), e.pod().EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`TRUNCATE build_gateway_phones, build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
+	e.sql(`TRUNCATE build_gateway_phones, build_gateway_phone_openings, build_gateway_phone_files, build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
 	return e
 }
 
@@ -89,7 +97,7 @@ func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
 		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler),
+		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.orders},
 	}
 	if e.noAndroid {
 		o.KitAndroid = nil
@@ -106,7 +114,15 @@ func (e *env) pod() *Service { return e.podWith(e.demos(), secret) }
 
 func (e *env) podWith(d Demos, secret string) *Service {
 	e.t.Helper()
-	s, err := New(Options{Pool: e.pool, Demos: d, Builds: e.builds, Secret: secret, IPhones: []string{ours}, Logger: slog.New(slog.DiscardHandler)})
+	o := Options{Pool: e.pool, Demos: d, Builds: e.builds, Secret: secret, IPhones: []string{ours}, Logger: slog.New(slog.DiscardHandler)}
+	if e.dataKey != "" {
+		var store s3artifact.Storage = e.data
+		if e.real != nil {
+			store = e.real
+		}
+		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most}
+	}
+	s, err := New(o)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -211,7 +227,7 @@ func (e *env) android() *Phone {
 
 func (e *env) open(p *Phone) *demos.Started {
 	e.t.Helper()
-	d, fresh, err := e.pod().Open(bg, ours, p.ID)
+	d, fresh, err := e.pod().Open(bg, ours, p.ID, Choice{})
 	if err != nil || !fresh {
 		e.t.Fatalf("fresh %v, %v", fresh, err)
 	}
@@ -357,7 +373,7 @@ func TestOpen_AtOnceIsOneOpening(t *testing.T) {
 		pod := e.pod()
 		wait.Go(func() {
 			var err error
-			if got[i], fresh[i], err = pod.Open(bg, ours, p.ID); err != nil {
+			if got[i], fresh[i], err = pod.Open(bg, ours, p.ID, Choice{}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -379,7 +395,7 @@ func TestOpen_AtOnceIsOneOpening(t *testing.T) {
 		t.Errorf("the key of the page: %v", err)
 	}
 	// The key for the secrets was changed while a phone was open: its owner still gets in.
-	d, again, err := e.podWith(e.demos(), secret+" is new").Open(bg, ours, p.ID)
+	d, again, err := e.podWith(e.demos(), secret+" is new").Open(bg, ours, p.ID, Choice{})
 	if err != nil || again || d.ID != got[0].ID || d.ViewerKey == got[0].ViewerKey {
 		t.Fatalf("%+v %v %v", d, again, err)
 	}
@@ -397,7 +413,7 @@ func TestOpen_WhileItIsDeleted(t *testing.T) {
 		opener, deleter := e.pod(), e.pod()
 		var wait sync.WaitGroup
 		var opened, deleted error
-		wait.Go(func() { _, _, opened = opener.Open(bg, ours, p.ID) })
+		wait.Go(func() { _, _, opened = opener.Open(bg, ours, p.ID, Choice{}) })
 		wait.Go(func() { deleted = deleter.Delete(bg, ours, p.ID) })
 		wait.Wait()
 		if deleted != nil {
@@ -416,7 +432,7 @@ func TestOpen_WhileItIsDeleted(t *testing.T) {
 	// It was deleted between the look at the phone and the opening.
 	p := e.make(ours, build, NewPhone{})
 	late := e.podWith(meanwhile{e.demos(), func() { _ = e.pod().Delete(bg, ours, p.ID) }}, secret)
-	_, _, err := late.Open(bg, ours, p.ID)
+	_, _, err := late.Open(bg, ours, p.ID, Choice{})
 	refused(t, "deleted a moment ago", err, ErrNoPhone)
 	if n := one[int](e, `SELECT count(*)::int FROM build_gateway_demos WHERE status <> 'ended'`); n != 0 {
 		t.Errorf("%d machines", n)
@@ -429,10 +445,12 @@ type meanwhile struct {
 	first func()
 }
 
-func (m meanwhile) StartOwned(ctx context.Context, link string, key func(string) string, also func(pgx.Tx, string) error) (*demos.Started, bool, error) {
+func (m meanwhile) StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error) {
 	m.first()
-	return m.Service.StartOwned(ctx, link, key, also)
+	return m.Service.StartOwned(ctx, link, o)
 }
+
+func nothing(pgx.Tx) error { return nil }
 
 // Nobody of another workspace hears that there is such a phone.
 func TestPhone_OfAnotherWorkspace(t *testing.T) {
@@ -441,7 +459,7 @@ func TestPhone_OfAnotherWorkspace(t *testing.T) {
 	s := e.pod()
 	_, err := s.Get(bg, theirs, p.ID)
 	refused(t, "get", err, ErrNoPhone)
-	_, _, err = s.Open(bg, theirs, p.ID)
+	_, _, err = s.Open(bg, theirs, p.ID, Choice{})
 	refused(t, "open", err, ErrNoPhone)
 	refused(t, "pause", s.Pause(bg, theirs, p.ID), ErrNoPhone)
 	refused(t, "delete", s.Delete(bg, theirs, p.ID), ErrNoPhone)
@@ -483,7 +501,7 @@ func TestDelete_SevenDaysToBringItBack(t *testing.T) {
 	if st, err := e.demos().StateFor(bg, d.ID, d.ViewerKey); err != nil || st.State != demos.Ended {
 		t.Errorf("its machine: %+v %v", st, err)
 	}
-	_, _, err := s.Open(bg, ours, p.ID)
+	_, _, err := s.Open(bg, ours, p.ID, Choice{})
 	refused(t, "open a deleted one", err, ErrDeleted)
 	_, err = s.Rename(bg, ours, p.ID, "Another")
 	refused(t, "rename a deleted one", err, ErrDeleted)
@@ -543,7 +561,7 @@ func TestTemporary_IsGoneAfterItsOpening(t *testing.T) {
 	if all := e.list(ours); len(all) != 0 {
 		t.Errorf("after its opening: %+v", all)
 	}
-	_, _, err := e.pod().Open(bg, ours, p.ID)
+	_, _, err := e.pod().Open(bg, ours, p.ID, Choice{})
 	refused(t, "a second opening", err, ErrNoPhone)
 	e.sweep()
 	if n := one[int](e, `SELECT count(*)::int FROM build_gateway_phones`); n != 0 {
@@ -575,7 +593,7 @@ func TestTemporary_NeverTwice(t *testing.T) {
 	p := e.make(ours, e.built(builds.PlatformAndroid, ours), NewPhone{Temporary: true})
 	e.open(p)
 	late := e.podWith(meanwhile{e.demos(), func() { e.sql(`UPDATE build_gateway_demos SET status = 'ended', reason = 'left', ended_at = now()`) }}, secret)
-	_, _, err := late.Open(bg, ours, p.ID)
+	_, _, err := late.Open(bg, ours, p.ID, Choice{})
 	refused(t, "opened again", err, ErrNoPhone)
 }
 
@@ -762,7 +780,7 @@ func TestSwitchedOff(t *testing.T) {
 	if err := e.pod().Pause(bg, ours, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := e.pod().Open(bg, ours, p.ID)
+	_, _, err := e.pod().Open(bg, ours, p.ID, Choice{})
 	refused(t, "open", err, demos.ErrOff)
 	if err := e.pod().Delete(bg, ours, p.ID); err != nil {
 		t.Fatal(err)
@@ -779,13 +797,13 @@ func TestIPhone_TheSettingChanges(t *testing.T) {
 	e.open(p)
 	s := e.pod()
 	s.iphones = map[string]bool{}
-	if _, fresh, err := s.Open(bg, ours, p.ID); err != nil || fresh {
+	if _, fresh, err := s.Open(bg, ours, p.ID, Choice{}); err != nil || fresh {
 		t.Errorf("the open one: %v %v", fresh, err)
 	}
 	if err := s.Pause(bg, ours, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := s.Open(bg, ours, p.ID)
+	_, _, err := s.Open(bg, ours, p.ID, Choice{})
 	refused(t, "open", err, ErrIPhone)
 }
 

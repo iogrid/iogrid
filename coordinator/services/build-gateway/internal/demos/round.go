@@ -114,18 +114,18 @@ func (s *Service) left(ctx context.Context, id string, seen time.Time) error {
 }
 
 // follow looks at the orders: how far they are, whether one has ended without its demo,
-// and whether one runs on after it.
+// and whether one runs on after it. That of a phone may do so until its data is saved.
 func (s *Service) follow(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
-  FROM build_gateway_demos WHERE order_id IS NOT NULL AND NOT order_done`)
+SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, `+saving+`
+  FROM build_gateway_demos d WHERE order_id IS NOT NULL AND NOT order_done`, s.limits.SaveWithin)
 	if err != nil {
 		return err
 	}
 	type demo struct {
 		ID, Workspace, Order string
 		Status               Status
-		Pictured             bool
+		Pictured, Saving     bool
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
 	if err != nil {
@@ -155,6 +155,8 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL
 					why = NoMachine
 				}
 				return errors.Join(s.end(ctx, d.ID, why), s.done(ctx, d.ID))
+			case d.Saving:
+				return nil
 			case d.Status == Ended:
 				_, err := s.builds.Cancel(ctx, d.Workspace, d.Order, "the demo is over")
 				if errors.Is(err, workloadclient.ErrAlreadyTerminal) {

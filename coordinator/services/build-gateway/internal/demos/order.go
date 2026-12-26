@@ -30,6 +30,9 @@ const (
 	envApp    = "DEMO_APP"
 	envLimit  = "DEMO_SECONDS"
 	secretKey = "DEMO_DEVICE_KEY"
+	// And these two for a phone that keeps its data (docs/contracts/phones-v1).
+	envData    = "PHONE_DATA_URL"
+	secretData = "PHONE_KEY"
 	// The kit is a script and a few small programs.
 	kitFiles = 1000
 	kitBytes = 64 << 20
@@ -120,7 +123,7 @@ func writeSource(w io.Writer, kit []kitFile, appAt string, app io.Reader, size i
 
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
-	id, link, workspace, user, key, build, artifact, platform, order string
+	id, link, workspace, user, key, build, artifact, platform, order, dataURL string
 }
 
 // turn is the place of a demo d in the line: the makers take turns. Those of one workspace are one
@@ -151,12 +154,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, l.made_by, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, '')
+SELECT d.id, d.link_id, d.workspace_id, l.made_by, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -245,13 +248,20 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	if c.platform != builds.PlatformIOS {
 		version = ""
 	}
+	env := map[string]string{
+		envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
+		envLimit: strconv.Itoa(builds.NoTimeLimit),
+	}
+	secrets := map[string]string{secretKey: key}
+	var dataHash []byte
+	if c.dataURL != "" {
+		env[envData] = c.dataURL
+		secrets[secretData], dataHash = newKey()
+	}
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
 		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key,
-		EnvVars: map[string]string{
-			envID: c.id, envURL: s.deviceURL + "/v1/demos/" + c.id + "/device", envApp: appPath[c.platform],
-			envLimit: strconv.Itoa(builds.NoTimeLimit),
-		},
-		Secrets:       map[string]string{secretKey: key},
+		EnvVars:       env,
+		Secrets:       secrets,
 		ArtifactPaths: []string{},
 		TimeoutSecs:   builds.NoTimeLimit,
 	})
@@ -261,7 +271,7 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 	// Before the source is sent. If this pod is stopped here, the order waits for a source
 	// that never comes, and ends without any cost.
 	tag, err := s.pool.Exec(ctx, `
-UPDATE build_gateway_demos SET order_id = $2, device_key_sha256 = $3 WHERE id = $1 AND status <> 'ended' AND order_id IS NULL`, c.id, b.ID, hash)
+UPDATE build_gateway_demos SET order_id = $2, device_key_sha256 = $3, data_key_sha256 = $4 WHERE id = $1 AND status <> 'ended' AND order_id IS NULL`, c.id, b.ID, hash, dataHash)
 	if err == nil && tag.RowsAffected() == 1 {
 		s.log.Info("demo ordered", slog.String("demo_id", c.id), slog.String("build_id", b.ID))
 		return b.ID, nil

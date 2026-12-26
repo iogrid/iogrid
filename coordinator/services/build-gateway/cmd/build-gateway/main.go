@@ -172,7 +172,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	storage, limits, android := buildStorage(ctx, logger), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
+	storage, limits, android := buildStorage(ctx, logger, "BUILD_GATEWAY_S3_"), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
 	logger.Info("builds for Android", slog.Bool("on", android))
 	svc := builds.NewService(builds.Options{
 		Store:      st,
@@ -214,7 +214,7 @@ func main() {
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
-	mountPhones := buildPhones(ctx, logger, pool, svc, demo, callers)
+	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, callers)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,

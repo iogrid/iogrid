@@ -369,7 +369,8 @@ spec:
 # phones of a workspace that run. The one part for browsers is POST /v1/demos, a try of an
 # app by a stranger (ADR 0006): build-gateway answers its CORS questions itself, for
 # the one website of its settings. The two sockets of a demo go to demo-gateway. Nothing
-# secret is in their address, so it may stand in a log. They need no setting of their
+# secret is in their address, so it may stand in a log. Nor is there in /v1/phones/<phone>/openings/<number>/*, where the
+# machine of an opening fetches and saves the data of its phone (ADR 0008). They need no setting of their
 # own here: Traefik takes its time limits off a connection that became a WebSocket. The provider-side routes (/internal/v1/builds/*)
 # are called by workloads-svc inside the cluster and
 # are not published. Default h1 scheme is correct; build-gateway
@@ -390,7 +391,7 @@ spec:
       Host(`build.iogrid.org`) && (
       PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
       || PathRegexp(`^/v1/demos(/[^/]+(/state)?)?$`)
-      || PathRegexp(`^/v1/phones/apps/[0-9a-f]{32}$`)
+      || PathRegexp(`^/v1/phones/(apps/[0-9a-f]{32}|[0-9a-f]{32}/openings/[0-9]{1,18}/(begin|data|done))$`)
       || Path(`/v1/xcode-versions`)
       || Path(`/v1/install-links/lookup`)
       || Path(`/v1/install-links/download`)

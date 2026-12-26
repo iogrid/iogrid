@@ -178,7 +178,7 @@ func table(t *testing.T) []service {
 			name: "build-gateway", database: true, table: "build_gateway_builds", nats: true,
 			secrets: []string{token, "BUILD_GATEWAY_DISPATCH_TOKEN",
 				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS",
-				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY", "DEMO_GATEWAY_TOKEN"},
+				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_PHONES_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY", "DEMO_GATEWAY_TOKEN"},
 			// It starts without its object store and without billing-svc, and says so.
 			env: map[string]string{"BILLING_SVC_URL": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
 				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test",
@@ -186,7 +186,8 @@ func table(t *testing.T) []service {
 				"BUILD_GATEWAY_DEMO_DEVICE_URL": "wss://build.iogrid.org", "BUILD_GATEWAY_DEMO_KIT": demoKit(t, tmp)},
 			larger: []string{"POST /v1/builds", "PUT /v1/builds/b/source", "POST /internal/v1/builds/b/status",
 				"POST /internal/v1/builds/b/logs", "PUT /internal/v1/builds/b/artifacts/App.ipa",
-				"PUT /internal/v1/builds/b/artifacts-on-failure/App.ipa", "PUT /internal/v1/builds/b/statement"},
+				"PUT /internal/v1/builds/b/artifacts-on-failure/App.ipa", "PUT /internal/v1/builds/b/statement",
+				"PUT /v1/phones/p/openings/1/data"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/builds", "Authorization", "Bearer "+r.value["BUILD_GATEWAY_STATIC_API_KEY"], "")
 				r.guarded(t, "POST", "/internal/v1/builds/none/heartbeat", "X-Iogrid-Dispatch-Token", r.value["BUILD_GATEWAY_DISPATCH_TOKEN"], "{}")
@@ -325,7 +326,7 @@ func newRun(t *testing.T, w *world, s service) *run {
 		switch name {
 		case "BUILD_GATEWAY_STATIC_API_KEYS", "DEV_API_KEYS":
 			value += "=workspace"
-		case "BUILD_GATEWAY_SECRETS_KEY":
+		case "BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_PHONES_KEY":
 			value += value // at least 32 characters
 		case "MIMIR_BASIC_AUTH", "LOKI_BASIC_AUTH":
 			value = "user:" + value

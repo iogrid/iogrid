@@ -81,7 +81,7 @@ func TestSent_AnAppFromADevice(t *testing.T) {
 	if p.Name != sent.App {
 		t.Errorf("%+v, the app is %q", p, sent.App)
 	}
-	d, _, err := e.pod().Open(bg, theirs, p.ID)
+	d, _, err := e.pod().Open(bg, theirs, p.ID, Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("open again: %d %v", code, again)
 	}
 	code, list, _ := call("GET", base, "", token...)
-	if code != 200 || len(list["phones"].([]any)) != 1 || len(list["platforms"].([]any)) != 2 || len(list["keeps_data"].([]any)) != 0 {
+	if code != 200 || len(list["phones"].([]any)) != 1 || len(list["platforms"].([]any)) != 2 || len(list["keeps_data"].([]any)) != 2 {
 		t.Errorf("list: %d %v", code, list)
 	}
 	if c, _ := list["credit"].(map[string]any); c["available"] == nil || c["prices_per_minute"].(map[string]any)["android"] == nil {
@@ -404,6 +404,9 @@ func TestHTTP(t *testing.T) {
 		{"DELETE", one, "", 204, ""},
 		{"POST", one + "/open", "", 409, "phone_deleted"},
 		{"POST", one + "/bring-back", "", 200, ""},
+		{"POST", one + "/open", `{"version":3}`, 409, "no_such_version"},
+		{"POST", one + "/open", `{"versoin":3}`, 400, "invalid_body"},
+		{"POST", one + "/open", `{"now":true}`, 201, ""},
 		{"GET", base + "/" + newID(), "", 404, "not_found"},
 		{"GET", base + "/not-an-id", "", 404, "not_found"},
 		{"POST", base, `{"build_id":"` + newID() + `"}`, 404, "not_found"},
@@ -425,8 +428,10 @@ func TestHTTP(t *testing.T) {
 	if code, _, _ := call("PUT", at, app); code != 503 {
 		t.Errorf("not set up, a file: %d", code)
 	}
-	if !slices.Contains(chiRoutes(r), "PUT /v1/phones/apps/{id}/") {
-		t.Errorf("server.LargerBodies names another route: %v", chiRoutes(r))
+	for _, large := range []string{"PUT /v1/phones/apps/{id}/", "PUT /v1/phones/{phone}/openings/{opening}/data"} {
+		if _, there := server.LargerBodies[strings.TrimSuffix(large, "/")]; !there || !slices.Contains(chiRoutes(r), large) {
+			t.Errorf("server.LargerBodies names another route: %v", chiRoutes(r))
+		}
 	}
 }
 

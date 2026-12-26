@@ -119,6 +119,8 @@ var (
 	ErrOver        = &Refusal{"over", "the demo is over"}
 	ErrLost        = &Refusal{"lost", "another pod has the demo by now"}
 	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
+	// ErrSaving is for a phone that stays, see StartOwned.
+	ErrSaving = &Refusal{"saving", "the phone is being saved; it can be opened as soon as that is done"}
 
 	// ErrRealIPhone is for a file that somebody has sent from his own device, see Look.
 	ErrRealIPhone = &Refusal{"app_for_real_iphone", "the app was built for real iPhones; a phone in the browser needs the version for the simulator"}
@@ -145,6 +147,7 @@ type Limits struct {
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
+	SaveWithin      time.Duration // after the end, for a machine with the data of a phone, see owned.go
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
 	step            time.Duration // of a round
@@ -156,6 +159,7 @@ func (l Limits) orDefaults() Limits {
 		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, 50), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
+		SaveWithin:     cmp.Or(l.SaveWithin, 10*time.Minute),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
 		step: cmp.Or(l.step, 30*time.Second),
@@ -280,7 +284,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT ''`)
+  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -332,6 +337,10 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ended_at           TIMESTAMPTZ,
     ends_at            TIMESTAMPTZ, -- if nothing changes. NULL: no end in sight
     ends_why           TEXT NOT NULL DEFAULT '',
+    -- For a phone that keeps its data, see owned.go.
+    data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not
+    data_key_sha256    BYTEA,                    -- of the key for that in its order
+    saves              BOOLEAN NOT NULL DEFAULT FALSE, -- the machine has the data, and has not said yet that all is saved
     -- The lease of the pod of demo-gateway that has the session. Each taking adds 1 to epoch.
     relay              TEXT NOT NULL DEFAULT '',
     epoch              BIGINT NOT NULL DEFAULT 0,
