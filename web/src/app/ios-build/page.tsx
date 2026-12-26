@@ -61,8 +61,8 @@ export default function IosBuildPage() {
 
       <Section title="What it costs">
         <p>
-          {iosBuild.price}, for a build and for a phone in the browser. It is taken from your
-          balance. You fill the balance through Ping: 1 GRID costs {GRID_PRICE}. {TEST_NETWORK}
+          By invitation: {iosBuild.price}, for a build and for a phone in the browser. It is taken
+          from your balance. You fill the balance through Ping: 1 GRID costs {GRID_PRICE}. {TEST_NETWORK}
         </p>
       </Section>
 

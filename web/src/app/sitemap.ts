@@ -1,4 +1,4 @@
-import { ALL_PRODUCTS } from "@/content/products";
+import { ALL_PRODUCTS, PRODUCTS } from "@/content/products";
 import type { MetadataRoute } from "next";
 import { siteUrl } from "@/lib/hosts";
 
@@ -6,8 +6,10 @@ export const dynamic = "force-dynamic";
 
 /** The public marketing pages. App routes (/provider, /customer, ...) are not listed. */
 const PAGES: [string, number][] = [
-  ["", 1], ["/customers", 0.9], ["/providers", 0.9], ["/pricing", 0.9],
-  ...ALL_PRODUCTS.map((p): [string, number] => [p.page, p.state === "available" ? 0.8 : 0.3]),
+  ["", 1], [PRODUCTS.phones.page, 0.9], ["/providers", 0.9], ["/pricing", 0.9],
+  ...ALL_PRODUCTS.filter((p) => p !== PRODUCTS.phones).map(
+    (p): [string, number] => [p.page, "price" in p ? 0.8 : 0.3],
+  ),
   ["/vpn", 0.8],
   ["/token", 0.7], ["/install", 0.7], ["/about", 0.6], ["/security", 0.6],
   ["/transparency", 0.5], ["/status", 0.4], ["/blog", 0.5], ["/docs", 0.5],

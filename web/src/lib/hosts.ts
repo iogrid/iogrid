@@ -58,12 +58,3 @@ function notUsed(name: string, what: string) {
   said.add(name);
   console.error(`${name} is not used: it is not ${what}`);
 }
-
-/**
- * Host and port of the proxy that customers connect to; empty when this
- * installation has none. gateway-bff has the same setting for the answer to a
- * new customer.
- */
-export function proxyEndpoint(): string {
-  return process.env.PROXY_ENDPOINT ?? "proxy.iogrid.org:443";
-}
