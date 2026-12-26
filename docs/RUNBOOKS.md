@@ -1340,11 +1340,27 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 *Applying the files again switches it off:* `infra/k8s/base/build-gateway/configmap.yaml` says `BUILD_GATEWAY_PHONES_WHOLE: "off"`, so whoever applies the base takes back a platform that was named by hand. Name it again and restart `build-gateway`; nothing is lost in between, see above. When it is to stay on, change the file.
 
-**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
+**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again. `scripts/reroll-iogrid-deployments.sh` sets all images in one run and waits for none, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Nobody loses anything by that. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
 
 *Together with the release of the home screen* it is one order: `demo-gateway`, `billing-svc`, `payout-svc`, `build-gateway`, `gateway-bff`, the website. `demo-gateway` and `billing-svc` do not wait for each other; `build-gateway` waits for the three before it.
 
 *Back:* the older website, then the older `build-gateway`. From then on every new opening costs 0.5 GRID a minute, and storage nothing. Then wait until no phone with two prices is open: `SELECT count(*) FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;` in the database of `billing-svc` says 0. An older `billing-svc` can neither go on with such a reservation nor close it: it is refused by the database, and the credit stays reserved until the new one is back. Then `payout-svc`, when its owners' parts with two prices are paid, and `billing-svc`. The table and the columns stay, and the migration does not go back.
+
+*False alarms after that:* an older `billing-svc` counts each minute of a phone at the full price when it looks at its books, at its start and once a day. So it raises `Build …: its earning does not fit its charge and its refund.` for each phone that had minutes at the low price, once, although nothing is wrong. These lines, in the database of `billing-svc`, count them with their own prices and name what is really wrong:
+
+```sql
+SELECT h.build_id
+  FROM credit_hold h JOIN earning e ON e.build_id = h.build_id
+ GROUP BY h.build_id
+HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
+    OR sum(e.low_minutes) <> CASE WHEN h.closed_at IS NULL THEN h.earned_low ELSE h.charged_low END
+    OR sum(e.charged) <> sum(minutes_cost(h.price, h.low_price, e.minutes, e.low_minutes))
+    OR bool_or(e.provider_id <> h.provider_id)
+    OR coalesce(sum(e.charged) FILTER (WHERE e.reversed_at IS NOT NULL), 0) <>
+       coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0);
+```
+
+An alarm with this text is true when its build is in the list, and false when it is not: close it. There is one alarm for a build and never a second, so a false one hides a true one that comes later. Run the lines once a day while the older `billing-svc` works, and once more when the newer one is back. A refund of such a phone is refused in the meantime: give the customer credit by hand.
 
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
@@ -1495,6 +1511,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | Build … was charged … A later call said something else | The first numbers stay. Compare start and end of the build. When it was charged too much: refund |
 | Build … has held credit … for more than three days | Nobody closed the hold. Look at the build, then end the hold with a refund. A phone may run that long: when `GET /v1/demos` of its owner has it, leave it |
 | The build ended at …, but its hold could not be closed | From `build-gateway`, an hour after the end. It goes on trying every minute. The log says why; when it cannot work, end the hold with a refund |
+| Build …: its earning does not fit its charge and its refund | What its customer paid and what its owner gets are not of the same minutes. Compare the rows of `earning` with the row of `credit_hold`, and refund nothing before that is clear. After the way back from the release in which a phone gets cheaper it may be false: the lines in [section 7.6](#76-demos-in-the-browser) tell |
 | The balance of workspace … does not fit its entries and its open holds | Somebody wrote into the tables by hand, or an older `billing-svc` ended a phone that had taken slices. Compare `credit_account` with `credit_entry` and the open rows of `credit_hold`, and give no credit there before that is clear |
 | … has booked … from our wallet into workspace …, more than one grant may be | Somebody else than he who booked it looks at the transaction and at the workspace ([section 8.1](#81-money-that-came-to-our-wallet)). When it is wrong: take the credit back |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
@@ -1506,7 +1523,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
 2. Who orders? `build-gateway` names the workspace of each key at its start, never the key: `kubectl -n iogrid logs deploy/build-gateway | grep 'static api key registered'`. Links to a phone are paid by the workspace of their maker: `SELECT DISTINCT workspace_id FROM build_gateway_demo_links WHERE ended_at IS NULL AND expires_at > now()`. Each must be a UUID, as in `BUILD_GATEWAY_STATIC_WORKSPACE` of `build-gateway-config` and the lines of `BUILD_GATEWAY_STATIC_API_KEYS`.
-3. Credit for each of these workspaces: a grant on `/credit`, or bought ([8.2](#82-buying-credit-through-ping)). 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone that runs day and night uses 720 GRID a day.
+3. Credit for each of these workspaces: a grant on `/credit`, or bought ([8.2](#82-buying-credit-through-ping)). 100 GRID are 200 minutes; one build with the default `timeout_secs` needs 30 to start. A phone of "My phones" that runs day and night uses 24.2 GRID a day, and what is saved in it 0.1 GRID a day for each started GB. One behind a link uses 30 GRID an hour, 720 a day.
 4. `demo-gateway`, then `build-gateway` with its `configmap.yaml` and `deployment.yaml`, then `gateway-bff` and the website. Its log must not say `the orders of an api key will all be refused`: the workspace of that key is no UUID (step 2).
 5. The proof, with a key of our own: `curl -H "Authorization: Bearer $KEY" https://build.iogrid.org/v1/builds/credit` shows the balance, a build of a minute takes 0.5 or 1 GRID from it, and `/credit` shows no open hold afterwards.
 

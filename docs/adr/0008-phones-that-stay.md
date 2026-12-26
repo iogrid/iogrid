@@ -150,7 +150,9 @@ each started GB, whether the phone is open or paused (since 26 December 2026; th
   else does ([ADR 0004](./0004-paying-for-builds.md), section 4). So the start, putting the data in and the last save are ours, and so is waiting for a Mac that had no line at the end.
 - **Kept data, built.** Once a day `build-gateway` tells `billing-svc` the size of each phone's current version. It books once per phone and day
   (`unique (kind, reference)`, reference = phone and date). The version before and the backups are ours, and so is a deleted phone in its 7 days. `stored_on` in the row of the phone
-  only saves the question: any pod may ask, and a day on which none was there is a gift.
+  only saves the question: any pod may ask, and a day on which none was there is a gift. **Accepted:** whoever deletes his phone, brings it back within the 7 days and deletes it again before
+  the next question, which comes within a minute, keeps what is saved for nothing. We lose 0.1 GRID a day for each started GB of a phone that he cannot use meanwhile; to charge for
+  deleted phones as well would make everybody pay who really deletes one.
 - **The owner's limit:** minutes a day and an amount a month, for all phones and for each one. Guests use the same limit.
 - **Temporary phones** cost the same minutes and no storage. Whoever makes the link pays, as today: 0.5 GRID for each minute, for every guest gets a new phone.
 

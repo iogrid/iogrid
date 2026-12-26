@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ofTheRunbook returns the lines of SQL number n of its section about a restore.
@@ -28,6 +29,82 @@ func ofTheRunbook(t *testing.T, n int) string {
 	}
 	lines, _, _ := strings.Cut(all[n+1], "```")
 	return lines
+}
+
+// An older billing-svc raises an alarm for each phone with minutes at the low price. The runbook
+// has the lines that tell a false one from a true one; this runs those very lines.
+func TestTheRunbookTellsAFalseAlarm(t *testing.T) {
+	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(text), "\n*False alarms after that:*")
+	_, after, _ = strings.Cut(after, "```sql\n")
+	lines, _, whole := strings.Cut(after, "```")
+	if !whole || !strings.Contains(lines, "minutes_cost") {
+		t.Fatalf("not the lines of the runbook:\n%s", lines)
+	}
+
+	l := fresh(t, wide)
+	ws := l.funded(t, 1000)
+	wrong := func() []string {
+		t.Helper()
+		rows, err := l.pool.Query(t.Context(), lines)
+		if err != nil {
+			t.Fatal(err)
+		}
+		builds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sorted(builds...)
+	}
+	// Good books: a phone that ended, one that runs, one that was paid back, a build.
+	ended, runs, back := l.opens(t, ws, "a", base()), l.opens(t, ws, "b", base()), l.opens(t, ws, "c", base())
+	l.runs(t, ended, 60)
+	l.goesOn(t, runs, 60)
+	l.runs(t, back, 60)
+	if _, err := l.Refund(t.Context(), back.id, who, "a test"); err != nil {
+		t.Fatal(err)
+	}
+	build := l.charged(t, ws, uuid.New(), uuid.New(), time.Hour)
+	const older = `(SELECT h.build_id FROM earning e JOIN credit_hold h ON h.build_id = e.build_id
+		GROUP BY h.build_id HAVING sum(e.charged) <> h.price * sum(e.minutes)) alarms`
+	if n := l.count(t, older); n != 3 {
+		t.Errorf("the older version raises %d alarms, and the runbook speaks of one for each of the 3 phones", n)
+	}
+	if got := wrong(); len(got) != 0 {
+		t.Errorf("the books are right, and the runbook calls %v wrong", got)
+	}
+
+	// Whatever the look of this version finds, the lines find too. The charge fits the wrong
+	// minutes, so that nothing else gives them away.
+	moved := func(minutes, low string) string {
+		return `UPDATE earning e SET minutes = e.minutes ` + minutes + `, low_minutes = e.low_minutes ` + low + `,
+			charged = minutes_cost(h.price, h.low_price, e.minutes ` + minutes + `, e.low_minutes ` + low + `)
+			FROM credit_hold h WHERE h.build_id = e.build_id AND e.build_id = $1
+			 AND e.closed_at = (SELECT min(o.closed_at) FROM earning o WHERE o.build_id = $1)`
+	}
+	for name, sql := range map[string][2]string{
+		"a charge":             {`UPDATE earning SET charged = charged + 1 WHERE build_id = $1`, `UPDATE earning SET charged = charged - 1 WHERE build_id = $1`},
+		"the minutes":          {moved("+ 1", ""), moved("- 1", "")},
+		"the low minutes":      {moved("", "+ 1"), moved("", "- 1")},
+		"another owner":        {`UPDATE earning SET provider_id = gen_random_uuid() WHERE build_id = $1`, `UPDATE earning e SET provider_id = h.provider_id FROM credit_hold h WHERE h.build_id = e.build_id AND e.build_id = $1`},
+		"back without a cause": {`UPDATE earning SET reversed_at = now() WHERE build_id = $1`, `UPDATE earning SET reversed_at = NULL WHERE build_id = $1`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, id := range []string{ended.id, build} {
+				l.around(t, sql[0], id)
+				if got := wrong(); !slices.Equal(got, []string{id}) {
+					t.Errorf("wrong is %s, and the runbook names %v", id, got)
+				}
+				l.around(t, sql[1], id)
+			}
+		})
+	}
+	if got := wrong(); len(got) != 0 {
+		t.Errorf("put right again, and the runbook calls %v wrong", got)
+	}
 }
 
 // After a restore the chain knows of payouts that the books have lost. The runbook says how a
