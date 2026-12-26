@@ -580,6 +580,9 @@ func (c *Chain) answer(method string, params []json.RawMessage, verdict Verdict)
 		}
 		return slots, nil
 	case "getBlockTime":
+		if c.first > 0 && numbers[0] == c.first { // a real node names it as its first, and has already dropped it
+			return nil, fmt.Errorf("block %d cleaned up, the first available one is %d", c.first, c.first+1)
+		}
 		for _, b := range c.blocks[:n] {
 			if !b.gone && b.slot == numbers[0] {
 				return b.made.Unix(), nil
