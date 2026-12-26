@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MyPhones } from "@/app/customer/phones/my-phones";
 import { ApiError } from "@/lib/api";
-import { stopped, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+import { stopped, together, usedSoFar, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -303,6 +303,40 @@ describe("a new phone", () => {
     expect(screen.queryByText(/Android app/)).toBeNull();
   });
 
+  it("says what it will cost before he chooses an app", async () => {
+    const cost = () => screen.queryByText(/for each started minute/)?.textContent;
+    await show();
+    expect(cost()).toBe("While it is open, it costs 0.5 GRID for each started minute. Paused, it costs nothing.");
+    expect(screen.getByRole("button", { name: "Make the phone" })).toHaveAccessibleDescription(cost());
+    cleanup();
+    all.platforms = ["android", "ios"];
+    await show();
+    expect(cost()).toBe("While it is open, it costs 0.5 GRID for each started minute. Paused, it costs nothing.");
+    cleanup();
+    all.credit!.prices_per_minute.ios = grid(1);
+    await show();
+    expect(cost()).toBe("While it is open, an Android phone costs 0.5 GRID and an iPhone 1 GRID for each started minute. Paused, it costs nothing.");
+    cleanup();
+    all.credit!.prices_per_minute = { android: grid(0.5) };
+    await show();
+    expect(cost(), "half a price list is none").toBeUndefined();
+    cleanup();
+    delete all.credit;
+    await show();
+    expect(cost()).toBeUndefined();
+  });
+
+  it("is in the list as soon as it is made, and the empty form does not come back", async () => {
+    await show();
+    await choose();
+    await press("Make the phone");
+    const x = await upload();
+    refused["GET /"] = [503, "busy"]; // the list itself answers later
+    await x.answers(201, SENT);
+    await waitFor(() => expect(within(card()).getByRole("button", { name: "Open" })).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "New phone" })).toBeNull();
+  });
+
   it("asks for no file when no kind of phone is open", async () => {
     all.platforms = [];
     all.phones = [phone()];
@@ -319,12 +353,12 @@ describe("a new phone", () => {
 });
 
 describe("the tokens on a card", () => {
-  const cost = () => within(card()).getByText(/a minute|by the minute/).textContent;
+  const cost = () => within(card()).getByText(/started minute|by the minute/).textContent;
   const buys = () => within(card()).queryByRole("link", { name: /Buy tokens/ });
 
   it("shows the price, what there is, and how long that lasts", async () => {
     await show();
-    expect(cost()).toBe("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    expect(cost()).toBe("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
     expect(buys()).toBeNull();
   });
 
@@ -344,10 +378,39 @@ describe("the tokens on a card", () => {
     expect(cost()).toContain("You have no tokens left.");
   });
 
-  it("leads to buying when all that is left is held for something else", async () => {
+  it("does not promise minutes that are held for something else", async () => {
     all.credit = money(5, 0);
     await show();
-    expect(buys()).toHaveTextContent("Buy tokens to open it");
+    expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
+    expect(within(card()).getByRole("link", { name: "Buy more tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(cost()).toContain("You have 5 GRID, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted.");
+    expect(cost()).not.toMatch(/enough for|no tokens left/);
+  });
+
+  it("says once for all open phones how long the tokens last", async () => {
+    all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other", platform: "ios", state: "running", opening: running })];
+    all.credit = money(6.5, 1);
+    await show();
+    expect(screen.getByText(/^Two phones are open/)).toHaveTextContent(
+      "Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes. Buy tokens",
+    );
+    expect(screen.getAllByText(/enough for/)).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Buy tokens" })).toHaveLength(1);
+    for (const name of ["Shop", "Other"]) {
+      expect(within(card(name)).getByText(/started minute/)).toHaveTextContent(
+        "0.5 GRID for each started minute, counted from the moment your phone is there. It goes on until you pause it, also when you close its window.",
+      );
+    }
+  });
+
+  it("promises nothing for a second phone while the first one uses the tokens", async () => {
+    all.phones = [phone({ state: "running", opening: running }), phone({ id: TWO, name: "Other" })];
+    all.credit = money(10, 5);
+    await show();
+    expect(cost()).toContain("You have 10 GRID, enough for 20 minutes.");
+    expect(within(card("Other")).getByText(/started minute/).textContent).toBe("0.5 GRID for each started minute, counted from the moment your phone is there.");
+    expect(within(card("Other")).getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.queryByText(/phones are open/)).toBeNull();
   });
 
   it("does not shut him out of a phone that runs on its last tokens", async () => {
@@ -362,7 +425,7 @@ describe("the tokens on a card", () => {
   it("does not make up numbers when nobody knows them", async () => {
     all.credit = undefined;
     await show();
-    expect(cost()).toBe("It uses tokens by the minute while it is open.");
+    expect(cost()).toBe("It uses tokens by the minute, counted from the moment your phone is there.");
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
   });
 
@@ -385,7 +448,6 @@ describe("a phone", () => {
   it.each<[Partial<Phone>, string]>([
     [{}, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
-    [{ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused. Your tokens are used up."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
     [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
@@ -393,6 +455,19 @@ describe("a phone", () => {
     [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Open for 12 minutes"],
   ])("says how it is: %j", async (part, words) => {
     all.phones = [phone(part)];
+    await show();
+    expect(status()).toBe(words);
+  });
+
+  it.each<[string, Phones["credit"], string]>([
+    ["none", money(0), "Paused. Your tokens are used up."],
+    ["less than a minute", money(0.3), "Paused. Your tokens are used up."],
+    ["nobody knows it", undefined, "Paused. Your tokens are used up."],
+    ["bought again", money(50), "Paused"],
+    ["some that are held", money(5, 0), "Paused"],
+  ])("says that the tokens are used up only as long as they are: %s", async (_, credit, words) => {
+    all.phones = [phone({ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } })];
+    all.credit = credit;
     await show();
     expect(status()).toBe(words);
   });
@@ -445,6 +520,35 @@ describe("a phone", () => {
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
   });
 
+  it("asks before it closes a temporary phone, and says that it is gone", async () => {
+    all.phones = [phone({ stays: false, state: "running", opening: running })];
+    await show();
+    await press("Pause");
+    expect(calls("POST")).toEqual([]);
+    const question = within(card()).getByRole("dialog", { name: "Pause “Shop”?" });
+    expect(question).toHaveTextContent("It is temporary, so it goes for good. Its app is still here.");
+    await press("Keep it open");
+    expect(calls("POST")).toEqual([]);
+    await press("Pause");
+    fetched.mockImplementationOnce(async () => {
+      all.phones = []; // the service keeps no temporary phone that is closed
+      return new Response(null, { status: 204 });
+    });
+    await press("Pause it");
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Shop" })).toBeNull());
+    expect(screen.getByText("“Shop” was temporary and is gone. Its app is still here.")).toHaveAttribute("role", "status");
+  });
+
+  it("does not say that a temporary phone is gone when it is not", async () => {
+    all.phones = [phone({ stays: false, state: "running", opening: running })];
+    refused[`POST /${ONE}/pause`] = [503, "busy"];
+    await show();
+    await press("Pause");
+    await press("Pause it");
+    expect(within(card()).getByRole("alert")).toHaveTextContent("Too much is going on");
+    expect(screen.queryByText(/is gone/)).toBeNull();
+  });
+
   it("says why it was not paused", async () => {
     all.phones = [phone({ state: "running", opening: running })];
     refused[`POST /${ONE}/pause`] = [503, "busy"];
@@ -490,6 +594,40 @@ describe("a phone", () => {
   });
 });
 
+describe("what the tokens are for", () => {
+  const now = Date.parse("2026-12-26T10:00:00Z");
+  const since = (seconds: number) => phone({ state: "running", opening: { ...running, picture_at: new Date(now - seconds * 1000).toISOString() } });
+
+  it.each<[number, string | undefined, string, number]>([
+    [0, undefined, "1", 0.5],
+    [59, "0", "1", 0.5],
+    [61, grid(5), "2", 1],
+    // The clock here is ten minutes ahead: no more than what is taken off.
+    [660, grid(1), "2", 1],
+    [-30, undefined, "1", 0.5],
+  ])("each started minute counts: %d seconds, taken off %s", (seconds, used, minutes, tokens) => {
+    const so_far = usedSoFar(since(seconds), { ...money(100), used }, now);
+    expect(String(so_far?.minutes)).toBe(minutes);
+    expect(so_far?.tokens).toBe(grid(tokens));
+  });
+
+  it("says nothing before the first picture, or without a price", () => {
+    expect(usedSoFar(phone({ state: "running", opening: running }), money(100), now)).toBeUndefined();
+    expect(usedSoFar(since(10), undefined, now)).toBeUndefined();
+    expect(usedSoFar(since(10), { ...money(100), prices_per_minute: {} }, now)).toBeUndefined();
+  });
+
+  it("is one sum for all open phones", () => {
+    const open = [since(1), since(1), since(1)];
+    expect(together(open, money(100))).toEqual({ text: "Three phones are open: together 1.5 GRID a minute. You have 100 GRID, enough for 66 minutes.", little: false });
+    expect(together(open.slice(1), money(1))).toEqual({ text: "Two phones are open: together 1 GRID a minute. You have 1 GRID, enough for 1 minute.", little: true });
+    expect(together(open.slice(1), money(0.5))?.text).toBe("Two phones are open: together 1 GRID a minute. You have no tokens left.");
+    expect(together(open.slice(2), money(100))).toBeUndefined();
+    expect(together(open, undefined)).toBeUndefined();
+    expect(together(open, { ...money(100), prices_per_minute: {} })).toBeUndefined();
+  });
+});
+
 describe("words", () => {
   const read = (file: string) => readFileSync(path.resolve(__dirname, "../../../coordinator/services/build-gateway/internal", file), "utf8");
   const all = (file: string, pattern: RegExp) => [...read(file).matchAll(pattern)].map((m) => m[1]!);
@@ -499,13 +637,13 @@ describe("words", () => {
     const codes = [
       ...all("phones/phones.go", /Refusal\{Code: "([a-z_]+)"/g),
       ...all("phones/apps.go", /Refusal\{Code: "([a-z_]+)"/g),
-      ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace"].filter((c) =>
+      ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace", "too_many_starts"].filter((c) =>
         read("demos/demos.go").includes(`"${c}"`),
       ),
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(28);
+    expect(new Set(codes).size).toBe(29);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

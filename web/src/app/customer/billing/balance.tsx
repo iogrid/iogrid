@@ -37,17 +37,19 @@ export interface Shown {
   moved: string;
 }
 
-async function read(workspace: string, moved: string): Promise<Shown> {
+/** What the lines of the books come to, for each of the two. */
+const booked = (b: CustomerBalance | CustomerCredit) => BigInt(b.available) + BigInt(b.reserved);
+
+async function read(workspace: string, moved: string, once = false): Promise<Shown> {
   const api = browserApi();
   const [books, now] = await Promise.all([
     api.get<CustomerBalance>(`/api/v1/customer/billing/balance?workspace_id=${workspace}`),
     api.get<CustomerCredit>(`/api/v1/customer/credit?workspace_id=${workspace}`).catch(() => null),
   ]);
-  return {
-    books: right(books),
-    now: now && AMOUNT.test(now.balance) && AMOUNT.test(now.available) ? now : null,
-    moved,
-  };
+  if (!now || !AMOUNT.test(now.balance) || !AMOUNT.test(now.available)) return { books: right(books), now: null, moved };
+  // Something was booked between the two answers: a phone would have two lines, or none.
+  if (!once && WHOLE.test(now.reserved) && booked(right(books)) !== booked(now)) return read(workspace, moved, true);
+  return { books: right(books), now, moved };
 }
 
 /**
@@ -62,6 +64,7 @@ export function useBalance(workspace: string, moved: string) {
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
+      clearTimeout(timer);
       if (document.visibilityState !== "hidden") {
         try {
           const now = await read(workspace, moved);
@@ -73,12 +76,19 @@ export function useBalance(workspace: string, moved: string) {
           setFailed(true);
         }
       }
+      clearTimeout(timer);
       timer = setTimeout(look, AGAIN);
     };
+    // Whoever comes back from his phone reads what is there now, not what was there before it.
+    const seen = () => {
+      if (document.visibilityState !== "hidden") void look();
+    };
+    document.addEventListener("visibilitychange", seen);
     void look();
     return () => {
       gone = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", seen);
     };
   }, [workspace, moved, asked]);
   return { balance, failed, again };
@@ -98,7 +108,11 @@ export function opens(balance: Shown): boolean {
   return has > 0n && has >= pricePerMinute(balance) && !balance.books.frozen && !balance.now?.frozen;
 }
 
-/** What a workspace has, for how long that is enough, and what is held for what runs now. */
+/**
+ * What a workspace has, for how long that is enough, and what is held for what runs now. The
+ * hold ends when the machine has given back the phone, up to a minute after the phone itself:
+ * so the words have to be right with a phone and without one.
+ */
 export function Balance({
   workspace,
   read: { balance, failed, again },
@@ -179,9 +193,9 @@ export function Balance({
       </div>
       {held > 0n ? (
         <p data-testid="held" className="text-sm">
-          <strong className="font-medium">{formatGrid(String(held))}</strong> of them are held for what runs now. You pay only for
-          the minutes it takes.
-          {now ? null : " Those minutes are not taken off yet: they cannot be read right now."}
+          <strong className="font-medium">{formatGrid(String(held))}</strong> of them are set aside for a phone or a build. They
+          are still yours: only its minutes are taken off, and the rest is free again up to a minute after it ends.
+          {now ? null : " Its minutes are not taken off yet: they cannot be read right now."}
         </p>
       ) : null}
       {frozen ? (

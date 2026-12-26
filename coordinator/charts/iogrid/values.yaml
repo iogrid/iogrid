@@ -161,8 +161,8 @@ services:
     allowFrom: [ingress, "demo-gateway:8081"]
     allowTo: [build-gateway, "demo-gateway:8081"]
     replicaCount: 0
-    # A pod that stops goes on with the demos it has, for DEMO_GATEWAY_STOP_MINUTES (11).
-    terminationGracePeriodSeconds: 720
+    # A minute more than the preStop hook and DEMO_GATEWAY_STOP_MINUTES (5).
+    terminationGracePeriodSeconds: 370
     env:
       - name: POD_IP
         valueFrom: {fieldRef: {fieldPath: status.podIP}}

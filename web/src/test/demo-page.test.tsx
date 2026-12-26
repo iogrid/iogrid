@@ -1,5 +1,5 @@
 /** The page of a visitor, with a made-up service. web/tests/demo has the real one. */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +24,8 @@ class Socket {
     Socket.all.push(this);
   }
   send(m: string) {
-    this.sent.push(JSON.parse(m) as ToServer);
+    const said = JSON.parse(m) as ToServer;
+    if (said.t !== "line") this.sent.push(said); // that one is demo-connection.test.ts's
   }
   close() {}
 }
@@ -1379,7 +1380,7 @@ describe("the direct way", () => {
 describe("an app that starts again", () => {
   const OPENS = "The app is opening.";
   const STOPPED = "The app has stopped. Press “Start the app again”.";
-  const LOST = "The connection was lost. We are trying again.";
+  const LOST = "No connection. The demo goes on, and we are trying again.";
   const is = (state: string) => say({ t: "state", state });
   /** What lies on top of the page, and what a screen reader says. */
   const says = () => [
@@ -1410,12 +1411,12 @@ describe("an app that starts again", () => {
     }
   });
 
-  it("without a line it says only that, and then what the server says", () => {
+  it("without a line it says only that, and then what the server says", async () => {
     is("launching");
     lose();
     expect(says(), "a short break").toEqual(both(OPENS));
     lose();
-    expect(says()).toEqual([[LOST], LOST]);
+    await waitFor(() => expect(says()).toEqual([[LOST], LOST]), { timeout: 2000 });
     const back = (state: string) => {
       say({ t: "demo", ...demo, state: "running" });
       is(state);
