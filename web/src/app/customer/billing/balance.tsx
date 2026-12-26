@@ -237,7 +237,7 @@ function Choice({ now, again }: { now: "balance" | "wallet"; again: () => void }
       <Button variant="outline" size="sm" disabled={state === "busy"} onClick={choose}>
         {now === "wallet" ? "Use what I earn for phones and builds" : "Pay out what I earn next to my own wallet"}
       </Button>
-      {state === "failed" ? <p role="alert">That did not work, and nothing has changed. Please try again.</p> : null}
+      {state === "failed" ? <p role="alert">That did not work. Please try again.</p> : null}
     </div>
   );
 }

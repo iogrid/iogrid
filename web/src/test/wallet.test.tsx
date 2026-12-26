@@ -232,7 +232,7 @@ describe("one wallet", () => {
     const use = screen.getByRole("button", { name: "Use what I earn for phones and builds" });
     fireEvent.click(use);
     await passes(0);
-    expect(screen.getByText("That did not work, and nothing has changed. Please try again.")).toBeVisible();
+    expect(screen.getByText("That did not work. Please try again.")).toBeVisible();
 
     put.mockResolvedValueOnce({ goes_to: "balance", wallet: true });
     answers[EARNED] = earnings({ in_balance: "0", goes_to: "balance" });
@@ -241,7 +241,7 @@ describe("one wallet", () => {
     await passes(0);
     expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
     expect(parts()[1]).toContain("They pay for phones and builds, like bought ones.");
-    expect(screen.queryByText("That did not work, and nothing has changed. Please try again.")).toBeNull();
+    expect(screen.queryByText("That did not work. Please try again.")).toBeNull();
 
     // And back.
     fireEvent.click(screen.getByRole("button", { name: "Pay out what I earn next to my own wallet" }));
