@@ -116,6 +116,8 @@ limits stay, and nothing else ends a phone that shows its picture:
 A closed page ends nothing: the phone is his who pays, not the visitor's whose browser was closed. The price: a stranger who closes the page
 leaves a phone behind that costs its owner money until he ends it. So the list shows it, and a limit without a touch is one field. A
 stranger can go around that one, his page only has to say "I am still here": what a phone may cost at most is `max_minutes`.
+Whoever is signed in makes and ends such links on the website, too (`/show`, and "Shown to others" on `/phones`). The list there says how often each
+one was opened, what that cost, and whether somebody has it open now.
 Only a phone whose visitor has never come at all ends by itself, 5 minutes after the start: its key was lost with the answer, so nobody can.
 
 An order needs a number for its time. "No limit" is 63072000 seconds there, two years, in `timeout_secs`, `DEMO_SECONDS` and the lease: programs

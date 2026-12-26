@@ -546,6 +546,26 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
+// Holds implements Store.
+func (s *Postgres) Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*builds.Hold, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, credit FROM build_gateway_builds WHERE id = ANY($1::text[]) AND workspace_id = $2 AND credit IS NOT NULL`, ids, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("build: holds: %w", err)
+	}
+	out := make(map[string]*builds.Hold, len(ids))
+	var id string
+	var hold []byte
+	if _, err := pgx.ForEachRow(rows, []any{&id, &hold}, func() error {
+		h, err := holdOf(hold)
+		out[id] = h
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("build: holds: %w", err)
+	}
+	return out, nil
+}
+
 // ListRunningOn implements Store.
 func (s *Postgres) ListRunningOn(ctx context.Context, providerIDs []string) ([]*builds.Build, error) {
 	return s.query(ctx, `
@@ -797,12 +817,20 @@ func scanBuild(row scanRow) (*builds.Build, error) {
 	}
 	b.Job = j.toJob()
 	if hold != nil {
-		var h persistedHold
-		if err := json.Unmarshal(hold, &h); err != nil {
-			return nil, fmt.Errorf("build: unmarshal credit: %w", err)
+		h, err := holdOf(hold)
+		if err != nil {
+			return nil, err
 		}
-		v := builds.Hold(h)
-		b.Hold = &v
+		b.Hold = h
 	}
 	return b, nil
+}
+
+func holdOf(credit []byte) (*builds.Hold, error) {
+	var h persistedHold
+	if err := json.Unmarshal(credit, &h); err != nil {
+		return nil, fmt.Errorf("build: unmarshal credit: %w", err)
+	}
+	v := builds.Hold(h)
+	return &v, nil
 }

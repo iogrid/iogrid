@@ -53,6 +53,8 @@ const (
 //	POST   .../phones/{id}/pause
 //	POST   .../phones/{id}/bring-back
 //
+// Those of the links that show an app to others are at mountLinks.
+//
 // And one for the browser of a person who has such a permit:
 //
 //	PUT    /v1/phones/apps/{id}
@@ -94,6 +96,10 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Post("/{id}/bring-back", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return h.Service.BringBack(r.Context(), workspace, id)
 		}))
+	})
+	r.Route(insideLinks, func(r chi.Router) {
+		r.Use(h.guard, middleware.Timeout(time.Minute))
+		h.mountLinks(r)
 	})
 }
 

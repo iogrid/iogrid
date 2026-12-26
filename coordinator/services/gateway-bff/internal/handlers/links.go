@@ -1,0 +1,75 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/go-chi/chi/v5"
+)
+
+// The links with which a workspace shows an app to others (ADR 0006), for a person who is signed in. Every answer is that of
+// build-gateway. The one to POST has the secret of the link, once; it goes into no log here, and no path or query has it.
+//
+//	GET    /api/v1/customer/links?workspace_id=...
+//	POST   /api/v1/customer/links {"workspace_id": "...", "build_id": "...", "artifact": "...", "max_minutes": 0, "starts": 0, "expires_at": null}
+//	DELETE /api/v1/customer/links/{id}?workspace_id=...
+//	DELETE /api/v1/customer/links/{id}/visits/{visit}?workspace_id=...
+
+// Links lists them, with what their visitors have cost.
+func (a *API) Links(w http.ResponseWriter, r *http.Request) {
+	a.links(w, r, r.URL.Query().Get("workspace_id"), "", nil)
+}
+
+// MakeLink makes one. Who is signed in is its maker, whatever the body says.
+func (a *API) MakeLink(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID string     `json:"workspace_id"`
+		BuildID     string     `json:"build_id"`
+		Artifact    string     `json:"artifact"`
+		MaxMinutes  int        `json:"max_minutes"`
+		Starts      int        `json:"starts"`
+		ExpiresAt   *time.Time `json:"expires_at"`
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"build_id": in.BuildID, "artifact": in.Artifact,
+		"max_minutes": in.MaxMinutes, "starts": in.Starts, "expires_at": in.ExpiresAt, "user": signedIn(r)})
+	a.links(w, r, in.WorkspaceID, "", body)
+}
+
+// EndLink ends a link and the phone that runs on it, or with a visit only that phone.
+func (a *API) EndLink(w http.ResponseWriter, r *http.Request) {
+	id, visit := chi.URLParam(r, "id"), chi.URLParam(r, "visit")
+	if !buildID.MatchString(id) || visit != "" && !buildID.MatchString(visit) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
+		return
+	}
+	rest := "/" + id
+	if visit != "" {
+		rest += "/visits/" + visit
+	}
+	a.links(w, r, r.URL.Query().Get("workspace_id"), rest, nil)
+}
+
+// links passes a call on. Every member may look. Only an owner or admin makes and ends one, because its visitors spend the
+// tokens of the workspace. For everybody else the workspace is not there.
+func (a *API) links(w http.ResponseWriter, r *http.Request, workspaceID, rest string, body []byte) {
+	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	role, err := a.roleIn(r, workspace)
+	switch {
+	case err != nil && connect.CodeOf(err) == connect.CodePermissionDenied:
+		writeError(w, http.StatusNotFound, "workspace_not_found", "workspace not found")
+	case err != nil:
+		refuseWorkspace(w, r, err)
+	case r.Method != http.MethodGet && !mayBuy(role):
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace shows its apps to others")
+	default:
+		a.toBuilds(w, r, workspaceID, "/links"+rest, body)
+	}
+}

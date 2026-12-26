@@ -321,6 +321,11 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Delete("/phones/{id}/apps/{app}", api.RemovePhoneApp)
 				r.Post("/phones/{id}/pause", api.PhoneStep("pause"))
 				r.Post("/phones/{id}/bring-back", api.PhoneStep("bring-back"))
+				// The links with which a workspace shows an app to others.
+				r.Get("/links", api.Links)
+				r.Post("/links", api.MakeLink)
+				r.Delete("/links/{id}", api.EndLink)
+				r.Delete("/links/{id}/visits/{visit}", api.EndLink)
 			})
 
 			// /admin ------------------------------------------------------
