@@ -103,6 +103,7 @@ function OwnView(props: ViewProps) {
             <div className="thin">
               <Way className="gohome">
                 <Logo />
+                <span className="vh">io Grid</span>
               </Way>
               <span className="tx">
                 <Line cost={cost} name={name} />
@@ -287,7 +288,7 @@ function Opens({ state, progress, happens, held, late, away, name, onStop }: Vie
     return (
       <Told
         title={inLine(state)}
-        tab={voice.waits}
+        tab={null} // the player says it
         text={`${name} opens by itself. Keep this page open so long, it keeps your place. ${FREE_YET}`}
         after={
           <p className="small soft mt-4">

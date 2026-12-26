@@ -38,7 +38,7 @@ export function Way({ className = "logo", children }: { className?: string; chil
   const inside = children ?? (
     <>
       <Logo />
-      Grid
+      <span className="vh">io </span>Grid
     </>
   );
   if (useOwnWindow())
@@ -49,8 +49,9 @@ export function Way({ className = "logo", children }: { className?: string; chil
     );
   return (
     // eslint-disable-next-line @next/next/no-html-link-for-pages
-    <a className={className} href={homeOf(workspace)} aria-label="io Grid, to my page">
+    <a className={className} href={homeOf(workspace)}>
       {inside}
+      <span className="vh"> home</span>
     </a>
   );
 }
@@ -82,8 +83,8 @@ export const Whole = ({ of, children }: { of: "app" | "wait"; children: React.Re
 
 interface ToldProps {
   title: string;
-  /** What the tab says, where that is something else. */
-  tab?: string;
+  /** What the tab says, where that is something else. `null`: somebody else on this page says it (lib/use-title.ts). */
+  tab?: string | null;
   text: React.ReactNode;
   /** What changes while he reads it. */
   now?: React.ReactNode;
@@ -95,7 +96,7 @@ interface ToldProps {
 
 /** The phone does not run: what happened, what is safe, one button. */
 export function Told({ title, tab = title, text, now, children, after }: ToldProps) {
-  useTitle(tab); // he may be in another one
+  useTitle(tab ?? undefined); // he may be in another one
   const { phone } = useMine();
   return (
     <section className="head field night msgp">

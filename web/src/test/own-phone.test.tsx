@@ -237,6 +237,7 @@ describe("the page of a phone", () => {
       begins();
       await show();
       await act(async () => Socket.all[0]!.onopen!());
+      await say({ t: "demo", ...demo });
       await press("Stop");
       expect(Socket.all[0]!.sent.map((m) => m.t)).not.toContain("end");
       await later(1_100);
@@ -643,16 +644,17 @@ describe("the page of a phone", () => {
   });
 
   it("speaks to its owner also while the phone cannot be reached, and until his pause is heard", async () => {
+    more = { keeps_data: true };
     begins();
     await show();
     await act(async () => Socket.all[0]!.onopen!());
     await say({ t: "demo", ...demo, state: "running" });
     await say({ t: "state", state: "away" });
     const all = [document.body.textContent];
-    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/lost its connection\. The phone goes on by itself, .* You can wait, or pause it\.$/);
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/lost its connection\. The phone goes on by itself, .* You can wait, or pause it and open it on another Mac, as it was saved last\.$/);
     await picture();
     await say({ t: "state", state: "away" });
-    expect(screen.getAllByText(/ You can wait, or pause it\.$/), "over the picture, and for a screen reader").toHaveLength(2);
+    expect(screen.getAllByText(/ You can wait, or pause it and open it on another Mac/), "over the picture, and for a screen reader").toHaveLength(2);
     vi.useFakeTimers();
     await press("Pause it");
     all.push(document.body.textContent);
@@ -686,7 +688,9 @@ describe("the page of a phone", () => {
     begins();
     await show();
     await say({ t: "demo", ...demo, state: "waiting", place: 2 });
+    expect(document.title).toMatch(/^Waiting for a Mac/);
     await press("Stop waiting");
+    expect(document.title).toMatch(/^Pausing the phone/);
     cleanup();
     state = "running";
     await show();
