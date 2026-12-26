@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,12 +60,15 @@ func (s *sum) String() string {
 func (t *trial) pauses(o ofOwner, with *owned) error {
 	t.fresh()
 	t.service.Every = 0
-	touches, there, looks := 0, 0, 0
+	touches, there, looks, fell := 0, 0, 0, false
 	opens := func(name string) (*visit, error) {
 		fmt.Println("---", name)
 		v, err := with.opens(with.first)
 		if err != nil {
 			return nil, err
+		}
+		if fell {
+			t.say("what the phone before has left behind: %s", cmp.Or(v.line("of a phone before"), "nothing runs any more"))
 		}
 		if touches == 0 {
 			with.finds(v, "a new phone is empty", "sign-in", "NEW", "touches", "0", "shared", "NEW")
@@ -124,6 +128,7 @@ func (t *trial) pauses(o ofOwner, with *owned) error {
 				}
 				return v.over(from)
 			})
+			fell = true
 		}
 		v, err := opens("the last opening")
 		if err != nil {
@@ -137,6 +142,16 @@ func (t *trial) pauses(o ofOwner, with *owned) error {
 	fmt.Printf("ALL  paused in order: %s | in use: %d saved, %d did not count | off by itself: %s | all was there again in %d of %d openings\n",
 		&inOrder, inUse, lost, &byItself, there, looks)
 	return nil
+}
+
+// line is the last one with this in it.
+func (v *visit) line(with string) (is string) {
+	for _, one := range v.heard() {
+		if strings.Contains(one, with) {
+			is = one
+		}
+	}
+	return is
 }
 
 // count is how often the program has said this.
@@ -286,6 +301,7 @@ func (p *iPhone) falls() []fall {
 	}
 	return []fall{
 		{"its first program is killed", kills, false},
+		{"its first program is killed again", kills, false},
 		{"its first program is killed, and something still writes", kills, true},
 	}
 }
