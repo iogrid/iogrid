@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// The services: iogridd itself, the one that starts virtual machines, and the one of root
-/// that gets the tools for them.
-pub const LABELS: [&str; 3] = [
+/// The services: the one of root that updates iogridd, first because it could start the others
+/// again; iogridd itself, the one that starts virtual machines, and the one of root that gets
+/// the tools for them.
+pub const LABELS: [&str; 4] = [
+    "org.iogrid.update",
     "org.iogrid.daemon",
     "org.iogrid.vm-host",
     "org.iogrid.tools",
@@ -28,7 +30,7 @@ pub const LOG_FILE: &str = "/private/var/log/iogrid/iogridd.log";
 /// The number of the group of the administrators.
 pub const ADMINS: u32 = 80;
 /// What the person may see: the folder belongs to root, and `run` in it to the service.
-const PUBLIC: &str = "/Library/Application Support/iogrid";
+pub(crate) const PUBLIC: &str = "/Library/Application Support/iogrid";
 const LOGS: &str = "/private/var/log/iogrid";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
@@ -48,8 +50,10 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 7] = [
+const OF_THE_SERVICE: [&str; 9] = [
     "iogridd.log",
+    "connect.json",
+    "update-wanted",
     "vm.sock",
     "ios-image",
     "tart",
@@ -127,7 +131,16 @@ enum Whose {
 }
 
 impl Mac {
-    fn at(&self, path: impl AsRef<Path>) -> PathBuf {
+    /// The one in this folder.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn in_a_test(root: &Path) -> Self {
+        Self {
+            root: root.into(),
+            owner_of,
+        }
+    }
+
+    pub(crate) fn at(&self, path: impl AsRef<Path>) -> PathBuf {
         if self.root.as_os_str().is_empty() {
             return path.as_ref().to_path_buf();
         }
@@ -135,13 +148,13 @@ impl Mac {
             .join(path.as_ref().strip_prefix("/").unwrap_or(path.as_ref()))
     }
 
-    fn call(&self, program: &str, args: &[&str]) -> Command {
+    pub(crate) fn call(&self, program: &str, args: &[&str]) -> Command {
         let mut command = Command::new(self.at(program));
         command.args(args).stdin(Stdio::null());
         command
     }
 
-    fn works(&self, program: &str, args: &[&str]) -> bool {
+    pub(crate) fn works(&self, program: &str, args: &[&str]) -> bool {
         let mut command = self.call(program, args);
         let status = command.stdout(Stdio::null()).stderr(Stdio::null()).status();
         status.is_ok_and(|s| s.success())
@@ -191,32 +204,19 @@ impl Mac {
     pub fn remove_service(&self, state: &Path, say: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut left = Vec::new();
         for label in LABELS {
-            let name = format!("system/{label}");
-            let _ = self.works("/bin/launchctl", &["bootout", &name]);
-            // It first deletes the virtual machines of its builds.
-            let gone = || !self.works("/bin/launchctl", &["print", &name]);
-            if !soon(60, gone) {
-                return Err(format!("the service {label} does not end; run this again"));
-            }
+            self.end_service(label)?;
         }
+        // Its name stands in its file only.
+        let updater = self.updater();
         for file in self.label_files() {
             remove(&file, &mut left);
         }
-
-        let ours = self.account();
-        if let Some(id) = ours {
-            // A virtual machine outlives the service when that was killed.
-            let id = id.to_string();
-            let none = || {
-                self.works("/usr/bin/pkill", &["-KILL", "-U", &id]);
-                !self.works("/usr/bin/pgrep", &["-U", &id])
-            };
-            if !soon(20, none) {
-                return Err(format!(
-                    "a program of {ACCOUNT} does not end; run this again"
-                ));
-            }
+        if let Some(program) = updater {
+            remove(&program.with_file_name("update"), &mut left);
+            remove(&program, &mut left);
         }
+        let ours = self.account();
+        self.end_account()?;
         say("removed the service".into());
         self.empty(state, &mut left, say);
         for folder in [&self.at(PUBLIC), &self.at(LOGS)] {
@@ -245,6 +245,41 @@ impl Mac {
             return Ok(());
         }
         Err(format!("this could not be removed: {}", left.join(", ")))
+    }
+
+    /// Stop it, and wait until launchd knows it no more.
+    pub(crate) fn end_service(&self, label: &str) -> Result<(), String> {
+        let name = format!("system/{label}");
+        let _ = self.works("/bin/launchctl", &["bootout", &name]);
+        // It first deletes the virtual machines of its builds.
+        let gone = || !self.works("/bin/launchctl", &["print", &name]);
+        soon(60, gone)
+            .then_some(())
+            .ok_or_else(|| format!("the service {label} does not end; run this again"))
+    }
+
+    /// End what else runs in the account of the service: a virtual machine outlives it when it
+    /// was killed.
+    pub(crate) fn end_account(&self) -> Result<(), String> {
+        let Some(id) = self.account().map(|id| id.to_string()) else {
+            return Ok(());
+        };
+        let none = || {
+            self.works("/usr/bin/pkill", &["-KILL", "-U", &id]);
+            !self.works("/usr/bin/pgrep", &["-U", &id])
+        };
+        soon(20, none)
+            .then_some(())
+            .ok_or_else(|| format!("a program of {ACCOUNT} does not end; run this again"))
+    }
+
+    /// The program that updates iogridd. The installer has put it beside iogridd.
+    fn updater(&self) -> Option<PathBuf> {
+        let file = std::fs::read_to_string(&self.label_files()[0]).ok()?;
+        let end = format!("/{}</string>", crate::update::PROGRAM);
+        let line = file.lines().find(|line| line.ends_with(&end))?;
+        let path = line.trim().strip_prefix("<string>")?;
+        Some(self.at(path.strip_suffix("</string>")?))
     }
 
     /// Take what is iogridd's out of its state folder, and the folder too, unless somebody
@@ -663,6 +698,9 @@ esac
                 "Library/LaunchDaemons/org.iogrid.vm-host.plist",
                 "Library/LaunchDaemons/org.iogrid.tools.plist",
                 "Library/LaunchDaemons/com.example.plist",
+                "usr/local/iogrid/iogridd",
+                "usr/local/iogrid/iogrid-update",
+                "usr/local/iogrid/update/0.1.8.pkg",
                 "Library/Application Support/iogrid/installed-by",
                 "private/var/log/iogrid/iogridd.log",
                 "private/var/iogrid/key.pem",
@@ -670,6 +708,10 @@ esac
             ] {
                 test.put(name, "");
             }
+            test.put(
+                "Library/LaunchDaemons/org.iogrid.update.plist",
+                "  <array>\n    <string>/usr/local/iogrid/iogrid-update</string>\n",
+            );
             test
         }
 
@@ -732,12 +774,17 @@ esac
             assert!(!test.path("private/var/iogrid").exists());
             assert!(!test.path("private/var/log/iogrid").exists());
             assert!(!test.mac().has_service());
+            // Of the programs only the one stays that the person has started.
+            let programs = std::fs::read_dir(test.path("usr/local/iogrid")).unwrap();
+            let programs: Vec<_> = programs.map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(programs, ["iogridd"]);
             assert!(test
                 .path("Library/LaunchDaemons/com.example.plist")
                 .exists());
             let calls = test.read("calls");
             // The services end before their files go, and every program of the account.
             for call in [
+                "launchctl bootout system/org.iogrid.update",
                 "launchctl bootout system/org.iogrid.daemon",
                 "launchctl bootout system/org.iogrid.vm-host",
                 "launchctl bootout system/org.iogrid.tools",
@@ -1174,9 +1221,10 @@ esac
         let installer = std::fs::read_to_string(file).unwrap();
         for line in [
             format!("SERVICE_USER={ACCOUNT}\n"),
-            format!("LABEL={}\n", LABELS[0]),
-            format!("VM_HOST={}\n", LABELS[1]),
-            format!("TOOLS_HOST={}\n", LABELS[2]),
+            format!("UPDATE_HOST={}\n", LABELS[0]),
+            format!("LABEL={}\n", LABELS[1]),
+            format!("VM_HOST={}\n", LABELS[2]),
+            format!("TOOLS_HOST={}\n", LABELS[3]),
             format!("STATE={STATE_DIR}\n"),
             format!("PUBLIC=\"{PUBLIC}\"\n"),
             format!("LOG={LOG_FILE}\n"),
@@ -1185,7 +1233,7 @@ esac
         }
         assert_eq!(
             SERVICE_FILE,
-            format!("/Library/LaunchDaemons/{}.plist", LABELS[0])
+            format!("/Library/LaunchDaemons/{}.plist", LABELS[1])
         );
         assert!(LOG_FILE.starts_with(LOGS));
     }
