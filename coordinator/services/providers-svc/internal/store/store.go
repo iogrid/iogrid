@@ -119,6 +119,8 @@ type Provider struct {
 	BuildTrust BuildTrust
 	Check      BuildCheck
 	RemovedAt  time.Time
+	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
+	PausedAt time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -214,8 +216,11 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller).
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
+	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer.
+	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
+	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
+	// is ErrNotFound.
+	SetPaused(ctx context.Context, id, owner string, on bool) error
 	// CountOwnersAt returns how many owners have an active provider that is
 	// seen under this address and was heard after since.
 	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
@@ -388,7 +393,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	}
 	copy := *p
 	was := m.providers[p.ID]
-	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
+	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -397,15 +402,15 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) error {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
 	p.LastSeenAt = at
-	return nil
+	return p.Paused(), nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {

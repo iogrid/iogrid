@@ -94,6 +94,8 @@ type Program struct {
 	// Pressed is the version that its owner wants, and Always: he wants each one.
 	Pressed string
 	Always  bool
+	// PausedAt is zero when its owner has not paused it on the website, see Provider.Paused.
+	PausedAt time.Time
 }
 
 // changes reports whether a word is more than a sign of life.
@@ -119,7 +121,7 @@ func (m *memStore) ProgramOrders(context.Context) ([]ProgramOrder, error) {
 func (m *memStore) program(p *Provider) Program {
 	out := m.programs[p.ID]
 	out.ProviderID, out.Name, out.OwnerUserID = p.ID, p.DisplayName, p.OwnerUserID
-	out.Platform, out.Status, out.SeenAt = p.HostInfo.Platform, p.Status, p.LastSeenAt
+	out.Platform, out.Status, out.SeenAt, out.PausedAt = p.HostInfo.Platform, p.Status, p.LastSeenAt, p.PausedAt
 	if out.SaidAt.IsZero() {
 		out.Word.Version = p.HostInfo.DaemonVersion
 	}
@@ -265,7 +267,7 @@ const selectPrograms = `
 	SELECT p.id::text, p.display_name, p.owner_user_id::text, COALESCE(p.platform, ''), p.status, p.last_seen_at,
 	       CASE WHEN g.said_at IS NULL THEN COALESCE(p.daemon_version, '') ELSE g.version END,
 	       COALESCE(g.can, FALSE), COALESCE(g.state, ''), COALESCE(g.wanted, ''), COALESCE(g.customers, 0), COALESCE(g.why, ''),
-	       g.said_at, g.changed_at, COALESCE(g.pressed, ''), COALESCE(g.always, FALSE)
+	       g.said_at, g.changed_at, COALESCE(g.pressed, ''), COALESCE(g.always, FALSE), p.paused_at
 	  FROM providers p LEFT JOIN programs g ON g.provider_id = p.id `
 
 func (p *pgStore) Program(ctx context.Context, idStr string) (Program, error) {
@@ -304,14 +306,14 @@ func (p *pgStore) selectPrograms(ctx context.Context, which string, args ...any)
 	for rows.Next() {
 		var it Program
 		var platform, status string
-		var seen, said, changed *time.Time
+		var seen, said, changed, paused *time.Time
 		if err := rows.Scan(&it.ProviderID, &it.Name, &it.OwnerUserID, &platform, &status, &seen,
 			&it.Word.Version, &it.Word.Can, &it.Word.State, &it.Word.Wanted, &it.Word.Customers, &it.Word.Why,
-			&said, &changed, &it.Pressed, &it.Always); err != nil {
+			&said, &changed, &it.Pressed, &it.Always, &paused); err != nil {
 			return nil, fmt.Errorf("read the version of a machine: %w", err)
 		}
 		it.Platform, it.Status = Platform(platform), Status(status)
-		for at, to := range map[*time.Time]*time.Time{seen: &it.SeenAt, said: &it.SaidAt, changed: &it.ChangedAt} {
+		for at, to := range map[*time.Time]*time.Time{seen: &it.SeenAt, said: &it.SaidAt, changed: &it.ChangedAt, paused: &it.PausedAt} {
 			if at != nil {
 				*to = at.UTC()
 			}

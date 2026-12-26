@@ -101,6 +101,18 @@ type Trust struct {
 	// what it has (docs/adr/0012).
 	MustHave string `json:"must_have"`
 	Cut      bool   `json:"cut"`
+	Paused   bool   `json:"paused"` // by its owner on the website
+}
+
+// nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
+func (t Trust) nothingNew() string {
+	switch {
+	case t.MustHave != "":
+		return preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	case t.Paused:
+		return "you have paused this machine on the website"
+	}
+	return ""
 }
 
 // Handover is an attempt in the answer to a poll.
@@ -315,9 +327,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
-	if t.MustHave != "" {
-		// Whatever its program says of itself.
-		m.CannotBuild = preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	if why := t.nothingNew(); why != "" {
+		m.CannotBuild = why // whatever its program says of itself
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()
@@ -350,7 +361,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			begun += w.BuildMemoryMiB()
 			continue
 		}
-		if t.MustHave != "" {
+		if t.nothingNew() != "" {
 			d.takeAway(ctx, a, waitingFor(w, preparing))
 			continue
 		}

@@ -261,6 +261,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// checks that it is his.
 				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)
 				r.Post("/machines/{id}/switch-off", api.SwitchOff)
+				r.Post("/machines/{id}/pause", api.PauseMachine)
 				r.Post("/machines/{id}/program", api.WantProgram)
 				r.Delete("/machines/{id}", api.RemoveMachine)
 				// The token inside the install command on /onboard, and what
