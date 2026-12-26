@@ -21,6 +21,7 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: workloads-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:

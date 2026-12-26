@@ -1060,7 +1060,7 @@ preview() {   # <manifest> [--back]: the patch, and what it would change here. N
 m=infra/k8s/base/build-gateway/deployment.yaml
 preview $m     # the difference: the volume, its mount and the number `generation`, and nothing else
 kubectl patch -f $m --patch-file /dev/shm/patch.yaml && kubectl rollout status -f $m --timeout=3m
-# then so for workloads-svc, gateway-bff and admin
+# then so for workloads-svc, gateway-bff, billing-svc and admin
 
 # The report. It had the account of antiabuse-svc, so its own one comes first. The difference shows `serviceAccountName` and
 # `automountServiceAccountToken` too. There is no rollout: its next run has it. Do it before that one, or it counts as `missing`.
@@ -1077,7 +1077,7 @@ kubectl -n iogrid get deployment,statefulset,daemonset,job,cronjob,pod,serviceac
 python3 scripts/check-workload-identity.py /dev/shm/pods.yaml     # 0 wrong
 ```
 
-When the difference of one of the four shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
+When the difference of one of the five shows a service account too, its pods run under another one now. To keep that one, take the two lines about it out of `/dev/shm/patch.yaml` and name it in `IOGRID_WORKLOAD_ACCOUNTS` of the receivers (section 5). Else the one of the manifest must be there first. Who applies a whole overlay instead writes into it first what runs here, until `kubectl diff` shows only what `preview` shows.
 
 `web`, and whatever else is applied from another repository, needs it there: `serviceAccountName`, the volume `workload` and its mount, as in `infra/k8s/base/web/deployment.yaml`. Applied by hand here, that repository takes it back.
 
@@ -1096,6 +1096,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
+| `billing-svc` to `identity-svc` | An earning that becomes payable: it goes into the balance within a minute (section 10.8), and for that `billing-svc` asks for the owner's workspace |
 | `gateway-bff` to `build-gateway` | `GET /api/v1/customer/builds/<id>/install-links?workspace_id=<uuid>` with the login of a person who may see this workspace. It makes no link |
 | the report to `gateway-bff` | `kubectl -n iogrid create job report-once --from=cronjob/antiabuse-svc-transparency-report`. By itself it runs once a quarter. It publishes the report of the last full quarter, as that run does |
 
@@ -1903,7 +1904,7 @@ If the customer should have the rest as well, give him credit by hand: that cost
 
 From migration 0023 on, what a Mac earned goes into the balance of its owner ([ADR 0009, section 11](./adr/0009-providers-earn.md#11-earnings-go-into-the-balance)). It needs no payouts and no `payout-svc`.
 
-**The order:** `identity-svc` and `providers-svc`; the network policies and `billing-svc-config` with its two new addresses; `billing-svc`, which brings the migration; `gateway-bff`; the website and the admin site. With an older `identity-svc` or `providers-svc` nothing goes in and nothing is lost.
+**The order:** `identity-svc` and `providers-svc`; the network policies and `billing-svc-config` with its two new addresses; `billing-svc`, which brings the migration, and its volume `workload` (section 6.1, step 5: from now on it shows `identity-svc` who it is); `gateway-bff`; the website and the admin site. With an older `identity-svc` or `providers-svc` nothing goes in and nothing is lost.
 
 **What changes, and for whom.** Whoever has no wallet for his earnings gets everything that is payable in the first minutes, also what was earned in the weeks before. Whoever has one keeps the payouts and can change that himself. While an older pod of `billing-svc` still runs, it sends what is payable to those with a wallet, also to one who chose the balance a minute before: to his own wallet, and never a second time.
 
