@@ -137,6 +137,9 @@ func TestWholeIPhone(t *testing.T) {
 		os.WriteFile(first.ofPhoneItself("Library/Preferences/look.plist"), []byte("dark"), 0o600),
 		os.WriteFile(filepath.Join(first.folderOf("Data/Application", safari), "Library/cookies"), []byte("signed in"), 0o600)))
 	first.ends(`{"last_save":1}`)
+	if strings.Contains(first.log.String(), "does not say any more") {
+		t.Error("that iOS says nothing more when it goes off is no fault")
+	}
 	first.never("sudo ", "launch SEVENTEEN "+safari, "launch SEVENTEEN com.example", "terminate", "uninstall")
 	first.has("xcrun simctl launch SEVENTEEN "+homeScreen, "xcrun simctl listapps", "xcrun simctl launch SEVENTEEN "+homeScreen, "xcrun simctl shutdown")
 	if v := service.Versions()[0]; v.Recipe != "iphone-2" || v.System != "26.5" {

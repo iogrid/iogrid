@@ -215,6 +215,7 @@ func (p *phone) offWhole(ctx context.Context, w *whole, a *awake) error {
 	if err := p.allLeave(ctx, a); err != nil {
 		p.keeps.log("what an app writes when it leaves the glass may not be in this save: %v", err)
 	}
+	a.stop() // iOS says nothing more when it goes off, and that is no fault
 	if all, err = processes(ctx); err != nil {
 		p.keeps.log("the apps do not end before iOS does: %v", err)
 	} else {
