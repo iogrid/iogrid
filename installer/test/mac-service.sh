@@ -2,7 +2,7 @@
 # The whole of install.sh as it goes on a Mac, but on Linux: the commands of macOS, sudo,
 # the download server and the program are stand-ins, and the folders of the system lie in
 # a folder of this test. It looks at what a person cannot see in the output: the account,
-# the owners, the three services, what moves from an older version, and what is left when
+# the owners, the four services, what moves from an older version, and what is left when
 # something fails. e2e.sh goes the same way on a real Mac.
 # Usage: mac-service.sh [part]
 # Without a part all of them run, four at a time: that is what the machines of the checks have
@@ -48,13 +48,14 @@ sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|=/private/var/root\$|=$MAC/private/var/root|" \
     -e "s|:-/usr/local/iogrid}|:-$MAC/usr/local/iogrid}|" \
     -e "s|=/usr/local/libexec/iogrid\$|=$MAC/usr/local/libexec/iogrid|" \
+    -e "s|=/Applications/|=$MAC/Applications/|" \
     -e "s|/usr/local/bin/iogridd|$MAC/usr/local/bin/iogridd|g" \
     -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
     -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
     -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
     -e "s| PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;| PATH=$work/bin:/usr/bin:/bin ;;|" \
     "$here/../install.sh" >"$work/install.sh"
-if grep -nE '["=]/(private|Library)/' "$work/install.sh"; then fail "this test does not know these folders"; fi
+if grep -nE '["=]/(private|Library|Applications)/' "$work/install.sh"; then fail "this test does not know these folders"; fi
 
 # ---- the stand-ins ----
 # $MAC/users and $MAC/groups are what the directory of macOS knows: <name> <number>, and
@@ -408,12 +409,11 @@ if os.path.exists(to):
 if "Sockets" in job:
     open(to, "w").close()
     sys.exit()
-uid = 501
-if "UserName" in job:
-    with open(os.environ["MAC"] + "/users") as users:
-        uid = next(line.split()[1] for line in users if line.startswith(job["UserName"] + " "))
+who = job.get("UserName", "root" if "/system_" in to else "me")
+with open(os.environ["MAC"] + "/users") as users:
+    uid = next(line.split()[1] for line in users if line.startswith(who + " "))
 log = open(job["StandardOutPath"], "a")
-env = {**os.environ, **job["EnvironmentVariables"], "ME_NOW": job.get("UserName", "me")}
+env = {**os.environ, **job["EnvironmentVariables"], "ME_NOW": who}
 env["PATH"] = os.environ["PATH"]
 program = subprocess.Popen(job["ProgramArguments"], env=env, stdout=log, stderr=log,
                            stdin=subprocess.DEVNULL, start_new_session=True)
@@ -430,7 +430,9 @@ state=$IOGRID_STATE_DIR
 if [ "$state" = "$MAC/private/var/iogrid" ]; then the-folders open $$; trap 'the-folders close $$' EXIT; fi
 case "$1" in
     version) echo "iogridd VERSION (test)" ;;
-    tools-host) case VERSION in 0.1.6) exit 2 ;; esac ;;
+    tools-host | update-host)
+        case VERSION in 0.1.6) exit 2 ;; esac
+        [ "$2" = --help ] || echo "$ME_NOW: ${0##*/} VERSION" >>"$MAC/updates" ;;
     run)
         # It ends when it cannot read its key.
         if [ -e "$state/key.pem" ] && ! /bin/cat "$state/key.pem" >/dev/null; then exit 1; fi
@@ -600,6 +602,25 @@ no_trace() {
     done
 }
 
+by_root() { # <words for the script>
+    rc=0
+    : >"$MAC/calls"
+    # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
+    env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
+        "IOGRID_BIN_DIR=$MAC/usr/local/iogrid" \
+        timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+    same "$(ls "$work/tmp")" "" "$*: what is left"
+}
+within() { # <tenths of a second> <command>: until it works
+    local i=$1
+    shift
+    until "$@"; do
+        i=$((i - 1))
+        [ "$i" -gt 0 ] || return 1
+        /bin/sleep 0.1
+    done
+}
+updater=$MAC/usr/local/iogrid/iogrid-update
 # A service that is there, and the next version does not come up.
 a_service() {
     new_mac
@@ -656,11 +677,11 @@ folder, mac = sys.argv[1:]
 state = mac + "/private/var/iogrid"
 program = mac + "/usr/local/iogrid/iogridd"
 jobs = {}
-for label in "org.iogrid.daemon", "org.iogrid.vm-host", "org.iogrid.tools":
+for label in "org.iogrid.daemon", "org.iogrid.vm-host", "org.iogrid.tools", "org.iogrid.update":
     with open(f"{folder}/{label}.plist", "rb") as file:
         jobs[label] = job = plistlib.load(file)
     assert job.pop("Label") == label
-    if label == "org.iogrid.tools":
+    if label in ("org.iogrid.tools", "org.iogrid.update"):
         continue
     assert job.pop("UserName") == job.pop("GroupName") == "_iogrid"
     variables = job.pop("EnvironmentVariables")
@@ -686,8 +707,15 @@ assert jobs["org.iogrid.vm-host"] == {
 # Root: no account, and nothing that could come from another one.
 assert jobs["org.iogrid.tools"] == {
     "ProgramArguments": [program, "tools-host"], **for_the_service("tools.sock")}, jobs["org.iogrid.tools"]
+assert jobs["org.iogrid.update"] == {
+    "ProgramArguments": [mac + "/usr/local/iogrid/iogrid-update", "update-host"], "RunAtLoad": True,
+    "EnvironmentVariables": {"IOGRID_STATE_DIR": state}, "WatchPaths": [state + "/update-wanted"],
+    "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.update"]
 EOF
-echo "passed: a new Mac gets the account, the three services and the tools"
+[ "$updater" -ef "$MAC/usr/local/iogrid/iogridd" ] || fail "root gets new versions with another program"
+within 5 test -e "$MAC/updates" || fail "the service that gets new versions does not start"
+same "$(cat "$MAC/updates")" "root: iogrid-update 0.1.4" "what gets new versions"
+echo "passed: a new Mac gets the account, the four services and the tools"
 if grep -q "After a restart\|look into" "$work/out"; then fail "it warns of what is not so"; fi
 
 touch "$MAC/encrypted"
@@ -756,14 +784,6 @@ echo "softwareupdate $*" >>"$MAC/calls"
 touch "$MAC/rosetta"
 EOF
 tools=$MAC/usr/local/libexec/iogrid
-by_root() { # <words for the script>
-    rc=0
-    : >"$MAC/calls"
-    # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
-    env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
-        timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
-    same "$(ls "$work/tmp")" "" "$*: what is left"
-}
 new_mac
 offer 0.1.4
 by_root vm-tools put
@@ -806,12 +826,15 @@ job system_org.iogrid.daemon || fail "the service has ended"
 echo "passed: after a yes in the browser root gets the tools, deletes them after a no, and does nothing else"
 }
 
-# A program that does not know the third service gets none, and keeps none.
+# A program that does not know the two services of root gets none, and keeps none.
 part_two_services() {
 has_two() { # <what>
     same "$rc" 0 "$1"
     job system_org.iogrid.vm-host || fail "$1: no virtual machines"
-    if job system_org.iogrid.tools || [ -e "$daemons/org.iogrid.tools.plist" ]; then fail "$1: a service that its program does not know"; fi
+    for name in tools update; do
+        if job "system_org.iogrid.$name" || [ -e "$daemons/org.iogrid.$name.plist" ]; then fail "$1: a service that its program does not know"; fi
+    done
+    [ ! -e "$MAC/usr/local/iogrid/iogrid-update" ] || fail "$1: a program that nobody starts"
 }
 new_mac
 offer 0.1.6
@@ -820,11 +843,92 @@ has_two "a new Mac"
 offer 0.1.7
 go me
 same "$rc" 0 "an update"
-job system_org.iogrid.tools || fail "the update does not bring the third service"
+job system_org.iogrid.tools || fail "the update does not bring the service that gets the tools"
+job system_org.iogrid.update || fail "the update does not bring the service that gets new versions"
 offer 0.1.6
 go me
 has_two "back to the older program"
-echo "passed: root's service comes only with a program that knows it"
+echo "passed: the services of root come only with a program that knows them"
+}
+
+# The service of root has got a new version, and puts it in with the script that this carries.
+part_by_itself() {
+programs=$MAC/usr/local/iogrid
+payload=$programs/update/new/iogrid-component.pkg/Payload
+app=$MAC/Applications/iogridd.app
+fetched() { # <version> [how it is broken]: what lies there when the script starts
+    offer "$@"
+    mkdir -p "$payload/usr/local/iogrid/package" "$payload/Applications/iogridd.app/Contents"
+    install -m 755 "$work/www/latest/iogridd-darwin-arm64" "$payload/usr/local/iogrid/package/iogridd"
+    echo "$1" >"$payload/Applications/iogridd.app/Contents/of"
+    echo "{}" >"$programs/update/journal"
+}
+update_job() { cat "$MAC/jobs/system_org.iogrid.update"; }
+new_mac
+offer 0.1.7
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a new Mac"
+mkdir -p "$app/Contents"
+echo 0.1.7 >"$app/Contents/of"
+echo "signs results" >"$state/signing.key"
+snapshot "$state" >"$work/before"
+the_service >"$work/service"
+fetched 0.1.8 broken
+job_before=$(update_job)
+who=me by_root update "$payload"
+same "$rc" 1 "an update, and it is not root"
+by_root update "$MAC/nothing"
+same "$rc" 1 "an update without a new version"
+the_service | cmp -s - "$work/service" || fail "it does something without a new version"
+
+# The new one does not come up. The job that has started this is still there, with its files.
+by_root update "$payload"
+same "$rc" 3 "an update to a program that does not come up"
+same "$("$programs/iogridd" version)" "iogridd 0.1.7 (test)" "the program after going back"
+same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after going back"
+the_service | cmp -s - "$work/service" || fail "other services after going back"
+job system_org.iogrid.daemon || fail "the service does not run after going back"
+same "$(cat "$app/Contents/of")" 0.1.7 "the icon after going back"
+grep -q "launchctl boot.* system/org.iogrid.update\|org.iogrid.update.plist" "$MAC/calls" \
+    && fail "it stops the service that has started it"
+[ -e "$programs/update/journal" ] || fail "it touches what that service has noted"
+
+# The next one works. Nobody is asked, nothing is switched on, and it says so.
+fetched 0.1.9
+by_root update "$payload"
+same "$rc" 0 "an update by itself"
+same "$("$programs/iogridd" version)" "iogridd 0.1.9 (test)" "the program"
+same "$("$updater" version)" "iogridd 0.1.7 (test)" "what gets new versions, until the new one has proved itself"
+same "$(update_job)" "$job_before" "the service that gets new versions, meanwhile"
+same "$(cat "$state/key.pem")" "a new key" "the key after the update"
+same "$(cat "$state/config.toml")" 'ios_runner = "off"' "the settings after the update"
+same "$(cat "$public/installed-by")" 501 "who installed it, after the update"
+same "$(cat "$app/Contents/of")" 0.1.9 "the icon"
+grep -q "launchctl kickstart -k gui/.*/io.iogrid.statusbar" "$MAC/calls" || fail "the old icon still shows"
+[ -e "$programs/update/journal" ] || fail "it touches what the other service has noted"
+
+# By hand meanwhile: not two at a time. After that one by hand counts, and forgets the rest.
+offer 0.1.10
+/bin/sleep 1000 &
+other=$!
+echo "$other" >"$MAC/jobs/system_org.iogrid.update"
+the_service >"$work/service"
+go me
+same "$rc" 1 "the command while an update runs"
+grep -q "is updating itself right now. Nothing was changed" "$work/out" || fail "it does not say why"
+the_service | cmp -s - "$work/service" || fail "it changes something while an update runs"
+kill "$other"
+wait "$other" || true
+go me
+same "$rc" 0 "the command after an update that broke off"
+[ ! -e "$programs/update" ] || fail "what is noted of the versions before is still there"
+[ "$updater" -ef "$programs/iogridd" ] || fail "root gets new versions with another program"
+offer 0.1.11 broken
+go me
+same "$rc" 3 "the command, and the program does not come up"
+[ "$updater" -ef "$programs/iogridd" ] || fail "going back leaves the program of root behind"
+job system_org.iogrid.update || fail "after going back nothing gets new versions"
+echo "passed: a new version comes without a person, and goes when it does not come up"
 }
 
 # An update that fails: all is as it was.
