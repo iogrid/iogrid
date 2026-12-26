@@ -87,7 +87,13 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature). `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+
+`POST /api/v1/webhooks/ping` takes the messages of Ping, the payment service: at most
+1 MiB, passed on byte for byte to billing-svc, which checks the signature
+(Standard Webhooks) and the time, and then asks Ping itself what is true. `401`: not
+from Ping. `404`: this installation is not connected to Ping. `503`: send it again,
+also when our own connection is broken.
 
 Every service answers a body above 64 KB with 413, also before a login, and a compressed one
 with 415. What takes more is in `LargerBodies` in its `internal/server/routes.go`: the report
@@ -125,6 +131,12 @@ else. Handlers are in
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
+| `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace |
+| `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
+| | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
+| `POST /customer/billing/topups` | workspace id | owner or admin of the workspace |
+| | `id`, made by the page | the same id is the same order; with other content or for another workspace 409 |
+| | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
@@ -144,6 +156,9 @@ else. Handlers are in
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
+| `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
+| `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
+| `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 
