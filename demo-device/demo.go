@@ -107,7 +107,7 @@ func newDemo(s settings) *demo {
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
 	if d.whole != nil {
-		d.device.Buttons = []string{"home"}
+		d.device.Buttons, d.device.Browser = []string{"home"}, true
 	}
 	if d.kept != nil {
 		d.kept.log, d.kept.whole = d.log, d.whole

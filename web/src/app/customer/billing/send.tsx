@@ -24,13 +24,18 @@ const LATELY = 15 * 60_000;
 /** Where this tab keeps the presses without an answer. */
 const KEPT = "iogrid.sends";
 
-/** The presses of which nobody knows yet what became, by workspace and amount. A page that is loaded again in this tab has them too. */
+/**
+ * The presses of which nobody knows yet what became, by workspace and amount. A page that is loaded again in this tab has them too,
+ * but not for the next person who signs in here: his are his own.
+ */
 class Presses {
   private readonly ids: Map<string, string>;
-  constructor() {
+  private readonly kept: string;
+  constructor(person: string) {
+    this.kept = `${KEPT}.${person}`;
     let kept: [string, string][] = [];
     try {
-      kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]") as [string, string][];
+      kept = JSON.parse(sessionStorage.getItem(this.kept) ?? "[]") as [string, string][];
     } catch {
       // This browser keeps nothing: then only this page knows them.
     }
@@ -55,7 +60,7 @@ class Presses {
   }
   private keep() {
     try {
-      sessionStorage.setItem(KEPT, JSON.stringify([...this.ids]));
+      sessionStorage.setItem(this.kept, JSON.stringify([...this.ids]));
     } catch {
       // As above.
     }
@@ -69,12 +74,14 @@ class Presses {
  */
 export function SendToWallet({
   workspace,
+  person = "",
   wallet,
   network,
   available,
   moved,
 }: {
   workspace: string;
+  person?: string;
   wallet: PayoutWallet;
   network: string;
   /** What is in the balance: when it changes, what can be sent has changed too. */
@@ -98,7 +105,7 @@ export function SendToWallet({
   tell.current = moved;
 
   React.useEffect(() => {
-    const presses = (pressed.current ??= new Presses());
+    const presses = (pressed.current ??= new Presses(person));
     let gone = false;
     let wait = AGAIN;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -141,7 +148,7 @@ export function SendToWallet({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", seen);
     };
-  }, [workspace, wallet.id, available, asked]);
+  }, [workspace, person, wallet.id, available, asked]);
 
   const last = now?.last;
   const seen = last && (last.id === watched || Date.now() - Date.parse(last.at) < LATELY) ? last : undefined;

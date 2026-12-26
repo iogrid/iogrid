@@ -282,7 +282,7 @@ describe("the page of a phone", () => {
       await show();
       await picture(HERS);
       await press("Menu");
-      await press("Open a link in an app");
+      await press("Open a link");
       fireEvent.input(screen.getByRole("textbox", { name: /^A link of one of your apps/ }), { target: { value: "example://connect" } });
       await press("Open the link");
       expect(Socket.all.at(-1)!.sent.at(-1)).toMatchObject({ t: "link", id: 1, link: "example://connect" });
@@ -292,6 +292,61 @@ describe("the page of a phone", () => {
       await press("Open the link");
       await say({ t: "link", id: 2, is: "failed" });
       expect(screen.getByText("The phone could not open the link. If it is locked, unlock it first. Then please try it again.")).toBeVisible();
+    });
+
+    it("opens a web page too, when it says that it can", async () => {
+      begins();
+      await show();
+      await picture({ ...HERS, browser: true });
+      const links = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "link" ? [m.link] : []));
+      const opens = async (typed: string) => {
+        await press("Menu");
+        expect(screen.getByRole("button", { name: "Open a link" })).toHaveAccessibleDescription("A web page, or a link of one of your apps.");
+        await press("Open a link");
+        const field = screen.getByRole("textbox", { name: "The address of a web page, or a link of one of your apps. It is sent to the phone and not kept." });
+        fireEvent.input(field, { target: { value: typed } });
+        await press("Open the link");
+        return field;
+      };
+      for (const [typed, link] of [
+        ["https://example.org/a?b=c%20d#e", "https://example.org/a?b=c%20d#e"],
+        [" example.org\n", "https://example.org/"],
+        ["HTTP://Example.org:8080/a b", "http://example.org:8080/a%20b"],
+        ["www.example.org:8080/?q=é", "https://www.example.org:8080/?q=%C3%A9"],
+        ["bücher.example/neu", "https://xn--bcher-kva.example/neu"],
+        ["example://connect?to=example.org", "example://connect?to=example.org"],
+        ["com.example.shop:/back?code=1", "com.example.shop:/back?code=1"],
+      ]) {
+        await opens(typed!);
+        expect(links().at(-1), typed).toBe(link);
+      }
+      const before = links().length;
+      for (const [typed, why] of [
+        ["hello", /^This is no address and no link\. An address looks like example\.org/],
+        ["ada@example.org", /^This is no address and no link\./],
+        ["https://", /^This address is not complete\. It looks like this: https:\/\/example\.org$/],
+        [`example.org/${"a".repeat(2048)}`, /^This link is too long\./],
+      ] as const) {
+        const field = await opens(typed);
+        expect(field).toHaveAccessibleDescription(why);
+        await press("Close without a link");
+      }
+      expect(links()).toHaveLength(before);
+    });
+
+    it("a phone of before refuses the address of a web page, in the words of before", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await press("Menu");
+      await press("Open a link");
+      const field = screen.getByRole("textbox", { name: /^A link of one of your apps/ });
+      for (const [typed, why] of [["https://example.org", /^This is the address of a web page\. Only links of the app itself work here/], ["example.org", /^A link of an app begins with its own word and a colon/]] as const) {
+        fireEvent.input(field, { target: { value: typed } });
+        await press("Open the link");
+        expect(field).toHaveAccessibleDescription(why);
+      }
+      expect(Socket.all.at(-1)!.sent.filter((m) => m.t === "link")).toEqual([]);
     });
 
     it("gets no press while it cannot be reached", async () => {
@@ -308,7 +363,7 @@ describe("the page of a phone", () => {
       await show();
       await picture();
       await press("Menu");
-      expect(entries().slice(0, 4)).toEqual(["", "Back", "Turn", "Start the app again"]);
+      expect(entries().slice(0, 6)).toEqual(["", "Back", "Turn", "Paste text", "Start the app again", "Open a link in the app"]);
     });
 
     it("a hello that makes no sense is none", async () => {
@@ -347,6 +402,15 @@ describe("the page of a phone", () => {
       expect(screen.getByRole("heading", { name: "Your tokens are used up." })).toHaveFocus();
       expect(screen.getByText("This phone was temporary and is gone. Its app is still here.")).toBeVisible();
       expect(screen.getByRole("link", { name: "Buy tokens" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    });
+
+    it("does not say that its app is still here when the file of that is gone", async () => {
+      await show();
+      await say({ t: "demo", ...demo, state: "ended", reason: "app_gone" });
+      expect(screen.getByRole("heading", { name: "Its app is missing." })).toHaveFocus();
+      expect(screen.getByText("We do not have its file any more, so your phone did not start. It cost you nothing. It was temporary and is gone: make a new phone with your app.")).toBeVisible();
+      expect(document.body).not.toHaveTextContent("still here");
       expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
     });
   });
