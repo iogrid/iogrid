@@ -10,8 +10,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// The services: iogridd itself, and the one that starts virtual machines.
-pub const LABELS: [&str; 2] = ["org.iogrid.daemon", "org.iogrid.vm-host"];
+/// The services: iogridd itself, the one that starts virtual machines, and the one of root
+/// that gets the tools for them.
+pub const LABELS: [&str; 3] = [
+    "org.iogrid.daemon",
+    "org.iogrid.vm-host",
+    "org.iogrid.tools",
+];
 /// What launchd reads for iogridd.
 pub const SERVICE_FILE: &str = "/Library/LaunchDaemons/org.iogrid.daemon.plist";
 /// The state folder that the installer gives them.
@@ -43,7 +48,8 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 7] = [
+const OF_THE_SERVICE: [&str; 8] = [
+    "connect.json",
     "iogridd.log",
     "vm.sock",
     "ios-image",
@@ -167,7 +173,7 @@ impl Mac {
         (id >= 450 && closed).then_some(id)
     }
 
-    fn label_files(&self) -> [PathBuf; 2] {
+    fn label_files(&self) -> [PathBuf; LABELS.len()] {
         LABELS.map(|l| self.at(format!("/Library/LaunchDaemons/{l}.plist")))
     }
 
@@ -656,6 +662,7 @@ esac
             for name in [
                 "Library/LaunchDaemons/org.iogrid.daemon.plist",
                 "Library/LaunchDaemons/org.iogrid.vm-host.plist",
+                "Library/LaunchDaemons/org.iogrid.tools.plist",
                 "Library/LaunchDaemons/com.example.plist",
                 "Library/Application Support/iogrid/installed-by",
                 "private/var/log/iogrid/iogridd.log",
@@ -734,6 +741,7 @@ esac
             for call in [
                 "launchctl bootout system/org.iogrid.daemon",
                 "launchctl bootout system/org.iogrid.vm-host",
+                "launchctl bootout system/org.iogrid.tools",
                 &format!("pkill -KILL -U {number}"),
             ] {
                 assert!(calls.contains(call), "{call}: {calls}");
@@ -1169,6 +1177,7 @@ esac
             format!("SERVICE_USER={ACCOUNT}\n"),
             format!("LABEL={}\n", LABELS[0]),
             format!("VM_HOST={}\n", LABELS[1]),
+            format!("TOOLS_HOST={}\n", LABELS[2]),
             format!("STATE={STATE_DIR}\n"),
             format!("PUBLIC=\"{PUBLIC}\"\n"),
             format!("LOG={LOG_FILE}\n"),

@@ -439,7 +439,8 @@ async fn handle_socks5<F: Filter + 'static>(
     write_socks5_success(&mut sock, bound).await;
 
     // ---- 6. Relay with metering ----
-    relay_with_meter(sock, upstream, scheduler, meter, batch_bytes).await
+    let off = guard.unshared();
+    relay_with_meter(sock, upstream, scheduler, meter, batch_bytes, off).await
 }
 
 async fn write_socks5_failure(s: &mut TcpStream, rep: u8) {
@@ -474,6 +475,7 @@ async fn relay_with_meter(
     scheduler: SchedulerHandle,
     meter: Arc<Meter>,
     batch_bytes: u64,
+    off: impl std::future::Future<Output = ()>,
 ) -> Result<(), RoutingError> {
     let (mut cr, mut cw) = client.into_split();
     let (mut ur, mut uw) = upstream.into_split();
@@ -530,7 +532,16 @@ async fn relay_with_meter(
         }
     });
 
-    let _ = tokio::join!(in_dir, out_dir);
+    let both = [in_dir.abort_handle(), out_dir.abort_handle()];
+    tokio::select! {
+        biased;
+        () = off => {
+            for one in both {
+                one.abort();
+            }
+        }
+        _ = async { tokio::join!(in_dir, out_dir) } => {}
+    }
     Ok(())
 }
 
@@ -766,11 +777,12 @@ mod tests {
             idle_secs: u64::MAX,
             ..Default::default()
         });
+        let guard = Arc::new(guard(&network));
         let server = Socks5Server::new(
             filter,
             scheduler.clone(),
             "test-customer".into(),
-            Arc::new(guard(&network)),
+            guard.clone(),
         );
         let meter = server.meter.clone();
         let socks_addr = pick_port().await;
@@ -814,6 +826,10 @@ mod tests {
         assert!(meter.bytes_in.load(Ordering::Relaxed) >= 12);
         assert!(meter.bytes_out.load(Ordering::Relaxed) >= 12);
         assert_eq!(meter.connections.load(Ordering::Relaxed), 1);
+
+        // 6. The owner no longer shares his connection: what is open ends.
+        guard.share(false);
+        assert_eq!(c.read(&mut echo).await.unwrap(), 0);
     }
 
     #[tokio::test]

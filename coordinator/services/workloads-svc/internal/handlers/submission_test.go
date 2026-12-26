@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -355,6 +358,39 @@ func TestGetWorkload_TellsADemoWhatIsBeforeIt(t *testing.T) {
 		labels := resp.Msg.GetWorkload().GetLabels()
 		if got := []string{labels["builds_before"], labels["builds_before_next"]}; !slices.Equal(got, c.want) {
 			t.Errorf("%s %v: %q, want %q", c.w.Status, c.w.Labels, got, c.want)
+		}
+	}
+}
+
+// A phone on a Mac whose owner has changed something is to open elsewhere. A build goes to its end.
+func TestGetWorkload_TellsADemoThatItsMacRenews(t *testing.T) {
+	ctx := context.Background()
+	h, s := newTestSubmission()
+	for i, c := range []struct {
+		demo, renews bool
+		status       store.Status
+		want         string
+	}{
+		{true, true, store.StatusRunning, "true"},
+		{true, false, store.StatusRunning, ""},
+		{true, true, store.StatusDispatched, ""},
+		{false, true, store.StatusRunning, ""},
+	} {
+		mac := fmt.Sprintf("mac-%d", i)
+		w := &store.Workload{Type: store.TypeIOSBuild, Status: c.status, Labels: map[string]string{"demo": strconv.FormatBool(c.demo)}}
+		if err := errors.Join(
+			s.CreateWorkload(ctx, w),
+			s.CreateAssignment(ctx, &store.Assignment{ID: mac, WorkloadID: w.ID, ProviderID: mac, LatestStatus: c.status}),
+			s.SaveMac(ctx, &store.Mac{ProviderID: mac, Renews: c.renews, LastPollAt: time.Now()}),
+		); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Msg.GetWorkload().GetLabels()["mac_renews"]; got != c.want {
+			t.Errorf("%+v: %q", c, got)
 		}
 	}
 }

@@ -104,7 +104,7 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
 
 /**
  * What a page may do that shows an app of somebody: a demo (ADR 0006), a phone of a customer
- * (ADR 0008), and an app for an iPhone (ADR 0005). Visitors are strangers to us, and so is the app. The page has a secret, the
+ * (ADR 0008), and an app for an iPhone (ADR 0005); and the one that connects a Mac. Visitors are strangers to us, and so is the app. The page has a secret, the
  * reference of the link or the keys to a machine. So it runs only our own scripts, which carry a
  * number that is new for each answer, and it speaks to build-gateway only. `own`: whoever has the
  * phone is signed in, so the page also asks this website.
@@ -155,6 +155,9 @@ export default async function middleware(
   const { pathname } = request.nextUrl;
   // Also what stands below /install/ by mistake: it can have a piece of a link in its address.
   if (pathname === "/demo" || pathname.startsWith("/install/")) return visitorPage(request);
+  // It has the secret of a Mac behind the "#", and sends nobody to the sign-in by itself: only
+  // the browser knows that part (ADR 0011).
+  if (pathname === "/connect") return visitorPage(request, true);
   const answer = await gate(request, event);
   answer?.headers.delete("set-cookie");
   // Only for whoever is signed in; the others are on their way to do that.
@@ -171,6 +174,7 @@ export const config = {
     "/welcome/:path*",
     "/vpn/upgrade/:path*",
     "/demo",
+    "/connect",
     "/phone/:path*",
     "/install/:path+",
   ],

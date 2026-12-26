@@ -141,3 +141,29 @@ func TestMoving(t *testing.T) {
 		t.Errorf("%d machines are left", n)
 	}
 }
+
+// The owner of a Mac switches something off or on there. A build goes to its end, but a phone may
+// run for weeks, and his Mac waits for the last one.
+func TestMoving_TheOwnerOfTheMacChangesSomething(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.linkBy("maker-1", "ws-1")
+	d := e.start(reference)
+	e.round()
+	order := e.order(d.ID)
+	e.mac(order, builds.StatusRunning)
+	e.running(d)
+	at := func(renews bool) {
+		e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning), MacRenews: renews})
+		e.round()
+	}
+	at(false)
+	if st := e.state(d); st.State == Ended {
+		t.Fatalf("it ended: %+v", st)
+	}
+	at(true)
+	e.ended(d, Moving)
+	e.round()
+	if got := e.macs.Cancels(); len(got) != 1 || got[0] != order {
+		t.Errorf("cancelled %v, want its order %s", got, order)
+	}
+}

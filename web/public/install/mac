@@ -27,8 +27,10 @@
 #                               on this Mac, without isolation (native), or not
 #                               at all (off). Without it the installer asks once
 #                               where somebody can answer, and otherwise it is off
-#   IOGRID_VPN=1              * Linux: be a VPN exit. Installs a system service;
-#                               the machine needs a public address
+#   IOGRID_VPN=1              * Linux: be a VPN exit, so that customers use the
+#                               internet through this machine's connection.
+#                               Installs a system service; the machine needs a
+#                               public address
 #   IOGRID_WAN_IFACE, IOGRID_PUBLIC_IP
 #                             * VPN exit: network interface and public address,
 #                               if the installer finds the wrong ones
@@ -68,10 +70,12 @@ UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
 # macOS: the service, and a second one that starts virtual machines for it. macOS gives
-# those the keys of their hardware only if launchd itself has started them. The same
+# those the keys of their hardware only if launchd itself has started them. The third one is
+# root: it fetches the tools for them when the owner says yes later, in his browser. The same
 # names are in daemon/crates/platform-mac/src/service.rs.
 LABEL=org.iogrid.daemon
 VM_HOST=org.iogrid.vm-host
+TOOLS_HOST=org.iogrid.tools
 DAEMONS=/Library/LaunchDaemons
 # Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
 # installed this and may use them.
@@ -82,7 +86,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock ios-image tart tart-incoming Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -209,7 +213,6 @@ nearest() {
     while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
     printf '%s\n' "$folder"
 }
-is_writable() { [ -w "$(nearest "$1")" ]; }
 
 # sh -c "$WAY" - <folder or file>: it and all folders above it, also where each link on the way
 # leads. Whoever can change one of them can put something else in its place, also at the end
@@ -455,14 +458,16 @@ find_whose() {
     [ "${said% *}" != "$(id -u "$SERVICE_USER" 2>/dev/null || echo none)" ] || whose=$SERVICE_USER
 }
 
-# find_foreign <folder or file>: $foreign becomes what others than root can change on the way
-# to it, itself or the next one above, and $said its owner and rights. Nothing: there is none.
+# find_foreign <folder or file> [who looks, normally as_root]: $foreign becomes what others than
+# root can change on the way to it, itself or the next one above, and $said its owner and rights.
+# Nothing: there is none.
 find_foreign() {
-    ask as_root "$WAY" "$1"
+    looks=${2:-as_root}
+    ask "$looks" "$WAY" "$1"
     way=$said
     while IFS= read -r foreign; do
         [ -n "$foreign" ] || continue
-        ask as_root "$WHOSE" "$foreign" </dev/null
+        ask "$looks" "$WHOSE" "$foreign" </dev/null
         # Nothing is said of what is not there yet.
         if [ -n "$said" ] && is_foreign 0; then return 0; fi
     done <<EOF
@@ -552,7 +557,7 @@ check_service() {
     check_state
     if [ "$OS" = darwin ]; then
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
-        [ -z "${IOGRID_BIN_DIR:-}" ] || check_folder "$(dirname "$PROGRAM")"
+        check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
         for folder in "$STATE" "$(dirname "$PROGRAM")"; do
@@ -597,10 +602,16 @@ check_folder() {
     case "$1" in /*) ;; *) die 1 "IOGRID_BIN_DIR must begin with a /." ;; esac
     folder=$(nearest "$1")
     real=$(cd "$folder" && pwd -P)
-    [ "$real" = "$folder" ] || die 1 "$folder leads through a link to $real. Nothing was changed. Give IOGRID_BIN_DIR without links."
+    if [ "$real" != "$folder" ]; then
+        repair="Give IOGRID_BIN_DIR without links."
+        [ -n "${IOGRID_BIN_DIR:-}" ] || repair="The program needs a folder there, not a link."
+        die 1 "$folder leads through a link to $real. Nothing was changed. $repair"
+    fi
     find_foreign "$folder"
-    [ -z "$foreign" ] \
-        || die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. Leave IOGRID_BIN_DIR out."
+    [ -n "$foreign" ] || return 0
+    repair="Leave IOGRID_BIN_DIR out."
+    [ -n "${IOGRID_BIN_DIR:-}" ] || repair="Repair it: sudo chown root '$foreign'; sudo chmod go-w '$foreign'"
+    die 1 "Others than root can change $foreign, so the program is not safe in $1. Nothing was changed. $repair"
 }
 
 # check_above <folder> <what to do>: root makes this folder for the service, and gives it or
@@ -667,14 +678,13 @@ ask_about_vpn() {
 }
 
 # The code of strangers runs on a Mac only after its owner has said yes. This asks once,
-# where somebody can answer. Everybody else gets a line that says how to switch it on, or
-# why this Mac cannot build and so earns nothing.
+# where somebody can answer. Everybody else gets a line at the end, see ios_hint.
 ask_about_ios() {
     IOS_HINT=
     CANNOT=
     [ "$OS" = darwin ] || return 0
     CANNOT=$(why_no_builds)
-    [ -z "$CANNOT" ] || IOS_HINT="This Mac cannot build apps for others: $CANNOT. So it earns nothing today: shared internet traffic is not paid yet."
+    [ -z "$CANNOT" ] || IOS_HINT=small
     [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
     if [ -z "$runner" ]; then
@@ -683,7 +693,7 @@ ask_about_ios() {
     fi
     case "$runner" in
         native)
-            IOS_HINT="This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+            IOS_HINT=native
             return 0
             ;;
         off) return 0 ;;
@@ -699,7 +709,7 @@ ask_about_ios() {
     # nobody. The new one does that for nobody who has not chosen it.
     IOGRID_IOS_RUNNER=off
     [ -z "$CANNOT" ] || return 0
-    IOS_HINT="This Mac builds no iPhone apps for others, so it earns nothing today. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+    IOS_HINT=off
     can_answer || return 0
     if has_own_xcode; then
         needed=90
@@ -742,20 +752,32 @@ Build iPhone apps for others on this Mac? [y/N] "
     esac
 }
 
+# The line for a Mac that builds nothing for others: why that is so, or how to switch it on.
+# 'iogridd connect' and the switch for the network came with the service that gets the tools.
+ios_hint() {
+    case "${IOS_HINT:-}-$KNOWS_TOOLS" in
+        small-1) echo "Building apps and running phones needs $CANNOT. It is ready for sharing its network; that is not open yet, and you switch it on yourself when it is. Until then it earns nothing." ;;
+        small-0) echo "Building apps and running phones needs $CANNOT. Today it earns nothing." ;;
+        off-1) echo "It does nothing for others yet, so it earns nothing. To choose what it may do: iogridd connect" ;;
+        off-0) echo "This Mac builds no iPhone apps for others, so it earns nothing today. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'." ;;
+        native-*) echo "This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'." ;;
+    esac
+}
+
 # ios_runner_in <text of config.toml>
 ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; }
 
-# Nothing if this Mac can build. The same limits as in the program
+# What it needs and this Mac has not, or nothing. The same limits as in the program
 # (daemon/crates/workload-ios/src/lib.rs) and on the website (MAC_NEEDS).
 why_no_builds() {
     memory=$(($(sysctl -n hw.memsize) / 1073741824))
     major=$(macos_major)
     if [ "$ARCH" != arm64 ]; then
-        echo "that needs a Mac with an Apple chip"
+        echo "an Apple chip, and this Mac has none"
     elif [ "$memory" -lt 16 ]; then
-        echo "it has $memory GB of memory, and 16 are needed"
+        echo "16 GB of memory, and this Mac has $memory"
     elif [ "$major" -lt 15 ]; then
-        echo "it has macOS $major, and 15 or newer is needed"
+        echo "macOS 15 or newer, and this Mac has $major"
     fi
 }
 
@@ -1018,7 +1040,7 @@ choose_softnet() {
 wants_vms() {
     [ "$OS-$ARCH" = darwin-arm64 ] || return 1
     read_config "$STATE"
-    [ "$(ios_runner_in "$said")" = tart ]
+    [ "$(ios_runner_in "$said")" = tart ] || printf '%s\n' "$said" | grep -qx 'android_builds = true'
 }
 
 # What $TOOLS/made-of has to say. The group is in it, because Softnet starts for it only.
@@ -1029,24 +1051,33 @@ has_vm_tools() {
         && [ -u "$TOOLS/softnet" ] && [ -x "$TOOLS/tart.app/Contents/MacOS/tart" ]
 }
 
-# This runs as root: sh -c "$PUT_TOOLS" - <folder> <group> <archive> <checksum> <archive>
-# <checksum> <text of made-of>. The archives lie where the person can write, so root
-# copies them first and looks at the copies.
+# What root does with the folder of the tools begins with this: sh -c "$..." - <folder> ...
+# Whoever can change a folder above it could make it lead somewhere else.
 # shellcheck disable=SC2016 # expanded by the shell of root
-PUT_TOOLS='set -eu
+AT_TOOLS='set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 022
-folder=$1 group=$2
-new=$folder.new
+folder=$1
+above=$(dirname "$folder")
 no() { echo "$1" >&2; exit 1; }
 of_root() {
     [ "$(stat -f %u "$1")" = 0 ] && [ $((0$(stat -f %Lp "$1") & 022)) = 0 ] \
         || no "$1 can be changed by others than root. To repair it: sudo chown root:wheel $1; sudo chmod 755 $1"
 }
-above=$(dirname "$folder")
+safe() { of_root "$(dirname "$above")"; of_root "$above"; }
+'
+# shellcheck disable=SC2016 # expanded by the shell of root
+REMOVE_TOOLS=$AT_TOOLS'[ -e "$above" ] || exit 0
+safe
+rm -rf "$folder"'
+# sh -c "$PUT_TOOLS" - <folder> <group> <archive> <checksum> <archive> <checksum> <text of
+# made-of>. The archives lie where the person can write, so root copies them first and looks at
+# the copies.
+# shellcheck disable=SC2016 # expanded by the shell of root
+PUT_TOOLS=$AT_TOOLS'group=$2
+new=$folder.new
 mkdir -p "$above"
-of_root "$(dirname "$above")"
-of_root "$above"
+safe
 rm -rf "$new"
 mkdir "$new"
 put() {
@@ -1069,25 +1100,57 @@ mv "$new" "$folder"'
 
 # Before the old program stops: a download may need minutes, and sudo a new password.
 get_vm_tools() {
-    VMS=0
     wants_vms || return 0
-    VMS=1
+    fetch_vm_tools && return 0
+    again="iogridd tries it again by itself."
+    [ "$KNOWS_TOOLS" = 1 ] || again="Run this installer again."
+    warn "So iOS builds stay off. $again"
+}
+
+# It says why when it does not work.
+fetch_vm_tools() {
     choose_softnet
     ! has_vm_tools || return 0
     say "Getting the tools for iOS builds: Tart $TART and Softnet $SOFTNET"
     if ! { download "$TOOLS_FROM/tart/releases/download/$TART/tart.tar.gz" "$WORK/tart.tar.gz" \
         && download "$TOOLS_FROM/softnet/releases/download/$SOFTNET/softnet.tar.gz" "$WORK/softnet.tar.gz"; }; then
-        warn "The download failed, so iOS builds stay off. Run this again later."
-        return 0
+        warn "The download of Tart and Softnet failed."
+        return 1
     fi
     say "They go into $TOOLS, and Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
     root=sudo
     if [ "$(id -u)" = 0 ]; then root=; fi
     if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$(id -g "$SERVICE_USER")" "$WORK/tart.tar.gz" "$TART_SUM" \
         "$WORK/softnet.tar.gz" "$SOFTNET_SUM" "$(made_of)"; then
-        warn "That failed, so iOS builds stay off."
+        warn "Tart and Softnet could not be put into $TOOLS."
+        return 1
     elif ! as_user "$SERVICE_USER" "$TOOLS/softnet" --version >/dev/null 2>&1; then
-        warn "Softnet does not start in the account $SERVICE_USER, so iOS builds stay off."
+        warn "Softnet does not start in the account $SERVICE_USER."
+        return 1
+    fi
+}
+
+# vm-tools put|put-with-rosetta|remove: all that the third service does. iogridd carries this script
+# with it (daemon/crates/workload-ios/src/tools_job.rs) and starts it here as root.
+vm_tools() {
+    case "$1" in put | put-with-rosetta | remove) ;; *) die 1 "There is no '$1'." ;; esac
+    [ "$(id -u)" = 0 ] || die 1 "This is for root."
+    # launchd gives it none.
+    HOME=/private/var/root
+    look_around
+    [ "$OS-$ARCH" = darwin-arm64 ] || die 1 "This needs a Mac with an Apple chip."
+    id -u "$SERVICE_USER" >/dev/null 2>&1 || die 1 "There is no account $SERVICE_USER here."
+    if [ "$1" = remove ]; then
+        /bin/sh -c "$REMOVE_TOOLS" - "$TOOLS" || exit 1
+        return
+    fi
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    fetch_vm_tools || exit 1
+    if [ "$1" = put-with-rosetta ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+        say "Getting Apple's Rosetta, which runs the tools for Android apps"
+        softwareupdate --install-rosetta --agree-to-license >"$WORK/rosetta" 2>&1 \
+            || die 1 "Apple's Rosetta could not be installed: $(tail -n 1 "$WORK/rosetta")"
     fi
 }
 
@@ -1116,8 +1179,9 @@ download_checked() {
     problem="The download failed."
     download "$1" "$WORK/iogridd" || return 1
     problem="There is no checksum for the download."
-    download "$1.sha256" "$WORK/sum" || return 1
-    want=$(head -n 1 "$WORK/sum" | cut -c1-64 | tr 'A-F' 'a-f')
+    # Not into a file: every program of the person could write another one there.
+    want=$(download "$1.sha256" - | head -n 1 | cut -c1-64 | tr 'A-F' 'a-f')
+    [ -n "$want" ] || return 1
     got=$(sha256 "$WORK/iogridd")
     problem="The checksum is wrong: the file has $got, expected was $want."
     [ ${#got} = 64 ] && [ "$want" = "$got" ]
@@ -1171,6 +1235,8 @@ fetch() {
     version=$(as_user "$PERSON" "$NEW" version 2>&1) \
         || die 2 "The program does not run on this system. Nothing was changed. It says: $version"
     say "Got $version"
+    # Up to 0.1.6 it does not know the service of root that gets the tools.
+    if [ "$OS" = darwin ] && as_user "$PERSON" "$NEW" tools-host --help >/dev/null 2>&1; then KNOWS_TOOLS=1; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1383,7 +1449,6 @@ pair() {
         [ "$PAIRED" = 0 ] || runs="The program is up to date and runs as the machine that it was."
         die 4 "$runs $answer"
     fi
-    say "$answer"
     PAIRED=1
     if restart && wait_until_up; then return 0; fi
     die 3 "This machine is paired, but the program does not run again. Please run the same command once more."
@@ -1393,9 +1458,9 @@ pair() {
 configure() {
     set --
     if [ "$WANT_VPN" = 1 ]; then
-        set -- "IOGRID_VPN_SVC_URL=${COORDINATOR_URL:-https://api.iogrid.org}"
+        set -- "IOGRID_VPN_SVC_URL=${COORDINATOR_URL:-https://api.iogrid.org}" IOGRID_SHARE_CONNECTION=yes
     elif [ "$WANT_VPN" = 0 ]; then
-        set -- IOGRID_VPN_SVC_URL=
+        set -- IOGRID_VPN_SVC_URL= IOGRID_SHARE_CONNECTION=no
     fi
     [ -z "${IOGRID_WAN_IFACE:-}" ] || set -- "$@" "IOGRID_WAN_IFACE=$IOGRID_WAN_IFACE"
     [ -z "${IOGRID_PUBLIC_IP:-}" ] || set -- "$@" "IOGRID_PUBLIC_IP=$IOGRID_PUBLIC_IP"
@@ -1493,7 +1558,7 @@ unmake_account() {
         return 0
     fi
     # Softnet starts for that account only.
-    as_root rm -rf "$TOOLS"
+    as_root /bin/sh -c "$REMOVE_TOOLS" - "$TOOLS" || true
     as_root dscl . -delete "/Users/$SERVICE_USER" >/dev/null 2>&1
     if [ -n "$(known "/Users/$SERVICE_USER" RecordName)" ]; then
         # Its group stays with it, so that nobody else gets the number.
@@ -1575,6 +1640,15 @@ launchd_file() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$1</string>
+$2
+</dict>
+</plist>
+EOF
+}
+
+# The lines for what runs in the account of the service.
+in_its_account() {
+    cat <<EOF
   <key>UserName</key><string>$SERVICE_USER</string>
   <key>GroupName</key><string>$SERVICE_USER</string>
   <key>EnvironmentVariables</key>
@@ -1584,19 +1658,18 @@ launchd_file() {
     <key>PATH</key><string>$MAC_PATH</string>
   </dict>
   <key>WorkingDirectory</key><string>$STATE</string>
-$2
-</dict>
-</plist>
 EOF
 }
 
 # When it is stopped, the program first deletes the virtual machines of its
 # running builds; launchd would kill it after 20 seconds.
 launch_daemon() {
-    # macOS slows down what is in the background, also the reading of an image.
+    # macOS slows down what is in the background, also the reading of an image. The owner of a
+    # Mac that can build may say yes to that later.
     kind=Background
-    [ "$VMS" = 0 ] || kind=Standard
-    launchd_file "$LABEL" "  <key>ProgramArguments</key>
+    [ -n "$(why_no_builds)" ] || kind=Standard
+    launchd_file "$LABEL" "$(in_its_account)
+  <key>ProgramArguments</key>
   <array>
     <string>$PROGRAM</string>
     <string>run</string>
@@ -1615,25 +1688,43 @@ launch_daemon() {
 # then. Only the account of the service may connect, and the socket lies in a folder of
 # root. The same path is in daemon/crates/workload-ios/src/vm_host.rs.
 vm_host() {
-    number=$(id -u "$SERVICE_USER")
-    launchd_file "$VM_HOST" "  <key>ProgramArguments</key>
+    launchd_file "$VM_HOST" "$(in_its_account)
+  <key>ProgramArguments</key>
   <array>
     <string>$PROGRAM</string>
     <string>vm-host</string>
   </array>
   <key>ProcessType</key><string>Interactive</string>
+$(for_each_connection vm.sock)"
+}
+
+# In the same way, and as root: launchd starts it only while iogridd wants the tools, and it
+# takes one of three words, see vm_tools. The folder of the program is one that only root can
+# change (check_folder).
+tools_host() {
+    launchd_file "$TOOLS_HOST" "  <key>ProgramArguments</key>
+  <array>
+    <string>$PROGRAM</string>
+    <string>tools-host</string>
+  </array>
+$(for_each_connection tools.sock)"
+}
+
+for_each_connection() {
+    cat <<EOF
   <key>inetdCompatibility</key>
   <dict><key>Wait</key><false/></dict>
   <key>Sockets</key>
   <dict>
     <key>Listeners</key>
     <dict>
-      <key>SockPathName</key><string>$PUBLIC/vm.sock</string>
+      <key>SockPathName</key><string>$PUBLIC/$1</string>
       <key>SockPathMode</key><integer>384</integer>
-      <key>SockPathOwner</key><integer>$number</integer>
+      <key>SockPathOwner</key><integer>$(id -u "$SERVICE_USER")</integer>
       <key>SockPathGroup</key><integer>$(id -g "$SERVICE_USER")</integer>
     </dict>
-  </dict>"
+  </dict>
+EOF
 }
 
 # The service files that may be here: first the ones of this installer, then the ones of
@@ -1642,6 +1733,7 @@ service_files() {
     if [ "$OS" = darwin ]; then
         echo "$DAEMONS/$LABEL.plist"
         echo "$DAEMONS/$VM_HOST.plist"
+        echo "$DAEMONS/$TOOLS_HOST.plist"
         old_service_files
     elif [ "$SYSTEM" = 1 ]; then
         echo "$SYSTEM_UNIT"
@@ -1872,8 +1964,14 @@ start_new() {
         make_public
         launch_daemon | write_file "$service"
         vm_host | write_file "$DAEMONS/$VM_HOST.plist"
+        if [ "$KNOWS_TOOLS" = 1 ]; then
+            tools_host | write_file "$DAEMONS/$TOOLS_HOST.plist"
+        else
+            remove_file "$DAEMONS/$TOOLS_HOST.plist"
+        fi
         old_service_files | while read -r file; do remove_file "$file" </dev/null; done
         launch "$DAEMONS/$VM_HOST.plist"
+        [ "$KNOWS_TOOLS" = 0 ] || launch "$DAEMONS/$TOOLS_HOST.plist"
         launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
@@ -2008,6 +2106,7 @@ put_back() {
     if [ "$OS" = darwin ]; then
         launch_out "$DAEMONS/$LABEL.plist"
         launch_out "$DAEMONS/$VM_HOST.plist"
+        launch_out "$DAEMONS/$TOOLS_HOST.plist"
     else
         ctl disable --now "$UNIT" 2>/dev/null
     fi
@@ -2117,15 +2216,17 @@ finish() {
 # ---------------------------------------------------------------------------
 
 # macOS: one program on the PATH; older installers put copies there. The program
-# runs already, so nothing here may fail or ask for a password.
+# runs already, so nothing here may fail or ask for a password. With Homebrew these folders
+# belong to a person, and his programs could lead root somewhere else: there he does it himself.
 link_program() {
-    may=
-    if [ "$(id -u)" != 0 ] && ! is_writable /usr/local/bin; then may="sudo -n"; fi
+    may=as_person
+    find_foreign /usr/local/bin as_person
+    if [ -z "$foreign" ]; then may=${SUDO:+sudo -n}; fi
     if ! { $may mkdir -p /usr/local/bin && $may ln -sfn "$PROGRAM" /usr/local/bin/iogridd; } 2>/dev/null; then
         warn "The program is not on your PATH, because /usr/local/bin cannot be written. Its full path is $PROGRAM"
     fi
     copy=/opt/homebrew/bin/iogridd
-    if [ -f "$copy" ] && ! rm -f "$copy" 2>/dev/null; then
+    if [ -f "$copy" ] && ! as_person rm -f "$copy" 2>/dev/null; then
         warn "Please delete $copy, it is an older program."
     fi
 }
@@ -2136,6 +2237,12 @@ main() {
         PROGRAM=/usr/local/bin/iogridd
         STATE=%h/.iogrid
         user_unit
+        exit 0
+    fi
+    if [ "${1:-}" = vm-tools ]; then
+        cd /
+        umask 022
+        vm_tools "${2:-}"
         exit 0
     fi
 
@@ -2159,6 +2266,7 @@ main() {
     LOST=0       # the state folder could not be put back
     DONE=0
     RAN=0        # a program ran before
+    KNOWS_TOOLS=0 # the new program has the service that gets the tools
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
     LOGS=         # where the services that were here wrote their log
@@ -2199,39 +2307,41 @@ main() {
     fi
     [ -z "$CODE" ] || pair
 
-    # The program says how to switch builds on, also on a Mac that cannot build.
-    [ -z "${CANNOT:-}" ] || STATUS=$(printf '%s\n' "$STATUS" | sed '/^iOS builds: off/d')
-    say "$STATUS"
+    the_end
+}
+
+# What a person reads at the end: that it worked, and at most two things that need him. All
+# the rest is what 'iogridd status' says.
+the_end() {
     if [ "$PAIRED" = 0 ]; then
-        say "Last step: sign in at $ONBOARD_URL and run the command it shows."
+        say "The program is installed and runs. Last step: sign in at $ONBOARD_URL and run the command it shows."
         return 0
     fi
-    say "Done. It starts by itself from now on. To update it, run the same command without the code."
-    if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
-        say "The disk of this Mac is encrypted (FileVault). After a restart nothing runs on it, iogridd neither, until somebody has typed the password of an account at the Mac."
+    machine=machine
+    [ "$OS" = linux ] || machine=Mac
+    say "Done. This $machine is connected to ioGrid."
+    LEFT=2
+    [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
+    tell "$(printf '%s\n' "$STATUS" | sed -n -e '/^\(You have\|iogrid has\) paused/p' -e '/^VPN exit: closed/p' | sed -n 1p)"
+    # Otherwise the line above says that it is closed.
+    if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
+        tell "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall of the machine and of the hoster, and forward it if there is a router."
     fi
     if [ "$OS" = darwin ] && [ "${IOGRID_IOS_RUNNER:-}" = tart ]; then
-        case "$STATUS" in
-            *"iOS builds: none"*) ;; # and why
-            *)
-                say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
-                say "'iogridd status' shows how far it is. Nobody has to be signed in for it, but the Mac has to stay awake."
-                ;;
-        esac
+        none=$(printf '%s\n' "$STATUS" | sed -n '/^[a-zA-Z]* builds: none/p')
+        tell "${none:-It now gets ready for builds and phones by itself, for an hour or more. Leave it switched on and awake.}"
     fi
-    [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
-    [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
-    if [ "$VPN" = 1 ]; then
-        say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
-        say "of the machine and of the hoster, and forward it if there is a router."
+    tell "$(ios_hint)"
+    if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
+        tell "After a restart, log in once: ioGrid starts then."
     fi
-    if [ "$OS" = darwin ]; then
-        say "State: iogridd status    Log: $LOG"
-    elif [ "$SYSTEM" = 1 ]; then
-        say "State: sudo iogridd --state-dir $STATE status    Log: journalctl -u iogridd"
-    else
-        say "State: iogridd status    Log: journalctl --user -u iogridd"
-    fi
+}
+
+# tell <line>: says it if there is one and nobody has got two already.
+tell() {
+    if [ -z "$1" ] || [ "$LEFT" = 0 ]; then return 0; fi
+    LEFT=$((LEFT - 1))
+    say "$1"
 }
 
 # The shell reads the whole script before main starts, and no command in it can

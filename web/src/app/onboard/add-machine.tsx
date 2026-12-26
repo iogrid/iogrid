@@ -21,7 +21,8 @@ import {
   type MachineWatch,
 } from "@/lib/use-machine-watch";
 import { cn } from "@/lib/utils";
-import { NO_LIMIT } from "@/content/products";
+import { BEFORE } from "@/content/before-switches";
+import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { Conditions } from "./conditions";
 
 /** The sign-in page, which leads back here. */
@@ -35,9 +36,15 @@ const SIGN_IN = "/account?callbackUrl=%2Fonboard";
 export function AddMachine({
   initialSystem,
   installation,
+  macDownload = "",
+  switches = false,
 }: {
   initialSystem: SystemId;
   installation: Installation;
+  /** The installer for a Mac, see macDownloadUrl(). It connects by /connect, with no command. */
+  macDownload?: string;
+  /** See programHasSwitches(). */
+  switches?: boolean;
 }) {
   const [system, setSystem] = React.useState<SystemId>(initialSystem);
   const [issued, setIssued] = React.useState<IssuedCommand | null>(null);
@@ -66,6 +73,7 @@ export function AddMachine({
 
   const chosen = SYSTEMS.find((s) => s.id === system)!;
   const usable = !watch.machine && !watch.expired && watch.end !== "expired";
+  const download = system === "mac" ? macDownload : "";
 
   return (
     <div className="mt-8 space-y-8">
@@ -98,12 +106,46 @@ export function AddMachine({
         </div>
       </fieldset>
 
-      <Conditions system={system} folded={issued !== null} />
+      <Conditions
+        system={system}
+        folded={issued !== null}
+        download={download !== ""}
+        switches={switches}
+      />
+
+      {download && !issued ? (
+        <section aria-labelledby="download-heading" className="space-y-3">
+          <h2 id="download-heading" className="text-lg font-semibold">
+            Install it with a file
+          </h2>
+          <Button asChild size="lg">
+            <a href={download}>Download for Mac</a>
+          </Button>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>Open the file and click through Apple’s installer. It asks for your Mac password.</li>
+            <li>At its end your browser opens ioGrid. Choose there what the Mac may do, and press “Connect”.</li>
+          </ol>
+          <p className="text-sm text-muted-foreground">
+            You can do the second step on another day too: click the ioGrid icon that is at the top
+            of the screen then.
+          </p>
+        </section>
+      ) : null}
 
       {!issued ? (
-        <Button onClick={getCommand} disabled={busy} size="lg">
-          {busy ? "One moment" : "Get the command"}
-        </Button>
+        <section id="command" aria-label="Install it with a command" className="space-y-3">
+          {download ? (
+            <h2 className="text-lg font-semibold">Or with one command</h2>
+          ) : null}
+          <Button
+            onClick={getCommand}
+            disabled={busy}
+            size={download ? "default" : "lg"}
+            variant={download ? "secondary" : "default"}
+          >
+            {busy ? "One moment" : "Get the command"}
+          </Button>
+        </section>
       ) : null}
 
       {/* Always in the page, so that a screen reader announces the change. */}
@@ -122,8 +164,8 @@ export function AddMachine({
           </p>
           <CommandBox text={installCommand(system, installation, issued.token)} />
           <p className="text-sm text-muted-foreground">
-            The command contains a secret that adds one machine to your account.
-            Start it before {clock(issued.deadline)}. Do not share it.
+            The code in this command is your own: it works once, for 30 minutes (until{" "}
+            {clock(issued.deadline)}). Do not pass it on.
           </p>
         </CommandSection>
       ) : null}
@@ -146,7 +188,7 @@ export function AddMachine({
           >
             <Status watch={watch} />
           </div>
-          {watch.end === "online" ? <NextSteps system={system} /> : null}
+          {watch.end === "online" ? <NextSteps switches={switches} system={system} /> : null}
           <div className="flex flex-wrap items-center gap-3">
             {watch.end === "online" ? (
               <Button asChild>
@@ -276,7 +318,7 @@ function Status({
 }
 
 /** What the program does from here on, and how to stop it. */
-function NextSteps({ system }: { system: SystemId }) {
+function NextSteps({ system, switches }: { system: SystemId; switches: boolean }) {
   const { stop, remove } = SYSTEMS.find((s) => s.id === system)!;
   return (
     <div className="rounded-md border border-border bg-card p-4 text-sm">
@@ -288,7 +330,9 @@ function NextSteps({ system }: { system: SystemId }) {
           do now and what is missing.
         </p>
       ) : null}
-      <p className="mt-2 text-muted-foreground">{NO_LIMIT}</p>
+      <p className="mt-2 text-muted-foreground">
+        {!switches ? BEFORE.connection : system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}
+      </p>
       <p className="mt-2 text-muted-foreground">
         To stop it until the machine starts again, or to remove it for good, run
         one of these on the machine

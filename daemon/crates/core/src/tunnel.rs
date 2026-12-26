@@ -46,6 +46,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use iogrid_anti_abuse::{Filter, FilterRequest, InMemoryFilter};
+use iogrid_routing::egress::NOT_SHARED;
 use iogrid_routing::EgressGuard;
 use iogrid_transport::DispatchFrame;
 
@@ -229,7 +230,16 @@ impl TunnelManager {
             let error = match opened {
                 Ok(stream) => {
                     let outbound = this.outbound.clone();
-                    pump(workload_id, attempt_id.clone(), stream, inbound, outbound).await;
+                    let off = this.guard.unshared();
+                    pump(
+                        workload_id,
+                        attempt_id.clone(),
+                        stream,
+                        inbound,
+                        outbound,
+                        off,
+                    )
+                    .await;
                     None
                 }
                 Err(error) => Some(error),
@@ -386,12 +396,16 @@ fn parse_port(target: &str) -> Option<u16> {
 /// `TunnelData` frames outbound; receives mailbox → writes to upstream.
 /// Emits `DispatchFrame::Update` with byte counters on close so billing-svc
 /// can account for per-byte transparency. Refs iogrid/iogrid#490.
+///
+/// Whatever it does, it ends when `off` does: then the owner no longer shares
+/// this connection.
 async fn pump(
     workload_id: String,
     attempt_id: String,
     stream: TcpStream,
     mut mailbox_rx: mpsc::Receiver<Inbound>,
     outbound: mpsc::Sender<DispatchFrame>,
+    off: impl std::future::Future<Output = ()>,
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
     let (mut read_half, mut write_half) = stream.into_split();
@@ -470,51 +484,55 @@ async fn pump(
     // upstream-initiated close terminates the tunnel promptly (and emits
     // the Update below) instead of hanging until the coordinator decides
     // to send a TunnelClose. Refs iogrid/iogrid#633.
-    let mut close_reason = String::new();
     let mut bytes_out: u64 = 0;
     let mut reader_done_rx = reader_done_rx;
-    loop {
-        tokio::select! {
-            // Bias the mailbox so any already-queued inbound bytes drain
-            // before we honour the upstream-EOF signal.
-            biased;
-            maybe_inbound = mailbox_rx.recv() => {
-                match maybe_inbound {
-                    Some(Inbound::Data(payload)) => {
-                        bytes_out += payload.len() as u64;
-                        if let Err(e) = write_half.write_all(&payload).await {
-                            tracing::debug!(
-                                target: "tunnel",
-                                attempt_id = %aid_for_writer,
-                                error = %e,
-                                "upstream write error"
-                            );
-                            close_reason = format!("write_failed: {e}");
-                            break;
+    let until_closed = async {
+        loop {
+            tokio::select! {
+                // Bias the mailbox so any already-queued inbound bytes drain
+                // before we honour the upstream-EOF signal.
+                biased;
+                maybe_inbound = mailbox_rx.recv() => {
+                    match maybe_inbound {
+                        Some(Inbound::Data(payload)) => {
+                            bytes_out += payload.len() as u64;
+                            if let Err(e) = write_half.write_all(&payload).await {
+                                tracing::debug!(
+                                    target: "tunnel",
+                                    attempt_id = %aid_for_writer,
+                                    error = %e,
+                                    "upstream write error"
+                                );
+                                break format!("write_failed: {e}");
+                            }
+                        }
+                        Some(Inbound::Close(err)) => {
+                            break err;
+                        }
+                        None => {
+                            // All mailbox senders dropped (manager gone).
+                            break String::new();
                         }
                     }
-                    Some(Inbound::Close(err)) => {
-                        close_reason = err;
-                        break;
-                    }
-                    None => {
-                        // All mailbox senders dropped (manager gone).
-                        break;
-                    }
+                }
+                _ = &mut reader_done_rx => {
+                    // Upstream EOF / read error: the response is complete.
+                    // Clean EOF leaves close_reason empty → status "succeeded".
+                    tracing::debug!(
+                        target: "tunnel",
+                        attempt_id = %aid_for_writer,
+                        "upstream half closed — finalising tunnel"
+                    );
+                    break String::new();
                 }
             }
-            _ = &mut reader_done_rx => {
-                // Upstream EOF / read error: the response is complete.
-                // Clean EOF leaves close_reason empty → status "succeeded".
-                tracing::debug!(
-                    target: "tunnel",
-                    attempt_id = %aid_for_writer,
-                    "upstream half closed — finalising tunnel"
-                );
-                break;
-            }
         }
-    }
+    };
+    let close_reason = tokio::select! {
+        biased;
+        () = off => NOT_SHARED.to_owned(),
+        reason = until_closed => reason,
+    };
     // Best-effort flush + shutdown the write half.
     let _ = write_half.shutdown().await;
     reader.abort();
@@ -643,6 +661,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<DispatchFrame>(64);
         let filter = Arc::new(InMemoryFilter::new());
         let guard = Arc::new(EgressGuard::with_network(network, None));
+        guard.share(true);
         (TunnelManager::new(tx, max_concurrent, filter, guard), rx)
     }
 
@@ -680,6 +699,40 @@ mod tests {
 
     async fn open_tunnels(mgr: &TunnelManager) -> usize {
         mgr.tunnels.lock().await.map.len()
+    }
+
+    // ── The owner's switch ────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn a_connection_that_is_not_shared_carries_no_tunnel() {
+        let (mgr, mut rx, site) = make_mgr_with_site(4).await;
+        let target = format!("{PUBLIC}:443");
+        let refused = || "target_blocked:not_shared".to_owned();
+        mgr.guard.share(false);
+        open(&mgr, "before", &target).await;
+        assert_eq!(next_close(&mut rx).await, ("before".into(), refused()));
+
+        // One moves bytes, and the other one's site takes none any more.
+        mgr.guard.share(true);
+        open(&mgr, "open", &target).await;
+        let (mut sock, _) = site.accept().await.unwrap();
+        mgr.data("open", b"abc".to_vec()).await;
+        sock.read_exact(&mut [0u8; 3]).await.unwrap();
+        open(&mgr, "stuck", &target).await;
+        let (_stuck, _) = site.accept().await.unwrap();
+        for _ in 0..MAILBOX_BUF {
+            mgr.data("stuck", vec![0; 1024 * 1024]).await;
+            tokio::task::yield_now().await;
+        }
+        mgr.guard.share(false);
+        let mut ended = [next_close(&mut rx).await, next_close(&mut rx).await];
+        ended.sort();
+        let off = |id: &str| (id.to_owned(), NOT_SHARED.to_owned());
+        assert_eq!(ended, [off("open"), off("stuck")]);
+        assert_eq!(sock.read(&mut [0u8; 1]).await.unwrap(), 0);
+        open(&mgr, "after", &target).await;
+        assert_eq!(next_close(&mut rx).await, ("after".into(), refused()));
+        assert_eq!(open_tunnels(&mgr).await, 0);
     }
 
     // ── Opening ───────────────────────────────────────────────────────────────
@@ -982,6 +1035,7 @@ mod tests {
             client,
             mb_rx,
             out_tx,
+            std::future::pending(),
         ));
 
         // We expect: zero or more TunnelData frames (the "hello" bytes_in),
@@ -1065,6 +1119,7 @@ mod tests {
             client,
             mb_rx,
             out_tx,
+            std::future::pending(),
         ));
 
         mb_tx.send(Inbound::Data(b"hi!!".to_vec())).await.unwrap();

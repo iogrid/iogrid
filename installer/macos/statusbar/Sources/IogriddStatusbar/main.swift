@@ -1,12 +1,15 @@
 // iogridd-statusbar: the menu bar icon of iogrid on macOS.
 //
-// The LaunchAgent io.iogrid.statusbar starts it in the desktop session. "Quit"
-// asks the iogridd service over its socket to stop (IPC.swift) and then ends
-// this app. launchd starts the app again at the next login, and the service when
-// the Mac starts.
+// The LaunchAgent io.iogrid.statusbar starts it in the desktop session. It says whether this
+// Mac is connected with an account, and opens the page that does it, today or next week: each
+// time with a new secret of the service (docs/adr/0011). It shows whose the Mac is and what it
+// does for others, and says when that is not what the person has seen here the last time:
+// another program in his account can have changed it. "Quit" asks the service to stop and
+// then ends this app. launchd starts the app again at the next login, and the service when the
+// Mac starts.
 //
-// NSStatusItem and NSMenu are used on the main thread only. The socket call
-// runs on a background queue, so a stuck program does not freeze the menu.
+// NSStatusItem and NSMenu are used on the main thread only. The socket (IPC.swift) is asked on
+// a queue of its own, so a service that hangs does not freeze the menu.
 
 import Cocoa
 
@@ -18,8 +21,31 @@ private func bundleVersionString() -> String {
     return "dev"
 }
 
-final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
+/// How it is with this Mac.
+private enum Connection {
+    case unknown
+    /// The program runs, and no account has this Mac.
+    case missing
+    case there
+    /// The service does not answer.
+    case stopped
+}
+
+final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
+    private var changedItem: NSMenuItem!
+    private var accountItem: NSMenuItem!
+    private var servicesItem: NSMenuItem!
+    private var pageItem: NSMenuItem!
+    private var connection = Connection.unknown
+    /// The account and what is on, as `IogriddIPC.Reply.machine`. Empty: this Mac is not connected.
+    private var machine: [String]?
+    /// What of that the person has seen in this menu.
+    private var seen: [String]? {
+        get { UserDefaults.standard.stringArray(forKey: "seen") }
+        set { UserDefaults.standard.set(newValue, forKey: "seen") }
+    }
+    private let service = DispatchQueue(label: "org.iogrid.statusbar.service", qos: .userInitiated)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Status item with variable length so the icon's intrinsic width
@@ -32,17 +58,38 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
             {
                 image.isTemplate = true
                 button.image = image
-            } else {
-                button.title = "io"
+                button.imagePosition = .imageLeading
             }
             button.toolTip = "iogrid"
         }
 
         statusItem.menu = buildMenu()
+        show()
+        look()
+        // The page in the browser connects this Mac, and nobody tells this app.
+        Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            self?.look()
+        }
     }
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.delegate = self
+        // What cannot be done now is grey, as `show` says.
+        menu.autoenablesItems = false
+
+        // These three only say something.
+        changedItem = NSMenuItem(title: "Changed since you last looked here:", action: nil, keyEquivalent: "")
+        accountItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        servicesItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        for item in [changedItem!, accountItem!, servicesItem!] {
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+
+        pageItem = NSMenuItem(title: "", action: #selector(openPage(_:)), keyEquivalent: "")
+        pageItem.target = self
+        menu.addItem(pageItem)
 
         let openItem = NSMenuItem(
             title: "Open iogrid.org",
@@ -75,6 +122,99 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
+    /// Put the state into the menu, and next to the icon as long as something is left to do.
+    private func show() {
+        let (words, canOpen) = { () -> (String, Bool) in
+            switch connection {
+            case .unknown: return ("Looking at this Mac…", false)
+            case .missing: return ("Not connected yet. Connect this Mac", true)
+            case .there: return ("Choose what this Mac does for others", true)
+            case .stopped: return ("iogrid does not run. It starts again with this Mac", false)
+            }
+        }()
+        pageItem?.title = words
+        pageItem?.isEnabled = canOpen
+
+        let account = machine?.first ?? ""
+        let on = IogriddIPC.services.filter { machine?.dropFirst().contains($0.0) == true }.map { $0.1 }
+        accountItem?.title = "Account: \(account)"
+        accountItem?.isHidden = account.isEmpty
+        servicesItem?.title = "For others: \(on.isEmpty ? "nothing" : on.joined(separator: ", "))"
+        servicesItem?.isHidden = machine?.isEmpty ?? true
+        let changed = machine != nil && seen != nil && machine != seen
+        changedItem?.isHidden = !changed
+
+        var beside = changed ? "Changed" : ""
+        if case .missing = connection { beside = "Connect" }
+        if let button = statusItem?.button {
+            button.title = button.image == nil && beside.isEmpty ? "io" : beside
+        }
+    }
+
+    /// Ask the service whether this Mac is connected.
+    private func look() {
+        service.async { [weak self] in
+            var now = Connection.stopped
+            var machine: [String]?
+            if case .success(let reply) = IogriddIPC.ask("status") {
+                // The exit codes of `iogridd status`.
+                switch reply.code {
+                case 0: (now, machine) = (.there, reply.machine)
+                case 4: (now, machine) = (.missing, [])
+                default: break
+                }
+            }
+            DispatchQueue.main.async { [now, machine] in
+                guard let self = self else { return }
+                self.connection = now
+                self.machine = machine
+                // The first time there is nothing to compare it with.
+                if self.seen == nil { self.seen = machine }
+                self.show()
+            }
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        look()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if let machine = machine { seen = machine }
+        show()
+    }
+
+    @objc private func openPage(_ sender: Any?) {
+        service.async {
+            let answer = IogriddIPC.ask("connect")
+            DispatchQueue.main.async {
+                switch answer {
+                case .success(let reply):
+                    // Not over `open`: everybody on this Mac can read a command line.
+                    // And nothing but our own page: a `file:` would start a program in the
+                    // account of this person.
+                    if let words = reply.said.first, words.hasPrefix("https://iogrid.org/connect#"),
+                       let address = URL(string: words)
+                    {
+                        NSWorkspace.shared.open(address)
+                    } else {
+                        Self.say("iogridd did not answer with a page of iogrid.org.")
+                    }
+                case .failure(let why):
+                    Self.say("\(why)")
+                }
+            }
+        }
+    }
+
+    private static func say(_ why: String) {
+        let alert = NSAlert()
+        alert.messageText = "The page does not open"
+        alert.informativeText = why
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     @objc private func openWebsite(_ sender: Any?) {
         NSWorkspace.shared.open(URL(string: "https://iogrid.org/provider")!)
     }
@@ -85,25 +225,14 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func quitDaemon(_ sender: Any?) {
-        // Fire-and-forget the daemon quit. The daemon's IPC listener
-        // (Rust side, crate `iogrid-core::control`) closes the socket
-        // after acking; we don't block the UI thread on that.
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = IogriddIPC.send(command: "quit")
-            // Log to stderr (captured by the LaunchAgent's StandardErrorPath)
-            // so we have a trail when debugging quit failures.
-            switch result {
-            case .success:
-                fputs("[iogridd-statusbar] daemon quit ack received\n", stderr)
-            case .failure(let err):
-                fputs("[iogridd-statusbar] daemon quit IPC failed: \(err)\n", stderr)
+        service.async {
+            // Into the log of the LaunchAgent.
+            switch IogriddIPC.ask("quit") {
+            case .success: fputs("[iogridd-statusbar] iogridd stops\n", stderr)
+            case .failure(let why): fputs("[iogridd-statusbar] iogridd was not stopped: \(why)\n", stderr)
             }
-            // Always terminate the menu-bar process; if the daemon UDS
-            // wasn't reachable the user already wanted to stop, no need
-            // to leave the icon dangling.
-            DispatchQueue.main.async {
-                NSApp.terminate(nil)
-            }
+            // Also without an answer: whoever clicks this wants it gone.
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
 }

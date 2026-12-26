@@ -105,6 +105,9 @@ type State struct {
 	// BuildsBeforeNext how many go before the one of a demo that is ordered after it. nil:
 	// nobody knows.
 	BuildsBefore, BuildsBeforeNext *int
+	// MacRenews is for the machine of a demo that runs: the owner of its Mac has changed something
+	// there, and his Mac waits until nothing runs on it.
+	MacRenews bool
 	// GivenBack counts the Macs that had the build before the one that has it now, or
 	// gets it next, whether they had begun or not. StartedAt belongs to the last one.
 	GivenBack int
@@ -472,6 +475,7 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		Abandoned:  w.GetLabels()["result_abandoned"] == "true",
 
 		WaitingReason: w.GetLabels()["waiting_reason"],
+		MacRenews:     w.GetLabels()["mac_renews"] == "true",
 		Failure:       w.GetLabels()["result_failure"],
 		Measured:      w.GetLabels()["result_measured"],
 		XcodeVersion:  w.GetLabels()["xcode_version"],

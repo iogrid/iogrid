@@ -162,12 +162,12 @@ describe("AddMachine", () => {
   });
 
   it("says what the machine does from now on and how to stop it", async () => {
-    render(<AddMachine initialSystem="win" installation={IOGRID} />);
+    render(<AddMachine initialSystem="win" installation={IOGRID} switches />);
     await click(/get the command/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(screen.getByText("What happens now").parentElement).toHaveTextContent(
-      /also while you use the machine/,
+      /Your internet connection carries nobody.s traffic unless you switch that on, and that is not open yet\. That is so from version 0\.1\.7/,
     );
     expect(screen.getByText("sc.exe stop iogridd")).toBeInTheDocument();
     expect(
@@ -175,27 +175,44 @@ describe("AddMachine", () => {
     ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/50 GB|5 minutes|config\.toml/);
     // What a Mac does is nothing for him.
-    expect(document.body).toHaveTextContent(/Nothing yet: shared internet traffic is not paid yet/);
+    expect(document.body).toHaveTextContent(/Nothing yet\. Today only a Mac earns/);
     expect(document.body).not.toHaveTextContent(/prepares itself|virtual machine/);
+  });
+
+  // Until the installers fetch a program with the switches.
+  it("promises no switch that the program does not have", async () => {
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    const on = "The machine passes on customers' internet traffic as long as the program runs";
+    const box = screen.getByRole("region", { name: "Before you begin" });
+    expect(box).toHaveTextContent("90 GB of free space; 125 GB if Xcode is not on it. A smaller Mac earns nothing today.");
+    expect(box).toHaveTextContent(on);
+    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    expect(screen.getByRole("region", { name: "Before you begin" })).toHaveTextContent(on);
+    await click(/get the command/i);
+    states.id1 = { state: "online", name: "Desk" };
+    await pass(5_000);
+    expect(screen.getByText("What happens now").parentElement).toHaveTextContent(on);
+    expect(document.body).not.toHaveTextContent(/switch|0\.1\.7|Android|not open yet/);
   });
 
   // installer/install.sh asks for the yes, see ask_about_ios there.
   it("says on a Mac what its owner agrees to, before there is a command", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    render(<AddMachine initialSystem="mac" installation={IOGRID} switches />);
     const box = screen.getByRole("region", { name: "Before you begin" });
     for (const words of [
       /Apps of people whom you do not know/,
       /closed virtual machine/,
-      /The command asks you first, and a no leaves all of it off/,
-      /macOS 15 or newer, 16 GB of memory and 90 GB of free space; 125 GB if Xcode is not on it/,
+      /You are asked first, and a no leaves all of it off/,
+      /macOS 15 or newer and 16 GB of memory\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
       /A build brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute; when others open it by a link, always 0\.425 GRID a minute\. That is 85% of what its customer pays/,
       /A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
       /prepares itself for an hour or more/,
       /Private apps and phones come only after ioGrid has checked your Mac/,
       /A Mac that sleeps gets no orders.*FileVault/,
-      /It keeps 50 GB of the disk for good/,
-      /no limit on the amount or the hours yet/,
+      /It keeps 50 GB of the disk for good for the iPhone, up to 85 GB if Xcode is not on the Mac, and 8 GB for Android/,
+      /Apple's Rosetta is installed too, under Apple's licence/,
+      /Apart from the builds and phones that you allow, your internet connection carries nobody's traffic unless you switch that on, and that is not open yet/,
     ]) {
       expect(box).toHaveTextContent(words);
     }
@@ -215,6 +232,35 @@ describe("AddMachine", () => {
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(document.body).toHaveTextContent(/the Mac now prepares itself/);
+  });
+
+  it("offers a file for the Mac first, once there is one", async () => {
+    const file = "https://releases.example/latest/iogrid.pkg";
+    render(<AddMachine initialSystem="mac" installation={IOGRID} macDownload={file} switches />);
+    expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", file);
+    expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
+    expect(document.body).toHaveTextContent("With the download or the command you accept");
+    // What a Mac needs stands above it.
+    const needs = screen.getByText(/A Mac that has less is connected all the same\. It is ready for sharing its network/);
+    const link = screen.getByRole("link", { name: "Download for Mac" });
+    expect(needs.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The command stays, for whoever wants it, and is the only way elsewhere.
+    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "macOS" }));
+    await click(/get the command/i);
+    expect(screen.getByTestId("install-command")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+  });
+
+  it("says whose the code in the command is", async () => {
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    await click(/get the command/i);
+    expect(document.body).toHaveTextContent(
+      /The code in this command is your own: it works once, for 30 minutes \(until .*\)\. Do not pass it on\./,
+    );
   });
 
   it("follows its own command when two are open", async () => {

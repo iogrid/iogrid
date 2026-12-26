@@ -1011,11 +1011,7 @@ impl Images {
         if let Some(why) = self.other_kit() {
             return Err(format!("{why}; it waits for a new version of iogridd"));
         }
-        // The file is what the machine gets. Should another macOS have it elsewhere, one that
-        // runs programs for Intel has it too.
-        let mut intel = tokio::process::Command::new(&self.tools.arch);
-        let intel = intel.args(["-x86_64", "/usr/bin/true"]);
-        if !self.tools.rosetta.exists() && !mac::succeeds(intel, mac::ASK).await {
+        if !mac::has_rosetta(&self.tools).await {
             return Err(
                 "Apple's Rosetta is not on this Mac; `softwareupdate --install-rosetta` brings it"
                     .into(),
@@ -1311,6 +1307,20 @@ impl Images {
             }
         }
         Ok(())
+    }
+
+    /// Delete all that is here for a platform. Its owner has switched it off.
+    pub(crate) async fn forget(&self, platform: Platform) -> Result<(), String> {
+        let _nobody_copies = self.copying.write().await;
+        self.give_back(platform).await;
+        for name in self.folders().iter().filter(|n| n.starts_with(IMAGE)) {
+            // One without a record is of no use to the other platform either.
+            if Record::read(&self.vm(name)).is_none_or(|r| r.platform == platform) {
+                tracing::info!(image = name, "deleting an image: this is switched off");
+                self.delete(name).await?;
+            }
+        }
+        self.forget_downloads(platform).await
     }
 
     /// Delete what a job has begun.
@@ -1637,14 +1647,14 @@ mod tests {
         // The versions with which a Mac makes its image itself.
         let ours: Vec<&str> = CATALOG.iter().map(|r| r.xcode).collect();
         assert_eq!(after("XCODES='").trim_end_matches('\''), ours.join(" "));
-        // The socket for virtual machines.
+        // The sockets for virtual machines and for the tools.
         let folder = after("PUBLIC=\"");
-        let name = after("<key>SockPathName</key><string>$PUBLIC");
-        let socket = [
-            folder.trim_end_matches('"'),
-            name.trim_end_matches("</string>"),
-        ];
-        assert_eq!(socket.concat(), crate::vm_host::SOCKET);
+        assert!(script.contains("<key>SockPathName</key><string>$PUBLIC/$1</string>"));
+        for socket in [crate::vm_host::SOCKET, crate::tools_job::SOCKET] {
+            let name = socket.strip_prefix(folder.trim_end_matches('"')).unwrap();
+            let line = format!("$(for_each_connection {})\"", name.trim_start_matches('/'));
+            assert!(script.contains(&line), "no {line}");
+        }
     }
 
     // Every program that is being started has such a copy until it runs.

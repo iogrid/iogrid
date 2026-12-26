@@ -44,7 +44,8 @@ async function loadMachines(): Promise<{ dash: ProviderDashboard; states: States
   return { dash, states };
 }
 
-export function ProvideOverview() {
+/** `switches`: see programHasSwitches(). */
+export function ProvideOverview({ switches = false }: { switches?: boolean }) {
   const [machines, setMachines] = React.useState<Awaited<ReturnType<typeof loadMachines>> | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [changes, changed] = React.useReducer((n: number) => n + 1, 0);
@@ -102,6 +103,7 @@ export function ProvideOverview() {
           macs={machines.dash.macs}
           running={running}
           onChange={changed}
+          switches={switches}
         />
       </Money>
     </div>
