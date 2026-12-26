@@ -112,6 +112,18 @@ func (s *Service) counts(ctx context.Context, b *Build, now time.Time) (*counted
 	return c, nil
 }
 
+// closed says whether somebody has closed the phone b, whose order still goes on. That may be so before its first picture, too.
+func (s *Service) closed(ctx context.Context, b *Build) (bool, error) {
+	if s.phones == nil {
+		return false, nil
+	}
+	_, until, err := s.phones.Shown(ctx, b.ID)
+	if err != nil {
+		return false, fmt.Errorf("the end of a phone: %w", err)
+	}
+	return until != nil, nil
+}
+
 // awayFor is how long nobody could use the phone b in this time, as far as that is free: what is
 // longer is charged like any other time, and ends nothing by itself.
 func (s *Service) awayFor(ctx context.Context, b *Build, c *counted) (time.Duration, error) {

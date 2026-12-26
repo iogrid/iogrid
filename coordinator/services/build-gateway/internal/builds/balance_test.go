@@ -1,8 +1,10 @@
 package builds_test
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,6 +138,65 @@ func TestBalance_WhatRunsNow(t *testing.T) {
 	got = e.balance(t)
 	if len(got.Runs) != 1 || got.Runs[0].BuildID != first || got.Balance != have-2*credittest.Price-got.Runs[0].Amount {
 		t.Errorf("after it: %+v", got)
+	}
+}
+
+// Somebody has closed a phone, and its order goes on until its data is saved: then it is not open any more, and the minutes that the
+// credit is enough for are the same as when its order has ended. So it is with one that was closed before its first picture.
+func TestBalance_APhoneThatIsOnlySaved(t *testing.T) {
+	for name, seen := range map[string]bool{"after its first picture": true, "before it": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 100*credit.Grid)
+			begun := e.clock.Now()
+			var first string
+			var closed *time.Time
+			e.shownOf = func(id string) (from, until *time.Time) {
+				if id != first {
+					return &begun, nil
+				}
+				if seen {
+					from = &begun
+				}
+				return from, closed
+			}
+			first = e.phone(t)
+			other := e.phone(t)
+			e.clock.Advance(5*time.Minute + 10*time.Second)
+			minutes := func() string {
+				said, err := json.Marshal(e.balance(t).Minutes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(said)
+			}
+			open := func() (all, ended int) {
+				for _, o := range e.balance(t).Open {
+					if all++; o.Ended {
+						ended++
+					}
+				}
+				return all, ended
+			}
+			if all, ended := open(); all != 2 || ended != 0 {
+				t.Fatalf("both are open: %d, ended %d", all, ended)
+			}
+			closed = new(e.clock.Now())
+			if all, ended := open(); all != 2 || ended != 1 {
+				t.Errorf("one is only saved: %d, ended %d", all, ended)
+			}
+			saved := minutes()
+			e.report(t, first, builds.StatusSucceeded, 0)
+			e.reconcile(t, first)
+			if ended := minutes(); saved != ended || !strings.Contains(ended, "open") {
+				t.Errorf("while it is saved %s, after it %s", saved, ended)
+			}
+
+			first, closed = other, new(e.clock.Now())
+			if m := e.balance(t).Minutes; m.Open != nil || m.Phone == 0 {
+				t.Errorf("only the last one is saved: %+v", m)
+			}
+		})
 	}
 }
 

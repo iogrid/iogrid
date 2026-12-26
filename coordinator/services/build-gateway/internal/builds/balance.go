@@ -53,6 +53,9 @@ type OpenPhone struct {
 	BuildID, PhoneID string // a demo link has no PhoneID
 	// Free: it runs on a Mac of its owner.
 	Free bool
+	// Ended: somebody has closed it, and its order goes on only until its data is saved. It has no minutes any more, and what is
+	// held for it comes back.
+	Ended bool
 	// Next is what its minutes cost from the next one on, and Held is what is kept back for them already.
 	Next phoneday.Phone
 	Held credit.Amount
@@ -118,7 +121,11 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 			used += amount
 		}
 		if b.endless() && b.FinishedAt == nil && b.Hold != nil {
-			p := OpenPhone{BuildID: b.ID, PhoneID: b.Hold.PhoneID, Free: b.onOwnMac()}
+			ended, err := s.closed(ctx, b)
+			if err != nil {
+				return Balance{}, err
+			}
+			p := OpenPhone{BuildID: b.ID, PhoneID: b.Hold.PhoneID, Free: b.onOwnMac(), Ended: ended}
 			if !p.Free {
 				p.Next = phoneday.Phone{Price: b.Hold.Prices(), Days: phones.Of(b.Hold.PhoneID), From: next}
 			}
@@ -144,8 +151,12 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 func (b Balance) Lasts(beside ...phoneday.Phone) int {
 	money, phones := b.Available, slices.Clone(beside)
 	for _, o := range b.Open {
-		if !o.Free {
-			money, phones = money+o.Held, append(phones, o.Next)
+		if o.Free {
+			continue
+		}
+		money += o.Held
+		if !o.Ended {
+			phones = append(phones, o.Next)
 		}
 	}
 	if b.Frozen || len(phones) == 0 {
@@ -170,7 +181,7 @@ func (b Balance) Phone(platform, id string, from time.Time) (p phoneday.Phone, k
 
 // lasting is Minutes. A phone beside is counted at the platform that costs more: then it is true for both.
 func (b Balance) lasting(now time.Time) (l Lasting) {
-	if slices.ContainsFunc(b.Open, func(o OpenPhone) bool { return !o.Free }) {
+	if slices.ContainsFunc(b.Open, func(o OpenPhone) bool { return !o.Free && !o.Ended }) {
 		l.Open = new(b.Lasts())
 	}
 	platform := PlatformIOS

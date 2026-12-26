@@ -44,6 +44,9 @@ type Together struct {
 func costs(all []Phone, platforms []string, b builds.Balance, now time.Time) (fresh map[string]Cost, together *Together) {
 	byPhone, older := map[string]builds.OpenPhone{}, false
 	for _, o := range b.Open {
+		if o.Ended { // it is only being saved: its price is that of the next opening
+			continue
+		}
 		older = older || o.PhoneID == ""
 		byPhone[o.PhoneID] = o
 		if o.Free {

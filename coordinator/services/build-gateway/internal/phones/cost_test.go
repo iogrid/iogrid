@@ -128,6 +128,31 @@ func TestCost_BesideOthers(t *testing.T) {
 	}
 }
 
+// A phone that was paused goes on for some minutes until all is saved. It is not open any more: its card says what the next opening
+// costs, also where it ran on his own Mac, and it uses nothing of the credit beside others. What is held for it comes back.
+func TestCost_WhileItIsSaved(t *testing.T) {
+	day := credit.PhoneDay{PhoneID: "a", Begins: noon.Add(-time.Hour), Minutes: 5}
+	saved := func(b builds.Balance, free bool, held credit.Amount) builds.Balance {
+		b = runs(b, "a", free, held)
+		b.Open[len(b.Open)-1].Ended = true
+		b.Runs = []builds.Run{{BuildID: "build-a", Phone: true, Minutes: 5, Amount: 5 * full}}
+		return b
+	}
+	want, _ := said(t, has(9*credit.Grid, day), iphone("a", Paused))
+	for name, b := range map[string]builds.Balance{
+		"on a Mac of ours": saved(has(8*credit.Grid, day), false, credit.Grid), "on his own": saved(has(9*credit.Grid, day), true, 0),
+	} {
+		if got, together := said(t, b, iphone("a", Saving)); !reflect.DeepEqual(got, want) || together != nil {
+			t.Errorf("%s: %+v, want %+v; together %+v", name, got, want, together)
+		}
+	}
+	alone, one := said(t, runs(has(9*credit.Grid, day), "b", false, 0), iphone("b", Running))
+	got, together := said(t, saved(runs(has(8*credit.Grid, day), "b", false, 0), false, credit.Grid), iphone("b", Running), iphone("a", Saving))
+	if !reflect.DeepEqual(got, alone) || !reflect.DeepEqual(together, one) || one.Phones != 1 {
+		t.Errorf("beside another: %+v %+v, want %+v %+v", got, together, alone, one)
+	}
+}
+
 func TestCost_OfThisOpening(t *testing.T) {
 	b := runs(has(credit.Grid), "a", false, 0)
 	b.Runs = []builds.Run{{BuildID: "other", Minutes: 7, Amount: 7 * full}, {BuildID: "build-a", Phone: true, Minutes: 30, Amount: 10*credit.Grid + 10*low}}

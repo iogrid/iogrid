@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -243,6 +244,23 @@ func TestStorage_WithoutCreditNothingIsDeleted(t *testing.T) {
 	}
 }
 
+// A phone with several apps is saved as one, and one save counts, however many there were: the last one, whole and once.
+func TestStorage_OncePerPhoneNotPerApp(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	p := e.added(e.added(e.android(), "cinema.apk", apkOf("Cinema", "1")), "books.apk", apkOf("Books", "1"))
+	e.closed(p, base, "of three apps")
+	e.closed(p, base, "of three apps, and more")
+	if apps := len(e.get(p).Apps); apps != 3 {
+		t.Fatalf("%d apps", apps)
+	}
+	e.credit.Grant(ours, credittest.Price)
+	e.sweep()
+	e.later()
+	e.sweep()
+	e.paid(p, map[string]credit.Amount{e.today(0): gbDay})
+}
+
 // The page of My phones gets each price in full, and the hold of an opening knows its phone.
 func TestList_SaysThePrice(t *testing.T) {
 	e := newEnv(t)
@@ -250,7 +268,8 @@ func TestList_SaysThePrice(t *testing.T) {
 	base := e.serve(e.pod())
 	kept := e.saved(base, "his photos")
 	e.credit.Grant(ours, 100*credittest.Price)
-	m := e.opened(e.android(), base, Choice{})
+	open := e.android()
+	m := e.opened(open, base, Choice{})
 	h := e.credit.Hold(m.order)
 	if h == nil || h.PhoneID == "" || h.PhoneID != one[string](e, `SELECT phone_id FROM build_gateway_demos WHERE id = $1`, m.demo.ID) {
 		t.Fatalf("the hold does not name the phone: %+v", h)
@@ -310,6 +329,26 @@ func TestList_SaysThePrice(t *testing.T) {
 	}
 	if fresh := read(all.NewPhone[builds.PlatformAndroid]); fresh.FirstLeft != 20 || fresh.Price != "500000000" || fresh.Low != "10000000" || fresh.Minutes < 1000 {
 		t.Errorf("a new phone: %+v", fresh)
+	}
+
+	// Paused, it is saved for some time, and its order goes on so long. It is not open any more.
+	e.builds.AskAboutPhones(e.demos()) // as in the program
+	e.sql(`UPDATE build_gateway_demos SET picture_at = now() WHERE id = $1`, m.demo.ID)
+	if all = list(); all.Together["phones"] != 1.0 {
+		t.Errorf("one is open: %+v", all.Together)
+	}
+	m.save(1, "his notes").must(t, "save", 200, "")
+	e.pause(open)
+	if b, err := e.builds.Get(bg, ours, m.order); err != nil || b.FinishedAt != nil {
+		t.Fatalf("its order has ended: %+v, %v", b, err)
+	}
+	all = list()
+	if i := slices.IndexFunc(all.Phones, func(p map[string]any) bool { return p["id"] == open.ID }); i < 0 ||
+		all.Phones[i]["state"] != string(Saving) || read(all.Phones[i]["cost"].(map[string]any)).FirstLeft != 19 {
+		t.Errorf("while it is saved: %+v", all.Phones)
+	}
+	if all.Together != nil {
+		t.Errorf("none is open: %+v", all.Together)
 	}
 
 	// Without billing-svc the phones are there, and nothing is said about a price.
