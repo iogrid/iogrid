@@ -631,14 +631,66 @@ func TestAwake(t *testing.T) {
 		for _, message := range one.said {
 			a.hears(message)
 		}
-		if n := len(a.names(true)); n != one.want {
+		if n := len(a.names(func(string) bool { return true })); n != one.want {
 			t.Errorf("%s: %d", name, n)
 		}
 	}
 	a := newAwake()
 	a.hears(strings.Replace(front, "io.iogrid.keeper", safari, 1))
-	if left := a.names(false); left != nil {
+	if left := a.names(func(string) bool { return false }); len(left) > 0 {
 		t.Errorf("we wait for %q", left)
+	}
+	a.hears(front) // an app of his counts, whatever is said of those of iOS
+	if left := a.names(func(string) bool { return false }); !slices.Equal(left, []string{"io.iogrid.keeper"}) {
+		t.Errorf("we wait for %q", left)
+	}
+}
+
+// On a real Mac, in the image with macOS 15, iOS named its drawer of widgets three times as what is in the foreground, each time another
+// process, and nothing but the home screen was on the glass. Two of these phones were closed only after 10.0 s.
+func TestWhatIOSNeverShows(t *testing.T) {
+	const widgets = "com.apple.chrono.WidgetRenderer-Default"
+	folder := func(info string) map[string]any {
+		at := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(at, "Info.plist"), []byte("<plist><dict>"+info+"</dict></plist>"), 0o600))
+		return map[string]any{"Path": at}
+	}
+	standInsFor(t)
+	tag := "<key>SBAppTags</key><array><string>hidden</string></array>"
+	apps := map[string]any{
+		safari: folder(""), preferences: folder("<key>SBAppTags</key><array><string>other</string></array>"),
+		widgets: folder(tag), "com.apple.family": map[string]any{"SBAppTags": []any{"hidden"}}, "com.apple.unread": map[string]any{"Path": t.TempDir()},
+	}
+	for name, want := range map[string]bool{safari: true, preferences: true, widgets: false, "com.apple.family": false, "com.apple.nowhere": false, "com.apple.unread": true} {
+		if is := shows(t.Context(), apps, name); is != want {
+			t.Errorf("%s: %v", name, is)
+		}
+	}
+	if !shows(t.Context(), nil, widgets) {
+		t.Error("without a list of iOS nobody knows that it is hidden")
+	}
+	a := newAwake()
+	a.hears(fmt.Sprintf("Application process state changed for %s: <SBApplicationProcessState: 0x600000c5e1c0; pid: %d; taskState: Running; visibility: Foreground>", widgets, os.Getpid()))
+	if left := a.names(func(name string) bool { return shows(t.Context(), apps, name) }); len(left) > 0 {
+		t.Errorf("we wait for %q", left)
+	}
+}
+
+// Nobody waits at the end for a program that iOS never shows. For one that it shows we do, but not for ever, and the log has its name.
+func TestWholeIPhoneWaitsOnlyForWhatWasSeen(t *testing.T) {
+	service, own := newIPhones(t), forItsOwn
+	forItsOwn = time.Second
+	t.Cleanup(func() { forItsOwn = own })
+	for name, want := range map[string]string{"com.apple.family": "all apps are at rest after 0.", preferences: "all apps are at rest after 1."} {
+		o := homeOn(t, service, zips(t, theShop, theFilms))
+		o.opensApp(theShop)
+		must(t, saysIOS("Application process state changed for %s: <SBApplicationProcessState: 0x600000c0; pid: %d; taskState: Running; visibility: Foreground>", name, os.Getpid()))
+		time.Sleep(300 * time.Millisecond) // until the device has read it
+		o.ends(`{"last_save":1}`)
+		said, named := o.log.String(), "iOS has not put its own com.apple.Preferences to rest"
+		if !strings.Contains(said, want) || strings.Contains(said, named) != (name == preferences) {
+			t.Errorf("%s: %s", name, said)
+		}
 	}
 }
 

@@ -10,13 +10,15 @@ interface Told {
   hint?: React.ReactNode;
   /** What is wrong, in one sentence. */
   mistake?: React.ReactNode;
+  /** How often somebody has pressed the button with a mistake: each time it is said anew, and it stands out. */
+  asked?: number;
 }
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement>, Told {}
 
 /** One line to write in. Its name always stands above it. */
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
-  { label, hint, mistake, className, id, ...rest },
+  { label, hint, mistake, asked, className, id, ...rest },
   ref,
 ) {
   const own = React.useId();
@@ -41,7 +43,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
         </p>
       ) : null}
       {mistake ? (
-        <p id={`${me}-mistake`} className="mistake" role="alert">
+        <p key={asked} id={`${me}-mistake`} className="mistake" role="alert" data-asked={asked || undefined}>
           {mistake}
         </p>
       ) : null}

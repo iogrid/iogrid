@@ -176,10 +176,11 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   // And the statement says why: what was given, less the line of the phone that runs.
   const billing = await page.context().newPage();
   await billing.goto(`${new URL(page.url()).origin}/balance?workspace=${workspace}`);
-  await expect(billing.getByTestId("available")).toHaveText(/^(1\.1|1) GRID$/);
-  await expect(billing.getByTestId("runs")).toContainText(/Phone in the browser, runs since .*1 minute so far/);
-  await expect(billing.getByTestId("runs")).toContainText("−0.5 GRID");
-  await expect(billing.getByTestId("line").filter({ hasText: "+1.6 GRID" })).toBeVisible();
+  const statement = (its: Page) => its.getByTestId("history").locator("li.led:not(.hd)");
+  await expect(billing.getByTestId("available")).toHaveText(/^(1\.1|1)$/);
+  await expect(statement(billing).first()).toContainText("Open for one minute so far.");
+  await expect(statement(billing).first()).toContainText("−0.5");
+  await expect(statement(billing).filter({ hasText: "+1.6" })).toBeVisible();
   await keep(billing, "6-statement");
   await billing.close();
   await phone.getByRole("button", { name: "Pause", exact: true }).click();
@@ -242,10 +243,10 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
 
   // What is saved in it was charged for this day, once, however often the phone was saved. (Around midnight by UTC: for two days.)
   const paid = await page.context().newPage();
-  const stored = paid.getByTestId("line").filter({ hasText: /What is saved in (a phone, kept for a day, 1 GB|your phones, kept for 2 days)/ });
+  const stored = statement(paid).filter({ hasText: /Kept for (a day, 1 GB|2 days)\./ });
   await expect(async () => {
     await paid.goto(`${new URL(page.url()).origin}/balance?workspace=${workspace}`);
-    await expect(stored).toContainText(/−0\.[12] GRID/, { timeout: 5_000 });
+    await expect(stored).toContainText(/−0\.[12]/, { timeout: 5_000 });
   }).toPass({ timeout: 90_000 });
   await keep(paid, "9-saved-data");
   await paid.close();

@@ -224,8 +224,9 @@ func (l *Ledger) TopUpOf(ctx context.Context, payment string, shops ...int64) (*
 	return findTopUp(ctx, l.pool, `WHERE t.payment_id = $1 AND t.shop = ANY ($2) LIMIT 1`, payment, shops)
 }
 
-// TopUps returns the 20 newest top-ups of a workspace that Ping has answered, with what
-// became of their money.
+// TopUps returns the 20 newest top-ups of a workspace that Ping has answered, and the 50
+// newest that money came for, with what became of it: the balance shows so many lines, and
+// each purchase among them has a receipt, however many orders came to nothing after it.
 func (l *Ledger) TopUps(ctx context.Context, workspace uuid.UUID) ([]TopUp, error) {
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+topUpColumns+`, m.added, m.taken_back, m.checking, m.person, m.closed OR l.closed, l.waits, m.wrong OR l.waits, m.late, m.twice, m.test
@@ -242,7 +243,12 @@ func (l *Ledger) TopUps(ctx context.Context, workspace uuid.UUID) ([]TopUp, erro
 		         FROM ping_money WHERE topup_id = t.id) m CROSS JOIN LATERAL (
 		       SELECT count(*) FILTER (WHERE x.done_at IS NULL) > 0 AS waits, count(x.done_at) > 0 AS closed
 		         FROM ping_small y JOIN ping_money x ON x.number = y.line WHERE y.shop = t.shop AND y.payment_id = t.payment_id) l
-		 WHERE t.workspace_id = $1 AND t.payment_id <> '' ORDER BY t.created_at DESC LIMIT 20`, workspace)
+		 WHERE t.id IN (
+		       (SELECT id FROM topup WHERE workspace_id = $1 AND payment_id <> '' ORDER BY created_at DESC LIMIT 20)
+		       UNION
+		       (SELECT id FROM topup o WHERE workspace_id = $1 AND payment_id <> ''
+		           AND EXISTS (SELECT FROM ping_money WHERE topup_id = o.id) ORDER BY created_at DESC LIMIT 50))
+		 ORDER BY t.created_at DESC`, workspace)
 	if err != nil {
 		return nil, err
 	}

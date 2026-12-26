@@ -2,6 +2,7 @@
 @import "../styles/design-tokens.css";
 @import "../design/design.css" layer(components);
 @import "../design/phones.css" layer(components);
+@import "../design/balance.css" layer(components);
 @import "../design/mac.css" layer(components);
 @import "../outside/outside.css" layer(components);
 

@@ -253,13 +253,17 @@ func paidOnce(t *testing.T, amount uint64, approve func(w *world, owner uuid.UUI
 					m.left.Store(n)
 					w.net.OnCall(m.call)
 					w.net.OnAnswer(m.answer)
+					watched := make(chan struct{})
 					go func() {
+						defer close(watched)
 						for w.is(payout) != "paid: paid" && ctx.Err() == nil && !strings.HasSuffix(w.is(payout), "paid") {
 							time.Sleep(time.Millisecond)
 						}
 						cancel()
 					}()
 					w.worker(m).Run(ctx)
+					cancel()
+					<-watched // else it asks for a payout that the next round has cleared away
 					w.net.OnCall(nil)
 					w.net.OnAnswer(nil)
 					if !m.dead.Load() {

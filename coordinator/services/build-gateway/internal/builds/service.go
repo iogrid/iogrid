@@ -360,8 +360,9 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
-	// The machine of a phone is tried with the image of xcode.Latest alone.
-	b.AnyXcode = platform == PlatformIOS && b.DemoID == "" && !xcode.Named(req.XcodeVersion)
+	// A phone that is kept stays with xcode.Latest, which most Macs have: data that a newer iOS
+	// has written goes back to no older one, so only the few Macs with that could open it again.
+	b.AnyXcode = platform == PlatformIOS && req.PhoneID == "" && !xcode.Named(req.XcodeVersion)
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]

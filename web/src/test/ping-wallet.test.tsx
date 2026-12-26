@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { MOMENT } from "@/lib/use-settled";
 import { useFresh } from "@/lib/use-while-seen";
 
 const PATH = "/api/v1/provide/earnings/wallet";
@@ -20,7 +21,7 @@ vi.mock("@/lib/api", async (original) => ({
   browserApi: () => ({ get, post, del }),
 }));
 
-import { Wallet } from "@/app/customer/billing/wallet";
+import { PingWallet } from "@/components/wallet/ping-wallet";
 
 const none: OwnerWallet = { network: "devnet", wallet: null, connects_ping: true };
 const has = (address = HIS, more: object = {}): OwnerWallet => ({
@@ -36,14 +37,16 @@ let mine: OwnerWallet;
 let asked: PingAsk | (() => never);
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+/** He presses when the button takes a press: one that has only just come waits a moment. */
 const press = async (name: string | RegExp) => {
+  if (button(name).hasAttribute("disabled")) await later(MOMENT);
   fireEvent.click(button(name));
   await later(0);
 };
-/** As the page Wallet has it. What can be sent is in send.test.tsx. */
+/** As "Send to my wallet" has it. The page itself is in send.test.tsx. */
 function Card() {
   const { value, set } = useFresh<OwnerWallet>(PATH);
-  return <Wallet mine={value} set={set} workspace="w-1" moved={() => {}} />;
+  return value ? <PingWallet mine={value} onChange={set} here="/balance/send" /> : null;
 }
 const show = async () => {
   const page = render(<Card />);
@@ -75,16 +78,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a Ping wallet on the page Wallet", () => {
+describe("a Ping wallet", () => {
   it("is not spoken of without the setting", async () => {
     mine = { network: "devnet", wallet: null };
-    const { container } = await show();
-    expect(container).toBeEmptyDOMElement();
+    await show();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Ping/)).toBeNull();
   });
 
   it("is a choice, then a code to scan, then a question, and only the yes connects", async () => {
     await show();
-    expect(screen.getByText("Your tokens are kept for you here. If you have Ping, you can connect its wallet too.")).toBeVisible();
     await press("Connect my Ping wallet");
     expect(post.mock.calls).toEqual([[`${PATH}/connect`, {}]]);
     expect(screen.getByRole("img", { name: "QR code that opens Ping" })).toBeVisible();
@@ -103,9 +106,12 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Yes");
     expect(post).toHaveBeenLastCalledWith(`${PATH}/connect/a-1`, {});
     expect(screen.getByText("The wallet that ends in hcpb is connected.")).toHaveFocus();
-    expect(screen.getByText("Your Ping wallet that ends in hcpb is connected. Nothing can be taken from it.")).toBeVisible();
     expect(sessionStorage.getItem(KEY)).toBeNull();
 
+    // Where "Yes" stood stands "Disconnect" now: a second press on "Yes" does not take the wallet off again.
+    fireEvent.click(button(/^Disconnect/));
+    await later(0);
+    expect(post).toHaveBeenCalledTimes(2);
     await press(/^Disconnect/);
     expect(post).toHaveBeenLastCalledWith(`${PATH}/disconnect`, { id: "7" });
     expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toHaveFocus();
@@ -186,7 +192,7 @@ describe("a Ping wallet on the page Wallet", () => {
     await later(2_100);
     post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press("Yes");
-    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Try again.");
     await press("Yes");
     expect(screen.getByText("The wallet that ends in hcpb is connected.")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -202,7 +208,7 @@ describe("a Ping wallet on the page Wallet", () => {
     // Without an answer to the no either, nobody knows it, and the question stays.
     del.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press("No, this is not my wallet");
-    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Try again.");
     expect(screen.queryByText("Nothing was connected.")).toBeNull();
     del.mockResolvedValueOnce(has()); // the ledger leaves a wallet that is connected
     await press("No, this is not my wallet");
@@ -224,7 +230,6 @@ describe("a Ping wallet on the page Wallet", () => {
   it("says that the wallet is another account's, and which one it would replace", async () => {
     mine = has(OTHER, { ping: false });
     await show();
-    expect(screen.getByText(/^Your wallet that ends in AWWM is connected\./)).toBeVisible();
     expect(button(/^Disconnect.*the wallet that ends in AWWM$/)).toBeVisible(); // any wallet
     await press("Connect my Ping wallet");
     asked = proven;
@@ -251,7 +256,7 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/in?to=%2Fbalance" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/in?to=%2Fbalance%2Fsend" });
   });
 
   it("says when there is no answer, and goes on", async () => {
@@ -265,6 +270,19 @@ describe("a Ping wallet on the page Wallet", () => {
     asked = proven;
     await later(2_100);
     expect(button("Yes")).toBeVisible();
+  });
+
+  it("takes no yes that was a press on something else", async () => {
+    await show();
+    await press("Connect my Ping wallet");
+    asked = proven;
+    // The question comes by itself, under a finger that is on its way to what stood there.
+    for (let i = 0; i < 40 && !screen.queryByRole("button", { name: "Yes" }); i++) await later(100);
+    fireEvent.click(button("Yes"));
+    await later(0);
+    expect(post).toHaveBeenCalledTimes(1);
+    await press("Yes");
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("does not take him away from a field that he fills in", async () => {
@@ -294,13 +312,10 @@ describe("a Ping wallet on the page Wallet", () => {
     }
   });
 
-  it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
-    const from = new Date(Date.now() + 600_000).toISOString();
-    mine = { ...has(HIS, { usable: false, usable_at: from }), connects_ping: undefined };
+  it("lets go of a wallet without the setting, also of one that is still new", async () => {
+    mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
     await show();
-    // After midnight it names the day too: the words of the page itself are asked for.
-    const waits = `is connected. For your safety a new wallet waits until ${formatWhen(from)} before it is used. Nothing can be taken from it.`;
-    expect(screen.getByText((text) => text.endsWith(waits))).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Connect/ })).toBeNull();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });

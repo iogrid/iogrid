@@ -8,6 +8,7 @@ import { ApiError, browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { SIZE, qrPath } from "@/lib/install/qr";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { useSettled } from "@/lib/use-settled";
 
 export const WALLET = "/api/v1/provide/earnings/wallet";
 const CONNECT = `${WALLET}/connect`;
@@ -27,11 +28,17 @@ export function PingWallet({
   mine,
   onChange,
   here,
+  first = false,
+  heading = "h3",
 }: {
   mine: OwnerWallet;
   onChange: (mine: OwnerWallet) => void;
   /** This page, for a new sign-in. */
   here: string;
+  /** Connecting is the first thing to do here. */
+  first?: boolean;
+  /** Its place among the headings of the page. */
+  heading?: "h2" | "h3";
 }) {
   const [asked, setAsked] = React.useState<PingAsk | null>(null);
   const [silent, setSilent] = React.useState(false);
@@ -158,6 +165,9 @@ export function PingWallet({
     });
 
   const { wallet } = mine;
+  // The question comes by itself, where other buttons stood, and so does "Disconnect" after his answer.
+  const ready = useSettled(`${asked?.state} ${wallet?.id}`);
+  const waiting = busy || !ready;
   return (
     <div className="mt-3 text-sm">
       <p ref={news} tabIndex={-1} role="status" className={done ? "mb-3" : "sr-only"}>
@@ -165,9 +175,10 @@ export function PingWallet({
       </p>
       {asked ? (
         <Asked
+          heading={heading}
           asked={asked}
           silent={silent}
-          busy={busy}
+          busy={waiting}
           replaces={wallet?.address}
           onYes={() => yes(asked.id)}
           onNo={(words) => no(asked.id, words)}
@@ -176,12 +187,12 @@ export function PingWallet({
       ) : (
         <div className="flex flex-wrap gap-2">
           {mine.connects_ping && !wallet?.ping ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={ask}>
+            <Button type="button" variant={first ? "default" : "outline"} size={first ? "lg" : undefined} disabled={waiting} onClick={ask}>
               Connect my Ping wallet
             </Button>
           ) : null}
           {wallet ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => disconnect(wallet.id)}>
+            <Button type="button" variant="outline" disabled={waiting} onClick={() => disconnect(wallet.id)}>
               Disconnect
               <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
             </Button>
@@ -202,8 +213,10 @@ function Asked({
   onYes,
   onNo,
   onAgain,
+  heading: Heading,
 }: {
   asked: PingAsk;
+  heading: "h2" | "h3";
   silent: boolean;
   busy: boolean;
   replaces?: string;
@@ -225,9 +238,9 @@ function Asked({
     state === "proven" ? `Connect the wallet that starts with ${starts_with} and ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
   return (
     <div ref={box} role="group" aria-labelledby={id} className="rounded-md border border-border-strong p-4">
-      <h3 id={id} ref={head} tabIndex={-1} className="font-medium">
+      <Heading id={id} ref={head} tabIndex={-1} className="font-medium">
         {title}
-      </h3>
+      </Heading>
       <p role="status" className="sr-only">
         {state === "waiting" ? "" : title}
       </p>
@@ -235,7 +248,7 @@ function Asked({
       {state === "proven" ? (
         <>
           <p className="mt-1 text-muted-foreground">
-            Ping shows you the same eight characters. Tokens can be sent to this wallet, nothing can be taken from it.
+            Ping shows you the same eight characters. GRID can be sent to this wallet, nothing can be taken from it.
             {replaces && !(replaces.startsWith(starts_with ?? "") && lastFour(replaces) === ends_in)
               ? ` It takes the place of the one that starts with ${replaces.slice(0, 4)} and ends in ${lastFour(replaces)}.`
               : ""}
@@ -332,7 +345,7 @@ function CopyLink({ link }: { link: string }) {
 
 /** What went wrong, and what he can do now. */
 function inPlainWords(err: unknown): string {
-  if (!(err instanceof ApiError)) return "No connection. Please try again.";
+  if (!(err instanceof ApiError)) return "No connection. Try again.";
   switch (err.code) {
     case "sign_in_again":
       return err.message;
@@ -343,7 +356,7 @@ function inPlainWords(err: unknown): string {
     case "nothing_to_undo":
       return "This is not your wallet any more. Load this page again.";
     default:
-      return "That did not work. Please try again in a moment.";
+      return "That did not work. Try again in a moment.";
   }
 }
 
@@ -354,6 +367,9 @@ function remember(id?: string) {
     else sessionStorage.removeItem(ASKED);
   } catch {}
 }
+
+/** He was in the middle of it when this tab was loaded again. */
+export const isConnecting = () => remembered() !== null;
 
 function remembered(): string | null {
   try {

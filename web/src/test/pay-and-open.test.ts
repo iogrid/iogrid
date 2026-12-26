@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Shop, TopUp } from "@/app/customer/billing/shop";
+import type { Shop, TopUp } from "@/components/balance/shop";
 import { forgetPaid, inCents, markPaid, makeWish, offerOf, paidFor, payAndOpen, takeWish, useArrival } from "@/lib/pay-and-open";
 
 const GRID = 1_000_000_000;

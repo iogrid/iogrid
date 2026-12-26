@@ -663,6 +663,9 @@ export interface BalanceLine {
   phone?: boolean;
   /** Of `storage`, which is one phone for one day: so much was saved in it. */
   gb?: number;
+  /** Of `earned`, which is one day: so many builds and so many opened phones brought it. */
+  builds?: number;
+  phones?: number;
   /** From a test payment: nobody was charged. */
   test?: boolean;
   /** The purchase that it came from. */

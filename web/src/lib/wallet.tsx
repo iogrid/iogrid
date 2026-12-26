@@ -178,10 +178,13 @@ export const total = ({ books, now }: Shown) =>
 export const pricePerMinute = ({ books }: Shown) =>
   WHOLE.test(books.price_per_minute) ? BigInt(books.price_per_minute) : 0n;
 
+/** Whether one of us has stopped this balance: nothing of it can be used until he lets it go again. */
+export const isStopped = ({ books, now }: Shown): boolean => books.frozen || !!now?.frozen;
+
 /** Whether it is enough for a minute at the first price: for each phone, and for a build. */
 function opens(balance: Shown): boolean {
   const has = total(balance);
-  return has > 0n && has >= pricePerMinute(balance) && !balance.books.frozen && !balance.now?.frozen;
+  return has > 0n && has >= pricePerMinute(balance) && !isStopped(balance);
 }
 
 /** Whether he can open a phone. With less than such a minute the cards of his phones say it, each with its own price. */

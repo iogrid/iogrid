@@ -1,5 +1,6 @@
 import { MAC_NEEDS } from "@/content/products";
 import { protoTimestampToMillis } from "@/lib/format";
+import { addsAndroid, stepOf, type Step } from "@/lib/getting-ready";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import { type Space, tooLittle } from "@/lib/space";
 import type { GetCurrentStateResponse, MachineProgram, MacSays, ProviderRef } from "@/lib/types";
@@ -92,6 +93,8 @@ export interface Paused {
   at?: string;
   /** At the machine itself. */
   there: boolean;
+  /** `there` is only what its state looks like, and not what it says: see pausedBy. */
+  unnamed?: boolean;
 }
 
 export interface MachineNow {
@@ -101,25 +104,44 @@ export interface MachineNow {
   why?: string;
   /** Too little room on its disk: for all, and then it is "full", or for the iPhone alone. */
   space?: Space;
-  /** What it does while it gets ready, in its own words. */
-  doing?: string;
+  /** What it does while it gets ready. */
+  doing?: Step;
+  /** It is ready for one thing already, and gets another ready. */
+  adds?: boolean;
   lacks?: Lacks;
 }
 
-/** What a Mac says when it takes nothing new because of a new version (renewal.rs). */
-export const UPDATES = "it updates itself when the last customer has ended";
+/** What a Mac says when it takes nothing new because of a new version, or of a new choice (renewal.rs). */
+export const UPDATES = "preparing: it updates itself when the last customer has ended";
+export const CHANGES = "preparing: it takes over your new choice when the last customer has ended";
 
 /** What workloads-svc says for a machine that its owner has paused on the website (builds.go). */
 export const PAUSED_HERE = "you have paused this machine on the website";
 
-/** The program says it in `cannot_build`, or the server of the website keeps it. */
+/** The same in the words of the program, which hears of it with a heartbeat (why_paused in daemon/crates/core/src/lib.rs). */
+const PAUSED_BY_US = "iogrid has paused this machine";
+/** And what the program says of a pause at the machine itself. */
+const PAUSED_THERE = "you have paused this machine";
+
+const ofTheWebsite = (words?: string) => words === PAUSED_HERE || words === PAUSED_BY_US;
+
+/** The website has ended its pause, and the machine has not asked for work since. */
+export const GOES_ON = "It goes on in a few seconds.";
+
+/**
+ * Whose pause it is. The server of the website keeps its own, in `program`. Of the other one the machine tells
+ * in words, when it asks for work. Its state does not tell them apart: programs until 0.1.7 send UNSPECIFIED for
+ * both. So the state counts only for a machine without words, and while there is no pause of the website.
+ */
 function pausedBy(state: GetCurrentStateResponse | null | undefined, says?: MacSays | null, program?: MachineProgram): Paused | undefined {
-  const here = !!program?.paused_at || says?.cannot_build === PAUSED_HERE;
-  // The enum has no value for a pause that somebody has set at the machine: it arrives as UNSPECIFIED.
-  const there =
-    (!!state && (schedulerStateShortName(state.state) ?? "UNSPECIFIED") === "UNSPECIFIED") ||
-    (says?.cannot_build !== PAUSED_HERE && !!says?.cannot_build.startsWith("you have paused"));
-  return here || there ? { here, at: program?.paused_at, there } : undefined;
+  const here = program ? !!program.paused_at : ofTheWebsite(says?.cannot_build);
+  if (says) {
+    const there = says.cannot_build === PAUSED_THERE;
+    return here || there ? { here, at: program?.paused_at, there } : undefined;
+  }
+  if (here) return { here, at: program?.paused_at, there: false };
+  const unnamed = !!state && (schedulerStateShortName(state.state) ?? "UNSPECIFIED") === "UNSPECIFIED";
+  return unnamed ? { here, there: true, unnamed } : undefined;
 }
 
 /**
@@ -156,21 +178,24 @@ export function machineNow(
 function atWork(p: ProviderRef, says?: MacSays | null): MachineNow {
   if (says === undefined) return { state: "starts", why: "What it does right now does not answer. We ask again." };
   if (says === null) return { state: "starts", why: "It has not asked for work in the last minutes. After a start that takes about a minute." };
-  if (says.renews) {
+  if (says.renews || says.cannot_build === CHANGES) {
     return { state: "changes", why: "The last work there goes to its end. Then it starts again with what you have chosen." };
   }
+  if (ofTheWebsite(says.cannot_build)) return { state: "starts", why: GOES_ON };
   if (says.cannot_build === UPDATES) {
     return { state: "changes", why: "The last work there goes to its end. Then it takes its new version." };
   }
   const full = tooLittle(says.cannot_build);
   if (full) return { state: "full", space: full };
-  const doing = /^preparing: (?:this Mac has no image yet: )?(.*)/s.exec(says.cannot_build)?.[1];
-  if (doing) return { state: "prepares", doing };
+  const version = /^preparing: it needs version (\S+) of/.exec(says.cannot_build)?.[1];
+  if (version) return { state: "old", why: version };
+  const [, first, doing] = /^preparing: (this Mac has no image yet: )?(.*)/s.exec(says.cannot_build) ?? [];
+  if (doing !== undefined) return { state: "prepares", doing: stepOf(doing), adds: !first };
   if (says.cannot_build) return { state: "refused", why: says.cannot_build };
   // It goes on with Android while the iPhone waits for room.
   const space = tooLittle(says.cannot_fetch) ?? undefined;
   // Before ioGrid has looked at it, it gets neither private apps nor phones.
-  return { state: p.buildCheck && !p.buildCheck.checked ? "checked" : "waits", space };
+  return { state: p.buildCheck && !p.buildCheck.checked ? "checked" : "waits", space, adds: addsAndroid(says.cannot_fetch) };
 }
 
 /** "a", "a and b", "a, b and c". */

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { PATH, type Shop, type TopUp } from "@/app/customer/billing/shop";
+import { PATH, type Shop, type TopUp } from "@/components/balance/shop";
 import { GRID } from "@/design/amount";
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";

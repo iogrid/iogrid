@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
-import { Machine, PROVIDERS } from "../machine";
+import { ACTIVE, Machine, PAUSED, PROVIDERS } from "../machine";
 import { signIn } from "../session";
 
 /**
@@ -63,18 +63,42 @@ test("an owner asks for our look at his Mac, reads the answer, pauses it, and ta
   await page.getByText("What this Mac is").click();
   await expect(main).toContainText("phones and private apps may run on it");
 
-  // A pause holds for every device, and only the website takes back what the website has set.
-  await page.getByRole("button", { name: "Pause Studio Mac" }).click();
+  // A pause holds for every device, and only the website takes back what the website has set. The heartbeats
+  // come in the order of a real Mac: its state is one behind what it has just heard. The page is faster than the
+  // server, so a heartbeat may come before the press has arrived: then the next one hears of it.
+  const heart = mac.heartbeats();
   const headline = page.getByRole("heading", { level: 1 });
+  const atTheMac = /paused at the|iogridd resume/;
+  expect(await heart.beat(ACTIVE)).toBe(false);
+  await page.getByRole("button", { name: "Pause Studio Mac" }).click();
   await expect(headline).toHaveText("Studio Mac is paused.");
   await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toHaveCount(0);
+  await expect.poll(() => heart.beat(ACTIVE), { message: "it hears of the pause" }).toBe(true);
+  expect(await heart.beat(PAUSED)).toBe(true);
   await page.reload();
   await expect(headline).toHaveText("Studio Mac is paused.");
-  await expect(main).toContainText("You paused it");
+  await expect(main).toContainText(/You paused it at .+\. It takes no work until you say so\./);
+  await expect(main).not.toContainText(atTheMac);
+
   await page.getByRole("button", { name: "Go on Studio Mac" }).click();
   await expect(headline).not.toHaveText("Studio Mac is paused.");
+  await expect.poll(() => heart.beat(PAUSED), { message: "it hears that it goes on" }).toBe(false);
+  await page.waitForResponse((r) => r.url().includes("/api/home") && r.ok());
+  await expect(headline).not.toHaveText("Studio Mac is paused.");
+  await expect(main).not.toContainText(atTheMac);
+  await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toBeVisible();
+  expect(await heart.beat(ACTIVE)).toBe(false);
   await page.reload();
   await expect(page.getByRole("button", { name: "Pause Studio Mac" })).toBeVisible();
+
+  // One that was made at the Mac itself ends only there.
+  await heart.beat(PAUSED);
+  await page.reload();
+  await expect(main).toContainText("It was paused at the Mac itself. It goes on only there");
+  await expect(page.getByRole("button", { name: /^(Pause|Go on)/ })).toHaveCount(0);
+  await heart.beat(ACTIVE);
+  heart.end();
+  await page.reload();
 
   await page.getByRole("button", { name: "Take it out Studio Mac" }).click();
   const question = page.getByRole("dialog", { name: "Take Studio Mac out of ioGrid?" });

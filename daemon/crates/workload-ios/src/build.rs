@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use crate::api::{checksum, Answer, Assignment, Attempt, NotTaken, Source};
 use crate::logs::{Logs, Masker};
 use crate::measured::{self, Measured};
-use crate::place::Place;
+use crate::place::{Place, LOST};
 use crate::platform::Platform;
 use crate::scripts::{self, Pattern, Results};
 use crate::statement::{Failed, File, Made, Signed};
@@ -267,9 +267,10 @@ fn lost(why: String) -> End {
 }
 
 /// A script ended without its exit code, after the build command had begun. Then the VM
-/// was in the customer's hands: only if it is gone is that the fault of this Mac.
+/// was in the customer's hands: only if it is gone, or something was lost on the way from it,
+/// is that the fault of this Mac.
 async fn broken(place: &Place, why: String) -> End {
-    if !place.answers().await {
+    if why == LOST || !place.answers().await {
         return lost(why);
     }
     let note = format!("the build ended the shell that ran it: {why}");
@@ -711,30 +712,48 @@ async fn send_result(
     let (mut without_store, mut without_route, mut half) = (0, 0, 0);
     for _ in 0..TRIES {
         let broke = Arc::new(OnceLock::new());
-        let content = place.read(scripts::RESULT, Arc::clone(&broke));
+        let content = place.read(scripts::RESULT, size, Arc::clone(&broke));
         let content = content.map_err(lost)?;
-        let sent = attempt.result(folder, name, size, sha256, content);
-        let pause = match sent.await {
-            Ok(Answer::Taken) => return Ok(()),
-            Ok(Answer::Over) => return Err(End::Stopped(StopReason::Over)),
+        let sent = attempt.result(folder, name, size, sha256, content).await;
+        let pause = match (sent, broke.get()) {
+            (Ok(Answer::Taken), _) => return Ok(()),
+            (Ok(Answer::Over), _) => return Err(End::Stopped(StopReason::Over)),
+            // Whatever the service says of half a file is not the reason.
+            (_, Some(why)) => {
+                half += 1;
+                tracing::warn!(
+                    name,
+                    why,
+                    half,
+                    "a result does not come out of its build whole"
+                );
+                if half >= TRIES_TO_READ {
+                    return fault(format!(
+                        "{name} could not be read out of the virtual machine whole, in \
+                         {TRIES_TO_READ} tries: {why}. This is the fault of this Mac, not of the build"
+                    ));
+                }
+                // The service has nothing to do with it, so nobody waits for that.
+                Duration::from_secs(1)
+            }
             // It broke off on the way or arrived damaged.
-            Ok(Answer::Refused(400)) => Duration::from_secs(1),
-            Ok(Answer::Refused(code)) => {
+            (Ok(Answer::Refused(400)), _) => Duration::from_secs(1),
+            (Ok(Answer::Refused(code)), _) => {
                 return fault(format!("the service refused {name}: {code}"));
             }
-            Ok(Answer::Later(pause)) => pause,
-            Err(NotTaken::Unknown(pause)) if folder == ON_FAILURE => {
+            (Ok(Answer::Later(pause)), _) => pause,
+            (Err(NotTaken::Unknown(pause)), _) if folder == ON_FAILURE => {
                 without_route += 1;
                 if without_route >= TRIES_WITHOUT_ROUTE {
                     return fault("the service takes no files of a failed build yet".into());
                 }
                 pause
             }
-            Err(NotTaken::Unknown(pause)) => pause,
+            (Err(NotTaken::Unknown(pause)), _) => pause,
             // It is what the build has made, so another try or another Mac changes nothing.
-            Err(NotTaken::Wrong(why)) => return Err(End::Refused(Who::Results, no(why))),
-            Err(NotTaken::Full(why)) => return fault(no(why)),
-            Err(NotTaken::Away(why, pause)) => {
+            (Err(NotTaken::Wrong(why)), _) => return Err(End::Refused(Who::Results, no(why))),
+            (Err(NotTaken::Full(why)), _) => return fault(no(why)),
+            (Err(NotTaken::Away(why, pause)), _) => {
                 without_store += 1;
                 if without_store >= TRIES_WITHOUT_STORE {
                     return fault(no(why));
@@ -742,24 +761,6 @@ async fn send_result(
                 pause
             }
         };
-        if let Some(why) = broke.get() {
-            half += 1;
-            tracing::warn!(
-                name,
-                why,
-                half,
-                "a result does not come out of its build whole"
-            );
-            if half >= TRIES_TO_READ {
-                return fault(format!(
-                    "{name} could not be read out of the virtual machine whole, in \
-                     {TRIES_TO_READ} tries: {why}. This is the fault of this Mac, not of the build"
-                ));
-            }
-            // The service has nothing to do with it, so nobody waits for that.
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            continue;
-        }
         tokio::time::sleep(pause).await;
     }
     fault(format!("{name} could not be delivered"))
