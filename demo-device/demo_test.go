@@ -109,7 +109,7 @@ func standInsFor(t *testing.T) string {
 	self, err := os.Executable()
 	must(t, errors.Join(err, os.Mkdir(bin, 0o700)))
 	for name := range standIns {
-		if name != "screen" { // that one is compiled
+		if name != "screen" && name != "counts" { // that one is compiled, and this one is no program of the Mac
 			must(t, os.Symlink(self, filepath.Join(bin, name)))
 		}
 	}

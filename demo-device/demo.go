@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/iogrid/iogrid/demo-device/internal/direct"
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -148,6 +149,7 @@ func (d *demo) run(ctx context.Context) error {
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
+	p := &phone{}
 	defer func() {
 		// A step that was stopped knows only that it was stopped.
 		if cause := context.Cause(ctx); err != nil && cause != nil {
@@ -155,6 +157,9 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
+		if lost := d.kept.end(ctx, p.off, p.take); lost != nil {
+			err = lost
+		}
 	}()
 	// Beside what comes before the phone. Without the screen program and the sign nothing of that is of use any more.
 	screenProgram, lettersProgram, signProgram := filepath.Join(d.work, "screen"), filepath.Join(d.work, "letters"), filepath.Join(d.work, "sign")
@@ -181,7 +186,6 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	})
 
-	p := &phone{}
 	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
 		return err
 	}
@@ -202,6 +206,14 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := p.find(ctx); err != nil {
 		return err
 	}
+	came := make(chan error, 1)
+	if d.kept != nil {
+		p.keeps = &belongings{work: d.work, log: d.log}
+		keeps, system := p.keeps, p.system
+		beside.Go(func() { came <- d.comesBack(ctx, keeps, system) })
+	} else {
+		came <- nil
+	}
 	// Alone the compiler needs 2 to 8 s. Beside a phone that starts it needed 49.
 	<-compiled
 	if ctx.Err() != nil {
@@ -220,9 +232,12 @@ func (d *demo) show(ctx context.Context) (err error) {
 		return err
 	}
 	d.log("the visitor can use the app and nothing else of the phone: %.1f s", time.Since(from).Seconds())
+	if err := <-came; err != nil {
+		return err
+	}
 	from = time.Now()
 	if err := p.begin(ctx); err != nil {
-		return err
+		return d.kept.because(err)
 	}
 	d.mu.Lock()
 	d.device.Name, d.phone = p.name, p
@@ -322,11 +337,17 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := <-proved; err != nil {
 		return err
 	}
+	if err := p.moveIn(ctx); err != nil {
+		return fmt.Errorf("the app does not get what it had: %w", err)
+	}
 	d.say(launching)
 	from = time.Now()
 	pid, err := p.launch(ctx)
 	if err != nil {
 		return err
+	}
+	if d.kept != nil {
+		d.kept.opened = true
 	}
 	d.log("the app has started: %.1f s", time.Since(from).Seconds())
 	started := time.Now()
@@ -357,6 +378,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	})
 	all.Go(func() { d.act(visit) })
 	all.Go(func() { d.landings(visit) })
+	all.Go(func() { d.kept.inUse(visit, p.takeInUse) })
 	for tries := 0; ; tries++ {
 		select {
 		case <-ctx.Done():
@@ -376,6 +398,22 @@ func (d *demo) show(ctx context.Context) (err error) {
 			d.give(s)
 		}
 	}
+}
+
+// comesBack fetches what the phone had the last time.
+func (d *demo) comesBack(ctx context.Context, keeps *belongings, system string) error {
+	select { // what the relay has to know of us first, as for the app itself
+	case <-d.spent:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	head, err := d.kept.fetch(ctx, keep.RecipeIPhone, system)
+	if err != nil || head == nil {
+		return err
+	}
+	keeps.file, keeps.groups = d.kept.file, head.Groups
+	d.log("the phone gets %d things, %.1f MB", head.Things, float64(head.Bytes)/1e6)
+	return nil
 }
 
 // keep puts iOS's list of its programs into the results of the order.

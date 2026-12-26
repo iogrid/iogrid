@@ -1,5 +1,3 @@
-//go:build linux
-
 // stay <folder with the apps> <folder for the results> <command of the device...>
 //
 // Opens and closes a phone that stays, again and again, on the machine of an order: it is the relay, the visitor and the service that
@@ -11,16 +9,19 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,13 +30,14 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	"github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "list" { // as root
-		list(os.Args[2])
+		fmt.Print(list(keep.Android(os.Args[2])))
 		return
 	}
 	if len(os.Args) < 4 {
@@ -43,6 +45,12 @@ func main() {
 		os.Exit(2)
 	}
 	t := &trial{apps: os.Args[1], results: os.Args[2], command: os.Args[3:], begun: time.Now()}
+	kind := cmp.Or(os.Getenv("STAY_PHONE"), runtime.GOOS)
+	if phones[kind] == nil {
+		fmt.Fprintf(os.Stderr, "stay: there is no phone for a machine with %s\n", kind)
+		os.Exit(2)
+	}
+	t.phone = phones[kind](t)
 	t.fresh()
 	if err := t.run(); err != nil {
 		t.verdict(false, "%v", err)
@@ -53,7 +61,22 @@ func main() {
 	}
 }
 
+// phone is what an Android phone and an iPhone have each in their own way.
+type phone interface {
+	app(name string) string                             // the file of one of the apps: keeper, keeper-2, keeper-unsigned
+	prepare() error                                     // looks at the machine before anything has run
+	gone() error                                        // takes away all that a phone has left here, so that the machine is as new
+	says() string                                       // what the app has said since it was opened, and nothing of an earlier phone
+	off() bool                                          // no phone runs here
+	both() (was, is []keep.Part, err error)             // the data of the phone that has just ended, and what comes out of its last package
+	wants(touches string, ended bool) map[string]string // what this app has to find beside what both kinds have
+}
+
+// phones has what is there for a machine with this system.
+var phones = map[string]func(*trial) phone{"darwin": newIPhone}
+
 type trial struct {
+	phone
 	apps, results string
 	command       []string
 	begun         time.Time
@@ -267,13 +290,21 @@ func (t *trial) newest(name string) error {
 }
 
 // brought gives the package of another machine to the service, when there is one.
-func (t *trial) brought(name, recipe, system string) bool {
+func (t *trial) brought(name string) (bool, error) {
 	raw, err := os.ReadFile(name)
-	if err != nil {
-		return false
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	t.service.Keep(madeup.Version{Recipe: recipe, System: system, Package: raw})
-	return true
+	if err != nil {
+		return false, err
+	}
+	p, err := keep.Open(name)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = p.Close() }()
+	t.service.Keep(madeup.Version{Recipe: p.Recipe, System: p.System, Package: raw})
+	return true, nil
 }
 
 var word = regexp.MustCompile(`(\S+?)=(\S+)`)
@@ -296,7 +327,7 @@ func found(said string) map[string]string {
 func (v *visit) finds(name string, want map[string]string) map[string]string {
 	var is map[string]string
 	for end := time.Now().Add(10 * time.Second); len(is) == 0 && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		is = found(appSays())
+		is = found(v.says())
 	}
 	var wrong []string
 	for what, value := range want {

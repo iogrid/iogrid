@@ -37,10 +37,13 @@ type phone struct {
 	runs       bool      // before we have switched it on
 	isNew      bool      // it never ran
 	root       string    // where the files of its iOS are
+	system     string    // the version of that: 26.5
+	data       string    // where its own files are
 	others     []program // the programs of iOS beside the app
 	app        string    // its folder
 	bundle     string    // its name for iOS
 	mayTurn    bool      // it names a position on its side
+	keeps      *belongings
 }
 
 // makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
@@ -56,6 +59,7 @@ type simulated struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
 	Last  string `json:"lastBootedAt"` // empty: it never ran
+	Data  string `json:"dataPath"`
 	iOS   string // the identifier of its runtime
 }
 
@@ -121,6 +125,8 @@ func (p *phone) find(ctx context.Context) error {
 	}
 	p.udid, p.name, p.runs = chosen.UDID, chosen.Name, chosen.State != "Shutdown"
 	p.isNew = !p.runs && chosen.Last == ""
+	p.data = chosen.Data
+	p.system = strings.ReplaceAll(chosen.iOS[strings.LastIndex(chosen.iOS, ".iOS-")+len(".iOS-"):], "-", ".")
 	if list, err = simctl(ctx, time.Minute, "list", "runtimes", "--json"); err != nil {
 		return err
 	}
@@ -140,6 +146,9 @@ func (p *phone) begin(ctx context.Context) error {
 	}
 	p.runs = true
 	if err := quieten(services(p.udid)); err != nil {
+		return err
+	}
+	if err := p.keeps.brings(ctx, p.data); err != nil {
 		return err
 	}
 	_, err := simctl(ctx, 5*time.Minute, "boot", p.udid)

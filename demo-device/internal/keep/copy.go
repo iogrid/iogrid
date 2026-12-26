@@ -1,11 +1,14 @@
 package keep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -15,45 +18,98 @@ type mark struct {
 	changed time.Time
 }
 
-// Copy copies a part while the phone uses it, and has the phone stand still only for what has changed meanwhile, as a machine moves that
-// runs (pre-copy). So the copy is the state of one moment: that of a phone whose battery has just died. still has to run what it is
-// given while the phone stands still. The folder to must not be there. left counts what no package takes.
-func Copy(ctx context.Context, from Part, to string, still func(func() error) error) (left int, err error) {
-	if err := os.Mkdir(to, 0o700); err != nil {
-		return 0, err
+// Copy copies the parts while the phone uses them, and has the phone stand still only for what has changed meanwhile, as a machine moves
+// that runs (pre-copy). So the copy is the state of one moment: that of a phone whose battery has just died. still has to run what it is
+// given while the phone stands still. Each part gets a folder with its name in the folder to, and is not there yet: copied are these.
+// left counts what no package takes.
+func Copy(ctx context.Context, from []Part, to string, still func(func() error) error) (copied []Part, left int, err error) {
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return nil, 0, err
 	}
-	p, err := newPlace(Part{Folder: to, Inside: from.Inside})
-	if err != nil {
-		return 0, err
+	if err := roomFor(ctx, from, to); err != nil {
+		return nil, 0, err
 	}
-	defer func() { _ = p.root.Close() }()
 	// A program that has a file in its memory (as SQLite has) changes it without a word, but for the first time after it was written to
 	// the disk. So first all is written, and whatever has changed since a second before that is copied again.
 	since := time.Now().Add(-time.Second)
-	if err := settle(from.Folder); err != nil {
-		return 0, err
-	}
-	had, _, err := p.copy(ctx, from, nil, time.Time{})
-	if err != nil {
-		return 0, err
+	places, had := make([]*place, len(from)), make([]map[string]mark, len(from))
+	for i, part := range from {
+		if err := settle(part.Folder); err != nil {
+			return nil, 0, err
+		}
+		as := part
+		as.Folder = filepath.Join(to, part.Name)
+		if err := os.Mkdir(as.Folder, 0o700); err != nil {
+			return nil, 0, err
+		}
+		if places[i], err = newPlace(as); err != nil {
+			return nil, 0, err
+		}
+		defer func() { _ = places[i].root.Close() }()
+		copied = append(copied, as)
+		if had[i], _, err = places[i].copy(ctx, part, nil, time.Time{}); err != nil {
+			return nil, 0, err
+		}
 	}
 	err = still(func() error {
-		p.folders, p.links = nil, nil
-		has, sorts, err := p.copy(ctx, from, had, since)
-		for name := range had {
-			if _, is := has[name]; !is {
-				if gone := p.root.RemoveAll(name); !isGone(gone) {
-					err = errors.Join(err, gone)
-				}
+		left = 0
+		for i, part := range from {
+			n, err := places[i].again(ctx, part, had[i], since)
+			if err != nil {
+				return err
 			}
+			left += n
 		}
-		left = sorts
-		return err
+		return nil
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, p := range places {
+		if err := p.end(); err != nil {
+			return nil, 0, err
+		}
+	}
+	return copied, left, nil
+}
+
+// again makes a copy that is there the same as the part is now.
+func (p *place) again(ctx context.Context, from Part, had map[string]mark, since time.Time) (left int, err error) {
+	p.folders, p.links = nil, nil
+	has, left, err := p.copy(ctx, from, had, since)
 	if err != nil {
 		return 0, err
 	}
-	return left, p.end()
+	for name := range had {
+		if _, is := has[name]; !is {
+			if gone := p.root.RemoveAll(name); !isGone(gone) {
+				err = errors.Join(err, gone)
+			}
+		}
+	}
+	return left, err
+}
+
+// roomFor: a copy needs as much as there is.
+func roomFor(ctx context.Context, parts []Part, to string) error {
+	bytes := int64(0)
+	for _, part := range parts {
+		w, err := newWalk(part)
+		if err != nil {
+			return err
+		}
+		err = w.each(ctx, func(t thing) error {
+			if t.info.Mode().IsRegular() {
+				bytes += t.info.Sys().(*syscall.Stat_t).Blocks * 512
+			}
+			return nil
+		})
+		_ = w.root.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return room(to, bytes)
 }
 
 // copy goes through the part once. What stands in had, is the same file and has not changed since then, is there already.
@@ -71,7 +127,7 @@ func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since 
 		is := mark{inodeOf(t.info), changed(t.info)}
 		was, there := had[t.path]
 		folder := t.info.IsDir()
-		if there && t.info.Mode().IsRegular() && was == is && is.changed.Before(since) {
+		if there && t.info.Mode().IsRegular() && was == is && is.changed.Before(since) && (tells || p.has(t)) {
 			w.first(t) // a new name of this file is a second name of the copy, too
 			has[t.path] = is
 			return nil
@@ -105,6 +161,31 @@ func (p *place) copy(ctx context.Context, from Part, had map[string]mark, since 
 		return p.put(h, reader{ctx, f})
 	})
 	return has, w.left, err
+}
+
+// has says whether the copy has what is in the file now.
+func (p *place) has(t thing) bool {
+	is, err := t.from.root.OpenFile(t.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false // it is copied again, and that says what is wrong
+	}
+	defer func() { _ = is.Close() }()
+	was, err := p.root.OpenFile(t.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = was.Close() }()
+	a, b := make([]byte, 256<<10), make([]byte, 256<<10)
+	for {
+		n, over := io.ReadFull(is, a)
+		m, too := io.ReadFull(was, b)
+		if !bytes.Equal(a[:n], b[:m]) || over != too || over != nil && over != io.EOF && over != io.ErrUnexpectedEOF {
+			return false
+		}
+		if over != nil {
+			return true
+		}
+	}
 }
 
 // reader ends with its context: a large file must not hold up the end.

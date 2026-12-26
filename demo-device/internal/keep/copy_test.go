@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,7 +43,7 @@ func TestCopyInUse(t *testing.T) {
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
 	var want map[string]string
-	left, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+	_, left, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
 		mapped[1] = '2'
 		info, err := os.Stat(in("misc/changed back"))
 		must(t, err)
@@ -57,7 +59,7 @@ func TestCopyInUse(t *testing.T) {
 		must(t, os.Rename(in("misc/next"), in("misc/replaced")))
 		must(t, os.Link(in("data/com.example.shop/shared/../../../system/run"), in("misc/run too")))
 		// This one was copied and is not touched any more. What we write into the copy shows that nobody copies it again.
-		must(t, os.WriteFile(filepath.Join(to, "misc", strange), []byte("STRANGE"), 0o600))
+		must(t, os.WriteFile(filepath.Join(to, "data/misc", strange), []byte("STRANGE"), 0o600))
 		must(t, os.WriteFile(in("misc/"+strange+".new"), nil, 0o600))
 		want = wants(t, phone)
 		want["misc/run too"] = strings.Replace(want["misc/run too"], "urwx", "-rwx", 1)
@@ -67,15 +69,15 @@ func TestCopyInUse(t *testing.T) {
 	if left != 3 {
 		t.Errorf("%d left out", left)
 	}
-	is := list(t, to)
-	raw, err := os.ReadFile(filepath.Join(to, "misc", strange))
+	is := list(t, filepath.Join(to, "data"))
+	raw, err := os.ReadFile(filepath.Join(to, "data/misc", strange))
 	if err != nil || string(raw) != "STRANGE" {
 		t.Errorf("what has not changed was copied again: %q, %v", raw, err)
 	}
 	delete(is, "misc/"+strange)
 	delete(want, "misc/"+strange)
 	same(t, is, want)
-	if raw, err := os.ReadFile(filepath.Join(to, "system/packages.xml")); err != nil || !strings.HasPrefix(string(raw), "12") {
+	if raw, err := os.ReadFile(filepath.Join(to, "data/system/packages.xml")); err != nil || !strings.HasPrefix(string(raw), "12") {
 		t.Errorf("what a program has in its memory: %.10q %v", raw, err)
 	}
 }
@@ -106,16 +108,103 @@ func TestCopyOfMemory(t *testing.T) {
 	}()
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
-	_, err = keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+	_, _, err = keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
 		close(stop)
 		<-stands
 		return do()
 	})
 	must(t, err)
-	is, err := os.ReadFile(filepath.Join(to, "misc/in memory"))
+	is, err := os.ReadFile(filepath.Join(to, "data/misc/in memory"))
 	must(t, err)
 	if want, _ := os.ReadFile(name); !bytes.Equal(is, want) {
 		t.Errorf("the copy has %d, and the phone had %d", binary.LittleEndian.Uint64(is), binary.LittleEndian.Uint64(want))
+	}
+}
+
+// On a Mac not even the first time says so. The memory of this machine is such a system when it has the files.
+func TestCopyThatIsNotTold(t *testing.T) {
+	memory, err := os.MkdirTemp("/dev/shm", "phone-")
+	if err != nil {
+		t.Skip("NOT RUN: no files in memory here")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(memory) })
+	for _, saysNothing := range []bool{true, false} {
+		keep.SaysNothing(saysNothing)
+		t.Cleanup(func() { keep.SaysNothing(false) })
+		phone := filepath.Join(memory, fmt.Sprint(saysNothing))
+		must(t, os.Mkdir(phone, 0o700))
+		in := func(name string) string { return filepath.Join(phone, name) }
+		for _, name := range []string{"settings", "other"} {
+			must(t, os.WriteFile(in(name), []byte(strings.Repeat("before ", 1<<17)), 0o600))
+		}
+		f, err := os.OpenFile(in("settings"), os.O_RDWR, 0)
+		must(t, err)
+		mapped, err := unix.Mmap(int(f.Fd()), 0, 700_000, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+		must(t, err)
+		copy(mapped[600_000:], "later ")    // the first time is told here, too
+		time.Sleep(1100 * time.Millisecond) // from here on a file is old
+		copied, _, err := keep.Copy(t.Context(), []keep.Part{{Name: "home", Folder: phone}}, phone+".copy", func(do func() error) error {
+			copy(mapped[600_000:], "AFTER")
+			return do()
+		})
+		must(t, errors.Join(err, unix.Munmap(mapped), f.Close()))
+		is, err := os.ReadFile(filepath.Join(copied[0].Folder, "settings"))
+		must(t, err)
+		if bytes.Contains(is, []byte("AFTER")) != saysNothing {
+			t.Errorf("nothing is told: %v, and the copy has it: %v", saysNothing, !saysNothing)
+		}
+	}
+}
+
+// Several parts are of one moment, and each gets its folder.
+func TestCopyParts(t *testing.T) {
+	phone := t.TempDir()
+	in := func(name string) string { return filepath.Join(phone, name) }
+	for _, folder := range []string{"chains", "app/Library/Caches/x", "app/tmp", "app/Documents", "one", "two"} {
+		must(t, os.MkdirAll(in(folder), 0o700))
+	}
+	files := []string{"chains/k", "app/Documents/d", "one/1", "two/2"}
+	write := func(what string) {
+		for _, name := range append(files, "app/Library/Caches/x/c", "app/tmp/t", "app/"+keep.ContainerList, "two/"+keep.ContainerList) {
+			must(t, os.WriteFile(in(name), []byte(what), 0o600))
+		}
+	}
+	write("before")
+	head := keep.Head{Recipe: keep.RecipeIPhone, System: "26.5", Groups: []string{"group.one", "group.two"}}
+	parts := keep.IPhone(in("chains"), in("app"), []string{in("one"), in("two")})
+	copied, _, err := keep.Copy(t.Context(), parts, in("copy"), func(do func() error) error {
+		write("after")
+		return do()
+	})
+	must(t, err)
+	file := filepath.Join(phone, "phone.data")
+	f, err := os.Create(file)
+	must(t, err)
+	_, err = keep.Pack(t.Context(), f, 1<<30, head, copied)
+	must(t, errors.Join(err, f.Close()))
+	p, err := keep.Open(file)
+	must(t, err)
+	defer func() { _ = p.Close() }()
+	must(t, os.Mkdir(in("next"), 0o700))
+	must(t, p.Unpack(t.Context(), keep.IPhone(in("next/chains"), in("next/app"), []string{in("next/one"), in("next/two")})))
+	var is []string
+	must(t, filepath.WalkDir(in("next"), func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			raw, _ := os.ReadFile(path)
+			name, _ := filepath.Rel(in("next"), path)
+			is = append(is, name+" "+string(raw))
+		}
+		return err
+	}))
+	if want := []string{"app/Documents/d after", "chains/k after", "one/1 after", "two/2 after"}; !slices.Equal(is, want) || !slices.Equal(p.Groups, head.Groups) {
+		t.Errorf("the package has %q of %q", is, p.Groups)
+	}
+	if _, err := os.Stat(in("next/app/Library/Caches")); err != nil {
+		t.Errorf("the folder that is emptied: %v", err)
+	}
+	// One part less than was made: not a phone of ours.
+	if err := p.Unpack(t.Context(), keep.IPhone(in("next/a"), in("next/b"), nil)); !errors.Is(err, keep.ErrUnreadable) {
+		t.Errorf("with a part too many: %v", err)
 	}
 }
 
@@ -149,21 +238,21 @@ func TestCopyBesideWork(t *testing.T) {
 	for range 20 {
 		to := phone + ".copy"
 		var want map[string]string
-		_, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+		_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
 			still.Lock()
 			defer still.Unlock()
 			want = wants(t, phone)
 			return do()
 		})
 		must(t, err)
-		same(t, list(t, to), want)
+		same(t, list(t, filepath.Join(to, "data")), want)
 		open(to)
 		must(t, os.RemoveAll(to))
 	}
 	close(stop)
 	works.Wait()
 	broken := errors.New("it does not stand still")
-	if _, err := keep.Copy(t.Context(), keep.Android(phone), phone+".copy", func(func() error) error { return broken }); !errors.Is(err, broken) {
+	if _, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, phone+".copy", func(func() error) error { return broken }); !errors.Is(err, broken) {
 		t.Errorf("a phone that does not stand still: %v", err)
 	}
 }
@@ -177,13 +266,13 @@ func TestCopyFollowsNothing(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(phone, "misc/swapped/secret"), []byte("of the phone"), 0o600))
 	to := phone + ".copy"
 	t.Cleanup(func() { open(to) })
-	_, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+	_, _, err := keep.Copy(t.Context(), []keep.Part{keep.Android(phone)}, to, func(do func() error) error {
 		must(t, errors.Join(os.RemoveAll(filepath.Join(phone, "misc/swapped")), os.Symlink(outside, filepath.Join(phone, "misc/swapped"))))
 		must(t, syscall.Mkfifo(filepath.Join(phone, "misc/another pipe"), 0o600))
 		return do()
 	})
 	must(t, err)
-	if all := list(t, to); all["misc/swapped"] != "" || all["misc/swapped/secret"] != "" || all["misc/another pipe"] != "" {
+	if all := list(t, filepath.Join(to, "data")); all["misc/swapped"] != "" || all["misc/swapped/secret"] != "" || all["misc/another pipe"] != "" {
 		t.Errorf("the copy has %q", all["misc/swapped"])
 	}
 }

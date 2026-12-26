@@ -23,6 +23,9 @@ func changed(info fs.FileInfo) time.Time {
 	return time.Unix(at.Unix())
 }
 
+// tells: when a program writes into a file that it has in its memory, the file counts as changed, once after each settle.
+var tells = true // not so in tests
+
 // settle has all written that waits in memory for the disk below a folder. What a program writes from then on into a file that it has in
 // its memory counts as a change of that file again.
 func settle(folder string) error {

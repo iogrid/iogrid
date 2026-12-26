@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -49,7 +50,7 @@ func (p *Phone) TakeInUse(ctx context.Context, file string, most int64) (keep.He
 		return keep.Head{}, err
 	}
 	p.Log("the phone stood still for %.2f s, for a copy of its data", told.Still.Seconds())
-	return p.take(ctx, copied, file, most)
+	return p.take(ctx, filepath.Join(copied, "data"), file, most)
 }
 
 func (p *Phone) take(ctx context.Context, folder, file string, most int64) (keep.Head, error) {

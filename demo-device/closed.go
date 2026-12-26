@@ -358,6 +358,9 @@ func (p *phone) names(ctx context.Context, most time.Duration) (said string, err
 // nothing would tell the visitor why. The list stays for each start that follows. A prepared machine has done that already.
 func (p *phone) learn(ctx context.Context, log func(format string, args ...any)) error {
 	from := time.Now()
+	keeps := p.keeps
+	p.keeps = nil // the data goes into a phone that has been on
+	defer func() { p.keeps = keeps }()
 	for _, o := range p.others {
 		if o.info[signFile] == nil && o.there == nil {
 			continue // else a demo with another phone has covered it, or this one just now

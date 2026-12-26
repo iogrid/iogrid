@@ -4,8 +4,6 @@ import (
 	"io/fs"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // carried: what an app may have given to its files. Not what macOS notes there about this Mac.
@@ -22,4 +20,8 @@ func changed(info fs.FileInfo) time.Time {
 	return time.Unix(at.Unix())
 }
 
-func settle(string) error { return unix.Sync() }
+// tells: a program can write into a file that it has in its memory, and macOS changes the time of the file only when it writes that down
+// later. Some apps keep their settings so. So what looks unchanged is compared: reading it goes through the same memory.
+var tells = false
+
+func settle(string) error { return nil }
