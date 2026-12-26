@@ -156,6 +156,9 @@ its owner had done since the save before, up to five minutes. What no package ta
 by name (MEASURED on a real Mac: files changed up to 2.6 s after it, and a folder that was emptied file by file got a new one meanwhile, so the opening ended). Before the
 data goes in, each program out of this iOS that no other phone's launchd stands over is ended, and it is waited until they are gone, 10 s at most. After that a folder is
 not emptied: the old one gets another name and the new one its place, which is one step each. A program that cannot be ended ends the opening, and nothing is saved from it.
+The folders of the apps are filled while the phone runs, and stands still. By then iOS's keeper of settings may have read those of any app or shared folder, for whoever asked,
+and it goes on with them. So it is ended before the data comes, each time, and iOS starts it again: else its answer at the end (below) would go over the saved settings of an app
+that nobody has opened (READ in the code by a second reader; not seen on a Mac).
 
 **The last setting is asked for, not hoped for.** iOS keeps the newest settings of an app in the memory of one program, `cfprefsd`, and that writes them when it is told to
 end. Not always: on real Macs it ended without writing twice, once in a trial of a whole phone and once in 94 rounds of a trial of its own (MEASURED; why is not known).

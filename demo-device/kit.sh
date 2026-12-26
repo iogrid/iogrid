@@ -3,7 +3,7 @@
 # bash kit.sh --try <folder>   an order that tries the same kit on a Mac, without a relay (try/try.sh)
 # bash kit.sh --stay <folder>  the same kit, and a trial of a phone whose data is kept (try/stay/stay-iphone.sh)
 # bash kit.sh --programs <folder>  an order that makes the programs for programs.lock (programs.sh)
-# env PROGRAMS_FILE=<programs.tar.gz> in front takes this file and not the one that programs.lock names: before it is published
+# env PROGRAMS_FILE=<programs.tar.gz> in front of --try or --stay takes this file and not the one that programs.lock names: before it is published
 #
 # Runs on Linux with Go. The same source gives the same bytes, for the same version of Go.
 set -euo pipefail
@@ -68,6 +68,10 @@ if [ "$1" = --stay ]; then
   exit 0
 fi
 
+if [ -n "${PROGRAMS_FILE:-}" ]; then
+  echo "kit.sh: PROGRAMS_FILE is for a trial only: nobody has compared that file with programs.lock" >&2
+  exit 2
+fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fill "$work"

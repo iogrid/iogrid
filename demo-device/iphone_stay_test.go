@@ -768,8 +768,8 @@ func TestIPhoneWidget(t *testing.T) {
 	o.ends(`{"last_save":1}`)
 	t.Setenv("STAND_IN_WIDGET", "")
 	o = opensIPhone(t, service).opened()
-	if keepers(o) != 1 {
-		t.Error("without a widget iOS has read nothing for the app")
+	if keepers(o) != 2 {
+		t.Error("iOS goes on with the settings that it had read before the data came")
 	}
 	o.ends(`{"last_save":1}`)
 }
@@ -971,6 +971,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	t.Setenv("STAND_IN_OWNER", "yes")
 	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
 	t.Run("pauses", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=pauses") })
+	t.Run("settings", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=settings") })
 }
 
 func iPhoneTrial(t *testing.T, try, apps string, more ...string) {

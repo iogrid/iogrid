@@ -6,6 +6,7 @@
 # env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 8 minutes.
 # env WHOLE=1 SHORT=pauses bash stay.sh: used and paused three times in a row, then off by itself twice, about 10 minutes.
 # env WHOLE=1 WEB=1 bash stay.sh: only its browser: a web page by a link, and a long address that is pasted, about 3 minutes.
+# env WHOLE=1 SHORT=settings bash stay.sh: only whether the settings of an app that he does not open stay as they are, about 4 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build work

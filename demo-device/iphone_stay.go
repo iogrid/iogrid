@@ -246,14 +246,15 @@ func (p *phone) moveIn(ctx context.Context, apps ...string) error {
 		return err
 	}
 	its := p.of(all)
-	// iOS may have started a widget of the app already. That would write into folders that are gone, and iOS's own keeper of settings would
-	// go on with the empty ones that it has read for it. Both begin anew when somebody asks for them.
+	// iOS may have started a widget of the app already, which would write into folders that are gone. It begins anew when somebody asks for it.
 	if n := ends(its, func(command string) bool {
 		return slices.ContainsFunc(programs, func(one string) bool { return strings.HasPrefix(command, one) })
 	}); n > 0 {
 		b.log("iOS has started %d parts of the app already: they begin anew, with the data", n)
-		ends(its, keepsSettings)
 	}
+	// And so does iOS's own keeper of settings: it goes on with what it has read until now, for whoever has asked. At the end it is asked for
+	// those of all apps and shared folders (asksSettings), and its answer would go over the saved ones of an app that nobody has opened.
+	ends(its, keepsSettings)
 	if b.head.Recipe == keep.RecipeIPhone && (b.whole == nil || b.came.Homes[0].Name == "") {
 		b.came.Homes[0].Name = apps[0] // there was one app, whatever it was called
 	}

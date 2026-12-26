@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -139,6 +140,17 @@ func TestMakeReady(t *testing.T) {
 	t.Setenv("STAND_IN_COMPILER", "error: no")
 	if err := makeReady(t.Context(), folder, filepath.Join(t.TempDir(), "new")); err == nil {
 		t.Error("what does not compile is ready-made")
+	}
+}
+
+// A kit for the phones of others has only what programs.lock names.
+func TestKitTakesNoOtherPrograms(t *testing.T) {
+	kit := filepath.Join(t.TempDir(), "kit.tar.gz")
+	cmd := exec.Command("bash", "kit.sh", kit)
+	cmd.Env = append(os.Environ(), "PROGRAMS_FILE=/of/a/trial.tar.gz")
+	said, err := cmd.CombinedOutput()
+	if _, there := os.Stat(kit); err == nil || !strings.Contains(string(said), "for a trial only") || there == nil {
+		t.Errorf("%v, %s, %v", err, said, there)
 	}
 }
 

@@ -186,6 +186,45 @@ func TestWholeIPhone(t *testing.T) {
 }
 
 // icons is what iOS has read when it started.
+// Somebody asks iOS for the settings of an app, of a shared folder and of the browser before the data is there. Its keeper of settings must not
+// go on with these: at the end it is asked for all, also for an app that nobody has opened.
+func TestSettingsOfAnAppThatNobodyOpens(t *testing.T) {
+	service := newIPhones(t)
+	files := func(o *visitOnMac) map[string]string {
+		all := map[string]string{}
+		for name, kind := range map[string]string{theShop: "Data/Application", theFilms: "Data/Application", safari: "Data/Application", "group.shop": "Shared/AppGroup"} {
+			all[name] = filepath.Join(o.folderOf(kind, name), "Library/Preferences", name+".plist")
+		}
+		return all
+	}
+	first := homeOn(t, service, zips(t, theShop, theFilms))
+	shop := first.opensApp(theShop)
+	for name, file := range files(first) {
+		must(t, errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("the saved ones of "+name), 0o600)))
+	}
+	first.ends(`{"last_save":1}`)
+	t.Setenv("STAND_IN_ASKED", strings.Join([]string{theShop, theFilms, "group.shop", safari}, " "))
+	second := homeOn(t, service, zips(t, theShop, theFilms))
+	if is := second.opensApp(theShop); is.id != shop.id {
+		t.Errorf("the shop has found %v, and it was %v", is, shop)
+	}
+	second.ends(`{"last_save":1}`)
+	if n := second.asksForSettings(); n != 4 {
+		t.Errorf("iOS is asked for %d", n)
+	}
+	if strings.Contains(second.log.String(), "they are put in") {
+		t.Error("settings of a new phone go over the saved ones")
+	}
+	t.Setenv("STAND_IN_ASKED", "")
+	third := homeOn(t, service, zips(t, theShop, theFilms))
+	for name, file := range files(third) {
+		if is, _ := os.ReadFile(file); string(is) != "the saved ones of "+name {
+			t.Errorf("%s has %q", name, is)
+		}
+	}
+	third.ends(`{"last_save":1}`)
+}
+
 // The iPhone before has gone off by itself on this Mac, and its programs live on. None of them writes into what comes now.
 func TestWhatAPhoneBeforeHasLeft(t *testing.T) {
 	service := newIPhones(t)
