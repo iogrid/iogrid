@@ -231,6 +231,7 @@ export class OtherSide {
     this.socket = socket;
     socket.onMessage((raw) => {
       const m = JSON.parse(String(raw)) as ToServer;
+      if (m.t === "line") return this.socket === socket ? this.tell(m) : undefined;
       this.relayed.push(m);
       if (this.socket === socket) this.hears(m);
     });

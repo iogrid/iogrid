@@ -4,6 +4,7 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 
 import { ApiError, browserApi } from "@/lib/api";
+import { UUID } from "@/lib/uuid";
 
 export type State =
   | "waiting"
@@ -33,6 +34,8 @@ export type TopUp = {
   test?: boolean;
   /** Only while somebody can pay it. */
   pay_at?: string;
+  /** Where he reads the receipt of a payment that has arrived, on the page of Ping. */
+  receipt?: string;
   expires_at?: string;
   created_at: string;
 };
@@ -71,8 +74,6 @@ export async function giveUp(workspace: string, id: string): Promise<boolean> {
   const answer = await browserApi().post<{ canceled: boolean }>(`${PATH}/${id}/cancel`, { workspace_id: workspace });
   return answer.canceled;
 }
-
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** How often we look in the first minute after a buyer has come back. */
 const SOON = 4_000;

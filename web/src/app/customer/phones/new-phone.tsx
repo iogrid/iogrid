@@ -6,7 +6,8 @@ import { FileUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatBytes } from "@/lib/format";
-import { listApps, makePhone, sendApp, wasStopped, why, type Phone, type PhoneApp, type Sent } from "@/lib/phones";
+import { formatGrid } from "@/lib/grid";
+import { lasts, listApps, makePhone, sendApp, wasStopped, why, type Phone, type PhoneApp, type PhoneCredit, type Sent } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,9 @@ interface Props {
   workspace: string;
   /** For which phones there is a machine for this workspace. */
   platforms: Platform[];
+  /** What he does in a phone that stays is saved. */
+  keeps: boolean;
+  credit?: PhoneCredit;
   onMade(phone: Phone): void;
   /** Not there while it is all that the page has. */
   onClose?(): void;
@@ -28,7 +32,6 @@ function nameOf(a: PhoneApp): string {
   return `${a.artifact}, ${a.sent ? `from your device on ${day}` : `built${a.git_ref ? ` from ${a.git_ref}` : ""} on ${day}`}`;
 }
 
-/** Makes a phone: an app from this device or from a build, a name, and whether it stays. */
 /** What a workspace may have, and which file that takes. */
 const KINDS: Record<Platform | "both", { takes: string; says?: string }> = {
   both: { takes: "An Android app (.apk), or an iPhone app for the simulator (.zip)." },
@@ -36,7 +39,23 @@ const KINDS: Record<Platform | "both", { takes: string; says?: string }> = {
   ios: { takes: "An iPhone app for the simulator (.zip).", says: "For now your phones are iPhones." },
 };
 
-export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
+/** What "trusted" means (docs/adr/0003-ios-build-delivery.md, "What the owner of a Mac could still see"). */
+const WHERE =
+  "Your phone runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your app and at what you do in it, so use no real passwords there.";
+
+/** What the phone will cost, for whoever has none yet. Undefined: nobody can say it right now. */
+function costOf(credit: PhoneCredit | undefined, platforms: Platform[]): string | undefined {
+  const prices = platforms.map((p) => lasts(credit, p)?.price);
+  if (!prices[0] || prices.includes(undefined)) return undefined;
+  const costs =
+    new Set(prices).size === 1
+      ? `it costs ${formatGrid(prices[0])}`
+      : platforms.map((p, i) => `${p === "ios" ? "an iPhone" : "an Android phone"}${i ? "" : " costs"} ${formatGrid(prices[i]!)}`).join(" and ");
+  return `While it is open, ${costs} for each started minute. Paused, it costs nothing.`;
+}
+
+/** Makes a phone: an app from this device or from a build, a name, and whether it stays. */
+export function NewPhone({ workspace, platforms, keeps, credit, onMade, onClose }: Props) {
   const [apps, setApps] = React.useState<PhoneApp[]>();
   const [most, setMost] = React.useState(Infinity);
   const [from, setFrom] = React.useState<"device" | "build">("device");
@@ -84,6 +103,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
     setFailed(undefined);
     const chosen = sends ? file : ofBuild;
     if (!chosen) return setFailed("Choose an app first.");
+    if (chosen instanceof File && chosen.size === 0) return setFailed("This file is empty. Choose another one.");
     if (chosen instanceof File && chosen.size > most) {
       return setFailed(`This file is too large: it has ${formatBytes(chosen.size)}, and an app may have ${formatBytes(most)}.`);
     }
@@ -106,6 +126,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
   };
 
   const kinds = KINDS[platforms.length === 1 ? platforms[0] : "both"];
+  const cost = costOf(credit, platforms);
   return (
     <section aria-labelledby={id} className="rounded-lg border border-border bg-card p-4 sm:p-6">
       <h2 id={id} className="text-lg font-semibold">
@@ -148,7 +169,13 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
               ))}
             </select>
           )}
+          {cost && (
+            <p id={`${id}-cost`} className="text-sm">
+              {cost}
+            </p>
+          )}
           {kinds.says && <p className="text-sm text-muted-foreground">{kinds.says}</p>}
+          <p className="text-sm text-muted-foreground">{WHERE}</p>
         </fieldset>
 
         <div>
@@ -174,14 +201,14 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
               <input type="radio" name={`${id}-stays`} className="mt-0.5 h-4 w-4 accent-primary" checked={!temporary} onChange={() => setTemporary(false)} />
               <span>
                 <span className="font-medium">It stays</span>
-                <span className="block text-muted-foreground">Until you delete it.</span>
+                <span className="block text-muted-foreground">Until you delete it{keeps && ", with all that you do in it"}.</span>
               </span>
             </label>
             <label className={choice}>
               <input type="radio" name={`${id}-stays`} className="mt-0.5 h-4 w-4 accent-primary" checked={temporary} onChange={() => setTemporary(true)} />
               <span>
                 <span className="font-medium">Temporary</span>
-                <span className="block text-muted-foreground">It is gone when you pause it.</span>
+                <span className="block text-muted-foreground">It is gone when you pause it{keeps && ", with all that is in it"}.</span>
               </span>
             </label>
           </div>
@@ -196,7 +223,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
           <OnItsWay share={share} file={sends ? file : undefined} onStop={() => stop.current?.abort()} />
         ) : (
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="lg">
+            <Button type="submit" size="lg" aria-describedby={cost && `${id}-cost`}>
               Make the phone
             </Button>
             {onClose && (

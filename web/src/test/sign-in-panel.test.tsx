@@ -78,11 +78,12 @@ describe("SignInPanel", () => {
     expect(screen.getByText(/Sign in with your organization — your role/)).toBeInTheDocument();
   });
 
-  it("says while the website is closed who can sign in, and where to ask", () => {
+  it("says while the website is closed where somebody new asks, below the form", () => {
     const { rerender } = render(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} />);
-    expect(screen.queryByText(/invited address/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/by invitation/)).not.toBeInTheDocument();
     rerender(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} invitedOnly />);
-    expect(screen.getByText(/only an invited address can sign in/)).toBeInTheDocument();
+    const words = screen.getByText(/New here\? ioGrid is open by invitation/);
+    expect(screen.getByLabelText("Email").compareDocumentPosition(words)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/beta");
   });
 });

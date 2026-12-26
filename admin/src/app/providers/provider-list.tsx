@@ -4,19 +4,10 @@ import * as React from "react";
 
 import { formatMoney } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
-import type { HostInfo } from "@/lib/types";
 
-type Provider = {
-  id?: { value: string };
-  ownerUserId?: { value: string };
-  displayName?: string;
-  status?: string;
-  registeredAt?: string;
-  lastSeenAt?: string;
-  hostInfo?: HostInfo;
-};
+import { CheckCell, OpenChecks, nameOf, type Provider } from "./build-check";
 
-type ListResp = { providers?: Provider[] };
+type ListResp = { providers?: Provider[]; page?: { nextPageToken?: string } };
 
 // Money crosses the wire as proto3-JSON {currency, micros} where micros
 // is the unit value × 1e6 (e.g. 11.05 $GRID == "11050000"). settledGrid
@@ -66,10 +57,12 @@ function gridFromMicros(m: Money | undefined): string {
 export function ProviderList() {
   const [providers, setProviders] = React.useState<Provider[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [more, setMore] = React.useState(false);
   // providerId → settled-$GRID earnings (lazily fetched after the list).
   const [earnings, setEarnings] = React.useState<Record<string, EarningsCell>>(
     {},
   );
+  const [changes, changed] = React.useReducer((n: number) => n + 1, 0);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -79,14 +72,16 @@ export function ProviderList() {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
-          body: "{}",
+          body: JSON.stringify({ page: { pageSize: 200 } }),
         });
         if (!res.ok) {
           setError(`${res.status} ${await res.text()}`);
           return;
         }
         const json: ListResp = await res.json();
-        if (!cancelled) setProviders(json.providers ?? []);
+        if (cancelled) return;
+        setProviders(json.providers ?? []);
+        setMore(!!json.page?.nextPageToken);
       } catch (e) {
         if (!cancelled) setError(String(e));
       }
@@ -94,7 +89,7 @@ export function ProviderList() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [changes]);
 
   // Once the roster is in, fan out one earnings fetch per provider. Each
   // resolves independently so a single failure renders "—" for that row
@@ -150,75 +145,91 @@ export function ProviderList() {
     );
   }
   return (
-    <div className="overflow-x-auto rounded-md border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/50">
-          <tr>
-            <th className="px-3 py-2 text-left font-medium">Provider</th>
-            <th className="px-3 py-2 text-left font-medium">Machine</th>
-            <th className="px-3 py-2 text-left font-medium">Owner</th>
-            <th className="px-3 py-2 text-left font-medium">Status</th>
-            <th className="px-3 py-2 text-right font-medium">Settled $GRID</th>
-            <th className="px-3 py-2 text-right font-medium">Builds</th>
-            <th className="px-3 py-2 text-left font-medium">Registered</th>
-            <th className="px-3 py-2 text-left font-medium">Last seen</th>
-          </tr>
-        </thead>
-        <tbody>
-          {providers.map((p) => {
-            const id = p.id?.value ?? "";
-            const owner = p.ownerUserId?.value ?? "";
-            const e = earnings[id];
-            return (
-              <tr key={id} className="border-t">
-                <td className="px-3 py-2 font-mono text-xs">
-                  {p.displayName ?? id.slice(0, 8)}
-                  <div className="text-[10px] text-muted-foreground">{id}</div>
-                </td>
-                <td className="px-3 py-2 text-xs" data-testid="machine">
-                  {hostInfoLines(p.hostInfo).map((line) => (
-                    <div key={line}>{line}</div>
-                  ))}
-                </td>
-                <td className="px-3 py-2 font-mono text-xs">
-                  {owner.slice(0, 8)}…
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  {(p.status ?? "")
-                    .replace("PROVIDER_STATUS_", "")
-                    .toLowerCase()}
-                </td>
-                <td className="px-3 py-2 text-right font-mono text-xs tabular-nums">
-                  {e === undefined ? (
-                    <span className="text-muted-foreground">…</span>
-                  ) : e === null ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : (
-                    gridFromMicros(e.settledGrid)
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right font-mono text-xs tabular-nums">
-                  {e === undefined ? (
-                    <span className="text-muted-foreground">…</span>
-                  ) : e === null ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : (
-                    Number(e.settledBuilds ?? 0)
-                  )}
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  {p.registeredAt
-                    ? new Date(p.registeredAt).toLocaleString()
-                    : "—"}
-                </td>
-                <td className="px-3 py-2 text-xs">
-                  {p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleString() : "—"}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="space-y-4">
+      {more ? (
+        <p role="alert" className="text-sm">
+          There are more machines than these 200. Who of the others waits for the check does not
+          stand here.
+        </p>
+      ) : null}
+      <OpenChecks providers={providers} onChange={changed} />
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50">
+            <tr>
+              <th className="px-3 py-2 text-left font-medium">Provider</th>
+              <th className="px-3 py-2 text-left font-medium">Machine</th>
+              <th className="px-3 py-2 text-left font-medium">Owner</th>
+              <th className="px-3 py-2 text-left font-medium">Status</th>
+              <th className="px-3 py-2 text-left font-medium">Check</th>
+              <th className="px-3 py-2 text-right font-medium">Settled $GRID</th>
+              <th className="px-3 py-2 text-right font-medium">Builds</th>
+              <th className="px-3 py-2 text-left font-medium">Registered</th>
+              <th className="px-3 py-2 text-left font-medium">Last seen</th>
+            </tr>
+          </thead>
+          <tbody>
+            {providers.map((p) => {
+              const id = p.id?.value ?? "";
+              const owner = p.ownerUserId?.value ?? "";
+              const e = earnings[id];
+              return (
+                <tr key={id} className="border-t">
+                  <td className="px-3 py-2 font-mono text-xs">
+                    {nameOf(p)}
+                    <div className="text-[10px] text-muted-foreground">{id}</div>
+                  </td>
+                  <td className="px-3 py-2 text-xs" data-testid="machine">
+                    {hostInfoLines(p.hostInfo).map((line) => (
+                      <div key={line}>{line}</div>
+                    ))}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs">
+                    {owner.slice(0, 8)}…
+                  </td>
+                  <td className="px-3 py-2 text-xs">
+                    {(p.status ?? "")
+                      .replace("PROVIDER_STATUS_", "")
+                      .toLowerCase()}
+                    {p.removedAt ? (
+                      <div>removed by its owner {new Date(p.removedAt).toLocaleString()}</div>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2 text-xs">
+                    <CheckCell provider={p} onChange={changed} />
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-xs tabular-nums">
+                    {e === undefined ? (
+                      <span className="text-muted-foreground">…</span>
+                    ) : e === null ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      gridFromMicros(e.settledGrid)
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono text-xs tabular-nums">
+                    {e === undefined ? (
+                      <span className="text-muted-foreground">…</span>
+                    ) : e === null ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      Number(e.settledBuilds ?? 0)
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-xs">
+                    {p.registeredAt
+                      ? new Date(p.registeredAt).toLocaleString()
+                      : "—"}
+                  </td>
+                  <td className="px-3 py-2 text-xs">
+                    {p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleString() : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

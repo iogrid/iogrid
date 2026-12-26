@@ -170,6 +170,84 @@ for (const [path, loaded] of OWNER_PAGES) {
   });
 }
 
+/** How an owner connects his Ping wallet, step by step, on his phone and in both colour schemes. */
+test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1",
+  });
+  const page = await context.newPage();
+  await asOwner(page, context);
+  const link = `cash://connect?to=iogrid&ask=${"a".repeat(32)}`;
+  const wallet = { id: 7, address: "US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx", set_at: new Date(), usable_at: new Date(), usable: true, ping: true };
+  let mine: object = { network: "devnet", wallet: null, connects_ping: true };
+  let state: object = { id: "a-1", state: "waiting", link, good_until: new Date(Date.now() + 600_000) };
+  // This stands before the answers of asOwner.
+  await page.route("**/api/v1/provide/earnings/wallet**", (route) => {
+    const at = new URL(route.request().url()).pathname;
+    if (at.endsWith("/connect/a-1") && route.request().method() === "POST") mine = { ...mine, wallet };
+    else if (at.includes("/connect")) return route.fulfill({ json: state });
+    return route.fulfill({ json: mine });
+  });
+  await page.goto("/provider/earnings");
+  const card = page.locator("#wallet");
+  const look = async (label: string) => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html.dark")).toHaveCount(colorScheme === "dark" ? 1 : 0);
+      // A button fades from one scheme to the other. Halfway its colours are nobody's.
+      await page.evaluate(() =>
+        Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
+      );
+      await scan(page, `Ping wallet, ${label}, ${colorScheme}`);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  };
+
+  await card.getByRole("button", { name: "Connect my Ping wallet" }).focus();
+  await look("the choice");
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("heading", { name: "Connect your Ping wallet" })).toBeFocused();
+  await expect(card.getByRole("link", { name: "Open Ping" })).toHaveAttribute("href", link);
+  await look("waiting");
+
+  state = { id: "a-1", state: "too_old" };
+  await expect(card.getByRole("heading", { name: "This code is no longer good." })).toBeFocused();
+  await look("too old");
+
+  state = { id: "a-1", state: "proven", starts_with: "US51", ends_in: "ELFx" };
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("heading", { name: "Connect the wallet that starts with US51 and ends in ELFx?" })).toBeFocused();
+  await look("the question");
+  await page.keyboard.press("Tab");
+  await expect(card.getByRole("button", { name: "Yes" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(card.getByText("The wallet that ends in ELFx is connected.")).toBeFocused();
+  await expect(card.getByRole("button", { name: /^Disconnect/ })).toBeVisible();
+  await look("connected");
+  await context.close();
+});
+
+test("WCAG 2.2 AA — /provider, the question before a machine is removed", async ({ page, context }) => {
+  await asOwner(page, context);
+  for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/provider");
+    // By keyboard alone, and back.
+    const opener = page.getByRole("button", { name: "Remove this machine: Mac with M4" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Remove Mac with M4 from your account?" })).toBeFocused();
+    await scan(page, `the question, ${colorScheme}, ${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: "Keep it" }).press("Enter");
+    await expect(opener).toBeFocused();
+  }
+});
+
 for (const [path, problem] of [
   ["/provider", "This page could not be loaded"],
   ["/account/wallets", "Couldn't load wallets"],

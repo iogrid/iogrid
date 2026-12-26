@@ -123,10 +123,16 @@ func (w *world) visit(t *testing.T, reference string) *visit {
 	if code, body := w.ofVisitor(t, "", "", `{"reference":"`+reference+`"}`, &started); code != 201 {
 		t.Fatalf("start: %d %s", code, body)
 	}
+	return w.watch(t, started.ID, started.ViewerKey)
+}
+
+// watch connects a page to a phone with the key for it.
+func (w *world) watch(t *testing.T, id, key string) *visit {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	t.Cleanup(cancel)
-	v := &visit{t: t, ctx: ctx, client: w.client, ID: started.ID, ViewerKey: started.ViewerKey,
-		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + started.ID}
+	v := &visit{t: t, ctx: ctx, client: w.client, ID: id, ViewerKey: key,
+		address: strings.Replace(w.front.build, "https://", "wss://", 1) + "/v1/demos/" + id}
 	if err := v.comes(); err != nil {
 		t.Fatal(err)
 	}
@@ -359,18 +365,19 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	}
 	eventually(t, "the end of the order", func() bool { s := w.build(t, order).Status; return s == "succeeded" || s == "cancelled" })
 	w.paid(t, order, m) // by the maker, like each build
-	var ran float64
+	var ran, machine float64
 	var away int
 	if err := w.gateway.db.QueryRow(visit.ctx, `
-SELECT EXTRACT(EPOCH FROM (record->>'finished_at')::timestamptz - (record->>'started_at')::timestamptz)::float8, (credit->>'away_seconds')::int
-  FROM build_gateway_builds WHERE id = $1`, order).Scan(&ran, &away); err != nil {
+SELECT EXTRACT(EPOCH FROM (credit->>'counts_until')::timestamptz - (credit->>'counts_from')::timestamptz)::float8, (credit->>'away_seconds')::int,
+       EXTRACT(EPOCH FROM (record->>'finished_at')::timestamptz - (record->>'started_at')::timestamptz)::float8
+  FROM build_gateway_builds WHERE id = $1`, order).Scan(&ran, &away, &machine); err != nil {
 		t.Fatal(err)
 	}
 	c := w.charge(t, order)
 	if want := int(math.Ceil((ran - float64(away)) / 60)); c.minutes != want || platform == "ios" && away < 25 {
 		t.Errorf("the maker pays %d minutes for %.1f s, %d of them without a line, want %d", c.minutes, ran, away, want)
 	}
-	t.Logf("%.1f s, %d of them without a line: %d minutes are paid", ran, away, c.minutes)
+	t.Logf("%.1f s, %d of them without a line: %d minutes are paid. Its machine ran %.1f s", ran, away, c.minutes, machine)
 
 	// Its key is worth nothing after the end, for the device too.
 	if _, resp, err := websocket.Dial(visit.ctx, visit.address+"/device", &websocket.DialOptions{

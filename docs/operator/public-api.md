@@ -32,7 +32,10 @@ refuses the call (503). There is no switch that turns a check off.
 
 The provider credential does not expire. It ends when the provider is
 deactivated or suspended (other services notice within a minute; an open stream
-runs on until it reconnects), or when the host is paired with a new `key.pem`.
+runs on until it reconnects), when its owner removes the machine (then the stream
+ends too), or when the host is paired with a new `key.pem`. After a removal the
+one thing it still opens is the poll for builds, whose answer is that the machine
+has none any more: with that its program ends the virtual machines that run.
 While providers-svc cannot be reached, the other services go on with the last
 key they got, for up to 15 minutes.
 The client certificate from pairing is not used: TLS ends at the edge, and
@@ -87,7 +90,12 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+
+`POST /api/v1/wallet-proofs` takes the proof that a Ping wallet has signed an ask of ours: at most
+4 KB, 60 for a caller in 10 minutes and 10 for an ask in a minute, on each replica. billing-svc
+checks it, and the wallet is nobody's before the person who asked says yes on his own page
+([ADR 0009, section 5.1](../adr/0009-providers-earn.md#51-a-wallet-that-is-connected-with-ping)).
 
 `POST /api/v1/webhooks/ping` takes the messages of Ping, the payment service: at most
 1 MiB, passed on byte for byte to billing-svc, which checks the signature
@@ -135,6 +143,7 @@ else. Handlers are in
 | `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
+| `GET /payments/{id}`, open | id of an order and workspace id, both out of the address a buyer comes back to | the two belong together, else 404; the answer is the state and the number of tokens, nothing else |
 | `POST /customer/billing/topups` | workspace id | owner or admin of the workspace |
 | | `id`, made by the page | the same id is the same order; with other content or for another workspace 409 |
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
@@ -145,10 +154,13 @@ else. Handlers are in
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
 | `GET /provide/earnings`, `/earnings/builds` | state, payout id, build id to go on from | the owner is the user from the login; billing-svc answers only with his earnings |
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |
+| `POST /provide/earnings/wallet/connect`, `GET`, `POST`, `DELETE …/connect/{id}`, `POST /provide/earnings/wallet/disconnect` | id of the ask, id of the wallet | the user from the login, a member of anything or not. An ask is only his who made it: with another login its id is too old. Making one needs a sign-in of the last five minutes |
 | `POST /provide/schedule` | provider id in `config` | one of the user's own providers |
 | `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
+| `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
@@ -190,6 +202,7 @@ else. Handlers are in
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
 | | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
+| | `/v1/phones/{phone}/openings/{number}/begin`, `…/data`, `…/done` | the key that the order of this one opening brings to its machine, good for `begin` once; then a key that the machine has made itself. Both end with the opening ([the contract](../contracts/phones-v1/README.md)) |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
 | | `PUT /v1/builds/{id}/signed/{result}` | the same API key. The body has to be the result of that build with a signature added, else 422 ([the contract](../contracts/builds-v1/README.md#7-the-install-link)) |
 | | `POST /v1/install-links/download` | no account: the reference of a link for an Android app, in the body, as in the next row. It gives five addresses in 24 hours. Only the origin of the website may read the answer in a browser |
@@ -200,7 +213,7 @@ else. Handlers are in
 | | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
-| | not published: `/internal/v1/workspaces/*` | service token |
+| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

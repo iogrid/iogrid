@@ -7,7 +7,7 @@ import { Connection } from "@/lib/demo/connection";
 import { Edges } from "@/lib/demo/edges";
 import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
-import { isCut, type DemoState, type FromServer, type Hello, type ToServer } from "@/lib/demo/protocol";
+import { isCut, type DemoState, type FromServer, type Hello, type Linked, type ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
 import { useVoice } from "@/lib/demo/voice";
 import { Ways, type Route } from "@/lib/demo/ways";
@@ -47,6 +47,9 @@ interface Props {
 /** After so many tries in a row the page asks without the socket. */
 const ASK_AFTER = 4;
 
+/** So long without a line is no more than a moment: nobody has to read about it. */
+const A_MOMENT = 1_000;
+
 /** So long after he came back a new connection says that he is here. */
 const BACK_FOR = 30_000;
 
@@ -64,11 +67,16 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   /** He wants the app started again, and the device has not answered yet: it may be at something else. */
   const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
+  /** He has typed a letter that only a text field can take. */
+  const [letter, setLetter] = React.useState(false);
+  const [linked, setLinked] = React.useState<Linked>();
   const [warning, setWarning] = React.useState<Warned>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
   const [open, setOpen] = React.useState(false);
   const [lost, setLost] = React.useState(0);
+  /** There is no line, and for longer than a moment. */
+  const [cut, setCut] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
@@ -111,6 +119,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           return setDevice(m.state);
         case "keyboard":
           return setKeyboard(m.shown);
+        case "link":
+          return setLinked(m);
         case "warning":
           return setWarning(m.reason === "none" ? undefined : { ...m, at: Date.now() });
         default:
@@ -202,13 +212,33 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     return () => clearTimeout(t);
   }, [ending, open]);
 
+  React.useEffect(() => {
+    if (open) return setCut(false);
+    const t = setTimeout(() => setCut(true), A_MOMENT);
+    return () => clearTimeout(t);
+  }, [open]);
+
   // The visitor may be in another tab while the machine starts.
-  const app = state?.app ?? THE_APP;
+  const app = voice.name ?? state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
+  /** The picture stands still, for want of a line to this page. Before the first one the page tells about the start, which goes on without it. */
+  const still = picture && cut;
   /** The machine has no line, and that takes long. */
   const away = device === "away";
-  const words = ending ? voice.ending.title : idle ? "Are you still there?" : away ? "The phone has no connection" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
+  const words = ending
+    ? voice.ending.title
+    : still
+      ? "No connection"
+      : idle
+        ? "Are you still there?"
+        : away
+          ? "The phone has no connection"
+          : picture
+            ? `${app} is ready`
+            : waits
+              ? "Waiting for a free machine"
+              : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
   const note = !ending ? undefined : !slow ? voice.ending.now : open ? voice.ending.noMac : voice.ending.noService;
@@ -230,13 +260,14 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
-  const locked = isCut(now);
+  const locked = isCut(now) || (picture && !open);
   const notThere = !picture ? undefined : now === "away" ? voice.away : NOT_THERE[now ?? ""];
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const offline =
-    lost < 2
+  const offline = still
+    ? voice.cut
+    : picture || lost < 2
       ? undefined
       : blocked
         ? "Your network does not let this page keep a connection open. Another network may help."
@@ -250,7 +281,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     <p role="status" className="sr-only">
       {note
         ? note
-        : lost > 1
+        : still
+        ? voice.cut
+        : lost > 1 && !picture
         ? "The connection was lost. We are trying again."
         : picture
           ? (notThere ?? `${app} is running.`)
@@ -276,6 +309,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         locked={locked}
         away={away}
         lost={note ?? offline}
+        cut={still && !ending}
         warning={warning}
         question={question}
         two={two}
@@ -284,6 +318,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         onKeys={setKeys}
         keysHelp={keysHelp}
         wanted={keyboard}
+        letter={letter}
+        onLetter={setLetter}
+        linked={linked}
         tell={tell}
         onRestart={restart}
         toApp={toApp}
@@ -299,6 +336,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           two={two}
           keys={keys}
           keysHelp={keysHelp}
+          onLost={() => setLetter(true)}
         />
       </FullView>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}

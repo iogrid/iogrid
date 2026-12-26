@@ -61,6 +61,7 @@ PARTS = {
     "{name}": ("[^/]+", "App.ipa"),
     "{link}": ("[0-9a-f]{32}", "0123456789abcdef0123456789abcdef"),
     "{secret}": ("[^/]+", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY"),
+    "{number}": ("[0-9]{1,18}", "7"),
     "{...}": (r"[\x00-\xff]*", "x"), # all that is below
 }
 
@@ -101,7 +102,7 @@ PUBLISHED = {
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
     ],
     (API, "gateway-bff"): [
-        "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping",
+        "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping", "/api/v1/wallet-proofs",
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
@@ -115,6 +116,8 @@ PUBLISHED = {
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
         "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}", "/v1/demos/{id}/state",
         "/v1/phones/apps/{link}", # an app from somebody's own device, with a permit for this one file (ADR 0008)
+        # the data of a phone, for the machine of one opening and with its key
+        *(f"/v1/phones/{{link}}/openings/{{number}}/{m}" for m in ("begin", "data", "done")),
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }

@@ -40,8 +40,10 @@ ends after 15 minutes at most, and `Refresh` gives no new one.
 `web` asks for the list itself, whatever the switch of `identity-svc` is. So the website
 stays shut when that one was forgotten.
 
-**The page never says who is invited.** Everybody gets the same answer to the question for
-a link. The decision comes after it, when the mail would leave. Who asks too often is
+**The page never says who is invited, and never promises a mail.** Everybody gets the same
+answer to the question for a link or a code: "If this address is invited, a code is on its
+way there", with the way to ask for an invitation below. "We sent a code" was not true for
+whoever is not invited, and he waited for it. The decision comes after it, when the mail would leave. Who asks too often is
 refused before it, and that counts the caller alone, whichever address he names.
 
 **A link is used up by a button, not by loading it.** Programs that check mails and show
@@ -71,8 +73,8 @@ A code is a one-time password that is bound to the browser that asked for it:
 |---|---|
 | Six digits from the random source of the system, good for 10 minutes, once | `internal/auth/sign_in_code.go` |
 | Good only together with a random secret in a cookie (`__Host-`, `HttpOnly`) of the browser that asked. Stored is a hash with that secret as its key, over the address and the code, and the secret nowhere: who reads the table cannot try the million codes | the same, `web/src/lib/sign-in-code.ts` |
-| Five wrong tries, then a new code is needed. The newest code of a browser counts. A question from another browser ends nobody's code | `internal/store/sign_in_codes.go` |
-| Five questions an hour for one mailbox, a hundred codes an hour in all, and the limit of the links for one caller | the same; the callers as for the links |
+| Five wrong tries, then a new code is needed. After 25 wrong tries for one mailbox within a day each further code has one: a limit of codes for the day would keep out the person herself. The newest code of a browser counts. A question from another browser ends nobody's code | `internal/store/sign_in_codes.go` |
+| Five questions an hour for one mailbox, not counting the codes that signed somebody in (twenty with them), so that many devices are no problem; a hundred codes an hour in all, and the limit of the links for one caller | the same; the callers as for the links |
 | No answer takes longer than ten seconds | `internal/notice` |
 
 - **The end is the same as with a link:** a provider of NextAuth in `web`, `SignInUser`, and

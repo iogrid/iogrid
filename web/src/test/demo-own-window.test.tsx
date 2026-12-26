@@ -35,7 +35,8 @@ class Socket {
     Socket.all.push(this);
   }
   send(text: string) {
-    this.sent.push(JSON.parse(text) as object);
+    const said = JSON.parse(text) as { t: string };
+    if (said.t !== "line") this.sent.push(said);
   }
   close() {}
 }
@@ -225,7 +226,7 @@ describe("the page that opens the window", () => {
     tell({ at: "open", id: "d1", key: "k", stays: false });
     await isClosed();
     expect(heading()).toBe(CLOSED);
-    expect(screen.getByText("You can open it again and go on. If you do not, the demo ends soon, unless a Mac becomes free before that.")).toBeVisible();
+    expect(screen.getByText("You can open it again and go on. If you do not, the demo ends soon, unless a machine becomes free before that.")).toBeVisible();
     await press("Open it again");
     expect(copied, "the same demo, and no second start").toEqual({ reference: REFERENCE, id: "d1", key: "k" });
     expect(opened.mock.calls[1]![1]).not.toBe(opened.mock.calls[0]![1]);
@@ -247,7 +248,7 @@ describe("the page that opens the window", () => {
   it("says that it ends soon where our service has said that", async () => {
     await isOpen();
     tell({ at: "open", id: "d1", key: "k", stays: false });
-    expect(screen.getByText(/After you close that window, the demo ends soon, unless a Mac becomes free before that\.$/)).toBeVisible();
+    expect(screen.getByText(/After you close that window, the demo ends soon, unless a machine becomes free before that\.$/)).toBeVisible();
   });
 
   it("asks again while it is closed: a Mac can become free", async () => {
@@ -550,7 +551,7 @@ describe("the window", () => {
     begins();
     come();
     await pass(0);
-    expect(heard.at(-1)).toEqual({ t: "here", here: { at: "open", id: "d1", key: "k", says: "Waiting for a Mac", stays: true } });
+    expect(heard.at(-1)).toEqual({ t: "here", here: { at: "open", id: "d1", key: "k", says: "Waiting for a free machine", stays: true } });
     say({ ...demo, state: "starting", away_seconds: 300 });
     expect(heard.at(-1)!.here).toMatchObject({ says: "Your demo is starting", stays: false });
     say({ ...demo, state: "starting" });

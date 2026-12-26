@@ -48,7 +48,8 @@ type Store interface {
 	ForgetOrders(ctx context.Context) error
 	// CountOpen says how many builds of the workspace have not ended and return something.
 	CountOpen(ctx context.Context, workspaceID string) (int, error)
-	// AwayBefore sums up Hold.AwaySeconds of the workspace's orders that ended between two moments.
+	// AwayBefore sums up Hold.AwaySeconds of the workspace's orders that ended between two moments, without those on
+	// its own Macs, which are free anyway.
 	AwayBefore(ctx context.Context, workspaceID string, from, to time.Time) (time.Duration, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
@@ -65,6 +66,8 @@ type Store interface {
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
+	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
 	// with: its status is not terminal, or it has ended and still has SettleDue
 	// or WithdrawDue (#843) or a SourceKey set, or HoldsCredit. The stale-build reaper (#811)
@@ -191,18 +194,24 @@ type Service struct {
 	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
 	leases      leases
 	notAnew     func(ctx context.Context, id string) (bool, error)
-	noLine      func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)
+	phones      Phones
 }
 
 // NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be
 // set before the first request.
 func (s *Service) NotAnew(used func(ctx context.Context, id string) (bool, error)) { s.notAnew = used }
 
-// NoLine is for phones, which run on when their machine has no line: how much of the time between two moments that was.
-// Who pays for a phone does not pay for it. It has to be set before the first request, too.
-func (s *Service) NoLine(lost func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)) {
-	s.noLine = lost
+// Phones knows what whoever opened a phone had of it (package demos). Nobody pays for the rest.
+type Phones interface {
+	// Shown says when the phone with this order was there for him, which is its first picture, and since when it is
+	// not any more. Until nil: he still has it. From nil: he has not seen it, or nobody knows it.
+	Shown(ctx context.Context, order string) (from, until *time.Time, err error)
+	// Away is how much of the time between two moments its machine had no line. It runs on then.
+	Away(ctx context.Context, order string, from, to time.Time) (time.Duration, error)
 }
+
+// AskAboutPhones has to be called before the first request. Without it a phone is paid from the begin of its machine.
+func (s *Service) AskAboutPhones(p Phones) { s.phones = p }
 
 // Options bundles dependencies for NewService.
 type Options struct {

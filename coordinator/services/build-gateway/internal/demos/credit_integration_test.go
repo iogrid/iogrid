@@ -57,7 +57,7 @@ func TestCredit_TheMakerPaysForThePhone(t *testing.T) {
 			if left := e.credit.Available(maker); left != 100*credit.Grid-h.Reserved || h.Reserved == 0 {
 				t.Errorf("%s are left while %s are reserved", left, h.Reserved)
 			}
-			e.sql(`UPDATE build_gateway_builds SET record = jsonb_set(record, '{started_at}', to_jsonb(now() - interval '150 seconds')) WHERE id = $1`, order)
+			e.since(order, 150*time.Second)
 			e.mac(order, builds.StatusSucceeded)
 			e.settle()
 			e.settle() // once is enough

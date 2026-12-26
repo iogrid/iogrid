@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { START } from "@/lib/landing";
 import {
   PersonaSwitcher,
   type ConsumerPersona,
 } from "./persona-switcher";
 import { PersonaSidebar, type SectionNavItem } from "./persona-sidebar";
+import { RememberSide } from "./remember-side";
 
 export type { ConsumerPersona };
 
@@ -43,16 +45,19 @@ export function AppShell({
 }) {
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
+      {persona === "customer" || persona === "provider" ? <RememberSide side={persona} /> : null}
       <header className="flex h-14 items-center justify-between border-b border-border bg-card px-4">
         <div className="flex items-center gap-3">
-          <Link
-            href="/"
+          {/* Not a <Link>: START only sends on, and that would show an empty page on the way. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a
+            href={START}
             // Begins with what is seen: who speaks to his computer says that.
             aria-label="ig, iogrid home"
             className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-500 text-sm font-bold text-white transition hover:bg-primary-600"
           >
             ig
-          </Link>
+          </a>
           <PersonaSwitcher active={persona} email={email} />
         </div>
         <div className="flex items-center gap-2">

@@ -27,7 +27,11 @@ func (v *visitor) verdict(right bool, format string, args ...any) {
 	if !right {
 		word = "WRONG"
 	}
-	fmt.Fprintf(os.Stderr, "VERDICT: %s: %s\n", word, fmt.Sprintf(format, args...))
+	what := fmt.Sprintf(format, args...)
+	fmt.Fprintf(os.Stderr, "VERDICT: %s: %s\n", word, what)
+	if !right {
+		v.wrong = append(v.wrong, what)
+	}
 }
 
 // Where things are on the home screen of an iPhone 17 with iOS 26 (from a picture of it).

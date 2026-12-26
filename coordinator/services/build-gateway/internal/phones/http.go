@@ -54,12 +54,20 @@ const (
 // And one for the browser of a person who has such a permit:
 //
 //	PUT    /v1/phones/apps/{id}
+//
+// And those for the machine of an opening, with the keys of docs/contracts/phones-v1:
+//
+//	POST   /v1/phones/{phone}/openings/{opening}/begin
+//	GET    /v1/phones/{phone}/openings/{opening}/data
+//	PUT    /v1/phones/{phone}/openings/{opening}/data
+//	POST   /v1/phones/{phone}/openings/{opening}/done
 func (h HTTP) Mount(r chi.Router) {
 	r.Route(appsPath+"{id}", func(r chi.Router) {
 		r.Use(h.fromPage)
 		r.Options("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		r.With(sharedserver.IdleLimit(idle)).Put("/", h.take)
 	})
+	r.Route("/v1/phones/{phone}/openings/{opening}", h.machine)
 	r.Route(inside, func(r chi.Router) {
 		r.Use(h.guard, middleware.Timeout(time.Minute))
 		r.Get("/", h.list)
@@ -128,8 +136,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := map[string]any{
 		"phones": all, "platforms": h.Service.Platforms(workspace),
-		// The platforms whose data is kept when a phone is paused. None yet.
-		"keeps_data": []string{},
+		// The platforms whose data is kept when a phone is paused.
+		"keeps_data": h.Service.platformsKept(),
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
@@ -225,8 +233,12 @@ func (h HTTP) rename(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h HTTP) open(w http.ResponseWriter, r *http.Request) {
+	var c Choice
+	if r.ContentLength != 0 && !read(w, r, &c) { // most say nothing
+		return
+	}
 	h.about(func(r *http.Request, workspace, id string) (any, error) {
-		d, fresh, err := h.Service.Open(r.Context(), workspace, id)
+		d, fresh, err := h.Service.Open(r.Context(), workspace, id, c)
 		if err != nil || !fresh {
 			return d, err
 		}
@@ -245,12 +257,24 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &no):
 		status := demos.StatusOf(no)
 		switch no {
-		case ErrName, ErrBundle, ErrWrongFile:
+		case ErrName, ErrBundle, ErrWrongFile, ErrHeader, ErrBody, ErrChecksum, ErrBrokeOff:
 			status = http.StatusBadRequest
-		case ErrNoPermit:
+		case ErrNoPermit, ErrKey:
 			status = http.StatusUnauthorized
 		case ErrIPhone, ErrAndroid:
 			status = http.StatusForbidden
+		case ErrNoData:
+			status = http.StatusNotFound
+		case ErrGone:
+			status = http.StatusGone
+		case ErrLength:
+			status = http.StatusLengthRequired
+		case ErrTooLarge:
+			status = http.StatusRequestEntityTooLarge
+		case ErrStoreFull, ErrStoreAway:
+			status = http.StatusInsufficientStorage
+		case ErrDataAway:
+			status = http.StatusServiceUnavailable
 		}
 		if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
 			w.Header().Set("Retry-After", "10")

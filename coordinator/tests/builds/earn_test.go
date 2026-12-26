@@ -64,10 +64,19 @@ func (p *phone) change(sql string, value any) {
 	}
 }
 
-// runs makes the phone be in its n-th minute, for fifty seconds yet.
+// runs makes the phone be in its n-th minute, for fifty seconds yet. Its machine began two minutes before that, which nobody pays.
 func (p *phone) runs(n int) {
 	p.t.Helper()
-	p.change(`record = jsonb_set(record, '{started_at}', to_jsonb(now() - $2::interval))`, fmt.Sprintf("%d minutes 10 seconds", n-1))
+	p.began(time.Duration(n+1)*time.Minute+10*time.Second, time.Duration(n-1)*time.Minute+10*time.Second)
+}
+
+// began says how long ago its machine began, and how long ago the phone showed its first picture.
+func (p *phone) began(machine, picture time.Duration) {
+	p.t.Helper()
+	p.change(`record = jsonb_set(record, '{started_at}', to_jsonb(now() - $2::interval))`, machine)
+	if _, err := p.w.gateway.db.Exec(p.ctx, `UPDATE build_gateway_demos SET picture_at = now() - $2::interval WHERE order_id = $1`, p.order, picture); err != nil {
+		p.t.Fatal(err)
+	}
 }
 
 // slice is the last one that build-gateway knows an answer to.
@@ -104,6 +113,7 @@ func (p *phone) has(used, earned int) {
 	if got := p.w.earned(p.t, p.owner) - p.earned; got != share(earned) {
 		p.t.Errorf("after %d minutes the owner has earned %d, want %d for %d", used, got, share(earned), earned)
 	}
+	p.ownerReads(p.t, used)
 	var minutes, inParts int
 	if err := p.w.billing.db.QueryRow(p.ctx, `SELECT h.earned_minutes, coalesce(sum(e.minutes), 0)
 		FROM credit_hold h LEFT JOIN earning e USING (build_id) WHERE h.build_id = $1 AND h.closed_at IS NULL GROUP BY h.build_id`,
@@ -216,6 +226,17 @@ func phoneEarns(t *testing.T, w *world) {
 	p.takes(4, 24, 23)
 	p.stops(25)
 	p.charged(m, 25, map[int]int{2: 11, 3: 6, 4: 6, 0: 2})
+
+	// What a customer counted himself: 99 seconds from "Open" to "Pause", and he had the phone for 38 of them. That is one minute,
+	// for him and for the owner of the Mac.
+	short := w.phone(t, reference, m)
+	short.began(99*time.Second, 38*time.Second)
+	short.has(1, 0)
+	short.say(map[string]any{"t": "end"})
+	if reason := short.ends(); reason != "ended_by_visitor" {
+		t.Errorf("the end: reason %q", reason)
+	}
+	short.charged(m, 1, map[int]int{0: 1})
 }
 
 // On his own Mac a phone costs nothing, and nobody earns: his credit is back while it runs, and

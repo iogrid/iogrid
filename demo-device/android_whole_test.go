@@ -12,6 +12,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
 	depot "github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
+	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
 const launcher = "com.android.launcher3/.Launcher"
@@ -254,4 +255,25 @@ func TestNewWhole(t *testing.T) {
 	if w, err := newWhole("", "", "app/1.apk"); w != nil || err != nil {
 		t.Errorf("a locked phone: %v %v", w, err)
 	}
+}
+
+// A link reaches the app of the owner that has declared it. Android itself is never asked for any other program.
+func TestWholePhoneLink(t *testing.T) {
+	service := newPhones(t)
+	o := home(t, service, apps(theApp, films))
+	o.phone.Say("link", "only "+films.Package)
+	o.send(linkMessage(1, badLink))
+	o.until("the second app has it", isLinked(1, wire.Opened))
+	o.phone.Say("link", "nobody")
+	o.send(linkMessage(2, badLink))
+	o.until("no app has it", isLinked(2, wire.NotOfThisApp))
+	var to []string
+	for _, one := range views(o.phone) {
+		_, app, _ := strings.Cut(one, " -p ")
+		to = append(to, app)
+	}
+	if want := []string{"'" + theApp.Package + "'", "'" + films.Package + "'", "'" + theApp.Package + "'", "'" + films.Package + "'"}; !slices.Equal(to, want) {
+		t.Errorf("Android was asked for %q", to)
+	}
+	o.ends(`{"last_save":1}`)
 }

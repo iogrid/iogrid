@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
-import type { Phone, PhoneCredit } from "../../src/lib/phones";
+import { when, type Phone, type PhoneCredit } from "../../src/lib/phones";
 import { signIn } from "../session";
 import { dot, press } from "./pages";
 import { PretendPhone } from "./pretend-phone";
@@ -97,6 +97,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
   const phones: Phone[] = [];
   const credit = { balance: grid(tokens), available: grid(tokens), reserved: "0", used: "0", frozen: false, prices_per_minute: { ios: grid(0.5), android: grid(0.5) } } satisfies PhoneCredit & Record<string, unknown>;
   const said: string[] = [];
+  const chosen: unknown[] = [];
   const wrong: string[] = [];
   let openings = 0;
   let refuses: [number, string] | undefined;
@@ -111,6 +112,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     Object.assign(p, { state: "paused", opening: undefined, last: { at: new Date().toISOString(), reason } });
     device.tell({ ...device.now, t: "demo", state: "ended", reason });
     device.now = { ...device.now, state: "starting", reason: undefined };
+    if (!p.stays) phones.splice(phones.indexOf(p), 1); // the service keeps no temporary phone whose opening is over
   };
   await context.route(`${web.site}/api/**`, async (route) => {
     const request = route.request();
@@ -122,6 +124,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     const about = phones.find((p) => p.id === which);
     const method = request.method();
     if (method !== "GET") said.push(`${method} ${[which === about?.id && about ? about.name : which, step].filter(Boolean).join("/")}`);
+    if (step === "open") chosen.push(request.postDataJSON());
     if (refuses && method === "POST") {
       const [status, error] = refuses;
       refuses = undefined;
@@ -132,8 +135,8 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       return route.fulfill({ status: 201, json: { url: `${store.url}/v1/phones/apps/${id(900)}`, permit: "a.permit" } });
     }
     if (!which) {
-      if (method === "GET") return route.fulfill({ json: { phones, platforms: ["android"], credit } });
-      const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, state: "paused" };
+      if (method === "GET") return route.fulfill({ json: { phones, platforms: ["android"], keeps_data: ["android"], credit } });
+      const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, keeps_data: !body.temporary, state: "paused" };
       phones.push(made);
       return route.fulfill({ status: 201, json: made });
     }
@@ -167,6 +170,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     phones,
     credit,
     said,
+    chosen,
     openings: () => openings,
     refuse: (status: number, code: string) => (refuses = [status, code]),
     pause,
@@ -213,7 +217,8 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     expect(store.got).toEqual([{ url: `/v1/phones/apps/${id(900)}`, permit: "Bearer a.permit", bytes: 24 << 20 }]);
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
-    await expect(card(page)).toContainText("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("What you do in it is saved.");
+    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
@@ -235,7 +240,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
 
     if (on === "computer") {
       his.credit.balance = his.credit.available = grid(14.5);
-      await expect(card(page)).toContainText("Open for 2 minutes");
+      await expect(card(page)).toContainText("Running for 2 minutes");
       await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause" }).click()]);
@@ -243,6 +248,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     } else {
       await dot(its).click();
       await expect(its.getByRole("dialog")).toBeVisible();
+      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID, enough for 200 minutes.");
       await keep(its, `${on}-6-menu`);
       await its.keyboard.press("Escape");
       await press(its, "Pause the phone");
@@ -263,6 +269,114 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const again = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
     await expect(glass(again)).toBeVisible();
     expect(his.openings()).toBe(2);
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const on of ["computer", "mobile"] as const) {
+  test(`${on}: the network is gone while the phone is open`, async () => {
+    const CUT = "No connection. Your phone goes on and uses tokens.";
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on);
+    his.phones.push({ id: id(1), name: "Corner shop", app: "Corner shop", platform: "android", stays: true, state: "paused" });
+    await his.page.reload();
+    const open = card(his.page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([his.page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), his.page);
+    await expect(glass(its)).toBeVisible();
+    await expect(its).toHaveTitle(/^Corner shop is ready/);
+    const seen = (text: string) => its.locator("p:not([role=status])").filter({ hasText: text, visible: true });
+    const says = seen(CUT);
+    const touches = () => his.device.said.filter((m) => m.t === "touch").length;
+    const tap = async () => {
+      const at = (await glass(its).boundingBox())!;
+      await its.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    };
+    // The page finds it out by itself: here no browser tells it that the network is gone.
+    await expect.poll(async () => (await tap(), touches())).toBeGreaterThan(0);
+    await its.waitForTimeout(2_000);
+
+    his.device.quiet = true;
+    await expect(says).toBeVisible({ timeout: 7_000 });
+    await expect(its).toHaveTitle(/^No connection/);
+    await accessible(its, "without a network");
+    await keep(its, `${on}-13-no-network`);
+    const before = touches();
+    await tap();
+
+    his.device.quiet = false;
+    await expect(says).toHaveCount(0, { timeout: 20_000 });
+    await expect(its).toHaveTitle(/^Corner shop is ready/);
+    expect(touches(), "what he tapped meanwhile does not arrive later").toBe(before);
+    await tap();
+    await expect.poll(touches).toBe(before + 2);
+
+    his.device.quiet = true;
+    await expect(says).toBeVisible({ timeout: 7_000 });
+    await its.getByRole("button", { name: "Pause it" }).click();
+    await its.getByRole("dialog").getByRole("button", { name: "Pause it" }).click();
+    await expect(seen("Your phone is not paused yet")).toBeVisible();
+    await keep(its, `${on}-14-pause-not-heard`);
+    his.device.quiet = false;
+    await expect.poll(() => his.device.said.some((m) => m.t === "end"), { timeout: 20_000 }).toBe(true);
+    const gone = on === "computer" ? its.waitForEvent("close") : undefined;
+    his.pause(his.phones[0]!, "ended_by_visitor");
+    if (on === "mobile") await expect(its.getByRole("heading", { name: "Your phone is paused." })).toBeVisible();
+    await gone;
+    await his.end();
+    await browser.close();
+  });
+}
+
+for (const on of ["computer", "mobile"] as const) {
+  test(`${on}: two open phones share the tokens, one can buy beside a phone, and a temporary one goes for good`, async () => {
+    const browser = await chromium.launch({ channel: "chromium" });
+    const his = await customer(browser, on, 6.5);
+    const { page, phones } = his;
+    const about = { app: "Corner shop", platform: "android" } as const;
+    phones.push({ ...about, id: id(1), name: "Corner shop", stays: false, state: "paused" });
+    phones.push({ ...about, id: id(2), name: "Second", stays: true, state: "paused" });
+    await page.reload();
+    const open = card(page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
+    await expect(glass(its)).toBeVisible();
+    Object.assign(phones[1]!, { state: "running", opening: { ...phones[0]!.opening, number: 2 } });
+
+    his.device.tell({ t: "warning", reason: "no_credit", seconds: 300 });
+    const warning = its.locator("p[role=status]").filter({ hasText: "This phone ends", visible: true });
+    await expect(warning).toHaveText("This phone ends in about 5 minutes: your tokens are nearly used up. Buying keeps this phone open.");
+    await accessible(its, "nearly without tokens");
+    await keep(its, `${on}-15-warning`);
+    // Billing opens beside the phone, and that stays.
+    const [billing] = await Promise.all([his.context.waitForEvent("page"), its.getByRole("link", { name: "Buy tokens" }).filter({ visible: true }).click()]);
+    await expect(billing).toHaveURL(new RegExp(`/customer/billing\\?workspace=${WORKSPACE}$`));
+    await billing.close();
+    await expect(glass(its)).toBeVisible();
+
+    await dot(its).click();
+    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await accessible(its, "the menu with two phones");
+    await keep(its, `${on}-16-menu-of-two`);
+    await its.keyboard.press("Escape");
+
+    const list = on === "computer" ? page : await his.context.newPage();
+    await list.goto(`${web.site}/customer/phones`);
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(list.getByText(/enough for/)).toHaveCount(1);
+    await accessible(list, "two open phones");
+    await keep(list, `${on}-17-two-phones`);
+
+    await card(list).getByRole("button", { name: "Pause" }).click();
+    await expect(list.getByRole("dialog", { name: "Pause “Corner shop”?" })).toContainText("It is temporary, so it goes for good. Its app is still here.");
+    await accessible(list, "the question before a temporary phone goes");
+    await keep(list, `${on}-18-pause-temporary`);
+    await list.getByRole("button", { name: "Pause it" }).click();
+    await expect(list.getByText("“Corner shop” was temporary and is gone. Its app is still here.")).toBeVisible();
+    await expect(card(list)).toHaveCount(0);
+    await keep(list, `${on}-19-temporary-gone`);
+    await expect(its.getByRole("heading", { name: "This phone was temporary and is gone." })).toBeVisible();
+    await accessible(its, "the end of a temporary phone");
+    await keep(its, `${on}-20-gone`);
     await his.end();
     await browser.close();
   });
@@ -315,5 +429,77 @@ test("without tokens the button leads to buying; rename, delete and bring back",
     expect(his.openings()).toBe(0);
     await his.end();
   }
+  await browser.close();
+});
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+test("what he did in a phone is there again; if not, he reads since when, and decides", async () => {
+  const browser = await chromium.launch({ channel: "chromium" });
+  for (const on of ["computer", "mobile"] as const) {
+    const his = await customer(browser, on);
+    const { page } = his;
+    const [last, before] = [{ version: 7, saved_at: ago(3) }, { version: 6, saved_at: ago(8) }];
+    const phone: Phone = { id: id(1), name: "Corner shop", app: "Corner shop", platform: "android", stays: true, keeps_data: true, state: "paused", data: last, before };
+    his.phones.push(phone);
+    await page.reload();
+    await expect(card(page)).toContainText(`Saved ${when(last.saved_at)}. It opens as you left it.`);
+    await keep(page, `${on}-13-saved`);
+
+    // A Mac has gone without a word. He does not have to wait until that is sure.
+    Object.assign(phone, { state: "saving", last: { at: ago(0), reason: "device_lost" }, saves_until: ago(-10) });
+    his.refuse(409, "saving");
+    const open = card(page).getByRole("button", { name: "Open", exact: true });
+    const its = on === "computer" ? (await Promise.all([page.waitForEvent("popup"), open.click()]))[0] : (await open.click(), page);
+    const now = its.getByRole("button", { name: `Open as it was ${when(last.saved_at)}` });
+    await expect(now).toBeVisible();
+    await expect(its.getByRole("progressbar")).toBeVisible();
+    await expect(its.getByText("We lost contact with the machine that had your phone. If it comes back, it saves what you did last.")).toBeVisible();
+    await accessible(its, "while it is saved");
+    await keep(its, `${on}-14-saving`);
+    expect(await its.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "nothing is wider than the page").toBe(true);
+    await now.click();
+    await expect(glass(its)).toBeVisible();
+    expect(his.chosen).toEqual([null, { now: true }]);
+
+    // It ends, and he reads that all is saved. On a computer the window closes with the pause, so it is another end.
+    Object.assign(phone, { saves_until: undefined });
+    his.pause(phone, "moving");
+    Object.assign(phone, { state: "saving" });
+    await expect(its.getByRole("heading", { name: "The machine of your phone gets an update." })).toBeVisible();
+    await expect(its.getByText("What you did in it is being saved.")).toBeVisible();
+    Object.assign(phone, { state: "paused", data: { version: 8, saved_at: ago(0) }, before: last });
+    await expect(its.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible();
+    await accessible(its, "the end of a phone that is saved");
+    await keep(its, `${on}-15-moves`);
+
+    // The next Mac cannot start it with that.
+    Object.assign(phone, { trouble: "unreadable" });
+    his.refuse(409, "data_unreadable");
+    await its.getByRole("button", { name: "Open again" }).click();
+    await expect(its.getByRole("heading", { name: "Corner shop does not start with what was saved last." })).toBeVisible();
+    await accessible(its, "the question which one");
+    await keep(its, `${on}-16-which`);
+    await its.getByRole("button", { name: `Open as it was ${when(last.saved_at)}` }).click();
+    await expect(glass(its)).toBeVisible();
+    expect(his.chosen.at(-1)).toEqual({ version: 7 });
+    await his.end();
+  }
+  await browser.close();
+});
+
+test("the card says what is lost, and why", async () => {
+  const browser = await chromium.launch({ channel: "chromium" });
+  const his = await customer(browser, "mobile");
+  const data = { version: 7, saved_at: ago(4) };
+  const paused = { app: "Corner shop", platform: "android", stays: true, keeps_data: true, state: "paused", data } as const;
+  his.phones.push({ ...paused, id: id(1), name: "Corner shop", trouble: "cut_off", last: { at: ago(1), reason: "device_lost" } });
+  his.phones.push({ ...paused, id: id(2), name: "Full", trouble: "too_large" });
+  await his.page.reload();
+  await expect(card(his.page)).toContainText(`It opens as it was ${when(data.saved_at)}. Anything you did after that is lost: the machine stopped before it could save it.`);
+  await expect(card(his.page, "Full")).toContainText("there is more in it than we can save. Delete large files in it, such as downloads.");
+  await accessible(his.page, "what is lost");
+  await keep(his.page, "mobile-17-lost");
+  await his.end();
   await browser.close();
 });

@@ -33,6 +33,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}` | first, within 10 s, and again before the first picture whenever size or codec change. `codec` is `avc1.` with six hexadecimal digits, or `jpeg`. The next picture is a key frame. The first `hello` uses the key up: from then on no other device gets in. `"direct":true` in it: this device can be reached directly. `"again"` and `"line"`: it [can come back](#a-line-that-breaks). The relay keeps all three for itself |
 | `{"t":"state","state":"launching"}` | `booting`, `installing`, `launching`, `running` or `app_stopped`. After `restart` it is `launching` at once, and the old picture stays until `running` or `app_stopped`. An app that shows up late is `running` after `app_stopped`, by itself |
 | `{"t":"keyboard","shown":true}` | the app wants text, or no more |
+| `{"t":"link","id":3,"is":"opened"}` | what became of the link with this `id`: `opened` (the app has it, or iOS now asks the visitor whether to open it), `not_of_this_app` or `failed`. A device that does not know `link` says nothing, and the page says so after a while |
 
 ## Visitor to device
 
@@ -44,11 +45,21 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
+| `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
 
-`touch`, `text`, `key`, `button`, `rotate` and `restart` can have a number, `"n":17`: see [the direct way](#one-row-of-fingers-over-two-ways).
+`touch`, `text`, `key`, `button`, `rotate`, `restart` and `link` can have a number, `"n":17`: see [the direct way](#one-row-of-fingers-over-two-ways).
+
+## A link of the app
+
+For an app that has links of its own, to come back from a sign-in or a payment, or to connect. The device opens a link only when the app
+itself has declared its first part (`example:`), and hands it to this app and no other program. It never opens `http`, `https`, `file`,
+`content`, `intent`, `javascript`, `data` or one of the phone's own, also when the app has declared it. On an iPhone it can happen that iOS asks
+whether to open the app: that is for the visitor, nothing presses it for him. An app that does not run is started first.
+
+A link can hold a secret. It stands in no log and no error, neither of the relay nor of the device, and not in the address of the page.
 
 ## From the relay to the visitor
 
@@ -178,6 +189,15 @@ somebody is there. `order` in the vectors has examples. What has waited for 2 s 
 | tries | 10 in one connection of the visitor; the relay drops more |
 | messages in the channel | 120 a second. The device drops more; they come through the relay |
 | a broken message in the channel | ends the try |
+
+## Does the visitor's page still get through?
+
+A line of the visitor that breaks without a word (his router has lost the internet, he is in a lift) ends nothing: his picture only stands
+still, and what he does waits in his browser and arrives a minute later. So the page says `{"t":"line"}` every 1.5 s while it is seen, and
+the relay says `{"t":"line"}` back at once. That is no touch: a demo that nobody uses still ends. It is for the relay alone, and the device can
+neither send it nor get it. Once the relay has answered in this connection, a page that has read nothing at all after two of its questions says
+that there is no connection, and takes nothing more; after four it connects again. A page that never got an answer waits for none: an older
+relay drops the question.
 
 ## What the relay does with a message
 

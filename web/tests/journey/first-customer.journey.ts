@@ -3,6 +3,7 @@
  * the real services and a real browser. The steps build on each other.
  */
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -16,6 +17,7 @@ import {
 } from "@playwright/test";
 import postgres from "postgres";
 
+import { encodeSignature as base58 } from "../../src/lib/solana/siws";
 import { type Installation, LINKS_AN_HOUR, openLink, startInstallation } from "./services";
 
 test.describe.configure({ mode: "serial" });
@@ -26,6 +28,7 @@ const FIRST = `first.customer.${run}@example.org`;
 const SECOND = `second.${run}@example.org`;
 const AT_THE_API = `from.the.api.${run}@example.org`;
 const OTHER_ADDRESS = `first.elsewhere.${run}@example.org`;
+const WITH_PING = `with.ping.${run}@example.org`;
 const ADMINISTRATOR = `administrator.${run}@example.org`;
 const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
@@ -643,9 +646,19 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
   await expect(balance).toHaveText("12.5 GRID");
-  await page.getByRole("button", { name: "200 GRID" }).click();
   const buy = page.getByTestId("buy-tokens");
-  await expect(buy).toContainText("200 GRID for $16.00");
+  // Four amounts with their price, one of them suggested, and none chosen for him.
+  await expect(buy.getByRole("button", { name: /GRID \$/ })).toHaveText([
+    "50 GRID $4.00",
+    "100 GRID $8.00",
+    "250 GRID $20.00, suggested",
+    "500 GRID $40.00",
+  ]);
+  await expect(buy.locator("[aria-pressed=true]")).toHaveCount(0);
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await forCustomers(page, MONEY);
+  await buy.getByRole("button", { name: /^250 GRID/ }).click();
+  await expect(buy).toContainText("250 GRID for $20.00");
   await expect(buy).toContainText("This is a test: no real money moves.");
   await forCustomers(page, MONEY);
 
@@ -663,7 +676,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
     await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
     await expect(units).not.toHaveAttribute("aria-invalid", "true");
   }
-  await page.getByRole("button", { name: "200 GRID" }).click();
+  await units.fill("200");
 
   // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
   const sign = (await page.getByTestId("sign").innerText()).trim();
@@ -713,13 +726,15 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await expect(page.getByTestId("held")).toContainText("27.5 GRID");
   await expect(balance).toHaveText("209.5 GRID", { timeout: 60_000 });
   await expect(page.getByTestId("held")).toContainText("27 GRID");
+  await expect(page.getByTestId("runs")).toContainText(/^Build, runs since .*6 minutes so far/);
+  await expect(page.getByTestId("runs")).toContainText("−3 GRID");
   await forCustomers(page, MONEY);
 
   // Without the service that knows what runs, the page says that these minutes are missing.
   await grid.builds.stop();
   await page.reload();
   await expect(balance).toHaveText("212.5 GRID");
-  await expect(page.getByTestId("held")).toContainText("Those minutes are not taken off yet");
+  await expect(page.getByTestId("held")).toContainText("Its minutes are not taken off yet");
   await grid.builds.start();
 
   // It pays for the minutes it took.
@@ -840,24 +855,27 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
 });
 
-test("back on a device without a session, the page names the payment and no order", async () => {
+test("back on a device without a session, the page says what became of the payment, and nothing else", async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
-  const [some] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
-  const texts: string[] = [];
-  for (const topup of [some!.id, crypto.randomUUID()]) {
+  const [some] = await inside(
+    "billing",
+    (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} ORDER BY created_at DESC LIMIT 1`,
+  );
+  for (const [topup, says] of [
+    [some!.id, "10 GRID are in your balance."],
+    [crypto.randomUUID(), "If you have paid, your payment is with Ping."],
+  ]) {
     const way = `/customer/billing?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
     const main = page.locator("main");
     await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
-    texts.push(await main.innerText());
+    await expect(main.getByRole("status")).toContainText(says);
+    await expect(main).not.toContainText(/private beta|247|\$/);
+    await forCustomers(page, ["main"]);
   }
-  // The same words for an order that exists and for one that does not.
-  expect(texts[0]).toBe(texts[1]);
-  expect(texts[0]).not.toMatch(/\d|GRID\b|private beta|not paid yet|cancelled/);
-  await forCustomers(page, ["main"]);
   await context.close();
 });
 
@@ -881,10 +899,103 @@ test("a second person buys for himself, and sees nothing of the first one's purc
   expect(await credit(first.workspace)).toBe(247.5);
 });
 
+/** A wallet at Ping: it signs what a link asks for and brings the proof to the API. */
+function pingWallet() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const address = base58(publicKey.export({ format: "der", type: "spki" }).subarray(-32));
+  const site = new URL(grid.webUrl).host;
+  return {
+    address,
+    last: address.slice(-4),
+    async answers(link: string) {
+      expect(link).toMatch(/^cash:\/\/connect\?to=iogrid&ask=[A-Za-z0-9]{32}$/);
+      const ask = link.slice(-32);
+      const now = Date.now();
+      const message = [
+        `${site} wants you to sign in with your Solana account:`,
+        address,
+        "",
+        "Connect this Ping wallet to ioGrid. This moves no money and gives no right to spend.",
+        "",
+        `URI: https://${site}`,
+        "Version: 1",
+        "Chain ID: devnet",
+        `Nonce: ${ask}`,
+        `Issued At: ${new Date(now).toISOString()}`,
+        `Expiration Time: ${new Date(now + 600_000).toISOString()}`,
+      ].join("\n");
+      const res = await fetch(`${grid.gateway.url}/api/v1/wallet-proofs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ask, network: "devnet", address, message, signature: base58(sign(null, Buffer.from(message), privateKey)) }),
+      });
+      return res.status;
+    },
+  };
+}
+
+test("a customer connects his Ping wallet with a code, and only his own yes counts", async () => {
+  const context = await browser.newContext();
+  const page = await signIn(context, WITH_PING);
+  const id = await userId(page);
+  await page.goto(billingPage());
+  const card = page.getByTestId("wallet");
+  const wallets = () => inside("billing", (sql) => sql`SELECT wallet FROM payout_wallet WHERE owner_user_id = ${id}`);
+  const code = async () => {
+    await card.getByRole("button", { name: "Connect my Ping wallet" }).click();
+    return (await card.getByRole("link", { name: "Ping is on this device" }).getAttribute("href"))!;
+  };
+  await forCustomers(page, ["[data-testid=wallet]"]);
+
+  // Somebody else has seen the code and was faster. The page shows whose wallet it is, and he says no.
+  const [stranger, his] = [pingWallet(), pingWallet()];
+  let link = await code();
+  await expect(card.getByRole("img", { name: "QR code that opens Ping" })).toBeVisible();
+  await forCustomers(page, ["[data-testid=wallet]"]);
+  expect(await stranger.answers(link)).toBe(200);
+  await expect(card.getByRole("heading", { name: `Connect the wallet that starts with ${stranger.address.slice(0, 4)} and ends in ${stranger.last}?` })).toBeVisible();
+  expect(await his.answers(link)).toBe(409);
+  await card.getByRole("button", { name: "No, this is not my wallet" }).click();
+  await expect(card).toContainText("Nothing was connected.");
+  await expect.poll(() => stranger.answers(link)).toBe(404);
+
+  // His own. He loads the page again before he says yes.
+  link = await code();
+  expect(await his.answers(link)).toBe(200);
+  expect(await his.answers(link)).toBe(200);
+  const question = card.getByRole("heading", { name: `Connect the wallet that starts with ${his.address.slice(0, 4)} and ends in ${his.last}?` });
+  await expect(question).toBeVisible();
+  await page.reload();
+  await expect(question).toBeVisible();
+  await forCustomers(page, ["[data-testid=wallet]"]);
+  expect(await wallets()).toHaveLength(0);
+
+  await card.getByRole("button", { name: "Yes" }).click();
+  await expect(card).toContainText(`Your Ping wallet that ends in ${his.last} is connected.`);
+  expect((await wallets()).map((w) => w.wallet)).toEqual([his.address]);
+  // billing-svc has no mail server here, so what it would send him stays where it wrote it.
+  const mails = await inside("billing", (sql) => sql`SELECT text FROM payout_wallet_mail WHERE address = ${WITH_PING}`);
+  expect(mails).toHaveLength(1);
+  expect(mails[0].text).toContain(his.address);
+  await forCustomers(page, ["[data-testid=wallet]"]);
+
+  await card.getByRole("button", { name: /^Disconnect/ }).click();
+  await expect(card).toContainText("Your wallet is disconnected.");
+  await expect(card.getByRole("button", { name: "Connect my Ping wallet" })).toBeVisible();
+
+  for (const service of [grid.gateway, grid.billing, grid.web]) {
+    expect(service.log(100_000), service.name).not.toContain(link.slice(-32));
+  }
+  await context.close();
+});
+
 test("without Ping nothing is sold, and the page says so", async () => {
   const { page } = first;
   await grid.ping.stop();
   await page.goto(billingPage());
+  // They have bought before: nothing is chosen for them.
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await page.getByRole("button", { name: /^50 GRID/ }).click();
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 

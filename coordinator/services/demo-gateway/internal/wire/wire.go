@@ -57,6 +57,7 @@ const (
 	KeyFrame Kind = "keyframe"
 	// For the relay itself, like the first message of the visitor.
 	Stay Kind = "stay" // he is still here
+	Line Kind = "line" // does it still get through to us? The relay says the same back
 	End  Kind = "end"
 
 	Hello    Kind = "hello"
@@ -148,7 +149,7 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return nil, err
 	}
 	switch kind {
-	case Touch, Text, Key, Button, Rotate, Restart:
+	case Touch, Text, Key, Button, Rotate, Restart, Link:
 		m, err := f.does(kind)
 		if err != nil || m == nil {
 			return nil, err
@@ -156,7 +157,7 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return f.numbered(m)
 	case Codec:
 		return f.word(Codec, "want", []string{"h264", jpegTag})
-	case KeyFrame, Stay, End:
+	case KeyFrame, Stay, Line, End:
 		return Simple(kind), nil
 	case Quality:
 		var kbps int
@@ -202,6 +203,8 @@ func (f fields) does(kind Kind) (*Short, error) {
 		return f.word(Button, "name", buttons)
 	case Rotate:
 		return f.word(Rotate, "to", turns)
+	case Link:
+		return f.link()
 	}
 	return Simple(kind), nil
 }
@@ -265,6 +268,8 @@ func FromDevice(raw []byte) (*Short, error) {
 			T     Kind `json:"t"`
 			Shown bool `json:"shown"`
 		}{Keyboard, shown})}, nil
+	case Link:
+		return f.linked()
 	case Offer, Candidate, Way, Sent:
 		return f.direct(kind)
 	}

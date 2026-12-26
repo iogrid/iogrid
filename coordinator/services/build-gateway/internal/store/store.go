@@ -178,7 +178,7 @@ func (s *InMemory) AwayBefore(_ context.Context, workspaceID string, from, to ti
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, b := range s.items {
-		if b.WorkspaceID == workspaceID && b.FinishedAt != nil && b.FinishedAt.After(from) && !b.FinishedAt.After(to) && b.Hold != nil && b.Hold.AwaySeconds != nil {
+		if b.WorkspaceID == workspaceID && b.FinishedAt != nil && b.FinishedAt.After(from) && !b.FinishedAt.After(to) && b.Hold != nil && b.Hold.AwaySeconds != nil && b.Hold.End != builds.EndOwn {
 			sum += time.Duration(*b.Hold.AwaySeconds) * time.Second
 		}
 	}
@@ -279,6 +279,11 @@ func (s *InMemory) ListReturned(_ context.Context, workspaceID string, limit int
 	return s.list(workspaceID, builds.StatusSucceeded, limit, func(b *builds.Build) bool {
 		return b.DemoID == "" && len(b.Artifacts) > 0 && !b.Purging && b.PurgedAt == nil
 	}), nil
+}
+
+// ListRunningOn implements Store.
+func (s *InMemory) ListRunningOn(_ context.Context, providerIDs []string) ([]*builds.Build, error) {
+	return s.list("", builds.StatusRunning, 0, func(b *builds.Build) bool { return slices.Contains(providerIDs, b.ProviderID) }), nil
 }
 
 // ListOpen implements Store — every build across all workspaces the reaper has

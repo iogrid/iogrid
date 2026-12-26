@@ -82,6 +82,7 @@ var parts = [][]struct {
 		{"AndroidApp", androidApp},
 		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
+		{"PhoneKeepsItsData", phoneKeepsItsData},
 	},
 	{
 		{"NoCredit", noCredit}, // before anybody gives the foreign workspace credit
@@ -89,6 +90,8 @@ var parts = [][]struct {
 		{"BillingAway", billingAway},
 		{"HandedOutWithoutBilling", handedOut},
 		{"OwnMac", ownMac},
+		{"OwnerRemovesHisMacDuringAPhone", ownerRemovesDuringPhone},
+		{"OwnerRemovesHisMacDuringABuild", ownerRemovesDuringBuild},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
 		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 	},

@@ -7,8 +7,8 @@
 // around what is pasted beside a word, and some fields refuse it.
 //
 // Standard input, a line for each: "text <its UTF-8 as hexadecimal digits>" or "key <number in the HID table 7>" for
-// enter, delete and the like, or "glass" for a phone that has lost its keyboard of glass. Standard output: "ready <its process number>", then
-// "done" for each line; "no: ..." and an end when it cannot type. The end of standard input ends it. It never says what it types.
+// enter, delete and the like. Standard output: "ready <its process number>", then "done" for each line; "no: ..." and an end when it cannot
+// type. The end of standard input ends it. It never says what it types.
 // The service for input events is made as tapflow (MIT) does it: THIRD_PARTY.md.
 
 import Foundation
@@ -32,7 +32,8 @@ func framework(_ path: String) -> UnsafeMutableRawPointer {
 // MARK: - The keyboard of glass
 
 /// iOS leaves it away for every app once somebody has used a key at a cable, unless these settings say no. With them it is
-/// there again after a tap on a field (measured with iOS 26.5; the first one alone did not do it).
+/// there again after a tap on a field (measured with iOS 26.5; the first one alone did not do it). Each key turns them back, a letter
+/// does not, so they are written after each key.
 func keepGlass() {
     _ = framework("PrivateFrameworks/TextInput.framework/TextInput")
     let shared = NSSelectorFromString("sharedPreferencesController")
@@ -102,11 +103,19 @@ func write(_ text: String) {
     }
 }
 
+let delete: UInt32 = 42
+
 /// Down and up with nothing between them: on a busy machine a pause could become long, and iOS repeats a key that is held.
+/// Delete goes in as its letter: fields and pages of the web hear the same, and the keyboard of glass stays where it is.
 func press(_ key: UInt32) {
-    give(makeKey(nil, mach_absolute_time(), 7, key, true, 0))
-    give(makeKey(nil, mach_absolute_time(), 7, key, false, 0))
+    if key == delete {
+        write("\u{8}")
+    } else {
+        give(makeKey(nil, mach_absolute_time(), 7, key, true, 0))
+        give(makeKey(nil, mach_absolute_time(), 7, key, false, 0))
+    }
     usleep(12_000)
+    if key != delete { keepGlass() }
 }
 
 // MARK: - What comes in
@@ -134,8 +143,6 @@ while let line = readLine() {
         write(text)
     } else if words.count == 2, words[0] == "key", let key = UInt32(words[1]) {
         press(key)
-    } else if line == "glass" {
-        keepGlass()
     } else {
         fail("a line that says nothing")
     }

@@ -5,6 +5,7 @@ import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
 import { googleSignInEnabled } from "@/lib/google-oauth";
 import { siteUrl } from "@/lib/hosts";
+import { landing, START } from "@/lib/landing";
 import { organizationButton } from "@/lib/organization";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
@@ -35,21 +36,21 @@ export default async function AccountPage({
 }) {
   const session = await auth();
   const { callbackUrl, error } = await searchParams;
+  const next = landing(callbackUrl);
 
   if (!session?.user) {
     async function signInWithGoogle() {
       "use server";
-      await signIn("google", { redirectTo: callbackUrl ?? "/" });
+      await signIn("google", { redirectTo: next });
     }
     async function signInWithOrganization() {
       "use server";
-      await signIn("organization", { redirectTo: callbackUrl ?? "/" });
+      await signIn("organization", { redirectTo: next });
     }
     async function signInWithEmail(formData: FormData) {
       "use server";
       const email = String(formData.get("email") ?? "");
       if (!email) return;
-      const next = callbackUrl ?? "/";
       const url = await afterMail(next, () =>
         signIn("nodemailer", { email, redirectTo: next, redirect: false }),
       );
@@ -64,7 +65,6 @@ export default async function AccountPage({
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
         signInWithEmail={signInWithEmail}
-        callbackUrl={callbackUrl}
         message={
           (invitedOnly ? closedMessage(error) : undefined) ?? signInMessage(error)
         }
@@ -78,8 +78,9 @@ export default async function AccountPage({
               sent={sent}
               sendCode={sendCode}
               // NextAuth signs nobody in for an address that is none.
-              signIn={signInWithCode.bind(null, callbackUrl && URL.canParse(callbackUrl, siteUrl()) ? new URL(callbackUrl, siteUrl()).href : "/")}
+              signIn={signInWithCode.bind(null, next === START ? next : new URL(next, siteUrl()).href)}
               anotherAddress={anotherAddress}
+              invitedOnly={invitedOnly}
             />
           ) : undefined
         }

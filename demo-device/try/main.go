@@ -200,16 +200,13 @@ func (v *visitor) run(app string, command []string) error {
 		v.results["own_app"] = answer
 		return v.over(ended)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"glass", v.glassStays}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
-		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"sides", v.sides}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"question", v.question}, {"net", v.net}, {"two_hands", v.twoHands}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
+		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"sides", v.sides}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"question", v.question}, {"net", v.net}, {"two_hands", v.twoHands}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"link", v.link}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"direct", v.direct}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},
 			{"start_again", v.again}, {"app_ends", v.appEnds}, {"ten_minutes", v.tenMinutes}, {"slow_line", v.slowLine}}...)
 	}
-	parts = append(parts, part{"glass", v.glassStays}) // only by name
-	if only := strings.Fields(os.Getenv("PARTS")); len(only) == 0 {
-		parts = parts[:len(parts)-1]
-	} else {
+	if only := strings.Fields(os.Getenv("PARTS")); len(only) > 0 {
 		parts = slices.DeleteFunc(parts, func(p part) bool { return !slices.Contains(only, p.name) })
 		slices.SortFunc(parts, func(a, b part) int { return slices.Index(only, a.name) - slices.Index(only, b.name) })
 	}

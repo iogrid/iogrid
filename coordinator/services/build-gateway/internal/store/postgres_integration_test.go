@@ -170,6 +170,7 @@ func TestAwayBefore(t *testing.T) {
 			{FinishedAt: ended(24 * time.Hour), Hold: &builds.Hold{AwaySeconds: new(300)}},
 			{FinishedAt: ended(-time.Second), Hold: &builds.Hold{AwaySeconds: new(4000)}},
 			{FinishedAt: ended(time.Hour), Hold: &builds.Hold{AwaySeconds: new(50000)}, WorkspaceID: name + "-other"},
+			{FinishedAt: ended(time.Hour), Hold: &builds.Hold{AwaySeconds: new(600000), End: builds.EndOwn}}, // free anyway
 			{FinishedAt: ended(time.Hour), Hold: &builds.Hold{}},
 			{FinishedAt: ended(time.Hour)},
 			{Status: builds.StatusRunning, Hold: &builds.Hold{Open: true}},

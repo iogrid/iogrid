@@ -241,9 +241,11 @@ type Hold struct {
 	NoAnswerSince *time.Time `json:"-"`
 	// Refused is why it gave nothing more to the last question, a code of internal/credit.
 	Refused string `json:"-"`
-	// AwaySeconds is how long nobody could use the phone (Service.NoLine). It is counted once, after
-	// the end, so that every call that closes the hold says the same.
-	AwaySeconds *int `json:"-"`
+	// CountsFrom and CountsUntil are the time of a phone that is paid, and AwaySeconds is how much of it
+	// nobody could use it (Phones). They are counted once, after the end, so that every call that closes
+	// the hold says the same.
+	CountsFrom, CountsUntil *time.Time `json:"-"`
+	AwaySeconds             *int       `json:"-"`
 
 	// Owner is the user whose Mac runs or ran the build, NoOwner when providers-svc does not know
 	// the Mac, and empty until it has answered: at the end of a build, at the first slice of a phone.
@@ -367,22 +369,31 @@ func (b *Build) Host() string {
 	return "Mac"
 }
 
-// BillableMinutes is the wall-clock duration the build occupied a provider,
-// rounded up to the nearest whole minute. Used by the metering hook. It is at least one,
+// BillableMinutes is the wall-clock duration the build occupied a provider, or that of a phone
+// from its first picture on (see counted), rounded up to the nearest whole minute. Used by the metering hook. It is at least one,
 // and never more than TimeoutSecs: what a Mac needs beyond that is not the customer's.
 //
 // Builds that never started bill zero. Builds that started but haven't
 // finished yet bill against "now" — useful for in-progress quota
 // projections, never recorded as a billing event.
+//
+// Once its hold is closed it is what was charged: a phone whose balance is used up runs some
+// seconds longer, until its machine has heard of it, and nobody pays for the minute they begin.
 func (b *Build) BillableMinutes(now time.Time) int64 {
 	if b.StartedAt == nil {
 		return 0
 	}
-	end := now
+	if b.Hold != nil && !b.Hold.Open && b.Hold.End == EndCharged && b.Hold.ChargedMinutes > 0 {
+		return int64(b.Hold.ChargedMinutes)
+	}
+	begin, end := *b.StartedAt, now
 	if b.FinishedAt != nil {
 		end = *b.FinishedAt
 	}
-	d := end.Sub(*b.StartedAt)
+	if h := b.Hold; h != nil && h.CountsFrom != nil && h.CountsUntil != nil {
+		begin, end = *h.CountsFrom, *h.CountsUntil
+	}
+	d := end.Sub(begin)
 	if b.Hold != nil && b.Hold.AwaySeconds != nil {
 		d -= time.Duration(*b.Hold.AwaySeconds) * time.Second
 	}

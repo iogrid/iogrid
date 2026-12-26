@@ -12,36 +12,23 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "Pricing — residential proxy by the gigabyte",
-  description: `Residential proxy at ${PRODUCTS.proxy.price}. Pay with USD, USDC, or $GRID.`,
+  title: "Pricing — by the minute, by invitation",
+  description: `A phone in the browser or an iOS build, by invitation: ${PRODUCTS.phones.price}. ${TEST_NETWORK}`,
 };
 
-/**
- * Customer pricing — folded from marketing/app/pricing/page.tsx into
- * web/'s design system during EPIC #422 Phase 3. The tiers are a
- * 4-column grid matching the apex landing's Pillars rhythm.
- */
-const FEATURES: Record<string, string[]> = {
-  [PRODUCTS.proxy.page]: [
-    "Residential IPs across 195+ countries",
-    "Per-byte category labels in audit log",
-    "Session stickiness up to 30 minutes",
-    "Geo-targeted at country and city level",
-    "SOCKS5 + HTTP CONNECT",
-  ],
-};
-
-const VOLUME = [
-  { spend: "$0 - $500", discount: "List price", includes: "Standard support, audit log" },
-  { spend: "$500 - $5,000", discount: "10% off", includes: "Priority email, custom geo-targeting" },
-  { spend: "$5,000 - $50,000", discount: "20% off", includes: "Named contact, SLA, slack channel" },
-  { spend: "$50,000+", discount: "Custom", includes: "Dedicated pool, custom contract" },
-];
-
+/** What each kind of work costs. What is not open has no price here (content/products.ts). */
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
-    q: "How do I pay for a build?",
+    q: "How do I pay?",
     a: `From a balance that you fill in advance, through Ping: 1 GRID costs ${GRID_PRICE}. ${TEST_NETWORK}`,
+  },
+  {
+    q: "Which minutes of a phone do I pay?",
+    a: "Each started minute from the moment your phone is there until you press Pause, also when you close the page. Its start costs nothing, and neither does a paused phone.",
+  },
+  {
+    q: "What happens when my balance is empty?",
+    a: "The phone is paused by itself. It stays, and you open it again when you have filled the balance.",
   },
 ];
 
@@ -50,65 +37,12 @@ export default function PricingPage() {
     <MarketingShell>
       <PageHero
         eyebrow="Pricing"
-        title="Pay per byte."
-        subtitle={
-          <>
-            No annual contracts. No SDR calls. The list price applies from the
-            first byte, with volume discounts on the way up. Pay with USD, USDC,
-            or $GRID.
-          </>
-        }
+        title="Pay by the minute."
+        subtitle={`${CLOSED} There is no monthly fee, and starting a phone costs nothing.`}
       />
 
-      <section id="tiers" className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-6 py-16">
-          <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-2 lg:grid-cols-4">
-            {ALL_PRODUCTS.map((p) => (
-              <Card key={p.page} product={p} />
-            ))}
-          </div>
-          <p className="mt-6 text-xs text-muted-foreground">
-            {CLOSED} The proxy is priced in USD: USDC payments are list price,
-            $GRID payments are 20% off. Stripe Tax handles your local VAT.
-          </p>
-        </div>
-      </section>
-
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-3xl px-6 py-16">
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Volume discounts
-          </h2>
-          <div className="mt-6 overflow-hidden rounded-lg border border-border">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Monthly spend
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Discount
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    Includes
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border bg-background">
-                {VOLUME.map((row) => (
-                  <tr key={row.spend}>
-                    <td className="px-4 py-3 text-foreground">{row.spend}</td>
-                    <td className="px-4 py-3 text-foreground">{row.discount}</td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.includes}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+      <Cards id="tiers" title="What you can use today" products={ALL_PRODUCTS.filter((p) => "price" in p)} />
+      <Cards title="What comes later" products={ALL_PRODUCTS.filter((p) => !("price" in p))} />
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
@@ -133,37 +67,46 @@ export default function PricingPage() {
   );
 }
 
+function Cards({ id, title, products }: { id?: string; title: string; products: Product[] }) {
+  return (
+    <section id={id} className="border-b border-border">
+      <div className="mx-auto max-w-5xl px-6 py-16">
+        <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          {title}
+        </h2>
+        <div
+          className={`mt-8 grid gap-px overflow-hidden rounded-lg border border-border bg-border ${
+            products.length === 3 ? "md:grid-cols-3" : "md:grid-cols-2"
+          }`}
+        >
+          {products.map((p) => (
+            <Card key={p.page} product={p} />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Card({ product }: { product: Product }) {
-  const onSale = product.state === "available";
-  const planned = product.state === "planned";
-  const features = FEATURES[product.page];
+  const open = "price" in product;
   return (
     <div className="flex flex-col gap-4 bg-background p-8">
-      <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+      <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
         {product.name}
-      </h2>
+      </h3>
       <p className="text-2xl font-semibold tracking-tight text-foreground first-letter:uppercase">
-        {planned ? product.state : product.price}
+        {open ? product.price : product.state}
       </p>
       <p className="text-sm leading-relaxed text-muted-foreground">
-        {onSale || planned ? null : `By invitation. `}
+        {open ? `By invitation. ` : null}
         {product.summary}
       </p>
-      {features ? (
-        <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-          {features.map((f) => (
-            <li key={f} className="flex items-start gap-2">
-              <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-foreground/40" />
-              <span>{f}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
       <Link
-        href={onSale ? "/customer" : product.page}
+        href={product.page}
         className="mt-auto inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
       >
-        {onSale ? "Get an API key" : planned ? `${product.name}: our plan` : "How it works"}
+        {product.name}: {open ? "how it works" : "our plan"}
       </Link>
     </div>
   );

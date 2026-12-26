@@ -11,14 +11,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
 import { buildsSince, countOf, earnedSince } from "@/lib/earnings";
+import { NOTHING_RUNS, notBooked, runningNow } from "@/lib/running";
 import { useFresh, useWhileSeen } from "@/lib/use-while-seen";
 import { formatLedgerGrid, formatMoment } from "@/lib/format";
+import { WHEN_YOU_EARN, whyNothing, type WhyNothing } from "@/lib/why-nothing";
 import type {
   EarningBuild,
   GetCurrentStateResponse,
   OwnerEarnings,
   OwnerWallet,
   ProviderDashboard,
+  RunningNow,
 } from "@/lib/types";
 
 const DASHBOARD = "/api/v1/provide/dashboard";
@@ -44,6 +47,7 @@ async function loadMachines(): Promise<{ dash: ProviderDashboard; states: States
 export function ProvideOverview() {
   const [machines, setMachines] = React.useState<Awaited<ReturnType<typeof loadMachines>> | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
+  const [changes, changed] = React.useReducer((n: number) => n + 1, 0);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -68,7 +72,7 @@ export function ProvideOverview() {
       cancelled = true;
       if (timerId !== null) clearInterval(timerId);
     };
-  }, []);
+  }, [changes]);
 
   if (!machines) {
     return err ? (
@@ -84,10 +88,21 @@ export function ProvideOverview() {
   if (machines.dash.has_provider === false) {
     return <ProviderEmptyState subtitle={PROVIDER_EMPTY_OVERVIEW_SUBTITLE} />;
   }
+  // The same list each time while nothing runs: then the ledger is not asked more often.
+  const running = machines.dash.running?.length ? machines.dash.running : NOTHING_RUNS;
   return (
     <div className="space-y-6">
-      <Money>
-        <PairedMachinesCard providers={machines.dash.providers} states={machines.states} />
+      <Money
+        running={running}
+        whyNot={(today) => whyNothing(machines.dash.providers ?? [], machines.states, machines.dash.macs, today, running)}
+      >
+        <PairedMachinesCard
+          providers={machines.dash.providers}
+          states={machines.states}
+          macs={machines.dash.macs}
+          running={running}
+          onChange={changed}
+        />
       </Money>
     </div>
   );
@@ -98,43 +113,83 @@ export function ProvideOverview() {
  * sums and his next step, then the machines, then what ran last. A number that did not
  * arrive is a dash.
  */
-function Money({ children }: { children: React.ReactNode }) {
+function Money({
+  running,
+  whyNot,
+  children,
+}: {
+  running: RunningNow[];
+  /** Why nothing was earned with what ran today. */
+  whyNot: (today: EarningBuild[]) => WhyNothing | undefined;
+  children: React.ReactNode;
+}) {
   const { value: sums } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
   const { value: wallet } = useFresh<OwnerWallet>("/api/v1/provide/earnings/wallet");
-  const [today, setToday] = React.useState<{ midnight: number; builds: EarningBuild[] } | null>(null);
+  // `running` is what ran just before the ledger was asked for these builds. So one that has ended
+  // since is in the ledger when it goes from there, and the sum does not jump back.
+  const [today, setToday] = React.useState<{
+    midnight: number;
+    builds: EarningBuild[];
+    running: RunningNow[];
+  } | null>(null);
+  const turn = React.useRef(0);
   const [failed, setFailed] = React.useState(false);
   useWhileSeen(
     React.useCallback(() => {
       const midnight = new Date().setHours(0, 0, 0, 0); // of the day it is now: the page may stay open
+      const mine = ++turn.current;
       buildsSince(midnight).then(
         (builds) => {
-          setToday({ midnight, builds });
+          if (mine !== turn.current) return;
+          setToday({ midnight, builds, running });
           setFailed(false);
         },
-        () => setFailed(true),
+        () => {
+          if (mine === turn.current) setFailed(true);
+        },
       );
-    }, []),
+    }, [running]),
   );
 
   const known = today?.builds;
+  const soFar = today && sums ? notBooked(today.running, sums.share, today.builds) : 0;
+  const line = runningNow(running, sums?.share);
+  const earned = today ? Number(earnedSince(today.builds, today.midnight)) + soFar : null;
+  // With what is not booked yet, as today's sum. The two come from two calls: never less than today.
+  const inAll = sums ? Math.max(Number(sums.earned.amount) + soFar, earned ?? 0) : 0;
+  // A phone of a customer that runs has earned, or does so any moment.
+  const nothing =
+    today && earned === 0 && running.every((r) => r.own)
+      ? whyNot(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight))
+      : undefined;
   const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
 
   return (
     <>
+      {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatsCard
-          label="Earned today"
-          value={today ? formatLedgerGrid(earnedSince(today.builds, today.midnight)) : "—"}
+          label={soFar > 0 ? "Earned today, so far" : "Earned today"}
+          value={
+            earned === null ? "—" : formatLedgerGrid(String(earned))
+          }
           hint={
             today
-              ? countOf(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight).length)
+              ? countOf(ranToday(today)) +
+                (soFar > 0 ? `, ${formatLedgerGrid(String(soFar))} of it not booked yet` : "")
               : undefined
           }
         />
         <StatsCard
           label="Earned in all"
-          value={sums ? formatLedgerGrid(sums.earned.amount) : "—"}
-          hint={sums ? countOf(sums.earned.builds) : undefined}
+          value={sums ? formatLedgerGrid(String(inAll)) : "—"}
+          hint={
+            sums
+              ? countOf(sums.earned.builds) +
+                (soFar > 0 ? `, and ${formatLedgerGrid(String(soFar))} not booked yet` : "")
+              : undefined
+          }
         />
         <StatsCard
           label="Not paid out yet"
@@ -148,7 +203,24 @@ function Money({ children }: { children: React.ReactNode }) {
         />
       </div>
 
-      {wallet && !wallet.wallet ? (
+      <section className="space-y-3 text-sm">
+        {nothing ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4">
+            <p className="min-w-0 max-w-2xl break-words">
+              <span className="font-medium">Nothing earned today.</span> {nothing.why}
+            </p>
+            {nothing.step === "add" ? (
+              <Button asChild>
+                <Link href="/onboard">Add a machine</Link>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        <p className="text-muted-foreground">{WHEN_YOU_EARN}</p>
+      </section>
+
+      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. */}
+      {wallet && !wallet.wallet && !(nothing?.step && Number(unpaid) === 0) ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
           <p>
             <span className="font-medium">Your next step: connect a wallet.</span>{" "}
@@ -177,8 +249,9 @@ function Money({ children }: { children: React.ReactNode }) {
               className="flex flex-wrap items-baseline justify-between gap-x-4 p-3"
             >
               <span>
-                {b.running ? "Phone, running for" : "Build or phone,"} {b.minutes} minute
+                {b.running ? "Phone, still running," : "Build or phone,"} {b.minutes} minute
                 {b.minutes === 1 ? "" : "s"}
+                {b.running ? " booked" : ""}
                 <span className="block text-xs text-muted-foreground">
                   {formatMoment(b.closed_at)}
                 </span>
@@ -199,6 +272,12 @@ function Money({ children }: { children: React.ReactNode }) {
       </section>
     </>
   );
+}
+
+/** How many ran today, one that runs and is booked in part only once. */
+function ranToday({ midnight, builds, running }: { midnight: number; builds: EarningBuild[]; running: RunningNow[] }) {
+  const booked = builds.filter((b) => Date.parse(b.closed_at) > midnight);
+  return new Set([...booked, ...running].map((b) => b.build_id)).size;
 }
 
 function waitsFor(sums: OwnerEarnings): string {

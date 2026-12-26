@@ -415,7 +415,7 @@ func (s *Postgres) AwayBefore(ctx context.Context, workspaceID string, from, to 
 	var seconds int64
 	err := s.pool.QueryRow(ctx, `
 SELECT COALESCE(sum((credit->>'away_seconds')::bigint), 0)::bigint FROM build_gateway_builds
- WHERE workspace_id = $1 AND submitted_at < $3 AND status IN `+terminalStatuses+` AND credit ? 'away_seconds'
+ WHERE workspace_id = $1 AND submitted_at < $3 AND status IN `+terminalStatuses+` AND credit ? 'away_seconds' AND credit->>'end' IS DISTINCT FROM 'own'
    AND (record->>'finished_at')::timestamptz > $2 AND (record->>'finished_at')::timestamptz <= $3`, workspaceID, from, to).Scan(&seconds)
 	if err != nil {
 		return 0, fmt.Errorf("build: away before: %w", err)
@@ -434,6 +434,8 @@ type persistedHold struct {
 	Slice         int        `json:"slice,omitempty"`
 	NoAnswerSince *time.Time `json:"no_answer_since,omitempty"`
 	Refused       string     `json:"refused,omitempty"`
+	CountsFrom    *time.Time `json:"counts_from,omitempty"`
+	CountsUntil   *time.Time `json:"counts_until,omitempty"`
 	AwaySeconds   *int       `json:"away_seconds,omitempty"`
 
 	Owner string `json:"owner,omitempty"`
@@ -541,6 +543,14 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  WHERE workspace_id = $1 AND status = 'succeeded' AND job ? 'artifacts'
    AND NOT job ?| ARRAY['demo_id', 'purging', 'purged_at']
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
+}
+
+// ListRunningOn implements Store.
+func (s *Postgres) ListRunningOn(ctx context.Context, providerIDs []string) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE status = 'running' AND record->>'provider_id' = ANY($1::text[])
+ ORDER BY submitted_at DESC`, providerIDs)
 }
 
 func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {

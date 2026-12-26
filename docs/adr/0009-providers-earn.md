@@ -91,6 +91,30 @@ changed setting never moves an earning that exists. It is there for a refund and
 
 *Rejected:* the wallet of the sign-in as destination (a person never said that he wants his money there, and that text never said it). A link in the mail that undoes the change (a secret in a mail; the page behind the login does the same). An address typed in without proof.
 
+#### 5.1 A wallet that is connected with Ping
+
+Whoever has Ping connects its wallet without an extension of a browser, an owner on Earnings and a customer on Billing. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
+one account, and the payer reads its signature again. Nobody needs one: tokens are kept here without it.
+
+1. **The ask.** The page gets 32 random characters, tied to the login, good for 10 minutes and for one wallet. They stand in a link that opens Ping: a button on a phone, a code to scan on a computer. The page also gets an **id** that
+   never stands in the link. A new ask ends the one before it. Asking needs a sign-in not older than five minutes, as in point 3 above.
+2. **The proof** comes from Ping to `POST /api/v1/wallet-proofs`, without a login: `ask`, `network`, `address`, `message`, `signature`. The ledger looks in this order: is the ask ours, young enough by our clock and without another wallet; is the
+   message, letter for letter, the text that we make from address, ask, our own site and the two times in it ("Sign In With Solana"; the clock of a phone can be wrong, so the times are not judged); is the signature good for this address. One row lock
+   holds the look and the writing together. The answers: 200, also for the same wallet again · 404 unknown · 410 too old · 409 another wallet was first · 400 no proof. It is always our own answer, never a redirect.
+3. **The yes.** Now the wallet is *proven, not connected*. Whoever sees a code on a screen can answer it with a wallet of his own, and the money would go to him. So the browser that made the ask, still signed in, shows the first four and the last four
+   characters, which the person finds in Ping too, and asks (a wallet with the same last four alone is soon made). "No, this is not my wallet" throws the ask away. Only the login with the id can say yes, within 10 minutes. Without the yes nothing goes into the table of the wallets, and what was proven is deleted after an hour.
+4. **Never a sign-in.** The proof opens no account and no session: else somebody could send a person a code from his own browser, and that person would be in it.
+5. **Disconnect** ends a wallet, any wallet, at once and also while it waits. None comes back in its place. A payout that is not signed yet comes back to the owner; one that is signed runs to its end.
+6. The signed message is kept beside the wallet (`payout_wallet_message`), because its two times cannot be made again. The payer checks a wallet with a message by that text and every other one by the text of point 2 above.
+
+The part of the link before its `?` is the setting `IOGRID_PING_CONNECT`. Without it the pages do not speak of Ping; what is connected stays, and can be disconnected.
+
+*Patterns:* challenge and response; confirmation in the browser that began it, against a wallet that somebody else puts in its place; the first writer wins under a row lock; a public route that is limited by caller and by ask.
+*Rejected:* to connect on the proof alone (point 3). The ask as the only secret of the page: it is on the screen and in the camera of whoever stands behind. A list of connected wallets at Ping (two truths). A second table for wallets of customers (two waits, two undos, and the
+payer would have to know both).
+
+*Known limit:* a wallet serves one account for good (point 5 of section 5), here too. Whoever answers a code that is not from his own page sends nothing and loses nothing, but once the one who made it says yes, that wallet cannot be connected to his own account any more.
+
 ### 6. The payout
 
 | | |
@@ -166,6 +190,8 @@ An owner who is paid at its end would wait for weeks, or for ever. So:
 that this record says of a build holds for a part: its own minutes and charge, 85 %, the moment from which it can be paid, one payout at a time (the unique index is now on build **and** part). A phone of 40 days is paid out like many small builds, on the test network every few minutes.
 
 - **What is charged** is what `build-gateway` measured since the start, in full minutes, less what was charged before. The number only grows: a renewal that is repeated, comes late or says less charges nothing and earns nothing. Never more than what was reserved, so the customer's credit covers every part, and a payout is always covered by a charge.
+- **A phone counts from its first picture until somebody ends it,** for the bill of the customer and for the earning alike: the 85 % are always taken from the minutes that the customer
+  pays. While the machine starts, a minute for Android and two for an iPhone, and while it stops, nobody pays and nobody earns ([ADR 0004](./0004-paying-for-builds.md), section 4).
 - **Time without a line** to the phone is not charged, and so not earned, as far as it is free ([ADR 0004](./0004-paying-for-builds.md), section 4). `build-gateway` leaves it out of the minutes that it sends with a slice, and says it at the close as `idle_seconds`. A gap of which it hears only after a slice has charged it stays charged.
 - **Whose Mac:** the first charged slice fixes the Mac. A slice or a close that names another one charges nothing more and raises an alarm. Its owner is asked for once for each phone, at the first slice, and kept: when the Mac changes hands while the phone runs, the whole phone belongs to him who owned it then, and the next phone to the new one.
 - **The close** charges the rest, with the last started minute. One that says less than the slices did takes nothing back, and one that says nothing keeps what they charged.
@@ -186,6 +212,8 @@ A Mac with two phones that never stop writes about 105,000 rows in a year. They 
 | **S** | A Mac or a customer claims to be somebody's Mac | the owner comes from `build-gateway`, which reads it from the pairing; `close` takes no other caller |
 | | A thief of a login enters his wallet | second sign-in, wait, mail, undo |
 | | Another site lets an owner sign our text | the text names the site on which it may be signed, and tells him so |
+| | Somebody else answers the code on an owner's screen | proven is not connected: the page that made the code shows the first four and the last four characters and asks (5.1) |
+| | Proofs are sent in masses, or asks are guessed | 62 to the power of 32 asks, 10 minutes; 60 proofs for a caller in 10 minutes and 10 for an ask in a minute; 4 KB at most |
 | **T** | A row in `owner_payout` is forged by whoever takes over `billing-svc` | what it can take is limited: the paying service checks builds, wallet signature and its own limits. Whole false builds it can still invent, up to the limit of a day: "Before real money" |
 | | An earning is raised or moved to another owner | immutable by trigger, the share is a check of the database |
 | | A slice is sent twice, late, or with more minutes than were reserved | the minutes only grow and end at what was reserved; build and part are the key |
@@ -193,6 +221,7 @@ A Mac with two phones that never stop writes about 105,000 rows in a year. They 
 | **R** | "I never got it" | every payout shows its builds and the signature that anyone can look up |
 | | "I did not stop him" | a stop, a refund and a freeze keep who and why for ever |
 | **I** | A provider learns who his customers are | his page shows the build's number, minutes and amount; no workspace, no name, no app |
+| | An ask gets into a log, and somebody answers it from there | no log has it, nor what came with it; and the yes shows whose wallet it is |
 | | The key leaks | one pod, one file, no shell, no way in; a wallet with a few days in it; never in a log |
 | **D** | Many small payouts eat the fees; a node lies or is silent | the smallest payout; no answer means wait, never pay again |
 | | An owner closes his token account after every payout and keeps the rent, or sets a new wallet each time | rent once for a wallet, once in 30 days for an owner, a limit of the day for all |
@@ -224,6 +253,7 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
+| f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on Earnings and Billing, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
 | e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
 
 ## Consequences
@@ -233,5 +263,6 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 - With the strict settings of real money a provider with little work waits long for his first 10 GRID. On the test network the GRID arrives within about half an hour.
 - A refund after the payout costs us. For a phone that is the greater part of it, because its owner is paid while it runs.
 - `billing-svc` with migration 0019 goes in first, then `payout-svc`, then `build-gateway` with the new fields. Until the last one a phone earns at its end, as before.
+- `billing-svc` with migration 0020 goes in first, then `payout-svc`, then `gateway-bff` and the website. A `payout-svc` from before does not know the text of Ping: it raises "its owner did not sign for the wallet" and lets that payout wait.
 
 **Status:** Accepted

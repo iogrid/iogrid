@@ -89,6 +89,22 @@ the slice is never visible as a limit.
 - **Once:** each slice has a number, and `billing-svc` answers a repeated one with the hold as it stands. `minutes` in the call is
   what the hold covers in all, so a lost answer adds nothing twice. A number that is left out is refused.
 - **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
+- **It counts from the moment in which the phone is there** (26 December 2026), and not from the begin of its machine: a customer paid two minutes for 38 seconds,
+  because an Android phone takes a minute to start and an iPhone two. *There* is its first picture (`picture_at`), the first thing that a visitor sees. The hello of
+  our program in the machine comes before the phone starts, so it says nothing about that. It counts until somebody ends the phone, not until its machine has
+  stopped. The slices, the end of the credit, `max_minutes`, the balance, the charge, the usage page and what the owner of the Mac earns take this one time from
+  one function (`counts`), so no two of them differ. At the end it is stored once and said again as it is. A phone that never shows a picture costs nothing. One
+  whose Mac is lost before that is started by the next Mac, free as well; after it the phone is over, and the next opening is a new start. Up to 10 minutes are held
+  from the order on, so a start without credit is still refused, and the first slice is asked for 5 minutes after the picture. A build works from its first second,
+  so for builds nothing changes.
+  *A free start is no way to a free Mac:* the place, the held credit and the 15 minutes for a start limit one phone, and nothing limited how often. So in
+  24 hours the starts of a workspace, and of a person, may take an hour longer than they had phones (`429 too_many_starts`). A start that failed before our program
+  was there is our own fault and does not count. One that failed after it counts for five minutes at most, so twelve a day: behind it is mostly a slow Mac, and who only
+  waited must not be locked out for a day. Its price is an app that keeps its picture away: that has a Mac for up to three hours a day instead of one. Visitors of links
+  have such an hour of their own: a stranger with a link must not shut its maker out of his phones. He can shut the links of that maker for a day, by opening one
+  about 32 times and ending it before it is there. That costs the maker no tokens, and is accepted: before, the same stranger could spend his tokens.
+  *Rejected:* the hello of our program (it costs him the start); a price for a start (nobody asks for one, and the owner of the Mac would earn with slow starts);
+  a number of starts a day (it hits who uses many phones for real); a free minute or two (a guess, and wrong for each platform).
 - **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
   ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)). The end charges the
   rest, so that all together are the started minutes of section 5.
@@ -98,7 +114,7 @@ the slice is never visible as a limit.
   fault of our own service is neither. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so at
   risk is only what there is no credit for by then, at most 720 GRID a phone. A **new** phone without an answer is refused, as any order.
 - **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
-  about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
+  about 5 minutes after its first picture, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
 - **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
   nobody can use it then. That time costs nothing, **up to 20 minutes and a twentieth of the time that the phone runs, all its gaps
@@ -232,7 +248,9 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    "Being confirmed" stands there only when Ping says that the money is on its way; before that it is "not paid yet", with the way
    to the payment. An owner or admin cancels an order that nobody has paid: Ping ends the payment first, and only then the page
    stops showing it. Money that comes after all is credit like any late one. **On a device without a session** the way back leads to
-   `/payment`: it thanks, offers the sign-in, and is the same for every address, so it tells nobody whether an order exists.
+   `/payment`: it thanks, offers the sign-in, and says whether the tokens are in the balance or the payment is still being checked.
+   The two ids of the address are what it asks with. Nobody can guess them, only both together find an order, and the answer is its
+   state and its number of tokens; for any other address the page has the same general words.
 5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
    of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
    from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
@@ -334,8 +352,10 @@ changes them every week makes wrong; a service that hands them out, which all ot
   money the website shows the user's own signed login instead of a user id.
 - **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
   started minute of what runs. Website: the same number, which goes down while a build or a phone runs, and history, with the
-  id, minutes and charge of each build; the tool shows the rest. Operator: balances, old holds, grant, takeback, money from
-  our wallet, refund, freeze.
+  id, minutes and charge of each build; the tool shows the rest. The ledger has an entry for a phone or a build only at its end, so the
+  history begins with a line for each that runs (`runs` of `GET /v1/builds/credit`): with them the entries come to the balance at every moment. The
+  page has the 50 newest entries, so on a long account the older ones are missing from that sum.
+  Operator: balances, old holds, grant, takeback, money from our wallet, refund, freeze.
 - **Every day** `billing-svc` compares entries with balances, and `reserved` with the open holds; a difference is an alarm.
 - **An alarm** is a row at the top of the operator's page until somebody closes it, and a mail to the operators' address
   (setting). The daily report is the same mail. A line in the log is no alarm: nobody reads it.

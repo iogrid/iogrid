@@ -23,14 +23,12 @@ test.describe("Public marketing routes", () => {
   }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
 
-    // EPIC #422 restoration (PR #445): hero h1 reads
-    // "The mesh that shows you every byte." Restored verbatim from
-    // pre-#428 marketing-rich/Hero.
+    // What a customer can use comes first, what an owner of a machine gets after it.
     await expect(
-      page.getByRole("heading", {
-        name: /the mesh that shows you every byte/i,
-        level: 1,
-      }),
+      page.getByRole("heading", { name: "Your app on a phone, in your browser.", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "The mesh that shows you every byte.", level: 2 }),
     ).toBeVisible();
 
     // The restored Nav surfaces marketing-rich product anchor links.
@@ -40,14 +38,10 @@ test.describe("Public marketing routes", () => {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
 
-    // Hero CTAs after restoration:
-    //   1. Primary   → /providers ("Become a provider")
-    //   2. Secondary → /pricing   ("Buy services")
+    // The two ways from here: a customer's and a provider's.
+    await expect(page.getByRole("link", { name: "See how it works" })).toHaveAttribute("href", "/customers");
     await expect(
       page.getByRole("link", { name: /become a provider/i }).first(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: /buy services/i }),
     ).toBeVisible();
   });
 

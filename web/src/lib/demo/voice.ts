@@ -9,6 +9,8 @@ import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
  * on the page is the same for both, and stands in words.ts.
  */
 export interface Voice {
+  /** What its owner calls the phone. Without it the phone has the name of its app. */
+  name?: string;
   /** The button that stops the phone, and the question behind it. */
   end: string;
   question: { title: string; text: string; yes: string };
@@ -22,6 +24,12 @@ export interface Voice {
   looks: string;
   /** Behind "This phone ends in about 5 minutes: ". */
   because: Record<string, string>;
+  /** Where whoever pays for it buys tokens. It opens beside the phone, so that this stays. */
+  buy?: string;
+  /** What it has used so far, in the menu. */
+  used?: React.ReactNode;
+  /** Over the picture that stands still: the page has lost its line, and the phone goes on. */
+  cut: string;
   /** The end was wanted. It is over when the service says so, and until then the phone runs and somebody pays. */
   ending: {
     /** The title of the tab. */
@@ -57,6 +65,7 @@ export const VISITOR: Voice = {
   starts: "Your demo is starting",
   looks: "We are looking for your demo.",
   because: ENDS_BECAUSE,
+  cut: "No connection. The demo goes on, and we are trying again.",
   ending: {
     title: "Ending the demo",
     now: "We are ending the demo.",

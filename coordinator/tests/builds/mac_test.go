@@ -64,18 +64,7 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 	write(t, m.dir, "calls", "")
 	write(t, m.dir, "free-gb", "500")
 
-	code, body := call(t, http.DefaultClient, "POST", w.providers.url()+"/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken",
-		w.serviceToken, `{"ownerUserId":{"value":"`+m.owner.id+`"}}`)
-	var pairing struct{ PairingToken string }
-	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
-		t.Fatalf("pairing token: %d %s", code, body)
-	}
-	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", w.api)
-	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
-	if id == nil {
-		t.Fatalf("pair: %s", paired)
-	}
-	m.id = id[1]
+	m.pair(t)
 	m.run(t, "--ios-runner", "tart", "--ios-max-builds", strconv.Itoa(builds), "configure")
 
 	// Several run on this host.
@@ -104,6 +93,23 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 		t.Fatal(err)
 	}
 	return m
+}
+
+// pair puts the Mac into the account of its owner, with a new code.
+func (m *mac) pair(t *testing.T) {
+	t.Helper()
+	code, body := call(t, http.DefaultClient, "POST", m.w.providers.url()+"/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken",
+		m.w.serviceToken, `{"ownerUserId":{"value":"`+m.owner.id+`"}}`)
+	var pairing struct{ PairingToken string }
+	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
+		t.Fatalf("pairing token: %d %s", code, body)
+	}
+	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", m.w.api)
+	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
+	if id == nil {
+		t.Fatalf("pair: %s", paired)
+	}
+	m.id = id[1]
 }
 
 func (m *mac) command(args ...string) *exec.Cmd {
@@ -162,7 +168,7 @@ func (m *mac) start(t *testing.T) {
 	eventually(t, "iogridd to run", func() bool { return m.command("status").Run() == nil })
 }
 
-// switchOff ends everything on the Mac without a word.
+// switchOff ends everything on the Mac without a word, also in its virtual machines.
 func (m *mac) switchOff() {
 	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
 	_ = m.cmd.Wait()
@@ -192,15 +198,17 @@ func (m *mac) call(t *testing.T, method, path, body string) (int, string) {
 // trust marks the Mac as trusted until the end of the test.
 func (m *mac) trust(t *testing.T) {
 	t.Helper()
-	set := func(trusted bool) {
-		code, body := call(t, http.DefaultClient, "PUT", m.w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", m.w.serviceToken,
-			fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, trusted, admin))
-		if code != 200 {
-			t.Fatalf("trust: %d %s", code, body)
-		}
+	m.trusted(t, true)
+	t.Cleanup(func() { m.trusted(t, false) })
+}
+
+func (m *mac) trusted(t *testing.T, is bool) {
+	t.Helper()
+	code, body := call(t, http.DefaultClient, "PUT", m.w.providers.url()+"/internal/v1/providers/"+m.id+"/build-trust", m.w.serviceToken,
+		fmt.Sprintf(`{"trusted":%v,"by":"%s","reason":"test"}`, is, admin))
+	if code != 200 {
+		t.Fatalf("trust: %d %s", code, body)
 	}
-	set(true)
-	t.Cleanup(func() { set(false) })
 }
 
 // ofABuild is a call that makes the virtual machine of a build. An image gets copies too, when

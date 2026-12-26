@@ -108,6 +108,9 @@ docs-site/public/og-default.png
 docs-site/public/openapi.yaml
 docs-site/*.tsbuildinfo
 
+# Python writes these beside each script it has run.
+__pycache__/
+
 # Customer SDKs — build outputs only; sources are committed.
 sdks/typescript/node_modules/
 sdks/typescript/dist/

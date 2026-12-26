@@ -262,7 +262,7 @@ func TestEarn_OnHisOwnMac(t *testing.T) {
 			if h.Open || h.Charged != 0 || h.Earned != nil || h.Slice != c.slices || b.Hold.Open || b.Hold.End != "" {
 				t.Errorf("while it runs: %+v, the build has %+v", h, b.Hold)
 			}
-			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); got != want {
+			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); !reflect.DeepEqual(got, want) {
 				t.Errorf("while it runs he has %+v, want %+v", got, want)
 			}
 			e.report(t, id, builds.StatusSucceeded, 0)
@@ -362,7 +362,7 @@ func TestEarn_ItsMacIsGone(t *testing.T) {
 	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); !reflect.DeepEqual(got, want) {
 		t.Errorf("he has %+v, want %+v", got, want)
 	}
 	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5)}) {
@@ -387,7 +387,7 @@ func TestEarn_ItsMacStops(t *testing.T) {
 	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5), part(0, 4)}) {
 		t.Errorf("at its end: %+v", h)
 	}
-	if got, want := e.balance(t), (builds.Balance{Balance: have - 9*credittest.Price, Available: have - 9*credittest.Price, Prices: prices}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: have - 9*credittest.Price, Available: have - 9*credittest.Price, Prices: prices}); !reflect.DeepEqual(got, want) {
 		t.Errorf("he has %+v, want %+v", got, want)
 	}
 }

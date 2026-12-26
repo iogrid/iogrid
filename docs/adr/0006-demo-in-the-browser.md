@@ -138,6 +138,7 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `no_credit` | the one who pays has no credit for more: his balance is used up, his workspace is frozen or his key revoked ([ADR 0004](./0004-paying-for-builds.md), section 4). The page is told about 5 minutes ahead |
 | `time_over` | only when the maker has set it for this link: so many minutes for one phone. The page is told a minute ahead |
 | `interrupted` | the pod with the session is gone, and the device cannot come back: a program of before section 13. Or nobody could say for a day whether there is credit |
+| `moving` | an operator ended it before he updated or switched off its Mac ([runbook 7.6](../RUNBOOKS.md#76-demos-in-the-browser)) |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when
@@ -201,6 +202,7 @@ All are settings. In one transaction under one lock, so two starts do not both g
 | starts in a row without a picture, on a Mac | 3, then the link has ended | `410 app_does_not_start` |
 | open demos per link | 1 | `409 already_running` |
 | open demos per workspace, and per person who made their links | 2 | `429 too_many_for_workspace` |
+| what the starts of a workspace, and of a person, may take in 24 hours beyond the time that they had phones; a start is free, and one that fails counts for 5 minutes at most | an hour | `429 too_many_starts` |
 | open demos in all, those that wait included | 20 | `503 busy` |
 | **orders of demos at a time** | 1 | the visitor waits in the line and sees his place among the visitors |
 | orders of demos while one Mac is connected | behind every build that waits (`workloads-svc`) | the visitor reads how many builds are before him |

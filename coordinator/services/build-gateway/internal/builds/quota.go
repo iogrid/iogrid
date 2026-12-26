@@ -55,31 +55,71 @@ type Quota struct {
 	Until *time.Time
 	// Over: it must end now. NoAnswer says that billing-svc is the reason, and not the credit.
 	Over, NoAnswer bool
-	// Away is the time without a line until now that costs nothing (awayFor). Every end that is
+	// Away is the time without a line until now that costs nothing (counts). Every end that is
 	// counted in minutes comes so much later.
 	Away time.Duration
 }
 
 func (b *Build) endless() bool { return b.TimeoutSecs == NoTimeLimit }
 
-// awayFor is how long nobody could use the phone b until now, or until it ended, as far as that is
-// free: what is longer is charged like any other time, and ends nothing by itself. In whole seconds,
-// as billing-svc is told it, and a begun one counts for the customer.
-func (s *Service) awayFor(ctx context.Context, b *Build, now time.Time) (time.Duration, error) {
-	if b.Hold != nil && b.Hold.AwaySeconds != nil {
-		return time.Duration(*b.Hold.AwaySeconds) * time.Second, nil
+// counted is the time of a build or a phone that is paid. Its slices, its end, the balance, the charge, what the owner of the
+// Mac earns and the usage page all count from this one, so none of them says another number.
+type counted struct {
+	from, until time.Time
+	// away is how long nobody could use a phone in between, as far as that is free. In whole seconds,
+	// as billing-svc is told it, and a begun one counts for the customer.
+	away time.Duration
+}
+
+func (c counted) ran() time.Duration { return c.until.Sub(c.from) - c.away }
+
+// counts says which time of b is paid until now, or until it ended. A build is paid from its begin on a machine, a phone
+// from its first picture until somebody ends it: neither its machine that starts nor one that stops is charged. nil: there
+// is nothing to pay yet, and nothing at all for a phone that never showed one.
+func (s *Service) counts(ctx context.Context, b *Build, now time.Time) (*counted, error) {
+	if b.StartedAt == nil {
+		return nil, nil
 	}
-	if s.noLine == nil || !b.endless() || b.StartedAt == nil {
-		return 0, nil
-	}
+	c := &counted{from: *b.StartedAt, until: now}
 	if b.FinishedAt != nil {
-		now = *b.FinishedAt
+		c.until = *b.FinishedAt
 	}
-	ran := now.Sub(*b.StartedAt)
+	if h := b.Hold; h != nil && h.AwaySeconds != nil {
+		// Counted already, and it is not said again. A pod of the release before has stored no more than that.
+		if h.CountsFrom != nil && h.CountsUntil != nil {
+			c.from, c.until = *h.CountsFrom, *h.CountsUntil
+		}
+		c.away = time.Duration(*h.AwaySeconds) * time.Second
+	} else if b.endless() && s.phones != nil {
+		from, until, err := s.phones.Shown(ctx, b.ID)
+		if err != nil {
+			return nil, fmt.Errorf("the time of a phone: %w", err)
+		}
+		if from == nil {
+			return nil, nil
+		}
+		c.from = *from
+		if until != nil && until.Before(c.until) {
+			c.until = *until
+		}
+		if c.away, err = s.awayFor(ctx, b, c); err != nil {
+			return nil, err
+		}
+	}
+	if c.until.Before(c.from) {
+		c.until = c.from
+	}
+	return c, nil
+}
+
+// awayFor is how long nobody could use the phone b in this time, as far as that is free: what is
+// longer is charged like any other time, and ends nothing by itself.
+func (s *Service) awayFor(ctx context.Context, b *Build, c *counted) (time.Duration, error) {
+	ran := c.until.Sub(c.from)
 	if ran <= 0 {
 		return 0, nil
 	}
-	away, err := s.noLine(ctx, b.ID, *b.StartedAt, now)
+	away, err := s.phones.Away(ctx, b.ID, c.from, c.until)
 	if err != nil {
 		return 0, fmt.Errorf("the time without a line: %w", err)
 	}
@@ -107,18 +147,22 @@ func (s *Service) Renew(ctx context.Context, b *Build) (Quota, error) {
 		return Quota{}, nil
 	}
 	now := s.now()
-	away, err := s.awayFor(ctx, b, now)
-	if err != nil || !b.HoldsCredit() {
-		return Quota{Away: away}, err
+	c, err := s.counts(ctx, b, now)
+	if err != nil || c == nil {
+		return Quota{}, err // a phone that nobody has seen yet takes nothing, so its credit cannot end it either
+	}
+	away := c.away
+	if !b.HoldsCredit() {
+		return Quota{Away: away}, nil
 	}
 	h := b.Hold
-	if due := b.paidUntil(away).Sub(now) < renewAhead; due && !now.Before(h.askAgainAt()) {
-		if h, err = s.nextSlice(ctx, b, now, away); err != nil {
+	if due := b.paidUntil(c).Sub(now) < renewAhead; due && !now.Before(h.askAgainAt()) {
+		if h, err = s.nextSlice(ctx, b, now, c); err != nil {
 			return Quota{}, err
 		}
 		b.Hold = h
 	}
-	until := b.paidUntil(away)
+	until := b.paidUntil(c)
 	switch {
 	case b.onOwnMac():
 		return Quota{Away: away}, nil // it costs nothing, also while its hold could not be closed yet
@@ -137,8 +181,8 @@ func (s *Service) Renew(ctx context.Context, b *Build) (Quota, error) {
 	return Quota{Away: away}, nil
 }
 
-func (b *Build) paidUntil(away time.Duration) time.Time {
-	return b.StartedAt.Add(time.Duration(b.Hold.ReservedMinutes)*time.Minute + away)
+func (b *Build) paidUntil(c *counted) time.Time {
+	return c.from.Add(time.Duration(b.Hold.ReservedMinutes)*time.Minute + c.away)
 }
 
 func (h *Hold) askAgainAt() time.Time {
@@ -153,8 +197,8 @@ func (h *Hold) askAgainAt() time.Time {
 
 // nextSlice asks for the next slice and stores the answer, also that there was none. It returns
 // the hold as it is then.
-func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time, away time.Duration) (*Hold, error) {
-	slice, ran := b.Hold.Slice+1, now.Sub(*b.StartedAt)-away
+func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time, c *counted) (*Hold, error) {
+	slice, ran := b.Hold.Slice+1, c.ran()
 	owner, err := s.ownerOf(ctx, b)
 	if err != nil {
 		s.logger.WarnContext(ctx, "a slice of a phone that nobody earns yet", "build_id", b.ID, "err", err)

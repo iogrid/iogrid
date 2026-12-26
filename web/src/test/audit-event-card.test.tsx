@@ -81,6 +81,8 @@ describe("AuditEventCard", () => {
     it.each<[string, Record<string, string> | undefined]>([
       ["It was added to your account.", { transition: "paired" }],
       ["iogrid has stopped it.", { transition: "deactivated", reason: "a note of ours" }],
+      ["You asked iogrid to check it.", { transition: "build_check_asked", by: "an-id" }],
+      ["You removed it from your account.", { transition: "removed", by: "an-id" }],
       ["iogrid lets it build private apps too.", { transition: "build_trust", trusted: "true", by: "an-id" }],
       ["iogrid does not let it build private apps any more.", { transition: "build_trust", trusted: "false" }],
       ["None of its limits is reached.", { from: `${states}UNSPECIFIED`, to: `${states}ACTIVE` }],

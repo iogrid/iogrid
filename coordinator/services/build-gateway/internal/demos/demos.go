@@ -77,6 +77,7 @@ const (
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
+	Moving         Reason = "moving"         // by an operator, before he updates or switches off its Mac (docs/RUNBOOKS.md, 7.6)
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -88,7 +89,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // StartFailed, a maker without room as NoRoom, and one who cannot pay as NoCredit, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
-// failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
+// failedStarts in a row end a link: each takes a Mac for minutes that nobody pays, and a visitor cannot
 // know that the next start will fail too.
 const failedStarts = 3
 
@@ -108,6 +109,7 @@ var (
 	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
 	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
 	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running"}
+	ErrManyStarts  = &Refusal{"too_many_starts", "too many phones were started in the last 24 hours and hardly used"}
 	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
 	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
 	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
@@ -120,6 +122,8 @@ var (
 	ErrOver        = &Refusal{"over", "the demo is over"}
 	ErrLost        = &Refusal{"lost", "another pod has the demo by now"}
 	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
+	// ErrSaving is for a phone that stays, see StartOwned.
+	ErrSaving = &Refusal{"saving", "the phone is being saved; it can be opened as soon as that is done"}
 
 	// ErrRealIPhone is for a file that somebody has sent from his own device, see Look.
 	ErrRealIPhone = &Refusal{"app_for_real_iphone", "the app was built for real iPhones; a phone in the browser needs the version for the simulator"}
@@ -144,8 +148,10 @@ type Limits struct {
 	App             int64         // bytes of the app
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
+	FreeStarts      time.Duration // in 24 hours, of a workspace, and also of a person: see freeStarts
 	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
+	SaveWithin      time.Duration // after the end, for a machine with the data of a phone, see owned.go
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
 	step            time.Duration // of a round
@@ -156,8 +162,9 @@ func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
 		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
-		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
+		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute), FreeStarts: cmp.Or(l.FreeStarts, time.Hour),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
+		SaveWithin:     cmp.Or(l.SaveWithin, 10*time.Minute),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
 		step: cmp.Or(l.step, 30*time.Second), settle: cmp.Or(l.settle, 2*time.Minute),
@@ -285,7 +292,9 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA`)
+  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -317,7 +326,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     id                 TEXT PRIMARY KEY,
     link_id            TEXT NOT NULL REFERENCES build_gateway_demo_links (id) ON DELETE CASCADE,
     workspace_id       TEXT NOT NULL,
-    person             TEXT NOT NULL, -- who made its link: see person
+    person             TEXT NOT NULL, -- who made its link: see person. Of an owned one: who opened it
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
     again_key_sha256   BYTEA, -- with this one the device comes back. NULL: it cannot
@@ -338,6 +347,10 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ended_at           TIMESTAMPTZ,
     ends_at            TIMESTAMPTZ, -- if nothing changes. NULL: no end in sight
     ends_why           TEXT NOT NULL DEFAULT '',
+    -- For a phone that keeps its data, see owned.go.
+    data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not
+    data_key_sha256    BYTEA,                    -- of the key for that in its order
+    saves              BOOLEAN NOT NULL DEFAULT FALSE, -- the machine has the data, and has not said yet that all is saved
     -- The lease of the pod of demo-gateway that has the session. Each taking adds 1 to epoch.
     relay              TEXT NOT NULL DEFAULT '',
     epoch              BIGINT NOT NULL DEFAULT 0,
@@ -445,7 +458,10 @@ RETURNING link_id, picture_at IS NOT NULL, begun_at IS NOT NULL OR device_at IS 
 		return nil
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_gaps SET back_at = GREATEST(lost_at, now()) WHERE demo_id = $1 AND back_at IS NULL`, id)
+		// While its machine may still save, the gap stays open: nobody pays for waiting for a Mac that has no line.
+		_, err = tx.Exec(ctx, `
+UPDATE build_gateway_demo_gaps g SET back_at = GREATEST(g.lost_at, now())
+  FROM build_gateway_demos d WHERE d.id = $1 AND g.demo_id = d.id AND g.back_at IS NULL AND NOT d.saves`, id)
 	}
 	if err != nil {
 		return err

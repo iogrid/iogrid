@@ -268,3 +268,41 @@ func TestRemoteKeys_HangingProvidersSvc(t *testing.T) {
 		t.Errorf("a caller that waits 5 s: %v", err)
 	}
 }
+
+// Its owner has removed the provider: everybody refuses it, and who asks learns the key.
+func TestRemoteKeys_Removed(t *testing.T) {
+	key, der := newKey(t)
+	var removed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if removed.Load() {
+			w.WriteHeader(http.StatusGone)
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	tok, err := Token(provA, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(context.Background(), tok, keys); err != nil {
+		t.Fatal(err)
+	}
+	removed.Store(true)
+	clock = clock.Add(keyTTL)
+	_, err = Verify(context.Background(), tok, keys)
+	var gone *RemovedError
+	if !errors.Is(err, ErrInvalid) || !errors.As(err, &gone) || string(gone.Key) != string(der) {
+		t.Errorf("removed: %v", err)
+	}
+	w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	if _, ok := Authenticate(w, r, keys); ok || w.Code != http.StatusUnauthorized {
+		t.Errorf("removed: ok=%v code=%d, want 401", ok, w.Code)
+	}
+	removed.Store(false) // it has joined again
+	if _, err := Verify(context.Background(), tok, keys); err != nil {
+		t.Errorf("joined again: %v", err)
+	}
+}

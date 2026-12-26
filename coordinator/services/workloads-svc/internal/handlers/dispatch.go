@@ -57,6 +57,12 @@ type DispatchHandler struct {
 // daemon/crates/routing/src/egress.rs).
 const pingInterval = 5 * time.Second
 
+// pingsPerCheck: once a minute an open stream asks whether the owner has removed the machine.
+const pingsPerCheck = 12
+
+// errRemoved ends the stream of such a machine. Its program then tries again ever more rarely.
+var errRemoved = connect.NewError(connect.CodeUnauthenticated, errors.New("its owner has removed this machine from his account"))
+
 // StopTime is for how long the service goes on after it was told to stop: for
 // calls that still come here, and for the open tunnels. A home without a tunnel
 // does not wait for it.
@@ -138,6 +144,11 @@ func (h *DispatchHandler) Dispatch(
 		slog.Int("eligible_types", len(dh.GetEligibleTypes())),
 		slog.Int("max_concurrent", int(dh.GetMaxConcurrent())),
 	)
+
+	// The key may count for a minute more, see providerauth.RemoteKeys.
+	if h.Dispatcher.Removed(ctx, providerID) {
+		return errRemoved
+	}
 
 	// Send back a coordinator-hello so the daemon knows we adopted it. Only then is
 	// it registered: the daemon ends a stream whose first frame is another one, and
@@ -252,7 +263,7 @@ func (h *DispatchHandler) Dispatch(
 	go func() {
 		t := time.NewTicker(pingInterval)
 		defer t.Stop()
-		for {
+		for n := 1; ; n++ {
 			select {
 			case <-pingCtx.Done():
 				return
@@ -261,6 +272,11 @@ func (h *DispatchHandler) Dispatch(
 					Frame: &workloadsv1.DispatchFrame_Ping{Ping: timestamppb.New(time.Now().UTC())},
 				}); err != nil {
 					return // stream gone; the receive loop will also exit
+				}
+				// Release ends the stream at once; this is for when that call got lost.
+				if n%pingsPerCheck == 0 && h.Dispatcher.Removed(pingCtx, providerID) {
+					h.Dispatcher.Drop(conn)
+					return
 				}
 			}
 		}
@@ -281,6 +297,9 @@ func (h *DispatchHandler) Dispatch(
 	select {
 	case err := <-ended:
 		return err
+	case <-conn.Dropped():
+		h.Dispatcher.Leave(conn, 0)
+		return errRemoved
 	case <-stop.Done():
 		if ctx.Err() != nil { // the daemon has gone, not this pod
 			return <-ended
