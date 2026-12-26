@@ -89,7 +89,7 @@ export function Payment({ back }: { back: string }) {
   const query = new URLSearchParams(back.split("?")[1]);
   const [first, then] = words(useOrder(query.get("workspace") ?? "", query.get("topup") ?? ""));
   return (
-    <Head title={<span role="status">{first}</span>} lead={then || undefined}>
+    <Head live title={first} lead={then || undefined}>
       <div className="row mt-7">
         <ButtonLink href={door(back)}>Sign in</ButtonLink>
         <ButtonLink href="/" look="line">

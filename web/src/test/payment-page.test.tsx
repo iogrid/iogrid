@@ -25,7 +25,8 @@ describe("back from a payment without a session", () => {
     [{ callbackUrl: "/\\other.example" }, "/balance"],
   ])("speaks about the payment and leads to the sign-in: %j", async (searchParams, back) => {
     render(await PaymentPage({ searchParams: Promise.resolve(searchParams) }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("If you have paid, your payment is with Ping.");
+    expect(screen.getByRole("heading", { level: 1, name: "If you have paid, your payment is with Ping." })).toBeVisible();
+    expect(screen.getByRole("status").closest("h1")).toBeNull(); // in it, the heading has no name in a browser
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
       `/in?${new URLSearchParams({ to: back })}`,

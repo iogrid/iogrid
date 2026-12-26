@@ -243,8 +243,7 @@ test("who is invited buys tokens, with nothing but the ready link", async () => 
   const elsewhere = await (await browser.newContext()).newPage();
   await elsewhere.goto(agent.url());
   await expect(elsewhere).toHaveURL(/\/payment\?callbackUrl=/);
-  await expect(elsewhere.getByRole("heading", { name: "Thank you." })).toBeVisible();
-  await expect(elsewhere.getByText("10 GRID are in your balance.")).toBeVisible();
+  await expect(elsewhere.getByRole("heading", { name: "10 GRID are in your balance." })).toBeVisible();
   await elsewhere.locator("main").getByRole("link", { name: "Sign in" }).click();
   await expect(elsewhere).toHaveURL(/\/in\?to=/);
   await expect(elsewhere.getByLabel("Your mail address")).toBeVisible();

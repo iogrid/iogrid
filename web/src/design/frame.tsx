@@ -132,13 +132,25 @@ export interface HeadProps {
   tone?: Tone;
   on?: boolean;
   lead?: React.ReactNode;
+  /** The news changes while he reads: it is read out when it does. */
+  live?: boolean;
   back?: { href: string; word: string };
   /** What it is about, drawn beside the words. On a mobile it stands above them. */
   picture?: React.ReactNode;
   children?: React.ReactNode;
 }
 
-export function Head({ title, tone: of, on, lead, back, picture, children }: HeadProps) {
+export function Head({ title, tone: of, on, lead, live, back, picture, children }: HeadProps) {
+  const news = (
+    <>
+      <h1 tabIndex={-1}>{title}</h1>
+      {lead ? (
+        <p className="lead" style={{ marginTop: 14 }}>
+          {lead}
+        </p>
+      ) : null}
+    </>
+  );
   const words = (
     <>
       {back ? (
@@ -146,12 +158,8 @@ export function Head({ title, tone: of, on, lead, back, picture, children }: Hea
           {back.word}
         </Link>
       ) : null}
-      <h1 tabIndex={-1}>{title}</h1>
-      {lead ? (
-        <p className="lead" style={{ marginTop: 14 }}>
-          {lead}
-        </p>
-      ) : null}
+      {/* Around the heading, not in it: a status inside takes the name of the heading away. */}
+      {live ? <div role="status">{news}</div> : news}
       {children}
     </>
   );
