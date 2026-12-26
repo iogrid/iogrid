@@ -143,6 +143,12 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(screen).toBeVisible({ timeout: 60_000 });
   const bar = (of: Page = phone) =>
     screenOf(of).evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
+  /** The home screen can be seen and touched. Before the first picture the glass has no colour, and that one would pass for an answer to a tap. */
+  const isThere = async (of: Page) => {
+    await expect(of.getByRole("status").first()).toHaveText("My Android phone is running.");
+    await expect.poll(async () => String(await bar(of)), "the first picture").not.toBe("0,0,0");
+  };
+  await isThere(phone);
   const before = await bar();
   await screen.click();
   await expect.poll(async () => String(await bar()), "a tap changes the picture").not.toBe(String(before));
@@ -193,6 +199,8 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);
   const next = await phones.mac();
   await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
+  await isThere(again);
+  expect(String(await bar(again)), "the home screen comes first").toBe(String(before));
   await screenOf(again).click(); // on the home screen, where his apps are
   await expect.poll(async () => String(await bar(again)), "it is as he left it").toBe(left);
   expect(next.said()).toMatch(/goes on after [1-9][0-9]* events/);
