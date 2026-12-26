@@ -77,6 +77,9 @@ func (d device) asked(args []string) error {
 		}
 		return d.says(args[4])
 	case "launch":
+		if !on {
+			return errors.New("Unable to lookup in current state: Shutdown")
+		}
 		if args[len(args)-1] != safari {
 			return d.opens()
 		}
