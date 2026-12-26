@@ -732,10 +732,7 @@ func TestTheVersionBeforeBooksWhileSendsCome(t *testing.T) {
 				var err error
 				switch worker % 4 {
 				case 0, 1:
-					o := order(ws, 60)
-					if _, err = l.Reserve(context.Background(), o); err == nil {
-						_, err = l.Close(context.Background(), o.BuildID, ws, ranFor(time.Minute, mac, owner, uuid.New()))
-					}
+					err = before22{l}.life(context.Background(), ws, mac, owner)
 				case 2:
 					err = old(context.Background())
 				case 3:

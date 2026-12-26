@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { Input } from "@/components/ui/input";
 import { formatGrid } from "@/lib/grid";
-import { lasts, makePhone, TAKES, type Phone, type PhoneCredit } from "@/lib/phones";
+import { lasts, makePhone, newPrice, TAKES, type Phone, type PhoneCredit, type Phones } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
 
 import { AppForm, choice } from "./app-form";
@@ -18,6 +18,8 @@ interface Props {
   /** These have a home screen, and as many apps as he puts on them. */
   whole: Platform[];
   credit?: PhoneCredit;
+  /** What it will cost, by platform. */
+  costs?: Phones["new_phone"];
   onMade(phone: Phone): void;
   /** Not there while it is all that the page has. */
   onClose?(): void;
@@ -35,12 +37,12 @@ const where = (several: boolean) =>
 
 /** To which phones he can add apps later. */
 function more(whole: Platform[], all: boolean): string {
-  if (all) return "You can add more apps to a phone that stays. They cost nothing extra.";
+  if (all) return "You can add more apps to a phone that stays. A minute costs the same with all of them.";
   const [kind, other] = whole.includes("android") ? ["an Android phone", "An iPhone"] : ["an iPhone", "An Android phone"];
-  return `You can add more apps to ${kind} that stays. They cost nothing extra. ${other} has this one app and nothing else.`;
+  return `You can add more apps to ${kind} that stays. A minute costs the same with all of them. ${other} has this one app and nothing else.`;
 }
 
-/** What the phone will cost, for whoever has none yet. Undefined: nobody can say it right now. */
+/** The same from a server that knows only one price for all minutes. Undefined: nobody can say it right now. */
 function costOf(credit: PhoneCredit | undefined, platforms: Platform[]): string | undefined {
   const prices = platforms.map((p) => lasts(credit, p)?.price);
   if (!prices[0] || prices.includes(undefined)) return undefined;
@@ -52,12 +54,12 @@ function costOf(credit: PhoneCredit | undefined, platforms: Platform[]): string 
 }
 
 /** Makes a phone: its first app, a name, and whether it stays. */
-export function NewPhone({ workspace, platforms, keeps, whole, credit, onMade, onClose }: Props) {
+export function NewPhone({ workspace, platforms, keeps, whole, credit, costs, onMade, onClose }: Props) {
   const [name, setName] = React.useState("");
   const [temporary, setTemporary] = React.useState(false);
   const id = React.useId();
   const only = platforms.length === 1 ? platforms[0]! : undefined;
-  const cost = costOf(credit, platforms);
+  const cost = newPrice(costs, platforms, keeps) ?? costOf(credit, platforms);
   const all = platforms.every((p) => whole.includes(p));
   // What it is called without a name depends on the app, when he can have both kinds.
   const called = whole.length === 0 ? "As the app" : only && `My ${{ android: "Android phone", ios: "iPhone" }[only]}`;

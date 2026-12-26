@@ -22,7 +22,7 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 
 | Workload | Use cases | State |
 |----------|-----------|-------|
-| **Phones in the browser** | Use and show an Android app, or an iPhone app made for the simulator | by invitation, 0.5 GRID per started minute |
+| **Phones in the browser** | Use and show an Android app, or an iPhone app made for the simulator | by invitation, 0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute; when others open it by a link, always 0.5 GRID a minute |
 | **iOS builds** | Xcode CI on real Mac hardware | by invitation, 0.5 GRID per started minute |
 | **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not open yet |
 | **Containers** | Batch processing, internal jobs | planned |

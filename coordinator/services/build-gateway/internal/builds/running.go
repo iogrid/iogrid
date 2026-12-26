@@ -39,7 +39,7 @@ func (s *Service) RunningOn(ctx context.Context, owner string, macs []string) ([
 			r.Minutes = startedMinutes(c.ran())
 		}
 		if !r.Own && b.HoldsCredit() { // the hold does not know the owner in the first minutes
-			r.Charged = b.Hold.Price * credit.Amount(b.used(c))
+			r.Charged = b.Hold.Charge(b.used(c))
 		}
 		out = append(out, r)
 	}

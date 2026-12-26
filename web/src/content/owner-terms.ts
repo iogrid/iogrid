@@ -4,6 +4,9 @@ import { OWNERS_ARE_PAID } from "@/content/products";
 const PROVIDE =
   "Only what you have switched on yourself, and you can stop the program at any time. Bandwidth, measured in bytes: sharing your internet connection is not open yet. From version 0.1.7 of the program on, it carries nobody's traffic but that of the builds and phones below until you switch it on. There is no cap yet. Idle computing time: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes.";
 
+const PHONES =
+  "For the minutes of a phone in the browser, by invitation, you get the same share; what its customer pays to keep the data of the phone is not shared. ";
+
 /**
  * What an owner accepts, on /terms#owners. The date is that of the text. It is stored with his
  * question for the check of a Mac, so a changed text gets a new date. `switches`: see
@@ -26,7 +29,7 @@ export const ownerTerms = (switches: boolean) => [
   },
   {
     h: "P4. Your share",
-    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
+    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. ${switches ? PHONES : ""}Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
   },
   {
     h: "P5. Abuse",

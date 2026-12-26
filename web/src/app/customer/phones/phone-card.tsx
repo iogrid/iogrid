@@ -15,8 +15,10 @@ import {
   goToPhone,
   inMinutes,
   isPause,
+  keepingCosts,
   pausesHere,
   lasts,
+  minutePrice,
   NO_TOKENS,
   pausePhone,
   removeApp,
@@ -81,10 +83,11 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
   const runs = phone.state === "running";
   // Whatever is added is there at the next opening, and a temporary phone has none.
   const lists = whole && phone.stays;
-  const tokens = lasts(credit, platform);
+  const tokens = lasts(credit, platform, phone.cost);
   const buys = !runs && (tokens?.none || credit?.frozen);
   /** There are some, but they are held for something else. */
-  const more = !credit?.frozen && tokens !== undefined && tokens.minutes > 0n;
+  const more = !credit?.frozen && !!tokens?.held;
+  const keeping = credit && !credit.frozen && keepingCosts(phone, credit);
 
   const step = async (what: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
@@ -168,8 +171,9 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
       </div>
 
       <p id={`${title}-cost`} className="mt-3 text-sm text-muted-foreground">
-        <Cost tokens={tokens} credit={credit} platform={platform} workspace={workspace} runs={runs} others={others} />
+        <Cost tokens={tokens} credit={credit} phone={phone} workspace={workspace} runs={runs} others={others} />
       </p>
+      {keeping && <p className="mt-1 text-sm text-muted-foreground">{keeping}</p>}
       {lists && <Apps workspace={workspace} phone={phone} busy={busy} onChanged={onChanged} onRemove={(app) => void step(() => removeApp(workspace, id, app.id))} />}
       {failed && (
         <p role="alert" className="mt-3 rounded-md border border-warning p-3 text-sm">
@@ -192,24 +196,26 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
 
 interface CostProps extends Pick<Props, "workspace" | "credit" | "others"> {
   tokens: ReturnType<typeof lasts>;
-  platform: Phone["platform"];
+  phone: Phone;
   runs: boolean;
 }
 
 /** What it costs, what there is, and where to get more before it is too late. */
-function Cost({ tokens, credit, platform, workspace, runs, others }: CostProps) {
+function Cost({ tokens, credit, phone: { platform, cost }, workspace, runs, others }: CostProps) {
   if (!tokens || !credit) return <>It uses tokens by the minute, {COUNTS}.{runs && GOES_ON}</>;
-  const price = `${formatGrid(tokens.price)} for each started minute`;
+  const price = cost ? minutePrice(cost) : `${formatGrid(tokens.price)} for each started minute`;
   if (credit.frozen) return <>{price}. Your tokens cannot be used right now. Write to us, and we tell you why.</>;
-  const held = !runs && tokens.none && tokens.minutes > 0n;
+  if (cost?.free) return <>{price}.{runs && GOES_ON}</>;
+  const held = !runs && tokens.held;
   // How long the tokens last stands once for all open phones: on the card of the only one, or above the list.
   const elsewhere = others && (runs || !tokens.none);
   const have = held
     ? `You have ${formatGrid(credit.balance)}, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
-    : enough(credit, platform);
+    : enough(credit, platform, cost);
   return (
     <>
-      {price}, {COUNTS}.{!elsewhere && ` ${have}`}
+      {price}
+      {!cost?.day_ends_at && `, ${COUNTS}`}.{!elsewhere && ` ${have}`}
       {runs && GOES_ON}
       {tokens.little && !elsewhere && (runs || !tokens.none) && (
         <>

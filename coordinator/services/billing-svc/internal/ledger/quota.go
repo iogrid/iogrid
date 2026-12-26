@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,13 +16,17 @@ import (
 // so that the owner of the Mac earns while the phone runs. At the end the hold is closed as
 // each other hold is, and what is left of the time is charged.
 
-// Use is what a phone has used when it asks for its next slice.
+// Use is what a phone has used when it asks for its next slice. Without a Mac nobody knows yet
+// who earns: then nothing is charged before a later slice or the close.
 type Use struct {
 	Minutes    int // in all, not since the last slice
 	ProviderID uuid.UUID
 	OwnerID    uuid.UUID // of the Mac, now
 	OrderedBy  uuid.UUID
+	Began      time.Time // its first minute, later by the time in which nobody could use it. Zero: not said
 }
+
+func (u *Use) charges() bool { return u != nil && u.ProviderID != uuid.Nil }
 
 // Extend lets the hold of a build that runs without a time limit cover so many minutes in
 // all, or as many of them as the credit pays for. Slices are taken in order, 1, 2, 3 and so
@@ -50,7 +55,7 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 			return nil, nil
 		case slice > h.Slice+1:
 			return &Refusal{Code: OtherContent, Message: "a slice before this one was never taken"}, nil
-		case use != nil && h.ProviderID != nil && *h.ProviderID != use.ProviderID:
+		case use.charges() && h.ProviderID != nil && *h.ProviderID != use.ProviderID:
 			return &Refusal{Code: OtherContent, Message: "this build runs on another Mac"},
 				raise(ctx, tx, "slice_from_other_mac", build, fmt.Sprintf(
 					"Build %s runs on Mac %s by its first slices. Slice %d named Mac %s: it was refused, and nobody earned with it.",
@@ -63,33 +68,61 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 		} else if reason != "" {
 			return refuse(reason, 0, 0), nil
 		}
-		more := int64(max(minutes-h.ReservedMinutes, 0))
-		// Money that went back to its buyer may have left the balance below zero.
-		if pays := max(a.available, 0) / h.Price; pays < more {
-			if pays == 0 {
-				return refuse(InsufficientCredit, h.Price*more, a.available), nil
-			}
-			more = pays
+
+		// All minutes that no slice has charged are counted again, from where the last one ended:
+		// another opening of the same phone may have charged for its day meanwhile.
+		var began time.Time
+		if use != nil {
+			began = use.Began
 		}
-		used := h.EarnedMinutes
-		if use != nil && use.OwnerID != use.OrderedBy {
-			used = min(use.Minutes, h.ReservedMinutes+int(more))
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE credit_hold SET reserved_minutes = reserved_minutes + $2, slice = $3, renewed_at = clock_timestamp()
-			 WHERE build_id = $1`, build, more, slice); err != nil {
+		n, err := following(ctx, tx, *h, began)
+		if err != nil {
 			return nil, err
 		}
-		if used > h.EarnedMinutes {
-			if _, err := tx.Exec(ctx, `UPDATE credit_hold SET earned_minutes = $2, provider_id = $3 WHERE build_id = $1`,
-				build, used, use.ProviderID); err != nil {
-				return nil, err
+		left := h.Reserved() - h.earned()
+		ahead := h.ReservedMinutes - h.EarnedMinutes
+		full := n.within(ahead, left)
+		if minutes > h.ReservedMinutes {
+			// Money that went back to its buyer may have left the balance below zero.
+			wanted := minutes - h.EarnedMinutes
+			pays := n.pays(wanted, left+max(a.available, 0))
+			if pays <= ahead {
+				low, _ := n.count(wanted, wanted)
+				return refuse(InsufficientCredit, h.prices().Of(wanted, low)-left, a.available), nil
 			}
-			if err := l.earnPart(ctx, tx, build, slice, used-h.EarnedMinutes, &use.OwnerID, &use.OrderedBy); err != nil {
+			ahead, full = pays, pays
+		}
+		low, _ := n.count(ahead, full)
+
+		after := *h
+		after.ReservedMinutes, after.ReservedLow = h.EarnedMinutes+ahead, h.EarnedLow+low
+		if use.charges() && use.OwnerID != use.OrderedBy && use.Minutes > h.EarnedMinutes {
+			after.EarnedMinutes = min(use.Minutes, after.ReservedMinutes)
+		}
+		part := after.EarnedMinutes - h.EarnedMinutes
+		partLow, days := n.count(part, ahead-low)
+		if part > 0 {
+			after.EarnedLow += partLow
+			after.ProviderID = &use.ProviderID
+			if err := n.keep(ctx, tx, days); err != nil {
 				return nil, err
 			}
 		}
-		if err := move(ctx, tx, workspace, -h.Price*more, h.Price*more); err != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE credit_hold SET slice = $2, renewed_at = clock_timestamp(), provider_id = $3,
+			       reserved_minutes = $4::integer, reserved_low = $5, earned_minutes = $6::integer, earned_low = $7,
+			       priced_minutes = CASE WHEN low_price > 0 THEN $4::integer + $6::integer ELSE 0 END
+			 WHERE build_id = $1`, build, slice, after.ProviderID,
+			after.ReservedMinutes, after.ReservedLow, after.EarnedMinutes, after.EarnedLow); err != nil {
+			return nil, err
+		}
+		if part > 0 {
+			if err := l.earnPart(ctx, tx, build, slice, part, partLow, &use.OwnerID, &use.OrderedBy); err != nil {
+				return nil, err
+			}
+		}
+		more := after.Reserved() - h.Reserved()
+		if err := move(ctx, tx, workspace, -more, more); err != nil {
 			return nil, err
 		}
 		if h, err = find(ctx, tx, build); err != nil {
@@ -104,12 +137,13 @@ func (l *Ledger) Extend(ctx context.Context, build string, workspace uuid.UUID, 
 // Renewable reports whether the hold grows while the build runs.
 func (h Hold) Renewable() bool { return h.FirstMinutes != nil }
 
-// grown is the credit that came to the hold after its entry 'reserve'.
+// grown is the credit that came to the hold after its entry 'reserve'. Below zero, credit went back:
+// another opening of the phone had the minutes at the full price that it was made for.
 func (h Hold) grown() int64 {
 	if !h.Renewable() {
 		return 0
 	}
-	return h.Price * int64(h.ReservedMinutes-*h.FirstMinutes)
+	return h.Reserved() - h.prices().Of(*h.FirstMinutes, h.FirstLow)
 }
 
 // standing says why the workspace or the key of a hold gets nothing more, or "".

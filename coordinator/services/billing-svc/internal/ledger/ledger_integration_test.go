@@ -92,16 +92,21 @@ func connect(t *testing.T, dial func(context.Context, string, string) (net.Conn,
 
 func checkSums(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	// A test of older tables ends on the newest: the sums are read with those.
+	if err := db.MigrateUpFS(context.Background(), os.Getenv("DATABASE_URL"), store.Migrations, "migrations"); err != nil {
+		t.Errorf("the newest tables did not come: %v", err)
+		return
+	}
 	rows, err := pool.Query(context.Background(), `
 		SELECT a.workspace_id::text, a.available, a.reserved,
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.reserved) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
-		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back')), 0)::bigint,
-		       coalesce((SELECT sum(h.price * (h.reserved_minutes - h.first_minutes)) FROM credit_hold h
+		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind IN ('grant', 'topup', 'takeback', 'send', 'send_back', 'storage')), 0)::bigint,
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low) - minutes_cost(h.price, h.low_price, h.first_minutes, h.first_low)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
-		       coalesce((SELECT sum(h.price * h.reserved_minutes) FROM credit_hold h
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.reserved_minutes, h.reserved_low)) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
-		       coalesce((SELECT sum(h.price * h.charged_minutes) FROM credit_hold h WHERE h.workspace_id = a.workspace_id), 0)::bigint
+		       coalesce((SELECT sum(minutes_cost(h.price, h.low_price, h.charged_minutes, h.charged_low)) FROM credit_hold h WHERE h.workspace_id = a.workspace_id), 0)::bigint
 		       - coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'refund'), 0)::bigint
 		  FROM credit_account a`)
 	if err != nil {
@@ -856,14 +861,15 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 				err = l.TakeBack(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(20)*minutePrice+1, who, "x")
 				step = 7
 			case step < 15:
-				if phone.phone && r.IntN(2) == 0 { // or it would mostly meet a build without a hold
-					b = phone
+				slice := 1 + r.IntN(3)
+				if phone.phone && r.IntN(4) > 0 { // or it would mostly meet a build without a hold
+					b, slice = phone, 1+r.IntN(2)
 				}
 				var use *Use // or its owner is not known yet
 				if r.IntN(3) > 0 {
 					use = &Use{Minutes: r.IntN(25), ProviderID: mac, OwnerID: macOwner, OrderedBy: person}
 				}
-				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20), use)
+				_, err = l.Extend(context.Background(), b.id, b.ws, slice, 5+r.IntN(20), use)
 				step = 8
 			default:
 				err = l.Grant(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(5)*minutePrice+1, who, "x")

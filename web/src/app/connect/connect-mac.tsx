@@ -9,7 +9,14 @@ import { signOut } from "next-auth/react";
 
 import { Button } from "@/components/ui/button";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
-import { CONNECTION_OF_A_MAC, MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE, tooSmall } from "@/content/products";
+import {
+  CONNECTION_OF_A_MAC,
+  MAC_NEEDS,
+  OWNER_MINUTE,
+  OWNER_PHONE,
+  OWNER_SHARE,
+  tooSmall,
+} from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
@@ -313,6 +320,12 @@ function Choose({
           {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
           time. <TheIcon /> Off also works under “Your machines”, from any device.
         </p>
+        {androidNever ? null : (
+          <p className="text-sm text-muted-foreground">
+            A build brings you {OWNER_MINUTE} a minute. A phone brings you {OWNER_PHONE}.{" "}
+            {NO_VALUE_TODAY}
+          </p>
+        )}
         {mac.iphone === "own" ? (
           <div className={box}>
             <p className="font-medium">iPhone</p>
@@ -373,8 +386,7 @@ function Choose({
             Before you say yes
           </h2>
           <p className="mt-2 text-muted-foreground">
-            You get {OWNER_SHARE} of what a customer pays, that is {OWNER_MINUTE} a minute.{" "}
-            {NO_VALUE_TODAY}
+            You get {OWNER_SHARE} of what a customer pays for the minutes. {NO_VALUE_TODAY}
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
             {OWNER_YES.map((line) => (
@@ -478,10 +490,7 @@ function Service({
         {never ? (
           <p className="font-medium text-foreground">Not on this Mac: {never}.</p>
         ) : (
-          <>
-            <p>{takes}</p>
-            <p>It pays {OWNER_MINUTE} a minute.</p>
-          </>
+          <p>{takes}</p>
         )}
         {small ? (
           <>

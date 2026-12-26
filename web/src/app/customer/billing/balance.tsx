@@ -6,9 +6,9 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
 import { formatGrid } from "@/lib/grid";
-import { LITTLE, phonesOf } from "@/lib/phones";
+import { howLong, LITTLE, phonesOf } from "@/lib/phones";
 import type { CustomerBalance, CustomerCredit } from "@/lib/types";
-import { minutes, USES } from "./words";
+import { enoughFor } from "./words";
 
 /** How often the numbers are read again while somebody looks at them. */
 const AGAIN = 20_000;
@@ -154,6 +154,8 @@ export function Balance({
   const has = total(balance);
   const held = has - BigInt((now ?? books).available); // what runs now can still use it
   const price = pricePerMinute(balance);
+  /** For how many minutes what runs now can go on. Undefined: nobody can say it. */
+  const lasts = now?.minutes?.open !== undefined ? BigInt(now.minutes.open) : price > 0n ? has / price : undefined;
   const never = has === 0n && held === 0n && books.lines.length === 0;
   const frozen = books.frozen || now?.frozen;
   const buys = sells && !frozen;
@@ -176,9 +178,7 @@ export function Balance({
               ? "There are no tokens here yet."
               : has < 0n
                 ? "A payment was given back after its tokens were used. The next tokens you buy fill this up first."
-                : price > 0n
-                  ? `Enough for ${minutes(has / price)} of ${USES}.`
-                  : null}
+                : enoughFor(has, price, now)}
           </p>
           {label ? (
             <p data-testid="sign" className="mt-1 text-xs text-muted-foreground">
@@ -207,9 +207,9 @@ export function Balance({
         <p role="alert" className="rounded-md border border-warning p-3 text-sm">
           These tokens cannot be used right now. Write to us, and we tell you why.
         </p>
-      ) : held > 0n && price > 0n && has / price < LITTLE ? (
+      ) : held > 0n && lasts !== undefined && lasts < LITTLE ? (
         <p role="status" data-testid="low" className="rounded-md border border-warning p-3 text-sm">
-          {has < price ? "Your tokens are nearly used up." : `Your tokens are enough for ${minutes(has / price)} more.`} A phone
+          {lasts <= 0n ? "Your tokens are nearly used up." : `Your tokens are enough for ${howLong(lasts)} more.`} A phone
           is paused when they are used up, and goes on when you have bought more.
           {buys ? (
             <>

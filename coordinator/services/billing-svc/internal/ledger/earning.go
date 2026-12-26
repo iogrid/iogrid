@@ -39,15 +39,16 @@ var (
 
 // earnPart writes what the minutes that the hold was just charged have earned, in the same
 // transaction: part 0 at its close, part n with its n-th slice.
-func (l *Ledger) earnPart(ctx context.Context, tx pgx.Tx, build string, part, minutes int, owner, orderedBy *uuid.UUID) error {
+func (l *Ledger) earnPart(ctx context.Context, tx pgx.Tx, build string, part, minutes, low int, owner, orderedBy *uuid.UUID) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO earning (build_id, part, minutes, workspace_id, provider_id, owner_user_id, ordered_by,
-		                     charged, share, network, closed_at, payable_from)
-		SELECT build_id, $2, $3, workspace_id, provider_id, $4, $5, price * $3::int, $6, $7, at, at + make_interval(secs => $8)
+		                     charged, share, network, closed_at, payable_from, low_minutes)
+		SELECT build_id, $2, $3, workspace_id, provider_id, $4, $5, minutes_cost(price, low_price, $3::int, $9::int),
+		       $6, $7, at, at + make_interval(secs => $8), $9
 		  FROM (SELECT *, CASE WHEN $2::int = 0 THEN closed_at ELSE renewed_at END AS at
 		          FROM credit_hold WHERE build_id = $1) h
 		    ON CONFLICT (build_id, part) DO NOTHING`,
-		build, part, minutes, owner, orderedBy, Share, Network, l.limits.EarningAge.Seconds())
+		build, part, minutes, owner, orderedBy, Share, Network, l.limits.EarningAge.Seconds(), low)
 	return err
 }
 
@@ -59,7 +60,7 @@ func (l *Ledger) earn(ctx context.Context, tx pgx.Tx, h Hold, run Run) (*Refusal
 		return nil, nil
 	}
 	if !h.Refunded {
-		if err := l.earnPart(ctx, tx, h.BuildID, 0, rest, run.OwnerID, run.OrderedBy); err != nil {
+		if err := l.earnPart(ctx, tx, h.BuildID, 0, rest, h.ChargedLow-h.EarnedLow, run.OwnerID, run.OrderedBy); err != nil {
 			return nil, err
 		}
 	}
@@ -305,9 +306,20 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		      FROM earning e JOIN credit_hold h ON h.build_id = e.build_id
 		     GROUP BY h.build_id
 		    HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
-		        OR sum(e.charged) <> h.price * sum(e.minutes) OR bool_or(e.provider_id <> h.provider_id)
+		        OR sum(e.low_minutes) <> CASE WHEN h.closed_at IS NULL THEN h.earned_low ELSE h.charged_low END
+		        OR sum(e.charged) <> sum(minutes_cost(h.price, h.low_price, e.minutes, e.low_minutes))
+		        OR bool_or(e.provider_id <> h.provider_id)
 		        OR coalesce(sum(e.charged) FILTER (WHERE e.reversed_at IS NOT NULL), 0) <>
 		           coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0)
+		    UNION ALL
+		    -- Each minute at the full price that a phone was charged is one of its days, once.
+		    SELECT phone, 'Phone ' || phone || ' was charged ' || coalesce(h.minutes, 0) || ' minutes at the full price, and its days have ' ||
+		           coalesce(d.minutes, 0) || '.'
+		      FROM (SELECT workspace_id, phone_id AS phone, sum(greatest(charged_minutes - charged_low, earned_minutes - earned_low)) AS minutes
+		              FROM credit_hold WHERE phone_id <> '' GROUP BY workspace_id, phone_id) h
+		      FULL JOIN (SELECT workspace_id, phone_id AS phone, sum(minutes) AS minutes
+		                   FROM phone_day GROUP BY workspace_id, phone_id) d USING (workspace_id, phone)
+		     WHERE coalesce(h.minutes, 0) <> coalesce(d.minutes, 0)
 		    UNION ALL
 		    SELECT p.id::text, 'Payout ' || p.id || ' does not fit its builds.'
 		      FROM owner_payout p
@@ -331,7 +343,8 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		      FROM credit_account a
 		      LEFT JOIN (SELECT workspace_id, sum(available) AS available, sum(reserved) AS reserved
 		                   FROM credit_entry GROUP BY workspace_id) e USING (workspace_id)
-		      LEFT JOIN (SELECT workspace_id, sum(price * (reserved_minutes - first_minutes)) AS slices FROM credit_hold
+		      LEFT JOIN (SELECT workspace_id, sum(minutes_cost(price, low_price, reserved_minutes, reserved_low)
+		                                          - minutes_cost(price, low_price, first_minutes, first_low)) AS slices FROM credit_hold
 		                  WHERE closed_at IS NULL AND first_minutes IS NOT NULL GROUP BY workspace_id) h USING (workspace_id)
 		     WHERE a.available <> coalesce(e.available, 0) - coalesce(h.slices, 0)
 		        OR a.reserved <> coalesce(e.reserved, 0) + coalesce(h.slices, 0)

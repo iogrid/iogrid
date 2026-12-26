@@ -70,7 +70,8 @@ export function NotAvailableYet({
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
             By invitation: your app on a phone in your browser and iOS builds
-            on real Macs. Each costs {PRODUCTS.phones.price}.{" "}
+            on real Macs. A phone costs {PRODUCTS.phones.price}. A build
+            costs {PRODUCTS.iosBuild.price}.{" "}
             {TEST_NETWORK}
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
