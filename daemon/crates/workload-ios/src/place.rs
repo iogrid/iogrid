@@ -703,6 +703,33 @@ mod tests {
         assert_eq!(taken(&[b"Error: something else"]), (false, String::new()));
     }
 
+    // The shell of a machine may greet before it reads, and a script may be long.
+    #[tokio::test]
+    async fn neither_side_waits_for_the_other() {
+        let mut perl = Command::new("perl");
+        perl.args(["-e", FLOW, &ON_THE_WAY.to_string(), &ANSWERED.to_string()]);
+        perl.args(["/bin/bash", "-c", "seq 1 100000; wc -c; echo end 0; exit 3"]);
+        perl.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut perl = spawn(perl.stderr(Stdio::piped())).unwrap();
+        let stdin = perl.stdin.take();
+        let script = "x".repeat(1_000_000);
+        let (came, coming) = mpsc::unbounded_channel();
+        let came = |n| came.send(n).unwrap();
+        let mut seen = Vec::new();
+        let line = |_: &'static str, l: &[u8]| seen.push(String::from_utf8_lossy(l).into_owned());
+        let masker = Masker::default();
+        tokio::select! {
+            said = read_output(&mut perl, true, "end", &masker, came, line) => {
+                assert_eq!(said, (Some(0), String::new()));
+            }
+            never = feed(stdin, &script, coming) => match never {},
+            () = tokio::time::sleep(Duration::from_secs(20)) => panic!("both wait"),
+        }
+        assert_eq!(perl.wait().await.unwrap().code(), Some(3));
+        assert_eq!(seen.len(), 100_001);
+        assert_eq!(seen[100_000].trim(), "1000000");
+    }
+
     #[tokio::test]
     async fn each_byte_that_came_counts_for_an_answer() {
         let mut cat = Command::new("cat");

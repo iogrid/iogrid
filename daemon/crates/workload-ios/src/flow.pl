@@ -25,31 +25,30 @@ if (!$command) {
 close $_ for $its_in, $its_out, $its_err;
 $SIG{PIPE} = 'IGNORE';
 
-sub pass {
-    my ($to, $bytes) = @_;
-    for (my $at = 0; $at < length $bytes;) {
-        my $n = syswrite($to, $bytes, length($bytes) - $at, $at);
-        return 0 unless defined $n;
-        $at += $n;
-    }
-    return 1;
-}
-
-my $says   = IO::Select->new($out, $err);
-my $way    = 0;                             # so many bytes are on the way
-my $sum    = 0;
+my $says  = IO::Select->new($out, $err);
+my $way   = 0;     # so many bytes are on the way
+my $sum   = 0;
+my $text  = '';    # what the command has to read and has not read yet
+my $whole = 0;     # nothing more comes for it to read
 while ($says->count || $in || $way >= $unit) {
-    my $hears = IO::Select->new(\*STDIN, $way < $most ? $says->handles : ());
-    for my $from ($hears->can_read) {
+    my ($ready, $takes) = IO::Select->select(
+        IO::Select->new(\*STDIN, $way < $most ? $says->handles : ()),
+        length $text ? IO::Select->new($in) : undef
+    );
+    # The command may talk before it reads. So nobody waits for it: 512 bytes always go at once.
+    if ($takes && @$takes) {
+        my $n = syswrite($in, $text, 512);
+        substr($text, 0, defined $n ? $n : length $text, '');    # it does not read any more
+    }
+    for my $from (@{$ready || []}) {
         if ($from == \*STDIN) {
             exit 1 unless sysread(STDIN, my $got, 65536);    # the Mac has gone
-            if ($in) {
+            if (!$whole) {
                 my $end = index($got, "\0");
-                pass($in, $end < 0 ? $got : substr($got, 0, $end));
+                $text .= $end < 0 ? $got : substr($got, 0, $end);
                 next if $end < 0;
-                close $in;
-                undef $in;
-                $got = substr($got, $end + 1);
+                $whole = 1;
+                $got   = substr($got, $end + 1);
             }
             $way -= $unit * length $got;
             next;
@@ -63,8 +62,14 @@ while ($says->count || $in || $way >= $unit) {
         }
         $sum = ($sum + $n + unpack('%32C*', $got)) % 4294967296;
         $got = ($from == $out ? 'o' : 'e') . pack('NN', $n, $sum) . $got;
-        pass(\*STDOUT, $got) or exit 1;
         $way += length $got;
+        for (my $at = 0; $at < length $got;) {
+            $at += syswrite(STDOUT, $got, length($got) - $at, $at) || exit 1;
+        }
+    }
+    if ($in && $whole && !length $text) {
+        close $in;
+        undef $in;
     }
 }
 waitpid($command, 0);
