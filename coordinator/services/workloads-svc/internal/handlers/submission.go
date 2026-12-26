@@ -177,6 +177,15 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 			}
 			out.Workload.Labels["builds_before"], out.Workload.Labels["builds_before_next"] = strconv.Itoa(before), strconv.Itoa(next)
 		}
+		if w.Demo() && w.Status == store.StatusRunning {
+			renews, err := h.macRenews(ctx, w)
+			if err != nil {
+				return nil, err
+			}
+			if renews {
+				out.Workload.Labels["mac_renews"] = "true"
+			}
+		}
 		return out, nil
 	}
 	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)
@@ -200,6 +209,20 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		}
 	}
 	return out, nil
+}
+
+// macRenews: the owner of the Mac that has w has changed what it does for others. The Mac waits
+// until nothing runs there, and a phone may run for weeks.
+func (h *SubmissionHandler) macRenews(ctx context.Context, w *store.Workload) (bool, error) {
+	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)
+	if err != nil || len(attempts) == 0 {
+		return false, err
+	}
+	m, err := h.Store.Mac(ctx, attempts[len(attempts)-1].ProviderID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return m.Renews, err
 }
 
 func (h *SubmissionHandler) ListWorkloads(

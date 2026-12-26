@@ -62,6 +62,11 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 			}
 		}
 	}
+	m.Renews = q.Get("renews") == "true"
+	m.OffDone = -1
+	if done, err := strconv.ParseInt(q.Get("off_done"), 10, 64); err == nil {
+		m.OffDone = max(done, 0)
+	}
 	m.SaysMemory = q.Has("memory_mib")
 	m.MemoryMiB, m.MachinesMiB = mebibytes(q.Get("memory_mib")), mebibytes(q.Get("machines_mib"))
 	return m
@@ -112,10 +117,22 @@ func shortened(s string, limit int) string {
 }
 
 // assignedWorkloadsHandler answers the poll of a Mac (#705) with the builds it is
-// to begin.
+// to begin, and with what its owner has switched off since:
+//
+//	"switch_off": {"order": 3, "platforms": ["ios"]}
+//
+// That goes on until the Mac says off_done=3. From the first time on it gets nothing new.
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
+		known, err := deps.Store.Mac(r.Context(), m.ProviderID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
+			return
+		}
+		known.OffDone = max(known.OffDone, m.OffDone)
+		order, off := known.Off()
+		m.Renews = m.Renews || order > 0
 		active, handovers, err := deps.Dispatcher.Poll(r.Context(), m)
 		if err != nil {
 			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
@@ -130,6 +147,9 @@ func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 		body := map[string]any{"provider_id": m.ProviderID, "count": len(out), "assignments": out}
 		if m.Protocol >= 2 {
 			body["active"] = append([]string{}, active...)
+		}
+		if order > 0 {
+			body["switch_off"] = map[string]any{"order": order, "platforms": off}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store") // it may hold secrets
