@@ -320,7 +320,12 @@ func TestDebuggingIsOff(t *testing.T) {
 	if has(next.phone, "adb_enabled") {
 		t.Error("adb is switched on where it answers")
 	}
+	// In the middle of a visit: his apps are told to write what they have all the same.
+	next.phone.Say("adb is off", "yes")
 	next.ends(`{"last_save":1}`)
+	if said := next.log.String(); strings.Contains(said, "may not be in this save") || strings.Contains(said, "is not known") || !strings.Contains(said, "the app has stopped") {
+		t.Error("the last save does not reach the apps")
+	}
 }
 
 // Android that does not say which apps it has is no owner who has removed them all.
