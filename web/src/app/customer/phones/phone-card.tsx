@@ -15,6 +15,7 @@ import {
   lasts,
   pausePhone,
   renamePhone,
+  isLost,
   saved,
   stopped,
   why,
@@ -28,8 +29,9 @@ const KIND = { android: "Android", ios: "iPhone" } as const;
 const minutes = (n: number | bigint) => `${n.toLocaleString("en-US")} ${String(n) === "1" ? "minute" : "minutes"}`;
 
 /** What the phone does now, in one line. */
-function doesNow({ opening, last, state }: Phone): string {
-  if (state === "saving") return "Paused, and being saved";
+function doesNow(phone: Phone): string {
+  const { opening, last, state } = phone;
+  if (state === "saving" && !isLost(phone)) return "Paused, and being saved";
   if (state !== "running") {
     const words = last && stopped(last.reason);
     return words && !isPause(words) ? `Paused. ${words.title}` : "Paused";

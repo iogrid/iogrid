@@ -220,13 +220,20 @@ export function when(iso: string): string {
   return `on ${at.toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${clock(iso)}`;
 }
 
+/** Its Mac has gone without a word. Perhaps it comes back in time and saves, perhaps never. */
+export const isLost = (phone?: Phone) => phone?.last?.reason === "device_lost";
+
 /** What becomes of the things that somebody does in his phone, in one or two sentences. */
-export function saved({ stays, state, keeps_data, data, trouble }: Phone): string | undefined {
+export function saved(phone: Phone): string | undefined {
+  const { stays, state, keeps_data, data, trouble } = phone;
   if (!stays) return undefined;
   if (!keeps_data) return data ? "What is saved in it is safe, but we cannot reach it at the moment." : NOT_KEPT;
   const at = data && when(data.saved_at);
   if (state === "running") return `What you do in it is saved every five minutes, and when you pause it.${at ? ` Saved last ${at}.` : ""}`;
-  if (state === "saving") return "What you did in it is being saved.";
+  if (state === "saving") {
+    if (!isLost(phone)) return "What you did in it is being saved.";
+    return `If its Mac comes back in the next minutes, it saves what you did last. ${at ? `If not, the phone opens as it was ${at}.` : "If not, that is lost."}`;
+  }
   if (trouble === "unreadable" && at) return `It did not start with what was saved ${at}. Open it, and choose how it goes on.`;
   if (trouble === "other_system") return "The Mac did not fit what is saved in it. Nothing is lost. Please try again later.";
   if (trouble) {

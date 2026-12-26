@@ -390,12 +390,15 @@ describe("a phone", () => {
   const [today, before] = [new Date(Date.now() - 1_000), new Date(Date.now() - 400 * 86_400_000)];
   const at = `at ${today.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
   const data = { version: 7, saved_at: today.toISOString() };
+  const gone = { at: today.toISOString(), reason: "device_lost" };
   it.each<[string, Partial<Phone>, string | undefined]>([
     ["never opened", {}, "What you do in it is saved."],
     ["closed", { data }, `Saved ${at}. It opens as you left it.`],
     ["open", { state: "running" }, "What you do in it is saved every five minutes, and when you pause it."],
     ["open, and saved", { state: "running", data }, `What you do in it is saved every five minutes, and when you pause it. Saved last ${at}.`],
     ["just closed", { state: "saving", data }, "What you did in it is being saved."],
+    ["its Mac does not answer", { state: "saving", data, last: gone }, `If its Mac comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
+    ["its Mac does not answer, and nothing was saved", { state: "saving", last: gone }, "If its Mac comes back in the next minutes, it saves what you did last. If not, that is lost."],
     ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the Mac stopped before it could save it.`],
     ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the Mac stopped before it could save it."],
     ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
@@ -433,6 +436,8 @@ describe("a phone", () => {
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused. Your tokens are used up."],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
+    [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
+    [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused, and being saved"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
     [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
     [{ state: "running", opening: { ...running, state: "starting" } }, "Starting"],

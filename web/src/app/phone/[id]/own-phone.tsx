@@ -16,7 +16,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
 import { Speaks } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
-import { billingOf, isPause, NO_TOKENS, onePhone, openPhone, ownerOf, phonesOf, saved, takeBegins, clock, when, why, type Choice, type Phone } from "@/lib/phones";
+import { billingOf, isLost, isPause, NO_TOKENS, onePhone, openPhone, ownerOf, phonesOf, saved, takeBegins, clock, when, why, type Choice, type Phone } from "@/lib/phones";
 
 type Stage =
   | { at: "looks" }
@@ -186,7 +186,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       );
     case "saves": {
       const at = phone?.data && when(phone.data.saved_at);
-      const lost = phone?.last?.reason === "device_lost";
+      const lost = isLost(phone);
       return (
         <FullStage of="wait">
           <Cover app={name} title={<FocusedHeading className={NAME}>{name}</FocusedHeading>}>
