@@ -643,9 +643,19 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
   await expect(balance).toHaveText("12.5 GRID");
-  await page.getByRole("button", { name: "200 GRID" }).click();
   const buy = page.getByTestId("buy-tokens");
-  await expect(buy).toContainText("200 GRID for $16.00");
+  // Four amounts with their price, one of them suggested, and none chosen for him.
+  await expect(buy.getByRole("button", { name: /GRID \$/ })).toHaveText([
+    "50 GRID $4.00",
+    "100 GRID $8.00",
+    "250 GRID $20.00, suggested",
+    "500 GRID $40.00",
+  ]);
+  await expect(buy.locator("[aria-pressed=true]")).toHaveCount(0);
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await forCustomers(page, MONEY);
+  await buy.getByRole("button", { name: /^250 GRID/ }).click();
+  await expect(buy).toContainText("250 GRID for $20.00");
   await expect(buy).toContainText("This is a test: no real money moves.");
   await forCustomers(page, MONEY);
 
@@ -663,7 +673,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
     await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
     await expect(units).not.toHaveAttribute("aria-invalid", "true");
   }
-  await page.getByRole("button", { name: "200 GRID" }).click();
+  await units.fill("200");
 
   // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
   const sign = (await page.getByTestId("sign").innerText()).trim();
@@ -890,7 +900,7 @@ test("without Ping nothing is sold, and the page says so", async () => {
   await page.goto(billingPage());
   // They have bought before: nothing is chosen for them.
   await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
-  await page.getByRole("button", { name: "50 GRID", exact: true }).click();
+  await page.getByRole("button", { name: /^50 GRID/ }).click();
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 
