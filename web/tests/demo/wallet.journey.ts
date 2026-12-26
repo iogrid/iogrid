@@ -1,9 +1,10 @@
 /**
- * The sum at the top of each page, in a real browser: it fits on every phone, also a long one, and to look at it
- * moves nobody to the other side of the console. All services are made up here; the real ones are in tests/journey.
+ * The one balance, in a real browser: the same on every page, whole on every phone, also a long one, and no page
+ * asks on which side somebody is. All services are made up here; the real ones are in tests/journey.
  */
 import { type Browser, chromium, expect, test } from "@playwright/test";
 
+import { answersHome } from "../home";
 import { signIn } from "../session";
 import { startWebsite } from "./stage";
 
@@ -23,42 +24,46 @@ test.afterAll(async () => {
   await web?.stop();
 });
 
-/** Somebody who has bought `has.grid`. */
-async function whoHas(has: { grid: number }) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "ada@example.org" });
+/** Somebody who has bought `has.grid`, and has earned `has.earned` with a Mac. */
+async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean }, width = 390) {
+  const context = await browser.newContext({ viewport: { width, height: 664 } });
+  await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" });
   const answers: Record<string, () => object> = {
-    "/api/customer/workspaces/init": () => ({ workspace_id: WORKSPACE, workspaces: [{ id: WORKSPACE, name: "Ada", own: true }] }),
+    "/api/customer/workspaces/init": () => ({ workspace_id: WORKSPACE, workspaces: [{ id: WORKSPACE, name: "Sam", own: true }] }),
     "/api/v1/customer/billing/balance": () => ({ available: grid(has.grid), reserved: "0", frozen: false, price_per_minute: grid(0.5), low: false, lines: [] }),
-    "/api/v1/provide/earnings": () => ({
-      network: "devnet", share: 85, earned: none, held: none, waiting: none, payable: none, in_payout: none, paid: none, stopped: false, payouts: [],
-    }),
-    "/api/v1/provide/dashboard": () => ({ has_provider: true, providers: [], macs: {}, running: [] }),
+    "/api/v1/provide/earnings": () => {
+      const sum = { amount: grid(has.earned ?? 0), builds: has.earned ? 1 : 0 };
+      return { network: "devnet", share: 85, earned: sum, held: none, waiting: none, payable: sum, in_payout: none, paid: none, stopped: false, payouts: [] };
+    },
+    "/api/v1/provide/dashboard": () => ({ has_provider: false, providers: [], macs: {}, running: [] }),
+    "/api/v1/customer/phones": () => ({ phones: [], platforms: ["ios"] }),
   };
   await context.route(`${web.site}/api/**`, (route) => {
     const answer = answers[new URL(route.request().url()).pathname];
     return answer ? route.fulfill({ json: answer() }) : route.fulfill({ status: 503, json: {} });
   });
+  await answersHome(context, web.site);
   return { context, page: await context.newPage() };
 }
 
-test("the sum fits at the top of every phone, also a long one", async () => {
+test("the balance fits into the bar of every phone, also a long one", async () => {
   const has = { grid: 0 };
   const { context, page } = await whoHas(has);
-  const top = page.getByTestId("wallet-link");
-  for (const [amount, says] of [[999.999, "999.999"], [1_234.567, "1,234"], [12_345.678, "12,345"]] as const) {
+  const bar = page.getByTestId("bar-balance");
+  for (const [amount, says] of [[999.999, "999.99"], [1_234.567, "1,234.56"], [12_345.678, "12,345"], [1_234_567, "1,234,567"]] as const) {
     has.grid = amount;
-    for (const path of ["/customer", "/provider/earnings"]) {
+    for (const path of ["/phones", "/balance/earned"]) {
       await page.goto(`${web.site}${path}`);
-      await expect(top).toHaveText(`Wallet ${says} GRID`);
+      await expect(bar).toHaveText(says);
       for (const width of [320, 360, 375, 390]) {
-        await page.setViewportSize({ width, height: 844 });
+        await page.setViewportSize({ width, height: 664 });
         const at = `${says} GRID on ${path} at ${width} px`;
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), at).toBeLessThanOrEqual(0);
-        await expect(top, at).toBeInViewport({ ratio: 1 });
-        await expect(page.getByRole("banner").getByRole("button").last(), at).toBeInViewport({ ratio: 1 });
-        // The name of the side is whole, or not there at all.
-        const cut = await page.getByTestId("persona-switcher-trigger").locator("span").evaluate((s) => s.clientWidth > 1 && s.scrollWidth > s.clientWidth);
+        await expect(bar, at).toBeInViewport({ ratio: 1 });
+        const cut = await bar.evaluate((number) => {
+          const [inner, outer] = [number.getBoundingClientRect(), number.closest("a")!.getBoundingClientRect()];
+          return inner.left < outer.left || inner.right > outer.right;
+        });
         expect(cut, at).toBe(false);
       }
     }
@@ -66,21 +71,81 @@ test("the sum fits at the top of every phone, also a long one", async () => {
   await context.close();
 });
 
-test("whoever looks at his balance stays on his side", async () => {
+test("what was bought and what was earned is one number on every page", async () => {
+  for (const width of [390, 1280]) {
+    const { context, page } = await whoHas({ grid: 100, earned: 78 }, width);
+    await page.goto(`${web.site}/`);
+    await page.goto(`${web.site}/home`);
+    await expect(page.getByTestId("balance")).toHaveText("178");
+    await expect(page.getByTestId("balance")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("bar-balance"), "never twice in sight").toBeHidden();
+    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/balance/used", "/balance/wallets", "/builds", "/builds/addresses", "/you"]) {
+      await page.goto(`${web.site}${path}`);
+      await expect(page.getByTestId("bar-balance"), path).toHaveText("178");
+      await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
+    }
+    await context.close();
+  }
+});
+
+test("every address of the two sides leads on, with what stands behind it", async () => {
   const { context, page } = await whoHas({ grid: 5 });
-  const side = async () => (await context.cookies()).find((c) => c.name === "iogrid-side")?.value;
-  await page.goto(`${web.site}/provider/earnings`);
-  await expect.poll(side).toBe("provider");
-  await page.getByTestId("wallet-link").click();
-  await expect(page.getByRole("heading", { name: "Wallet", level: 1 })).toBeVisible();
-  await expect(page.getByTestId("available")).toHaveText("5 GRID");
-  expect(await side()).toBe("provider");
-  await page.goto(`${web.site}/start`);
-  await expect(page).toHaveURL(`${web.site}/provider`);
-  // From the wallet on to a page that is only for customers.
-  await page.goto(`${web.site}/customer/billing`);
-  await page.getByRole("link", { name: "My phones" }).first().click();
-  await expect(page).toHaveURL(`${web.site}/customer/phones`);
-  await expect.poll(side).toBe("customer");
+  for (const [old, now] of [
+    ["/start", "/home"],
+    ["/welcome", "/home"],
+    ["/customer", "/home"],
+    ["/provider", "/home"],
+    ["/provide", "/home"],
+    ["/customer/phones?workspace=w", "/phones?workspace=w"],
+    ["/customer/billing?topup=t#buy", "/balance?topup=t#buy"],
+    ["/customer/usage", "/balance/used"],
+    ["/customer/api-keys", "/builds"],
+    ["/customer/workloads", "/builds/addresses"],
+    ["/provider/earnings#wallet", "/balance/earned#wallet"],
+    ["/provide/earnings", "/balance/earned"],
+    ["/provider/audit", "/macs/reports"],
+    ["/provider/schedule", "/macs"],
+    ["/onboard", "/macs/new"],
+    ["/onboard/ABCD-1234", "/macs/new"],
+    ["/account", "/you"],
+    ["/account/wallets", "/balance/wallets"],
+    ["/account/sessions", "/you#sessions"],
+    ["/account/danger-zone", "/you#delete"],
+  ] as const) {
+    await page.goto(`${web.site}${old}`);
+    await expect(page, old).toHaveURL(`${web.site}${now}`);
+  }
+  const lost = await page.goto(`${web.site}/no-such-page`);
+  expect(lost?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page is not here.");
+  await page.getByRole("link", { name: "To Home" }).click();
+  await expect(page).toHaveURL(`${web.site}/home`);
+  await context.close();
+});
+
+test("from Home to the Macs and the phones with the keys alone", async () => {
+  const { context, page } = await whoHas({ grid: 100 });
+  await page.goto(`${web.site}/home`);
+  await expect(page.getByTestId("balance")).toHaveText("100");
+  const seen: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    await page.keyboard.press("Tab");
+    seen.push(await page.evaluate(() => document.activeElement?.getAttribute("href") ?? ""));
+  }
+  expect(seen).toEqual(expect.arrayContaining(["#page", "/home", "/you", "/macs/new", "/balance", "/phones"]));
+  await context.close();
+});
+
+test("whoever was signed out meanwhile reads that nothing is lost, and never a 0", async () => {
+  const { context, page } = await whoHas({ grid: 100, earned: 78 });
+  await page.goto(`${web.site}/phones?workspace=${WORKSPACE}`);
+  await expect(page.getByTestId("bar-balance")).toHaveText("178");
+  await context.unroute(`${web.site}/api/home?*`);
+  await context.clearCookies();
+  await context.unroute(`${web.site}/api/**`);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page).toHaveURL(/error=SignedOut/);
+  await expect(page.getByText("You were signed out. Your GRID are safe.")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("callbackUrl")).toBe(`/phones?workspace=${WORKSPACE}`);
   await context.close();
 });
