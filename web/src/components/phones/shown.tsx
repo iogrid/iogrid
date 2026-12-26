@@ -2,9 +2,10 @@
 
 import * as React from "react";
 
-import { AppSign, Button, ButtonLink, Row, Rows, Section, Sheet, useSay } from "@/design";
+import { AppSign, Button, ButtonLink, Row, Rows, Section, Sheet, Still, useSay } from "@/design";
 import { endLink, endVisit, opened, showOf, standing, type ShownLink, type ShownLinks } from "@/lib/links";
-import { why } from "@/lib/phones";
+import { when, why } from "@/lib/phones";
+import { useSettled } from "@/lib/use-settled";
 
 interface Props {
   workspace: string;
@@ -19,6 +20,8 @@ export function Shown({ workspace, shown, failed, onChanged }: Props) {
   const say = useSay();
   const [asks, setAsks] = React.useState<ShownLink>();
   const [busy, setBusy] = React.useState<string>();
+  // Under a finger that has just taken one off the list stands the next one.
+  const ready = useSettled(shown?.links.map((l) => l.id).join());
   // The words stay while the sheet closes.
   const last = React.useRef<ShownLink>();
   if (asks) last.current = asks;
@@ -53,7 +56,7 @@ export function Shown({ workspace, shown, failed, onChanged }: Props) {
     <Rows label={label}>
       {all.map((l) => (
         <Row key={l.id} picture={<AppSign name={l.app} />} title={opened(l, shown.counted_days)} more={standing(l)}>
-          <div className="row">
+          <Still ready={ready || !l.over} className="row">
             <ButtonLink look="line" small about={`to ${l.app}`} href={showOf(workspace, l)}>
               Make a new link
             </ButtonLink>
@@ -66,7 +69,7 @@ export function Shown({ workspace, shown, failed, onChanged }: Props) {
                 End it
               </Button>
             )}
-          </div>
+          </Still>
         </Row>
       ))}
     </Rows>
@@ -83,6 +86,7 @@ export function Shown({ workspace, shown, failed, onChanged }: Props) {
         {it ? (
           <>
             <p>
+              The link was made {when(it.created_at)}.{" "}
               {it.open
                 ? it.over
                   ? "Whoever has it open is out at once. It cannot be opened again."

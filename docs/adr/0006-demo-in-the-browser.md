@@ -29,7 +29,8 @@ the Macs are not changed. *Rejected:* a kind of workload of its own. It would ne
 - It is metered like each build, in the maker's workspace, because it is one. `Job.DemoID` names the demo: the ledger of
   [ADR 0004](./0004-paying-for-builds.md) can give demos a price or a budget of their own there.
 - Unlike a build it has no time limit (section 6).
-- The results of a build are kept as long as a link to it lives, and count as stored for the maker.
+- The results of a build are kept as long as a link to it lives, and count as stored for the maker. A link that is used up ends by itself a week after
+  its last visitor.
 
 ### 2. Two services
 

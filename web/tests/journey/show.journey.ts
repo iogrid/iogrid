@@ -145,8 +145,18 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await expect(page.getByText("You pay at most 25 GRID")).toBeVisible();
   await looksRight(page, "2-limits");
   await page.getByRole("radio", { name: /As long as they like/ }).check({ force: true });
-  await page.getByRole("button", { name: "Make the link" }).click();
+  // On a mobile, with a finger that presses twice: the address comes only once, and nothing under it leads away.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const under = (await page.getByRole("button", { name: "Make the link" }).boundingBox())!;
+  const at = [under.x + under.width / 2, under.y + under.height / 2] as const;
+  await page.mouse.click(...at);
   await expect(page.getByRole("heading", { level: 1, name: "Send this link." })).toBeFocused();
+  await page.mouse.click(...at);
+  await page.waitForTimeout(1_200);
+  await page.mouse.click(...at);
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("heading", { level: 1, name: "Send this link." })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await looksRight(page, "3-made");
   await page.getByRole("button", { name: "Copy" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();

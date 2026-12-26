@@ -307,7 +307,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
                 {limits ? `, until the ${each} minutes are over` : ""}. My phones shows it, and you end it there. What nobody opens costs nothing.
               </p>
               <Details title="Good to know">
-                <p>One person at a time can use a link. For two at the same time, make two.</p>
+                <p>One person at a time can use a link. When all phones are taken, the next one waits in line or reads to try again later. That costs you nothing.</p>
                 <p style={{ marginTop: 8 }}>Everybody who has the link can open it, also when it is passed on.</p>
                 <p style={{ marginTop: 8 }}>{MACS}</p>
               </Details>
@@ -355,8 +355,9 @@ function Made({ workspace, name, url, limited, platform }: MadeLink & { workspac
     const timer = setTimeout(() => setReady(true), 1_000);
     return () => clearTimeout(timer);
   }, []);
+  // `decides`: with the bar there, that press would land on it, and the address would be gone for good.
   return (
-    <Place>
+    <Place decides>
       <section className="head field night">
         <div className="in1 two mid">
           <div>

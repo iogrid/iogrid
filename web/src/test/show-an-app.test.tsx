@@ -126,6 +126,7 @@ describe("the page that makes a link", () => {
     await press("Make the link");
     expect(sent(`POST ${LINKS}`).map((a) => a.body)).toEqual([{ workspace_id: WORKSPACE, build_id: SHOP, artifact: "Shop.apk" }]);
     expect(await screen.findByRole("heading", { level: 1, name: "Send this link." })).toHaveFocus();
+    expect(screen.getByRole("main"), "on a mobile the second press of a double one meets no bar").toHaveClass("has-decide");
   });
 
   it("keeps to the limits that he sets, and says what they cost at most", async () => {
@@ -288,6 +289,19 @@ describe("shown to others", () => {
     expect(sent(`DELETE ${LINKS}/${LINK}`)).toHaveLength(1);
   });
 
+  it("takes one link off with a double press, not two", async () => {
+    links = [link({ over: "link_used_up" }), link({ id: VISIT, app: "Notes", over: "link_used_up" })];
+    render(<MyPhones />);
+    const list = await screen.findByRole("list", { name: "Shown to others" });
+    links = [links[1]!];
+    await press("Take it off the list Shop", list);
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    fireEvent.click(button("Take it off the list Notes", list));
+    expect(sent(`DELETE ${LINKS}/${VISIT}`)).toHaveLength(0);
+    await press("Take it off the list Notes", list);
+    expect(sent(`DELETE ${LINKS}/${VISIT}`)).toHaveLength(1);
+  });
+
   it("does not take a list that did not come for an empty one", async () => {
     refused[`GET ${LINKS}`] = [503, "unavailable"];
     render(<MyPhones />);
@@ -300,6 +314,7 @@ describe("the words of a link", () => {
   const now = Date.now();
   it.each([
     [{}, "Shop, not opened yet"],
+    [{ created_at: new Date(now - 91 * 86_400_000).toISOString() }, "Shop, not opened in the last 90 days"],
     [{ visits: 1 }, "Shop, opened once"],
     [{ visits: 4, created_at: new Date(now - 91 * 86_400_000).toISOString() }, "Shop, opened 4 times in the last 90 days"],
   ])("how often: %o", (part, words) => expect(opened(link(part), 90, now)).toBe(words));
@@ -312,7 +327,9 @@ describe("the words of a link", () => {
     [{ over: "link_used_up", visits: 1, minutes: 1, amount: grid(0.5), open: { id: VISIT, since: "2026-12-20T10:00:00Z" } }, /^1 minute, 0\.5 GRID\. Somebody opened it on .* and has it open now\. It was opened as often as you allowed\.$/],
     [{ over: "something_new" }, "It opens nothing any more."],
   ])("how it stands: %o", (part, words) => {
-    if (typeof words === "string") expect(standing(link(part))).toBe(words);
-    else expect(standing(link(part))).toMatch(words);
+    const [says, made] = standing(link(part)).split(" Made ") as [string, string];
+    if (typeof words === "string") expect(says).toBe(words);
+    else expect(says).toMatch(words);
+    expect(made).toMatch(/^at \d.*\d.*\.$/);
   });
 });

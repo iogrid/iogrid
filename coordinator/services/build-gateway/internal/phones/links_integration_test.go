@@ -170,6 +170,52 @@ func TestLinks_ThatAreOver(t *testing.T) {
 	}
 }
 
+// A link that was opened as often as it may be makes room for another one at once. It is on the list for its maker to see, and
+// ends by itself: neither the list nor the app is kept for good.
+func TestLinks_ThatAreUsedUp(t *testing.T) {
+	e := newEnv(t)
+	app := e.built(builds.PlatformAndroid, ours)
+	for range 4 {
+		e.show(app, demos.OwnLimits{})
+	}
+	used, reference := e.show(app, demos.OwnLimits{Starts: 1})
+	d := e.visit(reference)
+	_, err := e.pod().MakeLink(bg, ours, NewLink{BuildID: app, User: "somebody"})
+	refused(t, "while its last visitor is there", err, demos.ErrManyLinks)
+	if err := e.demos().EndVisit(bg, ours, used.ID, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.show(app, demos.OwnLimits{})
+	e.sql(`UPDATE build_gateway_demo_links SET ended_at = now() WHERE id <> $1`, used.ID)
+
+	why := func() string {
+		t.Helper()
+		if err := e.demos().Round(bg); err != nil {
+			t.Fatal(err)
+		}
+		return one[string](e, `SELECT COALESCE(ended_at::text, '') || ended_why FROM build_gateway_demo_links WHERE id = $1`, used.ID)
+	}
+	if got := why(); got != "" {
+		t.Errorf("at once: ended %q", got)
+	}
+	e.sql(`UPDATE build_gateway_demos SET ended_at = now() - interval '8 days'`)
+	if got := why(); !strings.HasSuffix(got, demos.ErrLinkUsedUp.Code) {
+		t.Errorf("a week later: %q", got)
+	}
+	if all := e.links(ours); len(all) != 1 || all[0].Over != demos.ErrLinkUsedUp.Code {
+		t.Errorf("he still sees why: %+v", all)
+	}
+	if keep := one[time.Time](e, `SELECT (job->>'keep_until')::timestamptz FROM build_gateway_builds WHERE id = $1`, app); time.Until(keep) > 8*24*time.Hour {
+		t.Errorf("its app is kept until %s", keep)
+	}
+	_, err = e.demos().Start(bg, reference)
+	refused(t, "a visitor who comes later", err, demos.ErrLinkUsedUp)
+	e.sql(`UPDATE build_gateway_demo_links SET ended_at = now() - interval '8 days' WHERE id = $1`, used.ID)
+	if all := e.links(ours); len(all) != 0 {
+		t.Errorf("and then it is off the list: %+v", all)
+	}
+}
+
 // Nobody sees, makes or ends anything of another workspace, and the hidden link of a phone is no link.
 func TestLinks_OfAnotherWorkspace(t *testing.T) {
 	e := newEnv(t)

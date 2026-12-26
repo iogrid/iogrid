@@ -123,7 +123,7 @@ export function Keys({ workspace }: { workspace: string }) {
         </p>
       </div>
       <Sheet open={!!asks} title={`End the key “${last.current?.label ?? ""}”?`} onClose={() => setAsks(undefined)}>
-        <p>A program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
+        <p>Within a minute, a program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
         <div className="row" style={{ marginTop: 22 }}>
           <Button onClick={() => setAsks(undefined)}>Keep it</Button>
           <Button look="line" onClick={() => void end(last.current!)}>

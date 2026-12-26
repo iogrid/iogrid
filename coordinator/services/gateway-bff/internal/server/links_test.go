@@ -59,6 +59,7 @@ func TestLinksForASignedInCustomer(t *testing.T) {
 		"the builds":          {"viewer GET " + ordered + in, "", 201, "GET /internal/v1/workspaces/" + mine + "/builds"},
 		"the builds of them":  {"GET " + ordered + of, "", 404, ""},
 		"builds for nobody":   {"!GET " + ordered + in, "", 401, ""},
+		"keys for nobody":     {"!GET /api/v1/customer/api-keys" + in, "", 401, ""},
 		"nobody makes one":    {"!POST " + path, body, 401, ""},
 		"nobody ends one":     {"!DELETE " + path + one + in, "", 401, ""},
 	} {

@@ -63,14 +63,14 @@ const OVER: Record<string, string> = {
   app_does_not_start: "The app did not start three times in a row, so the link has ended.",
 };
 
-/** "Shop, opened 3 times" */
+/** "Shop, opened 3 times". What is longer ago than `days` nobody has counted. */
 export function opened({ app, visits, created_at }: ShownLink, days: number, now = Date.now()): string {
-  if (visits === 0) return `${app}, not opened yet`;
   const all = now - Date.parse(created_at) < days * 24 * 60 * 60_000;
+  if (visits === 0) return `${app}, not opened ${all ? "yet" : `in the last ${days} days`}`;
   return `${app}, opened ${visits === 1 ? "once" : `${visits} times`}${all ? "" : ` in the last ${days} days`}`;
 }
 
-/** What it cost, who has it open, and until when it works. */
+/** What it cost, who has it open, until when it works, and which one it is: two links to one app have the same name. */
 export function standing(l: ShownLink): string {
   const cost = l.visits === 0 ? "" : BigInt(l.amount) > 0n ? `${inMinutes(l.minutes)}, ${short(BigInt(l.amount))} GRID.` : "It has cost you nothing.";
   const open = !l.open ? "" : l.open.since ? `Somebody opened it ${when(l.open.since)} and has it open now.` : "It opens for somebody right now.";
@@ -83,5 +83,5 @@ export function standing(l: ShownLink): string {
       ]
         .filter(Boolean)
         .join(" ");
-  return [cost, open, rule].filter(Boolean).join(" ");
+  return [cost, open, rule, `Made ${when(l.created_at)}.`].filter(Boolean).join(" ");
 }
