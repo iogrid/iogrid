@@ -216,8 +216,8 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
   await expect(agent).toHaveURL(`${grid.webUrl}/builds?from=link`);
   expect(posts).toBe(1);
   await agent.unrouteAll();
-  await agent.getByLabel("Label").fill("a key");
-  await agent.getByRole("button", { name: "Create key" }).click();
+  await agent.getByLabel("What is the new key for?").fill("a key");
+  await agent.getByRole("button", { name: "Make a key" }).click();
   await expect(agent.getByTestId("api-keys-list")).toContainText("a key");
   expect(await workspacesOf(AGENT)).toHaveLength(1);
 

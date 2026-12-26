@@ -21,6 +21,7 @@ import {
   type Phone,
   type PhoneCost,
   type Phones,
+  type Sent,
 } from "@/lib/phones";
 import { inCents, payAndOpen, useCameBack, useOffer, type Offer } from "@/lib/pay-and-open";
 import type { Platform } from "@/lib/platform";
@@ -37,9 +38,10 @@ const BOTH: Platform[] = ["android", "ios"];
 /** What our service calls a phone that nobody has given a name. */
 const OWN_NAME: Record<Platform, string> = { android: "My Android phone", ios: "My iPhone" };
 
-export function NewPhone() {
+/** `from`: he comes from this build, whose app he wants on it. */
+export function NewPhone({ from }: { from?: Partial<Sent> }) {
   const { id, error } = useWorkspace();
-  if (id) return <New key={id} workspace={id} />;
+  if (id) return <New key={id} workspace={id} from={from} />;
   return <Place>{error ? <div className="head"><h1>A new phone</h1><WorkspaceNotice error={error} /></div> : <Wait />}</Place>;
 }
 
@@ -59,7 +61,7 @@ const Wait = ({ failed, again }: { failed?: string; again?(): void }) => (
   </section>
 );
 
-function New({ workspace }: { workspace: string }) {
+function New({ workspace, from }: { workspace: string; from?: Partial<Sent> }) {
   const { all, failed, again } = usePhones(workspace);
   // A phone that is made here is in the next answer. This page still belongs to the one that he makes.
   const first = React.useRef<Phones>();
@@ -70,7 +72,7 @@ function New({ workspace }: { workspace: string }) {
         <Wait failed={failed} again={again} />
       </Place>
     );
-  return <Form workspace={workspace} all={all} has={first.current.phones.some((p) => p.state !== "deleted")} />;
+  return <Form workspace={workspace} all={all} from={from} has={first.current.phones.some((p) => p.state !== "deleted")} />;
 }
 
 /** What he can do about the money, before he opens it. */
@@ -85,7 +87,7 @@ function paysOf(all: Phones, kind: Platform, cost: PhoneCost | undefined, offer?
   return { can: "nothing", why: "You have no GRID to open it. It is made, and you open it when you have some." };
 }
 
-function Form({ workspace, all, has }: { workspace: string; all: Phones; has: boolean }) {
+function Form({ workspace, all, has, from }: { workspace: string; all: Phones; has: boolean; from?: Partial<Sent> }) {
   const { platforms } = all;
   const [kind, setKind] = React.useState<Platform>(platforms.includes("android") ? "android" : (platforms[0] ?? "android"));
   const [app, setApp] = React.useState<App>();
@@ -103,6 +105,13 @@ function Form({ workspace, all, has }: { workspace: string; all: Phones; has: bo
   const router = useRouter();
   const names = React.useId();
   useCameBack(() => setPaying(false));
+  const { all: apps } = send;
+  React.useEffect(() => {
+    const its = from?.build_id && apps.find((a) => a.build_id === from.build_id && (!from.artifact || a.artifact === from.artifact));
+    if (!its) return;
+    setKind(its.platform);
+    setApp((chosen) => chosen ?? its);
+  }, [apps, from?.build_id, from?.artifact]);
 
   const cost = all.new_phone?.[kind];
   const pays = paysOf(all, kind, cost, offer);

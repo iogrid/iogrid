@@ -54,10 +54,17 @@ type Demos interface {
 	Look(ctx context.Context, platform string, f io.ReadSeeker, size int64) (app string, err error)
 	Shows(platform string) bool
 	MostBytes() int64
+	CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string, own demos.OwnLimits) (*demos.Link, error)
+	ShownBy(ctx context.Context, workspaceID string) ([]demos.Shown, error)
+	CountsFor() time.Duration
+	EndShown(ctx context.Context, workspaceID, id string) error
+	EndVisit(ctx context.Context, workspaceID, link, visit string) error
 }
 
 // Builds is what it needs of builds.Service.
 type Builds interface {
+	Get(ctx context.Context, workspaceID, id string) (*builds.Build, error)
+	Spent(ctx context.Context, workspaceID string, ids []string) (map[string]builds.Spent, error)
 	Returned(ctx context.Context, workspaceID string) ([]*builds.Build, error)
 	TakeApp(ctx context.Context, a builds.Sent) (*builds.Build, error)
 	Room(ctx context.Context, workspaceID string, bytes int64) error

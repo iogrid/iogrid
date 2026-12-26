@@ -604,12 +604,14 @@ export interface UpdateSchedulingConfigResponse {
 
 // ---- customer -------------------------------------------------------------
 
+/** As gateway-bff says it (handlers/apikeys.go), which is not the message of billing-svc. */
 export interface APIKey {
-  id?: UUIDValue;
-  workspaceId?: UUIDValue;
+  id: string;
+  workspace_id: string;
   label: string;
+  /** Its beginning and its last four characters. */
   prefix: string;
-  createdAt: string;
+  created_at: string;
   /** Plaintext is only returned on create. */
   plaintext?: string;
 }

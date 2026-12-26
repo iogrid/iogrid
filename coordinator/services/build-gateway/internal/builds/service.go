@@ -67,6 +67,11 @@ type Store interface {
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// ListOrdered returns the newest builds of a workspace that somebody has ordered: no phone in the browser, and nothing from
+	// SourceDevice.
+	ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// Holds returns what these builds of a workspace hold or have cost, by their ids. One that took no credit is left out.
+	Holds(ctx context.Context, workspaceID string, ids []string) (map[string]*Hold, error)
 	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
 	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished

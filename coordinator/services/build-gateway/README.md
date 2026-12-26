@@ -59,6 +59,8 @@ Without an API key, for the phone; every answer has `Cache-Control: no-store`:
 | `GET` | `/v1/installs/current/rights` | What the app was built for, as its build says it. |
 
 The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/install-links` are for people who are signed in on the website; `gateway-bff` calls them with the service token.
+So are `GET /internal/v1/workspaces/{workspace}/builds`, the newest builds without anything of their orders that could hold a secret, and
+`/internal/v1/workspaces/{workspace}/links`, the links that show an app to others (`internal/phones/links.go`).
 
 Internal-only (called by `workloads-svc` with `X-Iogrid-Dispatch-Token`, never by customers or Macs):
 

@@ -281,6 +281,24 @@ func (s *InMemory) ListReturned(_ context.Context, workspaceID string, limit int
 	}), nil
 }
 
+// ListOrdered implements Store.
+func (s *InMemory) ListOrdered(_ context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, "", limit, func(b *builds.Build) bool { return b.DemoID == "" && b.Source != builds.SourceDevice }), nil
+}
+
+// Holds implements Store.
+func (s *InMemory) Holds(_ context.Context, workspaceID string, ids []string) (map[string]*builds.Hold, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]*builds.Hold)
+	for _, id := range ids {
+		if b := s.items[id]; b != nil && b.WorkspaceID == workspaceID && b.Hold != nil {
+			out[id] = clone(b).Hold
+		}
+	}
+	return out, nil
+}
+
 // ListRunningOn implements Store.
 func (s *InMemory) ListRunningOn(_ context.Context, providerIDs []string) ([]*builds.Build, error) {
 	return s.list("", builds.StatusRunning, 0, func(b *builds.Build) bool { return slices.Contains(providerIDs, b.ProviderID) }), nil

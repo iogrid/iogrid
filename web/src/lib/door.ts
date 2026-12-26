@@ -29,6 +29,7 @@ export function wanted(to: string | string[] | undefined): string {
 export function after(to: string): string {
   const under = (...pages: string[]) => pages.some((p) => to === p || to.startsWith(`${p}/`) || to.startsWith(`${p}?`));
   if (under("/phones", "/phone")) return "Then you are at your phones.";
+  if (under("/show")) return "Then you show your app to others.";
   if (under("/balance")) return "Then you see your balance.";
   if (under("/connect")) return "Then we connect this Mac.";
   if (under("/macs/new/get")) return "Then you get ioGrid for your Mac.";

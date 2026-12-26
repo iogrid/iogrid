@@ -78,6 +78,8 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   }
   const [, id, step] = path.replace(PLACE, "").split("/");
   const about = all.phones.find((p) => p.id === id);
+  // What he shows to others is in show-an-app.test.tsx.
+  if (path === "/api/v1/customer/links") return Response.json({ links: [], counted_days: 90 });
   switch (call.replace(ONE, "{id}").replace(TWO, "{id}")) {
     case "GET /":
       return Response.json(all);

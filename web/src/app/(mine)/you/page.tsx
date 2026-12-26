@@ -29,7 +29,7 @@ export default async function YouPage() {
       actions={
         <div className="row" style={{ marginTop: 20 }}>
           <ButtonLink look="line" small href="/builds">
-            Keys for your tools
+            Builds and keys
           </ButtonLink>
         </div>
       }

@@ -29,7 +29,7 @@ var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 // minute. It stands in front of the sign-in and of the limits, which refuse as well.
 func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") {
+		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)

@@ -9,7 +9,7 @@ const AI_CRAWLERS = [
   "PerplexityBot", "Perplexity-User", "Google-Extended", "Applebot", "Applebot-Extended",
   "bingbot", "DuckAssistBot", "Amazonbot", "meta-externalagent", "MistralAI-User", "CCBot",
 ];
-const APP = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/account"];
+const APP = ["/home", "/macs", "/phones", "/show", "/balance", "/builds", "/you", "/account"];
 
 export default function robots(): MetadataRoute.Robots {
   return {
