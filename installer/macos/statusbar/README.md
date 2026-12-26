@@ -14,6 +14,10 @@ Its first item is the way to the page that connects this Mac with an account
 | connected | "Choose what this Mac does for others" |
 | `iogridd` does not answer | "iogrid does not run. It starts again with this Mac" |
 
+Above it stand the account of this Mac (`al…@example.com`) and what it does for others. When that
+is not what the person has seen there the last time, "Changed" stands beside the icon until the
+menu was open. The app keeps what he has seen in its own preferences.
+
 Each click asks `iogridd` for a new address, so the item works today, after a restart and in
 a year. Below it are "Open iogrid.org", "About iogrid" and "Quit iogrid".
 
@@ -27,7 +31,7 @@ administrator or for the person who installed it.
 
 | Line of the app | What comes back |
 |---|---|
-| `{"cmd":"status"}` | how it is, in words, and the exit code of `iogridd status`: 0 connected, 4 not connected |
-| `{"cmd":"connect"}` | the address of the page, with a secret for this Mac. The app opens it and keeps it nowhere |
+| `{"cmd":"status"}` | how it is, in words, and the exit code of `iogridd status`: 0 connected, 4 not connected. With it the account and what is switched on |
+| `{"cmd":"connect"}` | the address of the page, with a secret for this Mac. The app keeps it nowhere, and opens only `https://iogrid.org/connect#` |
 | `{"cmd":"quit"}` | iogridd stops until the Mac starts again |
 | any | `{"ok":false,"error":"..."}` where it refuses |

@@ -24,8 +24,9 @@ def main(package, scripts, pages, distribution):
         for file in sorted(Path(folder).iterdir()):
             line(f"{name}/{file.name}", file.read_bytes())
     (script,) = xml.parse(distribution).getroot().iter("script")
-    # As XML reads it, so without the CDATA around it.
-    line("distribution.xml: the text of <script>, trimmed", script.text.strip().encode())
+    # The text between <script> and </script> as XML reads it, so without the CDATA around it and
+    # with LF at the end of each line, and trimmed.
+    line("Distribution.js", script.text.strip().encode())
 
 
 main(*sys.argv[1:])

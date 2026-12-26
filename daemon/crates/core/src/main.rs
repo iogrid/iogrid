@@ -653,6 +653,15 @@ async fn run_daemon(state_dir: &Path, cli: &Cli, stop: Option<Arc<Notify>>) -> R
 /// The one of macOS itself.
 const OSASCRIPT: &str = "/usr/bin/osascript";
 
+/// Whether an address is the page of our website for this Mac. The service has an account of its
+/// own, and what it says opens nothing else here: `file:` would start a program.
+fn is_our_page(address: &str) -> bool {
+    address.starts_with("https://iogrid.org/connect#")
+        && address
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\'))
+}
+
 /// Open the page for this Mac in the browser of the person who runs this.
 async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
     use std::io::Write;
@@ -664,9 +673,12 @@ async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
         println!("{address}");
         return Ok(());
     }
+    anyhow::ensure!(
+        is_our_page(&address),
+        "the service did not answer with a page of https://iogrid.org, so nothing is opened"
+    );
     // Everybody on this Mac can read a command line, and the secret is in the address. So it
-    // goes over the standard input. It holds no quote and no backslash.
-    anyhow::ensure!(!address.contains(['"', '\\']), "the address is no address");
+    // goes over the standard input.
     let mut child = std::process::Command::new(OSASCRIPT)
         .arg("-")
         .stdin(std::process::Stdio::piped())
@@ -1550,6 +1562,27 @@ mod pairing_tests {
         );
     }
 
+    #[test]
+    fn only_the_page_of_our_website_is_opened() {
+        assert!(is_our_page(
+            "https://iogrid.org/connect#v=1&s=0f&name=Mac+mini"
+        ));
+        for other in [
+            "",
+            "file:///Users/Shared/x.app",
+            "http://iogrid.org/connect#v=1",
+            "https://iogrid.org.example/connect#v=1",
+            "https://iogrid.org@example.com/connect#v=1",
+            "https://iogrid.org/other#v=1",
+            "https://iogrid.org/connect#\"",
+            "https://iogrid.org/connect#\\",
+            "https://iogrid.org/connect#a b",
+            "https://iogrid.org/connect#\nfile:",
+        ] {
+            assert!(!is_our_page(other), "{other}");
+        }
+    }
+
     /// A server for one request after the other: `answer` gets the body and
     /// returns status and body, or `None` to hang up without an answer.
     async fn server<F>(mut answer: F) -> String
@@ -1735,9 +1768,24 @@ mod pairing_tests {
         run_pair(dir.path(), "c", Some(&url), false, false)
             .await
             .unwrap();
-        run_pair(dir.path(), "d", Some(&url), true, false)
-            .await
-            .unwrap();
+        let account = || DaemonConfig::read(dir.path()).unwrap().account;
+        assert_eq!(account(), "", "a code of an older server");
+        run_pair(
+            dir.path(),
+            "d.YWzigKZAZXhhbXBsZS5jb20",
+            Some(&url),
+            true,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(account(), "al…@example.com");
+        for nonsense in ["d.", "d.%%", "d._w", "d.G1szMW0"] {
+            run_pair(dir.path(), nonsense, Some(&url), false, false)
+                .await
+                .unwrap();
+            assert_eq!(account(), "", "{nonsense}");
+        }
         let bodies = bodies.lock().unwrap();
         assert_eq!(bodies[0]["check"], true);
         assert_eq!(bodies[1].get("provider_id"), None);

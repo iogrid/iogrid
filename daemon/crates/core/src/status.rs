@@ -63,6 +63,9 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 }
                 None => words += &format!(" ({})", view.state),
             }
+            if !cfg.account.is_empty() {
+                words += &format!("\naccount: {}", cfg.account);
+            }
             if !cfg.share_connection && !cfg.vpn.vpn_svc_url.trim().is_empty() {
                 words += "\nVPN exit: closed, because you do not share this connection. To \
                           switch that on, run the install command with IOGRID_VPN=1";

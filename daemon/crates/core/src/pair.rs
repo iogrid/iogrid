@@ -6,6 +6,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 
 use crate::DaemonConfig;
 
@@ -72,6 +74,17 @@ pub fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
         key_pem: key_pair.serialize_pem(),
         new,
     })
+}
+
+/// The account of which a code says that it is: `<random>.<label in base64>`, see
+/// `newPairingToken` in providers-svc. The server knows a code by the hash of all of it, so
+/// this counts only once it has taken the code.
+fn account_in(code: &str) -> String {
+    let label = code.split_once('.').map(|(_, label)| label);
+    let label = label.and_then(|l| URL_SAFE_NO_PAD.decode(l).ok());
+    let label = label.and_then(|l| String::from_utf8(l).ok());
+    let label = label.filter(|l| l.len() <= 100 && !l.contains(char::is_control));
+    label.unwrap_or_default()
 }
 
 /// Pair this machine and return the line for the person. With `check` only ask
@@ -147,6 +160,7 @@ pub async fn run_pair(
         }
     }
     cfg.provider_id = answer.provider_id.clone();
+    cfg.account = account_in(code);
     cfg.save()?;
     IdentityBundle {
         cert_pem: answer.cert_pem.into_bytes(),

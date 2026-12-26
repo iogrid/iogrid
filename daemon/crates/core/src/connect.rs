@@ -17,11 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::Utc;
+use iogrid_transport::identity::write_private;
 use iogrid_ui_bridge::door::{Answer, Door, Order};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState};
 use iogrid_workload_ios::{Changes, Looks, RunnerChoice, SwitchOff};
 use parking_lot::Mutex;
-use tokio::time::Instant;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::pair::run_pair;
 use crate::renewal::Renewal;
@@ -29,37 +32,44 @@ use crate::{status, DaemonConfig};
 
 /// So long the secret of an address counts. A Mac that is not connected gets a new one with
 /// every click on the icon, so nobody has to hurry.
-const COUNTS_FOR: Duration = Duration::from_secs(30 * 60);
+const COUNTS_FOR: i64 = 30 * 60;
 /// The browser gets its answer before this program ends.
 const LAST_WORDS: Duration = Duration::from_secs(2);
 
 /// What the page of this Mac says to a browser that it does not wait for.
 const NOT_ASKED: &str = "This Mac does not wait for that. If the page was open for more than \
-    30 minutes, or was used before, click the ioGrid icon at the top of the screen and choose \
-    “Connect this Mac”. If you came from a link that somebody has sent you: nothing was \
-    connected, and he has got nothing.";
+    30 minutes, or was used before: click the ioGrid icon at the top of the screen, or run this \
+    in the Terminal: iogridd connect. If you came from a link that somebody has sent you: \
+    nothing was connected, and he has got nothing.";
+
+/// In the state folder: see [`Waiting`].
+const WAITING: &str = "connect.json";
 
 /// Waits for the browser of the owner.
 #[derive(Debug)]
 pub struct Connector {
     state_dir: PathBuf,
     renewal: Arc<Renewal>,
-    waiting: Mutex<Option<Waiting>>,
+    /// Held while the file [`WAITING`] changes.
+    waiting: Mutex<()>,
     /// Changes come one after the other: a pairing takes some seconds.
     one: tokio::sync::Mutex<()>,
     /// See [`DaemonConfig::last_switch_off`].
     last_order: AtomicU64,
 }
 
+/// The secret of the newest address. It is in a file, so that a new start of the program
+/// between the page and the click costs the owner nothing. The secret itself is nowhere.
+#[derive(Serialize, Deserialize)]
 struct Waiting {
-    secret: String,
-    until: Instant,
+    sha256: String,
+    /// Seconds since 1970.
+    until: i64,
 }
 
-impl std::fmt::Debug for Waiting {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Waiting").finish_non_exhaustive()
-    }
+fn sha256(secret: &str) -> String {
+    let hash = Sha256::digest(secret.as_bytes());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Connector {
@@ -68,7 +78,7 @@ impl Connector {
         Self {
             state_dir: config.state_dir.clone(),
             renewal,
-            waiting: Mutex::new(None),
+            waiting: Mutex::new(()),
             one: tokio::sync::Mutex::new(()),
             last_order: AtomicU64::new(config.last_switch_off),
         }
@@ -80,27 +90,31 @@ impl Connector {
         let looks = config.ios_settings().looks().await;
         let secret = BridgeState::generate_bearer();
         let address = address(&config, &looks, &secret)?;
-        *self.waiting.lock() = Some(Waiting {
-            secret,
-            until: Instant::now() + COUNTS_FOR,
-        });
+        let waiting = serde_json::to_vec(&Waiting {
+            sha256: sha256(&secret),
+            until: Utc::now().timestamp() + COUNTS_FOR,
+        })?;
+        let _one = self.waiting.lock();
+        write_private(&self.state_dir.join(WAITING), &waiting)?;
         Ok(address)
     }
 
     /// Whether this Mac waits for that secret. It counts once.
     fn take(&self, secret: &str) -> bool {
-        let mut waiting = self.waiting.lock();
-        let is_it = waiting
-            .as_ref()
-            .is_some_and(|w| Instant::now() < w.until && constant_time_eq(&w.secret, secret));
-        if is_it {
-            *waiting = None;
-        }
-        is_it
+        let file = self.state_dir.join(WAITING);
+        let _one = self.waiting.lock();
+        let waiting = std::fs::read(&file).ok();
+        let waiting = waiting.and_then(|w| serde_json::from_slice::<Waiting>(&w).ok());
+        let is_it = waiting.is_some_and(|w| {
+            // Not longer either, if somebody has set the clock back.
+            (1..=COUNTS_FOR).contains(&(w.until - Utc::now().timestamp()))
+                && constant_time_eq(&w.sha256, &sha256(secret))
+        });
+        is_it && std::fs::remove_file(&file).is_ok()
     }
 
-    /// Do it, and say whether the program has to start again for that.
-    async fn go(&self, order: &Order) -> Result<bool, String> {
+    /// Do it. `again`: the program has to start again for that, also when a part failed.
+    async fn go(&self, order: &Order, again: &mut bool) -> Result<(), String> {
         let words =
             |e: anyhow::Error| format!("The settings of this Mac are not to be read: {e:#}");
         let mut config = DaemonConfig::read(&self.state_dir).map_err(words)?;
@@ -116,6 +130,7 @@ impl Connector {
             run_pair(&self.state_dir, &order.token, None, false, false)
                 .await
                 .map_err(|e| refusal(&e))?;
+            *again = true;
             // It has written the identity into the file.
             config = DaemonConfig::read(&self.state_dir).map_err(words)?;
         } else if !status::is_paired(&config) {
@@ -123,11 +138,17 @@ impl Connector {
         }
         let changes = choose(&mut config, order.iphone, order.android)?;
         if changes {
-            config
-                .save()
-                .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+            config.save().map_err(|e| {
+                let but = if connects {
+                    "This Mac is in your account now, but it"
+                } else {
+                    "This Mac"
+                };
+                format!("{but} could not store what you have chosen: {e:#}")
+            })?;
+            *again = true;
         }
-        Ok(connects || changes)
+        Ok(())
     }
 
     /// Put into the settings what the owner has switched off on the website, and say whether
@@ -265,16 +286,18 @@ impl Door for Connector {
             };
         }
         let _one = self.one.lock().await;
-        match self.go(&order).await {
-            Ok(again) => {
+        let mut again = false;
+        let done = self.go(&order, &mut again).await;
+        if again {
+            let renewal = self.renewal.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(LAST_WORDS).await;
+                renewal.ask();
+            });
+        }
+        match done {
+            Ok(()) => {
                 tracing::info!(?order, "the owner has chosen in his browser");
-                if again {
-                    let renewal = self.renewal.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(LAST_WORDS).await;
-                        renewal.ask();
-                    });
-                }
                 Answer {
                     ok: true,
                     words: "Your browser goes back to ioGrid now.".into(),
@@ -445,7 +468,16 @@ mod tests {
         assert!(why.contains("native") && !config.android_builds, "{why}");
     }
 
-    #[tokio::test(start_paused = true)]
+    /// So many seconds later. The clock of the machine stays as it is.
+    fn wait_for(dir: &tempfile::TempDir, seconds: i64) {
+        let file = dir.path().join(WAITING);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut waiting: Waiting = serde_json::from_str(&text).unwrap();
+        waiting.until -= seconds;
+        std::fs::write(&file, serde_json::to_vec(&waiting).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_secret_counts_once_and_for_half_an_hour() {
         let dir = tempfile::tempdir().unwrap();
         let (connector, _) = connector(&config(&dir));
@@ -460,14 +492,29 @@ mod tests {
         let old = secret_in(&connector.address().await.unwrap());
         let new = secret_in(&connector.address().await.unwrap());
         assert!(!connector.take(&old), "a newer page is open");
-        tokio::time::advance(COUNTS_FOR - Duration::from_secs(1)).await;
+        wait_for(&dir, COUNTS_FOR - 60);
         assert!(connector.take(&new));
-        let late = secret_in(&connector.address().await.unwrap());
-        tokio::time::advance(COUNTS_FOR).await;
-        assert!(!connector.take(&late));
+        for too_long in [COUNTS_FOR, -60] {
+            let late = secret_in(&connector.address().await.unwrap());
+            wait_for(&dir, too_long);
+            assert!(!connector.take(&late), "{too_long}");
+        }
         // Next week there is a new one.
         let next = secret_in(&connector.address().await.unwrap());
         assert!(connector.take(&next));
+    }
+
+    // macOS has restarted, or a new version was installed, while the page was open.
+    #[tokio::test]
+    async fn a_secret_outlives_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, renewal) = connector(&config(&dir));
+        let secret = secret_in(&first.address().await.unwrap());
+        drop(first);
+        let on_disk = std::fs::read_to_string(dir.path().join(WAITING)).unwrap();
+        assert!(!on_disk.contains(&secret));
+        let next = Connector::new(&config(&dir), renewal);
+        assert!(next.take(&secret) && !next.take(&secret));
     }
 
     #[tokio::test]

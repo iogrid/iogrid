@@ -93,6 +93,10 @@ pub struct DaemonConfig {
     /// Provider id assigned at pairing time (empty on first boot).
     #[serde(default)]
     pub provider_id: String,
+    /// How the owner recognises his account, for example "al…@example.com". It came with the
+    /// code that paired this machine, and an older one had none.
+    #[serde(default)]
+    pub account: String,
     /// Coordinator URL (gRPC over mTLS).
     pub coordinator_url: String,
     /// Daemon state dir — holds cert.pem, key.pem, config.toml, ledger.
@@ -249,6 +253,7 @@ impl Default for DaemonConfig {
             .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"));
         Self {
             provider_id: String::new(),
+            account: String::new(),
             coordinator_url: iogrid_transport::DEFAULT_COORDINATOR_URL.to_string(),
             state_dir: home.join(".iogrid"),
             ui_listen: "127.0.0.1:7777".parse().expect("static loopback"),

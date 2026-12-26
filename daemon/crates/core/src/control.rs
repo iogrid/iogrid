@@ -8,8 +8,8 @@
 //!
 //! One question for each connection, a line of JSON: `{"cmd":"pause"}`. The answer is any
 //! number of lines `{"say":"..."}` for the person and a last one, `{"ok":true}` or
-//! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone, which is all that
-//! `installer/macos/statusbar` reads.
+//! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone. The menu bar app is
+//! `installer/macos/statusbar`.
 
 use std::collections::HashMap;
 use std::io;
@@ -24,6 +24,8 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
+
+use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
@@ -73,6 +75,31 @@ struct Line {
     /// How `iogridd` ends that has asked, if not with 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<i32>,
+    /// With the last line of `status`, for the menu bar app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<Machine>,
+}
+
+/// Whose this machine is and what it does for others. The menu bar app shows it, and says when
+/// it is not what the person has seen there the last time: any program in his account can have
+/// changed it with [`Ask::Connect`].
+#[derive(Debug, Serialize, Deserialize)]
+struct Machine {
+    account: String,
+    iphone: bool,
+    android: bool,
+    connection: bool,
+}
+
+impl From<&DaemonConfig> for Machine {
+    fn from(config: &DaemonConfig) -> Self {
+        Self {
+            account: config.account.clone(),
+            iphone: config.ios_runner != RunnerChoice::Off,
+            android: config.android_builds,
+            connection: config.share_connection,
+        }
+    }
 }
 
 /// Who may do more than look.
@@ -189,12 +216,14 @@ impl Control {
             tracing::info!(?ask, who, "asked on the control socket");
         }
         let mut code = 0;
+        let mut machine = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
                     let (words, exit) = status::report(&config).await;
                     say(&mut to, &words).await?;
                     code = exit;
+                    machine = Some(Machine::from(&config));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -247,6 +276,7 @@ impl Control {
         let end = Line {
             ok: Some(true),
             code: (code != 0).then_some(code),
+            machine,
             ..Line::default()
         };
         write(&mut to, &end).await
@@ -338,6 +368,8 @@ mod tests {
                 state_dir: dir.path().into(),
                 // A port on which nobody listens.
                 ui_listen: "127.0.0.1:9".parse().unwrap(),
+                account: "al…@example.com".into(),
+                android_builds: true,
                 ..DaemonConfig::default()
             };
             config.save().unwrap();
@@ -442,6 +474,10 @@ mod tests {
         let (answer, said) = service.ask(Ask::Status).await;
         assert_eq!(answer, Answer::Done(3));
         assert!(said[0].contains("does not run"), "{said:?}");
+        // The menu bar app reads this too.
+        let answer = service.raw("{\"cmd\":\"status\"}\n").await;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false}}"#;
+        assert!(answer.trim_end().ends_with(machine), "{answer}");
         // The key itself stays in the folder of the service.
         let (answer, said) = service.ask(Ask::SigningKey).await;
         assert_eq!(answer, Answer::Done(0));

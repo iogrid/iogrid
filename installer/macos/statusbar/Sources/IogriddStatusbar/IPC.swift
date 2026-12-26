@@ -6,7 +6,8 @@
 //
 //   question : {"cmd":"status"}\n
 //   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
-//              for 0, or {"ok":false,"error":"<why>"}\n
+//              for 0, or {"ok":false,"error":"<why>"}\n. That of `status` also has
+//              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false}
 //
 // The other end is daemon/crates/core/src/control.rs.
 
@@ -20,7 +21,12 @@ enum IogriddIPC {
         var said: [String] = []
         /// As `iogridd` would end: for `status` 0 is connected and 4 is not connected yet.
         var code = 0
+        /// With `status`: whose this Mac is, then what it does for others. Not from an older service.
+        var machine: [String]?
     }
+
+    /// What a Mac can do for others: the word of the service, and ours.
+    static let services = [("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection")]
 
     enum IPCError: Error, CustomStringConvertible {
         case unreachable(String)
@@ -105,6 +111,10 @@ enum IogriddIPC {
         switch fields["ok"] as? Bool {
         case true?:
             reply.code = fields["code"] as? Int ?? 0
+            if let machine = fields["machine"] as? [String: Any] {
+                let on = services.map { $0.0 }.filter { machine[$0] as? Bool == true }
+                reply.machine = [machine["account"] as? String ?? ""] + on
+            }
             return .success(reply)
         case false?:
             return .failure(.refused(fields["error"] as? String ?? "iogridd refused without a reason"))

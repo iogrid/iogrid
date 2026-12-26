@@ -5,6 +5,9 @@ const title = document.getElementById("title");
 const words = document.getElementById("words");
 const next = document.getElementById("next");
 
+const AGAIN =
+  "Click the ioGrid icon at the top of the screen. If there is none, run this in the Terminal: iogridd connect";
+
 function show(what, why, link, address) {
   title.textContent = what;
   words.textContent = why;
@@ -38,20 +41,20 @@ async function connect() {
     show("This Mac is connected", said.words, "Go on", said.next);
     location.replace(said.next);
   } else {
-    show("This Mac is not connected", said.words, "Try again", said.next);
+    show("It did not work", said.words, "Try again", said.next);
   }
 }
 
 if (part.get("s")) {
   connect().catch(() => {
     show(
-      "This Mac is not connected",
-      "The ioGrid program on this Mac did not answer. Click the ioGrid icon at the top of the screen and choose “Connect this Mac”.",
+      "It did not work",
+      `The ioGrid program on this Mac did not answer. ${AGAIN}`,
     );
   });
 } else {
   show(
     "Nothing to do here",
-    "To connect this Mac, click the ioGrid icon at the top of the screen and choose “Connect this Mac”.",
+    `To connect this Mac: ${AGAIN}`,
   );
 }

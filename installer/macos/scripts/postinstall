@@ -19,15 +19,30 @@ if [ -z "$person" ]; then
     exit 1
 fi
 
-SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd sh "$here/install.sh"
-rm -rf /usr/local/iogrid/package
-
 home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
 number=$(id -u "$person")
 domain=gui/$number
 as_person() { sudo -u "$person" -H -- "$@"; }
 # In the session of the person at the screen: only there is his browser.
 at_screen() { launchctl asuser "$number" sudo -u "$person" -H -- "$@"; }
+
+words=$(mktemp)
+code=0
+SUDO_USER=$person IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd \
+    sh "$here/install.sh" 2>"$words" || code=$?
+cat "$words" >&2
+if [ "$code" != 0 ]; then
+    # Apple's installer says only that it failed. So the reason, which is the last that
+    # install.sh has said, comes in a window of its own.
+    why=$(awk '/^\[iogrid\]/ { sub(/^\[iogrid\] */, ""); why = "" } { why = why $0 "\n" } END { printf "%s", why }' "$words")
+    at_screen osascript -e 'on run why' \
+        -e 'display dialog (item 1 of why) with title "ioGrid was not installed" buttons {"OK"} default button 1 giving up after 120' \
+        -e 'end run' "$why" >/dev/null || true
+    rm -f "$words"
+    exit "$code"
+fi
+rm -f "$words"
+rm -rf /usr/local/iogrid/package
 
 # The menu bar app. iogrid works without it, so it never stops the installation.
 agent=$home/Library/LaunchAgents/io.iogrid.statusbar.plist

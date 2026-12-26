@@ -2,7 +2,9 @@
 //
 // The LaunchAgent io.iogrid.statusbar starts it in the desktop session. It says whether this
 // Mac is connected with an account, and opens the page that does it, today or next week: each
-// time with a new secret of the service (docs/adr/0011). "Quit" asks the service to stop and
+// time with a new secret of the service (docs/adr/0011). It shows whose the Mac is and what it
+// does for others, and says when that is not what the person has seen here the last time:
+// another program in his account can have changed it. "Quit" asks the service to stop and
 // then ends this app. launchd starts the app again at the next login, and the service when the
 // Mac starts.
 //
@@ -31,9 +33,17 @@ private enum Connection {
 
 final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
+    private var changedItem: NSMenuItem!
+    private var accountItem: NSMenuItem!
+    private var servicesItem: NSMenuItem!
     private var pageItem: NSMenuItem!
-    private var connection = Connection.unknown {
-        didSet { show() }
+    private var connection = Connection.unknown
+    /// The account and what is on, as `IogriddIPC.Reply.machine`. Empty: this Mac is not connected.
+    private var machine: [String]?
+    /// What of that the person has seen in this menu.
+    private var seen: [String]? {
+        get { UserDefaults.standard.stringArray(forKey: "seen") }
+        set { UserDefaults.standard.set(newValue, forKey: "seen") }
     }
     private let service = DispatchQueue(label: "org.iogrid.statusbar.service", qos: .userInitiated)
 
@@ -67,6 +77,15 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         menu.delegate = self
         // What cannot be done now is grey, as `show` says.
         menu.autoenablesItems = false
+
+        // These three only say something.
+        changedItem = NSMenuItem(title: "Changed since you last looked here:", action: nil, keyEquivalent: "")
+        accountItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        servicesItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        for item in [changedItem!, accountItem!, servicesItem!] {
+            item.isEnabled = false
+            menu.addItem(item)
+        }
 
         pageItem = NSMenuItem(title: "", action: #selector(openPage(_:)), keyEquivalent: "")
         pageItem.target = self
@@ -115,7 +134,17 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         }()
         pageItem?.title = words
         pageItem?.isEnabled = canOpen
-        var beside = ""
+
+        let account = machine?.first ?? ""
+        let on = IogriddIPC.services.filter { machine?.dropFirst().contains($0.0) == true }.map { $0.1 }
+        accountItem?.title = "Account: \(account)"
+        accountItem?.isHidden = account.isEmpty
+        servicesItem?.title = "For others: \(on.isEmpty ? "nothing" : on.joined(separator: ", "))"
+        servicesItem?.isHidden = machine?.isEmpty ?? true
+        let changed = machine != nil && seen != nil && machine != seen
+        changedItem?.isHidden = !changed
+
+        var beside = changed ? "Changed" : ""
         if case .missing = connection { beside = "Connect" }
         if let button = statusItem?.button {
             button.title = button.image == nil && beside.isEmpty ? "io" : beside
@@ -125,18 +154,34 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     /// Ask the service whether this Mac is connected.
     private func look() {
         service.async { [weak self] in
-            let now: Connection
-            switch IogriddIPC.ask("status") {
-            // The exit codes of `iogridd status`.
-            case .success(let reply): now = reply.code == 4 ? .missing : reply.code == 0 ? .there : .stopped
-            case .failure: now = .stopped
+            var now = Connection.stopped
+            var machine: [String]?
+            if case .success(let reply) = IogriddIPC.ask("status") {
+                // The exit codes of `iogridd status`.
+                switch reply.code {
+                case 0: (now, machine) = (.there, reply.machine)
+                case 4: (now, machine) = (.missing, [])
+                default: break
+                }
             }
-            DispatchQueue.main.async { self?.connection = now }
+            DispatchQueue.main.async { [now, machine] in
+                guard let self = self else { return }
+                self.connection = now
+                self.machine = machine
+                // The first time there is nothing to compare it with.
+                if self.seen == nil { self.seen = machine }
+                self.show()
+            }
         }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         look()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if let machine = machine { seen = machine }
+        show()
     }
 
     @objc private func openPage(_ sender: Any?) {
@@ -146,18 +191,28 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
                 switch answer {
                 case .success(let reply):
                     // Not over `open`: everybody on this Mac can read a command line.
-                    if let words = reply.said.first, let address = URL(string: words) {
+                    // And nothing but our own page: a `file:` would start a program in the
+                    // account of this person.
+                    if let words = reply.said.first, words.hasPrefix("https://iogrid.org/connect#"),
+                       let address = URL(string: words)
+                    {
                         NSWorkspace.shared.open(address)
+                    } else {
+                        Self.say("iogridd did not answer with a page of iogrid.org.")
                     }
                 case .failure(let why):
-                    let alert = NSAlert()
-                    alert.messageText = "The page does not open"
-                    alert.informativeText = "\(why)"
-                    NSApp.activate(ignoringOtherApps: true)
-                    alert.runModal()
+                    Self.say("\(why)")
                 }
             }
         }
+    }
+
+    private static func say(_ why: String) {
+        let alert = NSAlert()
+        alert.messageText = "The page does not open"
+        alert.informativeText = why
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     @objc private func openWebsite(_ sender: Any?) {
