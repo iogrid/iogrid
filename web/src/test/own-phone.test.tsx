@@ -181,10 +181,16 @@ describe("the page of a phone", () => {
     credit.balance = String(33 * GRID);
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID, enough for 66 minutes.");
+    // The menu opens again: a second look, but not when the focus only goes from one entry to the next.
+    credit.balance = String(13 * GRID);
+    await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: buy.parentElement })));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID");
+    await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: document.body })));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID, enough for 26 minutes.");
     // No answer: the last numbers stay.
     refused["GET /api/v1/customer/phones"] = [503, "busy"];
     await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID");
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID");
   });
 
   it("leads to buying when the tokens run out, beside the phone", async () => {

@@ -175,6 +175,32 @@ describe("the connection of a visitor", () => {
       expect([states(), Socket.all.length]).toEqual([["open"], 1]);
     });
 
+    it("says it as soon when the line breaks again before the first answer", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      vi.advanceTimersByTime(7_500 + 500);
+      expect([states(), Socket.all.length]).toEqual([["open", "quiet", "lost"], 2]);
+      last().onopen!();
+      last().onmessage!(state);
+      vi.advanceTimersByTime(4_500);
+      expect(states().slice(3)).toEqual(["open", "quiet"]);
+    });
+
+    it("comes to rest at an older relay after one that answers", () => {
+      last().onmessage!(state);
+      last().onmessage!(line);
+      last().onclose!({ code: 1006 });
+      for (let i = 2; i < 4; i++) {
+        vi.advanceTimersByTime(500);
+        expect(Socket.all).toHaveLength(i);
+        last().onopen!();
+        last().onmessage!(state);
+        vi.advanceTimersByTime(7_500);
+      }
+      vi.advanceTimersByTime(60_000);
+      expect([states().at(-1), Socket.all.length]).toEqual(["open", 3]);
+    });
+
     it("whoever comes back to the page is not told so for what was missed meanwhile", () => {
       last().onmessage!(state);
       last().onmessage!(line);

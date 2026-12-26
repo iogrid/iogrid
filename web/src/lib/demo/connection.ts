@@ -38,6 +38,8 @@ export class Connection {
   private drop?: () => void;
   private hidden?: number;
   private tries = 0;
+  /** Whether this relay answers when it is asked. An older one does not, and is there all the same. */
+  private answers = false;
   private stopped = false;
 
   constructor(
@@ -96,8 +98,7 @@ export class Connection {
     this.on.anew();
     /** Questions since the last word. */
     let asked = 0;
-    /** An older relay does not answer, and is there all the same. */
-    let answers = false;
+    let answered = false;
     const s = new WebSocket(this.url, PROTOCOL);
     this.socket = s;
     s.binaryType = "arraybuffer";
@@ -108,7 +109,7 @@ export class Connection {
     };
     s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (this.socket !== s) return;
-      if (answers && asked >= QUIET) this.on.link("open", 0);
+      if (this.answers && asked >= QUIET) this.on.link("open", 0);
       asked = 0;
       if (typeof e.data !== "string") {
         const p = readPicture(e.data);
@@ -118,7 +119,7 @@ export class Connection {
       const m = readMessage(e.data);
       if (!m) return;
       if (m.t === "line") {
-        answers = true;
+        this.answers = answered = true;
         return;
       }
       if (m.t === "demo") {
@@ -133,9 +134,12 @@ export class Connection {
     const ask = () => {
       // Nobody sees it, and the browser lets such a page run only now and then.
       if (document.visibilityState !== "visible") asked = 0;
-      else if (answers && asked >= DEAD) this.drop?.();
-      else {
-        if (answers && asked === QUIET) this.on.link("quiet", 0);
+      else if (this.answers && asked >= DEAD) {
+        // Not one answer on this connection: it may have come to an older relay, and that is not asked twice.
+        this.answers = answered;
+        this.drop?.();
+      } else {
+        if (this.answers && asked === QUIET) this.on.link("quiet", 0);
         this.send({ t: "line" });
         asked++;
       }
