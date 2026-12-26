@@ -46,6 +46,7 @@ func (t *trial) zone(app string) error {
 	}
 	for i, first := range []string{"Asia/Muscat", "Europe/Berlin"} {
 		fmt.Printf("--- opening %d: a visitor in %s\n", i+1, first)
+		t.anew() // each opening has a machine that is new
 		v, err := t.open(app)
 		if err != nil {
 			return err
