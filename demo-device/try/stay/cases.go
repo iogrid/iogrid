@@ -122,6 +122,7 @@ func (t *trial) run() error {
 		return err
 	}
 	v.finds("it finds what the one before has left", same("touches", "8", "left", "8", "version", "2", "phone", first["phone"]))
+	v.tap(1) // as before the other ends: what is done last has to be there the next time
 	t.verdict(v.close() == nil, "it is saved")
 	if short {
 		return nil
@@ -134,7 +135,8 @@ func (t *trial) run() error {
 	if err := v.ready(); err != nil {
 		t.verdict(false, "%v", err)
 	} else {
-		v.finds("the phone takes an older version on this phone, with the data", same("touches", "8", "version", "1"))
+		v.finds("the phone takes an older version on this phone, with the data", same("touches", "9", "left", "9", "version", "1"))
+		v.tap(1)
 	}
 	_ = v.close()
 
@@ -157,7 +159,7 @@ func (t *trial) run() error {
 	if err := v.ready(); err != nil {
 		return err
 	}
-	v.finds("the owner opens it with the version before", same("touches", "8"))
+	v.finds("the owner opens it with the version before", same("touches", "10", "left", "10"))
 	_ = v.close()
 
 	fmt.Println("--- 8. an app that nobody has signed")

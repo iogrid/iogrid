@@ -1,5 +1,5 @@
 // Keeper is the app of the trial of an iPhone that stays: it keeps things in every way that apps do, and says when it is opened what it has
-// found. A sign-in in the keychain, a setting, a file, a file in the folder that apps of one maker share, a database, and a count in a file
+// found. A sign-in in the keychain, a setting, a cookie, a file, a file in the folder that apps of one maker share, a database, and a count in a file
 // that it has in its memory. Each touch counts one up in all of them. While it is open it writes without a pause: into the database, and the same number
 // first into its own folder and then into the shared one, so that a copy that is not of one moment is seen.
 //
@@ -97,6 +97,17 @@ enum Keep {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "none"
         return "found sign-in=\(sign) shared=\(file(shared)) file=\(file(documents)) database=\(fine) moment=\(moment()) phone=\(phone) version=\(version)"
             + " touches=\(touches) note=\(number("note.txt")) mapped=\(map()) left=\(number("left.txt")) setting=\(UserDefaults.standard.integer(forKey: "touches"))"
+            + " cookie=\(cookie())"
+    }
+
+    /// How many apps are signed in: a cookie of a website, with a last day.
+    static func cookie() -> String { HTTPCookieStorage.shared.cookies?.first { $0.name == "touches" }?.value ?? "0" }
+
+    static func keepCookie() {
+        let one: [HTTPCookiePropertyKey: Any] = [
+            .domain: "keeper.example", .path: "/", .name: "touches", .value: "\(touches)", .expires: Date(timeIntervalSinceNow: 864_000),
+        ]
+        if let cookie = HTTPCookie(properties: one) { HTTPCookieStorage.shared.setCookie(cookie) }
     }
 
     static func touch() {
@@ -105,6 +116,7 @@ enum Keep {
         write("\(touches)", documents.appendingPathComponent("note.txt"))
         mapped?.pointee = Int64(touches)
         UserDefaults.standard.set(touches, forKey: "touches")
+        keepCookie()
     }
 
     static func beat() {

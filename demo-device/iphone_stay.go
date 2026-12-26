@@ -210,17 +210,20 @@ func move(from, to string) error {
 // toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
 var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
 
-// toWriteDown is for its keeper of settings while the phone is used: nobody notices. On a real Mac it needed 1.5 s at most, but one that iOS
-// had started only 5 s before was still there after 2 s. Another one in tests.
-var toWriteDown = 5 * time.Second
+// toWriteDown is for its keeper of settings while the phone is used, where nobody notices, and atTheEnd when the phone ends. On a real Mac it
+// needed 1.5 s at most, but one that iOS had started only 5 s before was still there after 2 s. Others in tests.
+var toWriteDown, atTheEnd = 5 * time.Second, 30 * time.Second
 
 // off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
-// ends in order. If it does not, all of it stands still for good, as that of a phone whose battery has died.
+// ends in order. That alone does not write down what an app has set in the last seconds, so its keeper of settings ends before, and before
+// that the app, which could set more. If iOS does not end, all of it stands still for good, as that of a phone whose battery has died.
 func (p *phone) off(ctx context.Context) error {
 	if _, err := p.open(ctx, 10*time.Second, p.udid, safari); err != nil {
 		p.keeps.log("the app does not leave the glass: %v", err)
 	}
 	wait(ctx, toLeave)
+	p.end(ctx)
+	p.writesDown(ctx, atTheEnd)
 	_, err := simctl(ctx, toGoOff, "shutdown", p.udid)
 	if err == nil {
 		return nil
@@ -249,7 +252,7 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 	if stands > longStand {
 		return keep.Head{}, errStandsLong
 	}
-	head, err := p.takeRunning(ctx, file, most, p.writesDown, stands)
+	head, err := p.takeRunning(ctx, file, most, func(ctx context.Context) { p.writesDown(ctx, toWriteDown) }, stands)
 	if errors.Is(err, errStandsLong) {
 		p.keeps.stands = 2 * stands
 	}
@@ -378,9 +381,9 @@ func ends(all []process, which func(command string) bool) (n int) {
 func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
 
 // writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.
-func (p *phone) writesDown(ctx context.Context) {
+func (p *phone) writesDown(ctx context.Context, most time.Duration) {
 	from, n := time.Now(), 0
-	ctx, cancel := context.WithTimeout(ctx, toWriteDown)
+	ctx, cancel := context.WithTimeout(ctx, most)
 	defer cancel()
 	all, err := processes(ctx)
 	if err != nil {
@@ -393,7 +396,7 @@ func (p *phone) writesDown(ctx context.Context) {
 		}
 		for err := syscall.Kill(one.pid, syscall.SIGTERM); err == nil; err = syscall.Kill(one.pid, 0) {
 			if ctx.Err() != nil {
-				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", toWriteDown)
+				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", most)
 				return
 			}
 			wait(ctx, 2*time.Millisecond)

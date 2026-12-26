@@ -135,8 +135,9 @@ func (d device) keepsSettings(parent int) error {
 	return d.lists(keeps.Process.Pid, parent, runtimeRoot(os.Getenv(standInFolder))+"/usr/sbin/cfprefsd agent")
 }
 
-// settingsKeeper writes the settings down when it is told to end, as the one of iOS.
+// settingsKeeper writes the settings down when it is told to end, as the one of iOS. One that has just started takes its time for that.
 func settingsKeeper([]string) error {
+	from := time.Now()
 	told := make(chan os.Signal, 1)
 	signal.Notify(told, syscall.SIGTERM)
 	fmt.Print("+") // from here on it can be told
@@ -145,7 +146,7 @@ func settingsKeeper([]string) error {
 	case <-time.After(time.Minute):
 		return nil
 	}
-	time.Sleep(50 * time.Millisecond) // nobody may take the data before it has written
+	time.Sleep(max(50*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
 	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
 		time.Sleep(time.Minute)
 	}
@@ -228,10 +229,10 @@ func ps(args []string) error {
 	return nil
 }
 
+// shutdown does not write the settings down: iOS does that by itself, some seconds after they were made, or not any more.
 func (d device) shutdown() error {
-	err := d.writesSettings()
 	d.kills()
-	return errors.Join(err, os.Remove(d.beside("on")))
+	return os.Remove(d.beside("on"))
 }
 
 // containers are the folders that iOS has given: the name in its list says to whom.
