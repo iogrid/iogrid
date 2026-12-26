@@ -49,6 +49,7 @@ func TestAnApprovalIsReadAgain(t *testing.T) {
 		"paid back":               {func(a *approval) { a.builds[0].back = true }, verdict{wrong: "build a was paid back to the customer"}},
 		"too early":               {func(a *approval) { a.builds[0].due = false }, verdict{wrong: "build a is not payable yet"}},
 		"charged less":            {func(a *approval) { a.builds[0].price-- }, verdict{wrong: "build a was not charged like that"}},
+		"parts above the whole":   {func(a *approval) { a.builds[1].above = true }, verdict{wrong: "build b was not charged like that"}},
 		"charged nothing": {func(a *approval) { a.builds[0].price, a.builds[0].charged, a.builds[0].amount = 0, 0, 0 },
 			verdict{wrong: "build a was not charged like that"}},
 		"a larger share": {func(a *approval) { a.builds[0].share = 86 }, verdict{wrong: "the share of build a is too large"}},

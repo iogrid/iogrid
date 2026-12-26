@@ -296,17 +296,25 @@ export type EarningState =
   | "held"
   | "refunded"
   | "own"
-  | "unknown";
+  | "unknown"
+  /** Its parts are not all in the same state: it ran for long and is paid part by part. */
+  | "several";
 
 export interface EarningBuild {
   build_id: string;
   provider_id: string;
   minutes: number;
   amount: string;
+  /** Of the amount. */
+  paid: string;
   state: EarningState;
+  /** A phone that goes on earning. */
+  running: boolean;
+  /** When it was charged the last time. */
   closed_at: string;
   payable_from: string;
   paid_at?: string;
+  /** Of its transfer. None when it was paid with several. */
   signature?: string;
 }
 

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -97,6 +98,19 @@ type Hold struct {
 	ReservedMinutes int    `json:"reserved_minutes"`
 	Charged         Amount `json:"charged,string"`
 	ChargedMinutes  int    `json:"charged_minutes"`
+	// EarnedMinutes are charged already while the hold is open: by the slices of a phone.
+	EarnedMinutes int `json:"earned_minutes,omitempty"`
+	// RefundedAmount is what the customer got back of Charged.
+	RefundedAmount Amount `json:"refunded_amount,string,omitempty"`
+}
+
+// Use is what a phone has used until now. With its slice that is charged, and earned by the owner
+// of the Mac.
+type Use struct {
+	// Minutes are the started ones since its begin, never those of one slice: so a slice that
+	// comes twice or never makes no difference to the sum.
+	Minutes                        int
+	ProviderID, OwnerID, OrderedBy string
 }
 
 // Run is the time a build is charged for, and the Mac that ran it. Both times come from
@@ -128,10 +142,15 @@ const longest = 10 * time.Second
 
 // Workspace says whether the ledger can have an account for this workspace.
 func Workspace(id string) error {
-	if u, err := uuid.Parse(id); err != nil || u == uuid.Nil {
+	if !isUUID(id) {
 		return fmt.Errorf("credit: workspace %q has no account: its id is no UUID", id)
 	}
 	return nil
+}
+
+func isUUID(id string) bool {
+	u, err := uuid.Parse(id)
+	return err == nil && u != uuid.Nil
 }
 
 // Reserve holds the price of a build at its longest.
@@ -151,11 +170,23 @@ func (c *Client) Reserve(ctx context.Context, o Order) (*Hold, error) {
 
 // Extend lets the hold of a build without a time limit cover so many minutes in all, or as many
 // of them as there is credit for. slice counts from 1. The number of one that was taken gets the
-// hold as it stands, so a call may be repeated.
-func (c *Client) Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int) (*Hold, error) {
+// hold as it stands, so a call may be repeated. Without a use that names all three, the slice only
+// holds: what was used is charged by the next one, or by Close.
+func (c *Client) Extend(ctx context.Context, buildID, workspaceID string, slice, minutes int, use *Use) (*Hold, error) {
+	path := "/v1/credit/holds/" + buildID + "/extend"
+	in := map[string]any{"workspace_id": workspaceID, "slice": slice, "minutes": minutes}
 	var h Hold
-	return &h, c.call(ctx, http.MethodPost, "/v1/credit/holds/"+buildID+"/extend",
-		map[string]any{"workspace_id": workspaceID, "slice": slice, "minutes": minutes}, &h)
+	if use != nil && isUUID(use.ProviderID) && isUUID(use.OwnerID) && isUUID(use.OrderedBy) {
+		with := maps.Clone(in)
+		with["used_minutes"], with["provider_id"] = use.Minutes, use.ProviderID
+		with["owner_user_id"], with["ordered_by"] = use.OwnerID, use.OrderedBy
+		// A billing-svc that does not know these four refuses the whole request, and has done
+		// nothing. No phone may end because of that.
+		if err := c.call(ctx, http.MethodPost, path, with, &h); !errors.Is(err, errBadRequest) {
+			return &h, err
+		}
+	}
+	return &h, c.call(ctx, http.MethodPost, path, in, &h)
 }
 
 // Good returns "" when the build may be handed to a Mac, else what stands against it:
@@ -187,8 +218,8 @@ func (c *Client) Close(ctx context.Context, buildID, workspaceID string, run *Ru
 		in["started_at"], in["finished_at"], in["provider_id"] = run.Started, run.Finished, run.ProviderID
 		for name, id := range map[string]string{"owner_user_id": run.OwnerID, "ordered_by": run.OrderedBy} {
 			// A user of the settings has no UUID, and so no earnings and no name in the ledger.
-			if u, err := uuid.Parse(id); err == nil && u != uuid.Nil {
-				in[name] = u
+			if isUUID(id) {
+				in[name] = id
 			}
 		}
 	}
@@ -221,6 +252,9 @@ func (c *Client) Alarm(ctx context.Context, kind, reference, text string) error 
 
 // maxAnswer is far more than any answer has.
 const maxAnswer = 64 << 10
+
+// errBadRequest: billing-svc does not understand the request, so it has done nothing.
+var errBadRequest = errors.New("credit: billing-svc answers 400")
 
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
@@ -272,6 +306,9 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 			}
 		}
 		return r
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		return fmt.Errorf("%w %s: %s", errBadRequest, no.Code, no.Message)
 	}
 	return fmt.Errorf("credit: billing-svc answers %d %s", resp.StatusCode, no.Code)
 }

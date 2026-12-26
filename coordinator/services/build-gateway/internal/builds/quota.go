@@ -1,6 +1,7 @@
 package builds
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,8 +12,14 @@ import (
 
 // A phone in the browser has no time limit, so nobody can hold its whole price ahead. Its hold
 // grows instead while it runs, slice by slice: prepaid credit with a quota that is renewed, the
-// pattern of RFC 8506. The credit that is left goes down with each slice, and the minutes that
-// were used are charged once, at the end.
+// pattern of RFC 8506. The credit that is left goes down with each slice.
+//
+// A slice also says what was used until then, and by whose Mac: billing-svc charges that and the
+// owner earns it while the phone still runs. The end charges the rest. The figure counts from the
+// begin of the phone, so nothing is charged twice, and what a slice could not say, the next one
+// does: as long as the owner is not known, for example. It counts full minutes, for only the end
+// knows whether the last one was begun: the phone may have stopped a moment ago. A phone on somebody's own Mac costs him
+// nothing, so it gives its hold back and takes no slices.
 //
 // billing-svc takes each slice once, by its number, and the number is stored here only after its
 // answer. So a question may be repeated after a lost answer or a restart.
@@ -27,10 +34,10 @@ const (
 	// billingRetry is that time after a question without an answer.
 	billingRetry = 10 * time.Second
 	// billingGrace is how long a phone goes on when billing-svc does not answer, counted from
-	// the end of what is paid. It is longer than a release of billing-svc with its way back or
-	// a change of its database takes. The minutes are booked by the next slice that it answers,
-	// so they cost us something only when it stays away: 15 minutes for each phone.
-	billingGrace = 15 * time.Minute
+	// the end of what is paid. Only its owner or an empty balance ends a phone, and a fault of
+	// ours is neither. The minutes are booked by the next slice that billing-svc answers, or at
+	// the end, so we lose only what there is no credit for then: at most a day for each phone.
+	billingGrace = 24 * time.Hour
 )
 
 // Quota says how long a phone may go on.
@@ -44,6 +51,8 @@ type Quota struct {
 func (b *Build) endless() bool { return b.TimeoutSecs == NoTimeLimit }
 
 func startedMinutes(d time.Duration) int { return max(1, int((d+time.Minute-1)/time.Minute)) }
+
+func fullMinutes(d time.Duration) int { return max(0, int(d/time.Minute)) }
 
 // Renew takes the next slice for a running phone when it needs one. It is called every few
 // seconds. An order from before there was credit is never over.
@@ -62,6 +71,8 @@ func (s *Service) Renew(ctx context.Context, b *Build) (Quota, error) {
 	}
 	until := b.paidUntil()
 	switch {
+	case b.onOwnMac():
+		return Quota{}, nil // it costs nothing, also while its hold could not be closed yet
 	case h.Refused == credit.Insufficient:
 		return Quota{Until: &until, Over: !now.Before(until)}, nil
 	case h.Refused != "":
@@ -94,9 +105,16 @@ func (h *Hold) askAgainAt() time.Time {
 // nextSlice asks for the next slice and stores the answer, also that there was none. It returns
 // the hold as it is then.
 func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold, error) {
-	slice := b.Hold.Slice + 1
+	slice, ran := b.Hold.Slice+1, now.Sub(*b.StartedAt)
+	owner, err := s.ownerOf(ctx, b)
+	if err != nil {
+		s.logger.WarnContext(ctx, "a slice of a phone that nobody earns yet", "build_id", b.ID, "err", err)
+	}
+	if b.orderedBy(owner) {
+		return s.giveBack(ctx, b, owner, now)
+	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(now.Sub(*b.StartedAt))+sliceMinutes)
+	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, fullMinutes(ran)))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err() // we stop; that says nothing about billing-svc
@@ -110,6 +128,7 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 			return nil // it has ended, or another process has asked too and was first
 		}
 		curr.Hold.AskedAt = now
+		curr.Hold.Owner = cmp.Or(curr.Hold.Owner, owner)
 		switch {
 		case !answered:
 			if curr.Hold.NoAnswerSince == nil {
@@ -128,6 +147,51 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 		return nil, fmt.Errorf("store a slice: %w", err)
 	}
 	return stored.Hold, nil
+}
+
+// giveBack ends the hold of a phone on somebody's own Mac: he pays nothing for it, so it must not
+// run out of credit. The owner is stored first, so that billing-svc is told the same each time.
+// Without an answer it is asked again.
+func (s *Service) giveBack(ctx context.Context, b *Build, owner string, now time.Time) (*Hold, error) {
+	b, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		curr.Hold.Owner, curr.Hold.AskedAt = cmp.Or(curr.Hold.Owner, owner), now
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store whose Mac it is: %w", err)
+	}
+	if !b.HoldsCredit() || !b.onOwnMac() || b.Status.Terminal() {
+		return b.Hold, nil // another process was first, or it has ended, and its end closes the hold
+	}
+	closed, err := s.closeHold(ctx, b)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err() // we stop; that says nothing about billing-svc
+	}
+	if err != nil {
+		s.logger.WarnContext(ctx, "the hold of a phone on its owner's Mac is still open", "build_id", b.ID, "err", err)
+	}
+	stored, err := s.store.Update(ctx, b.ID, func(curr *Build) error {
+		switch {
+		case !curr.HoldsCredit():
+		case closed != nil:
+			curr.Hold.Hold, curr.Hold.Open, curr.Hold.Refused, curr.Hold.NoAnswerSince = *closed, false, "", nil
+		case curr.Hold.NoAnswerSince == nil:
+			curr.Hold.NoAnswerSince = &now
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store that the hold is closed: %w", err)
+	}
+	return stored.Hold, nil
+}
+
+// use is what the next slice charges: nothing as long as the owner is not known.
+func (b *Build) use(owner string, minutes int) *credit.Use {
+	if owner == "" || owner == NoOwner {
+		return nil
+	}
+	return &credit.Use{Minutes: minutes, ProviderID: b.ProviderID, OwnerID: owner, OrderedBy: b.SubmittedByUserID}
 }
 
 // refusedBy splits the outcome of a question to billing-svc: the code of its "no", and whether it
@@ -154,7 +218,7 @@ func (s *Service) lastSlice(ctx context.Context, b *Build, minutes int) error {
 	// used up, and stands for fewer minutes.
 	for slice := b.Hold.Slice + 1; have < minutes && slice <= b.Hold.Slice+2; slice++ {
 		ask, cancel := context.WithTimeout(ctx, billingWait)
-		got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, minutes)
+		got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, minutes, nil) // Close says whose Mac it was
 		cancel()
 		if refused, answered := refusedBy(err); !answered {
 			return fmt.Errorf("hold the last minutes: %w", err)

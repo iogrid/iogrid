@@ -28,31 +28,45 @@ const (
 	Paid     = "paid"      // final on the chain
 )
 
-// States are all of them.
-var States = []string{Refunded, Unknown, OwnBuild, Held, Waiting, Payable, InPayout, Paid}
+// Several is the state of a build whose parts are in more than one.
+const Several = "several"
 
-// earn writes what the build earned, in the transaction that charged it. When the build is
+// States are all that an earning can be in; his are those of what the owner has earned.
+var (
+	his    = []string{Held, Waiting, Payable, InPayout, Paid}
+	States = append([]string{Refunded, Unknown, OwnBuild}, his...)
+)
+
+// earnPart writes what the minutes that the hold was just charged have earned, in the same
+// transaction: part 0 at its close, part n with its n-th slice.
+func (l *Ledger) earnPart(ctx context.Context, tx pgx.Tx, build string, part, minutes int, owner, orderedBy *uuid.UUID) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO earning (build_id, part, minutes, workspace_id, provider_id, owner_user_id, ordered_by,
+		                     charged, share, network, closed_at, payable_from)
+		SELECT build_id, $2, $3, workspace_id, provider_id, $4, $5, price * $3::int, $6, $7, at, at + make_interval(secs => $8)
+		  FROM (SELECT *, CASE WHEN $2::int = 0 THEN closed_at ELSE renewed_at END AS at
+		          FROM credit_hold WHERE build_id = $1) h
+		    ON CONFLICT (build_id, part) DO NOTHING`,
+		build, part, minutes, owner, orderedBy, Share, Network, l.limits.EarningAge.Seconds())
+	return err
+}
+
+// earn writes what the close of a build has charged beyond its slices. When the build is
 // closed once more it fills in an owner or an orderer that was missing, but changes none.
 func (l *Ledger) earn(ctx context.Context, tx pgx.Tx, h Hold, run Run) (*Refusal, error) {
-	if h.ChargedMinutes == 0 {
+	rest := h.ChargedMinutes - h.EarnedMinutes
+	if rest == 0 {
 		return nil, nil
 	}
 	if !h.Refunded {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO earning (build_id, workspace_id, provider_id, owner_user_id, ordered_by,
-			                     charged, share, network, closed_at, payable_from)
-			SELECT build_id, workspace_id, provider_id, $2, $3, price * charged_minutes, $4, $5, closed_at,
-			       closed_at + make_interval(secs => $6)
-			  FROM credit_hold WHERE build_id = $1
-			    ON CONFLICT (build_id) DO NOTHING`,
-			h.BuildID, run.OwnerID, run.OrderedBy, Share, Network, l.limits.EarningAge.Seconds()); err != nil {
+		if err := l.earnPart(ctx, tx, h.BuildID, 0, rest, run.OwnerID, run.OrderedBy); err != nil {
 			return nil, err
 		}
 	}
 	var owner, orderedBy *uuid.UUID
 	err := tx.QueryRow(ctx, `
 		UPDATE earning SET owner_user_id = coalesce(owner_user_id, $2), ordered_by = coalesce(ordered_by, $3)
-		 WHERE build_id = $1 RETURNING owner_user_id, ordered_by`,
+		 WHERE build_id = $1 AND part = 0 RETURNING owner_user_id, ordered_by`,
 		h.BuildID, run.OwnerID, run.OrderedBy).Scan(&owner, &orderedBy)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows): // refunded, and closed before there were earnings
@@ -73,24 +87,20 @@ func (l *Ledger) earn(ctx context.Context, tx pgx.Tx, h Hold, run Run) (*Refusal
 
 func other(said, known *uuid.UUID) bool { return said != nil && *said != *known }
 
-// paidOut refuses the refund of a build whose earning is in a payout: what an owner was paid
-// is never taken from him. In every other case the entry of the refund takes the earning back,
-// whole (earning_refunded in the migration 0013).
-func paidOut(ctx context.Context, tx pgx.Tx, build string) (*Refusal, error) {
-	// A payout that takes this build holds the row until it is written.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM earning WHERE build_id = $1 FOR UPDATE`, build); err != nil {
-		return nil, err
+// paidOut is how much of the charge of a build no refund gives back, because what it earned
+// is in a payout: what an owner was paid is never taken from him. The entry of the refund
+// takes back what the other parts of the build earned (earning_refunded in the migration 0019).
+func paidOut(ctx context.Context, tx pgx.Tx, build string) (charged int64, err error) {
+	// A payout that takes a part of this build holds its row until it is written. What it took
+	// is seen by the statement after this one.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM earning WHERE build_id = $1 ORDER BY part FOR UPDATE`, build); err != nil {
+		return 0, err
 	}
-	var taken bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM owner_payout_item WHERE build_id = $1 AND held)`, build).Scan(&taken); err != nil {
-		return nil, err
-	}
-	if taken {
-		return &Refusal{Code: AlreadyPaidOut, Message: "the owner of the Mac was paid for this build, or is being paid. " +
-			"To help the customer, give him credit"}, nil
-	}
-	return nil, nil
+	err = tx.QueryRow(ctx, `
+		SELECT coalesce(sum(e.charged), 0)::bigint
+		  FROM earning e JOIN owner_payout_item i ON i.build_id = e.build_id AND i.part = e.part AND i.held
+		 WHERE e.build_id = $1`, build).Scan(&charged)
+	return charged, err
 }
 
 // StopPayouts keeps an owner from being paid, or ends that. He goes on earning. A payout for
@@ -150,44 +160,51 @@ func (l *Ledger) EarningsOfMac(ctx context.Context, mac uuid.UUID) (Earnings, er
 }
 
 func (l *Ledger) earnings(ctx context.Context, column string, id uuid.UUID) (Earnings, error) {
+	// A phone has parts in several states: it is one build of each of them, and one of all.
 	rows, err := l.pool.Query(ctx, `
-		SELECT state, count(*), sum(amount)::bigint, min(payable_from) FROM earning_now WHERE `+column+` = $1 GROUP BY state`, id)
+		SELECT state, his, count(DISTINCT build_id), sum(amount)::bigint, min(payable_from)
+		  FROM (SELECT *, state = ANY ($2) AS his FROM earning_now WHERE `+column+` = $1) e
+		 GROUP BY GROUPING SETS ((state), (his))`, id, his)
 	if err != nil {
 		return Earnings{}, err
 	}
 	e := Earnings{States: map[string]Sum{}}
 	var (
-		state string
+		state *string
+		all   *bool
 		sum   Sum
 		first time.Time
 	)
-	_, err = pgx.ForEachRow(rows, []any{&state, &sum.Builds, &sum.Amount, &first}, func() error {
-		e.States[state] = sum
-		switch state {
-		case Waiting:
-			next := first
-			e.NextPayable = &next
-			fallthrough
-		case Held, Payable, InPayout, Paid:
-			e.Earned.Builds += sum.Builds
-			e.Earned.Amount += sum.Amount
+	_, err = pgx.ForEachRow(rows, []any{&state, &all, &sum.Builds, &sum.Amount, &first}, func() error {
+		switch {
+		case state != nil:
+			e.States[*state] = sum
+			if *state == Waiting {
+				next := first
+				e.NextPayable = &next
+			}
+		case *all:
+			e.Earned = sum
 		}
 		return nil
 	})
 	return e, err
 }
 
-// Earning is what one build earned. It never says whose build it was.
+// Earning is what one build earned, or the parts of it that were asked for. It never says
+// whose build it was. What a refund took back of a build that earned something is left out.
 type Earning struct {
 	BuildID     string
 	ProviderID  uuid.UUID
 	Minutes     int
 	Amount      int64
-	State       string
-	ClosedAt    time.Time
-	PayableFrom time.Time
-	PaidAt      *time.Time
-	Signature   *string // of the transfer
+	Paid        int64      // of it
+	State       string     // or Several
+	Running     bool       // a phone that goes on earning
+	ClosedAt    time.Time  // when it was charged the last time
+	PayableFrom time.Time  // the first of its parts
+	PaidAt      *time.Time // the last of its parts
+	Signature   *string    // of the transfer, when it is only one
 }
 
 // Which builds EarningBuilds returns. What is empty chooses nothing out.
@@ -201,20 +218,29 @@ type Which struct {
 // EarningBuilds returns the builds of an owner, the newest first.
 func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which) ([]Earning, error) {
 	rows, err := l.pool.Query(ctx, `
-		SELECT n.build_id, n.provider_id, h.charged_minutes, n.amount, n.state, n.closed_at, n.payable_from, n.paid_at, n.signature
-		  FROM earning_now n JOIN credit_hold h ON h.build_id = n.build_id
-		 WHERE n.owner_user_id = $1 AND ($2 = '' OR n.state = $2)
-		   AND ($3 = '' OR (n.closed_at, n.build_id) <
-		        (SELECT closed_at, build_id FROM earning WHERE build_id = $3 AND owner_user_id = $1))
-		   AND ($4::uuid IS NULL OR n.payout_id = $4)
-		 ORDER BY n.closed_at DESC, n.build_id DESC LIMIT $5`, owner, which.State, which.Before, which.Payout, which.Limit)
+		WITH e AS (
+		    SELECT *, max(closed_at) OVER build AS last, bool_and(state = 'refunded') OVER build AS all_refunded
+		      FROM earning_now WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
+		SELECT e.build_id, e.provider_id, sum(e.minutes), sum(e.amount)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'paid'), 0)::bigint,
+		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.closed_at IS NULL,
+		       e.last, min(e.payable_from), max(e.paid_at),
+		       CASE count(DISTINCT e.payout_id) WHEN 1 THEN min(e.signature) END
+		  FROM e JOIN credit_hold h ON h.build_id = e.build_id
+		 WHERE (e.state = $2 OR ($2 = '' AND (e.state <> 'refunded' OR e.all_refunded)))
+		   AND ($3 = '' OR (e.last, e.build_id) <
+		        (SELECT max(closed_at), $3 FROM earning WHERE build_id = $3 AND owner_user_id = $1))
+		   AND ($4::uuid IS NULL OR e.payout_id = $4)
+		 GROUP BY e.build_id, e.provider_id, e.last, h.closed_at
+		 ORDER BY e.last DESC, e.build_id DESC LIMIT $5`,
+		owner, which.State, which.Before, which.Payout, which.Limit, Several)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Earning, error) {
 		var e Earning
-		err := row.Scan(&e.BuildID, &e.ProviderID, &e.Minutes, &e.Amount, &e.State, &e.ClosedAt, &e.PayableFrom,
-			&e.PaidAt, &e.Signature)
+		err := row.Scan(&e.BuildID, &e.ProviderID, &e.Minutes, &e.Amount, &e.Paid, &e.State, &e.Running,
+			&e.ClosedAt, &e.PayableFrom, &e.PaidAt, &e.Signature)
 		return e, err
 	})
 }
@@ -235,7 +261,7 @@ type Payout struct {
 // PayoutsOf returns the 100 newest payouts of an owner.
 func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, error) {
 	rows, err := l.pool.Query(ctx, `
-		SELECT p.id, p.wallet, (SELECT count(*) FROM owner_payout_item i WHERE i.payout_id = p.id), p.amount, p.created_at,
+		SELECT p.id, p.wallet, (SELECT count(DISTINCT build_id) FROM owner_payout_item i WHERE i.payout_id = p.id), p.amount, p.created_at,
 		       p.paid_at, p.signature, p.returned_at, p.return_reason
 		  FROM owner_payout p WHERE p.owner_user_id = $1 ORDER BY p.created_at DESC, p.id LIMIT 100`, owner)
 	if err != nil {
@@ -249,7 +275,7 @@ func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, erro
 }
 
 // checkBooks compares what the triggers and the code should have kept in step, and raises
-// an alarm for each build and each payout where that is not so.
+// an alarm for each build, each payout and each balance where that is not so.
 func (l *Ledger) checkBooks(ctx context.Context) error {
 	_, err := l.pool.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text)
@@ -262,16 +288,28 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		    UNION ALL
 		    SELECT h.build_id, 'Build ' || h.build_id || ': its earning does not fit its charge and its refund.'
 		      FROM earning e JOIN credit_hold h ON h.build_id = e.build_id
-		     WHERE e.charged <> h.price * h.charged_minutes OR e.provider_id <> h.provider_id
-		        OR (e.reversed_at IS NOT NULL) <>
-		           EXISTS (SELECT 1 FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id)
+		     GROUP BY h.build_id
+		    HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
+		        OR sum(e.charged) <> h.price * sum(e.minutes) OR bool_or(e.provider_id <> h.provider_id)
+		        OR coalesce(sum(e.charged) FILTER (WHERE e.reversed_at IS NOT NULL), 0) <>
+		           coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0)
 		    UNION ALL
 		    SELECT p.id::text, 'Payout ' || p.id || ' does not fit its builds.'
 		      FROM owner_payout p
-		     WHERE EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id
+		     WHERE EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		                    WHERE i.payout_id = p.id AND (i.amount <> e.amount OR e.owner_user_id IS DISTINCT FROM p.owner_user_id
 		                       OR i.held <> (p.returned_at IS NULL) OR (i.held AND e.reversed_at IS NOT NULL)))
 		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id)
+		    UNION ALL
+		    -- A slice reserves without an entry, so an open phone holds more than its entries say.
+		    SELECT a.workspace_id::text, 'The balance of workspace ' || a.workspace_id || ' does not fit its entries and its open holds.'
+		      FROM credit_account a
+		      LEFT JOIN (SELECT workspace_id, sum(available) AS available, sum(reserved) AS reserved
+		                   FROM credit_entry GROUP BY workspace_id) e USING (workspace_id)
+		      LEFT JOIN (SELECT workspace_id, sum(price * (reserved_minutes - first_minutes)) AS slices FROM credit_hold
+		                  WHERE closed_at IS NULL AND first_minutes IS NOT NULL GROUP BY workspace_id) h USING (workspace_id)
+		     WHERE a.available <> coalesce(e.available, 0) - coalesce(h.slices, 0)
+		        OR a.reserved <> coalesce(e.reserved, 0) + coalesce(h.slices, 0)
 		) wrong
 		    ON CONFLICT (kind, reference) DO NOTHING`)
 	return err

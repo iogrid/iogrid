@@ -793,6 +793,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 				curr.Hold.End = cmp.Or(u.end, EndFree)
 				if pays {
 					curr.Hold.End = EndCharged
+					if curr.onOwnMac() {
+						curr.Hold.End = EndOwn
+					}
 				}
 			}
 			if pays || curr.HoldsCredit() {
