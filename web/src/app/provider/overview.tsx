@@ -202,7 +202,7 @@ function Money({
             <p className="min-w-0 max-w-2xl break-words">
               <span className="font-medium">Nothing earned today.</span> {nothing.why}
             </p>
-            {nothing.add ? (
+            {nothing.step === "add" ? (
               <Button asChild>
                 <Link href="/onboard">Add a machine</Link>
               </Button>
@@ -212,8 +212,8 @@ function Money({
         <p className="text-muted-foreground">{WHEN_YOU_EARN}</p>
       </section>
 
-      {/* Without a machine that earns and without money that waits, a wallet is not the next step. */}
-      {wallet && !wallet.wallet && !(nothing?.add && Number(unpaid) === 0) ? (
+      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. */}
+      {wallet && !wallet.wallet && !(nothing?.step && Number(unpaid) === 0) ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
           <p>
             <span className="font-medium">Your next step: connect a wallet.</span>{" "}

@@ -34,21 +34,22 @@ describe("why nothing was earned today", () => {
   it("1: no machine runs", () => {
     expect(why([old])).toEqual({
       why: "Your Mac Studio Mac has not been seen since 12 June, so it earns nothing. Start it, or add the Mac that you use now.",
-      add: true,
+      step: "add",
     });
     expect(why([old, mac("b", "Desk", { lastSeenAt: new Date(2025, 4, 3).toISOString() })])?.why).toBe(
       "None of your Macs has been seen since 12 June, so they earn nothing. Start one, or add the Mac that you use now.",
     );
     expect(why([mac("c", "ip-10-0-0-7.example.internal", { lastSeenAt: undefined })])?.why).toMatch(/^Your Mac has not been seen yet, /);
     // Also when he used it himself before it went off, and also last year.
-    expect(why([old], [today("own")])?.add).toBe(true);
+    expect(why([old], [today("own")])?.step).toBe("add");
     expect(why([mac("d", "Desk", { lastSeenAt: new Date(2025, 5, 12).toISOString() })])?.why).toContain("since 12 June 2025");
   });
 
   it("2: it runs and waits for something", () => {
     const text = (m: ProviderRef, state = active, says = "") => why([old, m], [today("own")], [], state, says);
     expect(text(mac("m", "Desk", { buildCheck: {} }))).toEqual({
-      why: "Your Mac Desk runs, but earns nothing now. It gets phones and private apps only after ioGrid has checked it. Ask for the check below.",
+      why: "Your Mac Desk runs. Until ioGrid has checked it, it gets only builds of public code, and no phones. Ask for the check below.",
+      step: "said",
     });
     expect(text(mac("m", "Desk", { buildCheck: { askedAt: june } }))?.why).toContain("You have asked: the answer comes here within a day.");
     expect(text(mac("m", "Desk", { buildCheck: { askedAt: june, answeredAt: june } }))?.why).toContain("ioGrid has said no");
@@ -57,11 +58,12 @@ describe("why nothing was earned today", () => {
     const off = { capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } } as Partial<ProviderRef>;
     expect(text(mac("m", "Desk", off))).toEqual({
       why: "Your Mac Desk runs, but earns nothing now. Building apps for customers is switched off on it. That is the work that is paid. The command that switches it on stands below.",
+      step: "said",
     });
     const small = { ...off, hostInfo: { ...old.hostInfo, totalMemoryMib: "8192" } } as Partial<ProviderRef>;
-    expect(text(mac("m", "Desk", small))).toMatchObject({ why: expect.stringContaining("it has 8 GB of memory, and 16 are needed"), add: true });
+    expect(text(mac("m", "Desk", small))).toMatchObject({ why: expect.stringContaining("it has 8 GB of memory, and 16 are needed"), step: "add" });
     for (const more of [{ status: "PROVIDER_STATUS_SUSPENDED" }, { capabilities: {} }]) {
-      expect(text(mac("m", "Desk", more as Partial<ProviderRef>))?.add).toBeUndefined();
+      expect(text(mac("m", "Desk", more as Partial<ProviderRef>))?.step).toBe("said");
     }
   });
 

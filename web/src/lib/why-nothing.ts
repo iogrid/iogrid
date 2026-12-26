@@ -7,8 +7,8 @@ export const WHEN_YOU_EARN = "You earn when somebody else's phone or build runs 
 
 export interface WhyNothing {
   why: string;
-  /** The next step is another machine. */
-  add?: boolean;
+  /** There is something to do before a Mac here can earn: another machine, or what `why` says. */
+  step?: "add" | "said";
 }
 
 /**
@@ -37,17 +37,18 @@ export function whyNothing(
     const since = last > 0 ? `since ${formatSince(last, nowMs)}` : "yet";
     const add = `add the ${mac} that you use now`;
     return providers.length === 1
-      ? { why: `${called(providers[0])} has not been seen ${since}, so it earns nothing. Start it, or ${add}.`, add: true }
-      : { why: `None of your ${mac}s has been seen ${since}, so they earn nothing. Start one, or ${add}.`, add: true };
+      ? { why: `${called(providers[0])} has not been seen ${since}, so it earns nothing. Start it, or ${add}.`, step: "add" }
+      : { why: `None of your ${mac}s has been seen ${since}, so they earn nothing. Start one, or ${add}.`, step: "add" };
   }
 
   const ready = on.filter(({ now }) => now.ready);
   if (ready.length === 0) {
     const { p, now } = on[0];
-    const runs = `${called(p)} runs, but earns nothing now.`;
-    if (now.label === "Ready for public builds") return { why: `${runs} ${waitsForCheck(p)}` };
+    // This one earns with public code, so it is not true that it can earn nothing.
+    if (now.label === "Ready for public builds") return { why: `${called(p)} runs. ${waitsForCheck(p)}`, step: "said" };
     const next = now.switchOn ? "The command that switches it on stands below." : now.next;
-    return { why: [runs, now.why, next].filter(Boolean).join(" "), add: now.other };
+    const runs = `${called(p)} runs, but earns nothing now.`;
+    return { why: [runs, now.why, next].filter(Boolean).join(" "), step: now.other ? "add" : "said" };
   }
 
   const own = [...today.map((b) => b.state === "own"), ...running.map((r) => r.own)];
@@ -73,7 +74,7 @@ function called(p: ProviderRef): string {
 }
 
 function waitsForCheck({ buildCheck: check }: ProviderRef): string {
-  const waits = "It gets phones and private apps only after ioGrid has checked it.";
+  const waits = "Until ioGrid has checked it, it gets only builds of public code, and no phones.";
   if (check?.answeredAt) return `${waits} ioGrid has said no: the reason stands below.`;
   return check?.askedAt ? `${waits} You have asked: the answer comes here within a day.` : `${waits} Ask for the check below.`;
 }
