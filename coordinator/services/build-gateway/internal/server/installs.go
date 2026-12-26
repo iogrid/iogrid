@@ -78,6 +78,15 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 	r.With(noStore, h.serviceTokenMiddleware, limit).Get("/internal/v1/workspaces/{workspace}/credit", func(w http.ResponseWriter, r *http.Request) {
 		h.balance(w, r, chi.URLParam(r, "workspace"))
 	})
+	// What runs on the Macs of a person. gateway-bff takes both from his login and from providers-svc.
+	r.With(noStore, h.serviceTokenMiddleware, limit).Get("/internal/v1/owners/{owner}/running", func(w http.ResponseWriter, r *http.Request) {
+		running, err := h.deps.Service.RunningOn(r.Context(), chi.URLParam(r, "owner"), r.URL.Query()["provider"])
+		if err != nil {
+			h.serviceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"running": running})
+	})
 	// For gateway-bff, which has checked that the person is a member of the workspace.
 	r.Route("/internal/v1/workspaces/{workspace}/builds", func(r chi.Router) {
 		r.Use(noStore, h.serviceTokenMiddleware, h.needInstalls)

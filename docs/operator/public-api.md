@@ -90,7 +90,7 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
 `POST /api/v1/webhooks/ping` takes the messages of Ping, the payment service: at most
 1 MiB, passed on byte for byte to billing-svc, which checks the signature
@@ -138,6 +138,7 @@ else. Handlers are in
 | `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
+| `GET /payments/{id}`, open | id of an order and workspace id, both out of the address a buyer comes back to | the two belong together, else 404; the answer is the state and the number of tokens, nothing else |
 | `POST /customer/billing/topups` | workspace id | owner or admin of the workspace |
 | | `id`, made by the page | the same id is the same order; with other content or for another workspace 409 |
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
@@ -205,7 +206,7 @@ else. Handlers are in
 | | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
-| | not published: `/internal/v1/workspaces/*` | service token |
+| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |

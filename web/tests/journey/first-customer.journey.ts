@@ -643,9 +643,19 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
   await expect(balance).toHaveText("12.5 GRID");
-  await page.getByRole("button", { name: "200 GRID" }).click();
   const buy = page.getByTestId("buy-tokens");
-  await expect(buy).toContainText("200 GRID for $16.00");
+  // Four amounts with their price, one of them suggested, and none chosen for him.
+  await expect(buy.getByRole("button", { name: /GRID \$/ })).toHaveText([
+    "50 GRID $4.00",
+    "100 GRID $8.00",
+    "250 GRID $20.00, suggested",
+    "500 GRID $40.00",
+  ]);
+  await expect(buy.locator("[aria-pressed=true]")).toHaveCount(0);
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await forCustomers(page, MONEY);
+  await buy.getByRole("button", { name: /^250 GRID/ }).click();
+  await expect(buy).toContainText("250 GRID for $20.00");
   await expect(buy).toContainText("This is a test: no real money moves.");
   await forCustomers(page, MONEY);
 
@@ -663,7 +673,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
     await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
     await expect(units).not.toHaveAttribute("aria-invalid", "true");
   }
-  await page.getByRole("button", { name: "200 GRID" }).click();
+  await units.fill("200");
 
   // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
   const sign = (await page.getByTestId("sign").innerText()).trim();
@@ -842,24 +852,27 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
 });
 
-test("back on a device without a session, the page names the payment and no order", async () => {
+test("back on a device without a session, the page says what became of the payment, and nothing else", async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
-  const [some] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
-  const texts: string[] = [];
-  for (const topup of [some!.id, crypto.randomUUID()]) {
+  const [some] = await inside(
+    "billing",
+    (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} ORDER BY created_at DESC LIMIT 1`,
+  );
+  for (const [topup, says] of [
+    [some!.id, "10 GRID are in your balance."],
+    [crypto.randomUUID(), "If you have paid, your payment is with Ping."],
+  ]) {
     const way = `/customer/billing?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
     const main = page.locator("main");
     await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
-    texts.push(await main.innerText());
+    await expect(main.getByRole("status")).toContainText(says);
+    await expect(main).not.toContainText(/private beta|247|\$/);
+    await forCustomers(page, ["main"]);
   }
-  // The same words for an order that exists and for one that does not.
-  expect(texts[0]).toBe(texts[1]);
-  expect(texts[0]).not.toMatch(/\d|GRID\b|private beta|not paid yet|cancelled/);
-  await forCustomers(page, ["main"]);
   await context.close();
 });
 
@@ -887,6 +900,9 @@ test("without Ping nothing is sold, and the page says so", async () => {
   const { page } = first;
   await grid.ping.stop();
   await page.goto(billingPage());
+  // They have bought before: nothing is chosen for them.
+  await expect(page.getByLabel(/How many GRID/)).toHaveValue("");
+  await page.getByRole("button", { name: /^50 GRID/ }).click();
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 

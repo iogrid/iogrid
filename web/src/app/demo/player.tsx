@@ -67,6 +67,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   /** He wants the app started again, and the device has not answered yet: it may be at something else. */
   const [again, setAgain] = React.useState(false);
   const [keyboard, setKeyboard] = React.useState(false);
+  /** He has typed a letter that only a text field can take. */
+  const [letter, setLetter] = React.useState(false);
   const [warning, setWarning] = React.useState<Warned>();
   const [picture, setPicture] = React.useState(false);
   const [route, setRoute] = React.useState<Route>("relay");
@@ -214,7 +216,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [open]);
 
   // The visitor may be in another tab while the machine starts.
-  const app = state?.app ?? THE_APP;
+  const app = voice.name ?? state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
   /** The picture stands still, for want of a line to this page. Before the first one the page tells about the start, which goes on without it. */
@@ -232,7 +234,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           : picture
             ? `${app} is ready`
             : waits
-              ? "Waiting for a Mac"
+              ? "Waiting for a free machine"
               : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
@@ -313,6 +315,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         onKeys={setKeys}
         keysHelp={keysHelp}
         wanted={keyboard}
+        letter={letter}
+        onLetter={setLetter}
         tell={tell}
         onRestart={restart}
         toApp={toApp}
@@ -328,6 +332,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           two={two}
           keys={keys}
           keysHelp={keysHelp}
+          onLost={() => setLetter(true)}
         />
       </FullView>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}

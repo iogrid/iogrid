@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { EnterButton } from "@/components/enter-button";
+import { EnterButton, Visitor } from "@/components/enter-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ALL_PRODUCTS, label } from "@/content/products";
 
@@ -65,17 +65,22 @@ export function Nav() {
 
         <div className="flex items-center gap-2">
           <ThemeToggle />
-          <Link
-            href="/providers"
-            className="hidden btn-secondary md:inline-flex"
-          >
-            Become a provider
-          </Link>
+          <Visitor>
+            <Link
+              href="/providers"
+              className="hidden btn-secondary md:inline-flex"
+            >
+              Become a provider
+            </Link>
+          </Visitor>
           <EnterButton className="btn-secondary" />
-          {/* Not beside it on a small phone: the page below has the same way. */}
-          <Link href="/pricing" className="hidden btn-primary sm:inline-flex">
-            Get started
-          </Link>
+          {/* Where a person chooses a side; the middleware asks for the sign-in or the invitation
+              before it. Not beside "Sign in" on a small phone. */}
+          <Visitor>
+            <Link href="/welcome" prefetch={false} className="hidden btn-primary sm:inline-flex">
+              Get started
+            </Link>
+          </Visitor>
         </div>
       </div>
     </header>

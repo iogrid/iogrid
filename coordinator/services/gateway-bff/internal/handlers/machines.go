@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
@@ -106,24 +107,13 @@ type macSays struct {
 // macsOf asks workloads-svc what the Macs of an owner say, by their id. It returns nil when it
 // does not answer: the page says the rest without it.
 func (a *API) macsOf(ctx context.Context, owner string) map[string]macSays {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	var out struct {
 		Macs []struct {
 			ProviderID string `json:"provider_id"`
 			macSays
 		} `json:"macs"`
 	}
-	resp, err := callService(ctx, a.Clients.WorkloadsRaw, http.MethodGet, "/internal/v1/macs?owner="+url.QueryEscape(owner), nil)
-	if err == nil {
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("workloads-svc answered %s", resp.Status)
-		} else {
-			err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
-		}
-	}
-	if err != nil {
+	if err := askService(ctx, a.Clients.WorkloadsRaw, "/internal/v1/macs?owner="+url.QueryEscape(owner), &out); err != nil {
 		a.Logger.WarnContext(ctx, "not known what the Macs of an owner say", slog.String("error", err.Error()))
 		return nil
 	}
@@ -132,6 +122,52 @@ func (a *API) macsOf(ctx context.Context, owner string) map[string]macSays {
 		macs[m.ProviderID] = m.macSays
 	}
 	return macs
+}
+
+// running is a build or a phone that runs on a Mac now. build-gateway counts it as it charges it.
+// Its owner reads neither who ordered it nor which app it is, so nothing else is passed on.
+type running struct {
+	BuildID    string `json:"build_id"`
+	ProviderID string `json:"provider_id"`
+	Phone      bool   `json:"phone"`
+	Minutes    int    `json:"minutes"`
+	// Charged is what the customer pays for it so far, in the unit of the ledger.
+	Charged string `json:"charged"`
+	// Own: the owner ordered it himself and earns nothing.
+	Own bool `json:"own"`
+}
+
+// runningOn asks build-gateway what runs on the machines of an owner. It returns nil when that does
+// not answer, or is from before this question: the page says the rest without it.
+func (a *API) runningOn(ctx context.Context, owner string, machines []*providersv1.Provider) []running {
+	ids := url.Values{}
+	for _, m := range machines {
+		ids.Add("provider", m.GetId().GetValue())
+	}
+	out := struct {
+		Running []running `json:"running"`
+	}{}
+	if err := askService(ctx, a.Clients.BuildsRaw, "/internal/v1/owners/"+url.PathEscape(owner)+"/running?"+ids.Encode(), &out); err != nil {
+		a.Logger.WarnContext(ctx, "not known what runs on the Macs of an owner", slog.String("error", err.Error()))
+		return nil
+	}
+	return out.Running
+}
+
+// askService reads the JSON of an internal route that a page can do without, so it waits two seconds
+// at most.
+func askService(ctx context.Context, to clients.IdentityRawForwarder, path string, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := callService(ctx, to, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the service answered %s", resp.Status)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 }
 
 // callService sends a JSON request to an internal route of another service.

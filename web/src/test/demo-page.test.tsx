@@ -111,7 +111,7 @@ describe("a link to a demo", () => {
   it("starts nothing by itself, and leaves the address at once", async () => {
     open(`#${REFERENCE}`);
     expect(await screen.findByRole("button", { name: "Open" })).toBeEnabled();
-    expect(screen.getByText(/see how many people and other jobs are ahead of you/)).toBeVisible();
+    expect(screen.getByText(/see how many others are before you/)).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 }), "nobody knows yet for which phone it is").toHaveTextContent("Try an app in your browser");
     expect(window.location.href).not.toContain(REFERENCE);
     expect(fetched).not.toHaveBeenCalled();
@@ -123,7 +123,7 @@ describe("a link to a demo", () => {
     expect([url, init.body, init.credentials]).toEqual(["https://build.example/v1/demos", `{"reference":"${REFERENCE}"}`, "omit"]);
     expect(Socket.all[0]!.url).toBe("wss://build.example/v1/demos/d1/view");
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
-    expect(screen.getByRole("status")).toHaveTextContent("You are number 2 in line.");
+    expect(screen.getByRole("status")).toHaveTextContent("1 other is before you.");
   });
 
   it("does not mind what a messenger has put behind it", async () => {
@@ -551,6 +551,22 @@ describe("on a phone the app has the whole screen", () => {
     expect(app).toHaveFocus();
   });
 
+  it("a letter that cannot reach the app: it says so once, and has the field that can", async () => {
+    const app = await begin();
+    const before = sent().length;
+    fireEvent.keyDown(app, { key: "ü" });
+    expect(sent().slice(before)).toEqual([{ t: "text", text: "ü" }]);
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+    fireEvent.keyDown(app, { key: "Process" });
+    expect(sent()).toHaveLength(before + 1);
+    expect(screen.getByText(/^This letter does not reach the phone from here/)).toBeVisible();
+    await press("Use your own keyboard");
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+    await press("Close the text field");
+    expect(screen.queryByText(/does not reach the phone/)).toBeNull();
+  });
+
   it("the phone ends soon while he types: neither the message nor closing it takes his keyboard away", async () => {
     await begin();
     await choose("Use your own keyboard");
@@ -865,7 +881,7 @@ describe("a demo", () => {
   it("has a bar with the step and the time that is left, and says it when that takes longer", async () => {
     vi.useFakeTimers();
     say({ t: "demo", ...demo });
-    expect(bar(), "nobody knows how long the line takes").toEqual([null, "In line. The bar starts when a Mac is working for you.", "In line"]);
+    expect(bar(), "nobody knows how long the line takes").toEqual([null, "In line. The bar starts when a machine is working for you.", "In line"]);
     pass(600);
     expect(bar()[0]).toBeNull();
     say({ t: "demo", ...demo, state: "starting" });
@@ -930,14 +946,14 @@ describe("a demo", () => {
     expect(late(), "now it is").toBe(true);
   });
 
-  it("says how many builds are before him, and shows no work where there is none", () => {
+  it("says how many others are before him, and shows no work where there is none", () => {
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 3 });
-    expect(screen.getByRole("status")).toHaveTextContent("3 builds are ahead of you.");
+    expect(screen.getByRole("status")).toHaveTextContent("3 others are before you.");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Waiting to start Shop");
-    expect(document.title).toBe("Waiting for a Mac — iogrid");
+    expect(document.title).toBe("Waiting for a free machine — iogrid");
     expect(bar()[0]).toBeNull();
     say({ t: "demo", ...demo, place: 1, machine: true, builds_before: 0 });
-    expect(screen.getByRole("status")).toHaveTextContent("It is your turn. We are waiting for a free Mac.");
+    expect(screen.getByRole("status")).toHaveTextContent("It is your turn. We are waiting for a free machine.");
     say({ t: "demo", ...demo, state: "starting" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shop is starting");
     expect(document.title).toBe("Your demo is starting — iogrid");

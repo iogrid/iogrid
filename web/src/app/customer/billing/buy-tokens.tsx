@@ -13,6 +13,9 @@ import { minutes, times, USES } from "./words";
 
 /** After so long without a key we say what is wrong with a number. */
 const TYPED = 600;
+/** The amounts with a button of their own, in whole GRID. */
+const AMOUNTS = [50, 100, 250, 500];
+const SUGGESTED = 250;
 
 /** "1,000" and "1 000" are a thousand. "10.5" and "1,5" are no whole number: null. */
 export function whole(text: string): number | null {
@@ -79,12 +82,13 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
   // Kept until there is an answer: a second press, or one more try after a lost
   // connection, is the same purchase.
   const [id, setId] = React.useState(() => crypto.randomUUID());
-  const [text, setText] = React.useState("50");
+  // Nothing is chosen for him, not even the amount we suggest.
+  const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   // What our service said about the last press.
   const [error, setError] = React.useState("");
   // What is wrong with the number is said when he has stopped typing, not at his first key.
-  const [told, setTold] = React.useState(true);
+  const [told, setTold] = React.useState(false);
   const field = React.useRef<HTMLInputElement>(null);
 
   const mistake = wrong(text, shop);
@@ -116,6 +120,7 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
     try {
       const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units });
       setId(crypto.randomUUID());
+      write("");
       ordered();
       if (top.pay_at) window.location.assign(top.pay_at);
     } catch (e) {
@@ -148,33 +153,36 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
           How many GRID? Any whole number from {shop.min_units.toLocaleString("en-US")} to{" "}
           {shop.max_units.toLocaleString("en-US")}
         </label>
-        <div className="flex flex-wrap gap-2">
-          {[10, 50, 200]
-            .filter((n) => n >= shop.min_units && n <= shop.max_units)
-            .map((n) => (
-              <Button
-                key={n}
-                type="button"
-                variant="outline"
-                aria-pressed={units === n}
-                className={cn("min-w-16 flex-1 sm:flex-none", units === n && "border-primary ring-1 ring-primary")}
-                onClick={() => write(String(n))}
-              >
-                {n} GRID
-              </Button>
-            ))}
-          <Input
-            ref={field}
-            id="tokens"
-            inputMode="numeric"
-            autoComplete="off"
-            value={text}
-            onChange={(e) => write(e.target.value)}
-            aria-invalid={says !== ""}
-            aria-describedby="tokens-error tokens-sum"
-            className={cn("w-full text-base sm:w-28", says && "border-destructive ring-1 ring-destructive")}
-          />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {AMOUNTS.filter((n) => n >= shop.min_units && n <= shop.max_units).map((n) => (
+            <Button
+              key={n}
+              type="button"
+              variant="outline"
+              aria-pressed={units === n}
+              className={cn("h-auto flex-col gap-0.5 py-2", units === n && "border-primary ring-1 ring-primary")}
+              onClick={() => write(String(n))}
+            >
+              <span>{n} GRID</span>{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                {formatPrice(n * shop.unit_price, shop.currency)}
+                {n === SUGGESTED ? ", suggested" : ""}
+              </span>
+            </Button>
+          ))}
         </div>
+        <Input
+          ref={field}
+          id="tokens"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="Another number"
+          value={text}
+          onChange={(e) => write(e.target.value)}
+          aria-invalid={says !== ""}
+          aria-describedby="tokens-error tokens-sum"
+          className={cn("w-full text-base sm:w-44", says && "border-destructive ring-1 ring-destructive")}
+        />
         <p id="tokens-error" role="alert" className={says ? "flex items-center gap-2 font-medium" : "sr-only"}>
           {says ? (
             <>

@@ -376,9 +376,15 @@ func (b *Build) Host() string {
 // Builds that never started bill zero. Builds that started but haven't
 // finished yet bill against "now" — useful for in-progress quota
 // projections, never recorded as a billing event.
+//
+// Once its hold is closed it is what was charged: a phone whose balance is used up runs some
+// seconds longer, until its machine has heard of it, and nobody pays for the minute they begin.
 func (b *Build) BillableMinutes(now time.Time) int64 {
 	if b.StartedAt == nil {
 		return 0
+	}
+	if b.Hold != nil && !b.Hold.Open && b.Hold.End == EndCharged && b.Hold.ChargedMinutes > 0 {
+		return int64(b.Hold.ChargedMinutes)
 	}
 	begin, end := *b.StartedAt, now
 	if b.FinishedAt != nil {

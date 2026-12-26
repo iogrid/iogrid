@@ -377,6 +377,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/offramp/{providerName}", api.HandleOffRampWebhook)
 				r.Post("/ping", api.PingEvent)
 			})
+			r.Get("/payments/{id}", api.Payment)
 
 			// /vpn --------------------------------------------------------
 			r.Route("/vpn", func(r chi.Router) {

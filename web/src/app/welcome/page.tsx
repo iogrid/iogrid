@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Cpu, Boxes, ShieldCheck } from "lucide-react";
+import { Cpu, Boxes } from "lucide-react";
 import { MY_PHONES, OWNERS_ARE_PAID } from "@/content/products";
 
 export const metadata: Metadata = {
@@ -10,9 +10,10 @@ export const metadata: Metadata = {
 
 /**
  * First-sign-in landing — explicit persona picker so users land in
- * the right virtual app instead of being shown all three personas at
+ * the right virtual app instead of being shown all personas at
  * once. Founder direction 2026-05-22: 99% of users are exactly ONE
- * role; surfacing the other two at all times is noise.
+ * role; surfacing the others at all times is noise. The VPN is not offered
+ * here while it carries nobody's traffic.
  *
  * Choice gets persisted server-side at identity-svc.users.preferred_landing_role
  * + as a JWT claim. Subsequent sign-ins go straight to that virtual
@@ -51,15 +52,6 @@ const OPTIONS: PersonaOption[] = [
       "Choose your app, open the phone, and pay by the minute from a balance.",
     cta: "Open My phones",
   },
-  {
-    href: "/vpn",
-    icon: ShieldCheck,
-    badge: "VPN",
-    title: "Use the free VPN.",
-    blurb:
-      "2 GB a month for free. Paid tiers from $2.99 with more devices and tracker blocking.",
-    cta: "Activate VPN",
-  },
 ];
 
 export default function WelcomePage() {
@@ -86,12 +78,12 @@ export default function WelcomePage() {
             Pick where to start.
           </h1>
           <p className="mt-4 text-lead">
-            You can switch anytime from the left rail. Everyone gets all three
-            roles by default — this is just to land you in the right place.
+            One account has both. You can switch at any time, at the top of
+            each page.
           </p>
         </div>
 
-        <div className="mx-auto mt-12 grid max-w-6xl gap-6 md:grid-cols-3">
+        <div className="mx-auto mt-12 grid max-w-4xl gap-6 md:grid-cols-2">
           {OPTIONS.map((opt) => {
             const Icon = opt.icon;
             return (
