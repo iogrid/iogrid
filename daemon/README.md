@@ -151,7 +151,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | `share_connection`: customers use the internet through this machine's connection, by proxy and VPN. A missing line means no. `no` counts at once and ends what is open, `true` with the next start | `iogridd configure --share-connection yes`, behind the word `configure` | `false` |
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
-| `web_url`: the website of another iogrid server, for `iogridd connect` | `--web-url` | `https://iogrid.org` |
+| `web_url`: the website of another iogrid server. `iogridd connect --print` names its page; by itself the browser opens only pages of `https://iogrid.org` | `--web-url` | `https://iogrid.org` |
 | `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep for iOS. For Android there is always one | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |

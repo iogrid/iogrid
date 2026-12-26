@@ -69,21 +69,24 @@ holds them against each other. A choice that the owner has made in another way
 `share_connection`, for proxy and VPN alike. It is off, also where the line is missing, and then
 the program refuses every customer before anything leaves the machine. The same rule holds for
 it: on only at the machine (`iogridd configure --share-connection yes`), and off counts at once,
-also for what is open. The page cannot send it, so no page can switch it on. The program already
-understands `connection` in an order to switch off; no service sends that word yet.
+also for what is open. The page cannot send it, so no page can switch it on. Off is for now only
+at the machine too, with the same command: the program understands `connection` in an order to
+switch off, but the website has no button for it and no service sends that word yet.
 
 **On only at the Mac, off from everywhere.** The switches come with the secret, so they were
-set at the Mac, by its owner or by a program in his account there (see "What is left"). No server of ours can switch anything on, and a stolen account
-cannot either. That is why a fresh sign-in is not asked for. Later the owner changes them at
-the Mac with the same page (the icon says "Choose what this Mac does for others"). Switching
-off needs no Mac: "Your machines" shows both, and "Switch off" works on any device. The worst
-that somebody with a stolen account can do is that a Mac does nothing.
+set at the Mac, by its owner or by a program in his account there (see "What is left"). No server
+of ours can switch anything on, and a stolen account cannot either. That is why a fresh sign-in
+is not asked for. Later the owner changes them at the Mac with the same page (the icon says
+"Choose what this Mac does for others"). Switching iPhone and Android off needs no Mac: "Your
+machines" shows both, and "Switch off" works on any device. The worst that somebody with a stolen
+account can do is that a Mac does nothing.
 
 **How the Mac hears that.** It asks `workloads-svc` for work every ten seconds, and the answer
 says "switched off: iPhone, order 3" until the Mac says that order 3 is done. This is the only
 order that a Mac takes from us, and the program has no word for "on". It writes the change into
 its settings together with the number, so each order counts once: what the owner switches on
-again at the Mac later stays on. An older program does not know it, and the page then has no switch.
+again at the Mac later stays on. An older program does not know it. The page then has no switch
+and says that the switches come with an update.
 
 **A customer who works there is not cut off.** After a change, on or off, the Mac takes nothing
 new (`renews` in its poll). A build goes to its end. An open phone is saved and closed, and its
@@ -113,7 +116,7 @@ counts down after Connect, with what the Mac says to the server once a minute.
 | Whoever breaks into the account of the service wants to run a program as the owner, over the icon | The icon and `iogridd connect` open only `https://iogrid.org/connect#`, whatever the service answers |
 | Text in a link ("call this number") | The link has numbers and the name of the Mac, cut to 64 letters. Every sentence is the page's own |
 | Another person with an account on the same Mac | Only an administrator, or who has installed it, gets an address; the kernel says who asks. The secret is on no command line and in no log |
-| Whoever breaks into the account of the service wants root | The socket of the root service takes one of three words: two fetch the same files with the same checksums, and one deletes that folder |
+| Whoever breaks into the account of the service wants root | The socket of the root service takes one of three words: two fetch the same files with the same checksums, and one deletes that folder. Root does neither where others can change a folder above it |
 | Somebody with the owner's account, or one of our servers, wants to let programs run on his Mac | There is no such order. They can switch off, and then the Mac earns nothing until its owner is there |
 
 What is left:
@@ -123,7 +126,9 @@ What is left:
 - A program that runs in the OWNER's account on his Mac is, for macOS, the owner. It can ask for
   the address too, and with it switch something on, or connect a Mac that is in no account yet to
   somebody else. Therefore the icon always shows the account and what is on, and says "Changed"
-  beside itself until the owner has looked.
+  beside itself until the owner has looked. That helps him to notice, and protects from nothing:
+  such a program can silence the word too, and the icon shows an address in a short form
+  (`al…@gmail.com`) that can be of somebody else.
 - On a Mac where ioGrid does not run, another program can listen on that port. If its owner
   opens a stranger's link there and presses Connect, it gets a token, and with that somebody can
   add a machine of his own to the owner's account. The owner sees it under "Your machines", and
@@ -160,9 +165,12 @@ the version:
 Steps 3 and 5 have no key. They check what came back (`installer/macos/signed.sh`): that the
 signature is of our own account at Apple (the variable `APPLE_TEAM_ID` of the repository), that
 the programs and the package are those that were sent, apart from the signature, that this Mac
-would open it, and that it installs. Whatever fails there is not published. With the package goes
+would open it, and that it installs. The service writes `Distribution` and `PackageInfo` anew, so
+that nothing hidden in them gets signed; these two are compared by what they say, all other files
+byte by byte. Whatever fails there is not published. With the package goes
 a small file with the commit and the sums of what is in it, and the signing service signs nothing
-else.
+else: a person releases the sum of each package there, after its texts were compared with those of
+the commit on GitHub.
 
 What the owner of the Apple account does, once: on developer.apple.com under *Certificates*
 he presses "+", chooses *Developer ID Application*, gives it the first request file and
