@@ -1135,6 +1135,22 @@ func TestEnds(t *testing.T) {
 		}()
 		e.endsWith(control.Idle)
 	})
+	t.Run("a page that asks for its line gets an answer, and is idle all the same", func(t *testing.T) {
+		e := newEnv(t)
+		e.gate.answer.IdleSeconds = 31
+		p := e.pod()
+		v, d := e.running(p, p)
+		go func() {
+			for v.conn.Write(bg, websocket.MessageText, []byte(`{"t":"line"}`)) == nil {
+				time.Sleep(second)
+			}
+		}()
+		e.eventually("the answer", v.has(`{"t":"line"}`))
+		if d.has(`"line"`)() {
+			t.Error("the device got it")
+		}
+		e.endsWith(control.Idle)
+	})
 	t.Run("idle, with nobody on the page", func(t *testing.T) {
 		e := newEnv(t)
 		e.gate.answer.IdleSeconds = 60

@@ -61,27 +61,32 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			Mount(deps)(r)
 			r.Get("/internal/v1/providers/{id}/build-trust", getBuildTrust(deps.Store))
 			r.Put("/internal/v1/providers/{id}/build-trust", putBuildTrust(deps.Store))
+			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
+			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
 			// The other services check provider credentials with this key.
 			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
-				key, err := keys(r.Context(), chi.URLParam(r, "id"))
-				if errors.Is(err, providerauth.ErrInvalid) {
+				p, err := deps.Store.GetProvider(r.Context(), chi.URLParam(r, "id"))
+				switch {
+				case errors.Is(err, store.ErrNotFound) || err == nil && (len(p.PublicKey) == 0 || p.Stopped()):
 					svcauth.Error(w, http.StatusNotFound, "not_found", "no such active provider")
 					return
-				}
-				if err != nil {
+				case err != nil:
 					a := fault.New(r, err, fault.TryAgain)
 					svcauth.Error(w, a.Status, a.Code, a.Message)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: key})
+				if p.Removed() {
+					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
+				}
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey})
 			})
 		})
 	}
 }
 
-// storedKeys reads the key a daemon was paired with. A suspended or
-// deactivated provider has none.
+// storedKeys reads the key a daemon was paired with. A suspended, deactivated
+// or removed provider has none.
 func storedKeys(st store.Store) providerauth.KeyFunc {
 	return func(ctx context.Context, id string) ([]byte, error) {
 		p, err := st.GetProvider(ctx, id)
@@ -91,7 +96,7 @@ func storedKeys(st store.Store) providerauth.KeyFunc {
 		if err != nil {
 			return nil, err
 		}
-		if len(p.PublicKey) == 0 || p.Status == store.StatusSuspended || p.Status == store.StatusDeactivated {
+		if len(p.PublicKey) == 0 || p.Stopped() || p.Removed() {
 			return nil, providerauth.ErrInvalid
 		}
 		return p.PublicKey, nil

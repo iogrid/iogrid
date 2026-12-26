@@ -24,7 +24,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Which minutes of a phone do I pay?",
-    a: "Each started minute from the moment a Mac works for you until you press Pause, also when you close the page. A paused phone costs nothing.",
+    a: "Each started minute from the moment your phone is there until you press Pause, also when you close the page. Its start costs nothing, and neither does a paused phone.",
   },
   {
     q: "What happens when my balance is empty?",

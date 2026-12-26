@@ -244,6 +244,10 @@ func Mount(deps Deps) func(chi.Router) {
 				// daemons. PUT body: {"provider_id":"<UUID>"} —
 				// providers-svc validates ownership in SQL.
 				r.Put("/primary-provider", api.SetPrimaryProvider)
+				// What an owner does with one of his machines; providers-svc
+				// checks that it is his.
+				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)
+				r.Delete("/machines/{id}", api.RemoveMachine)
 				// The token inside the install command on /onboard, and what
 				// became of it (#859).
 				r.With(ratelimit.PerUser(pairingLimiter)).

@@ -434,6 +434,15 @@ export interface ProviderRef {
     iosBuildEnabled?: boolean;
     androidBuildEnabled?: boolean;
   } | null;
+  /** Whether ioGrid has checked the machine, and how far its owner's question for that is. */
+  buildCheck?: {
+    checked?: boolean;
+    askedAt?: string | null;
+    /** None: the question is open. */
+    answeredAt?: string | null;
+    /** Why, in the words of ioGrid. */
+    reason?: string;
+  } | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;
@@ -479,6 +488,16 @@ export interface ProviderDashboard {
    */
   has_provider?: boolean;
   providers?: ProviderRef[] | null;
+  /**
+   * What each Mac that has asked for work in the last minutes says about builds and phones,
+   * by its id. null: not known now.
+   */
+  macs?: Record<string, MacSays> | null;
+}
+
+export interface MacSays {
+  /** Empty: it can take one. "preparing: ..." passes by itself. */
+  cannot_build: string;
 }
 
 export interface GetSchedulingConfigResponse {
@@ -561,6 +580,16 @@ export interface BalanceLine {
   topup?: string;
 }
 
+/** What a build or a phone that runs has cost so far. The books have a line for it when it has ended. */
+export interface BalanceRun {
+  build_id: string;
+  phone?: boolean;
+  /** When it began to cost something. */
+  since: string;
+  minutes: number;
+  amount: string;
+}
+
 /**
  * What a workspace has at this moment (GET /api/v1/customer/credit). Amounts are whole numbers
  * of 0.000000001 GRID in a string: see lib/grid.ts.
@@ -574,6 +603,8 @@ export interface CustomerCredit {
   reserved: string;
   /** What runs now has used so much of it. */
   used: string;
+  /** One by one, the newest first: together they are `used`. Not there when nothing runs, or when nobody can say it. */
+  runs?: BalanceRun[];
   frozen: boolean;
 }
 

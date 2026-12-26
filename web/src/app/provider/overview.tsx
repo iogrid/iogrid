@@ -44,6 +44,7 @@ async function loadMachines(): Promise<{ dash: ProviderDashboard; states: States
 export function ProvideOverview() {
   const [machines, setMachines] = React.useState<Awaited<ReturnType<typeof loadMachines>> | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
+  const [changes, changed] = React.useReducer((n: number) => n + 1, 0);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -68,7 +69,7 @@ export function ProvideOverview() {
       cancelled = true;
       if (timerId !== null) clearInterval(timerId);
     };
-  }, []);
+  }, [changes]);
 
   if (!machines) {
     return err ? (
@@ -87,7 +88,12 @@ export function ProvideOverview() {
   return (
     <div className="space-y-6">
       <Money>
-        <PairedMachinesCard providers={machines.dash.providers} states={machines.states} />
+        <PairedMachinesCard
+          providers={machines.dash.providers}
+          states={machines.states}
+          macs={machines.dash.macs}
+          onChange={changed}
+        />
       </Money>
     </div>
   );

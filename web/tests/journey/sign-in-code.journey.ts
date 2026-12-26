@@ -213,10 +213,9 @@ test("a stranger reads word for word what an invited person reads, and gets no m
 
 test("the fifth code of an hour is the last one, for a stranger as for a guest", async () => {
   const said: string[] = [];
-  for (const [email, had] of [[BEN, 3], [EVE, 1]] as const) {
-    await inIdentity(
-      (sql) => sql`INSERT INTO sign_in_codes (address, mailbox, browser) SELECT ${email}, ${email}, '' FROM generate_series(1, ${4 - had}::int)`,
-    );
+  await inIdentity((sql) => sql`DELETE FROM sign_in_codes`);
+  for (const email of [BEN, EVE]) {
+    await inIdentity((sql) => sql`INSERT INTO sign_in_codes (address, mailbox, browser) SELECT ${email}, ${email}, '' FROM generate_series(1, 4)`);
     const page = await onLaptop();
     const n = mails.sent.length;
     await askForCode(page, email);
@@ -224,7 +223,7 @@ test("the fifth code of an hour is the last one, for a stranger as for a guest",
     await page.getByRole("button", { name: "Another address" }).click();
     await page.getByLabel("Your email address").fill(email);
     await page.getByRole("button", { name: "Send me a code" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Too many codes were asked for" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Please try again in an hour, or ask us for a ready link." })).toBeVisible();
     said.push(await read(page, email));
   }
   expect(said[0]).toBe(said[1]);

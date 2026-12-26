@@ -1,0 +1,144 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
+	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+)
+
+// removable makes provA a machine that its owner removes by setting the answer to true.
+func removable(g guarded) *atomic.Bool {
+	gone := &atomic.Bool{}
+	g.disp.Trust = func(_ context.Context, id string) (dispatcher.Trust, error) {
+		return dispatcher.Trust{Removed: id == provA && gone.Load()}, nil
+	}
+	return gone
+}
+
+func TestRemovedMachine_HearsThatItHasNothing(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	gone := removable(g)
+	list := "/v1/providers/" + provA + "/assigned-workloads"
+	release := "/internal/v1/providers/" + provA + "/release"
+	want := func(what, method, path, cred, body string, code int, part string) {
+		t.Helper()
+		if got, answer := g.call(t, method, path, cred, body); got != code || !strings.Contains(answer, part) {
+			t.Errorf("%s: %d %s, want %d %s", what, got, answer, code, part)
+		}
+	}
+	want("its build begins", "POST", list+"/"+attA+"/status", g.credA, `{"status":"running"}`, 200, "")
+	want("release by nobody", "POST", release, "", "", 401, "")
+	want("release by the machine", "POST", release, g.credA, "", 401, "")
+	want("release of a machine that is not removed", "POST", release, svcToken, "", 409, "failed_precondition")
+	want("release without an id", "POST", "/internal/v1/providers/x/release", svcToken, "", 400, "")
+	if g.status(t, workA) != store.StatusRunning {
+		t.Fatalf("the build: %s", g.status(t, workA))
+	}
+
+	gone.Store(true)
+	want("release", "POST", release, svcToken, "", 204, "")
+	if g.status(t, workA) != store.StatusQueued {
+		t.Errorf("its build: %s, want it back in the queue", g.status(t, workA))
+	}
+	want("its poll", "GET", list+"?protocol=2", g.credA, "", 200, `"active":[]`)
+	want("its poll with a slash", "GET", list+"/", g.credA, "", 200, `"count":0`)
+	g.cached.Store(true)
+	want("its poll while the key still counts", "GET", list+"?protocol=2", g.credA, "", 200, `"active":[]`)
+	g.cached.Store(false)
+	if g.status(t, workA) != store.StatusQueued {
+		t.Errorf("a removed machine got the build again: %s", g.status(t, workA))
+	}
+
+	// That is all that its key is good for, and it is good for nobody else.
+	want("the poll of another one in its name", "GET", list, strings.Replace(g.credB, provB, provA, 1), "", 401, "")
+	want("its poll in the name of another one", "GET", "/v1/providers/"+provB+"/assigned-workloads", g.credA, "", 403, "")
+	for _, c := range [][3]string{
+		{"POST", list + "/" + attA + "/status", `{"status":"succeeded"}`},
+		{"POST", list + "/" + attA + "/logs", `{}`},
+		{"GET", list + "/" + attA + "/source", ""},
+		{"PUT", list + "/" + attA + "/artifacts/App.ipa", "x"},
+		{"POST", list, ""},
+	} {
+		want(c[0]+" "+c[1], c[0], c[1], g.credA, c[2], 401, "")
+	}
+	want("the other machine", "GET", "/v1/providers/"+provB+"/assigned-workloads?protocol=2", g.credB, "", 200, attB)
+}
+
+func TestRemovedMachine_LosesItsStream(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	gone := removable(g)
+	var h2c http.Protocols
+	h2c.SetUnencryptedHTTP2(true)
+	client := workloadsv1connect.NewWorkloadDispatchServiceClient(
+		&http.Client{Transport: &http.Transport{Protocols: &h2c}}, g.url, connect.WithGRPC())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	open := func() (*connect.BidiStreamForClient[workloadsv1.DispatchFrame, workloadsv1.DispatchFrame], error) {
+		s := client.Dispatch(ctx)
+		s.RequestHeader().Set("Authorization", "Bearer "+g.credA)
+		_ = s.Send(&workloadsv1.DispatchFrame{Frame: &workloadsv1.DispatchFrame_DaemonHello{
+			DaemonHello: &workloadsv1.DaemonHello{ProviderId: &commonv1.UUID{Value: provA}},
+		}})
+		_, err := s.Receive() // the coordinator's hello
+		return s, err
+	}
+	s, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for g.disp.ConnectionByProviderID(provA) == nil && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	gone.Store(true)
+	g.cached.Store(true) // its key counts for a minute more
+	if code, body := g.call(t, "POST", "/internal/v1/providers/"+provA+"/release", svcToken, ""); code != 204 {
+		t.Fatalf("release: %d %s", code, body)
+	}
+	if g.disp.ConnectionByProviderID(provA) != nil {
+		t.Error("it still gets traffic")
+	}
+	if _, err := s.Receive(); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("its stream: %v, want unauthenticated", err)
+	}
+	if _, err := open(); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("a new stream: %v, want unauthenticated", err)
+	}
+	if g.disp.ConnectionByProviderID(provA) != nil {
+		t.Error("the new stream gets traffic")
+	}
+}
+
+func TestMacsOfAnOwner(t *testing.T) {
+	g := startGuarded(t, svcToken)
+	const me, other = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	g.disp.Trust = func(_ context.Context, id string) (dispatcher.Trust, error) {
+		return dispatcher.Trust{OwnerUserID: map[string]string{provA: me, provB: other}[id]}, nil
+	}
+	ask := func(query, cred string, code int, body string) {
+		t.Helper()
+		if got, answer := g.call(t, "GET", "/internal/v1/macs"+query, cred, ""); got != code || body != "" && strings.TrimSpace(answer) != body {
+			t.Errorf("%s: %d %s, want %d %s", query, got, answer, code, body)
+		}
+	}
+	ask("?owner="+me, svcToken, 200, `{"macs":[]}`)
+	for id, cred := range map[string]string{provA: g.credA, provB: g.credB} {
+		if code, body := g.call(t, "GET", "/v1/providers/"+id+"/assigned-workloads?protocol=2&cannot_build=preparing:%20makes%20its%20image", cred, ""); code != 200 {
+			t.Fatalf("poll: %d %s", code, body)
+		}
+	}
+	ask("?owner="+strings.ToUpper(me), svcToken, 200, `{"macs":[{"provider_id":"`+provA+`","cannot_build":"preparing: makes its image"}]}`)
+	ask("", svcToken, 400, "")
+	ask("?owner="+me, "", 401, "")
+	ask("?owner="+me, g.credA, 401, "")
+}

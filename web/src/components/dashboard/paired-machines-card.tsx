@@ -4,25 +4,36 @@ import * as React from "react";
 import Link from "next/link";
 import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
+import { BuildCheck, RemoveMachine } from "@/components/dashboard/machine-actions";
 import { CommandBox } from "@/components/ui/command-box";
 import { isMac, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
 import { cn } from "@/lib/utils";
-import type { GetCurrentStateResponse, ProviderRef } from "@/lib/types";
+import type { GetCurrentStateResponse, MacSays, ProviderDashboard, ProviderRef } from "@/lib/types";
 
 /**
  * The machines of the owner (#318): what each can do now, what is missing, what its owner
- * does next, and in small print what it is. Nothing is rendered without a machine: the way to add
+ * does next, whether ioGrid has checked it, the way to remove it, and in small print what it is. Nothing is rendered without a machine: the way to add
  * one stands elsewhere (#313).
  */
 export interface PairedMachinesCardProps {
   providers: ProviderRef[] | null | undefined;
   /** What each machine reports, by its id. */
   states?: Record<string, GetCurrentStateResponse | null | undefined>;
+  /** What each Mac says about orders, by its id. Nothing: not known. */
+  macs?: ProviderDashboard["macs"];
+  /** The owner has changed something: ask the server again. */
+  onChange?: () => void;
   /** Override "now" for deterministic tests. */
   nowMs?: number;
 }
 
-export function PairedMachinesCard({ providers, states = {}, nowMs }: PairedMachinesCardProps) {
+export function PairedMachinesCard({
+  providers,
+  states = {},
+  macs,
+  onChange = () => {},
+  nowMs,
+}: PairedMachinesCardProps) {
   if (!providers || providers.length === 0) return null;
   const title = !providers.every(isMac)
     ? "Your machines"
@@ -45,6 +56,8 @@ export function PairedMachinesCard({ providers, states = {}, nowMs }: PairedMach
             key={p.id?.value ?? `provider-${i}`}
             provider={p}
             state={states[p.id?.value ?? ""]}
+            says={macs ? (macs[p.id?.value ?? ""] ?? null) : undefined}
+            onChange={onChange}
             nowMs={nowMs}
           />
         ))}
@@ -56,14 +69,18 @@ export function PairedMachinesCard({ providers, states = {}, nowMs }: PairedMach
 function Machine({
   provider,
   state,
+  says,
+  onChange,
   nowMs,
 }: {
   provider: ProviderRef;
   state?: GetCurrentStateResponse | null;
+  says?: MacSays | null;
+  onChange: () => void;
   nowMs?: number;
 }) {
   const { name, technical } = machineName(provider);
-  const now = machineNow(provider, state, nowMs);
+  const now = machineNow(provider, state, nowMs, says);
   const usage = now.tone === "bad" ? null : state?.usage;
   const small = [
     ...hostInfoLines(provider.hostInfo),
@@ -83,6 +100,7 @@ function Machine({
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
+      <BuildCheck provider={provider} onChange={onChange} />
       {usage ? (
         <p className="text-muted-foreground">
           In use now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
@@ -103,6 +121,9 @@ function Machine({
           {line}
         </p>
       ))}
+      <div className="pt-2">
+        <RemoveMachine provider={provider} name={name} onChange={onChange} />
+      </div>
     </li>
   );
 }
