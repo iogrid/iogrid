@@ -61,7 +61,7 @@ export function WalletConnectButton({
       data-testid="wallet-connect-button"
       data-wallet={wallet?.adapter.name ?? ""}
       data-connected={connected ? "true" : "false"}
-      aria-label={connected ? "Disconnect wallet" : "Connect Solana wallet"}
+      aria-label={connected ? `Disconnect wallet ${label}` : undefined}
     >
       {label}
     </Button>
