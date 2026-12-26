@@ -458,6 +458,9 @@ func TestWhole_AddsTheGoneAppAgain(t *testing.T) {
 		if now.Data == nil || *now.Data != *was || len(now.Apps) != 1 || !now.Apps[0].NotInstalled {
 			t.Errorf("%s: %+v, saved is %+v", what, now.Apps, now.Data)
 		}
+		if !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) {
+			t.Errorf("%s: each sweep looks for the file that is gone", what)
+		}
 	}
 	if now := e.added(p, "shop.apk", apkOf("Shop", "3")); now.Apps[0].ID != p.Apps[0].ID || now.Apps[0].NotInstalled {
 		t.Errorf("%+v", now.Apps)
