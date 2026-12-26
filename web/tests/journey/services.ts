@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import type { Page } from "@playwright/test";
 import postgres from "postgres";
 
 import { layOut, startMailServer } from "../../../scripts/built-app.mjs";
@@ -27,8 +28,8 @@ export class Service {
   constructor(
     readonly name: string,
     readonly port: number,
-    private readonly command: { file: string; args: string[]; cwd: string },
-    private readonly env: Record<string, string>,
+    readonly command: { file: string; args: string[]; cwd: string },
+    readonly env: Record<string, string>,
     private readonly ready: string,
   ) {}
 
@@ -67,9 +68,22 @@ export class Service {
     await gone;
   }
 
+  /** Runs a program beside it, as an operator does in its pod, and returns what it says. */
+  run([file, ...args]: [string, ...string[]], changed: Record<string, string> = {}) {
+    const env = { PATH: process.env.PATH ?? "", ...this.env, ...changed };
+    return execFileSync(file, args, { cwd: this.command.cwd, env: { NODE_ENV: "production", ...env }, encoding: "utf8" });
+  }
+
   log(lines = 40) {
     return this.out.trimEnd().split("\n").slice(-lines).join("\n");
   }
+}
+
+/** Opens a sign-in link of the website and presses the button on its page. */
+export async function openLink(page: Page, link: string) {
+  await page.goto(link);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/api/auth/callback/"));
 }
 
 export type Installation = Awaited<ReturnType<typeof startInstallation>>;

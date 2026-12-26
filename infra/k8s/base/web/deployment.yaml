@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:51:17Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T01:24:58Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) imagePullPolicy: Always belt-and-braces guarantees the
           #       node pulls the digest even when the tag string is unchanged
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:51286c5affb5bb68169884d1962118441e9115ff3aedcceec73e71f65ef3a8cc
+          image: harbor.openova.io/iogrid/web@sha256:936250cf8da517735a31b7026e3813965503c5b8c2fadafb5a6faf5ca5ea2a7d
           imagePullPolicy: Always
           ports:
             - name: http
@@ -91,10 +91,19 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: web
-            # The control plane is scaled to 0: app entry points lead to /beta
-            # (web/src/middleware.ts). Drop when the backends are back.
+            # Closed: only an address on the list can sign in, and the pages of the app
+            # lead to /beta (docs/adr/0010-invited-only.md). The same value as in
+            # identity-svc, which is the lock.
             - name: IOGRID_PRIVATE_BETA
               value: "true"
+            # The login at the mail server, for the sign-in links. Host, port and sender
+            # are settings of web-config. Without it no link goes out by mail.
+            - name: EMAIL_SERVER_USER
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_USER, optional: true}
+            - name: EMAIL_SERVER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_PASSWORD, optional: true}
           envFrom:
             - configMapRef:
                 name: web-config

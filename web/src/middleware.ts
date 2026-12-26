@@ -6,6 +6,7 @@ import {
 } from "next/server";
 
 import { authConfig } from "@/auth.config";
+import { isClosed } from "@/lib/closed";
 import { buildUrl } from "@/lib/hosts";
 
 /**
@@ -36,9 +37,10 @@ const { auth } = NextAuth(authConfig);
 const PROTECTED_PREFIXES = ["/provider", "/customer", "/onboard", "/phone"];
 
 /**
- * Surfaces that need the control plane (identity-svc, gateway-bff, ...).
- * With IOGRID_PRIVATE_BETA=true on the Deployment they lead to /beta instead
- * of a sign-in that cannot succeed; the marketing pages are unaffected.
+ * The pages of the app. While the website is closed, somebody without a session
+ * gets to /beta from here, which has the way to the sign-in; the marketing pages
+ * are unaffected. This only shows the way: who may sign in, and whose session goes
+ * on, identity-svc decides (docs/adr/0010-invited-only.md).
  */
 const APP_PREFIXES = [
   ...PROTECTED_PREFIXES,
@@ -46,6 +48,9 @@ const APP_PREFIXES = [
   "/welcome",
   "/vpn/upgrade",
 ];
+
+/** Where somebody signs in, also while the website is closed. */
+const SIGN_IN_PAGES = ["/account", "/account/verify-request"];
 
 const matches = (pathname: string, prefixes: string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -55,12 +60,15 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
 
   if (
-    process.env.IOGRID_PRIVATE_BETA === "true" &&
-    matches(pathname, APP_PREFIXES)
+    isClosed() &&
+    !req.auth?.user &&
+    matches(pathname, APP_PREFIXES) &&
+    !SIGN_IN_PAGES.includes(pathname)
   ) {
     const url = req.nextUrl.clone();
     url.pathname = "/beta";
     url.search = "";
+    url.searchParams.set("callbackUrl", pathname + search);
     return NextResponse.redirect(url);
   }
 

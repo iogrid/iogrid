@@ -60,6 +60,13 @@ expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
   "$billing"$'\n'"$good"$'\n'"$(policy '{}' '' Egress)"
 expect pass "a policy for other pods" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(policy \
   '{matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [billing-svc]}]}' '{}')"
+closed() { # <service> <value of the switch>
+  deployment "$1" "$1" | sed "s/containers: \[{/&env: [{name: IOGRID_PRIVATE_BETA, value: '$2'}], /"
+}
+expect pass "web and identity-svc both closed" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc true)"
+expect fail "web closed, identity-svc open" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc false)"
+expect fail "web closed, identity-svc without a word" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; deployment identity-svc identity-svc)"
+
 expect fail "no billing-svc" "has workloads and no billing-svc" "$(deployment web web)"
 
 expect fail "no policy" "billing-svc lets in everybody, $must" "$billing"
