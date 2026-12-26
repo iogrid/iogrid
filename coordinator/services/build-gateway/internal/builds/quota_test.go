@@ -139,34 +139,39 @@ func TestQuota_PaidInTheMeantime(t *testing.T) {
 	e.wantCharged(t, id, 71)
 }
 
-// billing-svc is away for a while: nobody notices, and every minute is paid.
+// billing-svc is away for a while, or for most of a day: nobody notices, and every minute is paid.
 func TestQuota_AwayForAWhile(t *testing.T) {
-	e := newRestartEnv(t)
-	e.credit.Grant("ws-1", 1000*credittest.Price)
-	id := e.phone(t)
-	e.goesOn(t, id, 7*time.Minute)
-	e.credit.Away(true)
-	if first, last := e.goesOn(t, id, 20*time.Minute); first != (builds.Quota{}) || last != (builds.Quota{}) {
-		t.Fatalf("while billing-svc is away: %+v, then %+v", first, last)
+	for _, away := range []time.Duration{20 * time.Minute, 20 * time.Hour} {
+		t.Run(away.String(), func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 2000*credittest.Price)
+			id := e.phone(t)
+			e.goesOn(t, id, 7*time.Minute)
+			e.credit.Away(true)
+			if first, last := e.goesOn(t, id, away); first != (builds.Quota{}) || last != (builds.Quota{}) {
+				t.Fatalf("while billing-svc is away: %+v, then %+v", first, last)
+			}
+			e.credit.Away(false)
+			if _, q := e.goesOn(t, id, 33*time.Minute); q != (builds.Quota{}) {
+				t.Fatalf("back again: %+v", q)
+			}
+			e.report(t, id, builds.StatusSucceeded, 0)
+			minutes := 40 + int(away/time.Minute)
+			e.wantCharged(t, id, minutes)
+			e.left(t, credit.Amount(2000-minutes)*credittest.Price)
+		})
 	}
-	e.credit.Away(false)
-	if _, q := e.goesOn(t, id, 33*time.Minute); q != (builds.Quota{}) {
-		t.Fatalf("back again: %+v", q)
-	}
-	e.report(t, id, builds.StatusSucceeded, 0)
-	e.wantCharged(t, id, 60)
-	e.left(t, 940*credittest.Price)
 }
 
-// It stays away: the phone ends a quarter of an hour after its last paid minute, our fault and
-// not the customer's, and what it ran is charged when billing-svc is back.
+// It stays away: the phone ends a day after its last paid minute, our fault and not the
+// customer's, and what it ran is charged when billing-svc is back.
 func TestQuota_AwayForGood(t *testing.T) {
 	e := newRestartEnv(t)
-	e.credit.Grant("ws-1", 1000*credittest.Price)
+	e.credit.Grant("ws-1", 5000*credittest.Price)
 	id := e.phone(t)
 	e.credit.Away(true)
-	first, last := e.goesOn(t, id, 10*time.Hour)
-	if ran := e.ranFor(t, id); !last.Over || !last.NoAnswer || first != last || ran != 25*time.Minute {
+	first, last := e.goesOn(t, id, 30*time.Hour)
+	if ran := e.ranFor(t, id); !last.Over || !last.NoAnswer || first != last || ran != 24*time.Hour+10*time.Minute {
 		t.Fatalf("after %s: %+v, first %+v", ran, last, first)
 	}
 	e.report(t, id, builds.StatusCancelled, 0)
@@ -176,7 +181,7 @@ func TestQuota_AwayForGood(t *testing.T) {
 	e.credit.Away(false)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	e.wantCharged(t, id, 25)
+	e.wantCharged(t, id, 24*60+10)
 }
 
 // The question or its answer is lost, or the pod dies between the answer and our store: a slice

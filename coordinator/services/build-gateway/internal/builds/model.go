@@ -242,8 +242,8 @@ type Hold struct {
 	// Refused is why it gave nothing more to the last question, a code of internal/credit.
 	Refused string `json:"-"`
 
-	// Owner is the user whose Mac ran the build, NoOwner when providers-svc does not know the
-	// Mac, and empty until it has answered.
+	// Owner is the user whose Mac runs or ran the build, NoOwner when providers-svc does not know
+	// the Mac, and empty until it has answered: at the end of a build, at the first slice of a phone.
 	Owner string `json:"-"`
 }
 

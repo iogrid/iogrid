@@ -24,6 +24,7 @@ import (
 const (
 	grid   = 1_000_000_000
 	earned = 25_500_000_000 // for one build of an hour: 85 of 100 of 30 GRID
+	slice  = 4_250_000_000  // for ten minutes of a phone
 	ledger = "../../../billing-svc/internal/store/"
 	sol    = 1_000_000_000 // in lamports
 )
@@ -44,7 +45,7 @@ func fresh(t *testing.T) *world {
 		t.Skip("DATABASE_URL is not set")
 	}
 	w := &world{T: t, set: Settings{
-		Site: site, OwnerPerDay: 1_000 * grid, AllPerDay: 10_000 * grid, LamportsPerDay: 100_000_000,
+		Site: site, OwnerPerDay: 5_000 * grid, AllPerDay: 50_000 * grid, LamportsPerDay: 100_000_000,
 		Every: time.Millisecond, Open: time.Millisecond, Second: time.Millisecond, Check: time.Hour, Late: time.Hour,
 		Skew: -time.Second, // the chain counts in whole seconds: no start waits for the next one
 	}}
@@ -144,11 +145,36 @@ func (w *world) approve(owner uuid.UUID, wallet string, builds int) uuid.UUID {
 		w.around(`INSERT INTO credit_account (workspace_id) VALUES ($1)`, customer)
 		w.around(`INSERT INTO credit_hold (build_id, workspace_id, price, reserved_minutes, charged_minutes, provider_id, closed_at)
 			VALUES ($1, $2, 500000000, 60, 60, gen_random_uuid(), now() - interval '10 days')`, build, customer)
-		w.around(`INSERT INTO earning (build_id, workspace_id, provider_id, owner_user_id, ordered_by, charged, share, network, closed_at, payable_from)
-			SELECT build_id, workspace_id, provider_id, $2, gen_random_uuid(), 30000000000, 85, 'devnet', closed_at, now() - interval '3 days'
+		w.around(`INSERT INTO earning (build_id, workspace_id, provider_id, owner_user_id, ordered_by, minutes, charged, share, network, closed_at, payable_from)
+			SELECT build_id, workspace_id, provider_id, $2, gen_random_uuid(), 60, 30000000000, 85, 'devnet', closed_at, now() - interval '3 days'
 			FROM credit_hold WHERE build_id = $1`, build, owner)
 		w.around(`INSERT INTO owner_payout_item (payout_id, build_id, amount) VALUES ($1, $2, $3)`, id, build, int64(earned))
 	}
+	return id
+}
+
+// phone is one that runs: its hold is open, and each of its slices charged ten minutes.
+func (w *world) phone(owner uuid.UUID, slices int) (build string) {
+	w.Helper()
+	build = strings.ReplaceAll(uuid.NewString(), "-", "")
+	customer := uuid.New()
+	w.around(`INSERT INTO credit_account (workspace_id) VALUES ($1)`, customer)
+	w.around(`INSERT INTO credit_hold (build_id, workspace_id, price, reserved_minutes, provider_id, first_minutes, slice, earned_minutes)
+		VALUES ($1, $2, 500000000, 1000, gen_random_uuid(), 10, $3::int, 10 * $3::int)`, build, customer, slices)
+	w.around(`INSERT INTO earning (build_id, part, workspace_id, provider_id, owner_user_id, ordered_by, minutes, charged, share, network, closed_at, payable_from)
+		SELECT build_id, n, workspace_id, provider_id, $2, gen_random_uuid(), 10, 5000000000, 85, 'devnet', now() - interval '10 days', now() - interval '3 days'
+		FROM credit_hold, generate_series(1, $3::int) n WHERE build_id = $1`, build, owner, slices)
+	return build
+}
+
+// parts writes down a payout of these slices of a phone as billing-svc does.
+func (w *world) parts(owner uuid.UUID, wallet, build string, parts ...int) uuid.UUID {
+	w.Helper()
+	id := uuid.New()
+	w.around(`INSERT INTO owner_payout (id, owner_user_id, wallet, amount, network) VALUES ($1, $2, $3, $4, 'devnet')`,
+		id, owner, wallet, int64(len(parts))*slice)
+	w.around(`INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT $1, $2, n, $4 FROM unnest($3::int[]) n`,
+		id, build, parts, int64(slice))
 	return id
 }
 

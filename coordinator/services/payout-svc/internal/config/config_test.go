@@ -35,7 +35,7 @@ func TestLoad(t *testing.T) {
 	want := Config{
 		Listen: ":8080", DatabaseURL: "postgres://db/x", KeyPath: "/key", NodeURL: "http://node", Mint: "mint", Genesis: "genesis",
 		Site:        "iogrid.example",
-		OwnerPerDay: 1_000 * grid, AllPerDay: 10_000 * grid, LamportsPerDay: 100_000_000,
+		OwnerPerDay: 5_000 * grid, AllPerDay: 50_000 * grid, LamportsPerDay: 100_000_000,
 	}
 	if *c != want {
 		t.Errorf("got %+v, want %+v", *c, want)

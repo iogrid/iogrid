@@ -30,6 +30,7 @@ type wallet struct {
 	usable                              bool
 }
 
+// build is one that was charged in whole, or the part of one that a slice charged.
 type build struct {
 	id      string
 	amount  int64
@@ -40,6 +41,7 @@ type build struct {
 	share   int64
 	due     bool
 	back    bool // the customer has his money back
+	above   bool // all parts of the build are together more than was charged for it
 }
 
 // verdict is what becomes of an approval before anything is signed. Both are empty when it
@@ -76,7 +78,7 @@ func (a approval) check(site string) verdict {
 			return verdict{wrong: "build " + b.id + " was paid back to the customer"}
 		case !b.due:
 			return verdict{wrong: "build " + b.id + " is not payable yet"}
-		case b.charged <= 0 || b.charged != b.price:
+		case b.charged <= 0 || b.charged != b.price || b.above:
 			return verdict{wrong: "build " + b.id + " was not charged like that"}
 		case b.share > largestShare || b.amount > b.charged/100*largestShare+b.charged%100*largestShare/100:
 			return verdict{wrong: "the share of build " + b.id + " is too large"}
@@ -114,13 +116,14 @@ func (t *turn) approval(ctx context.Context, id uuid.UUID) (*approval, error) {
 	}
 	rows, _ = t.db.Query(ctx, `
 		SELECT i.build_id, i.amount, coalesce(e.owner_user_id, $2), coalesce(e.ordered_by, $2), e.charged,
-		       h.price * h.charged_minutes, e.share, e.payable_from <= now(), e.reversed_at IS NOT NULL
+		       h.price * e.minutes, e.share, e.payable_from <= now(), e.reversed_at IS NOT NULL,
+		       (SELECT sum(x.minutes) FROM earning x WHERE x.build_id = i.build_id) > greatest(h.charged_minutes, h.earned_minutes)
 		FROM owner_payout_item i
-		JOIN earning e ON e.build_id = i.build_id
+		JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		JOIN credit_hold h ON h.build_id = i.build_id
 		WHERE i.payout_id = $1 AND i.held`, id, uuid.Nil)
 	a.builds, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (b build, err error) {
-		err = r.Scan(&b.id, &b.amount, &b.owner, &b.orderer, &b.charged, &b.price, &b.share, &b.due, &b.back)
+		err = r.Scan(&b.id, &b.amount, &b.owner, &b.orderer, &b.charged, &b.price, &b.share, &b.due, &b.back, &b.above)
 		return b, err
 	})
 	if err != nil {

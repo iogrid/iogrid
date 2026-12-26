@@ -201,7 +201,11 @@ function Builds({
       .get<EarningBuildsPage>(`/api/v1/provide/earnings/builds?${params.toString()}`)
       .then((page) => {
         if (!current) return;
-        setRows((old) => (after ? [...old, ...page.builds] : page.builds));
+        // A phone that runs moves to the top each time it earns, so a build can come twice.
+        const came = new Set(page.builds.map((b) => b.build_id));
+        setRows((old) =>
+          after ? [...old.filter((b) => !came.has(b.build_id)), ...page.builds] : page.builds,
+        );
         setStatus(page.more ? "more" : "all");
       })
       .catch(() => {
@@ -252,6 +256,7 @@ function Builds({
               {truncateMiddle(b.build_id, 8, 4)}
             </span>
             <span className="ml-auto">
+              {b.running ? "Still running. " : null}
               {b.state === "paid" && b.signature && network ? (
                 <Transaction signature={b.signature} network={network} />
               ) : (
@@ -315,6 +320,8 @@ function stateOf(b: EarningBuild): string {
       return "Refunded to the customer";
     case "own":
       return "Your own build, earns nothing";
+    case "several":
+      return b.paid === "0" ? "Nothing paid yet" : `${formatLedgerGrid(b.paid)} paid so far`;
     default:
       return "Being checked";
   }

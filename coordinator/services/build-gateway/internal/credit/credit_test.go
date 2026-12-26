@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,83 @@ func TestRequests(t *testing.T) {
 			}
 			if !reflect.DeepEqual(*got, c.want) {
 				t.Fatalf("asked %+v, want %+v", *got, c.want)
+			}
+		})
+	}
+}
+
+// A slice says who earns what was used until then, all four fields or none.
+func TestExtend(t *testing.T) {
+	const owner, buyer = "0b6c1d8e-2f3a-4b5c-8d7e-9f0a1b2c3d4e", "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"
+	none := map[string]any{"workspace_id": workspace, "slice": 2., "minutes": 23.}
+	all := map[string]any{"workspace_id": workspace, "slice": 2., "minutes": 23.,
+		"used_minutes": 13., "provider_id": mac, "owner_user_id": owner, "ordered_by": buyer}
+	for name, c := range map[string]struct {
+		use  *credit.Use
+		want map[string]any
+	}{
+		"everybody known":  {&credit.Use{Minutes: 13, ProviderID: mac, OwnerID: owner, OrderedBy: buyer}, all},
+		"nobody named":     {nil, none},
+		"no owner":         {&credit.Use{Minutes: 13, ProviderID: mac, OrderedBy: buyer}, none},
+		"ordered by a key": {&credit.Use{Minutes: 13, ProviderID: mac, OwnerID: owner, OrderedBy: "key-1"}, none},
+		"no Mac": {&credit.Use{Minutes: 13, ProviderID: "00000000-0000-0000-0000-000000000000",
+			OwnerID: owner, OrderedBy: buyer}, none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, got := ledger(t, http.StatusOK, strings.Replace(aHold, `"charged"`, `"earned_minutes":13,"refunded_amount":"500000000","charged"`, 1))
+			hold, err := client.Extend(context.Background(), build, workspace, 2, 23, c.use)
+			if want := (credit.Hold{Price: credit.Grid / 2, ReservedMinutes: 60, Reserved: 30 * credit.Grid,
+				EarnedMinutes: 13, RefundedAmount: credit.Grid / 2}); err != nil || *hold != want {
+				t.Fatalf("%+v, %v; want %+v", hold, err, want)
+			}
+			if want := (asked{"POST", "/v1/credit/holds/" + build + "/extend", c.want}); !reflect.DeepEqual(*got, want) {
+				t.Fatalf("asked %+v, want %+v", *got, want)
+			}
+		})
+	}
+}
+
+// The release of billing-svc before the earnings per slice refuses a field that it does not know.
+// A phone goes on beside it, and only its end is charged, as before.
+func TestExtend_BesideAnOlderBillingSvc(t *testing.T) {
+	use := &credit.Use{Minutes: 13, ProviderID: mac, OwnerID: workspace, OrderedBy: mac}
+	for name, c := range map[string]struct {
+		knows []string // the fields
+		asked int
+		good  bool
+	}{
+		"older":          {[]string{"workspace_id", "slice", "minutes"}, 2, true},
+		"knows them":     {[]string{"workspace_id", "slice", "minutes", "used_minutes", "provider_id", "owner_user_id", "ordered_by"}, 1, true},
+		"another reason": {nil, 2, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				for field := range body {
+					if !slices.Contains(c.knows, field) {
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = io.WriteString(w, `{"code":"bad_request","message":"json: unknown field"}`)
+						return
+					}
+				}
+				_, _ = io.WriteString(w, aHold)
+			}))
+			t.Cleanup(srv.Close)
+			client, err := credit.New(srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hold, err := client.Extend(context.Background(), build, workspace, 2, 23, use)
+			if asked != c.asked || (err == nil) != c.good || c.good && hold.ReservedMinutes != 60 {
+				t.Fatalf("asked %d times: %+v, %v", asked, hold, err)
+			}
+			if no := (*credit.Refusal)(nil); errors.As(err, &no) {
+				t.Errorf("a request that is wrong is no refusal: %v", err)
 			}
 		})
 	}
