@@ -79,6 +79,9 @@ func install(file string) error {
 
 // shell does the few things that this program asks of Android's shell. root: they come from docker exec.
 func shell(script string, root bool) error {
+	if strings.HasPrefix(script, "am start -a android.intent.action.VIEW ") {
+		return view(script)
+	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
 	}
@@ -161,6 +164,21 @@ func face(at time.Time) string {
 		return ""
 	}
 	return "2186"
+}
+
+// view is what Android does with a link. It repeats the link in all that it says.
+func view(script string) error {
+	_, link, _ := strings.Cut(script, " -d ")
+	fmt.Printf("Starting: Intent { act=android.intent.action.VIEW dat=%s }\n", link)
+	switch asks("link") {
+	case "nobody":
+		return fmt.Errorf("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=%s flg=0x10000000 }", link)
+	case "refused":
+		return fmt.Errorf("\nException occurred while executing 'start':\njava.lang.SecurityException: Permission Denial: %s", link)
+	case "there":
+		fmt.Println("Warning: Activity not started, intent has been delivered to currently running top-most instance.")
+	}
+	return say("front", asks("runs")+"/.Link")
 }
 
 func start(activity string) error {

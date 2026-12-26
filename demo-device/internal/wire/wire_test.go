@@ -65,13 +65,16 @@ func TestContract(t *testing.T) {
 		"hello with JPEG":         func() []byte { return Hello(Form{402, 874, "jpeg"}, Device{Name: "iPhone 17", Scale: 1}) },
 		"state":                   func() []byte { return State("launching") },
 		"keyboard":                func() []byte { return Keyboard(true) },
+		"a link, opened":          func() []byte { return Linked(3, Opened) },
+		"a link of another app":   func() []byte { return Linked(4, NotOfThisApp) },
+		"a link that failed":      func() []byte { return Linked(5, Failed) },
 		"a key frame of H.264": func() []byte {
 			return Picture(H264, true, 7, 10_000_000, []byte{0, 0, 0, 1, 0x67, 0x42})
 		},
 		"a picture of H.264 between key frames": func() []byte { return Picture(H264, false, 8, 11_000_000, []byte{0, 0, 0, 1, 0x41}) },
 		"a JPEG":                                func() []byte { return Picture(JPEG, true, 9, 12_000_000, []byte{0xff, 0xd8, 0xff, 0xd9}) },
 	}
-	known := " touch text key button rotate restart quality codec keyframe direct answer candidate way "
+	known := " touch text key button rotate restart link quality codec keyframe direct answer candidate way "
 	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
 	for _, m := range file.Relay {
 		if m.To == "device" {

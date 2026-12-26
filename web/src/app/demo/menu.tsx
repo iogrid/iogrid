@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Hand, Keyboard, Link, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
 
 import { isPhone } from "@/lib/demo/calls";
 import { isOwnWindow } from "@/lib/demo/own-window";
@@ -29,6 +29,7 @@ export interface MenuProps {
   onTurn(): void;
   onType(): void;
   onRestart(): void;
+  onLink(): void;
   onMove(): void;
   onTwo(on: boolean): void;
   onKeys(on: boolean): void;
@@ -77,6 +78,7 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
         {props.onFull && <Entry icon={Maximize} name="Full screen" line="Hides the browser around the app." onClick={then(props.onFull)} />}
         {phone && type}
         <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." off={locked} onClick={then(props.onRestart)} />
+        <Entry icon={Link} name="Open a link in the app" line="For apps with links of their own, to sign in, pay or connect." off={locked} onClick={then(props.onLink)} />
         {phone && move}
         <details className="group/more">
           <summary className={cn(press, "flex min-h-11 cursor-pointer list-none items-center px-3 text-sm text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden")}>

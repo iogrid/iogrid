@@ -260,6 +260,31 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await press(page, "Turn");
     await hasColour(page, "start");
 
+    // A link for the app.
+    const secret = "example://connect?to=a&ask=not-in-a-log";
+    const fills = async (what: string) => {
+      const field = page.getByRole("dialog", { name: "Open a link in the app" }).getByRole("textbox");
+      await expect(field, "he can type at once").toBeFocused();
+      await field.fill(what);
+      await field.press("Enter");
+    };
+    await press(page, "Open a link in the app");
+    await accessible(page, "the field for a link");
+    await keep(page, `${name}-22-link`);
+    await fills("other://connect");
+    await expect(page.getByText("The app does not open this link.")).toBeInViewport({ ratio: 1 });
+    await accessible(page, "after a link of another app");
+    await keep(page, `${name}-23-link-of-another`);
+    await page.getByRole("button", { name: "Change the link" }).click();
+    await fills(secret);
+    await expect(page.getByText("The link is open.")).toBeInViewport({ ratio: 1 });
+    await hasColour(page, "tapped");
+    await keep(page, `${name}-24-link-opened`);
+    expect(page.url()).not.toContain("example");
+    await press(page, "Start the app again");
+    await expect(opens(page)).toHaveCount(0);
+    await hasColour(page, "start");
+
     // The page is loaded again: the same demo goes on.
     await page.reload();
     await hasColour(page, "start");
@@ -296,7 +321,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     const left = await first.evaluate(() => JSON.parse(sessionStorage.getItem("iogrid-demo")!) as Record<string, string>);
     expect(Object.keys(left), "no key of the demo that is over").toEqual(itself ? ["reference"] : ["reference", "own"]);
     expect(left.reference).toBe(reference);
-    for (const secret of [reference, mac.key]) expect(logs).not.toContain(secret);
+    for (const secret of [reference, mac.key, "not-in-a-log"]) expect(logs).not.toContain(secret);
     await context.close();
   });
 }
@@ -412,7 +437,7 @@ for (const [name, options] of Object.entries<BrowserContextOptions>({
     await isLive(page);
     await keep(page, `${name}-21-android-app`);
     await dot(page).click();
-    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Start the app again"]);
+    if (!options.isMobile) await expect(lines(page), "few, and first what he needs most").toHaveText(["Back", "Turn", "Start the app again", "Open a link in the app"]);
     await expect(lacks).toBeVisible();
     expect(await page.getByRole("main").innerText()).not.toMatch(/iPhone/);
     await accessible(page, "while an Android phone runs");

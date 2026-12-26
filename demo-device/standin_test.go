@@ -184,6 +184,10 @@ func xcrun(args []string) error {
 			return err
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
+	case "openurl":
+		if os.Getenv("STAND_IN_LINK") == "fails" {
+			return errors.New("Simulator device failed to open " + args[len(args)-1])
+		}
 	case "pbcopy":
 		if os.Getenv("STAND_IN_PASTE") == "fails" {
 			return errors.New("no clipboard")

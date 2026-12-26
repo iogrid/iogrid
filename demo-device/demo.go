@@ -551,7 +551,7 @@ func (d *demo) act(ctx context.Context) {
 			continue
 		}
 		// Behind the app is the home screen, and that is not for him. Only a finger that was in the app is still lifted.
-		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; m.T != "restart" && !lifts && !d.inApp() {
+		if lifts := m.T == "touch" && m.Phase == "up" && down[m.ID]; m.T != "restart" && m.T != "link" && !lifts && !d.inApp() {
 			continue
 		}
 		switch m.T {
@@ -587,6 +587,8 @@ func (d *demo) act(ctx context.Context) {
 			}
 		case "restart":
 			d.restart(ctx)
+		case "link":
+			d.openLink(ctx, m)
 		}
 	}
 }
