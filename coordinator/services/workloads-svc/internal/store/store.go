@@ -8,7 +8,9 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -116,6 +118,37 @@ func (w *Workload) BuildImage() string {
 		return w.AndroidBuild.Image
 	case w.IOSBuild != nil:
 		return w.IOSBuild.TartImage
+	}
+	return ""
+}
+
+// AnyOf is one of the images with which a build may run, and the version that it has.
+type AnyOf struct {
+	Version string `json:"version"`
+	Image   string `json:"image"`
+}
+
+// LabelAnyOf holds, as JSON, the images of a build whose customer names no version. The first
+// one is taken where a Mac has more than one of them. Its image is also the one that the build
+// names, so a pod that does not know the label sees a build that waits for that one alone.
+const LabelAnyOf = "any_of"
+
+// AnyOf returns the images with which the build may run. A build that names its version has one.
+func (w *Workload) AnyOf() []AnyOf {
+	var out []AnyOf
+	if w.Type == TypeIOSBuild && json.Unmarshal([]byte(w.Labels[LabelAnyOf]), &out) == nil && len(out) > 0 {
+		return out
+	}
+	return []AnyOf{{Image: w.BuildImage()}}
+}
+
+// VersionOf is the version in the image with which a Mac got the build. It is empty when the
+// build names one itself.
+func (w *Workload) VersionOf(image string) string {
+	for _, one := range w.AnyOf() {
+		if one.Image == image {
+			return one.Version
+		}
 	}
 	return ""
 }
@@ -370,12 +403,14 @@ type Assignment struct {
 	// while this attempt was live. Zero in one that was taken back because nothing was
 	// ever heard of it.
 	LastSeenAt time.Time
+	// Image is the one with which the Mac runs the build. Empty: the one that the build
+	// names. LastBuildAttempts always fills it in.
+	Image string
 }
 
-// BuildAttempt is an attempt at a build, with the image that the build needs.
+// BuildAttempt is an attempt at a build.
 type BuildAttempt struct {
 	*Assignment
-	Image string
 	// Started: the build has a start now. Only its newest attempt can have made it.
 	Started bool
 }
@@ -431,6 +466,9 @@ type Store interface {
 	// not in the queue any more or the provider has max live builds already. Any
 	// number of replicas may try at the same time.
 	ClaimBuild(ctx context.Context, a *Assignment, max int) error
+	// KindsOfBuilds returns a build for each different demand among those that were
+	// submitted since then: only its type, its image and LabelAnyOf.
+	KindsOfBuilds(ctx context.Context, since time.Time) ([]*Workload, error)
 	// SaveMac records a poll and fills in what the poll does not say: MacOS, OffOrder and
 	// OffPlatforms. OffDone never goes back: a Mac whose settings are new has done them all.
 	SaveMac(ctx context.Context, m *Mac) error
@@ -732,7 +770,8 @@ func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int
 	for _, a := range m.assignments {
 		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() {
 			cp := *a
-			out = append(out, BuildAttempt{Assignment: &cp, Image: w.BuildImage(), Started: !w.StartedAt.IsZero()})
+			cp.Image = cmp.Or(cp.Image, w.BuildImage())
+			out = append(out, BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
@@ -761,6 +800,29 @@ func (m *memStore) ClaimBuild(_ context.Context, a *Assignment, max int) error {
 	cp := *a
 	m.assignments[a.ID] = &cp
 	return nil
+}
+
+func (m *memStore) KindsOfBuilds(_ context.Context, since time.Time) ([]*Workload, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen, out := map[[3]string]bool{}, []*Workload{}
+	for _, w := range m.workloads {
+		if kind := [3]string{w.Type, w.BuildImage(), w.Labels[LabelAnyOf]}; w.IsBuild() && !w.SubmittedAt.Before(since) && !seen[kind] {
+			seen[kind] = true
+			out = append(out, kindOf(kind[0], kind[1], kind[2]))
+		}
+	}
+	return out, nil
+}
+
+func kindOf(typ, image, anyOf string) *Workload {
+	w := &Workload{Type: typ, Labels: map[string]string{LabelAnyOf: anyOf}}
+	if typ == TypeAndroidBuild {
+		w.AndroidBuild = &AndroidBuildSpec{Image: image, AnyOwner: true}
+	} else {
+		w.IOSBuild = &IOSBuildSpec{TartImage: image}
+	}
+	return w
 }
 
 func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {

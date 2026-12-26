@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -98,7 +99,7 @@ const heardWithin = 5 * time.Minute
 //	GET /internal/v1/macs?owner=<user id>
 //	-> {"macs": [{"provider_id", "cannot_build": "preparing: ...", "cannot_fetch": "...", "renews": true, "hears": true}]}
 //
-// An empty cannot_build: it can take a build or a phone now. cannot_fetch: why it cannot get
+// An empty cannot_build: it can take a build or a phone now, and orders for it do come. cannot_fetch: why it cannot get
 // another image than it has, so perhaps none for the iPhone. renews: its owner has changed
 // something, and it does that when nothing runs there any more. hears: switch-off works for it.
 // One that is not there has not asked for any in the last minutes.
@@ -124,10 +125,17 @@ func macsHandler(deps Deps) http.HandlerFunc {
 		}
 		out := []mac{}
 		for _, m := range macs {
-			if m.OwnerUserID == owner.String() {
-				order, _ := m.Off()
-				out = append(out, mac{m.ProviderID, m.CannotBuild, m.CannotFetch, m.Renews || order > 0, m.Hears()})
+			if m.OwnerUserID != owner.String() {
+				continue
 			}
+			why, err := deps.Dispatcher.NoOrderFor(r.Context(), m)
+			if err != nil {
+				a := fault.New(r, err, fault.TryAgain)
+				svcauth.Error(w, a.Status, a.Code, a.Message)
+				return
+			}
+			order, _ := m.Off()
+			out = append(out, mac{m.ProviderID, cmp.Or(m.CannotBuild, why), m.CannotFetch, m.Renews || order > 0, m.Hears()})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"macs": out})

@@ -12,6 +12,7 @@ package workloadclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	workloadsv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 )
 
 // SubmitRequest is the build-gateway-shaped dispatch payload. We don't pass
@@ -41,6 +43,9 @@ type SubmitRequest struct {
 	// TartImage is the Cirrus Labs macOS image slug the provider must
 	// spawn (e.g. "ghcr.io/cirruslabs/macos-sequoia-xcode:16.2"). Empty for Android.
 	TartImage string
+	// AnyOf is what a build may run with that names no version, the image above first. nil: that
+	// one alone.
+	AnyOf []xcode.Image
 	// Android is the machine of a build for Android, nil for one for the iPhone.
 	Android *Machine
 	// GitURL and GitRef are what the VM clones and checks out. Empty with Upload.
@@ -110,6 +115,8 @@ type State struct {
 	// failed, and JSON. Both are empty if its program, or workloads-svc, is older than that.
 	Failure  string
 	Measured string
+	// XcodeVersion is what the build runs with, or ran with, if it did not name one itself.
+	XcodeVersion string
 }
 
 // Dispatcher is the seam against workloads-svc.
@@ -393,6 +400,11 @@ func iosWorkload(req SubmitRequest) *workloadsv1.Workload {
 	if req.Demo {
 		labels["demo"] = "true"
 	}
+	if len(req.AnyOf) > 1 {
+		if images, err := json.Marshal(req.AnyOf); err == nil {
+			labels["any_of"] = string(images)
+		}
+	}
 	return &workloadsv1.Workload{
 		Type:   commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD,
 		Labels: labels,
@@ -466,6 +478,7 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		MacRenews:     w.GetLabels()["mac_renews"] == "true",
 		Failure:       w.GetLabels()["result_failure"],
 		Measured:      w.GetLabels()["result_measured"],
+		XcodeVersion:  w.GetLabels()["xcode_version"],
 	}
 	// Both are left out when they are 0, and by a workloads-svc from before ADR 0003.
 	st.QueuePosition, _ = strconv.Atoi(w.GetLabels()["queue_position"])

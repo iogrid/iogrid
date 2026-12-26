@@ -132,12 +132,18 @@ type D struct {
 	toldMu sync.Mutex
 	told   map[string]told // by Mac, see Ask
 
+	askedMu sync.Mutex // see NoOrderFor
+	asked   []*store.Workload
+	askedAt time.Time
+
 	attemptTimeout time.Duration
 
 	now func() time.Time
 	// sweepingSince is when this replica started to sweep without an error;
 	// only the sweeper goroutine touches it (see Sweep).
 	sweepingSince time.Time
+	// saidIdle is by Mac, and only of the sweeper goroutine too (see SayIdle).
+	saidIdle map[string]time.Time
 }
 
 // New builds a dispatcher with sensible defaults.
@@ -152,6 +158,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		connections:    make(map[string]*Connection),
 		tunnels:        make(map[string]tunnel),
 		told:           make(map[string]told),
+		saidIdle:       make(map[string]time.Time),
 		attemptTimeout: DefaultAttemptTimeout,
 		BuildsPerMac:   1,
 		DemosWait:      DemosWaitOneMac,

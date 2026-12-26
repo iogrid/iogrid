@@ -948,7 +948,7 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 		TimeoutSecs:            cmp.Or(b.TimeoutSecs, DefaultTimeoutSecs), Nonce: b.Nonce,
 	}
 	if b.Platform != PlatformAndroid {
-		job.XcodeVersion, _, _ = xcode.Resolve(b.XcodeVersion)
+		job.XcodeVersion, _, _ = xcode.Resolve(b.ordered())
 	}
 	maps.Copy(job.Env, b.EnvVars)
 	maps.Copy(job.Secrets, secrets)

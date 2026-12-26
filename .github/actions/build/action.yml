@@ -70,8 +70,8 @@ inputs:
     default: ''
   xcode-version:
     description: |
-      For the iPhone only: one of https://build.iogrid.org/v1/xcode-versions. Default is what
-      resolves_to says there.
+      For the iPhone only: one of https://build.iogrid.org/v1/xcode-versions. Default is one of
+      any_of there: the one that the first free Mac has.
     default: ''
   timeout:
     description: Limit for the build with source and results, for example 45m. From 1m to 2h. Default is 1h.
