@@ -69,7 +69,7 @@ export function Ledger({ lines, sums }: LedgerProps) {
         <div className="a">
           <In /> {sums ? `${short(sums.came)} came in` : "Came in"}
         </div>
-        <div className="mid">Then you had</div>
+        <div className="mid">{lines.some((l) => l.then !== null) ? "Then you had" : null}</div>
         <div className="z">
           <Out /> {sums ? `${short(sums.went)} went out` : "Went out"}
         </div>

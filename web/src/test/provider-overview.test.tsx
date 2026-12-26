@@ -125,7 +125,7 @@ describe("ProvideOverview", () => {
     render(<ProvideOverview />);
     expect(await screen.findByRole("link", { name: "Connect a wallet" })).toHaveAttribute(
       "href",
-      "/provider/earnings#wallet",
+      "/balance/earned#wallet",
     );
     for (const answer of [{ network: "devnet", wallet: { id: "1" } }, undefined]) {
       cleanup();
@@ -158,7 +158,7 @@ describe("ProvideOverview", () => {
     earnings.earned = earnings.paid = sum(0, 0);
     render(<ProvideOverview />);
     expect(await screen.findByText(/has not been seen since 12 June 2025, so it earns nothing\./)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/onboard");
+    expect(screen.getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/macs/new");
     expect(screen.getByText("You earn when somebody else's phone or build runs on a Mac of this account.")).toBeVisible();
     // One next step, and a machine that looks switched off.
     await waitFor(() => expect(tile("Earned in all")).toHaveTextContent("0 GRID"));

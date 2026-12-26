@@ -3,16 +3,33 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   typedRoutes: true,
-  // Permanent redirects for the /provide → /provider rename done in EPIC #422
-  // (the "Provider" persona virtual app got a singular noun to match
-  // /customer / /vpn / /account). Any external link that still says
-  // /provide/* keeps working.
+  // Every address that has ever been sent to somebody goes on working.
   async redirects() {
     return [
-      { source: "/provide", destination: "/provider", permanent: true },
-      { source: "/provide/:path*", destination: "/provider/:path*", permanent: true },
-      // Links with a code in them, from before #859.
-      { source: "/onboard/:path+", destination: "/onboard", permanent: true },
+      // The two sides, until December 2026. What stands behind "?" and "#" goes along: Ping still
+      // sends buyers to /customer/billing.
+      ...Object.entries({
+        "/start": "/home",
+        "/welcome": "/home",
+        "/customer": "/home",
+        "/customer/phones": "/phones",
+        "/customer/billing": "/balance",
+        "/customer/usage": "/balance/used",
+        "/customer/api-keys": "/builds",
+        "/customer/workloads": "/builds/addresses",
+        "/customer/vpn": "/vpn",
+        "/vpn/upgrade": "/vpn",
+        "/:side(provide|provider)": "/home",
+        "/:side(provide|provider)/earnings": "/balance/earned",
+        "/:side(provide|provider)/audit": "/macs/reports",
+        "/:side(provide|provider)/:rest+": "/macs",
+        "/onboard/:rest*": "/macs/new",
+        "/account/wallets": "/balance/wallets",
+        "/account/identifiers": "/you#identifiers",
+        "/account/sessions": "/you#sessions",
+        "/account/notifications": "/you#mails",
+        "/account/danger-zone": "/you#delete",
+      }).map(([source, destination]) => ({ source, destination, permanent: true })),
       // Placeholders of May 2026 that said other things than these pages.
       { source: "/legal/tos", destination: "/terms", permanent: true },
       { source: "/legal/aup", destination: "/terms#use", permanent: true },

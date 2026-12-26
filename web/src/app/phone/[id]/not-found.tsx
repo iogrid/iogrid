@@ -7,7 +7,7 @@ export default function NoSuchPhone() {
     <VisitorPage>
       <Message title="This is not the address of a phone." text="A character may be missing.">
         <Button asChild size="lg">
-          <a href="/customer/phones">All my phones</a>
+          <a href="/phones">All my phones</a>
         </Button>
       </Message>
     </VisitorPage>

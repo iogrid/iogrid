@@ -573,7 +573,7 @@
     isolation: isolate;
   }
   .stage > .field {
-    padding: 96px var(--pad) 44px;
+    padding: 6rem var(--pad) 44px;
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -1134,7 +1134,7 @@
 
   /* parts of a page */
   .head {
-    padding: 112px var(--pad) 44px;
+    padding: 7rem var(--pad) 44px;
   }
   .in1 {
     max-width: 1168px;
@@ -1721,7 +1721,7 @@
     .stage > .field,
     .stage > .field.in,
     .stage > .field.out {
-      padding: 72px 20px 0;
+      padding: 4.5rem 20px 0;
     }
     .stage h2 {
       font-size: 1.9375rem;
@@ -1844,7 +1844,7 @@
       margin-top: 14px;
     }
     .home > .field.in.fold {
-      padding: 66px 20px 96px;
+      padding: 4.125rem 20px 96px;
     }
     .home > .field.out.fold {
       padding: 100px 20px 26px;
@@ -1885,7 +1885,7 @@
       height: 100%;
     }
     .head {
-      padding: 80px 20px 30px;
+      padding: 5rem 20px 30px;
     }
     .sec {
       padding: 44px 20px 0;
@@ -2012,6 +2012,35 @@
   }
 
   /* what the website needs on top of the drawing */
+
+  @media (min-width: 861px) {
+    .only-m {
+      display: none!important;
+    }
+  }
+  @media (max-width: 860px) {
+    /* What decides stands first: the words, then the button, then the pictures. */
+    .stage .macl > .mac {
+      max-width: 8.75rem;
+    }
+    .stage > .field.out > .lane {
+      order: 2;
+    }
+    .stage > .field.out > .acts.under {
+      width: auto;
+      margin: 12px 0 0;
+    }
+    .stage > .field.out > .rate {
+      margin-top: 14px;
+    }
+    .stage > .field.out > .rate,
+    .stage > .field.out > .what {
+      order: 3;
+    }
+    .plate .unit b {
+      display: inline;
+    }
+  }
 
   /* The bar is away while the balance itself is in sight. */
   .bar[data-away="true"] {
@@ -2155,7 +2184,7 @@
     position: fixed;
     z-index: 80;
     left: 12px;
-    top: -100px;
+    top: -12rem;
   }
   .skip:focus {
     top: 12px;

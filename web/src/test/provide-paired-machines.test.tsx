@@ -187,7 +187,7 @@ describe("PairedMachinesCard", () => {
       expect(screen.getByTestId("install-command")).toHaveTextContent(
         `curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`,
       );
-      expect(screen.getByRole("link", { name: "What you agree to with it" })).toHaveAttribute("href", "/onboard");
+      expect(screen.getByRole("link", { name: "What you agree to with it" })).toHaveAttribute("href", "/macs/new");
     } else {
       expect(screen.queryByTestId("install-command")).toBeNull();
     }

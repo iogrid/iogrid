@@ -9,14 +9,11 @@ import { organizationButton } from "@/lib/organization";
 import { signInKeys } from "@/lib/sign-in-keys";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
-import { PortalShell } from "@/components/layout/portal-shell";
-import { ACCOUNT_NAV } from "@/app/account/nav";
-import { ProfileCard } from "./profile-card";
 import { anotherAddress, sendCode, signInWithCode } from "./code-actions";
 import { CodeForm } from "./code-form";
 import { SignInPanel } from "./sign-in";
 
-export const metadata = { title: "Account — iogrid" };
+export const metadata = { title: "Sign in" };
 
 /**
  * /account — gateway for the identity surface.
@@ -97,19 +94,5 @@ export default async function AccountPage({
     );
   }
 
-  return (
-    <PortalShell
-      badge="Account"
-      title="Profile"
-      subtitle="The identity used for both the provider and customer sides of iogrid."
-      nav={ACCOUNT_NAV}
-      activeHref="/account"
-    >
-      <ProfileCard
-        name={session.user.name ?? ""}
-        email={session.user.email ?? ""}
-        image={session.user.image ?? null}
-      />
-    </PortalShell>
-  );
+  redirect("/you");
 }

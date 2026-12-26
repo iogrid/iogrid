@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { cn } from "@/lib/utils";
-import { Big, short, width } from "./amount";
+import { atMost, Big, short, width } from "./amount";
 import { type Tone, tone } from "./field";
 import { In } from "./marks";
 
@@ -90,7 +90,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   const parts =
     loading || balance === null || !earned || earned <= 0n || bought == null ? null : bought > 0n ? (
       <p className="eq">
-        <b>{short(bought)}</b> {boughtWord} + <b>{short(earned)}</b> earned
+        <b>{atMost(bought)}</b> {boughtWord} + <b>{atMost(earned)}</b> earned
       </p>
     ) : (
       <p className="eq">All of it earned</p>
@@ -115,7 +115,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
                 className="num bal"
                 style={size}
                 href={href as Route}
-                aria-label={`${short(balance)} GRID, see what came in and went out`}
+                aria-label={`${atMost(balance)} GRID, see what came in and went out`}
                 data-testid="balance"
               >
                 <Big nano={balance} />

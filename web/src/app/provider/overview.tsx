@@ -213,7 +213,7 @@ function Money({
             </p>
             {nothing.step === "add" ? (
               <Button asChild>
-                <Link href="/onboard">Add a machine</Link>
+                <Link href="/macs/new">Add a machine</Link>
               </Button>
             ) : null}
           </div>
@@ -229,7 +229,7 @@ function Money({
             Without one, nothing can be paid out to you.
           </p>
           <Button asChild>
-            <Link href="/provider/earnings#wallet">Connect a wallet</Link>
+            <Link href="/balance/earned#wallet">Connect a wallet</Link>
           </Button>
         </section>
       ) : null}
@@ -239,7 +239,7 @@ function Money({
       <section>
         <div className="flex flex-wrap items-center justify-between gap-x-4">
           <h2 className="text-lg font-semibold">What ran last</h2>
-          <Link href="/provider/earnings" className="py-2 text-sm underline">
+          <Link href="/balance/earned" className="py-2 text-sm underline">
             All builds and phones
           </Link>
         </div>

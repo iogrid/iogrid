@@ -13,7 +13,7 @@ import { formatWhen, truncateMiddle } from "@/lib/format";
 import { encodeSignature } from "@/lib/solana/siws";
 import type { OwnerWallet, WalletAsk } from "@/lib/types";
 
-const HERE = "/provider/earnings";
+const HERE = "/balance/earned";
 
 /**
  * The wallet an owner is paid to (ADR 0009, section 5). It is one of its own,

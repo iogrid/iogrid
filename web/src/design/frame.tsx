@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { cn } from "@/lib/utils";
-import { Big, short } from "./amount";
+import { atMost, Big } from "./amount";
 import { type Tone, tone } from "./field";
 import { In, Logo, Out, Ring, Stick } from "./marks";
 import { PLACES } from "./places";
@@ -104,7 +104,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
         href={links.balance as Route}
         className="seg b"
         aria-current={at("balance")}
-        aria-label={balance === null ? `Balance, ${under}` : `${short(balance)} GRID, see what came in and went out`}
+        aria-label={balance === null ? `Balance, ${under}` : `${atMost(balance)} GRID, see what came in and went out`}
       >
         <span className="num" data-testid="bar-balance">
           {balance === null ? "–" : <Big nano={balance} />}
