@@ -26,6 +26,7 @@ export const REASONS: Record<string, Words> = {
   no_credit: say("This phone is not paid for any more.", "The app's maker pays for the phone, and there is no credit for it at the moment. Please tell the person who gave you the link."),
   device_lost: say("The machine stopped responding.", "We lost contact with the Mac that was running the app. That was not your fault. Please start again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can start again. If it keeps happening, tell the person who gave you the link."),
+  no_room: say("The app did not start.", "Its maker keeps so many files with us that there is no room to start it. Please tell the person who gave you the link."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. This start does not count. Please try again later."),
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
   switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),

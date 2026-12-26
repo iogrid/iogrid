@@ -44,7 +44,8 @@ export function AppShell({
         <div className="flex items-center gap-3">
           <Link
             href="/"
-            aria-label="iogrid home"
+            // Begins with what is seen: who speaks to his computer says that.
+            aria-label="ig, iogrid home"
             className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-500 text-sm font-bold text-white transition hover:bg-primary-600"
           >
             ig

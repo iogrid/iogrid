@@ -147,6 +147,48 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 		t.Errorf("the builds of the payout: %v", page)
 	}
 
+	// A phone is one line that grows while it runs, also when its first part is paid already.
+	phone, his, its, customer := newBuild(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	call(200, "POST", hold(phone), `{"workspace_id":"`+ws+`","api_key":"ci","timeout_secs":600,"renewable":true}`)
+	uses := func(slice, minutes, used string) {
+		call(200, "POST", hold(phone)+"/extend", `{"workspace_id":"`+ws+`","slice":`+slice+`,"minutes":`+minutes+`,"used_minutes":`+used+
+			`,"provider_id":"`+its+`","owner_user_id":"`+his+`","ordered_by":"`+customer+`"}`)
+	}
+	line := func(want string) {
+		t.Helper()
+		page := call(200, "GET", "/v1/earnings/"+his+"/builds", "")
+		var lines []string
+		for _, b := range page["builds"].([]any) {
+			b := b.(map[string]any)
+			lines = append(lines, fmt.Sprintf("%v %v %v %v %v %v", b["build_id"] == phone, b["minutes"], b["amount"], b["paid"], b["state"], b["running"]))
+		}
+		if fmt.Sprint(lines) != "["+want+"]" {
+			t.Errorf("the phone is %v, want %s", lines, want)
+		}
+	}
+	uses("1", "20", "10")
+	line("true 10 4250000000 0 payable true")
+	paid := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `
+		WITH p AS (INSERT INTO owner_payout (id, owner_user_id, day, wallet, amount, network)
+			VALUES ($1, $2, '2000-01-01', 'his wallet', 4250000000, 'devnet') RETURNING id, amount)
+		INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT id, $3, 1, amount FROM p`, paid, his, phone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE owner_payout SET paid_at = now(), signature = 'the transfer '||id WHERE id = $1`, paid); err != nil {
+		t.Fatal(err)
+	}
+	line("true 10 4250000000 4250000000 paid true")
+	uses("2", "30", "20")
+	line("true 20 8500000000 4250000000 several true")
+	call(200, "POST", hold(phone)+"/close", `{"workspace_id":"`+ws+`","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:25:00Z","provider_id":"`+
+		its+`","owner_user_id":"`+his+`","ordered_by":"`+customer+`"}`)
+	line("true 25 10625000000 4250000000 several false")
+	if back := call(200, "POST", hold(phone)+"/refund", `{"by":"op","reason":"x"}`); back["charged"] != "12500000000" || back["refunded_amount"] != "7500000000" {
+		t.Errorf("what was not paid out comes back: %v", back)
+	}
+	line("true 10 4250000000 4250000000 paid false")
+
 	refunded := newBuild()
 	run(refunded, "10", uuid.NewString())
 	call(200, "POST", hold(refunded)+"/refund", `{"by":"op","reason":"x"}`)

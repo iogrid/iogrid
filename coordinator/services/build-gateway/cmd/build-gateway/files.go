@@ -97,6 +97,8 @@ func buildLimits(logger *slog.Logger) builds.Limits {
 		BuildFiles:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_BUILD_FILES")),
 		CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_CUSTOMER_MB") << 20,
 		StoredBytes:   numberEnv(logger, "BUILD_GATEWAY_MAX_STORED_MB") << 20,
+		CustomerApps:  numberEnv(logger, "BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB") << 20,
+		StoredApps:    numberEnv(logger, "BUILD_GATEWAY_MAX_STORED_APPS_MB") << 20,
 		OpenBuilds:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_OPEN_BUILDS")),
 		LogReaders:    int(numberEnv(logger, "BUILD_GATEWAY_MAX_LOG_READERS")),
 		List:          int(numberEnv(logger, "BUILD_GATEWAY_MAX_LIST")),

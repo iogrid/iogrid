@@ -1,0 +1,422 @@
+package builds_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+)
+
+const (
+	macOwner = "6b0c2f3e-5a57-4b52-9b1c-0f6a1f7f0a01"
+	buyer    = "0d9a4a1e-8a3b-4f0f-9d3b-2f1f6a7c0b02"
+)
+
+// owned lets every Mac belong to owner and counts how often that was asked. While away is true
+// providers-svc does not answer.
+func (e *restartEnv) owned(owner string) (away *bool, asked *int) {
+	away, asked = new(bool), new(int)
+	e.owner = func(context.Context, string) (string, error) {
+		*asked++
+		if *away {
+			return "", errors.New("providers-svc is away")
+		}
+		return owner, nil
+	}
+	return away, asked
+}
+
+func part(slice, minutes int) credittest.Part {
+	return credittest.Part{Slice: slice, Minutes: minutes, OwnerID: macOwner}
+}
+
+// phoneOf is phone for a person.
+func (e *restartEnv) phoneOf(t *testing.T, person string) string {
+	t.Helper()
+	id := e.orderOf(t, person)
+	e.report(t, id, builds.StatusRunning, 0)
+	return id
+}
+
+func (e *restartEnv) orderOf(t *testing.T, person string) string {
+	t.Helper()
+	req := minutesOf(validSubmit(), builds.NoTimeLimit)
+	req.APIKey, req.DemoID = "key-1", "demo-1"
+	b, err := e.gateway().Submit(bg, "ws-1", person, "free", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.ID
+}
+
+// slice lets the phone run until its next slice is stored.
+func (e *restartEnv) slice(t *testing.T, id string) {
+	t.Helper()
+	for was := e.stored(t, id).Hold.Slice; e.stored(t, id).Hold.Slice == was; {
+		if _, q := e.goesOn(t, id, 5*time.Second); q.Over {
+			t.Fatalf("over after %s", e.ranFor(t, id))
+		}
+	}
+}
+
+func (e *restartEnv) runs(t *testing.T, id string, until time.Duration) {
+	t.Helper()
+	e.goesOn(t, id, until-e.ranFor(t, id))
+}
+
+// The owner of the Mac earns with every slice what was used until then, and at the end the rest:
+// 25 minutes and not one more. The customer pays what one charge at the end takes.
+func TestEarn_WhileThePhoneRuns(t *testing.T) {
+	e := newRestartEnv(t)
+	_, asked := e.owned(macOwner)
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	for i, want := range []struct{ earned, reserved int }{{5, 16}, {11, 22}, {17, 28}, {23, 34}} {
+		e.slice(t, id)
+		h, b := e.credit.Hold(id), e.stored(t, id)
+		if h.EarnedBy(macOwner) != want.earned || h.EarnedMinutes != want.earned || b.Hold.Hold != h.Hold || b.Hold.Owner != macOwner {
+			t.Fatalf("slice %d: billing-svc has %+v, the build %+v, want %d minutes", i+1, h, b.Hold, want.earned)
+		}
+		e.left(t, have-credit.Amount(want.reserved)*credittest.Price)
+	}
+	if *asked != 1 {
+		t.Errorf("asked %d times whose Mac it is", *asked)
+	}
+	e.runs(t, id, 25*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 25)
+	e.left(t, have-25*credittest.Price)
+	want := []credittest.Part{part(1, 5), part(2, 6), part(3, 6), part(4, 6), part(0, 2)}
+	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, want) || h.OrderedBy != buyer {
+		t.Errorf("earned %+v for %q, want %+v", h.Earned, h.OrderedBy, want)
+	}
+}
+
+// A phone stops seconds before a slice is taken, and its Mac says so only afterwards. It pays what
+// one charge at the end would have taken.
+func TestEarn_StoppedJustBeforeASlice(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.slice(t, id)
+	stopped := e.stored(t, id).StartedAt.Add(11*time.Minute - 2*time.Second)
+	if late := e.clock.Now().Sub(stopped); late <= 0 || late > 15*time.Second {
+		t.Fatalf("the slice was taken %s after the phone stopped", late)
+	}
+	e.disp.SetState(id, workloadclient.State{Status: "succeeded", ProviderID: "mac-1", FinishedAt: stopped})
+	e.reconcile(t, id)
+	e.wantCharged(t, id, 11)
+	if h := e.credit.Hold(id); h.EarnedBy(macOwner) != 11 {
+		t.Errorf("earned %+v", h.Earned)
+	}
+}
+
+// Two of three questions, or answers, are lost, and each time another pod goes on: every minute is
+// earned once.
+func TestEarn_LostOnTheWay(t *testing.T) {
+	for name, answer := range map[string]bool{"the question": false, "the answer": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.owned(macOwner)
+			e.credit.Grant("ws-1", 100*credittest.Price)
+			id := e.phoneOf(t, buyer)
+			n := 0
+			e.credit.Lose(func(step, _ string, done bool) error {
+				if step == credittest.Extend && done == answer {
+					if n++; n%3 != 0 {
+						return errors.New("connection reset")
+					}
+				}
+				return nil
+			})
+			for minute := 1; minute <= 25; minute++ {
+				e.runs(t, id, time.Duration(minute)*time.Minute)
+				if h := e.credit.Hold(id); h.EarnedBy(macOwner) != h.EarnedMinutes || h.EarnedMinutes > minute {
+					t.Fatalf("in minute %d: %+v", minute, h)
+				}
+			}
+			if h := e.credit.Hold(id); h.EarnedMinutes < 17 {
+				t.Errorf("after 25 minutes only %d are earned", h.EarnedMinutes)
+			}
+			e.credit.Lose(nil)
+			e.report(t, id, builds.StatusSucceeded, 0)
+			e.wantCharged(t, id, 25)
+			if h := e.credit.Hold(id); h.EarnedBy(macOwner) != 25 {
+				t.Errorf("earned %+v", h.Earned)
+			}
+		})
+	}
+}
+
+// Nobody can say whose Mac it is at the first two slices: the phone goes on, and the third one
+// carries everything.
+func TestEarn_OwnerNotKnownAtFirst(t *testing.T) {
+	e := newRestartEnv(t)
+	away, _ := e.owned(macOwner)
+	*away = true
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.slice(t, id)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.ReservedMinutes != 22 || e.stored(t, id).Hold.Owner != "" {
+		t.Fatalf("without the owner: %+v", h)
+	}
+	*away = false
+	e.slice(t, id)
+	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, []credittest.Part{part(3, 17)}) {
+		t.Fatalf("once he is known: %+v", h.Earned)
+	}
+	*away = true // his name was kept
+	e.slice(t, id)
+	e.runs(t, id, 25*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 25)
+	if h := e.credit.Hold(id); h.EarnedBy(macOwner) != 25 {
+		t.Errorf("earned %+v", h.Earned)
+	}
+}
+
+// A phone on somebody's own Mac costs him nothing and holds none of his credit, so however long it
+// runs, it never ends for the lack of it.
+func TestEarn_OnHisOwnMac(t *testing.T) {
+	for name, c := range map[string]struct {
+		noOwner, noBilling time.Duration // how long nobody says whose Mac it is, and then billing-svc is away
+		slices             int
+	}{
+		"known from the first slice": {},
+		"known later":                {noOwner: 15 * time.Minute, slices: 2},
+		"billing-svc is away":        {noBilling: 30 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			away, _ := e.owned(strings.ToUpper(buyer))
+			const have = 30 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id := e.phoneOf(t, buyer)
+			goesOn := func(d time.Duration) {
+				t.Helper()
+				if first, _ := e.goesOn(t, id, d); first != (builds.Quota{}) {
+					t.Fatalf("after %s: %+v", e.ranFor(t, id), first)
+				}
+			}
+			*away = true
+			goesOn(c.noOwner)
+			*away = false
+			e.credit.Away(true)
+			before := e.credit.Calls(credittest.Close)
+			goesOn(c.noBilling)
+			if n := time.Duration(e.credit.Calls(credittest.Close) - before); n > c.noBilling/(10*time.Second) {
+				t.Errorf("%d tries to give it back in %s", n, c.noBilling)
+			}
+			e.credit.Away(false)
+			if got := e.balance(t); c.noBilling != 0 && (got.Balance != have || got.Used != 0 || got.Reserved == 0) {
+				t.Errorf("before it is given back he has %+v", got)
+			}
+			goesOn(24 * time.Hour)
+
+			h, b := e.credit.Hold(id), e.stored(t, id)
+			if h.Open || h.Charged != 0 || h.Earned != nil || h.Slice != c.slices || b.Hold.Open || b.Hold.End != "" {
+				t.Errorf("while it runs: %+v, the build has %+v", h, b.Hold)
+			}
+			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); got != want {
+				t.Errorf("while it runs he has %+v, want %+v", got, want)
+			}
+			e.report(t, id, builds.StatusSucceeded, 0)
+			e.left(t, have)
+			if b = e.stored(t, id); b.Hold.End != builds.EndOwn || b.SettleDue != nil {
+				t.Errorf("at its end the build has %+v, due %v", b.Hold, b.SettleDue)
+			}
+		})
+	}
+}
+
+// Nobody says whose Mac it is while the phone runs, so it holds credit like any other. The end
+// finds out, and everything comes back.
+func TestEarn_OnHisOwnMacAsTheEndFindsOut(t *testing.T) {
+	e := newRestartEnv(t)
+	away, _ := e.owned(buyer)
+	*away = true
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.runs(t, id, 25*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || e.stored(t, id).Hold.Owner != "" {
+		t.Fatalf("while it runs: %+v", h)
+	}
+	if got := e.balance(t); got.Used != 25*credittest.Price || got.Balance != have-got.Used {
+		t.Errorf("while it runs he has %+v", got)
+	}
+	*away = false
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.left(t, have)
+	if h, b := e.credit.Hold(id), e.stored(t, id); h.Open || h.Charged != 0 || h.Earned != nil || b.Hold.End != builds.EndOwn || b.SettleDue != nil {
+		t.Errorf("at its end: %+v, the build has %+v", h, b.Hold)
+	}
+}
+
+// A Mac that nobody owns any more: nobody earns, and the question is asked once.
+func TestEarn_NobodyToPay(t *testing.T) {
+	e := newRestartEnv(t)
+	_, asked := e.owned("")
+	id := e.phoneOf(t, buyer)
+	e.runs(t, id, 25*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 0 || h.Slice != 4 || *asked != 1 {
+		t.Fatalf("while it runs: %+v, asked %d times", h, *asked)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 25)
+}
+
+// The first Mac gave the phone back before it ran there. Its minutes belong to the second one.
+func TestEarn_ASecondMac(t *testing.T) {
+	const second = "0b6c1d8e-2f3a-4b5c-8d7e-9f0a1b2c3d4e"
+	e := newRestartEnv(t)
+	e.owner = func(_ context.Context, mac string) (string, error) {
+		return map[string]string{"mac-1": macOwner, "mac-2": second}[mac], nil
+	}
+	id := e.orderOf(t, buyer)
+	e.disp.SetState(id, workloadclient.State{Status: "running", ProviderID: "mac-2", GivenBack: 1, StartedAt: e.clock.Now()})
+	if b := e.reconcile(t, id); b.ProviderID != "mac-2" || b.GivenBack != 1 || b.StartedAt == nil {
+		t.Fatalf("on the second Mac: %+v", b)
+	}
+	e.runs(t, id, 13*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 11 || h.EarnedBy(second) != 11 {
+		t.Fatalf("while it runs: %+v", h)
+	}
+	if _, err := e.gateway().UpdateStatus(bg, id, builds.StatusSucceeded, "", "mac-2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if h := e.credit.Hold(id); h.Open || h.ChargedMinutes != 13 || h.EarnedBy(second) != 13 {
+		t.Errorf("at its end: %+v", h)
+	}
+	if a := e.credit.Alarms(); len(a) != 0 {
+		t.Errorf("alarms: %q", a)
+	}
+}
+
+// Nothing is heard of the Mac any more. The minutes since the last slice are free; what the slices
+// charged stays, also in the balance that is shown before the hold is closed.
+func TestEarn_ItsMacIsGone(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	const have, left = 100 * credittest.Price, 95 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.goesOn(t, id, 3*time.Minute)
+	e.credit.Lose(func(step, _ string, _ bool) error {
+		if step == credittest.Close {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
+	e.disp.SetState(id, workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true})
+	e.reconcile(t, id)
+	if got := e.balance(t); got.Balance != left || got.Used != have-left || e.stored(t, id).Hold.End != builds.EndFree {
+		t.Errorf("before the hold is closed he has %+v", got)
+	}
+	e.credit.Lose(nil)
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, id)
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); got != want {
+		t.Errorf("he has %+v, want %+v", got, want)
+	}
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5)}) {
+		t.Errorf("at its end: %+v", h)
+	}
+}
+
+// The Mac of a phone stops: that is its end. What the slices charged stays, and the minutes since
+// then are charged as well.
+func TestEarn_ItsMacStops(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.goesOn(t, id, 3*time.Minute)
+	e.disp.SetState(id, workloadclient.State{Status: "queued", GivenBack: 1})
+	if b := e.reconcile(t, id); b.Status != builds.StatusCancelled {
+		t.Fatalf("it is %s", b.Status)
+	}
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5), part(0, 4)}) {
+		t.Errorf("at its end: %+v", h)
+	}
+	if got, want := e.balance(t), (builds.Balance{Balance: have - 9*credittest.Price, Available: have - 9*credittest.Price, Prices: prices}); got != want {
+		t.Errorf("he has %+v, want %+v", got, want)
+	}
+}
+
+// The phone on somebody's own Mac ends while its first slice still asks whose Mac it is, and at
+// that moment the end gets no answer to the same question. The slice stores the owner on a phone
+// that has ended, and the end still takes nothing.
+func TestEarn_OnHisOwnMacEndsWhileASliceAsks(t *testing.T) {
+	for name, lost := range map[string]bool{"billing-svc answers": false, "the first close is lost": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			var id string
+			asked := 0
+			e.owner = func(context.Context, string) (string, error) {
+				switch asked++; asked {
+				case 1: // the slice
+					e.report(t, id, builds.StatusSucceeded, 0)
+					return buyer, nil
+				case 2: // its end
+					return "", errors.New("providers-svc is away")
+				}
+				return buyer, nil
+			}
+			const have = 100 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id = e.phoneOf(t, buyer)
+			e.clock.Advance(6 * time.Minute)
+			if lost {
+				n := 0
+				e.credit.Lose(func(step, _ string, done bool) error {
+					if step == credittest.Close && done {
+						if n++; n == 1 {
+							return errors.New("connection reset")
+						}
+					}
+					return nil
+				})
+			}
+			if _, err := e.gateway().Renew(bg, e.stored(t, id)); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				e.clock.Advance(2 * time.Minute)
+				e.reconcile(t, id)
+			}
+			b, h := e.stored(t, id), e.credit.Hold(id)
+			if h.Open || h.Charged != 0 || h.Earned != nil || b.Hold.End != builds.EndOwn || b.SettleDue != nil || len(e.credit.Alarms()) != 0 {
+				t.Errorf("%+v, the build %+v, due %v, alarms %q", h, b.Hold, b.SettleDue, e.credit.Alarms())
+			}
+			e.left(t, have)
+		})
+	}
+}
+
+// A phone waits for its Mac before it begins: the wait is never charged, by no slice.
+func TestEarn_NotForTheWait(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	id := e.orderOf(t, buyer)
+	e.clock.Advance(40 * time.Minute)
+	e.report(t, id, builds.StatusRunning, 0)
+	e.runs(t, id, 13*time.Minute)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 11 {
+		t.Errorf("after 13 minutes: %+v", h)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 13)
+}

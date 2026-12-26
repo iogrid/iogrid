@@ -58,7 +58,11 @@ type Store interface {
 	RemoveUnpaid(ctx context.Context, id string) error
 	// List returns the newest builds first. They have no EnvVars: that can be 256 KiB for
 	// each one.
+	// An app that somebody has sent from his device is in no such list, see SourceDevice.
 	List(ctx context.Context, workspaceID string, status Status, limit int) ([]*Build, error)
+	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
+	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
+	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
 	// with: its status is not terminal, or it has ended and still has SettleDue
 	// or WithdrawDue (#843) or a SourceKey set, or HoldsCredit. The stale-build reaper (#811)
@@ -180,6 +184,7 @@ type Service struct {
 	// demoSources are those that we send ourselves, for demos: a customer who uploads slowly
 	// must not keep them waiting.
 	demoSources slots
+	fromDevices slots         // apps that people send from their own devices
 	checks      chan struct{} // see parallelChecks
 	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
 	leases      leases
@@ -255,6 +260,7 @@ func NewService(opts Options) *Service {
 		android:     opts.Android,
 		sources:     slots{most: parallelUploads, each: uploadsPerOwner},
 		demoSources: slots{most: parallelUploads, each: uploadsPerOwner},
+		fromDevices: slots{most: parallelUploads, each: uploadsPerOwner},
 		results:     slots{most: parallelUploads, each: uploadsPerOwner},
 		logReaders:  slots{most: parallelLogReaders, each: limits.LogReaders},
 		checks:      make(chan struct{}, parallelChecks),
@@ -544,6 +550,11 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]*Build, error) {
 	return s.store.List(ctx, f.WorkspaceID, f.Status, min(cmp.Or(f.Limit, s.limits.List), s.limits.List))
 }
 
+// Returned are the newest builds of a workspace whose results somebody can still use.
+func (s *Service) Returned(ctx context.Context, workspaceID string) ([]*Build, error) {
+	return s.store.ListReturned(ctx, workspaceID, s.limits.List)
+}
+
 // View is a build as the customer sees it.
 type View struct {
 	*Build
@@ -793,6 +804,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 				curr.Hold.End = cmp.Or(u.end, EndFree)
 				if pays {
 					curr.Hold.End = EndCharged
+					if curr.onOwnMac() {
+						curr.Hold.End = EndOwn
+					}
 				}
 			}
 			if pays || curr.HoldsCredit() {

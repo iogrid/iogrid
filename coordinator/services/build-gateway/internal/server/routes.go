@@ -124,6 +124,7 @@ var LargerBodies = map[string]int64{
 	"PUT /internal/v1/builds/{id}/artifacts/{name}":            sharedserver.OwnSize, // builds.Limits
 	"PUT /internal/v1/builds/{id}/artifacts-on-failure/{name}": sharedserver.OwnSize, // builds.Limits
 	"PUT /internal/v1/builds/{id}/statement":                   maxJSON,
+	"PUT /v1/phones/apps/{id}":                                 sharedserver.OwnSize, // phones.Take
 }
 
 func (h *handlers) mount(r chi.Router) {
@@ -586,7 +587,10 @@ func (h *handlers) writeBuild(w http.ResponseWriter, r *http.Request, status int
 }
 
 // serviceError translates Service-layer errors into HTTP responses.
-func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err error) {
+func (h *handlers) serviceError(w http.ResponseWriter, r *http.Request, err error) { Fail(w, r, err) }
+
+// Fail answers with an error of builds.Service, for the routes of other packages too.
+func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *builds.ErrValidation
 	var problem *archive.Problem
 	var no *credit.Refusal

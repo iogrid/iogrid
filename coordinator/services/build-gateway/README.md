@@ -217,6 +217,7 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
+| `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB`, `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths: `1000`, `2000` | The part of these two that apps from people's own devices may take. |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the phones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
 | `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for phones, `https://<host>` and nothing more. Its page is the only one that may read the answers to `/v1/install-links/lookup` and `/download`. |
 | `BUILD_GATEWAY_PUBLIC_BASE_URL` | `https://build.iogrid.org` | This service as a phone reaches it, `https://<host>` and nothing more. It stands in front of the addresses from which an Android phone fetches its app; the page takes only one at its own `IOGRID_BUILD_URL`. |

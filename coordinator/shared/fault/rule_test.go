@@ -15,7 +15,7 @@ import (
 
 // These say the words of an error that is one of their own service: they have compared it before.
 var ownWords = map[string]int{
-	"services/build-gateway/internal/server/routes.go serviceError":                   19,
+	"services/build-gateway/internal/server/routes.go Fail":                           19,
 	"services/build-gateway/internal/server/installs.go installError":                 1,
 	"services/build-gateway/internal/server/installs.go newLink":                      1,
 	"services/identity-svc/internal/server/handlers/handlers.go writeAuthErrorAdvice": 1,

@@ -9,6 +9,7 @@ import {
 } from "@/components/dashboard/provider-empty-state";
 import { Button } from "@/components/ui/button";
 import { browserApi } from "@/lib/api";
+import { countOf } from "@/lib/earnings";
 import { formatLedgerGrid, formatMoment, truncateMiddle } from "@/lib/format";
 import { transactionUrl } from "@/lib/solana/explorer";
 import { useProviderOwnership } from "@/lib/use-provider-ownership";
@@ -73,9 +74,9 @@ export function EarningsView() {
         ) : null}
         <p className="text-muted-foreground">
           You earn {sums ? `${sums.share} %` : "a share"} of what a customer pays
-          for a build on your Mac, in $GRID on a test network, without value.
-          {sums && !rule ? " It is kept for you here." : ""} A build on your own
-          Mac earns nothing.
+          for a build or a phone on your Mac, in GRID on a test network, without
+          value.{sums && !rule ? " It is kept for you here." : ""} What you order
+          yourself earns nothing on your own Mac.
         </p>
       </div>
       {sums?.stopped ? (
@@ -88,7 +89,11 @@ export function EarningsView() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <SumCard label="Earned" sum={sums?.earned} />
         <SumCard label="Waiting" sum={sums?.waiting} note={nextOn(sums)} />
-        <SumCard label="Can be paid out" sum={sums?.payable} />
+        <SumCard
+          label="Can be paid out"
+          sum={sums?.payable}
+          note={sums && !rule ? "as soon as paying out opens" : undefined}
+        />
         {held ? <SumCard label="Held back" sum={held} /> : null}
         {onItsWay ? <SumCard label="On its way" sum={onItsWay} /> : null}
         <SumCard label="Paid" sum={sums?.paid} />
@@ -119,7 +124,7 @@ function SumCard({ label, sum, note }: { label: string; sum?: EarningSum; note?:
     <StatsCard
       label={label}
       value={sum ? formatLedgerGrid(sum.amount) : "—"}
-      hint={sum ? [builds(sum.builds), note].filter(Boolean).join(", ") : undefined}
+      hint={sum ? [countOf(sum.builds), note].filter(Boolean).join(", ") : undefined}
     />
   );
 }
@@ -145,13 +150,13 @@ function Payouts({
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm">
             <span className="w-28">{day(p.paid_at ?? p.created_at)}</span>
             <span className="w-28 font-mono">{formatLedgerGrid(p.amount)}</span>
-            <button type="button" className="underline" onClick={() => onBuilds(p.id)}>
-              {builds(p.builds)}
+            <button type="button" className="py-1 underline" onClick={() => onBuilds(p.id)}>
+              {countOf(p.builds)}
             </button>
             <span className="text-muted-foreground">
               to <span className="font-mono">{truncateMiddle(p.wallet, 4, 4)}</span>
             </span>
-            <span className="ml-auto">
+            <span className="sm:ml-auto">
               {p.returned_at ? (
                 `Not sent${p.return_reason ? `: ${p.return_reason}` : ""}. It can be paid out again.`
               ) : p.signature ? (
@@ -201,7 +206,11 @@ function Builds({
       .get<EarningBuildsPage>(`/api/v1/provide/earnings/builds?${params.toString()}`)
       .then((page) => {
         if (!current) return;
-        setRows((old) => (after ? [...old, ...page.builds] : page.builds));
+        // A phone that runs moves to the top each time it earns, so a build can come twice.
+        const came = new Set(page.builds.map((b) => b.build_id));
+        setRows((old) =>
+          after ? [...old.filter((b) => !came.has(b.build_id)), ...page.builds] : page.builds,
+        );
         setStatus(page.more ? "more" : "all");
       })
       .catch(() => {
@@ -214,8 +223,8 @@ function Builds({
 
   return (
     <section>
-      <h2 className="text-lg font-semibold">Builds</h2>
-      <div role="tablist" aria-label="Builds" className="mt-3 flex flex-wrap gap-1">
+      <h2 className="text-lg font-semibold">Builds and phones</h2>
+      <div role="tablist" aria-label="Builds and phones" className="mt-3 flex flex-wrap gap-1">
         {TABS.map((tab) => {
           const selected = !which.payout && which.state === tab.state;
           return (
@@ -226,7 +235,7 @@ function Builds({
               aria-selected={selected}
               onClick={() => onWhich({ state: tab.state })}
               className={cn(
-                "rounded-full px-3 py-1 text-xs font-medium",
+                "rounded-full px-3 py-2 text-xs font-medium sm:py-1",
                 selected ? "bg-foreground text-background" : "bg-muted text-foreground",
               )}
             >
@@ -235,7 +244,7 @@ function Builds({
           );
         })}
         {which.payout ? (
-          <span role="tab" aria-selected className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background">
+          <span role="tab" aria-selected className="rounded-full bg-foreground px-3 py-2 text-xs sm:py-1 font-medium text-background">
             One payout
           </span>
         ) : null}
@@ -251,7 +260,8 @@ function Builds({
             <span className="font-mono text-muted-foreground" title={b.build_id}>
               {truncateMiddle(b.build_id, 8, 4)}
             </span>
-            <span className="ml-auto">
+            <span className="sm:ml-auto">
+              {b.running ? "Still running. " : null}
               {b.state === "paid" && b.signature && network ? (
                 <Transaction signature={b.signature} network={network} />
               ) : (
@@ -266,7 +276,7 @@ function Builds({
               ? "Loading…"
               : status === "failed"
                 ? "The server did not answer."
-                : "No builds here."}
+                : "Nothing here."}
           </li>
         ) : null}
       </ul>
@@ -315,6 +325,8 @@ function stateOf(b: EarningBuild): string {
       return "Refunded to the customer";
     case "own":
       return "Your own build, earns nothing";
+    case "several":
+      return b.paid === "0" ? "Nothing paid yet" : `${formatLedgerGrid(b.paid)} paid so far`;
     default:
       return "Being checked";
   }
@@ -322,10 +334,6 @@ function stateOf(b: EarningBuild): string {
 
 function nextOn(sums: OwnerEarnings | null): string | undefined {
   return sums?.next_payable_at ? `the next from ${formatMoment(sums.next_payable_at)}` : undefined;
-}
-
-function builds(n: number): string {
-  return `${n} build${n === 1 ? "" : "s"}`;
 }
 
 /** "10 minutes", "24 hours". */

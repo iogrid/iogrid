@@ -2,7 +2,8 @@ name: first-customer
 
 # Starts the real services, web and admin on empty databases and goes the way of
 # a new customer in a browser: sign-in link, workspace, API key, a call with
-# the key (web/tests/journey). Every service has tests of its own; this is the
+# the key; and another one who uses his own app on a phone until his tokens are
+# used up (web/tests/journey). Every service has tests of its own; this is the
 # only place where they meet each other.
 
 on:
@@ -18,12 +19,17 @@ on:
       - "coordinator/services/vpn-svc/**"
       - "coordinator/services/antiabuse-svc/**"
       - "coordinator/services/gateway-bff/**"
+      - "coordinator/services/build-gateway/**"
+      - "coordinator/services/demo-gateway/**"
+      - "demo-device/go.*"
+      - "demo-device/internal/**"
       - "coordinator/shared/**"
       - "coordinator/internal/pb/**"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
+      - "scripts/with-s3.sh"
       - ".github/workflows/first-customer.yml"
   pull_request:
     paths:
@@ -36,12 +42,17 @@ on:
       - "coordinator/services/vpn-svc/**"
       - "coordinator/services/antiabuse-svc/**"
       - "coordinator/services/gateway-bff/**"
+      - "coordinator/services/build-gateway/**"
+      - "coordinator/services/demo-gateway/**"
+      - "demo-device/go.*"
+      - "demo-device/internal/**"
       - "coordinator/shared/**"
       - "coordinator/internal/pb/**"
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
+      - "scripts/with-s3.sh"
       - ".github/workflows/first-customer.yml"
 
 permissions:
@@ -56,7 +67,7 @@ jobs:
     name: A new customer, with the real services
     # Pinned, because Playwright has browsers for named releases only.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       REDIS_URL: redis://localhost:6379/0
@@ -94,6 +105,7 @@ jobs:
           cache-dependency-path: |
             coordinator/shared/go.sum
             coordinator/services/*/go.sum
+            demo-device/go.sum
 
       # coordinator-ci does not run for a change in web or admin.
       - name: Every call of web and admin has a route in gateway-bff
@@ -135,7 +147,7 @@ jobs:
         working-directory: web
 
       - name: The journey
-        run: pnpm test:journey
+        run: bash ../scripts/with-s3.sh pnpm test:journey
         working-directory: web
 
       - name: Keep the trace of a failure
