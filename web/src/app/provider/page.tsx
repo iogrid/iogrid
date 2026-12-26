@@ -7,17 +7,13 @@ export const metadata = {
   title: "Provider dashboard — iogrid",
 };
 
-/**
- * /provide — the operator-facing landing page. Status pill, today's
- * earnings counter, bandwidth-cap progress bar, recent audit events,
- * quick links into the sub-routes.
- */
+/** /provider: what the owner earns, whether his machines take orders, and what ran last. */
 export default function ProvideDashboardPage() {
   return (
     <PortalShell
       badge="Provider"
-      title="Provider overview"
-      subtitle="Your machine's contribution at a glance."
+      title="Overview"
+      subtitle="What you earn, and whether your machines take orders."
       nav={PROVIDER_NAV}
       activeHref="/provider"
       actions={
