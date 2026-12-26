@@ -166,13 +166,43 @@ demo-device (Go)
   ours ends the demo. When something else has the glass all the same, the app is brought back.
 - **Back** is a button of the page, home does nothing. Letters go in as keys; other scripts, and texts of more than 200 letters, through
   the clipboard. A field that takes no paste does not take those.
-- **An app has to have** code for `arm64-v8a`, or none of its own. An unsigned one is signed in the machine with a key that is thrown away. What
+- **An app has to have** code for `arm64-v8a`, or none of its own. An unsigned one is signed in the machine with a key that is thrown away (for a phone that stays: kept in its data). What
   Android refuses is said in a sentence. **There are no Google Play services,** no camera, no sensors; a film inside an app can stay black.
 - **`iogrid-phone`** (`cmd/iogrid-phone`, [the contract](../docs/contracts/builds-v1/README.md), section 5) is the same phone for the tests of
   an order: `start`, `picture`, `film start`, `film stop`, `stop`. It is closed in the same way, but nothing is switched off in it.
 
 **What was measured, and what not** (25 December 2026): the tests run against a made-up phone (`internal/android/madeup`), the encoder and the
 rule for the sockets are real. On a real phone nothing of this has run yet; `try/android` is made for that.
+
+## A phone that stays
+
+The machine under a phone is new each time. When the order has `PHONE_DATA_URL` and `PHONE_KEY`, the phone's data comes from the service before
+the start and goes back at the end ([ADR 0008](../docs/adr/0008-phones-that-stay.md), [the contract](../docs/contracts/phones-v1/README.md)). Without them
+nothing of this happens: the phone is there for one visit. `stay.go` says when, `internal/keep` how.
+
+**When it is saved.**
+
+- **At the end of the visit,** whenever the app was open: the app leaves the glass, Android ends in order, the data is packed and sent, and only then
+  the service hears `done`. Touched or not: an app that starts may renew its sign-in, and the old one is then worth nothing.
+- **Every 5 minutes while the visitor uses it** (the service says how often), if he has touched it since the last time. All is copied while the phone
+  goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
+  at most 4 Mbit/s, so the picture keeps the line. A save in use is what a phone holds whose battery is taken out in that moment: files and
+  databases are whole, but what an app had only in its memory is not in it.
+- **At `SIGTERM`** at once, without the time for the app and Android to end in order: it is not known how long there is.
+- **When the machine vanishes** the last save counts, so up to 5 minutes are lost.
+
+**What is in it** (recipe `android-1`): all of `/data` with owners, rights, security labels and times, but caches and what Android makes again
+(`helper.go`); beside it the key of an app that nobody has signed, else the next opening could not install it over the data. The app itself comes with
+the order each time. An app with another signature than the one in the data is refused with a sentence; an older version of the same app is taken.
+
+**What a package may do.** It comes back from a store, and the apps in it are of strangers, so nothing in it is believed: a checksum over all of it is
+checked before anything of it is used; its size, the number of things and each path are limited; no path and no link leads out of the phone's
+folder; there are no devices, and only the attributes that Android itself needs. It is unpacked beside the phone's folder and takes its place in one step.
+Only the packing and unpacking runs as root, as a second start of this program (`demo-device keep`), and it ends as soon as the first one does.
+
+**What can go wrong,** and the word of the contract for it: the data does not come out as it was, or Android does not start with it (`unreadable`); it is of
+another system (`other_system`); it is too large (`too_large`); it could not be packed or sent (`not_packed`, `not_sent`). In each of them the
+versions before stay as they are, and the service decides which one is next.
 
 ## Checks
 
@@ -184,3 +214,5 @@ rule for the sockets are real. On a real phone nothing of this has run yet; `try
 | `bash kit-android.sh kit.tar.gz` | the kit for `BUILD_GATEWAY_DEMO_KIT_ANDROID`, on Linux for Intel with a JDK. With `--phone` it makes `iogrid-phone` with its files, for the machines |
 | `TRIAL=1 bash check.sh -run AndroidTrial .` | the trial below against the made-up phone, two minutes |
 | `bash kit-android.sh --try <folder>`, then in a Debian 13 machine for arm64 `bash try.sh` | the whole demo with a small app against a stand-in for relay and visitor, and then `iogrid-phone`: start, touch to picture, text in several scripts, the edges of the glass, the ways out of the app, what the app reaches of the machine, turning, a page inside the app, pictures a second, a crash. Lines that begin with `WRONG` say what is; numbers, pictures and films are in `build/` |
+| `TRIAL=1 bash check.sh -run StayTrial .` | the next one against the made-up phone, two minutes |
+| `bash kit-android.sh --stay <folder>`, then in a Debian 13 machine for arm64 `bash stay.sh` | a phone that stays, against a stand-in for the service: an app that keeps a sign-in, a database and a count is opened, saved in use and at the end, and opened again in a phone that is new; the machine vanishes; the program is ended; the next version of the app and the one before it; data that is broken; an app without a signature. Each case prints `GOOD` or `BAD`. The phone's data lies in `out/phone.data`: beside `stay.sh` in the next machine, it is the first phone that is opened there |

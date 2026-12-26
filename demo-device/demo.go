@@ -44,6 +44,7 @@ type settings struct {
 	reports  string // the folder for all that the compiler says
 	// again is how long a lost connection is tried again.
 	again time.Duration
+	kept  *stay // the data of a phone that stays, or nil
 }
 
 type demo struct {
@@ -103,6 +104,9 @@ func newDemo(s settings) *demo {
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
+	if d.kept != nil {
+		d.kept.log = d.log
+	}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
 }

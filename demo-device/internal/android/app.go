@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,16 +31,21 @@ var refusals = []struct {
 	{"INSTALL_FAILED_MISSING_SPLIT", errors.New("this APK is one part of an app. A demo needs one APK with all of it")},
 	{"INSTALL_FAILED_TEST_ONLY", errors.New("this app is marked as testOnly. Build it with assembleDebug or assembleRelease")},
 	{"INSTALL_FAILED_INSUFFICIENT_STORAGE", errors.New("this app is too large for the phone")},
+	{"INSTALL_FAILED_UPDATE_INCOMPATIBLE", errOther},
+	{"INSTALL_FAILED_VERSION_DOWNGRADE", errors.New("this phone has a later version of the app, and Android does not go back to an earlier one. Give the app at least that versionCode, or open it on a new phone")},
 	{"INSTALL_PARSE_FAILED", errors.New("Android cannot read this APK")},
 }
 
-var errUnsigned = errors.New("the app is not signed")
+var (
+	errUnsigned = errors.New("the app is not signed")
+	errOther    = errors.New("this phone has the app with another signature, and Android gives the data of an app only to a version with the same one. Sign it with the key of the one before, or open it on a new phone")
+)
 
 var installer = regexp.MustCompile(`INSTALL_[A-Z_]+`)
 
-// put installs a file, over an older one of the same maker.
+// put installs a file, over another version of the same maker, also over a later one.
 func put(ctx context.Context, most time.Duration, apk string) error {
-	out, wrong, err := command.All(ctx, most, "", "adb", "-s", Serial, "install", "-r", "-t", apk)
+	out, wrong, err := command.All(ctx, most, "", "adb", "-s", Serial, "install", "-r", "-t", "-d", apk)
 	if err == nil {
 		return nil
 	}
@@ -60,33 +66,48 @@ func put(ctx context.Context, most time.Duration, apk string) error {
 
 // Ours puts our own app into the phone: the sign and the empty home screen. It comes before any other, so no other can have its name.
 func (p *Phone) Ours(ctx context.Context) error {
-	return put(ctx, 2*time.Minute, filepath.Join(p.Programs, ourAPK))
+	apk := filepath.Join(p.Programs, ourAPK)
+	err := put(ctx, 2*time.Minute, apk)
+	if errors.Is(err, errOther) {
+		// A phone that is kept has the one of an earlier build of ours, and each build has a key of its own. There is nothing in it to keep.
+		if _, err := adb(ctx, time.Minute, "uninstall", ours); err != nil {
+			return err
+		}
+		err = put(ctx, 2*time.Minute, apk)
+	}
+	return err
 }
 
-// Install puts the visitor's app into the phone. One that nobody has signed gets a signature here, with a key that is made for it
-// and lives in the folder work, as long as this order.
+// Install puts the visitor's app into the phone, or its next version. One that nobody has signed gets a signature here, with a key that is
+// made for this phone (Signer).
 func (p *Phone) Install(ctx context.Context, apk, work string) (App, error) {
-	before, err := p.installed(ctx)
+	before, err := p.places(ctx)
 	if err != nil {
 		return App{}, err
 	}
 	from := time.Now()
 	if err = put(ctx, 5*time.Minute, apk); errors.Is(err, errUnsigned) {
-		if apk, err = signed(ctx, apk, work); err != nil {
+		if apk, err = p.signed(ctx, apk, work); err != nil {
 			return App{}, err
 		}
-		p.Log("nobody has signed the app: it has a signature for this one demo")
+		p.Log("nobody has signed the app: it has a signature for this one phone")
 		err = put(ctx, 5*time.Minute, apk)
 	}
 	if err != nil {
 		return App{}, err
 	}
 	p.Log("the app is installed: %.1f s", time.Since(from).Seconds())
-	after, err := p.installed(ctx)
+	after, err := p.places(ctx)
 	if err != nil {
 		return App{}, err
 	}
-	fresh := slices.DeleteFunc(after, func(one string) bool { return slices.Contains(before, one) })
+	// Android puts each version into a folder with a name of its own. So this is the app, whether an older one was there or not.
+	var fresh []string
+	for name, place := range after {
+		if before[name] != place {
+			fresh = append(fresh, name)
+		}
+	}
 	if len(fresh) != 1 {
 		return App{}, fmt.Errorf("Android has %d new apps, and it should be one", len(fresh))
 	}
@@ -152,6 +173,22 @@ func (p *Phone) installed(ctx context.Context) ([]string, error) {
 	return packages(said), err
 }
 
+// places says where each of them lies.
+func (p *Phone) places(ctx context.Context) (map[string]string, error) {
+	said, err := adb(ctx, time.Minute, "shell", "cmd package list packages -3 -f")
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]string{}
+	for line := range strings.Lines(said) {
+		one, ok := strings.CutPrefix(strings.TrimSpace(line), "package:")
+		if at := strings.LastIndex(one, "="); ok && at > 0 && packageName.MatchString(one[at+1:]) { // the folder has some of these, too
+			all[one[at+1:]] = one[:at]
+		}
+	}
+	return all, nil
+}
+
 func packages(said string) (all []string) {
 	for line := range strings.Lines(said) {
 		if one, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"); ok && packageName.MatchString(one) {
@@ -161,13 +198,24 @@ func packages(said string) (all []string) {
 	return all
 }
 
-// signed makes a copy of an app with a signature. No certificate of anybody has to do with it.
-func signed(ctx context.Context, apk, work string) (string, error) {
-	key, to := filepath.Join(work, "key-of-this-demo"), filepath.Join(work, "signed.apk")
-	const word = "of-this-demo" // it protects nothing: the key is worth nothing
-	if _, err := command.Run(ctx, time.Minute, "", "keytool", "-genkeypair", "-keystore", key, "-storepass", word, "-keypass", word,
-		"-alias", "demo", "-dname", "CN=demo", "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "30"); err != nil {
-		return "", err
+// signed makes a copy of an app with a signature. No certificate of anybody has to do with it. Android takes the next version of the app
+// only with the same one, so the key goes with the data of a phone that is kept.
+func (p *Phone) signed(ctx context.Context, apk, work string) (string, error) {
+	key, to := filepath.Join(work, "key-of-this-phone"), filepath.Join(work, "signed.apk")
+	const word = "of-this-phone" // it protects nothing: the key is worth nothing outside of this phone
+	if p.Signer != nil {
+		if err := os.WriteFile(key, p.Signer, 0o600); err != nil {
+			return "", err
+		}
+	} else {
+		if _, err := command.Run(ctx, time.Minute, "", "keytool", "-genkeypair", "-keystore", key, "-storepass", word, "-keypass", word,
+			"-alias", "demo", "-dname", "CN=demo", "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "18250"); err != nil {
+			return "", err
+		}
+		var err error
+		if p.Signer, err = os.ReadFile(key); err != nil {
+			return "", err
+		}
 	}
 	_, err := command.Run(ctx, 5*time.Minute, "", "apksigner", "sign", "--ks", key, "--ks-pass", "pass:"+word, "--out", to, apk)
 	return to, err

@@ -1,0 +1,148 @@
+package keep_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/iogrid/iogrid/demo-device/internal/keep"
+)
+
+// The copy of a phone that is used is what the phone was while it stood still, whatever has happened before.
+func TestCopyInUse(t *testing.T) {
+	phone := aPhone(t)
+	in := func(name string) string { return filepath.Join(phone, name) }
+	write := func(name, content string) { must(t, os.WriteFile(in(name), []byte(content), 0o600)) }
+	for _, name := range []string{"changed", "changed back", "gone", "a file", "replaced", "rights"} {
+		write("misc/"+name, "before: "+name)
+	}
+	must(t, errors.Join(os.MkdirAll(in("misc/a folder/deep/er"), 0o755), os.MkdirAll(in("misc/no more/deep"), 0o755), os.Symlink("changed", in("misc/a link"))))
+	write("misc/no more/deep/x", "x")
+	write("misc/a folder/deep/er/y", "y")
+	// In its memory, as SQLite has the list of what is written: such a change says nothing at first.
+	f, err := os.OpenFile(in("system/packages.xml"), os.O_RDWR, 0)
+	must(t, err)
+	defer func() { _ = f.Close() }()
+	mapped, err := unix.Mmap(int(f.Fd()), 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	must(t, err)
+	defer func() { _ = unix.Munmap(mapped) }()
+	mapped[0] = '1'
+	time.Sleep(1100 * time.Millisecond) // from here on a file is old
+
+	to := phone + ".copy"
+	t.Cleanup(func() { open(to) })
+	var want map[string]string
+	left, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+		mapped[1] = '2'
+		info, err := os.Stat(in("misc/changed back"))
+		must(t, err)
+		write("misc/changed", "after:  changed")
+		write("misc/changed back", "AFTER!: changed back")
+		must(t, os.Chtimes(in("misc/changed back"), time.Time{}, info.ModTime())) // an app can say any time but one
+		must(t, errors.Join(os.Remove(in("misc/gone")), os.RemoveAll(in("misc/no more")), os.Chmod(in("misc/rights"), 0o604)))
+		must(t, errors.Join(os.Remove(in("misc/a file")), os.Mkdir(in("misc/a file"), 0o711), os.RemoveAll(in("misc/a folder")), os.Remove(in("misc/a link"))))
+		write("misc/a file/inside", "new")
+		write("misc/a folder", "a file now")
+		must(t, os.Symlink("replaced", in("misc/a link")))
+		write("misc/next", "after: replaced")
+		must(t, os.Rename(in("misc/next"), in("misc/replaced")))
+		must(t, os.Link(in("data/com.example.shop/shared/../../../system/run"), in("misc/run too")))
+		// This one was copied and is not touched any more. What we write into the copy shows that nobody copies it again.
+		must(t, os.WriteFile(filepath.Join(to, "misc", strange), []byte("STRANGE"), 0o600))
+		must(t, os.WriteFile(in("misc/"+strange+".new"), nil, 0o600))
+		want = wants(t, phone)
+		want["misc/run too"] = strings.Replace(want["misc/run too"], "urwx", "-rwx", 1)
+		return do()
+	})
+	must(t, err)
+	if left != 3 {
+		t.Errorf("%d left out", left)
+	}
+	is := list(t, to)
+	raw, err := os.ReadFile(filepath.Join(to, "misc", strange))
+	if err != nil || string(raw) != "STRANGE" {
+		t.Errorf("what has not changed was copied again: %q, %v", raw, err)
+	}
+	delete(is, "misc/"+strange)
+	delete(want, "misc/"+strange)
+	same(t, is, want)
+	if raw, err := os.ReadFile(filepath.Join(to, "system/packages.xml")); err != nil || !strings.HasPrefix(string(raw), "12") {
+		t.Errorf("what a program has in its memory: %.10q %v", raw, err)
+	}
+}
+
+// A phone that works while it is copied does not break the copy, and the phone always goes on.
+func TestCopyBesideWork(t *testing.T) {
+	phone := aPhone(t)
+	stop := make(chan struct{})
+	var works sync.WaitGroup
+	var still sync.RWMutex
+	for n := range 2 {
+		works.Go(func() {
+			name := filepath.Join(phone, "misc", string(rune('a'+n)))
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				case <-time.After(100 * time.Microsecond):
+				}
+				still.RLock()
+				_ = os.RemoveAll(name)
+				if i%2 == 0 {
+					_ = os.MkdirAll(name+"/x/y", 0o755)
+					_ = os.WriteFile(name+"/x/y/z", []byte(strings.Repeat("z", i%5000)), 0o600)
+				} else {
+					_ = os.Symlink("sign-in", name)
+				}
+				still.RUnlock()
+			}
+		})
+	}
+	for range 20 {
+		to := phone + ".copy"
+		var want map[string]string
+		_, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+			still.Lock()
+			defer still.Unlock()
+			want = wants(t, phone)
+			return do()
+		})
+		must(t, err)
+		same(t, list(t, to), want)
+		open(to)
+		must(t, os.RemoveAll(to))
+	}
+	close(stop)
+	works.Wait()
+	broken := errors.New("it does not stand still")
+	if _, err := keep.Copy(t.Context(), keep.Android(phone), phone+".copy", func(func() error) error { return broken }); !errors.Is(err, broken) {
+		t.Errorf("a phone that does not stand still: %v", err)
+	}
+}
+
+// Nothing is read through a link that is put where a folder was.
+func TestCopyFollowsNothing(t *testing.T) {
+	phone := aPhone(t)
+	outside := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("of the machine"), 0o600))
+	must(t, os.MkdirAll(filepath.Join(phone, "misc/swapped"), 0o755))
+	must(t, os.WriteFile(filepath.Join(phone, "misc/swapped/secret"), []byte("of the phone"), 0o600))
+	to := phone + ".copy"
+	t.Cleanup(func() { open(to) })
+	_, err := keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+		must(t, errors.Join(os.RemoveAll(filepath.Join(phone, "misc/swapped")), os.Symlink(outside, filepath.Join(phone, "misc/swapped"))))
+		must(t, syscall.Mkfifo(filepath.Join(phone, "misc/another pipe"), 0o600))
+		return do()
+	})
+	must(t, err)
+	if all := list(t, to); all["misc/swapped"] != "" || all["misc/swapped/secret"] != "" || all["misc/another pipe"] != "" {
+		t.Errorf("the copy has %q", all["misc/swapped"])
+	}
+}

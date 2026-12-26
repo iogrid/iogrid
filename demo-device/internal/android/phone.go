@@ -39,6 +39,8 @@ var (
 var (
 	ErrNoPhone = errors.New("this machine has no phone with Android")
 	ErrOpen    = errors.New("the phone cannot be closed, so there is no phone")
+	// ErrNoStart: the container is there and Android in it does not come up.
+	ErrNoStart = errors.New("Android does not start")
 )
 
 // Form is what a phone looks like.
@@ -55,6 +57,8 @@ type Phone struct {
 	// Programs is the folder with what we bring along: inside, phone.apk and the encoder.
 	Programs string
 	Log      func(format string, args ...any)
+	// Signer is the key for an app that nobody has signed (app.go). A phone whose data is kept has had it since its first day.
+	Signer []byte
 
 	address string // of the container
 	pid     int
@@ -236,7 +240,8 @@ func (p *Phone) over(ctx context.Context) error {
 	return fmt.Errorf("the phone has ended: %s", command.Tail(out+wrong, 600))
 }
 
-var bootTime = 5 * time.Minute // another one in tests
+// BootTime is for Android to start. Another one in tests.
+var BootTime = 5 * time.Minute
 
 // boots waits until Android says that it has started.
 func (p *Phone) boots(ctx context.Context) error {
@@ -252,11 +257,11 @@ func (p *Phone) boots(ctx context.Context) error {
 		}
 		if n%10 == 0 {
 			if _, is := p.running(ctx); !is {
-				return p.over(ctx)
+				return fmt.Errorf("%w: %w", ErrNoStart, p.over(ctx))
 			}
 		}
-		if time.Since(from) > bootTime {
-			return fmt.Errorf("Android has not started after %v", bootTime)
+		if time.Since(from) > BootTime {
+			return fmt.Errorf("%w: it has not started after %v", ErrNoStart, BootTime)
 		}
 		wait(ctx, 300*time.Millisecond)
 	}

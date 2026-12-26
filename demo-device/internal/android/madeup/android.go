@@ -3,6 +3,7 @@ package madeup
 import (
 	"bufio"
 	"cmp"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -37,7 +38,7 @@ func adb(args []string) error {
 		return note("adb %s", strings.Join(args, " "))
 	}
 	args = args[2:]
-	if asks("container") == "" || asks("cable") == "" {
+	if asks("container") == "" || asks("cable") == "" || asks("stands still") != "" {
 		return errors.New("adb: device '127.0.0.1:5555' not found")
 	}
 	if !strings.Contains(strings.Join(args, " "), "app_process") {
@@ -50,7 +51,14 @@ func adb(args []string) error {
 		fmt.Println("device")
 	case "install":
 		return install(args[len(args)-1])
+	case "uninstall":
+		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
+		return errors.Join(say("apps", strings.Join(apps, " ")), say("keys of "+args[1], ""))
 	case "logcat":
+		if args[len(args)-1] == "KEEPER:I" {
+			fmt.Print(asks("keeper"))
+			return nil
+		}
 		fmt.Print(asks("probe") + "\n")
 	case "exec-out":
 		fmt.Print("\x89PNG and the rest")
@@ -73,8 +81,38 @@ func install(file string) error {
 	case !a.Signed:
 		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates]", file)
 	}
+	keys := cmp.Or(a.Keys, "signatures:[5e1ec7ed], past signatures:[]")
+	if its := asks("keys of " + a.Package); its != "" && its != keys {
+		return fmt.Errorf("adb: failed to install %s: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package %s signatures do not match newer version; ignoring!]", file, a.Package)
+	}
 	fmt.Println("Performing Streamed Install\nSuccess")
-	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("keys of "+a.Package, cmp.Or(a.Keys, "signatures:[5e1ec7ed], past signatures:[]")))
+	return errors.Join(add("apps", a.Package), say("icon of "+a.Package, a.Start), say("version of "+a.Package, strconv.Itoa(max(a.Version, 1))), say("keys of "+a.Package, keys),
+		say("path of "+a.Package, fmt.Sprintf("/data/app/~~%s==/%s-%s==/base.apk", rand.Text(), a.Package, rand.Text())))
+}
+
+// opens is what an app does with its files. At its first start it makes a sign-in, and later it finds it. What the visitor has typed it
+// writes down when it leaves the glass, as many do.
+func opens(app string) error {
+	if app == "org.iogrid.phone" && asks("runs") == keeper {
+		return say("files of "+keeper+"/files/left", asks("files of "+keeper+"/files/touches"))
+	}
+	if app == keeper {
+		return keeperFinds()
+	}
+	if app == "org.iogrid.phone" {
+		if typed := asks("typed"); typed != "" {
+			return errors.Join(say("files of "+asks("runs")+"/files/typed", typed), say("typed", ""))
+		}
+		return nil
+	}
+	signIn, says := "files of "+app+"/files/sign-in", "SAME"
+	if asks(signIn) == "" {
+		says = "NEW"
+		if err := say(signIn, rand.Text()); err != nil {
+			return err
+		}
+	}
+	return errors.Join(note("the app: sign-in %s %s, typed %q", says, asks(signIn), asks("files of "+app+"/files/typed")), say("files of "+app+"/cache/picture", "made again"))
 }
 
 // shell does the few things that this program asks of Android's shell. root: they come from docker exec.
@@ -111,6 +149,10 @@ func shell(script string, root bool) error {
 			fmt.Println("default via 192.0.2.1")
 		case what == "ip -o -4":
 			fmt.Println("inet 192.0.2.7")
+		case what == "cmd package list" && last == "-f":
+			for _, name := range names("-3") {
+				fmt.Printf("package:%s=%s\n", asks("path of "+name), name)
+			}
 		case what == "cmd package list":
 			for _, name := range names(last) {
 				fmt.Println("package:" + name)
@@ -181,7 +223,11 @@ func start(activity string) error {
 			return err
 		}
 	}
-	return errors.Join(say("runs", name), say("front", name+"/"+class))
+	front := say("front", name+"/"+class)
+	if name == "org.iogrid.phone" {
+		return errors.Join(front, opens(name)) // over the app, which runs on
+	}
+	return errors.Join(front, opens(name), say("runs", name))
 }
 
 func names(which string) (all []string) {
@@ -337,6 +383,11 @@ func eye() error {
 				if app == probe {
 					_ = probeSays("%s %d %v %v", words[1], finger, x, y)
 				}
+				if app == keeper && words[1] == "down" {
+					name := "files of " + keeper + "/files/touches"
+					n, _ := strconv.Atoi(asks(name))
+					_ = say(name, strconv.Itoa(n+1))
+				}
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
@@ -355,7 +406,7 @@ func eye() error {
 			case "text":
 				now.number++
 				text, _ := hex.DecodeString(words[1])
-				_ = note("eye: text %s", text)
+				_ = errors.Join(note("eye: text %s", text), say("typed", asks("typed")+string(text)))
 				if app == probe {
 					written += string(text)
 					_ = probeSays("text %s", written)
