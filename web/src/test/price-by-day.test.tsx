@@ -134,12 +134,26 @@ describe("keeping what is saved", () => {
   it("costs for each started GB and day", () => {
     expect(keepingCosts(phone({ cost: kept }))).toBe("Keeping what is saved in it costs 0.2 GRID a day for 2 GB, also while it is paused.");
   });
+  const DAY = 86_400_000;
+  const unpaid = (days: number) => phone({ cost: kept, storage_unpaid_since: new Date(Date.now() - days * DAY).toISOString() });
+  const until = (days: number) => new Date(Date.now() + days * DAY).toLocaleDateString(undefined, { day: "numeric", month: "long" });
   it("says without tokens that nothing is deleted, and until when at least", () => {
-    const since = at(6);
-    const day = new Date(Date.parse(since) + 30 * 86_400_000).toLocaleDateString(undefined, { day: "numeric", month: "long" });
-    expect(keepingCosts(phone({ cost: kept, storage_unpaid_since: since }))).toBe(
-      `You have no tokens to keep what is saved in it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${day}.`,
+    expect(keepingCosts(unpaid(1), credit(0.1))).toBe(
+      `You have too few tokens to keep what is saved in it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
     );
+  });
+  it("names no day that is over", () => {
+    expect(keepingCosts(unpaid(31), credit(0))).toBe(
+      "You have too few tokens to keep what is saved in it (0.2 GRID a day for 2 GB). It is still there: buy tokens to keep it.",
+    );
+  });
+  it("does not say that he has too few when they are held for a phone that is open", () => {
+    expect(keepingCosts(unpaid(1), credit(5, 0.1))).toBe(
+      `Your tokens are held for what is open now, and none is left to keep what is saved in it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
+    );
+  });
+  it("does not complain in the minutes between a purchase and the next charge", () => {
+    expect(keepingCosts(unpaid(1), credit(10))).toBe("Keeping what is saved in it costs 0.2 GRID a day for 2 GB, also while it is paused.");
   });
   it("is not spoken of where nothing is saved, or the phone is deleted, or an older service answers", () => {
     expect(keepingCosts(phone({ cost: fresh }))).toBeUndefined();

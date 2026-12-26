@@ -462,13 +462,23 @@ export function newPrice(costs: Phones["new_phone"], platforms: Platform[], keep
 }
 
 /** What it costs to keep what is saved in a phone, open or paused. Undefined: nothing, or nobody can say it. */
-export function keepingCosts(phone: Phone): string | undefined {
+export function keepingCosts(phone: Phone, credit?: PhoneCredit): string | undefined {
   const { cost, storage_unpaid_since: since } = phone;
-  if (phone.state === "deleted" || !cost || units(cost.storage_per_day) <= 0n) return undefined;
+  const day = units(cost?.storage_per_day);
+  if (phone.state === "deleted" || !cost || day <= 0n) return undefined;
   const price = `${formatGrid(cost.storage_per_day)} a day for ${cost.storage_gb} GB`;
-  if (!since) return `Keeping what is saved in it costs ${price}, also while it is paused.`;
-  const day = new Date(Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000).toLocaleDateString(undefined, { day: "numeric", month: "long" });
-  return `You have no tokens to keep what is saved in it (${price}). Nothing is deleted: we keep it at least until ${day}.`;
+  // With tokens there again it is paid within minutes: then nothing is missing.
+  if (!since || (credit && units(credit.available) >= day)) return `Keeping what is saved in it costs ${price}, also while it is paused.`;
+  const why =
+    credit && units(credit.balance) >= day
+      ? "Your tokens are held for what is open now, and none is left to keep what is saved in it"
+      : "You have too few tokens to keep what is saved in it";
+  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
+  const kept =
+    until > Date.now()
+      ? `Nothing is deleted: we keep it at least until ${new Date(until).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`
+      : "It is still there: buy tokens to keep it.";
+  return `${why} (${price}). ${kept}`;
 }
 
 /** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */

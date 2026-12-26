@@ -87,7 +87,7 @@ export function PhoneCard({ workspace, phone, whole, credit, others, isNew, onCh
   const buys = !runs && (tokens?.none || credit?.frozen);
   /** There are some, but they are held for something else. */
   const more = !credit?.frozen && !!tokens?.held;
-  const keeping = credit && !credit.frozen && keepingCosts(phone);
+  const keeping = credit && !credit.frozen && keepingCosts(phone, credit);
 
   const step = async (what: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
