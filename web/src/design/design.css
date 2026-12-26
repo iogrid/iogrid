@@ -1720,6 +1720,10 @@
     .has-bar .foot {
       padding-bottom: 20px;
     }
+    /* What the keyboard or a link leads to stops above the bar, and not under it. */
+    html:has(.has-bar) {
+      scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    }
     .stage {
       display: block;
       min-height: 0;
@@ -2082,6 +2086,14 @@
   .field .mistake {
     color: inherit;
   }
+  /* Somebody has pressed the button all the same: now nobody overlooks it. */
+  :is(.mistake, .no)[data-asked] {
+    width: fit-content;
+    padding: 0.4375rem 0.75rem;
+    border-radius: 0.75rem;
+    background: var(--bad);
+    color: var(--paper);
+  }
   .sheet .btn {
     background: var(--ink);
     color: var(--paper);
@@ -2281,7 +2293,18 @@
     transform: scaleY(0.62);
     transform-origin: 50% 100%;
   }
+  @keyframes said {
+    30% {
+      translate: 7px;
+    }
+    65% {
+      translate: -4px;
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
+    :is(.mistake, .no)[data-asked] {
+      animation: said 0.32s var(--move);
+    }
     .btn[aria-busy="true"]::after {
       animation: turn 0.9s linear infinite;
     }
