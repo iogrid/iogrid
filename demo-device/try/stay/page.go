@@ -69,6 +69,14 @@ func (v *visit) browses(o ofOwner) error {
 	// As the page of the visitor sends what he pastes: in parts of 250 letters.
 	long := "/pasted?" + strings.Repeat("0123456789-", 50) + "the-end"
 	rest := fmt.Sprintf("http://127.0.0.1:%d%s", port, long)
+	// Over the first page of a new phone Safari lays a hint of its own, and the next touch only closes it, wherever it is: a press on the
+	// address line did nothing else (iOS 26.5). So he touches the page before. The first of these pictures shows whether the hint stays
+	// until then, the second one that it is gone.
+	time.Sleep(3 * time.Second)
+	o.shot("nobody-has-touched-it")
+	v.press(0.5, 0.4)
+	time.Sleep(2 * time.Second)
+	o.shot("after-a-touch-on-the-page")
 	v.press(p.addressLine())
 	time.Sleep(3 * time.Second)
 	o.shot("the-address-line")

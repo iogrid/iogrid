@@ -23,9 +23,9 @@ const secondID = "io.iogrid.second"
 func (p *iPhone) names() (keeper, second string) { return keeperID, secondID }
 func (p *iPhone) buttons() []string              { return []string{"home"} }
 
-// The iPhone has the net of this machine. The line is in the middle of the bar below, not measured yet: the pictures show whether a finger meets it.
+// The iPhone has the net of this machine. The place of the line is measured on a picture of an iPhone 17 with iOS 26.5.
 func (p *iPhone) reaches(int) error           { return nil }
-func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.94 }
+func (p *iPhone) addressLine() (x, y float64) { return 0.5, 0.933 }
 func (p *iPhone) hasBrowser() (string, bool) {
 	front, err := p.inFront()
 	return fmt.Sprintf("%q %v", front, err), slices.Contains(front, "com.apple.mobilesafari")
