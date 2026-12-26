@@ -271,7 +271,7 @@ describe("a new phone", () => {
 
   it.each([
     [["android"], "Until you delete it, with all that you do in it."],
-    [[], "Until you delete it."],
+    [[], "Until you delete it. What you do in it is not saved yet."],
   ] as [Phones["keeps_data"], string][])("says what stays, and on whose Mac it is: %j", async (keeps_data, words) => {
     Object.assign(all, { platforms: ["android"], keeps_data });
     await show();

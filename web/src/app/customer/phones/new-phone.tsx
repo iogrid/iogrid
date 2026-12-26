@@ -97,7 +97,7 @@ export function NewPhone({ workspace, platforms, keeps, whole, credit, onMade, o
             <input type="radio" name={`${id}-stays`} className="mt-0.5 h-4 w-4 accent-primary" checked={!temporary} onChange={() => setTemporary(false)} />
             <span>
               <span className="font-medium">It stays</span>
-              <span className="block text-muted-foreground">Until you delete it{keeps && ", with all that you do in it"}.</span>
+              <span className="block text-muted-foreground">Until you delete it{keeps ? ", with all that you do in it." : ". What you do in it is not saved yet."}</span>
             </span>
           </label>
           <label className={choice}>
