@@ -79,7 +79,7 @@ func TestEarn_WhileThePhoneRuns(t *testing.T) {
 	const have = 100 * credittest.Price
 	e.credit.Grant("ws-1", have)
 	id := e.phoneOf(t, buyer)
-	for i, want := range []struct{ earned, reserved int }{{6, 16}, {12, 22}, {18, 28}, {24, 34}} {
+	for i, want := range []struct{ earned, reserved int }{{5, 16}, {11, 22}, {17, 28}, {23, 34}} {
 		e.slice(t, id)
 		h, b := e.credit.Hold(id), e.stored(t, id)
 		if h.EarnedBy(macOwner) != want.earned || h.EarnedMinutes != want.earned || b.Hold.Hold != h.Hold || b.Hold.Owner != macOwner {
@@ -94,9 +94,29 @@ func TestEarn_WhileThePhoneRuns(t *testing.T) {
 	e.report(t, id, builds.StatusSucceeded, 0)
 	e.wantCharged(t, id, 25)
 	e.left(t, have-25*credittest.Price)
-	want := []credittest.Part{part(1, 6), part(2, 6), part(3, 6), part(4, 6), part(0, 1)}
+	want := []credittest.Part{part(1, 5), part(2, 6), part(3, 6), part(4, 6), part(0, 2)}
 	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, want) || h.OrderedBy != buyer {
 		t.Errorf("earned %+v for %q, want %+v", h.Earned, h.OrderedBy, want)
+	}
+}
+
+// A phone stops seconds before a slice is taken, and its Mac says so only afterwards. It pays what
+// one charge at the end would have taken.
+func TestEarn_StoppedJustBeforeASlice(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.slice(t, id)
+	stopped := e.stored(t, id).StartedAt.Add(11*time.Minute - 2*time.Second)
+	if late := e.clock.Now().Sub(stopped); late <= 0 || late > 15*time.Second {
+		t.Fatalf("the slice was taken %s after the phone stopped", late)
+	}
+	e.disp.SetState(id, workloadclient.State{Status: "succeeded", ProviderID: "mac-1", FinishedAt: stopped})
+	e.reconcile(t, id)
+	e.wantCharged(t, id, 11)
+	if h := e.credit.Hold(id); h.EarnedBy(macOwner) != 11 {
+		t.Errorf("earned %+v", h.Earned)
 	}
 }
 
@@ -124,7 +144,7 @@ func TestEarn_LostOnTheWay(t *testing.T) {
 					t.Fatalf("in minute %d: %+v", minute, h)
 				}
 			}
-			if h := e.credit.Hold(id); h.EarnedMinutes < 18 {
+			if h := e.credit.Hold(id); h.EarnedMinutes < 17 {
 				t.Errorf("after 25 minutes only %d are earned", h.EarnedMinutes)
 			}
 			e.credit.Lose(nil)
@@ -151,7 +171,7 @@ func TestEarn_OwnerNotKnownAtFirst(t *testing.T) {
 	}
 	*away = false
 	e.slice(t, id)
-	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, []credittest.Part{part(3, 18)}) {
+	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, []credittest.Part{part(3, 17)}) {
 		t.Fatalf("once he is known: %+v", h.Earned)
 	}
 	*away = true // his name was kept
@@ -268,7 +288,7 @@ func TestEarn_ASecondMac(t *testing.T) {
 		t.Fatalf("on the second Mac: %+v", b)
 	}
 	e.runs(t, id, 13*time.Minute)
-	if h := e.credit.Hold(id); h.EarnedMinutes != 12 || h.EarnedBy(second) != 12 {
+	if h := e.credit.Hold(id); h.EarnedMinutes != 11 || h.EarnedBy(second) != 11 {
 		t.Fatalf("while it runs: %+v", h)
 	}
 	if _, err := e.gateway().UpdateStatus(bg, id, builds.StatusSucceeded, "", "mac-2", 0); err != nil {
@@ -287,7 +307,7 @@ func TestEarn_ASecondMac(t *testing.T) {
 func TestEarn_ItsMacIsGone(t *testing.T) {
 	e := newRestartEnv(t)
 	e.owned(macOwner)
-	const have, left = 100 * credittest.Price, 94 * credittest.Price
+	const have, left = 100 * credittest.Price, 95 * credittest.Price
 	e.credit.Grant("ws-1", have)
 	id := e.phoneOf(t, buyer)
 	e.slice(t, id)
@@ -309,7 +329,7 @@ func TestEarn_ItsMacIsGone(t *testing.T) {
 	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left}); got != want {
 		t.Errorf("he has %+v, want %+v", got, want)
 	}
-	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 6)}) {
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5)}) {
 		t.Errorf("at its end: %+v", h)
 	}
 }
@@ -328,7 +348,7 @@ func TestEarn_ItsMacStops(t *testing.T) {
 	if b := e.reconcile(t, id); b.Status != builds.StatusCancelled {
 		t.Fatalf("it is %s", b.Status)
 	}
-	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 6), part(0, 3)}) {
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5), part(0, 4)}) {
 		t.Errorf("at its end: %+v", h)
 	}
 	if got, want := e.balance(t), (builds.Balance{Balance: have - 9*credittest.Price, Available: have - 9*credittest.Price}); got != want {

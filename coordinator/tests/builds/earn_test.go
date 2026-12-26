@@ -81,7 +81,7 @@ func (p *phone) slice() (n int) {
 }
 
 // takes waits for slice n, and reads on meanwhile as a page does. Then the customer has paid
-// so many minutes, and the owner has earned with so many of them.
+// so many minutes, and the owner has earned with so many of them: the full ones.
 func (p *phone) takes(n, used, earned int) {
 	p.t.Helper()
 	var next time.Time
@@ -188,7 +188,7 @@ func phoneEarns(t *testing.T, w *world) {
 	p.takes(1, 6, 0)
 	w.providers.start(t, w.bin)
 	p.runs(12)
-	p.takes(2, 12, 12)
+	p.takes(2, 12, 11)
 
 	// The question is lost.
 	w.billing.kill()
@@ -199,23 +199,23 @@ func phoneEarns(t *testing.T, w *world) {
 		t.Errorf("without billing-svc it has slice %d", n)
 	}
 	w.billing.start(t, w.bin)
-	p.takes(3, 18, 18)
+	p.takes(3, 18, 17)
 
 	// The answer is lost, so build-gateway asks again.
-	p.change(`credit = credit || $2::jsonb`, `{"slice":2,"reserved_minutes":22,"earned_minutes":12}`)
-	p.takes(3, 18, 18)
+	p.change(`credit = credit || $2::jsonb`, `{"slice":2,"reserved_minutes":22,"earned_minutes":11}`)
+	p.takes(3, 18, 17)
 	// And the same question comes late, with a figure of its own.
 	if code, body := call(t, http.DefaultClient, "POST", w.billing.url()+"/v1/credit/holds/"+p.order+"/extend", w.serviceToken,
 		fmt.Sprintf(`{"workspace_id":%q,"slice":3,"minutes":30,"used_minutes":20,"provider_id":%q,"owner_user_id":%q,"ordered_by":%q}`,
 			workspace, m.id, m.owner.id, w.customer.id)); code != 200 {
 		t.Errorf("a slice for the second time: %d %s", code, body)
 	}
-	p.has(18, 18)
+	p.has(18, 17)
 
 	p.runs(24)
-	p.takes(4, 24, 24)
+	p.takes(4, 24, 23)
 	p.stops(25)
-	p.charged(m, 25, map[int]int{2: 12, 3: 6, 4: 6, 0: 1})
+	p.charged(m, 25, map[int]int{2: 11, 3: 6, 4: 6, 0: 2})
 }
 
 // On his own Mac a phone costs nothing, and nobody earns: his credit is back while it runs, and

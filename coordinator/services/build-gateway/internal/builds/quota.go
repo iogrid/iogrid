@@ -17,7 +17,8 @@ import (
 // A slice also says what was used until then, and by whose Mac: billing-svc charges that and the
 // owner earns it while the phone still runs. The end charges the rest. The figure counts from the
 // begin of the phone, so nothing is charged twice, and what a slice could not say, the next one
-// does: as long as the owner is not known, for example. A phone on somebody's own Mac costs him
+// does: as long as the owner is not known, for example. It counts full minutes, for only the end
+// knows whether the last one was begun: the phone may have stopped a moment ago. A phone on somebody's own Mac costs him
 // nothing, so it gives its hold back and takes no slices.
 //
 // billing-svc takes each slice once, by its number, and the number is stored here only after its
@@ -50,6 +51,8 @@ type Quota struct {
 func (b *Build) endless() bool { return b.TimeoutSecs == NoTimeLimit }
 
 func startedMinutes(d time.Duration) int { return max(1, int((d+time.Minute-1)/time.Minute)) }
+
+func fullMinutes(d time.Duration) int { return max(0, int(d/time.Minute)) }
 
 // Renew takes the next slice for a running phone when it needs one. It is called every few
 // seconds. An order from before there was credit is never over.
@@ -102,7 +105,7 @@ func (h *Hold) askAgainAt() time.Time {
 // nextSlice asks for the next slice and stores the answer, also that there was none. It returns
 // the hold as it is then.
 func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold, error) {
-	slice, used := b.Hold.Slice+1, startedMinutes(now.Sub(*b.StartedAt))
+	slice, ran := b.Hold.Slice+1, now.Sub(*b.StartedAt)
 	owner, err := s.ownerOf(ctx, b)
 	if err != nil {
 		s.logger.WarnContext(ctx, "a slice of a phone that nobody earns yet", "build_id", b.ID, "err", err)
@@ -111,7 +114,7 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time) (*Hold
 		return s.giveBack(ctx, b, owner, now)
 	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, used+sliceMinutes, b.use(owner, used))
+	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, fullMinutes(ran)))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err() // we stop; that says nothing about billing-svc

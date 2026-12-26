@@ -82,6 +82,9 @@ the slice is never visible as a limit.
 - **Once:** each slice has a number, and `billing-svc` answers a repeated one with the hold as it stands. `minutes` in the call is
   what the hold covers in all, so a lost answer adds nothing twice. A number that is left out is refused.
 - **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
+- **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
+  ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)). The end charges the
+  rest, so that all together are the started minutes of section 5.
 - **The balance ends:** the ledger gives the minutes that it still pays for. The page is told about 5 minutes ahead, the phone ends
   with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
 - **No answer:** the phone goes on for 24 hours beyond what is reserved: nothing ends a phone but its owner or an empty balance, and a
@@ -108,7 +111,9 @@ exactly this time**, source and results included (#887).
 | How the build ends | The customer pays |
 |---|---|
 | never `running`: refused, cancelled before, no Mac in 24 hours, the VM did not start, or not within 8 hours | nothing |
-| the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free |
+| the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free. A phone starts nowhere else: see the next two rows |
+| the same silence, for a phone | what its slices have charged stays charged: the full minutes until the last slice, of the silent time too. What came after that slice is free. An operator can give back the slices too (`refund`, for the parts that are in no payout yet) |
+| the program says that it was stopped, for a phone | every started minute until then: that is the end of the phone |
 | cancelled after `running` | until the last sign of life of the Mac |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
 | the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order. A phone gives it back at its first slice (section 4) |
@@ -120,7 +125,7 @@ exactly this time**, source and results included (#887).
   *Rejected:* "-1 is free": a sender slow on purpose looks like a failed store (READ `G:internal/builds/files.go:107-133`).
 - **The Mac ends the time; `workloads-svc` steps in later**, with `timed_out`. Before `running`: 8 hours after the hand-over,
   as today, for an image may take 3 hours to load (READ `D:tart.rs:24`); free. From `running` on: 20 minutes after
-  `timeout_secs`; charged. A report that comes in between counts. A silent Mac is found earlier, by the second row.
+  `timeout_secs`; charged. A report that comes in between counts. A silent Mac is found earlier, by the second and third row.
 - Without a VM the command could stop the program that reports, so such a Mac gets only builds of its owner.
 
 ### 6. Answers, limits, keys
