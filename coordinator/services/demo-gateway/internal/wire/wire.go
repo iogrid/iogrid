@@ -172,6 +172,8 @@ func FromVisitor(raw []byte) (*Short, error) {
 		}{Quality, min(max(kbps, 200), 6000)})}, nil
 	case Direct, Answer, Candidate, Way:
 		return f.direct(kind)
+	case Zone:
+		return f.zone()
 	}
 	return nil, nil
 }

@@ -106,6 +106,9 @@ export class Connection {
     s.onopen = () => {
       clearTimeout(this.limit);
       s.send(JSON.stringify({ t: "view", key: this.key } satisfies ToServer));
+      // The phone shows his time. Each time anew: he may have travelled, and the relay may be another one.
+      const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (name) s.send(JSON.stringify({ t: "zone", name } satisfies ToServer));
     };
     s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (this.socket !== s) return;
