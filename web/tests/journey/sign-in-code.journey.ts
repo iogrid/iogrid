@@ -140,6 +140,8 @@ test("who has signed out comes back in, on another replica too", async () => {
   await phone.goto(`${grid.webUrl}/account`);
   await phone.getByRole("button", { name: "Sign out" }).click();
   await expect.poll(() => session(phone)).toBeUndefined();
+  await phone.locator("main").getByRole("link", { name: "Sign in again" }).click();
+  await expect(phone.getByRole("button", { name: "Send me a code" })).toBeVisible();
   const n = mails.sent.length;
   await askForCode(phone, ANN);
   const code = await mails.code(ANN, n);

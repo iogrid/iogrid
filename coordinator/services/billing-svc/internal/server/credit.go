@@ -94,13 +94,14 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type line struct {
-		ID      int64     `json:"id"`
-		At      time.Time `json:"at"`
-		Kind    string    `json:"kind"`
-		Amount  int64     `json:"amount,string"`
-		Minutes int       `json:"minutes,omitempty"`
-		Phone   bool      `json:"phone,omitempty"`
-		Test    bool      `json:"test,omitempty"`
+		ID      int64      `json:"id"`
+		At      time.Time  `json:"at"`
+		Kind    string     `json:"kind"`
+		Amount  int64      `json:"amount,string"`
+		Minutes int        `json:"minutes,omitempty"`
+		Phone   bool       `json:"phone,omitempty"`
+		Test    bool       `json:"test,omitempty"`
+		TopUp   *uuid.UUID `json:"topup,omitempty"`
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
