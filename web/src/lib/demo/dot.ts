@@ -17,8 +17,14 @@ const FITS = 28;
 const FROM_PICTURE = 40;
 /** From the edge of the screen to the middle of the button. */
 const FROM_EDGE = 20;
-/** The corners of phones are round: so far from the side, the lowest line is seen on each of them. */
+/** The corners of phones are round: so far from the side, the button below the picture is seen on each of them. */
 const FROM_CORNER = 64;
+/**
+ * So much of the width in the lowest line. There an iPhone has nothing but its line in the middle, and with the
+ * keyboard the smiley at the left end and the microphone at the right one. We are not told when the keyboard is
+ * there, so the button rests where it lies on no key at all.
+ */
+const BESIDE_THE_MICROPHONE = 0.75;
 /** Half of the lowest 34 points of an iPhone, where iOS keeps the buttons of an app away. Android has its own bar there. */
 const LOWEST = 17;
 
@@ -31,23 +37,7 @@ export function restsAt(room: Size, shape: number): Spot {
   const below = (room.height - Math.min(room.height, room.width / shape)) / 2;
   if (beside >= FITS) return { x: room.width - Math.max(beside / 2, beside - FROM_PICTURE), y: room.height * 0.6 };
   if (below >= FITS) return { x: room.width - FROM_CORNER, y: room.height - below / 2 };
-  return { x: room.width - FROM_CORNER, y: room.height - LOWEST };
-}
-
-/** From the middle of the button to where a finger still presses it. */
-const REACH = 18;
-
-/** While the phone shows its keyboard: on none of its keys, but at the side of what the keyboard leaves of the picture. */
-export function aboveKeys(at: Spot, room: Size, shape: number): Spot {
-  const width = Math.min(room.width, room.height * shape);
-  const height = width / shape;
-  const left = (room.width - width) / 2;
-  const top = (room.height - height) / 2;
-  /** So much of the picture is seen above it. A phone on its side has less. */
-  const free = height * (shape < 1 ? 0.55 : 0.4);
-  const { x, y } = at;
-  if (x + REACH <= left || x - REACH >= left + width || y - REACH >= top + height || y + REACH <= top + free) return at;
-  return { x: x < room.width / 2 ? left + FROM_EDGE : left + width - FROM_EDGE, y: top + free / 2 };
+  return { x: room.width * BESIDE_THE_MICROPHONE, y: room.height - LOWEST };
 }
 
 /** Where somebody lets it go, it goes on to the nearest edge. */

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { aboveKeys, restsAt, snaps } from "@/lib/demo/dot";
+import { restsAt, snaps } from "@/lib/demo/dot";
 import { Edges } from "@/lib/demo/edges";
 
 const IPHONE = 800 / 1744;
@@ -37,19 +37,17 @@ describe("the place of the menu button", () => {
     expect(x + 12, "and not in the round corner").toBeLessThan(390 - 47);
   });
 
-  it("lies on no key of the phone's keyboard, and stays where it is when it does not", () => {
-    const high = { width: 390, height: 844 };
-    const moved = aboveKeys(restsAt(high, IPHONE), high, IPHONE);
-    expect(Math.abs(moved.x - 370), "at the edge of the picture").toBeLessThan(2);
-    expect(moved.y + 18, "above the keys").toBeLessThan(844 * 0.55);
-    expect(aboveKeys({ x: 20, y: 700 }, high, IPHONE).x, "on the side where it was").toBeLessThan(23);
-    expect(aboveKeys({ x: 370, y: 300 }, high, IPHONE)).toEqual({ x: 370, y: 300 });
-    for (const [room, shape] of [[high, ANDROID], [{ width: 390, height: 664 }, IPHONE], [{ width: 1920, height: 1000 }, IPHONE]] as const) {
-      const at = restsAt(room, shape);
-      expect(aboveKeys(at, room, shape), "beside the picture").toBe(at);
-    }
-    const flat = { width: 844, height: 390 };
-    expect(aboveKeys({ x: 700, y: 373 }, flat, 1 / IPHONE).y, "a phone on its side").toBeLessThan(390 * 0.4 - 18);
+  // Measured in the picture of an iPhone 17 with its keyboard, 393 by 852 points.
+  it.each([
+    ["the smiley", 28, 798, 57, 827],
+    ["the space bar", 104, 734, 290, 776],
+    ["the search key", 295, 734, 386, 776],
+    ["the microphone", 340, 797, 361, 829],
+    ["the line of the app", 127, 837, 266, 843],
+  ])("a finger on it is on nothing of the phone's keyboard: %s", (_, left, top, right, bottom) => {
+    const { x, y } = restsAt({ width: 393, height: 852 }, IPHONE);
+    const reach = 18;
+    expect(x + reach < left || x - reach > right || y + reach < top || y - reach > bottom, `${x} ${y}`).toBe(true);
   });
 
   it("goes to the nearest edge, and stays whole", () => {

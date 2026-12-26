@@ -227,7 +227,7 @@ export function FullView(props: Props) {
             {keys &&
               "You are tapping with keys. The arrow keys move the point. Enter taps, and holds for as long as you keep it pressed. Shift and an arrow key swipe. All other keys type into the app."}
           </p>
-          <Dot shape={shape} spot={spot} keyboard={props.wanted} onSpot={setSpot} onOpen={() => menu.current!.showModal()} />
+          <Dot shape={shape} spot={spot} onSpot={setSpot} onOpen={() => menu.current!.showModal()} />
         </>
       )}
       <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto max-w-md select-text px-3 pt-[env(safe-area-inset-top)] text-foreground [&>*]:pointer-events-auto [&>*]:shadow-lg">

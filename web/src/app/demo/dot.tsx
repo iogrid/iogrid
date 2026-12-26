@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { aboveKeys, restsAt, snaps, type Spot } from "@/lib/demo/dot";
+import { restsAt, snaps, type Spot } from "@/lib/demo/dot";
 
 /** A finger that goes so far moves the button, and does not press it. */
 const A_DRAG = 6;
@@ -12,20 +12,17 @@ interface Props {
   shape: number;
   /** Where somebody has put it. */
   spot?: Spot;
-  /** The phone shows its keyboard. */
-  keyboard: boolean;
   onSpot(spot: Spot): void;
   onOpen(): void;
 }
 
 /** The only thing of ours on the screen while the app fills it. It opens the menu. */
-export function Dot({ shape, spot, keyboard, onSpot, onOpen }: Props) {
+export function Dot({ shape, spot, onSpot, onOpen }: Props) {
   const room = useRoom();
   const [drag, setDrag] = React.useState<Spot>();
   const from = React.useRef<Spot>();
   const dragged = React.useRef(false);
-  const place = spot ? snaps(spot, room) : restsAt(room, shape);
-  const at = drag ?? (keyboard ? aboveKeys(place, room, shape) : place);
+  const at = drag ?? (spot ? snaps(spot, room) : restsAt(room, shape));
   const drop = () => {
     from.current = undefined;
     if (!drag) return;
