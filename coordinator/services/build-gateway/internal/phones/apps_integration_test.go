@@ -227,6 +227,41 @@ func TestSent_CutInTheMiddle(t *testing.T) {
 	}
 }
 
+// No room: he hears it before he sends the file, and also when others have filled it since then. Nothing stays of his.
+func TestSent_WithoutRoom(t *testing.T) {
+	app := string(apktest.Shop.Unsigned())
+	for what, c := range map[string]struct {
+		full  []string // each has as much as a workspace may
+		want  error
+		other error // for a workspace that has nothing
+	}{
+		"his own is full":   {[]string{ours}, builds.ErrTooMuchStored, nil},
+		"the store is full": {[]string{"a", "b"}, builds.ErrStoreFull, builds.ErrStoreFull},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newEnv(t)
+			early, err := e.pod().Permit(bg, ours, "somebody", "Shop.apk", int64(len(app)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.full {
+				e.sql(`INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ($1, $1, 'a', $1, $2, now())`, w, int64(2500<<20))
+			}
+			if _, err := e.pod().Permit(bg, ours, "somebody", "Shop.apk", int64(len(app))); !errors.Is(err, c.want) {
+				t.Errorf("before he sends it: %v, want %v", err, c.want)
+			}
+			if _, err := e.pod().Take(bg, early.Permit, strings.TrimPrefix(early.Path, appsPath), int64(len(app)), strings.NewReader(app)); !errors.Is(err, c.want) {
+				t.Errorf("with a permit from before: %v, want %v", err, c.want)
+			}
+			if _, err := e.pod().Permit(bg, theirs, "somebody", "Shop.apk", int64(len(app))); !errors.Is(err, c.other) {
+				t.Errorf("another workspace: %v, want %v", err, c.other)
+			}
+			e.sql(`DELETE FROM build_gateway_files WHERE bytes = $1`, int64(2500<<20))
+			e.nothingIsLeft()
+		})
+	}
+}
+
 type broken struct{}
 
 func (broken) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
