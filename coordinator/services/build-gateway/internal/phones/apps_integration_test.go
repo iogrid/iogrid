@@ -78,7 +78,7 @@ func TestSent_AnAppFromADevice(t *testing.T) {
 		t.Errorf("it is listed as a build: %+v %v", all, err)
 	}
 	p := e.make(theirs, sent.BuildID, NewPhone{})
-	if p.Name != sent.App {
+	if p.App != sent.App {
 		t.Errorf("%+v, the app is %q", p, sent.App)
 	}
 	d, _, err := e.pod().Open(bg, theirs, p.ID, Choice{})

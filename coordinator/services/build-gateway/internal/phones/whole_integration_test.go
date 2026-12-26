@@ -118,7 +118,7 @@ func TestWhole_HisApps(t *testing.T) {
 	cinema, chess := apkOf("Cinema", "1"), apkOf("Chess", "1")
 	e.added(p, "cinema.apk", cinema)
 	p = e.added(p, "chess.apk", chess)
-	if !slices.Equal(names(p), []string{"Shop", "Cinema", "Chess"}) || p.App != "Shop" || p.Name != "Shop" {
+	if !slices.Equal(names(p), []string{"Shop", "Cinema", "Chess"}) || p.App != "Shop" {
 		t.Fatalf("%+v", p)
 	}
 	d := e.open(p)
@@ -193,8 +193,32 @@ func TestWhole_ANewerBuild(t *testing.T) {
 	}
 	// The oldest too, and the phone goes on with its own name.
 	p = e.added(p, "shop.apk", string(apktest.Shop.Unsigned(apktest.File{Name: "assets/new", Content: []byte("x")})))
-	if len(p.Apps) != 2 || p.BuildID != p.Apps[0].BuildID || p.Name != "Shop" {
+	if len(p.Apps) != 2 || p.BuildID != p.Apps[0].BuildID {
 		t.Errorf("%+v", p)
+	}
+}
+
+// It is his phone, and has the name of one. That of an app would be wrong as soon as there are two.
+func TestWhole_Name(t *testing.T) {
+	e := newEnv(t)
+	android, ios := e.built(builds.PlatformAndroid, ours), e.built(builds.PlatformIOS, ours)
+	foreign := e.built(builds.PlatformAndroid, theirs)
+	first := e.make(ours, android, NewPhone{})
+	if err := e.pod().Delete(bg, ours, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{first.Name}
+	for _, n := range []struct{ workspace, build, name string }{
+		{ours, android, ""}, {ours, ios, ""}, {ours, android, "For Ada"}, {ours, android, ""}, {theirs, foreign, ""},
+	} {
+		got = append(got, e.make(n.workspace, n.build, NewPhone{Name: n.name}).Name)
+	}
+	if want := []string{"My Android phone", "My Android phone 2", "My iPhone", "For Ada", "My Android phone 3", "My Android phone"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	e.oneApp = true
+	if p := e.make(ours, android, NewPhone{}); p.Name != "Shop" {
+		t.Errorf("a phone with one app and nothing else is called %q", p.Name)
 	}
 }
 

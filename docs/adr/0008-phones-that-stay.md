@@ -266,7 +266,7 @@ this month, and who is in it.
 | **Its apps** | the card has all of them. "Add an app": a file from his device or one that is here; a newer version of one that he has takes its place, and its data stays. "Remove" asks once, and its data goes with it |
 | **In the phone** | its home screen first, and no app by itself. "Home", and "Back" on an Android phone, stand in the menu |
 
-After the first start nobody is asked anything. The phone has the app's name and stays. Whoever opens a link without an account has a temporary
+After the first start nobody is asked anything. The phone is called "My iPhone" or "My Android phone" until he calls it something else, and stays. Whoever opens a link without an account has a temporary
 phone, as today.
 
 An open phone has an address (`/phone/<id>`), so it can be kept as a bookmark. **The address alone never opens a phone that is paused**, for that costs

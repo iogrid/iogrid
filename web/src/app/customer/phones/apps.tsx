@@ -38,12 +38,16 @@ export function Apps({ workspace, phone, busy, onChanged, onRemove }: Props) {
   }, [adds]);
   return (
     <div className="mt-4 border-t border-border pt-3">
+      <p aria-hidden="true" className="text-sm text-muted-foreground">
+        Apps
+      </p>
       <ul aria-label={`Apps of ${name}`} className="divide-y divide-border">
         {apps.map((app) => (
           <One key={app.id} app={app} phone={phone} busy={busy} only={apps.length === 1} onRemove={() => (setAdded(undefined), onRemove(app))} />
         ))}
       </ul>
-      <p role="status" className={added ? "mt-2 text-sm" : "sr-only"}>
+      {/* Said to a screen reader too. The state of the phone is the one "status" of its card. */}
+      <p aria-live="polite" className={added ? "mt-2 text-sm" : "sr-only"}>
         {added && `“${added}” is added. It is there the next time you open the phone.`}
       </p>
       {adds ? (

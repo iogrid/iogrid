@@ -326,7 +326,7 @@ func refused(t *testing.T, what string, err error, want *demos.Refusal) {
 func TestPhone_IsThereUntilItsOwnerDeletesIt(t *testing.T) {
 	e := newEnv(t)
 	p := e.android()
-	if p.Name != "app-release-unsigned" && p.Name != p.App || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
+	if p.Name != "My Android phone" || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
 		t.Fatalf("a new phone: %+v", p)
 	}
 	keys := map[string]bool{}

@@ -147,7 +147,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
     }
     if (!about) return route.fulfill({ status: 404, json: { error: "not_found" } });
     if (method === "PATCH") about.name = body.name as string;
-    if (method === "DELETE") {
+    if (method === "DELETE" && !step) {
       pause(about, "paused");
       Object.assign(about, { state: "deleted", gone_at: "2027-01-02T10:00:00Z" });
     }

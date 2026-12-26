@@ -10,7 +10,7 @@ export default function PhonesPage() {
     <PortalShell
       badge="Customer"
       title="My phones"
-      subtitle="Phones in your browser, each with an app of yours. A phone stays until you delete it."
+      subtitle="Phones in your browser, with your own apps. A phone stays until you delete it."
       nav={CUSTOMER_NAV}
       activeHref="/customer/phones"
     >

@@ -84,7 +84,7 @@ export function NewPhone({ workspace, platforms, keeps, whole, credit, onMade, o
           value={name}
           maxLength={60}
           autoComplete="off"
-          placeholder={whole ? "As its first app" : "As the app"}
+          placeholder={whole ? `My ${only ? { android: "Android phone", ios: "iPhone" }[only] : "phone"}` : "As the app"}
           className="mt-1.5 h-11 max-w-sm text-base sm:text-sm"
           onChange={(e) => setName(e.target.value)}
         />

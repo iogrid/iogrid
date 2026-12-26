@@ -1,8 +1,7 @@
 /**
  * Somebody who comes for the first time and has nothing but an app on his device: he signs in, makes a
- * phone with that app, gets tokens, uses it, closes it, finds it as he left it on another machine, and his
- * balance goes down until nothing is left. With the
- * real services and a real browser. The Mac is this test (tests/demo/stage.ts), and an administrator's
+ * phone with that app, gets tokens, uses it, closes it, puts another app on it, finds it as he left it on
+ * another machine, and his balance goes down until nothing is left. With the real services and a real browser. The Mac is this test (tests/demo/stage.ts), and an administrator's
  * grant stands for the purchase.
  *
  * It needs what services.ts needs, and scripts/with-s3.sh around it.
@@ -116,7 +115,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
 
   await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: phones.apps.android });
   await make.click();
-  const card = page.getByRole("article", { name: "Shop" });
+  const card = page.getByRole("article", { name: "My Android phone" });
   await expect(card).toBeVisible();
   expect(phones.asked.filter((a) => a.startsWith("PUT ")).at(-1)).toMatch(/^PUT \/v1\/phones\/apps\/[0-9a-f-]+$/);
   await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${workspace}`);
@@ -138,7 +137,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(phone.getByRole("progressbar", { name: "Start of the phone" })).toBeVisible();
   await keep(phone, "4-waits");
   const mac = await phones.mac();
-  const screenOf = (of: Page) => of.getByRole("application", { name: "Screen of Shop" });
+  const screenOf = (of: Page) => of.getByRole("application", { name: "Screen of My Android phone" });
   const screen = screenOf(phone);
   await expect(screen).toBeVisible({ timeout: 60_000 });
   const bar = (of: Page = phone) =>
@@ -169,6 +168,25 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(mac.said()).toContain("a new phone");
   await expect(card).toContainText(/You have (1|0\.5) GRID/, { timeout: 40_000 });
   await keep(page, "6-saved");
+
+  // One more app. A newer version of the first one takes its place, and what is saved in it stays.
+  const apps = card.getByRole("list", { name: "Apps of My Android phone" }).getByRole("listitem");
+  const adds = async (name: string, buffer: Buffer) => {
+    await card.getByRole("button", { name: "Add an app" }).click();
+    await file.setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await card.getByRole("button", { name: "Add it" }).click();
+  };
+  await adds("Cinema.apk", phones.apps.another);
+  await expect(card).toContainText("“Cinema” is added. It is there the next time you open the phone.");
+  await adds("Shop-2.apk", phones.apps.android);
+  await expect(card).toContainText("“Shop” is added.");
+  await expect(apps).toHaveText([/^Shop/, /^Cinema/]);
+  await card.getByRole("button", { name: "Add an app" }).click();
+  await file.setInputFiles({ name: "Shop.app.zip", mimeType: "application/zip", buffer: phones.apps.ios });
+  await card.getByRole("button", { name: "Add it" }).click();
+  await expect(card.getByRole("alert")).toHaveText("iPhones are not open for your workspace yet. Android phones are.");
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await keep(page, "6-two-apps");
 
   // Another machine, and nobody has touched anything: he sees what he left.
   const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);

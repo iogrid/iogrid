@@ -463,7 +463,7 @@ type NewPhone struct {
 	BuildID string `json:"build_id"`
 	// Artifact names the result with the app. It may be empty if there is only one.
 	Artifact string `json:"artifact"`
-	// Name is what its owner calls it. Empty: as the app.
+	// Name is what its owner calls it. Empty: see ownName. A phone with one app and nothing else is called as that.
 	Name string `json:"name"`
 	// Temporary: it is gone after its first opening.
 	Temporary bool `json:"temporary"`
@@ -489,6 +489,12 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 		}
 		if name == "" {
 			name = l.App
+			if s.demos.Whole() {
+				var err error
+				if name, err = ownName(ctx, tx, workspaceID, l.Platform); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -509,6 +515,23 @@ INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_i
 	}
 	s.log.InfoContext(ctx, "phone made", "phone_id", id, "build_id", link.BuildID, "workspace_id", workspaceID, "stays", !n.Temporary)
 	return s.Get(ctx, workspaceID, id)
+}
+
+// ownName is what a phone is called until its owner calls it something else: "My iPhone", and the next one "My iPhone 2".
+func ownName(ctx context.Context, tx pgx.Tx, workspaceID, platform string) (string, error) {
+	kind := "My iPhone"
+	if platform == builds.PlatformAndroid {
+		kind = "My Android phone"
+	}
+	var taken []string // also by a deleted one, which can come back
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT name FROM build_gateway_phones WHERE workspace_id = $1)`, workspaceID).Scan(&taken); err != nil {
+		return "", err
+	}
+	name := kind
+	for n := 2; slices.Contains(taken, name); n++ {
+		name = fmt.Sprintf("%s %d", kind, n)
+	}
+	return name, nil
 }
 
 // NewApp is one more app for a phone that is there already, as NewPhone names its first one.
