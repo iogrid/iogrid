@@ -159,9 +159,22 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: ping
+              mountPath: /var/run/secrets/iogrid-ping
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        # The key for Ping and the secrets that its messages are signed with, "token" and
+        # "events"; for a shop from before also "token-<wallet>" and "events-<wallet>"
+        # (docs/RUNBOOKS.md, section 8.2). They are read at each use, so a new one needs no
+        # restart; the kubelet needs a minute or two to bring it. Optional: without it credit
+        # is not sold.
+        - name: ping
+          secret:
+            secretName: iogrid-ping
+            optional: true
+            defaultMode: 0440
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

@@ -91,7 +91,9 @@ connections:
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go"}
   # The alarms, to the operators of the installation.
   - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
-  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"}
+  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"} # and Ping, internal/ping/client.go
+  # A node of the Solana chain: what has a transaction brought to our wallet?
+  - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/chain/chain.go"}
 
   # payout-svc holds the key of the paying wallet. It reads the approved payouts in the database
   # `billing` and asks a node of the test network. Nobody connects to it, also no collector.

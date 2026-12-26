@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/chain"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
@@ -68,6 +70,15 @@ type Config struct {
 	// What a key, a workspace and the operators may do with credit
 	// (docs/adr/0004-paying-for-builds.md, sections 6 and 7).
 	CreditLimits ledger.Limits
+	// Chain confirms money that an operator found in our wallet; nil confirms none.
+	Chain *chain.Chain
+	// ChainError is what is wrong with its settings. It ends the checks, not the service.
+	ChainError error
+
+	// Ping is the connection to the payment service through which a workspace buys credit
+	// (section 7 of the record). Without one of its settings nothing is sold. WEB_BASE_URL is
+	// one of them, and its default is not good enough: a buyer would come back elsewhere.
+	Ping ping.Settings
 
 	// AlarmMailTo gets a mail about each new alarm; empty sends none.
 	AlarmMailTo string
@@ -127,6 +138,20 @@ func Load() (*Config, error) {
 		WorkspaceOpenBuilds: number("IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS", 20),
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
+		BookedPerDay:        int64(number("IOGRID_CREDIT_BOOKED_PER_DAY", 10000)) * ledger.Grid,
+	}
+	node := getenv("SOLANA_RPC_URL", "https://api.devnet.solana.com")
+	cfg.Chain, cfg.ChainError = chain.New(node, os.Getenv("GRID_TOKEN_MINT_ADDRESS"), os.Getenv("IOGRID_GRID_WALLET"))
+	// Credit for which nobody paid never stands beside real money.
+	simulated := os.Getenv("IOGRID_PING_SIMULATED") == "true"
+	if simulated && strings.Contains(strings.ToLower(node), "mainnet") {
+		simulated = false
+		bad = append(bad, errors.New("IOGRID_PING_SIMULATED is only for a test network, and SOLANA_RPC_URL names the main one"))
+	}
+	var err error
+	if cfg.Ping, err = ping.NewSettings(os.Getenv("IOGRID_PING_URL"), os.Getenv("IOGRID_PING_WALLET"),
+		getenv("IOGRID_PING_DIR", ping.DefaultDir), os.Getenv("WEB_BASE_URL"), simulated); err != nil {
+		bad = append(bad, err)
 	}
 	duration := func(name, def string) time.Duration {
 		d, err := time.ParseDuration(getenv(name, def))

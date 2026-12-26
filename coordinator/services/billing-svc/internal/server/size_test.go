@@ -13,6 +13,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
@@ -25,6 +26,7 @@ func TestWebhooks_HowLarge(t *testing.T) {
 	Mount(Deps{
 		Stripe:  stripeapi.New(&config.Config{StripeSecretKey: "sk_test", StripeWebhookSecret: secret}, nil),
 		OffRamp: offramp.NewService(offramp.NewRegistry(), nil, nil),
+		Credit:  &CreditDeps{ServiceToken: "token", Ping: ping.NewShop(ping.Settings{}, nil, nil)},
 	})(r)
 	event := func(n int) string {
 		return `{"object":"event","api_version":"` + stripe.APIVersion + `","type":"a.new.one","pad":"` + strings.Repeat("x", n) + `"}`
@@ -38,11 +40,14 @@ func TestWebhooks_HowLarge(t *testing.T) {
 		{"/v1/stripe/webhook", 1 << 20, http.StatusRequestEntityTooLarge},
 		{"/v1/offramp/webhook/nobody", 200 << 10, http.StatusNotFound}, // read, and then its partner is looked up
 		{"/v1/offramp/webhook/nobody", 1 << 20, http.StatusRequestEntityTooLarge},
+		{"/v1/credit/ping/events", 200 << 10, http.StatusNotFound}, // read, and this installation has no Ping
+		{"/v1/credit/ping/events", 1 << 20, http.StatusRequestEntityTooLarge},
 		{"/v1/stripe/webhook/more", 200 << 10, http.StatusRequestEntityTooLarge},
 	} {
 		body := event(c.size)
 		for name, reader := range map[string]io.Reader{"its length": strings.NewReader(body), "no length": io.MultiReader(strings.NewReader(body))} {
 			req := httptest.NewRequest("POST", c.path, reader)
+			req.Header.Set("Authorization", "Bearer token")
 			req.Header.Set("Stripe-Signature", webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: []byte(body), Secret: secret}).Header)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
