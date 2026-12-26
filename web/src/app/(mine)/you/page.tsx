@@ -34,9 +34,10 @@ export default async function YouPage() {
             <Rows label="When we write to you">
               <Row title="To sign in" more="Each time you ask for a code." />
               <Row title="When another way in is joined" more="For example Google, once you sign in with it." />
+              <Row title="When your wallet changes" more="It was connected, undone or disconnected." />
             </Rows>
             <p className="soft small" style={{ marginTop: 14 }}>
-              We write no mail about your earnings, a change of your wallet, or news of ioGrid.
+              We write no mail about your earnings, and none with news of ioGrid.
             </p>
           </div>
           <div id="look">
