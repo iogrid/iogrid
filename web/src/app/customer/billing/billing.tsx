@@ -86,7 +86,7 @@ function Tokens({ workspace }: { workspace: string }) {
           key={current.id}
           workspace={workspace}
           top={current}
-          sure={sure}
+          sure={sure.has(current.id)}
           has={counted ? sum.all : null}
           pays={counted ? total(balance) : null}
           worth={(amount) => (price > 0n && amount > 0n ? amount / price : 0n)}

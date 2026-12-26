@@ -116,7 +116,7 @@ export function Current({
           </p>
         ) : top.state === "waiting" ? (
           <>
-            <p>
+            <p role="status">
               {sure
                 ? `We have no payment for ${formatGrid(top.amount)} for ${formatPrice(top.price, top.currency)} yet. If you have just paid, this changes by itself in a moment.`
                 : "One moment: we are looking whether your payment is here. If you have paid, please do not pay again."}

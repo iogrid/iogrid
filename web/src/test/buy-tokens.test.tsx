@@ -385,6 +385,7 @@ describe("buying tokens", () => {
     vi.useFakeTimers();
     topups
       .mockResolvedValueOnce(shop([waiting()]))
+      .mockResolvedValueOnce(shop([waiting()])) // and once more, after our service has looked for its payment
       .mockRejectedValueOnce(new ApiError(503, "billing_unavailable", "x"))
       .mockResolvedValueOnce(shop([top("checking", { id: OWN })]))
       .mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID) })]));
@@ -404,11 +405,11 @@ describe("buying tokens", () => {
     expect(screen.getByTestId("top-up")).toHaveTextContent("In your balance");
     expect(balance.mock.calls.length).toBeGreaterThan(before); // at once, not at its own next time
     await passes(600_000);
-    expect(topups).toHaveBeenCalledTimes(4);
+    expect(topups).toHaveBeenCalledTimes(5);
 
     // Somebody comes back to this tab.
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
-    expect(topups).toHaveBeenCalledTimes(5);
+    expect(topups).toHaveBeenCalledTimes(6);
   });
 
   it("does not hide that the state cannot be read, but for who never saw anything to buy", async () => {
@@ -714,15 +715,72 @@ describe("an order that is paid in another tab", () => {
     expect(panel()).toHaveTextContent("We have no payment for 50 GRID for $4.00 yet.");
   });
 
-  it("cannot be paid while there is no answer", async () => {
+  it.each([
+    ["an error", () => Promise.reject(new ApiError(503, "unavailable", ""))],
+    ["no such workspace", () => Promise.reject(new ApiError(404, "not_found", ""))],
+    ["a dead connection", () => new Promise(() => {})],
+  ])("cannot be paid while there is no answer, and can again when there is one: %s", async (_, no) => {
     await begins();
-    topups.mockRejectedValue(new ApiError(503, "unavailable", ""));
-    await passes(6_000);
+    topups.mockImplementation(no);
+    await passes(26_000);
     expect(panel()).toHaveTextContent("Not paid yet");
     expect(way()).not.toHaveAttribute("href");
+    const asked = topups.mock.calls.length;
+    await passes(120_000);
+    expect(topups.mock.calls.length, "it keeps trying").toBeGreaterThan(asked + 1);
+    expect(topups.mock.calls.length, "slowly").toBeLessThan(asked + 20);
     topups.mockResolvedValue(shop([waiting()]));
-    await passes(20_000);
+    await passes(45_000);
     expect(way()).toHaveAttribute("href", PAY);
+  });
+
+  it("is asked for at Ping before it can be paid, each open one, also on a page that was just loaded", async () => {
+    vi.useFakeTimers();
+    const older = waiting({ id: "older", pay_at: `${PAY}/older` });
+    const [mine, its] = [late(), late()];
+    topups.mockImplementation((path: string) =>
+      path.endsWith(`&returned=${OWN}`) ? mine.answer : path.endsWith("&returned=older") ? its.answer : Promise.resolve(shop([waiting(), older])),
+    );
+    render(<Billing />);
+    await passes(0);
+    const ways = () => screen.getAllByRole("link", { name: "Continue to the payment" }).map((l) => l.getAttribute("href"));
+    const below = () => screen.getByTestId("top-up");
+    expect(ways()).toEqual([null, null]);
+    expect(within(panel()!).getByRole("status")).toHaveTextContent("One moment: we are looking whether your payment is here.");
+    expect(within(below()).getByRole("status")).toHaveTextContent("One moment: we are looking whether it is paid already.");
+    await mine.comes(shop([waiting(), older]));
+    expect(ways()).toEqual([PAY, null]);
+    expect(within(panel()!).getByRole("status")).toHaveTextContent("We have no payment for 50 GRID for $4.00 yet.");
+    // The older one is paid: its message had not come.
+    await its.comes(shop([waiting(), top("checking", { id: "older" })]));
+    expect(ways()).toEqual([PAY]);
+    expect(below()).toHaveTextContent("Being confirmed");
+  });
+
+  it("is not added beside the balance of before, when that is read first", async () => {
+    address = `topup=${OWN}`;
+    vi.useFakeTimers();
+    const [list, money] = [late(), late()];
+    topups.mockReturnValue(list.answer);
+    balance.mockResolvedValueOnce(books(100)).mockReturnValue(money.answer);
+    render(<Billing />);
+    await passes(0);
+    expect(screen.getByTestId("available")).toHaveTextContent("100 GRID");
+    await list.comes(shop([added()]));
+    expect(panel()).toHaveTextContent("Your payment is being confirmed");
+    await money.comes(books(150, [LINE]));
+    expect(panel()).toHaveTextContent("50 GRID were added. You have 150 GRID.");
+  });
+
+  it("is added at once when the lines do not reach back to it", async () => {
+    vi.useFakeTimers();
+    const lines = Array.from({ length: 50 }, (_, i) => ({ id: 100 - i, kind: "close", amount: "-1", minutes: 1, at: "2026-12-26T10:00:00Z" }));
+    balance.mockResolvedValueOnce(books(100, lines)).mockReturnValue(new Promise(() => {}));
+    topups.mockResolvedValue(shop([added()]));
+    render(<Billing />);
+    await passes(0);
+    expect(panel()).toBeNull();
+    expect(screen.getByRole("button", { name: "Show older ones" })).toBeVisible();
   });
 });
 
@@ -731,10 +789,11 @@ describe("an order that is not wanted any more", () => {
 
   it("goes when it is cancelled, and money that comes in after all still counts", async () => {
     vi.useFakeTimers();
-    topups.mockResolvedValueOnce(shop([waiting()])).mockResolvedValue(shop([top("given_up", { id: OWN })]));
+    topups.mockResolvedValue(shop([waiting()]));
     post.mockResolvedValue({ canceled: true });
     render(<Billing />);
     await passes(0);
+    topups.mockResolvedValue(shop([top("given_up", { id: OWN })]));
     fireEvent.click(screen.getByRole("button", { name: "Cancel this order" }));
     await passes(0);
     expect(post).toHaveBeenCalledExactlyOnceWith(`/api/v1/customer/billing/topups/${OWN}/cancel`, {

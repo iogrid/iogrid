@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { browserApi } from "@/lib/api";
+import { inTime } from "@/lib/in-time";
 import type { CustomerBalance, CustomerCredit, OwnerEarnings } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
 
@@ -86,8 +87,8 @@ function useAnswers(workspace: string | null, moved: string) {
       if (document.visibilityState !== "hidden") {
         // Together: what goes from one to the other in between would be in both, or in none.
         const [balance, earnings] = await Promise.all([
-          read(workspace, moved).catch(() => null),
-          browserApi().get<OwnerEarnings>(EARNINGS).then(rightEarnings).catch(() => null),
+          inTime(read(workspace, moved)).catch(() => null),
+          inTime(browserApi().get<OwnerEarnings>(EARNINGS)).then(rightEarnings).catch(() => null),
         ]);
         if (gone) return;
         setAnswers((before) => {

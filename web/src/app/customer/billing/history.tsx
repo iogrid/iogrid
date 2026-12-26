@@ -62,7 +62,7 @@ export function History({
   network,
   runs = [],
   shown,
-  sure = false,
+  sure,
   earned,
   payouts = [],
   silent = false,
@@ -75,8 +75,8 @@ export function History({
   network?: string;
   runs?: BalanceRun[];
   shown?: string;
-  /** Nobody has paid what waits for its money. */
-  sure?: boolean;
+  /** The orders of which we know that nobody has paid them. */
+  sure?: ReadonlySet<string>;
   /** The newest builds and phones that he has earned with. */
   earned?: EarningBuildsPage;
   payouts?: OwnerPayout[];
@@ -109,7 +109,16 @@ export function History({
       <ul aria-labelledby="lines" className="divide-y divide-border rounded-md border border-border">
         {open.map((t) => (
           <Order key={t.id} top={t}>
-            {t.state === "waiting" ? <NotPaid workspace={workspace} top={t} sure={sure} changed={(yes) => changed(t.id, yes)} /> : null}
+            {t.state === "waiting" ? (
+              <>
+                <NotPaid workspace={workspace} top={t} sure={!!sure?.has(t.id)} changed={(yes) => changed(t.id, yes)} />
+                {t.pay_at ? (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {sure?.has(t.id) ? "We have no payment for it yet." : "One moment: we are looking whether it is paid already."}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
           </Order>
         ))}
         {runs.map((r) => (
