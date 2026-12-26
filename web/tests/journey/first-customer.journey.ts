@@ -194,7 +194,7 @@ test("a second person in the same browser sees nothing of the first", async () =
   await page.goto(`${grid.webUrl}/account`);
   const arrive = await slowAccountPage(page.context(), FIRST);
   await page.getByRole("button", { name: "Sign out" }).first().click();
-  await expect(page).toHaveURL(`${grid.webUrl}/`);
+  await expect(page).toHaveURL(`${grid.webUrl}/signed-out`);
   await arrive(); // the sign-out holds: the next page asks for a sign-in
 
   const own = await signIn(page.context(), SECOND);
@@ -538,7 +538,9 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
 });
 
 const billingPage = () => `${grid.webUrl}/customer/billing`;
-const newest = (page: Page) => page.getByTestId("top-up").first();
+/** The newest line of the balance, and the first order that is not in it. */
+const newest = (page: Page) => page.getByTestId("line").first();
+const newestOrder = (page: Page) => page.getByTestId("top-up").first();
 /** What the ledger says that this workspace can use, in GRID. */
 const credit = (workspace: string) =>
   inside("billing", async (sql) => {
@@ -593,7 +595,7 @@ async function runs(id: string, workspace: string, milliseconds: number) {
   });
 }
 
-const MONEY = ["[data-testid=balance]", "[data-testid=buy-tokens]"];
+const MONEY = ["[data-testid=balance]", "[data-testid=buy-tokens]", "[data-testid=history]"];
 
 /** On a phone nothing is wider than the page, and the page has the whole screen: the menu stands above it. */
 async function fitsAPhone(page: Page) {
@@ -642,18 +644,43 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const returned = page.getByTestId("returned");
   await expect(balance).toHaveText("12.5 GRID");
   await page.getByRole("button", { name: "200 GRID" }).click();
-  await expect(page.getByTestId("buy-tokens")).toContainText("200 GRID for $16.00");
+  const buy = page.getByTestId("buy-tokens");
+  await expect(buy).toContainText("200 GRID for $16.00");
+  await expect(buy).toContainText("This is a test: no real money moves.");
   await forCustomers(page, MONEY);
+
+  // A wrong number has its sentence while he types, and a thousand is one however he writes it.
+  const units = page.getByLabel(/How many GRID/);
+  for (const wrong of ["0", "abc", "1.5", "99999999"]) {
+    await units.fill(wrong);
+    await expect(units).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#tokens-error")).not.toBeEmpty();
+    await expect(page.locator("#tokens-sum")).toBeEmpty();
+  }
+  await forCustomers(page, MONEY);
+  for (const thousand of ["1,000", "1 000", "1000"]) {
+    await units.fill(thousand);
+    await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
+    await expect(units).not.toHaveAttribute("aria-invalid", "true");
+  }
+  await page.getByRole("button", { name: "200 GRID" }).click();
+
+  // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
+  const sign = (await page.getByTestId("sign").innerText()).trim();
+  expect(sign).toBe(`ioGrid balance ${`${ws.slice(0, 4)}-${ws.slice(4, 8)}`.toUpperCase()}`);
+  await expect(buy).toContainText(`Ping's page will say: ${sign}.`);
   await page.getByRole("button", { name: "Pay $16.00" }).click();
   await page.waitForURL(`${grid.ping.url}/pay/*`);
+  await expect(page.getByText(`from ${sign}`)).toBeVisible();
 
   // It does not work the first time. The payment stays open, and nothing says that it is over.
   await page.getByRole("button", { name: "Pay, but it fails" }).click();
   await page.waitForURL(`${grid.ping.url}/pay/*failed`);
   await page.getByRole("link", { name: "Back without paying" }).click();
-  await expect(returned).toContainText("Your payment is being confirmed");
+  await expect(returned.getByRole("heading", { name: "Not paid yet" })).toBeVisible();
   await expect(returned).toHaveAttribute("data-state", "waiting");
-  await expect(returned.getByRole("progressbar")).toBeVisible();
+  await expect(returned).not.toContainText("being confirmed");
+  await expect(returned.getByRole("progressbar", { name: "Time left to pay" })).toBeVisible();
   await expect(balance).toHaveText("12.5 GRID");
   expect(await credit(ws)).toBe(12.5);
   await forCustomers(page, ["[data-testid=returned]"]);
@@ -661,12 +688,15 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   // He pays the same one after all: one purchase, and its tokens once.
   await returned.getByRole("link", { name: "Continue to the payment" }).click();
   await page.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(returned).toContainText("200 GRID are in your balance");
+  await expect(returned).toContainText("200 GRID were added. You have 212.5 GRID.");
   const back = new URL(page.url());
   expect([...back.searchParams.keys()].sort()).toEqual(["payment", "topup", "workspace"]);
   await expect(balance).toHaveText("212.5 GRID");
-  await expect(page.getByTestId("top-up")).toHaveCount(1);
-  await expect(newest(page)).toContainText("It was a test payment: nobody was charged.");
+  await expect(returned).toContainText("It was a test payment: nobody was charged.");
+  await expect(returned.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/customer/phones?workspace=${ws}`);
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
+  await expect(page.getByTestId("line").filter({ hasText: "Tokens bought" })).toHaveCount(1);
+  await expect(newest(page)).toContainText("Tokens bought with a test payment for $16.00");
   expect(await credit(ws)).toBe(212.5);
   await forCustomers(page, ["[data-testid=returned]", ...MONEY]);
 
@@ -719,7 +749,7 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await expect(returned).toHaveAttribute("data-state", "checking");
   expect(await credit(ws)).toBe(207.5);
   await at(payment, "clear");
-  await expect(returned).toContainText("10 GRID are in your balance", { timeout: 20_000 });
+  await expect(returned).toContainText("10 GRID were added", { timeout: 20_000 });
   expect(await credit(ws)).toBe(217.5);
 
   // He pays and closes the page.
@@ -734,14 +764,15 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await at(payment, "back");
   expect(await credit(ws)).toBe(217.5);
   await page.goto(billingPage());
-  await expect(newest(page)).toHaveAttribute("data-state", "taken_back");
-  await expect(newest(page)).toContainText("10 GRID were taken out of your balance");
+  await expect(newest(page)).toContainText("Payment given back to you");
+  await expect(newest(page)).toContainText("10 GRID");
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
 
   // He comes back without paying, and later his time is over.
   payment = await order(page, 10);
   await page.getByRole("link", { name: "Back without paying" }).click();
-  await expect(newest(page)).toContainText("Not paid yet");
-  await expect(newest(page).getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", new RegExp(payment));
+  await expect(returned).toContainText("Not paid yet");
+  await expect(returned.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", new RegExp(payment));
   await at(payment, "expire");
   await expect(returned).toContainText("Not paid in time", { timeout: 20_000 });
   expect(await credit(ws)).toBe(217.5);
@@ -759,8 +790,9 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   payment = await order(page, 10);
   await at(payment, "cancel");
   await page.goto(billingPage());
-  await expect(newest(page)).toContainText("Given up");
-  await expect(newest(page)).toContainText("Nothing was charged.");
+  await expect(newest(page)).toContainText("Tokens bought"); // the list is there
+  await expect(returned).toHaveCount(0);
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
 
   // Another amount than the price arrives: a person looks at it, and nothing is added by itself.
   payment = await order(page, 10);
@@ -769,6 +801,62 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await expect(returned).toContainText("Another amount than the price has arrived.");
   expect(await credit(ws)).toBe(237.5);
   await forCustomers(page, ["[data-testid=returned]", ...MONEY]);
+});
+
+test("a buyer cancels an order, and money that comes after all is still his", async () => {
+  const { page, workspace: ws } = first;
+  const returned = page.getByTestId("returned");
+  const payment = await order(page, 10);
+  await page.getByRole("link", { name: "Back without paying" }).click();
+  await expect(returned).toContainText("Not paid yet");
+  const way = page.url();
+
+  // He opens another page first: the order stands there on top of the list.
+  await page.goto(billingPage());
+  await expect(returned.or(newestOrder(page))).toContainText("Not paid yet");
+
+  // While the services do not answer nothing changes, and the page says so.
+  await page.goto(way);
+  await grid.gateway.stop();
+  await returned.getByRole("button", { name: "Cancel this order" }).click();
+  await expect(returned.getByRole("alert")).toContainText("nothing has changed");
+  await grid.gateway.start();
+  await returned.getByRole("button", { name: "Cancel this order" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged." })).toBeVisible();
+  await expect(returned).toHaveCount(0);
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
+  await forCustomers(page, MONEY);
+  expect(await credit(ws)).toBe(237.5);
+  await page.goto(billingPage());
+  await expect(page.getByTestId("history")).toBeVisible();
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
+
+  await pays(payment);
+  await expect.poll(() => credit(ws)).toBe(247.5);
+  await page.goto(way);
+  await expect(returned).toContainText("10 GRID were added. You have 247.5 GRID.");
+  await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
+});
+
+test("back on a device without a session, the page names the payment and no order", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const [some] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
+  const texts: string[] = [];
+  for (const topup of [some!.id, crypto.randomUUID()]) {
+    const way = `/customer/billing?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
+    await page.goto(`${grid.webUrl}${way}`);
+    await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
+    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    const main = page.locator("main");
+    await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
+    texts.push(await main.innerText());
+  }
+  // The same words for an order that exists and for one that does not.
+  expect(texts[0]).toBe(texts[1]);
+  expect(texts[0]).not.toMatch(/\d|GRID\b|private beta|not paid yet|cancelled/);
+  await forCustomers(page, ["main"]);
+  await context.close();
 });
 
 test("a second person buys for himself, and sees nothing of the first one's purchases", async () => {
@@ -784,10 +872,11 @@ test("a second person buys for himself, and sees nothing of the first one's purc
 
   await order(page, 10);
   await page.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(page.getByTestId("returned")).toContainText("10 GRID are in your balance");
-  await expect(page.getByTestId("top-up")).toHaveCount(1);
+  await expect(page.getByTestId("returned")).toContainText("10 GRID were added. You have 10 GRID.");
+  await expect(page.getByTestId("top-up")).toHaveCount(0);
+  await expect(page.getByTestId("line")).toHaveCount(1);
   expect(await credit(ws)).toBe(10);
-  expect(await credit(first.workspace)).toBe(237.5);
+  expect(await credit(first.workspace)).toBe(247.5);
 });
 
 test("without Ping nothing is sold, and the page says so", async () => {
@@ -828,7 +917,7 @@ test("an operator settles what is no credit by itself", async () => {
   await book.getByLabel("Reason").fill("the top-up was lost");
   await book.getByRole("button").click();
   await expect(waiting).toHaveCount(0);
-  expect(await credit(ws)).toBe(267.5);
+  expect(await credit(ws)).toBe(277.5);
 
   await admin.goto(grid.adminUrl);
   const alarms = admin.getByRole("region", { name: "Alarms" });
