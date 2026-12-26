@@ -1877,16 +1877,24 @@ fn loses_from(mac: &Mac, word: &str, cut: &str) {
 }
 
 // After a short end nothing more comes at all. With a long one the machine waits for answers, and
-// the customer would pay until his time limit.
+// the customer would pay until his time limit. So it would be when something that he has left behind
+// keeps the streams open, and when all is lost that may be on the way while his command still talks.
 #[tokio::test]
 async fn an_end_that_is_lost_is_not_the_fault_of_the_customer() {
-    for (more, cut) in [("", ""), ("; seq 1 15000", ""), ("; seq 1 15000", "half")] {
+    for (before, more, cut) in [
+        ("", "", ""),
+        ("", "; seq 1 15000", ""),
+        ("", "; seq 1 15000", "half"),
+        ("sleep 60 & ", "", ""),
+        ("", "; seq 1 60000", ""),
+    ] {
         let mac = Mac::new();
         loses_from(&mac, "the-last-words", cut);
-        let command = format!("echo work; sleep 0.3; echo the-last-words{more}");
+        let command = format!("echo work; {before}sleep 0.3; echo the-last-words{more}");
         let service = Service::new(vec![build(ONE, &command)]).await;
         let _program = mac.start(RunnerKind::Tart, &service);
-        let end = service.end_of(ONE).await;
+        let end = tokio::time::timeout(Duration::from_secs(15), service.end_of(ONE)).await;
+        let end = end.unwrap_or_else(|_| panic!("no end: {command}"));
         assert_eq!(
             (&end["exit_code"], &end["failure"]),
             (&json!(-1), &json!("machine")),
@@ -1894,6 +1902,44 @@ async fn an_end_that_is_lost_is_not_the_fault_of_the_customer() {
         );
         let note = end["note"].as_str().unwrap();
         assert!(note.contains("was lost: a part of what"), "{note}");
+    }
+}
+
+// The end came whole. What something says that he has left behind changes nothing of it.
+#[tokio::test]
+async fn an_end_that_is_known_stays_so_when_something_later_is_lost() {
+    let mac = Mac::new();
+    loses_from(&mac, "the-last-words", "");
+    let command = "(sleep 0.5; echo the-last-words; sleep 0.6; echo more) >&2 & echo good; exit 6";
+    let service = Service::new(vec![build(ONE, command)]).await;
+    let _program = mac.start(RunnerKind::Tart, &service);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["exit_code"], 6, "{end}");
+    let log = service.seen().log.clone();
+    assert!(log.contains("stdout: good\n"), "{log}");
+    assert!(
+        log.contains("stdout: [iogrid] a part of what came after the end"),
+        "{log}"
+    );
+}
+
+// `kill 0` reaches all that runs in the group of the build, but not the shell that says how it ended.
+// The bash of macOS ends well after a signal in its own `trap`, a newer one by the signal.
+#[tokio::test]
+async fn an_end_that_the_build_makes_for_its_whole_group_is_its_own() {
+    for (command, codes) in [
+        ("trap 'kill 0' EXIT; sleep 60 & echo good", [0, 143]),
+        ("echo good; sh -c 'kill -TERM $PPID'; sleep 5", [143, 143]),
+    ] {
+        let mac = Mac::new();
+        let service = Service::new(vec![build(ONE, command)]).await;
+        let _program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        let code = end["exit_code"].as_i64().unwrap();
+        assert!(codes.contains(&code), "{command}: {end}");
+        assert!(!end.to_string().contains("ended the shell"), "{end}");
+        let log = service.seen().log.clone();
+        assert!(log.contains("stdout: good\n"), "{log}");
     }
 }
 

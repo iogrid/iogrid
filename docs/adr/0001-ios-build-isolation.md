@@ -788,19 +788,23 @@ of the two streams, came whole; in the two with macOS also 1.4 MB three times an
 reads slowly. Without the repair the same machine with macOS 15 lost 1.4 MB in 3 of 3 tries.
 
 The command has a process group of its own. Some builds end all that they have started with a
-signal to their group, and `flow.pl` has to live on to say how they ended.
+signal to their group, and `flow.pl` has to live on to say how they ended. The shell around the
+script is in that group too: it hears such a signal and goes on.
 
 It ends only when it has read the last answer. In a machine with macOS 26 the program of Tart
 (0.14.1) took an answer that came after the end of a command for a fault, `tart exec` ended with 1
 instead of the command's code (MEASURED, 1 of 7 cases), and what was not passed on yet may be lost.
 
 **When something is lost all the same.** A piece that is missing shows as soon as the next one
-comes. After the last one none comes: so when the command is over and no answer has come for 10 s,
+comes. After the last one none comes. So when no answer has come for 10 s and the command is over,
+also if something that it has left behind keeps the streams open, or when nothing more may leave,
 `flow.pl` sends one more, for the sum alone and as long as a piece can be. It fills what is missing
 of another one, and then the sum is wrong. A Mac that is only slow, as while it sends a file on,
 takes it later and goes on; to give up after a time in the machine would have ended that upload.
 For the last 16 KB the machine waits for no answer, so there the Mac looks itself: a shell that ended
 well has said its code before, and a file has the size that was said.
+Once the code has come it stays, whatever is lost after it. Lines that something says which the build
+has left behind can then be missing, and the log does not always say so.
 
 A loss is the fault of this Mac, also while the customer's own command runs, and he does not pay for
 it. A file is read again from its beginning, also when nothing of it comes for 30 s or the connection

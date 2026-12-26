@@ -25,9 +25,11 @@ use crate::mac::{self, Tools};
 
 /// The end of a script is a line of its own with a random word (`$0`) and the
 /// exit code. `tart exec` also ends with 1 when it loses the VM, so without that
-/// line nobody knows how the script ended.
+/// line nobody knows how the script ended. A script that ends its whole group (`kill 0`)
+/// must not end this shell too. The shell in brackets does not take the `trap` over.
 const VM_SHELL: &str = r#"script="$(cat)"; exec </dev/null
 mkdir -p "$HOME/build" && cd "$HOME/build" || exit 1
+trap : HUP INT TERM
 ( eval "$script" ); printf '\n%s %s\n' "$0" "$?""#;
 
 /// On the Mac itself nothing deletes what a script leaves running. So standard
@@ -417,7 +419,12 @@ async fn read_output(
                     out = None;
                 } else if let Some(pieces) = &mut pieces {
                     if !pieces.feed(chunk, |is_err, part| said.take(is_err, part)) {
-                        return Err(LOST.into());
+                        if said.code.is_none() {
+                            return Err(LOST.into());
+                        }
+                        // How the script ended came whole, and that stays so.
+                        (said.line)("stdout", LOST_AFTER_END.as_bytes());
+                        break;
                     }
                 } else {
                     said.take(false, chunk);
@@ -494,6 +501,10 @@ impl<L: FnMut(&'static str, &[u8])> Said<'_, L> {
 /// the customer.
 pub(crate) const LOST: &str =
     "a part of what the virtual machine said was lost on the way to this Mac";
+
+/// A line for the log, when that happens to what something says that the script has left behind.
+const LOST_AFTER_END: &str =
+    "[iogrid] a part of what came after the end of the build was lost on the way to this Mac";
 
 /// Takes apart what `flow.pl` has made of the two streams of its command: pieces with a
 /// head, which has the stream, the length and a sum over all until there.
@@ -735,6 +746,45 @@ mod tests {
         perl.stdin(Stdio::piped()).stdout(Stdio::piped());
         perl.stderr(Stdio::piped()).process_group(0);
         spawn(&mut perl).unwrap()
+    }
+
+    // A Mac that sends a file on answers late. It is asked each time that nothing more may leave, and gets
+    // every byte and the code all the same. A command that only says nothing is not asked for.
+    #[tokio::test]
+    async fn a_slow_mac_is_asked_and_gets_every_byte() {
+        let mut perl = flow("sleep 1.6; seq 1 40000; seq 1 40000; exit 3");
+        let (mut stdin, mut stdout) = (perl.stdin.take().unwrap(), perl.stdout.take().unwrap());
+        stdin.write_all(&[0]).await.unwrap();
+        let (mut all, mut kinds, mut chunk) = (Vec::new(), Vec::new(), vec![0; 65536]);
+        let (mut at, mut answered) = (0, 0);
+        loop {
+            let n = tokio::time::timeout(Duration::from_secs(10), stdout.read(&mut chunk)).await;
+            let n = n.expect("it stands still").unwrap();
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&chunk[..n]);
+            while let Some(&[kind, l0, l1, l2, l3]) = all[at..].first_chunk::<5>() {
+                let next = at + 9 + u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+                if next > all.len() {
+                    break;
+                }
+                at = next;
+                kinds.push(kind);
+                if kind == b'-' {
+                    let now = all.len() / ANSWERED;
+                    let answers = vec![b'+'; now - answered];
+                    stdin.write_all(&answers).await.unwrap();
+                    answered = now;
+                }
+            }
+        }
+        assert_eq!(kinds[0], b'o');
+        assert!(kinds.iter().filter(|k| **k == b'-').count() >= 3);
+        let mut said = 0;
+        assert!(Pieces::default().feed(&all, |_, part| said += part.len()));
+        assert_eq!(said, 457_788);
+        assert_eq!(perl.wait().await.unwrap().code(), Some(3));
     }
 
     // `trap` and `kill 0` are how some builds end what they have started.

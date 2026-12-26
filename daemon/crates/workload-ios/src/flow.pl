@@ -33,6 +33,7 @@ my $sum   = 0;
 my $text  = '';    # what the command has to read and has not read yet
 my $whole = 0;     # nothing more comes for it to read
 my $asked = 0;
+my $over;          # how the command has ended, once that is known
 
 sub pass {
     my ($kind, $bytes) = @_;
@@ -48,13 +49,18 @@ while ($says->count || $in || $way >= $unit) {
     my ($ready, $takes) = IO::Select->select(
         IO::Select->new(\*STDIN, $way < $most ? $says->handles : ()),
         length $text ? IO::Select->new($in) : undef,
-        undef, $says->count || $asked ? undef : $long
+        undef, $asked ? undef : $long
     );
-    # The command is over, and no answer comes. When the last of it is lost, nothing would tell the Mac so. One piece
-    # more does: it fills what is missing of another one, and then the sum is wrong. A Mac that is only slow, as with an
-    # upload, takes it later and goes on.
-    if (!$ready && !$says->count) {
-        pass('-', "\0" x 16384) unless $asked++;
+    # For a while nothing has come, no answer either. When what was sent last is lost, nothing would tell the Mac so.
+    # One piece more does: it fills what is missing of another one, and then the sum is wrong. A Mac that is only slow,
+    # as with an upload, takes it later and goes on. It is time for it when nothing more may leave, and when the command
+    # is over, also if something that it has left behind keeps its streams open. A command may be quiet as long as it likes.
+    if (!$ready) {
+        $over = $? if !defined $over && waitpid($command, 1) == $command;    # 1: it does not wait
+        if (!$asked && ($way >= $most || !$says->count || defined $over)) {
+            $asked = 1;
+            pass('-', "\0" x 16384);
+        }
         next;
     }
     # The command may talk before it reads. So nobody waits for it: 512 bytes always go at once.
@@ -73,6 +79,7 @@ while ($says->count || $in || $way >= $unit) {
                 $got   = substr($got, $end + 1);
             }
             $way -= $unit * length $got;
+            $asked = 0 if $way < $most && $says->count;    # there may be another time for it
             next;
         }
         my $room = $most - $way;
@@ -89,5 +96,8 @@ while ($says->count || $in || $way >= $unit) {
         undef $in;
     }
 }
-waitpid($command, 0);
-exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+if (!defined $over) {
+    waitpid($command, 0);
+    $over = $?;
+}
+exit($over & 127 ? 128 + ($over & 127) : $over >> 8);
