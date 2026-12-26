@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { lineName } from "@/app/customer/billing/history";
+import { lineName, lineTitle } from "@/app/customer/billing/history";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { useInSight, useMe } from "@/components/layout/frame";
 import {
@@ -543,8 +543,6 @@ const Together = () => (
   </Section>
 );
 
-const words: Record<string, string> = { topup: "Payment", grant: "Present", earned: "Mac", storage: "Phones" };
-
 /** The last five lines of the books. What is not in them yet is not here. */
 function Last({ read, href }: { read: Wallet; href: string }) {
   const lines = read.balance?.books.lines ?? [];
@@ -553,7 +551,7 @@ function Last({ read, href }: { read: Wallet; href: string }) {
     id: String(l.id),
     amount: BigInt(l.amount),
     then: null,
-    title: words[l.kind] ?? (l.phone ? "Phone" : "Build"),
+    title: lineTitle(l),
     more: lineName(l),
     when: when(l.at),
   }));
