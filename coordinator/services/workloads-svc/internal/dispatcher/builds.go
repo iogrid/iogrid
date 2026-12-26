@@ -447,6 +447,9 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 	known := map[string]bool{}               // images about which nothing older matters
 	notBegun := map[string]map[string]bool{} // builds by image
 	for _, a := range last {
+		if a.LastSeenAt.IsZero() {
+			continue // the Mac was away and never had it, which says nothing about the image
+		}
 		if known[a.Image] || !a.Began() && (a.LatestStatus == store.StatusDispatched || a.LatestStatus == store.StatusCancelled) {
 			continue // or it says nothing
 		}
@@ -867,7 +870,11 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		until := w.SubmittedAt.Add(PlaceWithin)
 		why := fmt.Sprintf("no %s picked the build up within %s; it never started, submit it again", w.Host(), PlaceWithin)
 		if again := w.GivenBackAt.Add(WaitAgain); !w.GivenBackAt.IsZero() {
-			why = "a " + w.Host() + " had the build and could not finish it, and since then no other one has picked it up; submit it again"
+			did := "finish"
+			if w.GivenBack == 0 {
+				did = "begin"
+			}
+			why = "a " + w.Host() + " had the build and could not " + did + " it, and since then no other one has picked it up; submit it again"
 			if again.After(until) {
 				until = again
 			}
@@ -895,6 +902,7 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 	if !begun && a.LastSeenAt.Equal(a.DeliveredAt) && min(sweeping, now.Sub(a.DeliveredAt)) >= AskAgainWithin {
 		why := fmt.Sprintf("the %s has not been heard of since it was given the build", w.Host())
 		if giveBack(w, a, begun, why, now) {
+			a.LastSeenAt = time.Time{}
 			return a, why
 		}
 	}

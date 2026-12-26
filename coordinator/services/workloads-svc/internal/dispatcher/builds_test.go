@@ -565,6 +565,67 @@ func TestBuild_HandedToAMacThatHasGone(t *testing.T) {
 	}
 }
 
+// A lid that is closed again and again says nothing about the images of that Mac: it gets the next build when it is there. One that says
+// itself that it cannot begin has to rest as before, also if the lid was closed in between.
+func TestQueue_AMacThatWasAwayNeedsNoRest(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	e.sweep(d)
+	e.elapsed = time.Hour
+	away := func() {
+		t.Helper()
+		w := e.submit(d)
+		e.take(d, "mac-1", w)
+		e.elapsed += AskAgainWithin
+		e.sweep(d)
+		if got := e.want(w, store.StatusQueued); got.NotBegun != 1 {
+			t.Fatalf("not begun %d times", got.NotBegun)
+		}
+		if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range restAfter + 1 {
+		away()
+	}
+	for i := range restAfter {
+		w := e.submit(d)
+		a := e.take(d, "mac-1", w)
+		e.elapsed += time.Second
+		e.giveBack(d, a, true)
+		if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			away()
+		}
+	}
+	last := e.submit(d)
+	e.nothing(d, "mac-1")
+	e.take(d, "mac-2", last)
+}
+
+// What a customer reads when nobody takes his build again: a Mac that never began it has not tried to finish it.
+func TestBuild_SaysWhetherItHadBegun(t *testing.T) {
+	for _, begun := range []bool{false, true} {
+		e := newBuildEnv(t)
+		d := e.replica()
+		w := e.submit(d)
+		a := e.take(d, "mac-1", w)
+		if begun {
+			e.report(d, a, store.StatusRunning)
+		}
+		e.giveBack(d, a, true)
+		e.sweep(d)
+		e.elapsed += max(PlaceWithin, WaitAgain) + time.Second
+		e.sweep(d)
+		got := e.want(w, store.StatusRejected)
+		if want := map[bool]string{false: "could not begin it", true: "could not finish it"}[begun]; !strings.Contains(got.Result.Note, want) {
+			t.Errorf("begun=%v: %q, want %q", begun, got.Result.Note, want)
+		}
+	}
+}
+
 // Macs that take a build and are never heard of again do not pass it round for ever: after some of them the old limit holds.
 func TestBuild_HandedToMacsThatGoEachTime(t *testing.T) {
 	e := newBuildEnv(t)

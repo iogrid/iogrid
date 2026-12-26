@@ -333,7 +333,8 @@ type Assignment struct {
 	// the build may be handed to another provider (#843).
 	DeliveredAt time.Time
 	// LastSeenAt is the provider's last sign of life (poll or status report)
-	// while this attempt was live.
+	// while this attempt was live. Zero in one that was taken back because nothing was
+	// ever heard of it.
 	LastSeenAt time.Time
 }
 
