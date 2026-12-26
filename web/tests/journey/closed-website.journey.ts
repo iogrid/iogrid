@@ -254,7 +254,7 @@ test("he signs out at once, and is outside", async () => {
   const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
   await page.goto(`${grid.webUrl}/balance`);
   await page.getByRole("link", { name: /^You, / }).click();
-  await expect(page.getByRole("region", { name: "How I sign in" })).toContainText(AGENT);
+  await expect(page.locator("section", { has: page.getByRole("heading", { name: "How I sign in" }) })).toContainText(AGENT);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "A phone in your browser." })).toBeVisible();
   await expect(page).toHaveURL(`${grid.webUrl}/`);
