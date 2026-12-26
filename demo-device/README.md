@@ -237,7 +237,7 @@ the order each time. An app with another signature than the one in the data is r
 its maker, by their names; without `Library/Caches` and `tmp`, which iOS itself empties. Not the permissions that the app was given (camera, notifications), no
 photos and nothing of Safari. The iPhone under it is another one each time. The keychain goes in while the phone is off, because iOS holds it open
 afterwards; the rest when the app is installed, before it is opened for the first time and while the phone stands still, so that no widget of the app
-goes on beside it. The phone of its owner (recipe `iphone-2`) has the same for each of his apps, for Safari and for the files on this iPhone, and what belongs to
+goes on beside it. iOS's keeper of settings begins anew then, for it would go on with those that it has read before. The phone of its owner (recipe `iphone-2`) has the same for each of his apps, for Safari and for the files on this iPhone, and what belongs to
 the phone itself: the order of its home screen, its settings, bookmarks, photos, answers to the questions of apps, contacts and calendar. A phone that was kept in
 that way stays so when it is locked again, and carries along what it does not show; an app that is not in the order any more loses its data.
 So an opening needs no second start of the phone. All programs of a simulated iPhone are children of its `launchd_sim`: that they stand

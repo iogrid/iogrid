@@ -202,7 +202,8 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 			return false, errors.New("An application bundle was not found at the provided path.")
 		}
 		at := d.programOf(id)
-		return false, errors.Join(os.MkdirAll(at, 0o755), os.WriteFile(filepath.Join(at, "id"), []byte(id), 0o600), d.gives("Data/Application", id), d.gives("Shared/AppGroup", "group.shop"))
+		return false, errors.Join(os.MkdirAll(at, 0o755), os.WriteFile(filepath.Join(at, "id"), []byte(id), 0o600), d.gives("Data/Application", id), d.gives("Shared/AppGroup", "group.shop"),
+			d.isAsked())
 	case "get_app_container":
 		id, kind := args[3], args[4]
 		home := d.folderOf("Data/Application", id)

@@ -218,6 +218,10 @@ func (d device) hasLeft() (pid int, err error) {
 
 // saysSettings is what iOS answers for a file without its ending: what it has in its memory, for the app or a shared folder.
 func (d device) saysSettings(file string) error {
+	if has, err := os.ReadFile(d.hasRead(filepath.Base(file))); err == nil {
+		fmt.Print(string(has))
+		return nil
+	}
 	home, groups := d.containers()
 	folder, memory, answer := home, "settings in memory", os.Getenv("STAND_IN_ANSWER")
 	if name := filepath.Base(file); name != "com.example.shop" {
@@ -233,8 +237,7 @@ func (d device) saysSettings(file string) error {
 	if filepath.Dir(file) != filepath.Join(folder, "Library/Preferences") {
 		return errors.New("Domain " + file + " does not exist")
 	}
-	its, _ := d.ofPhone()
-	if !slices.ContainsFunc(its, func(one process) bool { return keepsSettings(one.command) && alive(one.pid) }) {
+	if d.settingsProgram() == 0 {
 		return errors.New("nobody has them in his memory any more")
 	}
 	switch answer {
@@ -249,6 +252,31 @@ func (d device) saysSettings(file string) error {
 		fmt.Print(answer)
 		return nil
 	}
+}
+
+// settingsProgram is the one that has them in its memory.
+func (d device) settingsProgram() int {
+	its, _ := d.ofPhone()
+	for _, one := range its {
+		if keepsSettings(one.command) && alive(one.pid) {
+			return one.pid
+		}
+	}
+	return 0
+}
+
+// hasRead is what this program has in its memory of an app or a shared folder because somebody has asked it. The next one knows nothing of it.
+func (d device) hasRead(name string) string {
+	return d.beside(fmt.Sprintf("settings of %s in the memory of %d", name, d.settingsProgram()))
+}
+
+// isAsked: STAND_IN_ASKED are apps and shared folders whose settings somebody wants as soon as an app is in, before the data comes. They are
+// the ones of a new phone.
+func (d device) isAsked() (all error) {
+	for _, name := range strings.Fields(os.Getenv("STAND_IN_ASKED")) {
+		all = errors.Join(all, os.WriteFile(d.hasRead(name), []byte(`<plist version="1.0"><dict><key>new</key><true/></dict></plist>`), 0o600))
+	}
+	return all
 }
 
 func (d device) writesSettings() error {
