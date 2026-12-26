@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,11 @@ import (
 
 const iconList = "Library/SpringBoard/IconState.plist"
 
+// iconsToCome is where iOS notes at its start which places it keeps for apps that are not there yet: here all of his, they come after it. It
+// does so only when there is no such note. With the one of the last time his apps lose their places and come onto a page of their own (measured
+// with iOS 26.5), so that one goes, also out of the data of phones that were saved with it.
+const iconsToCome = "Library/SpringBoard/DesiredIconState.plist"
+
 // besideHis are the apps of iOS that a new phone has behind his. iOS adds the others by itself.
 var besideHis = []string{"com.apple.Preferences", "com.apple.mobileslideshow", "com.apple.DocumentsApp", "com.apple.mobilecal"}
 
@@ -28,6 +34,9 @@ const onePage = 24 // icons, on an iPhone 17
 func (p *phone) arranges(ctx context.Context) error {
 	if !filepath.IsAbs(p.data) {
 		return errors.New("simctl does not say where the phone has its data")
+	}
+	if err := os.Remove(filepath.Join(p.data, iconsToCome)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	file := filepath.Join(p.data, iconList)
 	if b := p.keeps; b != nil && b.file != "" && slices.Contains(b.head.Own, "home-screen") {

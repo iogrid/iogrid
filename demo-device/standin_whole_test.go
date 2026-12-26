@@ -142,8 +142,38 @@ func (d device) begins() error {
 			return err
 		}
 	}
+	if err := d.keepsPlaces(icons, filepath.Join(d.data, iconsToCome)); err != nil {
+		return err
+	}
 	return errors.Join(os.MkdirAll(filepath.Join(d.data, "Library/Preferences"), 0o755), os.MkdirAll(filepath.Join(d.data, "Media/DCIM"), 0o755),
 		d.gives("Data/Application", safari))
+}
+
+// keepsPlaces is what iOS does at its start with the places of apps that are not there: it notes them. With a note of before it does not, and
+// they lose them.
+func (d device) keepsPlaces(icons, note string) error {
+	raw, err := os.ReadFile(icons)
+	if err != nil {
+		return err
+	}
+	var list map[string]any
+	if json.Unmarshal(raw, &list) != nil { // not one of ours
+		return nil
+	}
+	if _, err := os.Stat(note); err != nil {
+		return os.WriteFile(note, raw, 0o600)
+	}
+	there := d.installed()
+	for i, page := range list["iconLists"].([]any) {
+		list["iconLists"].([]any)[i] = slices.DeleteFunc(page.([]any), func(icon any) bool {
+			app, is := icon.(string)
+			return is && strings.Contains(app, ".") && !strings.HasPrefix(app, "com.apple.") && !slices.Contains(there, app)
+		})
+	}
+	if raw, err = json.Marshal(list); err != nil {
+		return err
+	}
+	return os.WriteFile(icons, raw, 0o600)
 }
 
 func (d device) installed() (all []string) {
