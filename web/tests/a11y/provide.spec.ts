@@ -18,6 +18,7 @@ import { signIn } from "../session";
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
  *   - /onboard (signed in; before and after the command is made, light
  *     and dark)
+ *   - /connect (a Mac that joins without the Terminal, step by step)
  *   - the pages of an owner of machines (signed in; light and dark, and
  *     on a mobile)
  *
@@ -142,6 +143,51 @@ for (const colorScheme of ["light", "dark"] as const) {
       { timeout: 10_000 },
     );
     await scan(page, `onboard with the machine, ${colorScheme}`);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`WCAG 2.2 AA — /connect, ${colorScheme}`, async ({ page, context }) => {
+    const mac = `v=1&s=${"0f".repeat(32)}&name=Mac+mini&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=60`;
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto("/connect");
+    await scan(page, `connect without a Mac, ${colorScheme}`);
+    await page.goto(`/connect#${mac}`);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Sign in to connect Mac mini" })).toBeVisible();
+    await scan(page, `connect without a session, ${colorScheme}`);
+
+    await signIn(context, { id: "00000000-0000-4000-8000-0000000000aa", email: "alice@example.com" });
+    await page.route("**/api/v1/provide/pairing-tokens/the-id", (r) => r.fulfill({ json: { state: "waiting" } }));
+    await page.route("**/api/v1/provide/pairing-tokens", (r) =>
+      r.fulfill({ status: 201, json: { id: "the-id", token: "t", expires_at: "2026-01-01T10:29:00Z", expires_in: 1800 } }),
+    );
+    await page.goto("/connect");
+    // By keyboard alone: switch it on, read what it means, connect.
+    await page.getByRole("switch", { name: "iPhone" }).focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("switch", { name: "iPhone" })).toBeChecked();
+    await expect(page.getByRole("heading", { name: "Before you say yes" })).toBeVisible();
+    await scan(page, `connect, ${colorScheme}`);
+    await context.route("http://127.0.0.1:7777/**", (r) => r.abort("connectionrefused"));
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("switch", { name: "Android" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "terms for owners" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/chrome-error|127\.0\.0\.1:7777/);
+
+    await page.goto("/connect#connected");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Mac mini is connected" })).toBeVisible();
+    await scan(page, `connect, done, ${colorScheme}`);
+
+    // A Mac that cannot do it.
+    await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}`);
+    await page.reload();
+    await expect(page.getByRole("switch", { name: "iPhone" })).toBeDisabled();
+    await scan(page, `connect, a small Mac, ${colorScheme}`);
   });
 }
 

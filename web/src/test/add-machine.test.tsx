@@ -186,7 +186,7 @@ describe("AddMachine", () => {
     for (const words of [
       /Apps of people whom you do not know/,
       /closed virtual machine/,
-      /The command asks you first, and a no leaves all of it off/,
+      /You are asked first, and a no leaves all of it off/,
       /macOS 15 or newer, 16 GB of memory and 90 GB of free space; 125 GB if Xcode is not on it/,
       /0\.425 GRID a minute\. A customer pays 0\.5 GRID per started minute, and 85% of it is yours/,
       /A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing/,
@@ -215,6 +215,35 @@ describe("AddMachine", () => {
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(document.body).toHaveTextContent(/the Mac now prepares itself/);
+  });
+
+  it("offers a file for the Mac first, once there is one", async () => {
+    const file = "https://releases.example/latest/iogrid.pkg";
+    render(<AddMachine initialSystem="mac" installation={IOGRID} macDownload={file} />);
+    expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", file);
+    expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
+    expect(document.body).toHaveTextContent("With the download or the command you accept");
+    // What a Mac needs stands above it.
+    const needs = screen.getByText(/A smaller Mac earns nothing today/);
+    const link = screen.getByRole("link", { name: "Download for Mac" });
+    expect(needs.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The command stays, for whoever wants it, and is the only way elsewhere.
+    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "macOS" }));
+    await click(/get the command/i);
+    expect(screen.getByTestId("install-command")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+  });
+
+  it("says whose the code in the command is", async () => {
+    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    await click(/get the command/i);
+    expect(document.body).toHaveTextContent(
+      /The code in this command is your own: it works once, for 30 minutes \(until .*\)\. Do not pass it on\./,
+    );
   });
 
   it("follows its own command when two are open", async () => {

@@ -11,7 +11,7 @@ const { macos, memory, memoryInUse, withXcode, withoutXcode } = MAC_NEEDS;
 const MAC: Row[] = [
   [
     "What runs on it",
-    "Apps of people whom you do not know: your Mac builds them, or runs them on a phone that a customer uses in the browser. Each one runs in a closed virtual machine, which is deleted afterwards. The command asks you first, and a no leaves all of it off.",
+    "Apps of people whom you do not know: your Mac builds them, or runs them on a phone that a customer uses in the browser. Each one runs in a closed virtual machine, which is deleted afterwards. You are asked first, and a no leaves all of it off.",
   ],
   [
     "What it needs",
@@ -51,7 +51,16 @@ const OTHERS: Row[] = [
  * What an owner agrees to, before he gets the command. Once he has it, the same words fold
  * up, so that the command is the one thing on the page.
  */
-export function Conditions({ system, folded }: { system: SystemId; folded: boolean }) {
+export function Conditions({
+  system,
+  folded,
+  download,
+}: {
+  system: SystemId;
+  folded: boolean;
+  /** Whether there is a file to download too. */
+  download: boolean;
+}) {
   const words = (
     <>
       <dl className="space-y-3">
@@ -75,7 +84,7 @@ export function Conditions({ system, folded }: { system: SystemId; folded: boole
         </details>
       ) : null}
       <p className="mt-3">
-        With the command you accept the{" "}
+        With the {download ? "download or the command" : "command"} you accept the{" "}
         <Link href="/terms#owners" className="underline">
           terms for owners
         </Link>

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
@@ -22,10 +23,44 @@ it("the installer names the same needs and the same share as the website", () =>
   }
 });
 
+// Apple's installer says it before it asks for the password.
+it("the package for a Mac names the same needs", () => {
+  const { macos, memory, withXcode, withoutXcode } = MAC_NEEDS;
+  const script = read("installer/macos/distribution.xml");
+  expect(script).toContain(`memory < ${memory})`);
+  expect(script).toContain(`major < ${macos})`);
+  expect(read("installer/macos/Resources/Welcome.html")).toContain(
+    `an Apple chip, macOS ${macos} or newer, ${memory} GB of memory and ${withXcode.free} GB of free space; ${withoutXcode.free} GB if Xcode is not on it.`,
+  );
+});
+
+// Whoever connects his Mac in the browser says yes to the same thing (/connect).
+it("the page asks for the yes in the words of the question in the Terminal", () => {
+  const text = read("web/public/install/mac").replace(/\s+/g, " ");
+  for (const words of [...OWNER_YES, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false)]) {
+    expect(text).toContain(words);
+  }
+});
+
 it("the program has the same limits", () => {
-  const program = read("daemon/crates/workload-ios/src/lib.rs");
-  expect(program).toContain(`const MEMORY_FOR_ONE: u64 = ${MAC_NEEDS.memory};`);
-  expect(program).toContain(`host.macos_major < ${MAC_NEEDS.macos} =>`);
+  const source = (file: string) => read(`daemon/crates/workload-ios/src/${file}.rs`);
+  const number = (file: string, name: string) =>
+    Number(new RegExp(`const ${name}: \\w+ = (\\d+);`).exec(source(file))?.[1]);
+  const { memory, macos, processors, android, withXcode } = MAC_NEEDS;
+  expect(source("lib")).toContain(`const MEMORY_FOR_ONE: u64 = ${memory};`);
+  expect(source("lib")).toContain(`host.macos_major < ${macos} =>`);
+  expect(number("tart", "FEWEST_CPUS") + number("lib", "CPUS_FOR_THE_OWNER")).toBe(processors);
+
+  // The space, as Images::room_for counts it: what a job needs on the way and 15 GB of the
+  // owner, or what stays and the room for a build.
+  const forABuild = Number(
+    /fn default_ios_min_free_gb\(\) -> u64 \{\s+(\d+)/.exec(read("daemon/crates/core/src/lib.rs"))?.[1],
+  );
+  const free = (file: string) =>
+    Math.max(number(file, "MOST_GB") + number("lib", "RESERVE_GB"), number(file, "GB") + forABuild);
+  expect([free("android"), number("android", "GB")]).toEqual([android.free, android.taken]);
+  expect([free("make"), number("make", "GB")]).toEqual([withXcode.free, withXcode.taken]);
+  expect(ANDROID_TAKES).toContain("Rosetta");
 });
 
 it("a minute of the owner is his share of what the customer pays", () => {

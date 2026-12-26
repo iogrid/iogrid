@@ -101,9 +101,15 @@ export const MAC_NEEDS = {
   memory: 16,
   /** Of the memory, while a build or a phone runs. */
   memoryInUse: 8,
-  /** Free space at the start, and what stays taken: with an Xcode of its own, and without. */
-  withXcode: { free: 90, taken: 50 },
-  withoutXcode: { free: 125, taken: 85 },
+  /** Every Mac with an Apple chip has them; a virtual one may not. */
+  processors: 6,
+  /**
+   * Free space at the start, what stays taken, and what is downloaded once: with an Xcode of
+   * its own, and without.
+   */
+  withXcode: { free: 90, taken: 50, loaded: 36 },
+  withoutXcode: { free: 125, taken: 85, loaded: 69 },
+  android: { free: 48, taken: 8 },
 } as const;
 
 /** The one sentence on limits: none of the program's settings holds customers' traffic back. */

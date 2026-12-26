@@ -1,0 +1,474 @@
+"use client";
+
+import * as React from "react";
+import type { Route } from "next";
+import Link from "next/link";
+import { Check, Loader2 } from "lucide-react";
+import { signOut } from "next-auth/react";
+
+import { Button } from "@/components/ui/button";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
+import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { ApiError, browserApi } from "@/lib/api";
+import {
+  type Choice,
+  doorOf,
+  keep,
+  kept,
+  readThisMac,
+  type ThisMac,
+  type Visit,
+  VISIT_MS,
+  whyNever,
+} from "@/lib/this-mac";
+import type { PairingToken } from "@/lib/types";
+import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
+
+/** The sign-in page, which leads back here. */
+const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
+/** A browser that has not left the page by then does not leave it any more. */
+const LEAVES_MS = 10_000;
+
+const title = "mt-6 break-words text-3xl font-bold focus:outline-none";
+const box = "rounded-md border border-border bg-card p-4 text-sm";
+
+/**
+ * Connects the Mac at which somebody sits with his account, and asks what it may do for
+ * others. The answer goes to the Mac itself, over his browser (lib/this-mac.ts): a link that
+ * somebody else has made leads to no Mac.
+ */
+export function ConnectMac({
+  account,
+  leave = (address) => window.location.assign(address),
+}: {
+  /** Whose session this is, or null. */
+  account: string | null;
+  leave?: (address: string) => void;
+}) {
+  /** undefined: not looked yet, for the server sees nothing of it. */
+  const [visit, setVisit] = React.useState<Visit | null | undefined>();
+
+  React.useEffect(() => {
+    const look = () => {
+      const { hash, pathname } = window.location;
+      const mac = readThisMac(hash);
+      let now = kept();
+      if (mac) now = { mac, until: Date.now() + VISIT_MS };
+      if (hash === "#connected" && now?.sent) {
+        now = { ...now, mac: { ...now.mac, secret: "" }, done: true };
+      }
+      // Neither the address nor the history keeps the secret.
+      if (hash) window.history.replaceState(null, "", pathname);
+      keep(now);
+      // The Mac has said yes to a browser that keeps nothing. The list shows the rest.
+      if (hash === "#connected" && !now) leave("/provider");
+      else setVisit(now);
+    };
+    look();
+    // The same tab, and the icon was clicked again.
+    window.addEventListener("hashchange", look);
+    return () => window.removeEventListener("hashchange", look);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` is for the tests
+  }, []);
+
+  if (visit === undefined) return <h1 className={title}>One moment</h1>;
+  if (!visit) return <NoMac />;
+  if (visit.done) return <Done visit={visit} />;
+  if (!account && !visit.mac.machine) return <SignInFirst name={visit.mac.name} />;
+  return (
+    <Choose
+      // A Mac that has looked at itself again starts with what it is now.
+      key={visit.until}
+      visit={visit}
+      account={account}
+      onSent={(sent) => {
+        const next = { ...visit, sent };
+        keep(next);
+        setVisit(next);
+      }}
+      leave={leave}
+    />
+  );
+}
+
+function NoMac() {
+  return (
+    <>
+      <h1 className={title}>Connect a Mac</h1>
+      <p className="mt-4">
+        On the Mac, click the ioGrid icon at the top of the screen and choose “Connect this Mac”.
+        That opens this page again, today or any other day.
+      </p>
+      <p className="mt-4 text-sm text-muted-foreground">
+        Is ioGrid not on it yet?{" "}
+        <Link href="/onboard" className="underline">
+          Add a machine
+        </Link>
+      </p>
+    </>
+  );
+}
+
+function SignInFirst({ name }: { name: string }) {
+  return (
+    <>
+      <h1 className={title}>Sign in to connect {name}</h1>
+      <p className="mt-4">Then you come back to this page.</p>
+      <Button asChild size="lg" className="mt-6">
+        <Link href={SIGN_IN}>Sign in</Link>
+      </Button>
+      <p className="mt-6 text-sm text-muted-foreground">
+        ioGrid is open to people whom we have invited.{" "}
+        <Link href="/beta" className="underline">
+          Ask for an invitation
+        </Link>
+      </p>
+    </>
+  );
+}
+
+function Choose({
+  visit: { mac, sent },
+  account,
+  onSent,
+  leave,
+}: {
+  visit: Visit;
+  account: string | null;
+  onSent: (sent: NonNullable<Visit["sent"]>) => void;
+  leave: (address: string) => void;
+}) {
+  const [choice, setChoice] = React.useState<Choice>(
+    sent?.choice ?? { iphone: mac.iphone === "on", android: mac.android === "on" },
+  );
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<React.ReactNode>(null);
+
+  // The browser has left for the Mac, and somebody has gone back.
+  React.useEffect(() => {
+    const back = () => setBusy(false);
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, []);
+
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let token = "";
+      let id = "";
+      let deadline = Date.now();
+      if (!mac.machine) {
+        const issued = await browserApi().post<PairingToken>(PAIRING_PATH);
+        ({ token, id } = issued);
+        deadline += issued.expires_in * 1000;
+      }
+      onSent({ id, deadline, choice });
+      leave(doorOf(mac, choice, token));
+      setTimeout(() => setBusy(false), LEAVES_MS);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+
+  const never = whyNever(mac);
+  const androidNever =
+    never ??
+    (mac.iphone === "own"
+      ? "this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way"
+      : null);
+  const some = (choice.iphone && mac.iphone !== "own") || choice.android;
+
+  return (
+    <>
+      <h1 className={title}>
+        {mac.machine ? `What may ${mac.name} do for others?` : `Connect this Mac to ${account}?`}
+      </h1>
+      {mac.machine ? null : (
+        <p className="mt-2 text-sm text-muted-foreground">
+          It is the Mac at which you sit now:{" "}
+          <span className="break-words font-medium text-foreground">{mac.name}</span>.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => signOut({ callbackUrl: SIGN_IN })}
+          >
+            Use another account
+          </button>
+        </p>
+      )}
+
+      <section aria-labelledby="services" className="mt-8 space-y-4">
+        {mac.machine ? (
+          <h2 id="services" className="sr-only">
+            Services
+          </h2>
+        ) : (
+          <h2 id="services" className="text-lg font-semibold">
+            What may it do for others?
+          </h2>
+        )}
+        <p className="text-sm text-muted-foreground">
+          {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
+          time: click the ioGrid icon at the top of this Mac’s screen.
+        </p>
+        {mac.iphone === "own" ? (
+          <div className={box}>
+            <p className="font-medium">iPhone</p>
+            <p className="mt-1 text-muted-foreground">
+              This Mac builds your own iPhone apps without a virtual machine. You have set that
+              yourself, and this page does not change it.
+            </p>
+          </div>
+        ) : (
+          <Service
+            name="iPhone"
+            what="Builds iPhone apps for other people, and runs iPhones that they use in their browser."
+            takes={iphoneTakes(mac.xcode)}
+            needs={(mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode).free}
+            mac={mac}
+            never={never}
+            was={mac.iphone === "on"}
+            on={choice.iphone}
+            set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
+          />
+        )}
+        <Service
+          name="Android"
+          what="Builds Android apps for other people, and runs Android phones that they use in their browser."
+          takes={ANDROID_TAKES}
+          needs={MAC_NEEDS.android.free}
+          mac={mac}
+          never={androidNever}
+          was={mac.android === "on"}
+          on={choice.android}
+          set={(android) => setChoice((c) => ({ ...c, android }))}
+        />
+        <p className="text-sm text-muted-foreground">
+          Not open yet: containers, and sharing your internet line. They earn nothing and have no
+          switch. Should internet traffic of a customer come all the same, this Mac passes it on as
+          long as the program runs.
+        </p>
+      </section>
+
+      {some ? (
+        <section aria-labelledby="yes" className={`${box} mt-6`}>
+          <h2 id="yes" className="text-base font-semibold">
+            Before you say yes
+          </h2>
+          <p className="mt-2 text-muted-foreground">
+            You get {OWNER_SHARE} of what a customer pays, that is {OWNER_MINUTE} a minute.{" "}
+            {NO_VALUE_TODAY}
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+            {OWNER_YES.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <div role="alert" className="mt-6">
+        {error ? (
+          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
+            {error}
+          </p>
+        ) : sent && !busy ? (
+          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
+            If this browser did not reach the Mac: open the page on the Mac itself, with the ioGrid
+            icon at the top of its screen.
+            {mac.machine ? null : (
+              <>
+                {" "}
+                If that does not help, connect it with{" "}
+                <Link href={"/onboard#command" as Route} className="underline">
+                  the command
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        ) : null}
+      </div>
+
+      <p className="mt-6 text-sm text-muted-foreground">
+        With “{mac.machine ? "Save" : "Connect"}” you accept the{" "}
+        <Link href="/terms#owners" className="underline">
+          terms for owners
+        </Link>
+        .
+      </p>
+      <Button size="lg" className="mt-4" onClick={go} disabled={busy}>
+        {busy ? "One moment" : mac.machine ? "Save" : "Connect"}
+      </Button>
+    </>
+  );
+}
+
+/** One switch, with what it needs, what it takes and what it pays. */
+function Service({
+  name,
+  what,
+  takes,
+  needs,
+  mac,
+  never,
+  was,
+  on,
+  set,
+}: {
+  name: string;
+  what: string;
+  takes: string;
+  /** Free space in GB. */
+  needs: number;
+  mac: ThisMac;
+  never: string | null;
+  /** On the Mac it is on now. */
+  was: boolean;
+  on: boolean;
+  set: (on: boolean) => void;
+}) {
+  const id = React.useId();
+  // What is on already has taken its space.
+  const small = !never && !was && mac.free !== null && mac.free < needs;
+  return (
+    <div className={box}>
+      <label className="flex cursor-pointer items-center justify-between gap-4 has-[:disabled]:cursor-default">
+        <span className="text-base font-medium">{name}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          className="h-5 w-5 shrink-0 accent-primary-500"
+          checked={on}
+          // What is on and cannot run can be switched off.
+          disabled={never !== null && !on}
+          aria-describedby={id}
+          onChange={(e) => set(e.target.checked)}
+        />
+      </label>
+      <div id={id} className="mt-1 space-y-1 text-muted-foreground">
+        <p>{what}</p>
+        {never ? (
+          <p className="font-medium text-foreground">Not on this Mac: it {never}.</p>
+        ) : (
+          <>
+            <p>{takes}</p>
+            <p>It pays {OWNER_MINUTE} a minute.</p>
+          </>
+        )}
+        {small ? (
+          <p className="font-medium text-foreground">
+            This Mac has {mac.free} GB free. Until you make room it does nothing and earns nothing.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Done({ visit: { mac, sent } }: { visit: Visit }) {
+  const watch = useMachineWatch(sent?.id ? sent : null);
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => heading.current?.focus(), []);
+  const some = (sent?.choice.iphone && mac.iphone !== "own") || sent?.choice.android;
+  const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
+
+  return (
+    <>
+      <h1 ref={heading} tabIndex={-1} className={title}>
+        {mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
+      </h1>
+      {sent?.id ? (
+        <div
+          role="status"
+          data-testid="machine-status"
+          data-state={watch.end ?? "waiting"}
+          className={`${box} mt-6`}
+        >
+          <Status watch={watch} />
+        </div>
+      ) : null}
+      <section aria-labelledby="next" className={`${box} mt-4`}>
+        <h2 id="next" className="text-base font-semibold">
+          What comes next
+        </h2>
+        {some && !ready ? (
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
+            <li>
+              The Mac gets ready by itself. That takes an hour or more. Leave it on, awake and on the
+              internet.
+            </li>
+            <li>“Your machines” shows how far it is.</li>
+            <li>
+              Ask there for the check of your Mac. ioGrid answers within a day, and then the Mac also
+              gets private apps and phones.
+            </li>
+          </ol>
+        ) : (
+          <p className="mt-2 text-muted-foreground">
+            {some
+              ? "The Mac goes on with what you have chosen."
+              : "It does nothing for others, so it earns nothing. If you change your mind, click the ioGrid icon at the top of the Mac’s screen."}
+          </p>
+        )}
+      </section>
+      <Button asChild className="mt-6">
+        <Link href="/provider">See your machines</Link>
+      </Button>
+    </>
+  );
+}
+
+function Status({ watch: { machine, end, failing } }: { watch: MachineWatch }) {
+  if (end === "online") {
+    return (
+      <p className="flex items-center gap-2 text-base font-semibold">
+        <Check className="h-5 w-5 shrink-0 text-accent-700 dark:text-accent-300" aria-hidden />
+        <span className="min-w-0 break-words">{machine?.name ?? "It"} is online.</span>
+      </p>
+    );
+  }
+  if (end === "signed-out") {
+    return (
+      <p>
+        You are signed out, so this page cannot look for the Mac.{" "}
+        <Link href={"/account?callbackUrl=%2Fprovider" as Route} className="underline">
+          Sign in again
+        </Link>
+        .
+      </p>
+    );
+  }
+  if (end === "expired") {
+    return <p>The program on the Mac has not reported in yet. Look whether the Mac is awake and on the internet.</p>;
+  }
+  return (
+    <div className="flex items-start gap-2">
+      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+      <p>
+        {failing
+          ? "The server does not answer at the moment. The page keeps trying."
+          : "The program on the Mac starts again and reports in here in a moment."}
+      </p>
+    </div>
+  );
+}
+
+function errorText(err: unknown): React.ReactNode {
+  const status = err instanceof ApiError ? err.status : 0;
+  if (status === 401) {
+    return (
+      <>
+        You are signed out.{" "}
+        <Link href={SIGN_IN} className="underline">
+          Sign in again
+        </Link>
+        .
+      </>
+    );
+  }
+  if (status === 429) return "You have tried too often. Try again in a few minutes.";
+  return "ioGrid does not answer. Try again in a moment.";
+}

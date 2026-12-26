@@ -28,14 +28,27 @@ export function buildUrl(): string {
 
 /**
  * Where one gets the app that opens an install link (/install/b, /install/i). Empty: it is not
- * out yet, and the page says so. Only an https address counts, because people press on it.
+ * out yet, and the page says so.
  */
 export function installAppUrl(): string {
-  const value = process.env.IOGRID_INSTALL_APP_URL ?? "";
+  return pressedOn("IOGRID_INSTALL_APP_URL");
+}
+
+/**
+ * The installer for a Mac, one file for everybody. Empty: there is none with Apple's signature,
+ * and macOS refuses any other, so no page offers one.
+ */
+export function macDownloadUrl(): string {
+  return pressedOn("IOGRID_MAC_DOWNLOAD_URL");
+}
+
+/** Only an https address counts, because people press on it. */
+function pressedOn(name: string): string {
+  const value = process.env[name] ?? "";
   if (!value) return "";
   const url = URL.canParse(value) ? new URL(value) : undefined;
   if (url?.protocol === "https:" && !url.username && !url.password) return url.href;
-  notUsed("IOGRID_INSTALL_APP_URL", "an https address without a login");
+  notUsed(name, "an https address without a login");
   return "";
 }
 
