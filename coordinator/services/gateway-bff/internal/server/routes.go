@@ -216,6 +216,11 @@ func Mount(deps Deps) func(chi.Router) {
 				})
 			})
 
+			// What somebody leaves who has no invitation, and who may be anybody: identity-svc
+			// limits it by the address and the caller, and mails nothing.
+			r.Post("/ask", api.Ask)
+			r.Post("/tell-me", api.TellMe)
+
 			// /onboard ----------------------------------------------------
 			// /customer is the self-service B2B customer signup endpoint —
 			// docs/ROADMAP.md Phase 0 deliverable B. Reserves a workspace
@@ -348,6 +353,10 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/earnings/{id}", api.Ledger("/v1/earnings/{id}"))
 				r.Get("/earnings/{id}/builds", api.Ledger("/v1/earnings/{id}/builds"))
 				r.Post("/earnings/{id}/stop", api.Ledger("/v1/earnings/{id}/stop"))
+				// Who has asked for an invitation, or wants to hear when something opens.
+				r.Get("/wishes", api.Wishes(""))
+				r.Post("/wishes/invite", api.Wishes("/invite"))
+				r.Post("/wishes/forget", api.Wishes("/forget"))
 			})
 
 			// /transparency ----------------------------------------------
