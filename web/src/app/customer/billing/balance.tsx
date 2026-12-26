@@ -37,17 +37,19 @@ export interface Shown {
   moved: string;
 }
 
-async function read(workspace: string, moved: string): Promise<Shown> {
+/** What the lines of the books come to, for each of the two. */
+const booked = (b: CustomerBalance | CustomerCredit) => BigInt(b.available) + BigInt(b.reserved);
+
+async function read(workspace: string, moved: string, once = false): Promise<Shown> {
   const api = browserApi();
   const [books, now] = await Promise.all([
     api.get<CustomerBalance>(`/api/v1/customer/billing/balance?workspace_id=${workspace}`),
     api.get<CustomerCredit>(`/api/v1/customer/credit?workspace_id=${workspace}`).catch(() => null),
   ]);
-  return {
-    books: right(books),
-    now: now && AMOUNT.test(now.balance) && AMOUNT.test(now.available) ? now : null,
-    moved,
-  };
+  if (!now || !AMOUNT.test(now.balance) || !AMOUNT.test(now.available)) return { books: right(books), now: null, moved };
+  // Something was booked between the two answers: a phone would have two lines, or none.
+  if (!once && WHOLE.test(now.reserved) && booked(right(books)) !== booked(now)) return read(workspace, moved, true);
+  return { books: right(books), now, moved };
 }
 
 /**

@@ -347,8 +347,9 @@ changes them every week makes wrong; a service that hands them out, which all ot
   money the website shows the user's own signed login instead of a user id.
 - **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
   started minute of what runs. Website: the same number, which goes down while a build or a phone runs, and history, with the
-  id, minutes and charge of each build; the tool shows the rest. Operator: balances, old holds, grant, takeback, money from
-  our wallet, refund, freeze.
+  id, minutes and charge of each build; the tool shows the rest. The ledger has an entry for a phone or a build only at its end, so the
+  history begins with a line for each that runs (`runs` of `GET /v1/builds/credit`): its lines come to the balance at every moment.
+  Operator: balances, old holds, grant, takeback, money from our wallet, refund, freeze.
 - **Every day** `billing-svc` compares entries with balances, and `reserved` with the open holds; a difference is an alarm.
 - **An alarm** is a row at the top of the operator's page until somebody closes it, and a mail to the operators' address
   (setting). The daily report is the same mail. A line in the log is no alarm: nobody reads it.

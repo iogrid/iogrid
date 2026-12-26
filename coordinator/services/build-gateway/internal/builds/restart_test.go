@@ -75,6 +75,8 @@ type restartEnv struct {
 	away func(from, to time.Time) (time.Duration, error)
 	// shown is what they say about when it was there for whoever opened it. Without it, that is at once.
 	shown func() (from, until *time.Time)
+	// shownOf is the same for one of several.
+	shownOf func(id string) (from, until *time.Time)
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -174,6 +176,10 @@ func (e *restartEnv) gateway() *builds.Service {
 type restartPhones struct{ e *restartEnv }
 
 func (p restartPhones) Shown(ctx context.Context, id string) (from, until *time.Time, err error) {
+	if p.e.shownOf != nil {
+		from, until = p.e.shownOf(id)
+		return from, until, nil
+	}
 	if p.e.shown != nil {
 		from, until = p.e.shown()
 		return from, until, nil

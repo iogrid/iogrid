@@ -39,7 +39,7 @@ function Page({ sells, moved }: { sells: boolean; moved: string }) {
   return (
     <>
       <Balance workspace={WORKSPACE} read={read} sells={sells} label="ioGrid balance 2222-2222" />
-      <History workspace={WORKSPACE} topups={[]} lines={read.balance?.books.lines ?? []} changed={() => {}} />
+      <History workspace={WORKSPACE} topups={[]} lines={read.balance?.books.lines ?? []} runs={read.balance?.now?.runs} changed={() => {}} />
     </>
   );
 }
@@ -124,6 +124,50 @@ describe("the balance", () => {
     await passes(20_000);
     expect(screen.getByTestId("available")).toHaveTextContent("20 GRID");
     expect(screen.queryByTestId("held")).toBeNull();
+  });
+
+  it("has a line for each that runs, so that the lines come to the balance", async () => {
+    const today = new Date();
+    today.setHours(11, 31, 0, 0);
+    books.mockResolvedValue(balance({ available: "20000000000", reserved: "30000000000" }));
+    now.mockResolvedValue({
+      ...running(20n * GRID, 5),
+      runs: [
+        { build_id: "a", phone: true, since: today.toISOString(), minutes: 3, amount: "1500000000" },
+        { build_id: "b", since: "2026-01-02T10:00:00Z", minutes: 2, amount: "1000000000" },
+      ],
+    });
+    render(show());
+    expect(await screen.findByTestId("available")).toHaveTextContent("47.5 GRID");
+    const runs = screen.getAllByTestId("runs");
+    expect(runs.map((r) => r.textContent!.replace(/\s/g, " "))).toEqual([
+      "Phone in the browser, runs since 11:31 AM3 minutes so far−1.5 GRID",
+      expect.stringMatching(/^Build, runs since Jan 2, 2026, .*2 minutes so far−1 GRID$/),
+    ]);
+    // Above what is booked: +50, and 50 less 1.5 less 1 is what the balance says.
+    expect(runs[1]!.compareDocumentPosition(screen.getByTestId("line")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("line")).toHaveTextContent("+50 GRID");
+  });
+
+  it("asks again at once when something was booked between the two answers, and only once", async () => {
+    const before = balance({ available: "20000000000", reserved: "30000000000" });
+    const run = { build_id: "a", phone: true, since: at, minutes: 5, amount: "2500000000" };
+    const ended = { id: 2, at, kind: "close", amount: "-2500000000", minutes: 5, phone: true };
+    books.mockResolvedValueOnce(balance({ available: "47500000000", lines: [ended, ...before.lines] })).mockResolvedValue(
+      balance({ available: "47500000000", lines: [ended, ...before.lines] }),
+    );
+    now.mockResolvedValueOnce({ ...running(20n * GRID, 5), runs: [run] }).mockResolvedValue({ balance: "47500000000", available: "47500000000", reserved: "0", used: "0", frozen: false });
+    const first = render(show());
+    expect(await screen.findByTestId("available")).toHaveTextContent("47.5 GRID");
+    expect(screen.queryByTestId("runs")).toBeNull();
+    expect(screen.getAllByTestId("line")).toHaveLength(2);
+    expect(now).toHaveBeenCalledTimes(2);
+    first.unmount();
+
+    now.mockResolvedValue({ ...running(20n * GRID, 5), runs: [run] });
+    render(show());
+    expect(await screen.findByTestId("runs")).toBeVisible();
+    expect(now).toHaveBeenCalledTimes(4);
   });
 
   it("says so when the minutes of what runs now cannot be read", async () => {

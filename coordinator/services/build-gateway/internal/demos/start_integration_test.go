@@ -62,9 +62,9 @@ func TestStart_CountsFromTheFirstPicture(t *testing.T) {
 	if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.sql(`UPDATE build_gateway_demos SET picture_at = picture_at - interval '15 seconds', ended_at = ended_at - interval '15 seconds' WHERE id = $1`, d.ID)
+	e.sql(`UPDATE build_gateway_demos SET picture_at = picture_at - interval '25 seconds', ended_at = ended_at - interval '25 seconds' WHERE id = $1`, d.ID)
 	if h := e.stops(order); h.ChargedMinutes != 1 || h.EarnedBy(e.owner) != 1 {
-		t.Errorf("38 seconds, and 15 until its machine had stopped: %d minutes are paid, %+v", h.ChargedMinutes, h.Earned)
+		t.Errorf("38 seconds, and 25 until its machine had stopped: %d minutes are paid, %+v", h.ChargedMinutes, h.Earned)
 	}
 }
 

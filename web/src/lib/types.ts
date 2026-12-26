@@ -550,6 +550,16 @@ export interface BalanceLine {
   topup?: string;
 }
 
+/** What a build or a phone that runs has cost so far. The books have a line for it when it has ended. */
+export interface BalanceRun {
+  build_id: string;
+  phone?: boolean;
+  /** When it began to cost something. */
+  since: string;
+  minutes: number;
+  amount: string;
+}
+
 /**
  * What a workspace has at this moment (GET /api/v1/customer/credit). Amounts are whole numbers
  * of 0.000000001 GRID in a string: see lib/grid.ts.
@@ -563,6 +573,8 @@ export interface CustomerCredit {
   reserved: string;
   /** What runs now has used so much of it. */
   used: string;
+  /** One by one, the newest first: together they are `used`. Not there when nothing runs, or when nobody can say it. */
+  runs?: BalanceRun[];
   frozen: boolean;
 }
 
