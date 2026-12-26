@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -17,8 +19,10 @@ const ourLinks = "iogrid-probe"
 type opened struct {
 	Is       string  `json:"is"`
 	Answered float64 `json:"answered_ms"`
-	Asked    bool    `json:"ios_asked"` // iOS has asked him before the app got it
-	Sign     bool    `json:"sign"`      // our sign was over the app then
+	Asked    bool    `json:"ios_asked"` // something of iOS lay over the app, and it had not got the link
+	Tapped   float64 `json:"he_answered_ms,omitempty"`
+	Button   float64 `json:"button_at,omitempty"` // so far down the glass is the button that opened it
+	Sign     bool    `json:"sign"`                // our sign was over the app then
 	Arrived  float64 `json:"arrived_ms"`
 	Exactly  bool    `json:"exactly"`
 	Away     bool    `json:"away"`
@@ -48,10 +52,13 @@ func (v *visitor) link() (any, error) {
 		shot := fmt.Sprintf("link-%d", i+1)
 		o := v.opens(i+1, one.link, shot)
 		answers[one.name] = o
+		if o.Is == "opened" && o.Arrived == 0 {
+			v.whatIOSDid(shot)
+		}
 		v.verdict(o.Is == "opened" && o.Exactly, "%s: %s after %.0f ms, iOS asks: %v, in the app after %.0f ms, as it is: %v (LOOK: %s.png)", one.name, o.Is, o.Answered, o.Asked, o.Arrived, o.Exactly, shot)
 		if o.Asked {
-			// If simctl waited for his answer, his taps would wait too, and he could never give it.
-			v.verdict(o.Answered < o.Arrived && !o.Sign, "%s: he can answer what iOS asks: the device was free before, our sign lies over it: %v", one.name, o.Sign)
+			// simctl does not wait for his answer, so his taps do not wait for it (measured: 0.2 s).
+			v.verdict(o.Arrived > 0 && !o.Sign, "%s: he can answer what iOS asks: it is in the app: %v, the button is at %.3f of the height, our sign lies over it: %v; the device had answered before he did: %v", one.name, o.Arrived > 0, o.Button, o.Sign, o.Answered < o.Tapped)
 		}
 	}
 	for i, link := range []string{"maps://?q=a", "tel:5550100", "prefs:root=General", "nobody-has-this://a", "https://example.org/"} {
@@ -67,6 +74,19 @@ func (v *visitor) link() (any, error) {
 		}
 	}
 	return answers, nil
+}
+
+// openAt are heights of the button Open in "Open in <the app>?" on an iPhone 17 with iOS 26.5. The first is its middle (measured: 0.515 to
+// 0.570). The question is one line, so its buttons are nearer to the middle than add. The others are for a name that needs more lines.
+var openAt = []float64{0.542, add[1], 0.622}
+
+// whatIOSDid keeps what iOS says about links. The trial's own are no secret.
+func (v *visitor) whatIOSDid(shot string) {
+	out, err := exec.Command("xcrun", "simctl", "spawn", "booted", "log", "show", "--last", "30s", "--style", "compact", "--predicate",
+		`eventMessage CONTAINS[c] "`+ourLinks+`" OR eventMessage CONTAINS[c] "openURL" OR eventMessage CONTAINS[c] "SBUserNotificationAlert"`).CombinedOutput()
+	if err = errors.Join(err, os.WriteFile(filepath.Join(v.reports, "log-"+shot+".txt"), out, 0o600)); err != nil {
+		fmt.Fprintf(os.Stderr, "try: what iOS says about a link is not there: %v\n", err)
+	}
 }
 
 // opens sends a link. Where iOS asks, he taps Open, after a picture of the question.
@@ -87,9 +107,14 @@ func (v *visitor) opens(id int, link, shot string) (o opened) {
 	v.shot(shot)
 	o.Sign = v.isSign(shot)
 	if !ok && o.Is != "not_of_this_app" {
-		o.Asked = true
-		v.tap(add[0], add[1])
-		e, ok = v.hears(at, "link", 10*time.Second)
+		o.Asked = len(v.events(at, "covered")) > 0
+		for _, y := range openAt {
+			o.Tapped = math.Round(ms(v.tap(add[0], y).Sub(at)))
+			if e, ok = v.hears(at, "link", 3*time.Second); ok {
+				o.Button = y
+				break
+			}
+		}
 		v.shot(shot + "-after-open")
 	}
 	if ok {
