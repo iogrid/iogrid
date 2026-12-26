@@ -23,7 +23,8 @@ providers-svc GET /api/v1/providers/address fault
 providers-svc POST /api/v1/providers/{id}/capabilities fault {}
 providers-svc POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats fault {}
 
-workloads-svc POST /iogrid.workloads.v1.WorkloadDispatchService/Dispatch fault {}
+# 200 when the key of the provider was confirmed in the last 15 minutes: it still counts while providers-svc is away.
+workloads-svc POST /iogrid.workloads.v1.WorkloadDispatchService/Dispatch fault|200 {}
 workloads-svc GET /v1/providers/{id}/assigned-workloads fault
 workloads-svc POST /v1/providers/{id}/assigned-workloads/{id}/status fault {"status":"running"}
 workloads-svc POST /v1/providers/{id}/assigned-workloads/{id}/logs fault {"text":"x"}
