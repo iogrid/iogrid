@@ -840,24 +840,27 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned).toContainText("Your payment came after its time, and it counts all the same.");
 });
 
-test("back on a device without a session, the page names the payment and no order", async () => {
+test("back on a device without a session, the page says what became of the payment, and nothing else", async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
-  const [some] = await inside("billing", (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} LIMIT 1`);
-  const texts: string[] = [];
-  for (const topup of [some!.id, crypto.randomUUID()]) {
+  const [some] = await inside(
+    "billing",
+    (sql) => sql`SELECT id FROM topup WHERE workspace_id = ${first.workspace} ORDER BY created_at DESC LIMIT 1`,
+  );
+  for (const [topup, says] of [
+    [some!.id, "10 GRID are in your balance."],
+    [crypto.randomUUID(), "If you have paid, your payment is with Ping."],
+  ]) {
     const way = `/customer/billing?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
     const main = page.locator("main");
     await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/account?${new URLSearchParams({ callbackUrl: way })}`);
-    texts.push(await main.innerText());
+    await expect(main.getByRole("status")).toContainText(says);
+    await expect(main).not.toContainText(/private beta|247|\$/);
+    await forCustomers(page, ["main"]);
   }
-  // The same words for an order that exists and for one that does not.
-  expect(texts[0]).toBe(texts[1]);
-  expect(texts[0]).not.toMatch(/\d|GRID\b|private beta|not paid yet|cancelled/);
-  await forCustomers(page, ["main"]);
   await context.close();
 });
 

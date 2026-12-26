@@ -79,12 +79,15 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
   // Kept until there is an answer: a second press, or one more try after a lost
   // connection, is the same purchase.
   const [id, setId] = React.useState(() => crypto.randomUUID());
-  const [text, setText] = React.useState("50");
+  // An amount to begin with, but never a second purchase that nobody has asked for.
+  const [text, setText] = React.useState(() =>
+    shop.topups.some((t) => t.state !== "given_up" && t.state !== "expired") ? "" : "50",
+  );
   const [busy, setBusy] = React.useState(false);
   // What our service said about the last press.
   const [error, setError] = React.useState("");
   // What is wrong with the number is said when he has stopped typing, not at his first key.
-  const [told, setTold] = React.useState(true);
+  const [told, setTold] = React.useState(text !== "");
   const field = React.useRef<HTMLInputElement>(null);
 
   const mistake = wrong(text, shop);
@@ -116,6 +119,7 @@ function Order({ workspace, shop, ordered }: { workspace: string; shop: Shop; or
     try {
       const top = await browserApi().post<TopUp>(PATH, { id, workspace_id: workspace, units });
       setId(crypto.randomUUID());
+      write("");
       ordered();
       if (top.pay_at) window.location.assign(top.pay_at);
     } catch (e) {

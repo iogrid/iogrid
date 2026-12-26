@@ -136,6 +136,8 @@ describe("buying tokens", () => {
     expect(go).not.toHaveBeenCalled();
     fireEvent.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(PAY));
+    expect(input()).toHaveValue("");
+    fireEvent.change(input(), { target: { value: "37" } });
     fireEvent.click(await button());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
     const sent = post.mock.calls.map(([path, body]) => {
@@ -145,6 +147,26 @@ describe("buying tokens", () => {
     });
     expect(sent[1]).toBe(sent[0]);
     expect(sent[2]).not.toBe(sent[0]);
+  });
+
+  it("chooses no amount for somebody who has bought, and asks for one when he presses", async () => {
+    topups.mockResolvedValue(shop([top("added", { added: String(50 * GRID) })]));
+    render(<Billing />);
+    expect(await button()).toHaveTextContent(/^Pay$/);
+    expect(input()).toHaveValue("");
+    for (const n of [10, 50, 200])
+      expect(screen.getByRole("button", { name: `${n} GRID` })).toHaveAttribute("aria-pressed", "false");
+    expect(mistake()).toHaveTextContent(/^$/);
+    fireEvent.click(await button());
+    expect(mistake()).toHaveTextContent("Write how many GRID you want, from 10 GRID to 1,000 GRID.");
+    expect(input()).toHaveFocus();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("begins with an amount while nothing was bought", async () => {
+    topups.mockResolvedValue(shop([top("given_up"), top("expired")]));
+    render(<Billing />);
+    expect(await button()).toHaveTextContent("Pay $4.00");
   });
 
   it("sends one order when somebody presses twice", async () => {
@@ -330,9 +352,12 @@ describe("buying tokens", () => {
       lines: [{ id: "l1", kind: "topup", amount: String(50 * GRID), at: "2026-12-25T11:00:00Z", topup: "bought" }],
     });
     const old = Array.from({ length: 12 }, (_, i) => top("expired", { id: `old ${i}` }));
-    topups.mockResolvedValue(shop([top("added", { id: "bought", added: String(50 * GRID) }), ...old]));
+    topups.mockResolvedValue(shop([top("added", { id: "bought", added: String(50 * GRID), receipt: PAY }), ...old]));
     render(<Billing />);
     expect(await screen.findByTestId("line")).toHaveTextContent("Tokens bought for $4.00");
+    const receipt = await screen.findByRole("link", { name: /^Receipt for 50 GRID, .*2026.*, opens in a new tab$/ });
+    expect(receipt).toHaveAttribute("href", PAY);
+    expect(receipt).toHaveAttribute("rel", "noopener noreferrer");
     await waitFor(() => expect(screen.getAllByTestId("top-up")).toHaveLength(9));
     expect(screen.queryByText("In your balance", { selector: "strong" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show older ones" }));

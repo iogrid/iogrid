@@ -232,7 +232,9 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    "Being confirmed" stands there only when Ping says that the money is on its way; before that it is "not paid yet", with the way
    to the payment. An owner or admin cancels an order that nobody has paid: Ping ends the payment first, and only then the page
    stops showing it. Money that comes after all is credit like any late one. **On a device without a session** the way back leads to
-   `/payment`: it thanks, offers the sign-in, and is the same for every address, so it tells nobody whether an order exists.
+   `/payment`: it thanks, offers the sign-in, and says whether the tokens are in the balance or the payment is still being checked.
+   The two ids of the address are what it asks with. Nobody can guess them, only both together find an order, and the answer is its
+   state and its number of tokens; for any other address the page has the same general words.
 5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
    of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
    from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
