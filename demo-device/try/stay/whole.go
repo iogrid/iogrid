@@ -171,7 +171,12 @@ func (t *trial) runWhole(o ofOwner) error {
 			slices.Sort(want)
 			has := o.has()
 			t.verdict(slices.Equal(v.buttons(), o.buttons()), "the page hears of the buttons %q", v.buttons())
-			t.verdict(o.atHome() && len(found(v.says())) == 0, "it begins at its home screen, and no app opens by itself")
+			home, said := o.atHome(), v.says()
+			t.verdict(home && len(found(said)) == 0, "it begins at its home screen, and no app opens by itself")
+			if !home || len(found(said)) > 0 {
+				t.say("the home screen is in front: %v; the app has said: %.300q", home, said)
+				v.looks("not-at-home")
+			}
 			t.verdict(slices.Equal(has, want), "it has the apps %q", has)
 			var sees []string
 			t.verdict(soon(15*time.Second, func() bool { sees = o.inView(); return slices.Equal(sees, want) }), "he sees them on the first page of his home screen: %q", sees)
