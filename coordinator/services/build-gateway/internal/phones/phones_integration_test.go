@@ -54,6 +54,9 @@ type env struct {
 	off       bool // demos are switched off
 	noAndroid bool
 	places    int // for phones at a time; 0 is the default, one
+	whole     []string
+	appsMost  int64 // of all apps of a phone together
+	noKeep    bool  // the results of a build cannot be kept
 
 	data    *s3artifact.InMemory // of the phones
 	real    s3artifact.Storage   // in its place
@@ -84,7 +87,8 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New(),
-		data: s3artifact.NewInMemory(), dataKey: "the keys of the data are wrapped with this text", kept: []string{builds.PlatformAndroid, builds.PlatformIOS}}
+		data: s3artifact.NewInMemory(), dataKey: "the keys of the data are wrapped with this text", kept: []string{builds.PlatformAndroid, builds.PlatformIOS},
+		whole: []string{builds.PlatformAndroid, builds.PlatformIOS}}
 	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.demos().EnsureSchema(ctx), e.pod().EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
@@ -96,8 +100,8 @@ func newEnv(t *testing.T) *env {
 func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
-		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places},
+		Pool: e.pool, Builds: keeper{e.builds, e.noKeep}, On: !e.off, Whole: e.whole, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
+		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places, Apps: e.appsMost},
 	}
 	if e.noAndroid {
 		o.KitAndroid = nil
@@ -323,7 +327,7 @@ func refused(t *testing.T, what string, err error, want *demos.Refusal) {
 func TestPhone_IsThereUntilItsOwnerDeletesIt(t *testing.T) {
 	e := newEnv(t)
 	p := e.android()
-	if p.Name != "app-release-unsigned" && p.Name != p.App || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
+	if p.Name != "My Android phone" || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
 		t.Fatalf("a new phone: %+v", p)
 	}
 	keys := map[string]bool{}
@@ -726,7 +730,7 @@ type failing struct {
 	why error
 }
 
-func (f failing) KeepApp(context.Context, string) error { return f.why }
+func (f failing) KeepApps(context.Context, string, demos.Also) error { return f.why }
 
 // The app cannot be kept: then there is no phone that would be broken tomorrow.
 func TestMake_WithoutItsApp(t *testing.T) {

@@ -11,7 +11,7 @@ import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { fromHomeScreen, goFull, hold, isApple, mayBeFull, useFull, useSideways } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
-import type { DemoState, Hello, Linked, ToServer } from "@/lib/demo/protocol";
+import { BUTTONS, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { THE_APP } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
@@ -128,6 +128,10 @@ export function FullView(props: Props) {
   const full = useFull();
   const sideways = useSideways();
   const android = hello !== undefined && platformOf(hello) === "android";
+  /** The phone of its owner. A visitor has one app, which fills it, and an Android phone its way back in that. */
+  const whole = hello?.buttons !== undefined;
+  const buttons = whole ? BUTTONS.filter((b) => hello.buttons!.includes(b)) : android ? (["back"] as const) : [];
+  const push = (name: PhoneButton) => tell({ t: "button", name });
   const shape = hello ? hello.width / hello.height : 1;
   const ask = () => question.current!.showModal();
 
@@ -139,7 +143,7 @@ export function FullView(props: Props) {
     else if (question.current!.open) question.current!.close();
     else if (typing) setTyping(false);
     else if (!picture) ask();
-    else if (android) tell({ t: "button", name: "back" });
+    else if (buttons.some((b) => b === "back")) push("back");
     else menu.current!.showModal();
   };
   React.useEffect(() => (isPhone() ? holdBack(() => back.current()) : undefined), []);
@@ -256,7 +260,7 @@ export function FullView(props: Props) {
         {!lost && notThere && (
           <Notice>
             {notThere}
-            {stopped && (
+            {stopped && !whole && (
               <Button size="lg" className="mt-3 flex" onClick={chosen(props.onRestart)}>
                 Start the app again
               </Button>
@@ -272,7 +276,7 @@ export function FullView(props: Props) {
             </Button>
           </Notice>
         )}
-        <AppLink ref={link} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
+        <AppLink ref={link} whole={whole} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
         {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
       </div>
@@ -286,10 +290,13 @@ export function FullView(props: Props) {
         two={two}
         keys={keys}
         onFull={isPhone() && mayBeFull() && !full ? chosen(() => void goFull()) : undefined}
-        onBack={chosen(() => tell({ t: "button", name: "back" }))}
+        buttons={buttons}
+        onButton={(name) => chosen(() => push(name))()}
         onTurn={chosen(turn)}
         onType={type}
-        onRestart={chosen(props.onRestart)}
+        // An app that ends shows the home screen, and is opened again there.
+        onRestart={whole ? undefined : chosen(props.onRestart)}
+        whole={whole}
         onLink={() => link.current!.showModal()}
         onMove={chosen(move)}
         onTwo={chosen(() => props.onTwo(!two))}

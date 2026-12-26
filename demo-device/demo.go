@@ -43,7 +43,8 @@ type settings struct {
 	// silence is when a relay that sends a ping every 15 s is not there any more, whatever the system says. 0: 40 s. One that
 	// sends `clock` does so every 2 s, and has a quarter of that.
 	silence time.Duration
-	kept    *stay // the data of a phone that stays, or nil
+	kept    *stay  // the data of a phone that stays, or nil
+	whole   *whole // the phone of its owner, or nil for one that is locked to its app
 }
 
 type demo struct {
@@ -105,8 +106,11 @@ func newDemo(s settings) *demo {
 		// The size and codec that an iPhone 17 will have. The first picture brings the real ones.
 		form: wire.Form{Width: 800, Height: longestSide, Codec: "avc1.42e028"}, sign: filepath.Join(s.work, "sign-is-seen")}
 	d.visit = d.show
+	if d.whole != nil {
+		d.device.Buttons = []string{"home"}
+	}
 	if d.kept != nil {
-		d.kept.log = d.log
+		d.kept.log, d.kept.whole = d.log, d.whole
 	}
 	d.out = newOutbox(d.slower, func() { d.tell("keyframe") })
 	return d
@@ -137,6 +141,9 @@ func (d *demo) run(ctx context.Context) error {
 	d.log("over: %d pictures sent through the relay, %d left out, %d KB, %d events of the visitor", sent, dropped, bytes>>10, d.did)
 	select {
 	case first := <-failed:
+		if errors.Is(first, errSwitchedOff) {
+			return nil
+		}
 		if !errors.Is(first, context.Canceled) {
 			return first
 		}
@@ -149,7 +156,8 @@ func (d *demo) run(ctx context.Context) error {
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
-	p := &phone{}
+	p := &phone{whole: d.whole != nil}
+	var apps *awake // of the phone of its owner, from when he has it
 	defer func() {
 		// A step that was stopped knows only that it was stopped.
 		if cause := context.Cause(ctx); err != nil && cause != nil {
@@ -157,7 +165,12 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		if lost := d.kept.end(ctx, p.takeAtOnce, func(ctx context.Context) error { return p.off(ctx, d.process()) }, p.take); lost != nil {
+		off := func(ctx context.Context) error { return p.off(ctx, d.process()) }
+		if apps != nil {
+			defer apps.stop()
+			off = func(ctx context.Context) error { return p.offWhole(ctx, d.whole, apps) }
+		}
+		if lost := d.kept.end(ctx, p.takeAtOnce, off, p.take); lost != nil {
 			err = lost
 		}
 	}()
@@ -186,10 +199,14 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 	})
 
-	if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
+	if d.whole != nil {
+		p.bundle = homeScreen
+	} else if err := p.unpack(ctx, d.app, filepath.Join(d.work, "app")); err != nil {
 		return err
 	}
-	if p.mayTurn {
+	if d.whole != nil {
+		d.log("this is the phone of its owner: nothing of it is closed")
+	} else if p.mayTurn {
 		d.log("the app names positions on its side, or none: the long sides of the glass are closed too")
 	} else {
 		d.log("the app names upright positions only: just the top of the glass is closed")
@@ -209,7 +226,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	came := make(chan error, 1)
 	var keeps *belongings
 	if d.kept != nil {
-		keeps = &belongings{work: d.work, log: d.log}
+		keeps = &belongings{work: d.work, log: d.log, whole: d.whole}
 		d.kept.rest = forSettings
 		beside.Go(func() { came <- d.comesBack(ctx, keeps, p.system) })
 	} else {
@@ -232,7 +249,9 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := d.close(ctx, p, signProgram); err != nil {
 		return err
 	}
-	d.log("the visitor can use the app and nothing else of the phone: %.1f s", time.Since(from).Seconds())
+	if d.whole == nil {
+		d.log("the visitor can use the app and nothing else of the phone: %.1f s", time.Since(from).Seconds())
+	}
 	if err := <-came; err != nil {
 		return err
 	}
@@ -268,7 +287,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 			o.screen, o.ended, o.err = d.openScreen(ctx, screenProgram)
 		}
 		if o.err == nil {
-			o.screen.tell("connect")
+			d.connects(o.screen)
 			d.log("the screen is open: %.1f s", time.Since(from).Seconds())
 		}
 		screens <- o
@@ -293,7 +312,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		// the key has to be worth nothing.
 		select {
 		case <-d.line.Spent():
-			installed <- p.install(ctx, 2*time.Minute)
+			installed <- d.installs(ctx, p, 2*time.Minute, false)
 		case <-ctx.Done():
 			installed <- ctx.Err()
 		}
@@ -306,7 +325,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if errors.Is(err, errForgot) && !p.isNew {
 		d.log("this phone ran before and names no Safari: it is erased, and has its first start once more")
 		if said, err = d.anew(ctx, p, signProgram, installed); err == nil {
-			beside.Go(func() { installed <- p.install(ctx, 5*time.Minute) })
+			beside.Go(func() { installed <- d.installs(ctx, p, 5*time.Minute, false) })
 		}
 		d.keep(said)
 	}
@@ -317,6 +336,10 @@ func (d *demo) show(ctx context.Context) (err error) {
 	d.log("%s has started: %.1f s", p.name, time.Since(from).Seconds())
 	proved := make(chan error, 1)
 	beside.Go(func() {
+		if d.whole != nil { // there is no sign in it
+			proved <- nil
+			return
+		}
 		from := time.Now()
 		err := p.proof(ctx, said, d.sign)
 		if err == nil {
@@ -326,12 +349,15 @@ func (d *demo) show(ctx context.Context) (err error) {
 	})
 
 	d.say(installing)
-	if err := <-installed; err != nil {
+	err = <-installed
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		d.log("the app did not get in while iOS started: %v", err)
-		if err := p.install(ctx, 5*time.Minute); err != nil {
+	}
+	if err != nil || d.whole != nil { // of several some may not be there
+		if err := d.installs(ctx, p, 5*time.Minute, true); err != nil {
 			return err
 		}
 	}
@@ -339,14 +365,28 @@ func (d *demo) show(ctx context.Context) (err error) {
 	if err := <-proved; err != nil {
 		return err
 	}
-	if err := p.moveIn(ctx); err != nil {
+	of := []string{p.bundle}
+	if d.whole != nil {
+		of = slices.Concat(p.apps, ofIOS)
+	}
+	if err := p.moveIn(ctx, of...); err != nil {
 		return fmt.Errorf("the app does not get what it had: %w", err)
 	}
 	d.say(launching)
 	from = time.Now()
-	pid, err := p.launch(ctx)
+	launch := p.launch
+	if d.whole != nil && d.kept != nil {
+		apps = p.follows(ctx, d.log)
+	}
+	if d.whole != nil { // it runs already, and goes on as it is
+		launch = func(ctx context.Context) (int, error) { return p.open(ctx, 5*time.Minute, p.udid, p.bundle) }
+	}
+	pid, err := launch(ctx)
 	if err != nil {
 		return err
+	}
+	if apps != nil && !apps.ready(ctx) {
+		d.log("iOS does not say yet which app is on the glass")
 	}
 	if d.kept != nil {
 		d.kept.opened = true
@@ -373,13 +413,18 @@ func (d *demo) show(ctx context.Context) (err error) {
 	defer all.Wait()
 	visit, cancel := context.WithCancel(ctx)
 	defer cancel()
+	watch := d.watch
+	if d.whole != nil {
+		watch = d.watchWhole
+	} else {
+		all.Go(func() { d.landings(visit) })
+	}
 	all.Go(func() {
-		if err := d.watch(visit); err != nil {
+		if err := watch(visit); err != nil {
 			stop(err)
 		}
 	})
 	all.Go(func() { d.act(visit) })
-	all.Go(func() { d.landings(visit) })
 	all.Go(func() { d.kept.inUse(visit, p.takeInUse) })
 	for tries := 0; ; tries++ {
 		select {
@@ -396,7 +441,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 			if s, ended, err = d.openScreen(ctx, screenProgram); err != nil {
 				return err
 			}
-			s.tell("connect")
+			d.connects(s)
 			d.give(s)
 		}
 	}
@@ -409,11 +454,11 @@ func (d *demo) comesBack(ctx context.Context, keeps *belongings, system string) 
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	head, err := d.kept.fetch(ctx, keep.RecipeIPhone, system)
+	head, err := d.kept.fetch(ctx, system, keep.RecipeIPhone, keep.RecipeWholeIPhone)
 	if err != nil || head == nil {
 		return err
 	}
-	keeps.file, keeps.groups = d.kept.file, head.Groups
+	keeps.file = d.kept.file
 	d.log("the phone gets %d things, %.1f MB", head.Things, float64(head.Bytes)/1e6)
 	return nil
 }
@@ -430,6 +475,9 @@ func (d *demo) keep(list string) {
 
 // close covers the other programs of the phone. The list of them is a result of the order.
 func (d *demo) close(ctx context.Context, p *phone, signProgram string) error {
+	if d.whole != nil {
+		return p.uncover(ctx)
+	}
 	if err := os.WriteFile(filepath.Join(d.reports, "closed.txt"), list(p), 0o644); err != nil {
 		d.log("the list of what is closed could not be kept: %v", err)
 	}
@@ -566,11 +614,11 @@ func (d *demo) process() int {
 	return d.pid
 }
 
-// inApp is false when the app has ended: then the home screen is there, and that is not for the visitor.
+// inApp is false when the app has ended: then the home screen is there, and that is not for the visitor. It is for the owner of the phone.
 func (d *demo) inApp() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.state == running && alive(d.pid)
+	return d.state == running && (d.whole != nil || alive(d.pid))
 }
 
 // comeBack brings the app to the front, as it was.
@@ -618,6 +666,10 @@ func (d *demo) act(ctx context.Context) {
 				d.press(ctx, key)
 			}
 		case "button":
+			if m.Name == "home" && d.whole != nil {
+				d.fromOutside(ctx, "home")
+				continue
+			}
 			// There is no home screen for him. He sees the sign, which says so, and then the app again.
 			if m.Name == "home" {
 				if _, err := d.phone.open(ctx, 30*time.Second, d.phone.udid, safari); err != nil && ctx.Err() == nil {
@@ -637,6 +689,10 @@ func (d *demo) act(ctx context.Context) {
 				d.fromOutside(ctx, "turn %s", m.To)
 			}
 		case "restart":
+			if d.whole != nil {
+				d.say(running) // it is not about an app, and the page waits for this word
+				continue
+			}
 			d.restart(ctx)
 		case "link":
 			d.openLink(ctx, m)

@@ -60,13 +60,16 @@ func TestWriteSource_TheSameEveryTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	var a, b bytes.Buffer
-	if err := errors.Join(writeSource(&a, kit, "app/app.zip", strings.NewReader("app"), 3), writeSource(&b, kit, "app/app.zip", strings.NewReader("app"), 3)); err != nil {
+	files := func(size int64) []sourceFile {
+		return []sourceFile{{name: "app/app.zip", size: size, open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("app")), nil }}}
+	}
+	if err := errors.Join(writeSource(&a, kit, files(3)), writeSource(&b, kit, files(3))); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
 		t.Error("not the same bytes")
 	}
-	if err := writeSource(io.Discard, kit, "app/app.zip", strings.NewReader("ap"), 3); err == nil {
+	if err := writeSource(io.Discard, kit, files(4)); err == nil {
 		t.Error("an app that is too short was accepted")
 	}
 	z, _ := gzip.NewReader(&a)
@@ -108,7 +111,8 @@ func TestSimulatorApp(t *testing.T) {
 		"only the plist of another": {zipOf("Shop.app/Frameworks/X.framework/Info.plist", sim), ""},
 		"no zip":                    {"hello", ""},
 	} {
-		got, err := simulatorApp(strings.NewReader(c.zip), int64(len(c.zip)))
+		app, err := simulatorApp(strings.NewReader(c.zip), int64(len(c.zip)))
+		got := app.name
 		if got != c.want || (c.want == "") != errors.Is(err, errNotAnApp) {
 			t.Errorf("%s: %q %v, want %q", name, got, err, c.want)
 		}
@@ -141,7 +145,8 @@ func TestAndroidApp(t *testing.T) {
 		"no archive":                    {[]byte("hello"), "no_app"},
 		"an archive without an app":     {apktest.Archive(apktest.File{Name: "a.txt", Content: []byte("x")}), "no_app"},
 	} {
-		got, err := androidApp(bytes.NewReader(c.file), int64(len(c.file)))
+		app, err := androidApp(bytes.NewReader(c.file), int64(len(c.file)))
+		got := app.name
 		var no *Refusal
 		if errors.As(err, &no) {
 			got = no.Code

@@ -19,8 +19,11 @@ const BECAUSE = {
   failed: "The phone could not open the link. Is the app running? Then please try it again.",
   nothing: "Nothing came back about the link. This phone may not be able to open links yet.",
 };
+const NOBODYS = "No app on this phone opens this link. Only a link with a beginning that one of them has declared reaches it.";
 
 interface Props {
+  /** The phone has several apps. The link goes to the one that has declared it. */
+  whole: boolean;
   android: boolean;
   locked: boolean;
   /** The last answer of the phone. */
@@ -34,7 +37,7 @@ interface Props {
  * Opens a link in the app: a sheet with a field, and what became of it as a line over the picture. The link can hold a secret. So
  * it is only in the field and in the one message, and never in the address of the page or in what the page keeps.
  */
-export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLink({ android, locked, linked, tell, toApp }, ref) {
+export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLink({ whole, android, locked, linked, tell, toApp }, ref) {
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const field = React.useRef<HTMLInputElement | null>(null);
@@ -66,15 +69,15 @@ export const AppLink = React.forwardRef<HTMLDialogElement, Props>(function AppLi
     toApp();
   };
 
-  const why = is && is !== "opened" ? BECAUSE[is] : !is && late ? BECAUSE.nothing : undefined;
+  const why = is && is !== "opened" ? (whole && is === "not_of_this_app" ? NOBODYS : BECAUSE[is]) : !is && late ? BECAUSE.nothing : undefined;
   const says = asked === undefined ? "" : (why ?? (is ? `The link is open.${android ? "" : " If the phone asks first, tap Open there."}` : "The phone opens the link."));
   const id = React.useId();
   return (
     <>
-      <Sheet ref={own} title="Open a link in the app" close="Close without a link">
+      <Sheet ref={own} title={`Open a link in ${whole ? "an" : "the"} app`} close="Close without a link">
         <form className="px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]" onSubmit={open} noValidate>
           <label htmlFor={id} className="text-sm text-muted-foreground">
-            A link of the app itself, for example to sign in, to pay or to connect. It is sent to the phone and not kept.
+            A link of {whole ? "one of your apps" : "the app itself"}, for example to sign in, to pay or to connect. It is sent to the phone and not kept.
           </label>
           <Input
             id={id}

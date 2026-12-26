@@ -123,7 +123,7 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 		return nil, err
 	}
 	reference, hash := newKey()
-	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
+	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app.name, Platform: b.Platform}
 	expires, starts, idle, minutes := own.stored()
 	l.IdleSeconds, l.MaxMinutes = idle, minutes
 	if b.Platform == builds.PlatformAndroid {
@@ -154,27 +154,34 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING create
 	return l, nil
 }
 
+// theApp is what a file says about the app in it.
+type theApp struct {
+	name string // for the page
+	// id is its package or its CFBundleIdentifier: a phone has one app of each. "": nobody can read it.
+	id string
+}
+
 // appOf finds the app that a phone is to show: a result of a finished build. may is asked before the
 // file is read.
-func (s *Service) appOf(ctx context.Context, workspaceID, buildID, artifact string, may func(*builds.Build) error) (*builds.Build, *builds.Artifact, string, error) {
+func (s *Service) appOf(ctx context.Context, workspaceID, buildID, artifact string, may func(*builds.Build) error) (*builds.Build, *builds.Artifact, theApp, error) {
 	b, err := s.builds.Get(ctx, workspaceID, buildID)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, theApp{}, err
 	}
 	if s.kits[b.Platform] == nil {
-		return nil, nil, "", ErrOff
+		return nil, nil, theApp{}, ErrOff
 	}
 	if b.Status != builds.StatusSucceeded {
-		return nil, nil, "", ErrBuildOpen
+		return nil, nil, theApp{}, ErrBuildOpen
 	}
 	// Reading an archive takes seconds, and one is read at a time. So nobody waits for it twice
 	// at the same moment, or for a link that he may not have: he would hold up the others.
 	if _, waits := s.making.LoadOrStore(workspaceID, true); waits {
-		return nil, nil, "", ErrOneLink
+		return nil, nil, theApp{}, ErrOneLink
 	}
 	defer s.making.Delete(workspaceID)
 	if err := may(b); err != nil {
-		return nil, nil, "", err
+		return nil, nil, theApp{}, err
 	}
 	found, app, err := s.findApp(ctx, b, artifact)
 	return b, found, app, err
@@ -217,7 +224,10 @@ func (s *Service) keep(ctx context.Context, buildID string) error {
 		if err := tx.QueryRow(ctx, `
 SELECT max(until) FROM (
   SELECT CASE WHEN ended_at IS NULL THEN expires_at ELSE LEAST(expires_at, ended_at + interval '7 days') END AS until
-    FROM build_gateway_demo_links WHERE build_id = $1 AND (ended_at IS NULL OR ended_why <> '')) links
+    FROM build_gateway_demo_links WHERE build_id = $1 AND (ended_at IS NULL OR ended_why <> '')
+  UNION ALL
+  SELECT l.expires_at FROM build_gateway_demo_link_apps a JOIN build_gateway_demo_links l ON l.id = a.link_id
+   WHERE a.build_id = $1 AND l.ended_at IS NULL) links
  WHERE until > now()`, buildID).Scan(&until); err != nil {
 			return err
 		}
@@ -375,19 +385,20 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_
 }
 
 // findApp returns the result that is an app for the phone of a demo, and the name of the app.
-func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, string, error) {
+func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string) (*builds.Artifact, theApp, error) {
+	no := func(why error) (*builds.Artifact, theApp, error) { return nil, theApp{}, why }
 	select {
 	case s.reads <- struct{}{}:
 		defer func() { <-s.reads }()
 	case <-ctx.Done():
-		return nil, "", ctx.Err()
+		return no(ctx.Err())
 	}
 	ending, kind, read, none := ".zip", "an app for the simulator", simulatorApp, ErrNoApp
 	if b.Platform == builds.PlatformAndroid {
 		ending, kind, read, none = ".apk", "an APK for this phone", androidApp, errNoAPK
 	}
 	var found *builds.Artifact
-	var app string
+	var app theApp
 	for i := range b.Artifacts {
 		a := &b.Artifacts[i]
 		if artifact != "" && a.Name != artifact || !strings.HasSuffix(strings.ToLower(a.Name), ending) {
@@ -395,31 +406,31 @@ func (s *Service) findApp(ctx context.Context, b *builds.Build, artifact string)
 		}
 		_, f, err := s.builds.OpenResult(ctx, b.WorkspaceID, b.ID, a.Name)
 		if err != nil {
-			return nil, "", err
+			return no(err)
 		}
-		name, err := read(f, a.SizeBytes)
+		one, err := read(f, a.SizeBytes)
 		_ = f.Close()
-		var no *Refusal
+		var refused *Refusal
 		switch {
-		case errors.As(err, &no):
-			none = no
+		case errors.As(err, &refused):
+			none = refused
 			continue
 		case errors.Is(err, errNotAnApp):
 			continue
 		case err != nil:
-			return nil, "", err
+			return no(err)
 		case found != nil:
-			return nil, "", &Refusal{ErrNoApp.Code, fmt.Sprintf(`more than one result is %s: name one with "artifact", for example %q`, kind, found.Name)}
+			return no(&Refusal{ErrNoApp.Code, fmt.Sprintf(`more than one result is %s: name one with "artifact", for example %q`, kind, found.Name)})
 		}
-		found, app = a, name
+		found, app = a, one
 	}
 	switch {
 	case found == nil && len(b.Artifacts) == 0:
-		return nil, "", ErrAppGone
+		return no(ErrAppGone)
 	case found == nil:
-		return nil, "", none
+		return no(none)
 	case found.SizeBytes > s.limits.App:
-		return nil, "", &Refusal{ErrTooLarge.Code, fmt.Sprintf("%s: it may have %d MB", ErrTooLarge.Text, s.limits.App>>20)}
+		return no(&Refusal{ErrTooLarge.Code, fmt.Sprintf("%s: it may have %d MB", ErrTooLarge.Text, s.limits.App>>20)})
 	}
 	return found, app, nil
 }
@@ -428,13 +439,13 @@ var errNotAnApp = errors.New("not an app for the simulator")
 
 // simulatorApp returns the name of the app in the zip: one folder Name.app at its top,
 // made for the simulator. The archive itself was checked when the Mac returned it.
-func simulatorApp(f io.ReadSeeker, size int64) (string, error) {
+func simulatorApp(f io.ReadSeeker, size int64) (theApp, error) {
 	z, err := zip.NewReader(&readerAt{r: f}, size)
 	if errors.Is(err, zip.ErrFormat) {
-		return "", errNotAnApp
+		return theApp{}, errNotAnApp
 	}
 	if err != nil {
-		return "", err
+		return theApp{}, err
 	}
 	var app string
 	var info *zip.File
@@ -442,7 +453,7 @@ func simulatorApp(f io.ReadSeeker, size int64) (string, error) {
 		top, rest, _ := strings.Cut(e.Name, "/")
 		if name, ok := strings.CutSuffix(top, ".app"); ok && name != "" {
 			if app != "" && app != name {
-				return "", errNotAnApp
+				return theApp{}, errNotAnApp
 			}
 			app = name
 			if rest == "Info.plist" {
@@ -451,22 +462,22 @@ func simulatorApp(f io.ReadSeeker, size int64) (string, error) {
 		}
 	}
 	if info == nil {
-		return "", errNotAnApp
+		return theApp{}, errNotAnApp
 	}
 	r, err := info.Open()
 	if err != nil {
-		return "", err
+		return theApp{}, err
 	}
 	defer func() { _ = r.Close() }()
 	plist, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
-		return "", err
+		return theApp{}, err
 	}
 	// CFBundleSupportedPlatforms. The word stands there as it is in both forms of a plist.
 	if !bytes.Contains(plist, []byte("iPhoneSimulator")) {
-		return "", errNotAnApp
+		return theApp{}, errNotAnApp
 	}
-	return shown(app), nil
+	return theApp{name: shown(app), id: archive.BundleID(plist)}, nil
 }
 
 // The phone with Android of a demo (docs/adr/0007).
@@ -476,22 +487,22 @@ const (
 )
 
 // androidApp returns the name of the app in the APK, or a Refusal if the phone cannot show it.
-func androidApp(f io.ReadSeeker, size int64) (string, error) {
+func androidApp(f io.ReadSeeker, size int64) (theApp, error) {
 	a, err := apk.Read(f, size)
 	var bad *archive.Problem
 	switch {
 	case errors.As(err, &bad):
-		return "", &Refusal{ErrNoApp.Code, "no result of this build is an APK that a phone takes: " + bad.Error()}
+		return theApp{}, &Refusal{ErrNoApp.Code, "no result of this build is an APK that a phone takes: " + bad.Error()}
 	case err != nil:
-		return "", err
+		return theApp{}, err
 	case a.Part:
-		return "", &Refusal{ErrNoApp.Code, "the APK is only a part of an app: build one that has all of it"}
+		return theApp{}, &Refusal{ErrNoApp.Code, "the APK is only a part of an app: build one that has all of it"}
 	case !a.RunsOn(phoneProcessor):
-		return "", ErrWrongProcessor
+		return theApp{}, ErrWrongProcessor
 	case a.MinSDK > phoneSDK:
-		return "", ErrNeedsNewer
+		return theApp{}, ErrNeedsNewer
 	}
-	return shown(a.Name), nil
+	return theApp{name: shown(a.Name), id: a.Package}, nil
 }
 
 // shown makes a name of the maker fit for the page of a stranger.

@@ -1,0 +1,133 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// The phone of its owner is a whole phone (docs/contracts/demo-v1, "The phone of its owner"): it begins at the home screen with all his apps,
+// Home and Back work, and settings, browser and photos are his. Everybody else gets one app and nothing beside it, as ever. The difference is
+// a word in the order: no message of a visitor or of the relay can make it.
+
+// whole is what the order says of such a phone. It is nil for one that is locked to its app.
+type whole struct {
+	apps []wanted // the oldest first
+
+	mu   sync.Mutex
+	said map[string]string // what the service hears at the end of an app: removed, notInstalled
+}
+
+// wanted is an app that the phone shall have.
+type wanted struct {
+	File string `json:"file"`
+	ID   string `json:"id"` // its package, or bundle identifier
+	Name string `json:"name"`
+}
+
+// Words of phones-v1 for an app.
+const (
+	removed      = "removed"       // by himself, on the phone
+	notInstalled = "not_installed" // the phone does not take it; its data is kept
+)
+
+const mostApps = 20
+
+// itsID is what Android and iOS take for the name of an app. It goes into commands.
+var itsID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
+
+// newWhole reads DEMO_HOME and DEMO_APPS. app is DEMO_APP: the first of them. When anything is not as the contract says there is no phone,
+// for a word that nobody understands must not open one.
+func newWhole(home, list, app string) (*whole, error) {
+	if home == "" && list == "" {
+		return nil, nil
+	}
+	if home != "1" || list == "" {
+		return nil, errors.New("DEMO_HOME is 1 and has DEMO_APPS beside it, or neither of them is set")
+	}
+	raw, err := os.ReadFile(list)
+	if err != nil {
+		return nil, fmt.Errorf("DEMO_APPS: %w", err)
+	}
+	w := &whole{said: map[string]string{}}
+	if err := json.Unmarshal(raw, &w.apps); err != nil {
+		return nil, fmt.Errorf("DEMO_APPS: %w", err)
+	}
+	if len(w.apps) == 0 || len(w.apps) > mostApps || w.apps[0].File != app {
+		return nil, fmt.Errorf("DEMO_APPS has %d apps, and it should be 1 to %d with DEMO_APP as the first", len(w.apps), mostApps)
+	}
+	there := map[string]bool{}
+	for i, one := range w.apps {
+		// All of them lie beside the first one, and are of its kind.
+		if filepath.Dir(one.File) != filepath.Dir(app) || filepath.Ext(one.File) != filepath.Ext(app) || len(one.ID) > 200 || !itsID.MatchString(one.ID) || there[one.ID] {
+			return nil, fmt.Errorf("DEMO_APPS: app %d is not as it should be", i+1)
+		}
+		if info, err := os.Stat(one.File); err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("DEMO_APPS: the file of app %d is not there", i+1)
+		}
+		there[one.ID] = true
+	}
+	return w, nil
+}
+
+// has says whether an app is in the list.
+func (w *whole) has(id string) bool {
+	for _, one := range w.apps {
+		if one.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// ids are the names of all of them.
+func (w *whole) ids() (all []string) {
+	for _, one := range w.apps {
+		all = append(all, one.ID)
+	}
+	return all
+}
+
+// words are what there is to say of them. A phone that is locked says nothing.
+func (w *whole) words() map[string]string {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return maps.Clone(w.said)
+}
+
+// say is for the service.
+func (w *whole) say(id, what string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.said[id] = what
+}
+
+// refused says of an app that it did not get onto the phone. The name comes from the owner, so it is cut and has no line of its own.
+func (w *whole) refused(one wanted, log func(string, ...any), why error) {
+	w.say(one.ID, notInstalled)
+	log("%.60q (%s) is not on the phone: %s", one.Name, one.ID, strings.ReplaceAll(why.Error(), "\n", " "))
+}
+
+// gone says of each app that was on the phone and is not any more that its owner has removed it.
+func (w *whole) gone(there []string) {
+	is := map[string]bool{}
+	for _, id := range there {
+		is[id] = true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, one := range w.apps {
+		if w.said[one.ID] == "" && !is[one.ID] {
+			w.said[one.ID] = removed
+		}
+	}
+}

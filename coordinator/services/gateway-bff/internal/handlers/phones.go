@@ -20,6 +20,8 @@ import (
 //	GET    /api/v1/customer/phones/{id}?workspace_id=...
 //	PATCH  /api/v1/customer/phones/{id}?workspace_id=... {"name": "..."}
 //	DELETE /api/v1/customer/phones/{id}?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/apps?workspace_id=... {"build_id": "...", "artifact": "..."}
+//	DELETE /api/v1/customer/phones/{id}/apps/{app}?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/open?workspace_id=... {"version": 7, "now": true}, or nothing
 //	POST   /api/v1/customer/phones/{id}/pause?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/bring-back?workspace_id=...
@@ -78,6 +80,29 @@ func (a *API) RenamePhone(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := json.Marshal(in)
 	a.onePhone(w, r, "", body)
+}
+
+// AddPhoneApp puts one more app on it, or a newer build of one that it has.
+func (a *API) AddPhoneApp(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		BuildID  string `json:"build_id"`
+		Artifact string `json:"artifact"`
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(in)
+	a.onePhone(w, r, "/apps", body)
+}
+
+// RemovePhoneApp takes an app off it, with what is saved of it.
+func (a *API) RemovePhoneApp(w http.ResponseWriter, r *http.Request) {
+	app := chi.URLParam(r, "app")
+	if !buildID.MatchString(app) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
+		return
+	}
+	a.onePhone(w, r, "/apps/"+app, nil)
 }
 
 // OpenPhone opens it, with the version of its data that he has chosen, and without waiting for a Mac that may still save.

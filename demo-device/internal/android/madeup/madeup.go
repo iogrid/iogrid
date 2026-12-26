@@ -181,7 +181,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "keys", "path", "version", "broken"}, kind) {
+	if slices.Contains([]string{"apps", "off", "home", "icon", "keys", "path", "setting", "sum", "version", "broken"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}
 	if kind == "files" {
@@ -238,7 +238,7 @@ func docker(args []string) error {
 		if args[0] == "stop" {
 			leaves()
 		}
-		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""), say("stands still", ""))
+		return errors.Join(say("container", ""), say("cable", ""), say("runs", ""), say("stands still", ""), say("keeper", ""))
 	case "pause", "unpause":
 		still := map[string]string{"pause": "yes"}[args[0]]
 		if asks("container") == "" || asks("stands still") == still {

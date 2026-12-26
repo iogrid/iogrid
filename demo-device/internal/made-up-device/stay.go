@@ -23,6 +23,8 @@ type stay struct {
 	data struct {
 		Did   int    `json:"did"`
 		Shows string `json:"shows"`
+		// Apps are those of the phone of its owner, each with how much was done until then.
+		Apps map[string]int `json:"apps,omitempty"`
 	}
 }
 
@@ -55,7 +57,7 @@ func stays(ctx context.Context, address, key string) (*stay, error) {
 		}
 	}
 	if errors.Is(err, keep.ErrUnreadable) {
-		return nil, errors.Join(err, s.Done(ctx, time.Now().Add(10*time.Second), keep.Unreadable))
+		return nil, errors.Join(err, s.Done(ctx, time.Now().Add(10*time.Second), keep.Unreadable, nil))
 	}
 	if err != nil {
 		return nil, err
@@ -69,6 +71,9 @@ func (s *stay) save(ctx context.Context, d *device, until time.Time) error {
 	now := s.data
 	now.Did += d.did
 	now.Shows = d.name
+	if d.whole != nil {
+		now.Shows, now.Apps = d.whole.shows(d.name), d.whole.data(now.Did)
+	}
 	raw, err := json.Marshal(now)
 	if err != nil {
 		return err
@@ -95,5 +100,9 @@ func (s *stay) end(ctx context.Context, d *device) error {
 	if err != nil {
 		why = keep.NotSent
 	}
-	return errors.Join(err, s.Done(ctx, until, why))
+	var apps map[string]string
+	if d.whole != nil {
+		apps = d.whole.says
+	}
+	return errors.Join(err, s.Done(ctx, until, why, apps))
 }

@@ -130,6 +130,14 @@
         {"of": 3, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 3, "data": {"version": 1, "recipe": "android-1", "platform_version": "34", "size": 28, "sha256": "05055e049bb7eaae576c57f0db0914228a678195014acb9eb4c832a099159aec", "saved_at": "any"}}},
         {"of": 3, "call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 200, "answer": {"version": 3}}
       ]
+    },
+    {
+      "name": "what happened to the apps of a phone that has several",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null, "save_every_seconds": "any", "end_within_seconds": "any", "most_bytes": 1000}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 0, "apps": {"org.example.notes": "removed", "org.example.shop": "not_installed", "org.example.maps": "a word of tomorrow"}}, "status": 204}
+      ]
     }
   ]
 }

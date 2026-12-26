@@ -70,9 +70,9 @@ const press = async (name: string) => {
 };
 /** He has pressed "Open" on the page with all phones. */
 const begins = () => sessionStorage.setItem("iogrid-phone-begins", ID);
-const picture = async () => {
+const picture = async (hello: object = {}) => {
   await say({ t: "demo", ...demo, state: "running" });
-  await say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "Android phone", platform: "android" });
+  await say({ t: "hello", width: 200, height: 400, codec: "jpeg", device: "Android phone", platform: "android", ...hello });
   const data = Uint8Array.from({ length: 20 }, (_, i) => (i === 0 ? 2 : i === 1 ? 1 : 0)).buffer;
   await act(async () => Socket.all.at(-1)!.onmessage!({ data }));
 };
@@ -211,6 +211,86 @@ describe("the page of a phone", () => {
     const buy = within(warning.parentElement!).getByRole("link", { name: "Buy tokens" });
     expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
     expect(buy).toHaveAttribute("target", "_blank");
+  });
+
+  describe("that is a whole one", () => {
+    const HERS = { buttons: ["back", "home"] };
+    const pressed = () => Socket.all.at(-1)!.sent.filter((m) => m.t === "button");
+    const entries = () => [...screen.getByRole("dialog", { name: "For Ada" }).querySelectorAll("button")].map((b) => b.textContent);
+
+    it("has its name over it, not that of one of its apps", async () => {
+      more = { apps: [{ id: "1", app: "Shop", build_id: "b", artifact: "a" }, { id: "2", app: "Notes", build_id: "c", artifact: "a" }] };
+      begins();
+      await show();
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("For Ada is starting");
+      await say({ t: "demo", ...demo });
+      await say({ t: "state", state: "installing" });
+      expect(screen.getAllByText("Your apps are being installed.")[0]).toBeInTheDocument();
+      await picture(HERS);
+      expect(screen.getByRole("application", { name: "Screen of For Ada" })).toBeVisible();
+      expect(document.title).toMatch(/^For Ada is ready/);
+      expect(document.body).not.toHaveTextContent("Shop");
+    });
+
+    it("has the buttons that its hello names, and none that starts an app again", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await press("Menu");
+      expect(entries().slice(0, 4)).toEqual(["", "Home", "Back", "Turn"]);
+      expect(screen.queryByRole("button", { name: "Start the app again" })).toBeNull();
+      await press("Home");
+      await press("Menu");
+      await press("Back");
+      expect(pressed()).toEqual([{ t: "button", name: "home" }, { t: "button", name: "back" }]);
+      expect(screen.getByRole("application"), "the keys go to the phone").toHaveFocus();
+    });
+
+    it("an iPhone has no way back, and a button of tomorrow is not shown", async () => {
+      begins();
+      await show();
+      await picture({ platform: "ios", device: "iPhone", buttons: ["home", "wings"] });
+      await press("Menu");
+      expect(entries().slice(0, 3)).toEqual(["", "Home", "Turn"]);
+      expect(document.body).not.toHaveTextContent("wings");
+    });
+
+    it("a link is for one of its apps", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await press("Menu");
+      await press("Open a link in an app");
+      fireEvent.input(screen.getByRole("textbox", { name: /^A link of one of your apps/ }), { target: { value: "example://connect" } });
+      await press("Open the link");
+      expect(Socket.all.at(-1)!.sent.at(-1)).toMatchObject({ t: "link", id: 1, link: "example://connect" });
+      await say({ t: "link", id: 1, is: "not_of_this_app" });
+      expect(screen.getByText(/^No app on this phone opens this link\./)).toBeVisible();
+    });
+
+    it("gets no press while it cannot be reached", async () => {
+      begins();
+      await show();
+      await picture(HERS);
+      await say({ t: "state", state: "reconnecting" });
+      await press("Menu");
+      expect(screen.getByRole("button", { name: "Home" })).toBeDisabled();
+    });
+
+    it("without the word of its hello it is the one of a visitor: one app, as before", async () => {
+      begins();
+      await show();
+      await picture();
+      await press("Menu");
+      expect(entries().slice(0, 4)).toEqual(["", "Back", "Turn", "Start the app again"]);
+    });
+
+    it("a hello that makes no sense is none", async () => {
+      begins();
+      await show();
+      await picture({ buttons: "home" });
+      expect(screen.queryByRole("button", { name: "Menu" })).toBeNull();
+    });
   });
 
   describe("that is temporary", () => {

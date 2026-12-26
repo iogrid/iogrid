@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,17 +47,19 @@ func (w *world) asOwner(t *testing.T, method, path, body string, want int, out a
 	return answer
 }
 
-// newPhone sends the app from the owner's own device, and makes a phone with it.
-func (w *world) newPhone(t *testing.T) *owned {
+// sends an app with this name and identifier from the owner's own device. It returns the build that it is in.
+func (w *world) sends(t *testing.T, name, id string) string {
 	t.Helper()
-	project, _ := w.newApp(t)
-	file := filepath.Join(project.dir, "unsigned.apk")
-	app, err := os.ReadFile(file)
+	dir := t.TempDir()
+	if out, err := exec.Command(filepath.Join(w.bin, "make-apk"), dir, name, id, "1.4.0", "0").CombinedOutput(); err != nil {
+		t.Fatalf("make-apk: %v\n%s", err, out)
+	}
+	app, err := os.ReadFile(filepath.Join(dir, "unsigned.apk"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var upload struct{ URL, Permit string }
-	w.asOwner(t, "POST", "/apps", fmt.Sprintf(`{"file_name":"Shop.apk","bytes":%d,"user":%q}`, len(app), w.customer.id), 201, &upload)
+	w.asOwner(t, "POST", "/apps", fmt.Sprintf(`{"file_name":%q,"bytes":%d,"user":%q}`, name+".apk", len(app), w.customer.id), 201, &upload)
 	// The browser knows this service by its public name, and here that is the front.
 	_, path, _ := strings.Cut(strings.TrimPrefix(upload.URL, "https://"), "/")
 	code, body := call(t, w.client, "PUT", w.front.build+"/"+path, upload.Permit, string(app))
@@ -66,8 +69,14 @@ func (w *world) newPhone(t *testing.T) *owned {
 	if err := json.Unmarshal([]byte(body), &sent); code != 201 || err != nil {
 		t.Fatalf("the app: %d %s", code, body)
 	}
+	return sent.BuildID
+}
+
+// newPhone makes a phone with an app from the owner's own device.
+func (w *world) newPhone(t *testing.T) *owned {
+	t.Helper()
 	p := &owned{w: w, t: t}
-	w.asOwner(t, "POST", "", fmt.Sprintf(`{"build_id":%q,"name":"Corner shop","user":%q}`, sent.BuildID, w.customer.id), 201, p)
+	w.asOwner(t, "POST", "", fmt.Sprintf(`{"build_id":%q,"name":"Corner shop","user":%q}`, w.sends(t, "Shop", "com.example.shop"), w.customer.id), 201, p)
 	if !p.Keeps || p.State != "paused" {
 		t.Fatalf("a new phone: %+v", p)
 	}
@@ -178,11 +187,14 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 		t.Fatalf("after the first time: %+v", p)
 	}
 	w.paid(t, p.order, first)
-	var free bool
+	// His Mac saves after the pause, and he pays until the pause at the most. When we end the order before his Mac has reported, it
+	// counts only until the last sign of life of that Mac (cancelWorkload in workloads-svc), and that can be before the pause.
+	var status string
+	var after float64
 	if err := w.gateway.db.QueryRow(p.ctx, `
-SELECT (b.credit->>'counts_until')::timestamptz <= d.ended_at AND (b.record->>'finished_at')::timestamptz > d.ended_at
-  FROM build_gateway_builds b JOIN build_gateway_demos d ON d.order_id = b.id WHERE b.id = $1`, p.order).Scan(&free); err != nil || !free {
-		t.Errorf("its Mac saves after the pause, and he pays only until the pause: %t, %v", free, err)
+SELECT b.status, EXTRACT(EPOCH FROM (b.credit->>'counts_until')::timestamptz - d.ended_at)::float8
+  FROM build_gateway_builds b JOIN build_gateway_demos d ON d.order_id = b.id WHERE b.id = $1`, p.order).Scan(&status, &after); err != nil || after > 0 {
+		t.Errorf("he pays until %.3f s after the pause; the order is %s, %v", after, status, err)
 	}
 	first.nothingLeft(t, p.ViewerKey)
 

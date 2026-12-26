@@ -126,6 +126,8 @@ func (h HTTP) done(w http.ResponseWriter, r *http.Request, who from) error {
 	var body struct {
 		LastSave *int64 `json:"last_save"`
 		Why      string `json:"why"`
+		// Apps says what happened to an app, by its package or CFBundleIdentifier: "removed" or "not_installed".
+		Apps map[string]string `json:"apps"`
 	}
 	if err := loosely(r, &body); err != nil {
 		return err
@@ -133,7 +135,7 @@ func (h HTTP) done(w http.ResponseWriter, r *http.Request, who from) error {
 	if body.LastSave == nil {
 		return ErrBody
 	}
-	err := h.Service.Done(r.Context(), who.phone, who.opening, who.key, *body.LastSave, body.Why)
+	err := h.Service.Done(r.Context(), who.phone, who.opening, who.key, *body.LastSave, body.Why, body.Apps)
 	if err == nil {
 		w.WriteHeader(http.StatusNoContent)
 	}

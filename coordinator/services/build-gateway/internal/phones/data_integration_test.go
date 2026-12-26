@@ -27,6 +27,9 @@ func (e *env) opened(p *Phone, base string, c Choice) *machine {
 		e.t.Fatalf("fresh %v, %v", fresh, err)
 	}
 	m := e.machine(base, d)
+	e.eventually("the source of the order", func() bool { // no Mac gets an order without one
+		return one[bool](e, `SELECT ordered_at IS NOT NULL FROM build_gateway_demos WHERE id = $1`, d.ID)
+	})
 	e.mac(m.order, builds.StatusRunning)
 	m.begin().must(e.t, "begin", 200, "")
 	return m

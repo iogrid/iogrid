@@ -33,6 +33,17 @@ export interface Phone {
   saves_until?: string;
   /** A deleted one can be brought back until then. */
   gone_at?: string;
+  /** All that are on it, the oldest first. `app` is the first of them. */
+  apps?: AppOnPhone[];
+}
+
+export interface AppOnPhone extends Sent {
+  id: string;
+  app: string;
+  /** The phone is open without it, or with an older version of it. */
+  waits?: boolean;
+  /** It did not get onto the phone the last time. */
+  not_installed?: boolean;
 }
 
 export interface Kept {
@@ -67,6 +78,8 @@ export interface Phones {
   platforms: Platform[];
   /** For these it is kept what somebody does in a phone. */
   keeps_data?: Platform[];
+  /** These have a home screen, and as many apps as their owner puts on them. Others have one app, and nothing else. */
+  whole?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
 }
@@ -84,6 +97,8 @@ export const renamePhone = (workspace: string, id: string, name: string) => api(
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
 export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
 export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
+export const addApp = (workspace: string, id: string, app: Sent) => api().post<Phone>(of(workspace, `/${id}/apps`), app);
+export const removeApp = (workspace: string, id: string, app: string) => api().del<Phone>(of(workspace, `/${id}/apps/${app}`));
 export interface Choice {
   /** Open it with this version of what is saved. */
   version?: number;
@@ -135,6 +150,13 @@ export async function sendApp(workspace: string, file: File, share: (n: number) 
 
 // ---- words ----------------------------------------------------------------
 
+/** Which file is an app. */
+export const TAKES: Record<Platform | "both", string> = {
+  both: "An Android app (.apk), or an iPhone app for the simulator (.zip).",
+  android: "An Android app (.apk).",
+  ios: "An iPhone app for the simulator (.zip).",
+};
+
 /** For each no of the service one sentence that says what to do. */
 const REFUSED: Record<string, string> = {
   wrong_file: "Choose an Android app (a file that ends with .apk), or an iPhone app for the simulator (.zip).",
@@ -166,6 +188,11 @@ const REFUSED: Record<string, string> = {
   owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
   wrong_name: "A name has 1 to 60 characters.",
   app_gone: "The app of this phone is not there any more. Make a new phone with it.",
+  other_phone: "This app is for the other kind of phone. An iPhone takes apps for the iPhone, an Android phone those for Android.",
+  too_many_apps: "This phone is full: it can have 20 apps. Remove one first.",
+  apps_too_large: "This phone is full: its apps can have 600 MB together. Remove one first.",
+  last_app: "It is the only app of this phone. Add another one first, or delete the phone.",
+  no_such_app: "This app is not on the phone any more.",
   phone_deleted: "This phone is deleted. Bring it back first.",
   not_found: "This phone does not exist any more.",
   saving: "What you did in this phone is still being saved. Try again in a minute.",
@@ -294,14 +321,17 @@ export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
+  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed." };
   if (phone.stays)
     return {
       ...OWNER,
+      ...its,
       question: { ...OWNER.question, text: `${OWNER.question.text} ${phone.keeps_data ? "What you did in it is saved." : NOT_KEPT}` },
       ...(phone.keeps_data && { away: away("pause it and open it on another machine, as it was saved last") }),
     };
   return {
     ...OWNER,
+    ...its,
     question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
     ended: ({ reason }) => {
       const words = stopped(reason);

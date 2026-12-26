@@ -18,6 +18,9 @@ import (
 // uses of iOS may need one of them.
 var notNeeded = []string{"com.apple.mediaanalysisd", "com.apple.parsecd", "com.apple.parsec-fbf"}
 
+// notNeededByOwner: the search is his.
+var notNeededByOwner = notNeeded[:1]
+
 var launchdFolder = "/private/var/tmp" // another one in tests
 
 // services is the file in which the launchd of a simulated phone keeps what is switched off. It reads
@@ -35,7 +38,11 @@ const noServices = `<?xml version="1.0" encoding="UTF-8"?>
 `
 
 // quieten switches those services off. What the file says of others stays as it is. The phone must not run.
-func quieten(file string) error {
+func quieten(file string, whole bool) error {
+	off := notNeeded
+	if whole {
+		off = notNeededByOwner
+	}
 	list, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		list, err = []byte(noServices), os.MkdirAll(filepath.Dir(file), 0o700)
@@ -44,7 +51,7 @@ func quieten(file string) error {
 		return err
 	}
 	list = bytes.Replace(list, []byte("<dict/>"), []byte("<dict>\n</dict>"), 1)
-	for _, service := range notNeeded {
+	for _, service := range off {
 		name := []byte("<key>" + service + "</key>")
 		if from, rest, there := bytes.Cut(list, name); there {
 			rest = bytes.TrimLeft(rest, " \t\r\n")

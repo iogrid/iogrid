@@ -218,7 +218,7 @@ func startAll(t *testing.T, w *world) *all {
 	_, _ = rand.Read(secret)
 	a.names = map[string]string{"{key}": base64.StdEncoding.EncodeToString(public), "{secret}": base64.RawURLEncoding.EncodeToString(secret),
 		"{name}": "App.ipa", "{userID}": other, "{requestID}": somebody, "{providerName}": "moonpay",
-		"{link}": "0123456789abcdef0123456789abcdef", "{number}": "7", "{address}": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
+		"{link}": "0123456789abcdef0123456789abcdef", "{app}": "0123456789abcdef0123456789abcdef", "{number}": "7", "{address}": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
 	a.settle(t)
 	var made struct{ PlaintextKey string }
 	_, answer := a.ask(t, call{service: "billing-svc", method: "POST", path: "/iogrid.billing.v1.ApiKeyService/CreateApiKey",

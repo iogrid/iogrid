@@ -30,18 +30,30 @@ func (r *robot) follow(ctx context.Context, link string) string {
 			return wire.Failed
 		}
 	}
-	switch err := r.phone.View(ctx, r.linkApp(), link); {
-	case errors.Is(err, android.ErrNoActivity):
-		return wire.NotOfThisApp
-	case err != nil:
-		if ctx.Err() == nil {
-			r.log("%v", err)
+	for _, app := range r.linkApps() {
+		err := r.phone.View(ctx, app, link)
+		if errors.Is(err, android.ErrNoActivity) {
+			continue
 		}
-		return wire.Failed
+		if err != nil {
+			if ctx.Err() == nil {
+				r.log("%v", err)
+			}
+			return wire.Failed
+		}
+		return wire.Opened
 	}
-	return wire.Opened
+	return wire.NotOfThisApp
 }
 
-// linkApp is the package that a link may reach: in a phone that is locked to one app, this one. With "" Android would find
-// the app that has declared the link, among all of them.
-func (r *robot) linkApp() string { return r.app.Package }
+// linkApps are the packages that a link may reach: in a phone that is locked to one app, this one, and in the phone of its owner each of his,
+// the oldest first. Without a package Android would take any program of its own, too.
+func (r *robot) linkApps() (all []string) {
+	if r.whole == nil {
+		return []string{r.app.Package}
+	}
+	for _, one := range r.whole.apps {
+		all = append(all, one.ID)
+	}
+	return all
+}

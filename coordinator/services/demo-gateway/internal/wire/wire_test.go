@@ -32,7 +32,7 @@ func TestHello_WayBack(t *testing.T) {
 // The examples of the contract, which the page and the program of the device use too.
 func TestVectors(t *testing.T) {
 	vectors(t, "vectors.json", 40)
-	vectors(t, "vectors-platform.json", 9)
+	vectors(t, "vectors-platform.json", 16)
 }
 
 func vectors(t *testing.T, name string, atLeast int) {

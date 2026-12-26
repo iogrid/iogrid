@@ -11,6 +11,8 @@ import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
 export interface Voice {
   /** What its owner calls the phone. Without it the phone has the name of its app. */
   name?: string;
+  /** While more than one app is being installed. */
+  installs?: string;
   /** The button that stops the phone, and the question behind it. */
   end: string;
   question: { title: string; text: string; yes: string };

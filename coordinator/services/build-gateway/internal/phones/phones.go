@@ -40,6 +40,12 @@ import (
 type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
+	KeepApps(ctx context.Context, link string, also demos.Also) error
+	AppsOf(ctx context.Context, links []string) (map[string][]demos.OwnedApp, error)
+	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
+	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
+	AppsDone(ctx context.Context, tx pgx.Tx, m *demos.Machine, said map[string]string, also demos.Also) (let []string, err error)
+	Whole(platform string) bool
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
@@ -71,11 +77,13 @@ const (
 
 // Phone is a phone as its owner sees it.
 type Phone struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	App      string `json:"app"`
-	Platform string `json:"platform"`
-	BuildID  string `json:"build_id"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// App and BuildID are those of its oldest app, and Apps are all of them, the oldest first.
+	App      string           `json:"app"`
+	Platform string           `json:"platform"`
+	BuildID  string           `json:"build_id"`
+	Apps     []demos.OwnedApp `json:"apps"`
 	// Stays: it is there until its owner deletes it. A temporary one is gone after its first opening.
 	Stays     bool      `json:"stays"`
 	State     State     `json:"state"`
@@ -326,11 +334,15 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	if all, err = pgx.CollectRows(found, scan); err != nil {
 		return nil, nil, err
 	}
-	var ids []string
+	var ids, links []string
 	for _, p := range all {
-		if p.demo != nil {
+		if links = append(links, p.link); p.demo != nil {
 			ids = append(ids, *p.demo)
 		}
+	}
+	apps, err := s.demos.AppsOf(ctx, links)
+	if err != nil {
+		return nil, nil, err
 	}
 	stands, err := s.demos.StandOf(ctx, ids)
 	if err != nil {
@@ -339,12 +351,15 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	over = map[string]bool{}
 	for i := range all {
 		p := &all[i]
-		p.State, p.Keeps = Paused, p.Stays && s.keeps(p.Platform)
+		p.State, p.Keeps, p.Apps = Paused, p.Stays && s.keeps(p.Platform), apps[p.link]
 		if p.demo != nil {
 			stand, known := stands[*p.demo] // an old one is forgotten after 90 days
 			switch {
 			case known && stand.State.State != demos.Ended:
 				p.State, p.Opening = Running, &Opening{Number: p.opening, Stand: stand}
+				for i := range p.Apps {
+					p.Apps[i].Waits = stand.Waits(p.Apps[i])
+				}
 			case known && stand.EndedAt != nil:
 				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason, Away: stand.Away}
 			}
@@ -448,7 +463,7 @@ type NewPhone struct {
 	BuildID string `json:"build_id"`
 	// Artifact names the result with the app. It may be empty if there is only one.
 	Artifact string `json:"artifact"`
-	// Name is what its owner calls it. Empty: as the app.
+	// Name is what its owner calls it. Empty: see ownName. A phone with one app and nothing else is called as that.
 	Name string `json:"name"`
 	// Temporary: it is gone after its first opening.
 	Temporary bool `json:"temporary"`
@@ -474,6 +489,12 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 		}
 		if name == "" {
 			name = l.App
+			if s.demos.Whole(l.Platform) {
+				var err error
+				if name, err = ownName(ctx, tx, workspaceID, l.Platform); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -485,7 +506,7 @@ INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_i
 	if err != nil {
 		return nil, err
 	}
-	if err := s.keepApp(context.WithoutCancel(ctx), id, link.BuildID); err != nil {
+	if err := s.keepApps(context.WithoutCancel(ctx), id, link.ID); err != nil {
 		s.log.WarnContext(ctx, "the app of a new phone is not kept, so it is taken back", "phone_id", id, "err", err)
 		if undo := s.erase(context.WithoutCancel(ctx), id, link.ID, `TRUE`); undo != nil {
 			s.log.WarnContext(ctx, "a phone without its app is still there", "phone_id", id, "err", undo)
@@ -496,10 +517,78 @@ INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_i
 	return s.Get(ctx, workspaceID, id)
 }
 
-func (s *Service) keepApp(ctx context.Context, id, build string) error {
+// ownName is what a phone is called until its owner calls it something else: "My iPhone", and the next one "My iPhone 2".
+func ownName(ctx context.Context, tx pgx.Tx, workspaceID, platform string) (string, error) {
+	kind := "My iPhone"
+	if platform == builds.PlatformAndroid {
+		kind = "My Android phone"
+	}
+	var taken []string // also by a deleted one, which can come back
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT name FROM build_gateway_phones WHERE workspace_id = $1)`, workspaceID).Scan(&taken); err != nil {
+		return "", err
+	}
+	name := kind
+	for n := 2; slices.Contains(taken, name); n++ {
+		name = fmt.Sprintf("%s %d", kind, n)
+	}
+	return name, nil
+}
+
+// NewApp is one more app for a phone that is there already, as NewPhone names its first one.
+type NewApp struct {
+	BuildID  string `json:"build_id"`
+	Artifact string `json:"artifact"`
+}
+
+// AddApp puts one more app on a phone, or a new build of one that it has: what is saved of that stays. A phone that is open
+// has it at the next opening.
+func (s *Service) AddApp(ctx context.Context, workspaceID, id string, n NewApp) (*Phone, error) {
+	return s.withApps(ctx, workspaceID, id, func(p *row) error {
+		// Until this call has kept the files, Sweep has to do it.
+		if err := s.demos.AddApp(ctx, workspaceID, p.link, n.BuildID, n.Artifact, s.oldest(ctx, id, false)); err != nil {
+			return err
+		}
+		s.log.InfoContext(ctx, "phone has another app", "phone_id", id, "build_id", n.BuildID)
+		return s.keepApps(context.WithoutCancel(ctx), id, p.link)
+	})
+}
+
+// RemoveApp takes an app off a phone. What is saved of it goes with the next save.
+func (s *Service) RemoveApp(ctx context.Context, workspaceID, id, app string) (*Phone, error) {
+	return s.withApps(ctx, workspaceID, id, func(p *row) error {
+		return s.demos.RemoveApp(context.WithoutCancel(ctx), p.link, app, s.oldest(ctx, id, true))
+	})
+}
+
+func (s *Service) withApps(ctx context.Context, workspaceID, id string, f func(*row) error) (*Phone, error) {
+	p, err := s.find(ctx, workspaceID, id)
+	switch {
+	case err != nil:
+		return nil, err
+	case p.State == Deleted:
+		return nil, ErrDeleted
+	}
+	if err := f(p); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, workspaceID, id)
+}
+
+// oldest writes down the app that a phone has now where it had only one. kept is whether all of its apps are kept as before.
+func (s *Service) oldest(ctx context.Context, id string, kept bool) demos.Also {
+	return func(tx pgx.Tx, a demos.OwnedApp) error {
+		tag, err := tx.Exec(ctx, `UPDATE build_gateway_phones SET app = $2, build_id = $3, app_kept = app_kept AND $4 WHERE id = $1`, id, a.App, a.BuildID, kept)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = ErrNoPhone
+		}
+		return err
+	}
+}
+
+func (s *Service) keepApps(ctx context.Context, id, link string) error {
 	ctx, cancel := context.WithTimeout(ctx, sweepWait)
 	defer cancel()
-	if err := s.demos.KeepApp(ctx, build); err != nil {
+	if err := s.demos.KeepApps(ctx, link, s.oldest(ctx, id, true)); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_phones SET app_kept = TRUE WHERE id = $1`, id)
@@ -684,7 +773,7 @@ func (s *Service) sweepPhones(ctx context.Context) error {
 	return failed
 }
 
-// keepAgain keeps the app of a phone that is still there. When it is gone the phone goes too: it could never be opened.
+// keepAgain keeps the apps of a phone that is still there. When its only one is gone the phone goes too: it could never be opened.
 func (s *Service) keepAgain(ctx context.Context, p row) error {
 	var due bool
 	err := s.pool.QueryRow(ctx, `SELECT NOT app_kept FROM build_gateway_phones WHERE id = $1`, p.ID).Scan(&due)
@@ -692,7 +781,7 @@ func (s *Service) keepAgain(ctx context.Context, p row) error {
 		return nil
 	}
 	if err == nil {
-		err = s.keepApp(ctx, p.ID, p.BuildID)
+		err = s.keepApps(ctx, p.ID, p.link)
 	}
 	if errors.Is(err, demos.ErrAppGone) {
 		return s.erase(ctx, p.ID, p.link, `NOT app_kept`)

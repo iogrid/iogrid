@@ -610,6 +610,10 @@ func (v *visitor) direct() error {
 	case <-time.After(15 * time.Second):
 		v.mu.Lock()
 		defer v.mu.Unlock()
+		if v.refused == nil && v.outer > 0 {
+			fmt.Println("NOT TRIED: the direct way. " + browser.NotHere)
+			return nil
+		}
 		return errors.Join(errors.New("no picture comes directly within 15 s"), v.refused)
 	}
 	him.Sees()

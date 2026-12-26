@@ -30,6 +30,7 @@ type visitOnMac struct {
 	device
 	service *depot.Service
 	stop    func() // somebody ends the program
+	hello   map[string]any
 }
 
 // newIPhones is the service, with short times for iPhones, too.
@@ -65,7 +66,11 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 		does(o)
 	}
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second}
+		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner}
+	ofOwner = nil
+	if s.whole != nil {
+		s.app = s.whole.apps[0].File
+	}
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -80,7 +85,11 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 func (o *visitOnMac) opened() *visitOnMac {
 	o.t.Helper()
 	o.connected()
-	o.until("the app", isState(running))
+	for _, g := range o.until("the app", isState(running)) {
+		if g.message["t"] == "hello" {
+			o.hello = g.message
+		}
+	}
 	return o
 }
 
@@ -226,8 +235,11 @@ func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
 	if !slices.Equal(p.Groups, groups) {
 		t.Errorf("the shared folders are %q", p.Groups)
 	}
-	b := belongings{groups: groups}
-	must(t, p.Unpack(t.Context(), b.parts(filepath.Join(folder))))
+	folders := make([]string, len(groups))
+	for i := range folders {
+		folders[i] = filepath.Join(folder, fmt.Sprintf("group-%d", i+1))
+	}
+	must(t, p.Unpack(t.Context(), keep.IPhone(filepath.Join(folder, "keychain"), filepath.Join(folder, "home"), folders)))
 	must(t, filepath.WalkDir(folder, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && path != file {
 			raw, _ := os.ReadFile(path)
@@ -830,11 +842,18 @@ func TestIPhoneStayTrial(t *testing.T) {
 	if said, err := exec.Command("go", "build", "-race", "-o", try, "./try/stay").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, said)
 	}
-	for _, name := range []string{"keeper.zip", "keeper-2.zip", "keeper-unsigned.zip"} {
-		must(t, os.WriteFile(filepath.Join(apps, name), nil, 0o600))
+	for name, id := range map[string]string{"keeper": "io.iogrid.keeper", "keeper-2": "io.iogrid.keeper", "keeper-unsigned": "io.iogrid.keeper", "second": "io.iogrid.second"} {
+		must(t, os.WriteFile(filepath.Join(apps, name+".zip"), []byte(id), 0o600))
 	}
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	t.Setenv("STAND_IN_KEEPER", "yes")
+	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
+	t.Setenv("STAND_IN_OWNER", "yes")
+	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
+}
+
+func iPhoneTrial(t *testing.T, try, apps string, more ...string) {
+	_ = os.Remove(filepath.Join(apps, "phone.data")) // each begins with a new one
 	for _, name := range []string{"the first Mac", "another one"} {
 		folder := standInsFor(t)
 		d, out := device{filepath.Join(folder, "Devices/SEVENTEEN/data")}, t.TempDir()
@@ -842,8 +861,8 @@ func TestIPhoneStayTrial(t *testing.T) {
 		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
 		cmd := exec.Command(try, apps, out, self(t))
 		cmd.Dir = out
-		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAY_APP=com.example.shop", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
-		if name == "another one" { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
+		cmd.Env = append(append(os.Environ(), more...), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		if name == "another one" && more == nil { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
 			cmd.Env = append(cmd.Env, "STAND_IN_BOOTS=45s", "SHORT=1")
 		}
 		said, err := cmd.CombinedOutput()

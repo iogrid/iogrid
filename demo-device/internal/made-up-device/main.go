@@ -12,6 +12,8 @@
 //
 // A phone that stays goes on with the part that it showed at its last save (stay.go).
 //
+// The phone of its owner (whole.go) begins at `home`, on Android too. A tap there opens the app, with the part that it showed last.
+//
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
 //
@@ -114,6 +116,7 @@ type device struct {
 	types bool // the keyboard is there
 
 	stay    *stay            // nil when nothing of it is kept
+	whole   *whole           // nil when it is locked to its app
 	saves   <-chan time.Time // something was done since the last save
 	opened  <-chan time.Time // the app starts again, and is there then
 	visitor row              // what he does, one after the other
@@ -212,6 +215,10 @@ func run() error {
 	if info, err := os.Stat(app); err != nil || info.Size() == 0 {
 		return fmt.Errorf("DEMO_APP: there is no app at %q", app)
 	}
+	whole, err := newWhole(os.Getenv("DEMO_HOME"), os.Getenv("DEMO_APPS"), app)
+	if err != nil {
+		return err
+	}
 	seconds, err := strconv.Atoi(os.Getenv("DEMO_SECONDS"))
 	if err != nil {
 		return errors.New("DEMO_SECONDS is not a number")
@@ -227,6 +234,9 @@ func run() error {
 
 	d := &device{parts: parts, name: "start", kind: "h264", asked: "h264", begun: time.Now(), visitor: newRow(), between: newRow(),
 		android: filepath.Ext(app) == ".apk", state: "running", line: line.New(os.Getenv("DEMO_URL"), os.Getenv("DEMO_DEVICE_KEY"), 20*time.Second)}
+	if d.whole = whole; whole != nil {
+		d.name = "home"
+	}
 	d.ways = direct.New(reached{d}, func(format string, args ...any) { log.Printf("made-up device: "+format, args...) })
 	defer d.ways.Close()
 	err = d.lives(ctx, address, phoneKey)
@@ -254,8 +264,15 @@ func (d *device) lives(ctx context.Context, address, phoneKey string) (err error
 			if d.stay, err = stays(ctx, address, phoneKey); err != nil {
 				return err
 			}
-			if d.stay != nil && d.parts[d.stay.data.Shows+" "+d.kind] != nil {
+			if d.stay != nil && d.parts[d.stay.data.Shows+" "+d.kind] != nil && d.whole == nil {
 				d.name = d.stay.data.Shows
+			}
+		}
+		if d.whole != nil && d.whole.has == nil {
+			if d.stay != nil {
+				d.whole.begins(d.stay.data.Shows, d.stay.data.Apps)
+			} else {
+				d.whole.begins("", nil)
 			}
 		}
 		err = d.serve(ctx)
@@ -370,6 +387,12 @@ func (d *device) phone() wire.Device {
 	if d.android {
 		phone.Name, phone.Platform = "Made-up Android", wire.Android
 	}
+	if d.whole != nil {
+		phone.Buttons = []string{"home"}
+		if d.android {
+			phone.Buttons = []string{"back", "home"}
+		}
+	}
 	return phone
 }
 
@@ -442,11 +465,22 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		if m.Phase != "up" {
 			return nil
 		}
+		if d.whole != nil && d.whole.home {
+			d.whole.home = false
+			return d.to(ctx, cmp.Or(d.whole.left, "start"))
+		}
 		// A tap into the lower part of the app is one into its text field.
 		return errors.Join(d.to(ctx, "tapped"), d.keyboard(ctx, m.Y > 0.7))
 	case "text", "key":
+		if d.whole != nil {
+			d.whole.typed(m.Text)
+		}
 		return d.to(ctx, "typed")
 	case "button":
+		if d.whole != nil && m.Name == "home" {
+			d.whole.goesHome(d.name)
+			return errors.Join(d.to(ctx, "home"), d.keyboard(ctx, false))
+		}
 		if (m.Name == "back") != d.android {
 			return nil // the button of the other kind of phone
 		}
@@ -456,12 +490,18 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		}
 		return errors.Join(d.to(ctx, to), d.keyboard(ctx, false))
 	case "restart":
+		if d.whole != nil { // it has a home screen for that
+			return d.says(ctx, "running")
+		}
 		d.opened = time.After(opensFor)
 		return errors.Join(d.says(ctx, "launching"), d.keyboard(ctx, false))
 	case "link":
 		// Its app has the links of one scheme, and it goes to another screen with each.
 		if wire.SchemeOf(m.Link) != "example" {
 			return d.say(ctx, wire.Linked(m.ID, wire.NotOfThisApp))
+		}
+		if d.whole != nil {
+			d.whole.home = false
 		}
 		return errors.Join(d.to(ctx, "tapped"), d.say(ctx, wire.Linked(m.ID, wire.Opened)))
 	case "rotate":

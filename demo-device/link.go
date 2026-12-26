@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,8 +44,15 @@ func (d *demo) follow(ctx context.Context, link string) string {
 	return wire.Opened
 }
 
-// linkApps are the folders of the apps that a link may reach: in a phone that is locked to one app, this one and no other.
-func (d *demo) linkApps() []string { return []string{d.phone.app} }
+// linkApps are the folders of the apps that a link may reach: in a phone that is locked to one app, this one and no other. The phone of its
+// owner has all that are not of iOS. There a link that iOS takes, too, is iOS's choice: nothing of that phone is closed to him.
+func (d *demo) linkApps() []string {
+	if d.whole == nil {
+		return []string{d.phone.app}
+	}
+	all, _ := filepath.Glob(filepath.Join(d.phone.data, "Containers/Bundle/Application/*/*.app"))
+	return all
+}
 
 // declared says whether one of these apps takes links with this first part, and none of the programs of iOS does.
 func (p *phone) declared(ctx context.Context, scheme string, apps ...string) bool {

@@ -32,7 +32,7 @@ const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
 	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
-	"ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves,
+	"ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves, "rests": rests,
 }
 
 func TestMain(m *testing.M) {
@@ -142,6 +142,14 @@ func xcrun(args []string) error {
 		if filepath.Base(args[3]) == "letters" {
 			return fakeLetters()
 		}
+		if args[3] == "log" && args[4] == "show" {
+			said, err := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "log of iOS at rest"))
+			fmt.Printf("Filtering the log data using ...\n%s", said)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
 		if args[3] == "log" {
 			return fakeLog(strings.Contains(args[len(args)-1], "Suspending"))
 		}
@@ -151,6 +159,12 @@ func xcrun(args []string) error {
 			return nil
 		}
 		all := map[string]any{"com.example.shop": map[string]any{"Path": os.Getenv(standInFolder)}}
+		if stays && isOwners() {
+			all = map[string]any{}
+			for _, id := range d.installed() {
+				all[id] = map[string]any{"Path": d.programOf(id)}
+			}
+		}
 		if os.Getenv("STAND_IN_INSTALL") == "half" {
 			all["com.example.shop"] = map[string]any{}
 		}
@@ -180,6 +194,10 @@ func xcrun(args []string) error {
 			return errors.Join(os.WriteFile(darkGlass(), nil, 0o600), os.WriteFile(notYet(), nil, 0o600))
 		}
 	case "launch":
+		if board, _ := d.board(); stays && args[len(args)-1] == homeScreen {
+			fmt.Printf("%s: %d\n", homeScreen, board)
+			return nil
+		}
 		// The sign says that it is seen.
 		if args[len(args)-1] == safari && os.Getenv("STAND_IN_SIGN") != "no" {
 			info, err := infoIn(filepath.Join(runtimeRoot(os.Getenv(standInFolder)), "Applications", "MobileSafari.app"))
@@ -203,6 +221,11 @@ func xcrun(args []string) error {
 			its, _ := d.ofPhone()
 			if err := d.lists(app.Process.Pid, its[0].pid, "/the/program/of "+args[len(args)-1]); err != nil {
 				return err
+			}
+			if isTrial() {
+				if err := saysIOS("Application process state changed for %s: <SBApplicationProcessState: 0x600000c0; pid: %d; taskState: Running; visibility: Foreground>", args[len(args)-1], app.Process.Pid); err != nil {
+					return err
+				}
 			}
 		}
 		fmt.Printf("%s: %d\n", args[len(args)-1], app.Process.Pid)
@@ -299,6 +322,11 @@ func ditto(args []string) error {
 	if err := os.WriteFile(filepath.Join(app, "Info.plist"), []byte("<plist><dict>"+os.Getenv("STAND_IN_INFO")+"</dict></plist>"), 0o600); err != nil {
 		return err
 	}
+	if zip, err := os.ReadFile(args[2]); err == nil {
+		if err := os.WriteFile(filepath.Join(app, "id"), zip, 0o600); err != nil {
+			return err
+		}
+	}
 	program := filepath.Join(app, "Shop")
 	switch os.Getenv("STAND_IN_APP") {
 	case "no program":
@@ -342,6 +370,10 @@ func tiny(processor uint32) []byte {
 }
 
 func plutil(args []string) error {
+	if args[0] == "-convert" && isTrial() && filepath.Base(args[len(args)-1]) == "IconState.plist" {
+		d, _ := theDevice()
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"iconLists": d.pages()})
+	}
 	if args[0] == "-convert" {
 		if args[len(args)-1] == "-" {
 			_, err := io.Copy(os.Stdout, os.Stdin)
@@ -351,7 +383,7 @@ func plutil(args []string) error {
 		fmt.Print(string(raw))
 		return err
 	}
-	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": "com.example.shop", "CFBundleExecutable": "Shop"}
+	answers := map[string]string{"CFBundleSupportedPlatforms.0": os.Getenv("STAND_IN_PLATFORM"), "CFBundleIdentifier": idOf(filepath.Dir(args[len(args)-1])), "CFBundleExecutable": "Shop"}
 	if os.Getenv("STAND_IN_APP") == "outside" {
 		answers["CFBundleExecutable"] = "../../outside"
 	}
@@ -564,7 +596,11 @@ func fakeScreen(args []string) error {
 		if err := note("screen: " + lines.Text()); err != nil {
 			return err
 		}
-		if d, stays := theDevice(); stays && os.Getenv("STAND_IN_KEEPER") != "" && strings.HasPrefix(lines.Text(), "touch up") {
+		if d, stays := theDevice(); stays && isOwners() {
+			if err := d.ordered(lines.Text()); err != nil {
+				return err
+			}
+		} else if stays && os.Getenv("STAND_IN_KEEPER") != "" && strings.HasPrefix(lines.Text(), "touch up") {
 			if err := d.touches(); err != nil {
 				return err
 			}
