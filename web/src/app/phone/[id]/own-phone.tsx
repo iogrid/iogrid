@@ -56,14 +56,15 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     setStage({ at: "message", words: { title: "The phone does not open.", text: why(e), again: !gone } });
   }, []);
 
-  const open = React.useCallback(async () => {
+  const open = React.useCallback(async (again = false) => {
     awake.on(); // still in the click, if there was one
     if (isPhone() && !isApple()) void goFull();
     setStage({ at: "opens" });
     try {
       const { id: opening, viewer_key: key, ...first } = await openPhone(workspace, id);
       const was = recall();
-      remember({ id: opening, key, ...(was.id === opening && { start: was.start }) }); // the bar goes on after a reload
+      // After a reload the bar goes on, and so does a pause that nobody has heard yet. A new "Open" is another wish.
+      remember({ id: opening, key, ...(was.id === opening && { start: was.start, ending: again ? was.ending : undefined }) });
       setStage({ at: "open", opening: { id: opening, key }, first });
     } catch (e) {
       no(e);
@@ -82,7 +83,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
         setPhone(p);
         if (begins) return;
         // He has loaded the page again, or comes back to a phone that has gone on without him.
-        if (p.state === "running") void open();
+        if (p.state === "running") void open(true);
         else setStage({ at: "door" });
       },
       (e: unknown) => {

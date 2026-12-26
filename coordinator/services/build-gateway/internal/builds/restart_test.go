@@ -71,6 +71,8 @@ type restartEnv struct {
 	// owner is what providers-svc says about a Mac.
 	owner func(ctx context.Context, mac string) (string, error)
 	meter *metering.InMemory
+	// away is what the demos say about the time in which nobody could use a phone.
+	away func(from, to time.Time) (time.Duration, error)
 	// Called once, just before or after workloads-svc gets the next such call.
 	beforeSubmit, afterSubmit, beforeLookup, afterCancel func()
 	cancelErr                                            error
@@ -158,11 +160,15 @@ func newRestartEnv(t *testing.T) *restartEnv {
 }
 
 func (e *restartEnv) gateway() *builds.Service {
-	return builds.NewService(builds.Options{
+	s := builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files,
 		Webhooks: webhook.NewRecorder(), Metering: e.meter, Credit: e.credit, Owner: e.owner, Now: e.clock.Now,
 		Sealer: testSealer, Limits: e.limits, Android: e.android,
 	})
+	if e.away != nil {
+		s.NoLine(func(_ context.Context, _ string, from, to time.Time) (time.Duration, error) { return e.away(from, to) })
+	}
+	return s
 }
 
 const queuedID = "0123456789abcdef0123456789abcdef"

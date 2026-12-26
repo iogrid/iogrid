@@ -1349,7 +1349,7 @@ func TestHold(t *testing.T) {
 	if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: viewer}); !a.Mine || a.Epoch != 2 {
 		t.Fatalf("%+v", a)
 	}
-	refused(t, "the old pod wakes up", ask(HoldRequest{Relay: "a:1", Epoch: 1, End: EndedByVisitor}), ErrLost)
+	refused(t, "the old pod wakes up", ask(HoldRequest{Relay: "a:1", Epoch: 1, End: Idle}), ErrLost)
 	if st := e.state(d); st.State != Waiting {
 		t.Fatalf("the old pod has ended it: %+v", st)
 	}
@@ -1820,7 +1820,7 @@ func TestTidy(t *testing.T) {
 func TestEnsureSchema_ManyAtOnce(t *testing.T) {
 	e := newEnv(t)
 	for range 10 {
-		e.sql(`DROP TABLE build_gateway_demos, build_gateway_demo_links`)
+		e.sql(`DROP TABLE build_gateway_demo_gaps, build_gateway_demos, build_gateway_demo_links`)
 		var wg sync.WaitGroup
 		for range 5 {
 			s := e.pod()

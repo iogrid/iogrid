@@ -66,7 +66,7 @@ jobs:
       matrix:
         part: [1, 2, 3] # as in TestBuilds; TestParts compares them
     runs-on: ubuntu-24.04
-    # A part takes about seven minutes; with nothing in the cache iogridd alone takes three more.
+    # A part takes six to nine minutes; with nothing in the cache iogridd alone takes three more.
     timeout-minutes: 18
     services:
       postgres:

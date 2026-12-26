@@ -339,6 +339,17 @@ describe("the page that opens the window", () => {
     expect(screen.getByText("The demo has not ended yet.")).toBeVisible();
   });
 
+  it("he has ended it, and closes the window before that was heard: this page goes on with it", async () => {
+    await isOpen();
+    states(lives());
+    tell({ at: "open", id: "d1", key: "k", stays: true, ending: true });
+    await isClosed();
+    expect(screen.queryByRole("heading", { name: CLOSED }), "nothing to ask him").toBeNull();
+    act(() => Socket.all[0]!.onopen!());
+    act(() => Socket.all[0]!.onmessage!({ data: JSON.stringify({ ...demo, t: "demo", state: "running" }) }));
+    expect(Socket.all[0]!.sent).toEqual([{ t: "view", key: "k" }, { t: "end" }]);
+  });
+
   it("waits longer for one that is still loading, and then has the page with Open", async () => {
     come(`#${REFERENCE}`);
     await press("Open");
@@ -552,6 +563,8 @@ describe("the window", () => {
 
     act(() => page.postMessage({ t: "end" }));
     expect(Socket.all[0]!.sent).toContainEqual({ t: "end" });
+    expect(heard.at(-1)!.here).toMatchObject({ says: "Ending the demo", ending: true });
+    expect(JSON.parse(localStorage.getItem("iogrid-demo")!), "for whatever page finds it next").toEqual([expect.objectContaining({ id: "d1", ending: true })]);
     say({ ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(heard.at(-1)!.here).toMatchObject({ at: "over", mine: true, words: { title: "You have ended the demo." } });
     const closes = vi.spyOn(window, "close").mockImplementation(() => {});
@@ -565,7 +578,7 @@ describe("the window", () => {
     await pass(0);
     say({ ...demo, state: "starting" });
     act(() => page.postMessage({ t: "end" }));
-    expect(heard.at(-1)!.here).not.toHaveProperty("note");
+    expect(heard.at(-1)!.here!.note).toBe("We are ending the demo.");
     await pass(4);
     expect(heard.at(-1)!.here!.note).toMatch(/^The demo has not ended yet: /);
   });

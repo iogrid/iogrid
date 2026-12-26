@@ -1,33 +1,43 @@
+import Link from "next/link";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { ACCOUNT_NAV } from "@/app/account/nav";
-import { NotificationsPanel } from "./panel";
 
 export const metadata = { title: "Notifications — iogrid" };
 
 /**
- * /account/notifications — per-user notification-channel preferences
- * (issue #631). Lets the signed-in user choose, per event category,
- * whether iogrid emails them and/or shows an in-app notification:
- *
- *  - earnings credited
- *  - security alerts
- *  - product updates
- *
- * Preferences persist server-side in identity-svc's
- * users.notification_prefs JSONB column (NOT localStorage). The page is
- * backed by gateway-bff's GET/POST /api/v1/account/notifications routes,
- * which forward to identity-svc via the service-token shim.
+ * /account/notifications — which mails leave, and that no others do. There is nothing to
+ * choose here until a service reads the choice: identity-svc keeps the one of #631 in
+ * users.notification_prefs, and nothing asks for it.
  */
 export default function AccountNotificationsPage() {
   return (
     <PortalShell
       badge="Account"
       title="Notifications"
-      subtitle="Choose which events iogrid emails you about and shows in-app — saved to your account, on every device."
+      subtitle="What iogrid writes to you, and what it does not."
       nav={ACCOUNT_NAV}
       activeHref="/account/notifications"
     >
-      <NotificationsPanel />
+      <div className="space-y-6 text-sm">
+        <section className="rounded-md border border-border bg-card p-4">
+          <h2 className="text-base font-semibold">You get a mail</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li>to sign in, each time you ask for one.</li>
+            <li>when another way to sign in, for example Google, is joined to your account.</li>
+          </ul>
+        </section>
+        <section className="rounded-md border border-border bg-card p-4">
+          <h2 className="text-base font-semibold">You get no mail</h2>
+          <p className="mt-2">
+            about your earnings, a change of your wallet, or news of iogrid. What you earned,
+            and where it goes, is on the page{" "}
+            <Link href="/provider/earnings" className="underline">
+              Earnings
+            </Link>
+            .
+          </p>
+        </section>
+      </div>
     </PortalShell>
   );
 }

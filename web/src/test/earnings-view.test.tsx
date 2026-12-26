@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { EarningsView } from "@/app/provider/earnings/view";
-import type { EarningBuild, OwnerEarnings } from "@/lib/types";
+import type { EarningBuild, OwnerEarnings, OwnerWallet } from "@/lib/types";
 
 /** The answer per path; none means that the server does not answer. */
 let answers: Record<string, unknown>;
@@ -18,12 +18,12 @@ vi.mock("@/lib/api", () => ({
     },
   }),
 }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 // payout-wallet.test.tsx
 vi.mock("@/app/provider/earnings/wallet", () => ({ PayoutWalletCard: () => null }));
 
 const EARNINGS = "/api/v1/provide/earnings";
 const BUILDS = "/api/v1/provide/earnings/builds";
+const WALLET = "/api/v1/provide/earnings/wallet";
 const PAYOUT = "7f0c1d52-0b0e-4a37-8f7b-2f2f3f1f9a01";
 const sum = (builds: number, grid: number) => ({ builds, amount: String(grid * 1_000_000_000) });
 const build = (id: string, more: Partial<EarningBuild> = {}): EarningBuild => ({
@@ -38,6 +38,15 @@ const build = (id: string, more: Partial<EarningBuild> = {}): EarningBuild => ({
   payable_from: "2026-12-21T10:00:00Z",
   ...more,
 });
+
+/** In so many minutes: the page says the time alone when that is today. */
+const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+const wallet = (usable: boolean): OwnerWallet => ({
+  network: "devnet",
+  wallet: { id: "1", address: "9xQe", set_at: soon(-5), usable_at: soon(usable ? -1 : 5), usable },
+});
+const tile = (label: string) =>
+  screen.getByRole("heading", { name: label }).parentElement!.parentElement!;
 
 let earnings: OwnerEarnings;
 
@@ -59,22 +68,26 @@ beforeEach(() => {
   answers = {
     "/api/v1/provide/dashboard": { has_provider: true },
     [EARNINGS]: earnings,
+    [WALLET]: wallet(true),
     [BUILDS]: { builds: [build("build-new")], more: false },
   };
 });
 
+const line = (id: string) => screen.getByText(id).closest("li");
+
 describe("EarningsView", () => {
-  it("shows what is earned, waiting, payable and paid, each with its builds", async () => {
-    render(<EarningsView />);
+  it("shows where each part of his earnings is, and says once how many orders there are", async () => {
+    const { container } = render(<EarningsView />);
     await screen.findByText("15.3 GRID");
-    expect(screen.getByText("15.3 GRID").parentElement).toHaveTextContent("9 builds");
-    expect(screen.getByText("3.4 GRID").parentElement).toHaveTextContent(
-      /2 builds and phones, the next from .*28.*\d{1,2}:\d{2}/,
+    expect(tile("Earned")).toHaveTextContent("15.3 GRID9 builds and phones");
+    expect(tile("Waiting")).toHaveTextContent(
+      /3\.4 GRIDKept for a while, in case the customer gets his money back\. The next is free at .*28.*\d{1,2}:\d{2}/,
     );
-    expect(screen.getByText("5.1 GRID").parentElement).toHaveTextContent(
-      "3 builds and phones, as soon as paying out opens",
-    );
-    expect(screen.getByText("6.8 GRID").parentElement).toHaveTextContent("4 builds");
+    expect(tile("Can be paid out")).toHaveTextContent("5.1 GRIDAs soon as paying out opens.");
+    expect(tile("On its way")).toHaveTextContent("0 GRID");
+    expect(tile("Paid")).toHaveTextContent("6.8 GRID");
+    // One that is paid part by part is in several of them.
+    expect(container.textContent!.match(/\d+ builds? (and|or) phones?/g)).toEqual(["9 builds and phones"]);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("Payouts")).toBeNull();
   });
@@ -96,9 +109,25 @@ describe("EarningsView", () => {
     earnings.paying_out = { from: "1000000000", every_seconds: every };
     const { container } = render(<EarningsView />);
     await screen.findByText("15.3 GRID");
-    expect(container).toHaveTextContent(`Paid to your wallet about every ${words}, from 1 GRID on.`);
+    expect(container).toHaveTextContent(
+      `Paid to your wallet automatically, about every ${words}, as soon as there is 1 GRID or more.`,
+    );
     expect(container).toHaveTextContent(/You earn 85 % .* without value\. What you order yourself/);
-    expect(container).not.toHaveTextContent(/not open|as soon as/);
+    expect(container).not.toHaveTextContent(/not open|As soon as/);
+  });
+
+  it.each([
+    [{ network: "devnet", wallet: null }, "5", /^Connect a wallet below\. Then you are paid automatically, about every 10 minutes/, "As soon as you have a wallet."],
+    [wallet(false), "5", /^Nothing is paid before .*\d{1,2}:\d{2}.*, when your new wallet is used\. Then about every 10 minutes/, /^From .*\d{1,2}:\d{2}.* on, to your new wallet\.$/],
+    [wallet(true), "5", /^Paid to your wallet automatically/, "It goes to your wallet by itself."],
+    [wallet(true), "0.4", /^Paid to your wallet automatically/, "Less than 1 GRID: it is paid with what you earn next."],
+  ])("says what his wallet means for the payout", async (mine, payable, above, below) => {
+    answers[WALLET] = mine;
+    earnings.paying_out = { from: "1000000000", every_seconds: 600 };
+    earnings.payable = sum(1, Number(payable));
+    render(<EarningsView />);
+    expect(await screen.findByText(above)).toBeVisible();
+    expect(screen.getByText(below)).toBeVisible();
   });
 
   it("says nothing about paying out while it does not know", async () => {
@@ -121,15 +150,57 @@ describe("EarningsView", () => {
       more: false,
     };
     render(<EarningsView />);
-    expect((await screen.findByText("b1")).parentElement).toHaveTextContent(
-      /4 minutes.*Can be paid out from .*21.*\d{1,2}:\d{2}/,
+    await screen.findByText("b1");
+    expect(line("b1")).toHaveTextContent(/4 minutes.*Can be paid out from .*21.*\d{1,2}:\d{2}/);
+    expect(line("b2")).toHaveTextContent("Refunded to the customer");
+    expect(line("b3")).toHaveTextContent(/1 minute0 GRIDYour own order, earns nothingb3$/);
+    expect(line("b4")).toHaveTextContent("Held back");
+    expect(line("b5")).toHaveTextContent("Being checked");
+  });
+
+  it("says when each ran, for how long, what the customer paid and what is his", async () => {
+    const local = (h: number, m: number) => new Date(2026, 11, 20, h, m).toISOString();
+    const nine = { from: local(6, 22), to: local(6, 31), minutes: 9, charged: "4500000000", amount: "3825000000" };
+    answers[BUILDS] = {
+      builds: [
+        build("b1", nine),
+        build("b2", { ...nine, state: "refunded" }),
+        build("b3", { ...nine, state: "own", amount: "0" }),
+        build("b4", { minutes: 9, closed_at: local(6, 31) }), // a billing-svc from before the new fields
+        build("b5", { ...nine, from: new Date(2026, 11, 19, 23, 50).toISOString() }),
+      ],
+      more: false,
+    };
+    render(<EarningsView />);
+    await screen.findByText("b1");
+    expect(line("b1")).toHaveTextContent(
+      /^Dec 20.* 0?6:22.* to 0?6:31.*9 minutes at 0\.5 GRID each3\.825 GRID85 % of the 4\.5 GRID that the customer paid/,
     );
-    expect(screen.getByText("b2").parentElement).toHaveTextContent("Refunded to the customer");
-    expect(screen.getByText("b3").parentElement).toHaveTextContent(
-      /0 GRID1 minuteb3Your own build, earns nothing/,
-    );
-    expect(screen.getByText("b4").parentElement).toHaveTextContent("Held back");
-    expect(screen.getByText("b5").parentElement).toHaveTextContent("Being checked");
+    expect(line("b2")).toHaveTextContent(/0 GRIDThe customer got 4\.5 GRID back/);
+    expect(line("b3")).toHaveTextContent(/0 GRIDYou paid 4\.5 GRID yourself/);
+    expect(line("b4")).toHaveTextContent(/^Dec 20.* 0?6:22.* to 0?6:31.*9 minutes1\.7 GRID/);
+    expect(line("b5")).toHaveTextContent(/^Dec 19.* 11:50.* to Dec 20.* 0?6:31/);
+  });
+
+  it("says of an order in good standing what can be paid out and from when on the rest", async () => {
+    const parts = (more: object) =>
+      build("x", { state: "several", amount: "3825000000", in_payout: "0", payable: "0", waiting: "0", ...more });
+    answers[BUILDS] = {
+      builds: [
+        { ...parts({ payable: "2125000000", waiting: "1700000000", waits_until: new Date().toISOString() }), build_id: "p1" },
+        { ...parts({ paid: "2125000000", waiting: "1700000000", waits_until: new Date().toISOString() }), build_id: "p2" },
+        { ...parts({ paid: "850000000", in_payout: "1275000000", payable: "1700000000" }), build_id: "p3" },
+        { ...parts({ paid: "850000000" }), build_id: "p4" },
+      ],
+      more: false,
+    };
+    const { container } = render(<EarningsView />);
+    await screen.findByText("p1");
+    expect(line("p1")).toHaveTextContent(/2\.125 GRID can be paid out, 1\.7 GRID from \d{1,2}:\d{2}( [AP]M)?p1$/);
+    expect(line("p2")).toHaveTextContent(/2\.125 GRID paid, 1\.7 GRID can be paid out from \d{1,2}:\d{2}( [AP]M)?p2$/);
+    expect(line("p3")).toHaveTextContent(/0\.85 GRID paid, 1\.275 GRID on its way, 1\.7 GRID can be paid outp3$/);
+    expect(line("p4")).toHaveTextContent(/0\.85 GRID paid, 2\.975 GRID held backp4$/);
+    expect(container).not.toHaveTextContent("Being checked");
   });
 
   it("shows a phone that runs as one line that says how much of it is paid", async () => {
@@ -146,16 +217,14 @@ describe("EarningsView", () => {
       more: false,
     };
     render(<EarningsView />);
-    const line = async (id: string) => (await screen.findByText(id)).parentElement;
-    expect(await line("p1")).toHaveTextContent(
-      /612 GRID1440 minutesp1Still running\. 595 GRID paid so far$/,
-    );
-    expect(await line("p2")).toHaveTextContent(/p2Still running\. Can be paid out from /);
-    expect(await line("p3")).toHaveTextContent(/p3Still running\. Nothing paid yet$/);
-    expect(await line("p4")).toHaveTextContent(/p4595 GRID paid so far$/);
-    expect(await line("p5")).toHaveTextContent(/p5Still running\. Paid, transaction 5sig$/);
+    await screen.findByText("p1");
+    expect(line("p1")).toHaveTextContent(/1440 minutes612 GRIDStill running\. 595 GRID paid so farp1$/);
+    expect(line("p2")).toHaveTextContent(/Still running\. Can be paid out from /);
+    expect(line("p3")).toHaveTextContent(/Still running\. Nothing paid yetp3$/);
+    expect(line("p4")).toHaveTextContent(/GRID595 GRID paid so farp4$/);
+    expect(line("p5")).toHaveTextContent(/Still running\. Paid, transaction 5sigp5$/);
     // Several transfers paid it: each stands under Payouts.
-    expect(await line("p6")).toHaveTextContent(/p6Paid$/);
+    expect(line("p6")).toHaveTextContent(/GRIDPaidp6$/);
   });
 
   it("goes on when a phone that runs has moved to the top meanwhile", async () => {
@@ -166,10 +235,10 @@ describe("EarningsView", () => {
     };
     answers[`${BUILDS}?before=b2`] = { builds: [build("b3")], more: false };
     render(<EarningsView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show older builds" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show older ones" }));
     expect(await screen.findByText("b2")).toBeInTheDocument();
     expect(screen.getAllByText("b1")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Show older builds" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show older ones" }));
     expect(await screen.findByText("b3")).toBeInTheDocument();
     expect(screen.getAllByText("phone")).toHaveLength(1);
   });
@@ -218,15 +287,78 @@ describe("EarningsView", () => {
     answers[`${BUILDS}?before=b2`] = { builds: [build("b3")], more: false };
     answers[`${BUILDS}?state=paid`] = { builds: [], more: false };
     render(<EarningsView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show older builds" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show older ones" }));
     expect(await screen.findByText("b3")).toBeInTheDocument();
     expect(screen.getByText("b1")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Show older builds" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show older ones" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Paid" }));
     expect(await screen.findByText("Nothing here.")).toBeInTheDocument();
     expect(screen.queryByText("b1")).toBeNull();
     expect(asked.at(-1)).toBe(`${BUILDS}?state=paid`);
+  });
+
+  it("says nothing of a link to the explorer while there is none", async () => {
+    earnings.payouts = [
+      { id: PAYOUT, wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", builds: 1, amount: "1700000000", created_at: soon(-1) },
+    ];
+    const { container } = render(<EarningsView />);
+    expect((await screen.findByRole("heading", { name: "Payouts" })).parentElement).toHaveTextContent(
+      /\d{1,2}:\d{2}.*1\.7 GRID.*On its way/,
+    );
+    expect(container).not.toHaveTextContent("The link shows");
+  });
+
+  describe("while it stays open", () => {
+    const hidden = vi.spyOn(document, "hidden", "get");
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      hidden.mockReturnValue(false);
+    });
+    afterEach(() => vi.useRealTimers());
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("asks again every half minute, also for what he had opened, and forgets nothing", async () => {
+      answers[BUILDS] = { builds: [build("b1"), build("b2")], more: true };
+      answers[`${BUILDS}?before=b2`] = { builds: [build("b3")], more: false };
+      render(<EarningsView />);
+      fireEvent.click(await screen.findByRole("button", { name: "Show older ones" }));
+      await screen.findByText("b3");
+
+      answers[EARNINGS] = { ...earnings, earned: sum(10, 17) };
+      answers[WALLET] = wallet(true);
+      answers[BUILDS] = { builds: [build("b0"), build("b1", { state: "in_payout" })], more: true };
+      answers[`${BUILDS}?before=b1`] = { builds: [build("b2"), build("b3")], more: false };
+      asked.length = 0;
+      await wait(30_000);
+      expect(screen.getByText("17 GRID")).toBeVisible();
+      expect(line("b1")).toHaveTextContent("On its way");
+      for (const id of ["b0", "b2", "b3"]) expect(line(id)).toBeVisible();
+      expect(asked.sort()).toEqual([EARNINGS, BUILDS, `${BUILDS}?before=b1`, WALLET]);
+
+      // No answer for once: what is known stays.
+      answers = {};
+      await wait(30_000);
+      expect(screen.getByText("17 GRID")).toBeVisible();
+      expect(line("b1")).toBeVisible();
+      expect(screen.getByRole("status")).toHaveTextContent("This page asks again by itself.");
+    });
+
+    it("rests while nobody looks at it, and asks at once when somebody does", async () => {
+      render(<EarningsView />);
+      await screen.findByText("15.3 GRID");
+      hidden.mockReturnValue(true);
+      asked.length = 0;
+      await wait(120_000);
+      expect(asked).toEqual([]);
+
+      answers[EARNINGS] = { ...earnings, earned: sum(10, 17) };
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      fireEvent.focus(window);
+      expect(await screen.findByText("17 GRID")).toBeVisible();
+      expect(asked.filter((path) => path === EARNINGS)).toHaveLength(1);
+    });
   });
 
   it("tells an owner whose payouts are stopped", async () => {
@@ -235,14 +367,15 @@ describe("EarningsView", () => {
     earnings.payable = sum(0, 0);
     render(<EarningsView />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Payouts to you are stopped");
-    expect(screen.getByText("5.1 GRID").parentElement).toHaveTextContent("3 builds");
+    expect(tile("Held back")).toHaveTextContent("5.1 GRID");
+    expect(screen.queryByText(/^Paid to your wallet/)).toBeNull();
   });
 
   it("shows a dash and not a zero when the server does not answer", async () => {
     answers = { "/api/v1/provide/dashboard": { has_provider: true } };
     const { container } = render(<EarningsView />);
-    expect(await screen.findByText("The server did not answer.")).toBeInTheDocument();
-    expect(screen.getAllByText("—")).toHaveLength(4);
+    expect(await screen.findByRole("status")).toHaveTextContent("The server did not answer.");
+    expect(screen.getAllByText("—")).toHaveLength(5);
     expect(container).not.toHaveTextContent(/\d GRID/);
   });
 

@@ -92,6 +92,8 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	if err := d.EnsureSchema(ctx); err != nil {
 		refuse(logger, err.Error())
 	}
+	svc.NotAnew(d.Used)
+	svc.NoLine(d.Away)
 	go d.Run(ctx) // also when they are off: what runs has to end
 	logger.Info("demos in the browser", slog.Bool("on", on), slog.Bool("android", o.KitAndroid != nil), slog.Bool("direct", on && o.Direct))
 	h := demos.HTTP{Service: d, Validator: validator, Token: token}

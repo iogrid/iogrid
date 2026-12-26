@@ -1,24 +1,33 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CLOSED, OWNERS_ARE_PAID, PRODUCTS } from "@/content/products";
+import {
+  ASK_FOR_INVITATION,
+  CLOSED,
+  MAC_NEEDS,
+  NO_LIMIT,
+  OWNER_MINUTE,
+  OWNER_SHARE,
+  OWNERS_ARE_PAID,
+  PRODUCTS,
+} from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "For providers — share the bandwidth of your machine",
-  description: `One command on a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID} Per-byte transparency.`,
+  title: "For providers — your Mac works for customers, by invitation",
+  description: `One command on your Mac, by invitation. ${OWNERS_ARE_PAID} Per-byte transparency.`,
 };
 
 const STEPS = [
   {
     n: "1",
     title: "Run one command",
-    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. The program passes on customer traffic as long as it runs, also while you use the machine.`,
+    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. ${NO_LIMIT}`,
   },
   {
     n: "2",
     title: "Your Mac earns",
-    body: `Only with your yes, a Mac also builds iOS apps, by invitation. ${OWNERS_ARE_PAID} Builds of your own earn nothing, and shared bandwidth is recorded but not paid yet.`,
+    body: `Only with your yes, a Mac builds iOS apps, by invitation, and runs them on phones in the customer's browser. First it prepares itself for an hour or more, and private apps come only after ioGrid has checked it. Work of your own earns nothing, and shared bandwidth is recorded but not paid yet.`,
   },
   {
     n: "3",
@@ -28,6 +37,10 @@ const STEPS = [
 ];
 
 const PAYOUTS = [
+  {
+    tier: "$GRID",
+    detail: `${OWNER_MINUTE} for each minute of an iOS build or a phone, by invitation. That is ${OWNER_SHARE} of what the customer pays. It is sent to your Solana wallet, on a test network and without value.`,
+  },
   {
     tier: "Cash",
     detail: "Planned: a bank transfer.",
@@ -40,25 +53,20 @@ const PAYOUTS = [
     tier: "Charity",
     detail: "Planned: a donation to a cause you pick.",
   },
-  {
-    tier: "$GRID",
-    detail:
-      "Sent to your Solana wallet, on a test network and without value. You connect the wallet on your earnings page.",
-  },
 ];
 
 const HARDWARE = [
   {
-    title: "Home Linux / Windows PC",
-    body: "Shares its bandwidth. Docker and GPU work are planned.",
+    title: "Mac with an Apple chip",
+    body: `With your yes it builds iOS apps, by invitation. That needs macOS ${MAC_NEEDS.macos} or newer, ${MAC_NEEDS.memory} GB of memory and ${MAC_NEEDS.withXcode.free} GB of free space. A smaller Mac shares its bandwidth and earns nothing today.`,
   },
   {
-    title: "Apple Silicon Mac",
-    body: "Shares its bandwidth, and with your yes it builds iOS apps, by invitation.",
+    title: "Home Linux / Windows PC",
+    body: "Shares its bandwidth, and earns nothing today. Docker and GPU work are planned.",
   },
   {
     title: "Homelab / always-on box",
-    body: "An always-on Linux box shares bandwidth around the clock. Docker and GPU work are planned.",
+    body: "An always-on Linux box shares bandwidth around the clock, and earns nothing today. Docker and GPU work are planned.",
   },
 ];
 
@@ -84,7 +92,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Will this slow my computer down?",
-    a: "It can: customer traffic takes a part of your internet connection, also while you use the machine, and the program has no limit for it yet. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
+    a: "It can: customer traffic takes a part of your internet connection, also while you use the machine, and there is no limit on it yet. A build takes most of the processors while it runs. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
   },
   {
     q: "What about my electricity bill?",
@@ -104,9 +112,9 @@ export default function ProvidersPage() {
   return (
     <MarketingShell>
       <PageHero
-        eyebrow="Providers"
-        title="Share the bandwidth of hardware you own."
-        subtitle={`One command on a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`}
+        eyebrow="Providers, by invitation"
+        title="Your Mac works for customers, and you earn."
+        subtitle={OWNERS_ARE_PAID}
       />
 
       <section className="border-b border-border">
@@ -116,15 +124,19 @@ export default function ProvidersPage() {
               href="/onboard"
               className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
-              Add a machine
+              I have an invitation: add a machine
             </Link>
-            <Link
-              href="/provider"
+            <a
+              href={ASK_FOR_INVITATION}
               className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
-              Open the dashboard
-            </Link>
+              Ask for an invitation
+            </a>
           </div>
+          <p className="mt-4 text-sm text-muted-foreground">
+            No invitation yet? Tell us which Mac you have and how much memory it
+            has. Without an invitation you cannot add a machine.
+          </p>
         </div>
       </section>
 
@@ -134,10 +146,10 @@ export default function ProvidersPage() {
             What it is
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            iogrid sells the bandwidth of hardware you already own, and records
-            your share of each job. The program is a single binary, audited per
-            byte. You see exactly what your IP is doing, and you can stop the
-            program at any time.
+            Customers use hardware that you already own, and iogrid records your
+            share of each job. The program is a single binary, audited per byte.
+            You see exactly what your IP is doing, and you can stop the program
+            at any time.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             Power asymmetry favours the supplier. Providers can leave at any
@@ -258,7 +270,7 @@ export default function ProvidersPage() {
             Get started
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            Sign in, copy one command, run it on the machine.
+            With an invitation: sign in, copy one command, run it on the machine.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link

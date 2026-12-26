@@ -46,9 +46,10 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onMoved, onI
     const m = recall();
     const kept = lostOne(m.reference);
     if (kept?.own && kept.own !== name) return onMoved(kept);
-    const { id, key } = m.id ? m : { ...kept };
+    const { id, key, ending } = m.id ? m : { ...kept };
     if (!id || !key) return onIntro();
     remember({ ...m, id, key });
+    if (ending) return onEnd(id, key); // he has closed it before that was heard
     setGone(true);
     if (gone && stays) return; // once a Mac works for him, that is so until the end
     void demoState(buildUrl, id, key).then((a) => {
@@ -68,7 +69,7 @@ export function Own({ buildUrl, name, isNew, onOpen, onEnd, onOver, onMoved, onI
       last = now;
       if (!h) return lose.current();
       const { reference, apart } = recall();
-      remember({ reference, apart, own: name, id: h.id, key: h.key });
+      remember({ reference, apart, own: name, id: h.id, key: h.key, ending: h.ending });
       if (h.mine) sayTo(name, "close");
       setGone(false);
       setStays(h.stays);

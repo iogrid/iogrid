@@ -72,7 +72,6 @@ Devnet env wiring (clearly labeled, never replacing a mainnet value):
 | Consumer | Devnet default location |
 |---|---|
 | iogrid mobile (Expo) | `EXPO_PUBLIC_GRID_TOKEN_MINT` in `mobile/ios/.env.example`; app.json `extra.iogridTokenMintDevnet` |
-| web | commented devnet block in `web/.env.example` (`NEXT_PUBLIC_GRID_MINT_ADDRESS`) |
 | coordinator vpn-svc | set `GRID_TOKEN_MINT_ADDRESS` to the devnet mint in staging only |
 
 > ⚠️ **Mainnet is still a founder decision.** The mainnet `$GRID` mint is an

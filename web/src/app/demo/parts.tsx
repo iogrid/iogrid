@@ -139,13 +139,15 @@ export interface WaitingProps {
   held: boolean;
   /** It takes longer than such a start should. */
   late: boolean;
+  /** His machine has no line, and nobody knows for how long: no bar can say how far it is. */
+  away?: boolean;
 }
 
-export function Waiting({ state, progress, happens, held, late }: WaitingProps) {
+export function Waiting({ state, progress, happens, held, late, away }: WaitingProps) {
   return (
     <div>
       <p className="text-lg font-medium">{happens}</p>
-      <StartBar progress={progress} late={late} />
+      {!away && <StartBar progress={progress} late={late} />}
       {state?.state === "waiting" && (
         <p className="mt-4 text-sm text-muted-foreground">
           You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.

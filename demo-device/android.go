@@ -97,7 +97,7 @@ func (r *robot) show(ctx context.Context) (err error) {
 
 	// What is in the app can read the key where this program began. By then the key has to be worth nothing.
 	select {
-	case <-r.spent:
+	case <-r.line.Spent():
 	case <-ctx.Done():
 		return ctx.Err()
 	}

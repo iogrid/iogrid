@@ -79,7 +79,7 @@ func (d *demo) paint() {
 	d.tell("codec %s", codec)
 }
 
-// reach is for a new connection to the relay. The Ways are those of one connection: when it ends they end with it.
+// reach is for the whole demo: the direct way may outlive a connection to the relay (direct.Lost).
 func (d *demo) reach() (w *direct.Ways, end func()) {
 	w = direct.New(reached{d}, d.log)
 	d.mu.Lock()
