@@ -21,6 +21,10 @@ func (d *demo) openLink(ctx context.Context, m wire.Message) {
 	d.out.message(wire.Linked(m.ID, is))
 }
 
+// mostOpened letters of a link get to the app: the 2,048th was cut, and nobody said so (measured with iOS 26.5). Half a secret is worse than
+// none, so a longer one is not handed on.
+const mostOpened = 2047
+
 // follow hands the link to iOS, and iOS to the app that has declared its first part. Because iOS would hand it to any program,
 // it gets only links that one of the apps of the visitor has declared, and no program of iOS. Whether the app has the glass makes
 // no difference: iOS brings it there. It can ask the visitor before, and he answers that himself.
@@ -28,6 +32,10 @@ func (d *demo) follow(ctx context.Context, link string) string {
 	scheme := wire.SchemeOf(link)
 	if scheme == "" || !d.phone.declared(ctx, scheme, d.linkApps()...) {
 		return wire.NotOfThisApp
+	}
+	if len(link) > mostOpened {
+		d.log("a link of %d letters is too long for iOS", len(link))
+		return wire.Failed
 	}
 	if !d.inApp() { // else iOS would start it, and nobody here would know
 		if d.restart(ctx); !d.inApp() {
