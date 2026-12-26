@@ -115,6 +115,46 @@
   .npr .decide .btn {
     width: 100%;
   }
+  /* What others get when he shows them an app: a ticket. And the limits of its link. */
+  .ticket {
+    display: grid;
+    gap: 5rem;
+    width: 18.75rem;
+    margin: 0 auto;
+    padding: 2.125rem 1.875rem 1.625rem;
+    border-radius: 1.625rem;
+    background: #fff;
+    color: #0E1A1E;
+    rotate: 3deg;
+    mask:
+      radial-gradient(circle 0.9375rem at 0 68%, transparent 98%, #000) left / 51% 100% no-repeat,
+      radial-gradient(circle 0.9375rem at 100% 68%, transparent 98%, #000) right / 51% 100% no-repeat;
+  }
+  .tk .aic {
+    width: 7.5rem;
+    height: 7.5rem;
+    border-radius: 1.75rem;
+    font: 700 4rem/1 var(--fd);
+  }
+  .tm b {
+    display: block;
+    overflow-wrap: anywhere;
+    font: 700 1.75rem/1.1 var(--fd);
+    letter-spacing: -0.02em;
+  }
+  .tm small {
+    font-size: 1rem;
+    color: #4C5D62;
+  }
+  .setl .u {
+    width: 4.25rem;
+    font-size: 1rem;
+    color: var(--soft);
+  }
+  .setl select {
+    width: auto;
+  }
+
   .kinds {
     display: flex;
     gap: 1.625rem;
