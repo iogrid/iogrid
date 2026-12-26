@@ -199,6 +199,9 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 - **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over
   them is taken away first. The program never opens an app in it, also not after a restart: what it has in front is the home screen. When its owner switches it off,
   the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.
+- **A link** can be the address of a web page here: `hello` says `"browser":true`, and iOS or Android opens it as if its owner had tapped it. A phone that is locked to
+  its app says nothing and refuses it. `env WHOLE=1 WEB=1 bash stay.sh` of `try/stay` tries that on a real phone, together with a long address that is pasted into the
+  browser; against a real one it has not run yet.
 - **At the end of an iPhone** the home screen comes to the front and iOS is asked, by its own log, which apps still run: the last one gets the time to write down what it has,
   as on a phone in the hand. That log is read from before the owner gets the phone, or an app that he opened first would be missed.
 

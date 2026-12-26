@@ -22,9 +22,10 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string     // grant, topup, takeback, refund, close: what a build used, or send and send_back
+	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, earned, or send and send_back
 	Amount  int64      // less than nothing for what went out
 	Minutes int        // of a build
+	GB      int        // of storage: so much was kept for a phone on that day
 	Phone   bool       // it was a phone in the browser and no build
 	Test    bool       // nobody paid for it
 	TopUp   *uuid.UUID // the purchase that it is, when he knows it
@@ -32,6 +33,8 @@ type Line struct {
 	State   string     // of a send: how far it is
 	Sent    *string    // of one that has arrived: the signature of its transfer
 	Reason  string     // why it came back
+	Builds  int        // of earned: so many builds, and phones, brought it on that day
+	Phones  int
 }
 
 // usualMinutes is what a build holds that names no limit of its own (build-gateway, DefaultTimeoutSecs).
@@ -56,18 +59,33 @@ func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, err
 		rows, err := tx.Query(ctx, `
 			SELECT e.id, e.created_at, e.kind, e.available + e.reserved,
 			       CASE e.kind WHEN 'close' THEN coalesce(h.charged_minutes, 0) ELSE 0 END,
+			       CASE e.kind WHEN 'storage' THEN split_part(e.why, ' ', 1)::int ELSE 0 END,
 			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false), m.topup_id,
 			       coalesce(right(p.wallet, 4), ''),
 			       CASE WHEN e.kind <> 'send' THEN '' WHEN p.paid_at IS NOT NULL THEN 'arrived'
 			            WHEN p.returned_at IS NOT NULL THEN 'came_back' ELSE 'on_its_way' END,
-			       p.signature, CASE e.kind WHEN 'send_back' THEN e.why ELSE '' END
+			       p.signature, CASE e.kind WHEN 'send_back' THEN e.why ELSE '' END, 0::bigint, 0::bigint
 			  FROM credit_entry e
 			  LEFT JOIN credit_hold h ON e.kind IN ('close', 'refund') AND h.build_id = e.reference
 			  LEFT JOIN ping_money m ON e.kind = 'topup' AND m.id = e.reference
 			  LEFT JOIN wallet_send s ON s.id = CASE WHEN e.kind IN ('send', 'send_back') THEN e.reference::uuid END
 			  LEFT JOIN owner_payout p ON p.id = s.payout_id
-			 WHERE e.workspace_id = $1 AND e.available + e.reserved <> 0
-			 ORDER BY e.id DESC LIMIT 50`, workspace)
+			 WHERE e.id IN ((SELECT id FROM credit_entry
+			                  WHERE workspace_id = $1 AND available + reserved <> 0 AND kind NOT IN ('storage', 'earned') ORDER BY id DESC LIMIT 50)
+			                UNION ALL -- the data of a few phones, day after day, would push out what he bought
+			                (SELECT id FROM credit_entry
+			                  WHERE workspace_id = $1 AND kind = 'storage' ORDER BY id DESC LIMIT 50))
+			UNION ALL -- what he earned comes in many times a day: one line for a day
+			SELECT d.id, d.at, 'earned', d.amount, 0, 0, false, false, NULL, '', '', NULL, '', n.builds, n.phones
+			  FROM (SELECT max(id) AS id, max(created_at) AS at, sum(available)::bigint AS amount, array_agg(reference::uuid) AS credits
+			          FROM credit_entry WHERE workspace_id = $1 AND kind = 'earned'
+			         GROUP BY (created_at AT TIME ZONE 'UTC')::date ORDER BY 1 DESC LIMIT 50) d
+			 CROSS JOIN LATERAL (
+			       SELECT count(DISTINCT i.build_id) FILTER (WHERE h.first_minutes IS NULL) AS builds,
+			              count(DISTINCT coalesce(nullif(h.phone_id, ''), h.build_id)) FILTER (WHERE h.first_minutes IS NOT NULL) AS phones
+			         FROM owner_payout_item i JOIN credit_hold h ON h.build_id = i.build_id
+			        WHERE i.payout_id = ANY (d.credits)) n
+			 ORDER BY 1 DESC`, workspace)
 		if err != nil {
 			return err
 		}

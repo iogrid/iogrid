@@ -1,5 +1,5 @@
 //! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
-//! `resume`, `stop` and `ios-image`, and the menu bar app.
+//! `resume`, `stop`, `connect` and `ios-image`, and the menu bar app.
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
@@ -8,8 +8,8 @@
 //!
 //! One question for each connection, a line of JSON: `{"cmd":"pause"}`. The answer is any
 //! number of lines `{"say":"..."}` for the person and a last one, `{"ok":true}` or
-//! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone, which is all that
-//! `installer/macos/statusbar` reads.
+//! `{"ok":false,"error":"..."}`. For `quit` it is the last one alone. The menu bar app is
+//! `installer/macos/statusbar`.
 
 use std::collections::HashMap;
 use std::io;
@@ -25,6 +25,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
+use iogrid_workload_ios::RunnerChoice;
+
+use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
@@ -50,6 +53,9 @@ pub enum Ask {
     Resume,
     /// End. launchd starts it again with the Mac.
     Quit,
+    /// Where does the browser of this person connect this Mac, or change what it does? The
+    /// address holds a secret that counts once, see [`crate::connect`].
+    Connect,
     /// See [`ImageCmd`].
     IosImage {
         /// What to do.
@@ -69,6 +75,31 @@ struct Line {
     /// How `iogridd` ends that has asked, if not with 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<i32>,
+    /// With the last line of `status`, for the menu bar app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<Machine>,
+}
+
+/// Whose this machine is and what it does for others. The menu bar app shows it, and says when
+/// it is not what the person has seen there the last time: any program in his account can have
+/// changed it with [`Ask::Connect`].
+#[derive(Debug, Serialize, Deserialize)]
+struct Machine {
+    account: String,
+    iphone: bool,
+    android: bool,
+    connection: bool,
+}
+
+impl From<&DaemonConfig> for Machine {
+    fn from(config: &DaemonConfig) -> Self {
+        Self {
+            account: config.account.clone(),
+            iphone: config.ios_runner != RunnerChoice::Off,
+            android: config.android_builds,
+            connection: config.share_connection,
+        }
+    }
 }
 
 /// Who may do more than look.
@@ -107,6 +138,8 @@ pub struct Control {
     pub scheduler: SchedulerHandle,
     /// Ends the program.
     pub shutdown: Arc<Notify>,
+    /// Waits for the browser.
+    pub connector: Arc<Connector>,
     /// Who may do more than look.
     pub people: People,
 }
@@ -183,12 +216,14 @@ impl Control {
             tracing::info!(?ask, who, "asked on the control socket");
         }
         let mut code = 0;
+        let mut machine = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
                     let (words, exit) = status::report(&config).await;
                     say(&mut to, &words).await?;
                     code = exit;
+                    machine = Some(Machine::from(&config));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -205,6 +240,11 @@ impl Control {
                 say(&mut to, status::RESUMED).await?;
             }
             Ask::Quit => self.shutdown.notify_one(),
+            // It gets into no log: `ask` is all that is written above.
+            Ask::Connect => match self.connector.address().await {
+                Ok(address) => say(&mut to, &address).await?,
+                Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+            },
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
                     Ok(config) => config,
@@ -236,6 +276,7 @@ impl Control {
         let end = Line {
             ok: Some(true),
             code: (code != 0).then_some(code),
+            machine,
             ..Line::default()
         };
         write(&mut to, &end).await
@@ -327,6 +368,8 @@ mod tests {
                 state_dir: dir.path().into(),
                 // A port on which nobody listens.
                 ui_listen: "127.0.0.1:9".parse().unwrap(),
+                account: "al…@example.com".into(),
+                android_builds: true,
                 ..DaemonConfig::default()
             };
             config.save().unwrap();
@@ -335,10 +378,12 @@ mod tests {
                 shutdown: Arc::new(Notify::new()),
                 dir,
             };
+            let renewal = crate::renewal::Renewal::new(service.shutdown.clone());
             let control = Control {
                 state_dir: service.dir.path().into(),
                 scheduler: service.scheduler.clone(),
                 shutdown: Arc::clone(&service.shutdown),
+                connector: Arc::new(Connector::new(&config, Arc::new(renewal))),
                 people: People {
                     installed_by: service.dir.path().join("installed-by"),
                     // Nobody is in it.
@@ -388,6 +433,21 @@ mod tests {
             .unwrap();
     }
 
+    // The icon at the top of the screen opens it, as often as somebody clicks.
+    #[tokio::test]
+    async fn the_person_who_installed_it_gets_the_page_that_connects_it() {
+        let service = Service::new(true);
+        let (answer, first) = service.ask(Ask::Connect).await;
+        assert_eq!(answer, Answer::Done(0));
+        assert_eq!(first.len(), 1);
+        assert!(
+            first[0].starts_with("https://iogrid.org/connect#v=1&s="),
+            "{first:?}"
+        );
+        let (_, second) = service.ask(Ask::Connect).await;
+        assert_ne!(first, second, "each click has a secret of its own");
+    }
+
     #[tokio::test]
     async fn everybody_else_can_only_look() {
         let service = Service::new(false);
@@ -399,6 +459,7 @@ mod tests {
             Ask::Pause,
             Ask::Resume,
             Ask::Quit,
+            Ask::Connect,
             Ask::IosImage { what: image },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {
@@ -413,6 +474,10 @@ mod tests {
         let (answer, said) = service.ask(Ask::Status).await;
         assert_eq!(answer, Answer::Done(3));
         assert!(said[0].contains("does not run"), "{said:?}");
+        // The menu bar app reads this too.
+        let answer = service.raw("{\"cmd\":\"status\"}\n").await;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false}}"#;
+        assert!(answer.trim_end().ends_with(machine), "{answer}");
         // The key itself stays in the folder of the service.
         let (answer, said) = service.ask(Ask::SigningKey).await;
         assert_eq!(answer, Answer::Done(0));

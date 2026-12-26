@@ -42,6 +42,7 @@ pub mod build_poller;
 pub mod image;
 mod images;
 mod logs;
+mod looks;
 mod mac;
 mod make;
 mod measured;
@@ -53,6 +54,7 @@ mod statement;
 mod tart;
 #[cfg(all(test, unix))]
 mod tests;
+mod tools_job;
 mod vm_host;
 
 use std::collections::BTreeMap;
@@ -72,6 +74,7 @@ use api::{Assignment, Attempt};
 use build::{End, Who};
 use images::{no_space, Image, NoSpace};
 use logs::Logs;
+pub use looks::Looks;
 pub use mac::TOOLS;
 use measured::Measured;
 use native::Native;
@@ -80,6 +83,7 @@ use platform::{Platform, IPHONE_MIB};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
+pub use tools_job::Order as ToolsOrder;
 use vm_host::Starter;
 
 /// A build or the making of an image is stopped when it leaves less free space on the
@@ -470,8 +474,54 @@ pub fn vm_host(state_dir: &Path) -> String {
     vm_host::serve(&mac::Tools::default(), &images::home(state_dir))
 }
 
+/// `iogridd tools-host`, which launchd starts as root when this program wants the tools for
+/// virtual machines: it takes one order from the standard input and does it.
+#[cfg(unix)]
+pub fn tools_host() {
+    tools_job::serve(&mut std::process::Command::new("/bin/sh"));
+}
+
 /// Says why the owner wants no builds now, if he does.
 type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// What the owner of this Mac changes while builds run.
+pub trait Changes: Send + Sync {
+    /// The program starts again for something new as soon as no customer works here. It takes
+    /// nothing until then, and the service opens the phones that are here on other Macs.
+    fn wait(&self) -> bool;
+    /// The last [`SwitchOff`] that is in the settings, or 0.
+    fn last_order(&self) -> u64;
+    /// He has switched something off on the website. The service says it again until
+    /// [`Self::last_order`] is this one.
+    fn switch_off(&self, off: SwitchOff);
+}
+
+/// The only order that this program takes from the service. There is none that switches
+/// something on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchOff {
+    /// Counts his orders.
+    pub order: u64,
+    /// Builds and phones for the iPhone.
+    pub iphone: bool,
+    /// Those for Android.
+    pub android: bool,
+    /// Customers on this Mac's internet connection.
+    pub connection: bool,
+}
+
+/// Nobody changes anything.
+struct Never;
+
+impl Changes for Never {
+    fn wait(&self) -> bool {
+        false
+    }
+    fn last_order(&self) -> u64 {
+        0
+    }
+    fn switch_off(&self, _: SwitchOff) {}
+}
 
 /// Runs the builds of this Mac.
 pub struct Runner {
@@ -486,6 +536,7 @@ pub struct Runner {
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
     paused: Pause,
+    changes: Arc<dyn Changes>,
     tart: Tart,
     native: Native,
 }
@@ -532,6 +583,25 @@ pub async fn sweep(settings: &Settings) {
     runner.sweep().await;
 }
 
+/// Give the owner the space back of what he has switched off: the images, what was fetched for
+/// them, and without any virtual machine the tools of root too.
+pub async fn give_space_back(choice: RunnerChoice, settings: &Settings) -> Result<(), String> {
+    let images = Tart::new(settings).images;
+    if choice == RunnerChoice::Off {
+        images.forget(Platform::Ios).await?;
+    }
+    if !settings.android {
+        images.forget(Platform::Android).await?;
+    }
+    if choice == RunnerChoice::Off && !settings.android {
+        // A Mac without them has 40 MB more. The next yes gets them again.
+        if let Err(why) = tools_job::remove().await {
+            tracing::warn!(why, "Tart and Softnet stay here");
+        }
+    }
+    Ok(())
+}
+
 impl Runner {
     fn new(kind: RunnerKind, settings: &Settings) -> Self {
         let (max_builds, memory) = match kind {
@@ -548,6 +618,7 @@ impl Runner {
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
+            changes: Arc::new(Never),
             tart: Tart::new(settings),
             native: Native::new(settings),
         }
@@ -560,6 +631,13 @@ impl Runner {
         paused: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.paused = Box::new(paused);
+        self
+    }
+
+    /// Hear what the owner changes.
+    #[must_use]
+    pub fn with_changes(mut self, changes: Arc<dyn Changes>) -> Self {
+        self.changes = changes;
         self
     }
 

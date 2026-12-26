@@ -21,7 +21,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 	admin := uuid.NewString()
 	token := func(t *testing.T, owner string) string {
 		t.Helper()
-		tok, err := s.IssuePairingToken(ctx, owner, time.Minute)
+		tok, err := s.IssuePairingToken(ctx, owner, "", time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,6 +219,51 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 		}
 		if !get(t, p.ID).Removed() {
 			t.Error("a late report brought it back")
+		}
+	})
+
+	t.Run("what a machine has earned is its owner's", func(t *testing.T) {
+		earns := func(t *testing.T, when, id string, want bool) {
+			t.Helper()
+			if got, err := s.Earns(ctx, get(t, id)); err != nil || got != want {
+				t.Errorf("%s: earns %v, %v", when, got, err)
+			}
+		}
+		owner, key := uuid.NewString(), uuid.NewString()
+		p := mac(t, owner, key)
+		earns(t, "nobody has checked it", p.ID, false)
+		decide(t, p, true, "agreed")
+		earns(t, "checked", p.ID, true)
+		remove(t, p)
+		earns(t, "removed by its owner", p.ID, true)
+		if err := s.Pair(ctx, token(t, owner), &Provider{PublicKey: []byte(key)}); err != nil {
+			t.Fatal(err)
+		}
+		earns(t, "added again, not checked again", p.ID, false)
+		decide(t, p, true, "agreed again")
+		earns(t, "checked again", p.ID, true)
+		decide(t, p, false, "it broke the rules")
+		earns(t, "the mark was taken", p.ID, false)
+		remove(t, p)
+		earns(t, "the mark was taken, then removed", p.ID, false)
+
+		gone := mac(t, uuid.NewString(), uuid.NewString())
+		decide(t, gone, true, "agreed")
+		remove(t, gone)
+		decide(t, gone, false, "found out later")
+		earns(t, "a no after it was removed", gone.ID, false)
+
+		for _, status := range []Status{StatusSuspended, StatusDeactivated} {
+			q := mac(t, uuid.NewString(), uuid.NewString())
+			decide(t, q, true, "agreed")
+			q = get(t, q.ID)
+			q.Status = status
+			if err := s.UpdateProvider(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+			earns(t, string(status), q.ID, false)
+			remove(t, q)
+			earns(t, string(status)+", then removed", q.ID, false)
 		}
 	})
 

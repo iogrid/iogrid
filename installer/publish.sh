@@ -88,6 +88,15 @@ for file in "$folder"/*; do
     trap - INT TERM
 done
 
+# Up to 0.1.6 there was one package for each kind of Mac. Nobody makes them any more, and
+# they would stay here with an old program.
+for old in iogrid-darwin-arm64.pkg iogrid-darwin-amd64.pkg; do
+    for name in "$old" "$old.sha256"; do
+        id=$(asset "$name")
+        [ -z "$id" ] || remove "$id"
+    done
+done
+
 # What people get now must be these files.
 gh release download "$latest" --repo "$repo" --dir "$next/check"
 for file in "$folder"/*; do

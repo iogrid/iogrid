@@ -11,7 +11,7 @@ DO $$ BEGIN
                     payout_wallet_now, payout_attempt, payout_known, payout_look, wallet_send TO payout_user;
     GRANT SELECT (workspace_id, kind, reference, available) ON credit_entry TO payout_user;
     GRANT SELECT (workspace_id, frozen_at) ON credit_account TO payout_user;
-    GRANT SELECT (build_id, price, charged_minutes, earned_minutes) ON credit_hold TO payout_user;
+    GRANT SELECT (build_id, price, charged_minutes, earned_minutes, low_price, charged_low, earned_low) ON credit_hold TO payout_user;
     GRANT INSERT ON payout_attempt TO payout_user;
     GRANT UPDATE (sent_at, missed_at, ended_at, outcome, why) ON payout_attempt TO payout_user;
     GRANT INSERT (signature) ON payout_known TO payout_user;

@@ -127,6 +127,8 @@ type (
 		Platform string `json:"platform,omitempty"`
 		// Buttons are the phone's own keys that its owner has. A phone that is locked to one app says nothing of them.
 		Buttons []string `json:"buttons,omitempty"`
+		// Browser: a link may be the address of a web page. Only the phone of its owner says it.
+		Browser bool `json:"browser,omitempty"`
 	}
 )
 
@@ -245,6 +247,9 @@ func FromDevice(raw []byte) (*Short, error) {
 		// One that this relay does not know yet is no fault of the device.
 		m.Buttons = slices.DeleteFunc(m.Buttons, func(one string) bool { return !slices.Contains(buttons, one) })
 		if len(m.Buttons) > len(buttons) {
+			return nil, ErrBroken
+		}
+		if f["browser"] != nil && !f.get("browser", &m.Browser) {
 			return nil, ErrBroken
 		}
 		m.Device = printable(m.Device, maxName, "")

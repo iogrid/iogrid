@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -205,6 +206,10 @@ type Store interface {
 	// writes an audit entry with it. by is the administrator's user id. It is also the
 	// answer to the question of AskForCheck.
 	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
+	// Earns reports whether what p has earned is its owner's to have: ioGrid has not stopped it,
+	// and it is trusted, or was until he removed it or paired it with another account. The last
+	// word of an administrator counts, also on a machine that is gone.
+	Earns(ctx context.Context, p *Provider) (bool, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
@@ -237,7 +242,8 @@ type Store interface {
 	SelectProviderForOwner(ctx context.Context, ownerUserID string) (*Provider, error)
 
 	// Pairing -----------------------------------------------------------
-	IssuePairingToken(ctx context.Context, ownerUserID string, ttl time.Duration) (string, error)
+	// label is what the machine shows of the owner's account, see newPairingToken.
+	IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration) (string, error)
 	// Pair uses up a token and stores the machine p for the token's owner, both
 	// or nothing. The public key identifies the machine: one that the owner
 	// has already keeps its id and history, any other is new. The display name
@@ -547,8 +553,16 @@ func (m *memStore) DeactivateProvider(_ context.Context, id, reason string) erro
 }
 
 // newPairingToken returns a token of 122 random bits.
-func newPairingToken() string {
-	return strings.ReplaceAll(uuid.NewString(), "-", "")
+//
+// A label comes after it, "<random>.<label in base64>". The machine reads there to whose account
+// it goes. Nobody can change it: the store knows the token by the hash of all of it. So nothing
+// of a person is stored for that.
+func newPairingToken(label string) string {
+	token := strings.ReplaceAll(uuid.NewString(), "-", "")
+	if label != "" {
+		token += "." + base64.RawURLEncoding.EncodeToString([]byte(label))
+	}
+	return token
 }
 
 // PairingID is the SHA-256 of a pairing token. The store keeps the token under
@@ -605,11 +619,11 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 	return known, nil
 }
 
-func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID string, ttl time.Duration) (string, error) {
+func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
-	tok := newPairingToken()
+	tok := newPairingToken(label)
 	now := time.Now().UTC()
 	m.mu.Lock()
 	m.tokens[PairingID(tok)] = &PairingToken{

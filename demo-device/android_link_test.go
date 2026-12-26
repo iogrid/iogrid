@@ -37,6 +37,11 @@ func TestAndroidLink(t *testing.T) {
 	w.until("Android refuses it", isLinked(4, wire.Failed))
 	w.send(linkMessage(5, "content://secret/1"))
 	w.until("no app has this one", isLinked(5, wire.NotOfThisApp))
+	w.send(linkMessage(6, "https://example.com/secret"))
+	w.until("a visitor gets no page of the web", isLinked(6, wire.NotOfThisApp))
+	if w.demo.device.Browser {
+		t.Error("the page hears of a browser")
+	}
 	must(t, w.end())
 
 	want := `adb shell am start -a android.intent.action.VIEW -d '` + strings.ReplaceAll(badLink, "'", `'\''`) + `' -p '` + shop + `'`

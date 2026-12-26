@@ -149,8 +149,8 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
-| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing can be sent. The rest is about the user himself: his last one, his limits |
-| `POST /customer/billing/sends` | workspace id | owner or admin of the workspace |
+| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
+| `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
 | | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
@@ -161,10 +161,11 @@ else. Handlers are in
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |
 | `POST /provide/earnings/wallet/connect`, `GET`, `POST`, `DELETE …/connect/{id}`, `POST /provide/earnings/wallet/disconnect` | id of the ask, id of the wallet | the user from the login, a member of anything or not. An ask is only his who made it: with another login its id is too old. Making one needs a sign-in of the last five minutes |
 | `POST /provide/schedule` | provider id in `config` | one of the user's own providers |
-| `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
+| `POST /provide/pairing-tokens` | nothing, or `account_id`, the one that the page has shown | the owner is the user from the login, and another `account_id` gets 409 `another_account`; ten per user and hour; the token works once, for 30 minutes |
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |

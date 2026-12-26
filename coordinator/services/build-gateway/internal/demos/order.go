@@ -99,40 +99,56 @@ func readKit(raw []byte) ([]kitFile, error) {
 	return files, nil
 }
 
-// writeSource writes the source of an order: the kit, and what the phone shall have. The same input always
-// gives the same bytes, because the checksum has to be known before the first of them is
-// sent, and a second try has to send the same.
-func writeSource(w io.Writer, kit []kitFile, files []sourceFile) error {
-	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // an app is a zip already
-	if err != nil {
-		return err
-	}
+// packKit makes the first part of the source of every order, see writeSource. Packed the kit has
+// less than half its size, and the Mac fetches it over the line of a home while its customer waits.
+func packKit(kit []kitFile) ([]byte, error) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
 	t := tar.NewWriter(z)
-	put := func(name string, mode, size int64, body io.Reader) error {
-		if err := t.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: size, Format: tar.FormatPAX}); err != nil {
-			return err
-		}
-		n, err := io.Copy(t, body)
-		if err == nil && n != size {
-			err = io.ErrUnexpectedEOF
-		}
-		return err
-	}
 	for _, f := range kit {
 		mode := int64(0o644)
 		if f.run {
 			mode = 0o755
 		}
-		if err := put("demo/"+f.name, mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
-			return err
+		if err := putFile(t, "demo/"+f.name, mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
+			return nil, err
 		}
 	}
+	// Not t.Close: that writes the end of the archive, and the apps come behind this.
+	err := errors.Join(t.Flush(), z.Close())
+	return b.Bytes(), err
+}
+
+func putFile(t *tar.Writer, name string, mode, size int64, body io.Reader) error {
+	if err := t.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: size, Format: tar.FormatPAX}); err != nil {
+		return err
+	}
+	n, err := io.Copy(t, body)
+	if err == nil && n != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// writeSource writes the source of an order: the kit of packKit, and what the phone shall have. They are
+// two gzip members one behind the other, which is one tar.gz for every reader (RFC 1952, 2.2). The same
+// input always gives the same bytes, because the checksum has to be known before the first of
+// them is sent, and a second try has to send the same.
+func writeSource(w io.Writer, kit []byte, files []sourceFile) error {
+	if _, err := w.Write(kit); err != nil {
+		return err
+	}
+	z, err := gzip.NewWriterLevel(w, gzip.NoCompression) // an app is a zip already
+	if err != nil {
+		return err
+	}
+	t := tar.NewWriter(z)
 	for _, f := range files {
 		body, err := f.open()
 		if err != nil {
 			return err
 		}
-		err = put(f.name, 0o644, f.size, body)
+		err = putFile(t, f.name, 0o644, f.size, body)
 		_ = body.Close()
 		if err != nil {
 			return err
@@ -143,7 +159,7 @@ func writeSource(w io.Writer, kit []kitFile, files []sourceFile) error {
 
 // claimed is a demo that this pod makes the order for.
 type claimed struct {
-	id, link, workspace, user, key, build, artifact, platform, order, dataURL string
+	id, link, workspace, user, key, build, artifact, platform, order, dataURL, phone string
 	// apps are those of the phone of its owner. A demo without any shows the one of its link, and nothing else of the phone.
 	apps []listedApp
 }
@@ -177,12 +193,12 @@ SELECT count(*) FROM build_gateway_demos
 			return err
 		}
 		err := tx.QueryRow(ctx, `
-SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url, d.apps, l.owned
+SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.artifact, l.platform, COALESCE(d.order_id, ''), d.data_url, d.phone_id, d.apps, l.owned
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id, `+turn+`
  WHERE d.status = 'waiting' AND d.ordered_at IS NULL AND d.claimed_until < now()
    AND (d.order_id IS NOT NULL OR $1 AND d.viewer_seen_at + $2::interval > now())
  ORDER BY d.order_id IS NULL, d.refused_at, t.round, t.served, d.created_at, d.id LIMIT 1`, busy < s.limits.Orders, s.limits.Lease).
-			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL, &c.apps, &owned)
+			Scan(&c.id, &c.link, &c.workspace, &c.user, &c.key, &c.build, &c.artifact, &c.platform, &c.order, &c.dataURL, &c.phone, &c.apps, &owned)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -331,7 +347,7 @@ func (s *Service) submit(ctx context.Context, c claimed) (string, error) {
 		secrets[secretData], dataHash = newKey()
 	}
 	b, err := s.builds.Submit(ctx, c.workspace, c.user, "", builds.SubmitRequest{
-		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key,
+		Platform: c.platform, Source: builds.SourceUpload, BuildCommand: command, XcodeVersion: version, DemoID: c.id, APIKey: c.key, PhoneID: c.phone,
 		EnvVars:       env,
 		Secrets:       secrets,
 		ArtifactPaths: []string{},

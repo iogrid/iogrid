@@ -57,7 +57,7 @@ const press = async (name: string | RegExp) => {
 };
 const field = () => screen.getByRole("textbox");
 const write = (value: string) => fireEvent.change(field(), { target: { value } });
-const page = (wallet = mine()) => <Wallet mine={wallet} set={() => {}} workspace={WORKSPACE} available={grid(100)} moved={moved} />;
+const page = (wallet = mine(), person = "ada") => <Wallet mine={wallet} set={() => {}} workspace={WORKSPACE} person={person} available={grid(100)} moved={moved} />;
 const show = async (wallet = mine()) => {
   const shown = render(page(wallet));
   await later(0);
@@ -145,7 +145,7 @@ describe("sending GRID to one's own wallet", () => {
     [429, "rate_limited", "That did not work. Please try again in a moment."],
     [401, "unauthenticated", "That did not work. Please try again in a moment."],
     [404, "not_offered", "That did not work. Please try again in a moment."],
-    [403, "owner_or_admin_only", "Only an owner or admin of this workspace can send its tokens."],
+    [403, "owner_only", "Only the owner of this workspace can send its GRID to a wallet."],
   ])("stays the same transfer when something on the way refuses the next press: %i %s", async (status, code, says) => {
     await show();
     await lost();
@@ -291,6 +291,26 @@ describe("sending GRID to one's own wallet", () => {
     expect(screen.queryByRole("textbox"), "one at a time").toBeNull();
   });
 
+  it("a press without an answer is that of one person, and not of the next one who signs in here", async () => {
+    const hers = await show();
+    await lost();
+    hers.unmount();
+    const his = render(page(mine({ id: "9" }), "ben"));
+    await later(0);
+    await press("Send GRID to my wallet");
+    write("25");
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("Send 25 GRID");
+    his.unmount();
+    await show();
+    await press("Send GRID to my wallet");
+    write("25");
+    await press("Send 25 GRID");
+    const [first, other, again] = orders();
+    expect(other!.id).not.toBe(first!.id);
+    expect(again!.id, "and hers is still the same transfer").toBe(first!.id);
+  });
+
   it("works where the browser keeps nothing", async () => {
     const none = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
@@ -353,6 +373,13 @@ describe("sending GRID to one's own wallet", () => {
     await press("Send 25 GRID");
     expect(screen.getByText(says)).toBeVisible();
     expect(get.mock.calls.length).toBeGreaterThan(looks); // what he can send is another number now
+  });
+
+  it("says to an admin that only the owner sends", async () => {
+    now = { offered: false, owner_only: true } as Sending;
+    await show();
+    expect(screen.getByText("Only the owner of this workspace can send its GRID to a wallet.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send GRID to my wallet" })).toBeNull();
   });
 
   it("is not there for a member, without a wallet, or while the wallet is new", async () => {

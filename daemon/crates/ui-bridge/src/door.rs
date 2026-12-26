@@ -1,0 +1,314 @@
+//! The way from the website back to this machine (ADR 0011).
+//!
+//! The person has installed the program, and it has opened the website in his browser with a
+//! secret behind the `#`. He presses Connect there, and the website sends the whole page to
+//! `http://127.0.0.1:7777/connect#...` with that secret and a token of his account. The page
+//! here takes both out of its address and sends them to its own server, this one. So the
+//! token gets to the machine in front of which he sits, whoever has made the link.
+//!
+//! What the browser sends after a `#` it tells nobody. The website never asks this port with
+//! a script of its own: browsers ask people for a permission then, or refuse it.
+//!
+//! Everybody on this machine reaches the port, and through a browser every website does. So:
+//! no other name than the address itself (against a name that suddenly leads here), a POST
+//! only from the page here, no frame around it, and nothing at all without the secret.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+/// What the page sends.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Order {
+    /// The secret that this machine has given to the browser.
+    pub secret: String,
+    /// The pairing token of the person's account. Empty: this machine is connected, and he
+    /// only changes what it does.
+    #[serde(default)]
+    pub token: String,
+    /// Whether he lets phones and builds for the iPhone run here. `None`: that stays as it is.
+    #[serde(default)]
+    pub iphone: Option<bool>,
+    /// The same for Android.
+    #[serde(default)]
+    pub android: Option<bool>,
+}
+
+impl Order {
+    /// Whether programs of others are to run here.
+    pub fn wants_something(&self) -> bool {
+        self.iphone == Some(true) || self.android == Some(true)
+    }
+}
+
+/// Without the two that are secret.
+impl std::fmt::Debug for Order {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Order")
+            .field("iphone", &self.iphone)
+            .field("android", &self.android)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What came of it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Answer {
+    /// Whether this machine is connected now.
+    pub ok: bool,
+    /// For the person.
+    pub words: String,
+    /// Where the browser goes on: back to the website, or there for another try. Empty: there
+    /// is nowhere to go.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub next: String,
+}
+
+/// Decides about an order. The program behind this crate has one.
+#[async_trait]
+pub trait Door: Send + Sync {
+    /// Do it, or say why not.
+    async fn connect(&self, order: Order) -> Answer;
+}
+
+/// A page of a few words.
+const MOST: usize = 16 * 1024;
+
+#[derive(Clone)]
+struct Here {
+    door: Arc<dyn Door>,
+    /// `127.0.0.1:7777`.
+    address: Arc<str>,
+}
+
+/// The pages of the way back. `address` is the one on which this program listens.
+pub(crate) fn router(door: Arc<dyn Door>, address: &str) -> Router {
+    Router::new()
+        .route("/connect", get(page).post(order))
+        .route("/connect.js", get(script))
+        .route("/connect.css", get(style))
+        .layer(DefaultBodyLimit::max(MOST))
+        .with_state(Here {
+            door,
+            address: address.into(),
+        })
+}
+
+const PAGE: &str = include_str!("door/connect.html");
+const SCRIPT: &str = include_str!("door/connect.js");
+const STYLE: &str = include_str!("door/connect.css");
+
+impl Here {
+    /// Whether the browser has asked for this address, and not for a name that leads here.
+    fn is_asked(&self, headers: &HeaderMap) -> bool {
+        is(headers, header::HOST, &self.address)
+    }
+}
+
+fn is(headers: &HeaderMap, name: header::HeaderName, value: &str) -> bool {
+    let mut all = headers.get_all(name).iter();
+    let first = all.next().is_some_and(|v| v.as_bytes() == value.as_bytes());
+    first && all.next().is_none()
+}
+
+/// Nobody hears more than that.
+fn nothing() -> Response {
+    StatusCode::NOT_FOUND.into_response()
+}
+
+fn answer(status: StatusCode, kind: &'static str, body: impl IntoResponse) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, kind),
+        (header::CACHE_CONTROL, "no-store"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+    ];
+    (status, headers, body).into_response()
+}
+
+async fn file(here: Here, headers: HeaderMap, kind: &'static str, text: &'static str) -> Response {
+    if !here.is_asked(&headers) {
+        return nothing();
+    }
+    answer(StatusCode::OK, kind, text)
+}
+
+async fn page(State(here): State<Here>, headers: HeaderMap) -> Response {
+    file(here, headers, "text/html; charset=utf-8", PAGE).await
+}
+
+async fn script(State(here): State<Here>, headers: HeaderMap) -> Response {
+    file(here, headers, "text/javascript; charset=utf-8", SCRIPT).await
+}
+
+async fn style(State(here): State<Here>, headers: HeaderMap) -> Response {
+    file(here, headers, "text/css; charset=utf-8", STYLE).await
+}
+
+async fn order(State(here): State<Here>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
+    let own = format!("http://{}", here.address);
+    if !here.is_asked(&headers) || !is(&headers, header::ORIGIN, &own) {
+        return nothing();
+    }
+    let done = here.door.connect(order).await;
+    let status = if done.ok {
+        StatusCode::OK
+    } else {
+        StatusCode::CONFLICT
+    };
+    let text = serde_json::to_string(&done).unwrap_or_default();
+    answer(status, "application/json", text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use parking_lot::Mutex;
+    use tower::ServiceExt;
+
+    const ADDRESS: &str = "127.0.0.1:7777";
+    const OWN: &str = "http://127.0.0.1:7777";
+    const ORDER: &str = r#"{"secret":"s","token":"t","iphone":true}"#;
+
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<Order>>);
+
+    #[async_trait]
+    impl Door for Heard {
+        async fn connect(&self, order: Order) -> Answer {
+            let ok = order.secret == "s";
+            self.0.lock().push(order);
+            Answer {
+                ok,
+                words: "words".into(),
+                next: String::new(),
+            }
+        }
+    }
+
+    async fn ask(
+        door: &Arc<Heard>,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, HeaderMap, String) {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let door: Arc<dyn Door> = door.clone();
+        let answer = router(door, ADDRESS).oneshot(request).await.unwrap();
+        let (head, body) = answer.into_parts();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        (head.status, head.headers, text)
+    }
+
+    #[tokio::test]
+    async fn the_page_brings_the_order() {
+        let door = Arc::new(Heard::default());
+        for (path, kind) in [
+            ("/connect", "text/html"),
+            ("/connect.js", "text/javascript"),
+            ("/connect.css", "text/css"),
+        ] {
+            let (status, headers, text) = ask(&door, "GET", path, &[("host", ADDRESS)], "").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            let header = |name: &str| headers[name].to_str().unwrap().to_string();
+            assert!(header("content-type").starts_with(kind), "{path}");
+            assert!(header("content-security-policy").contains("frame-ancestors 'none'"));
+            assert_eq!(header("cache-control"), "no-store");
+            assert!(!text.is_empty());
+        }
+        let own = [
+            ("host", ADDRESS),
+            ("origin", OWN),
+            ("content-type", "application/json"),
+        ];
+        let (status, _, text) = ask(&door, "POST", "/connect", &own, ORDER).await;
+        assert_eq!(
+            (status, text.as_str()),
+            (StatusCode::OK, r#"{"ok":true,"words":"words"}"#)
+        );
+        let wrong = ORDER.replace("\"s\"", "\"x\"");
+        let (status, _, _) = ask(&door, "POST", "/connect", &own, &wrong).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let heard = door.0.lock();
+        assert_eq!(heard.len(), 2);
+        assert_eq!((heard[0].iphone, heard[0].android), (Some(true), None));
+        assert!(heard[0].wants_something());
+        assert_eq!(
+            format!("{:?}", heard[0]),
+            "Order { iphone: Some(true), android: None, .. }"
+        );
+    }
+
+    #[tokio::test]
+    async fn nobody_else_gets_an_answer() {
+        let door = Arc::new(Heard::default());
+        let json = ("content-type", "application/json");
+        let (host, origin) = (("host", ADDRESS), ("origin", OWN));
+        let others: [&[(&str, &str)]; 9] = [
+            // Another website, one without a name, and one that has no page at all.
+            &[host, ("origin", "https://iogrid.org"), json],
+            &[host, ("origin", "null"), json],
+            &[host, json],
+            // A name that leads to this machine.
+            &[("host", "evil.example:7777"), origin, json],
+            &[
+                ("host", "evil.example:7777"),
+                ("origin", "http://evil.example:7777"),
+                json,
+            ],
+            &[("host", "localhost:7777"), origin, json],
+            &[("host", "127.0.0.1"), origin, json],
+            // Two are none.
+            &[host, origin, ("origin", "https://iogrid.org"), json],
+            // A form can send this without asking first.
+            &[host, origin, ("content-type", "text/plain")],
+        ];
+        for headers in others {
+            let (status, answer, text) = ask(&door, "POST", "/connect", headers, ORDER).await;
+            assert!(status.is_client_error(), "{headers:?}: {status}");
+            assert!(answer.get("access-control-allow-origin").is_none());
+            assert!(!text.contains("words"), "{headers:?}: {text}");
+        }
+        for path in ["/connect", "/connect.js", "/connect.css"] {
+            let (status, _, text) =
+                ask(&door, "GET", path, &[("host", "evil.example:7777")], "").await;
+            assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, ""));
+        }
+        // What a browser asks before a script of another website may send something.
+        let before = [host, ("origin", "https://iogrid.org")];
+        let (status, headers, _) = ask(&door, "OPTIONS", "/connect", &before, "").await;
+        assert!(status.is_client_error());
+        assert!(headers.get("access-control-allow-origin").is_none());
+        let (status, _, _) = ask(
+            &door,
+            "POST",
+            "/connect",
+            &[host, origin, json],
+            &format!("{ORDER}{}", " ".repeat(MOST)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(door.0.lock().is_empty());
+    }
+}

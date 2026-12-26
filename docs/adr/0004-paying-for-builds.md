@@ -35,6 +35,8 @@ key and wallet ([RUNBOOKS](../RUNBOOKS.md#82-buying-credit-through-ping)).
 The balance is in `GRID`, the devnet token, in whole numbers of 0.000000001 GRID; the database allows no other currency.
 A started minute costs 0.5 GRID, as today (READ `G:internal/gridsettle/gridsettle.go:32`). The price is a row that only a
 migration changes, so a reviewed pull request. It is copied into the hold at submission. No price row: no build.
+A phone of "My phones" has a second, low price after the first minutes of its day, and what is saved in it a price for a day
+(section 5, "The day of a phone").
 
 ### 2. The ledger, in the PostgreSQL database of `billing-svc`
 
@@ -42,7 +44,8 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
 |---|---|---|
 | `credit_account` | workspace, currency, `available`, `reserved`, `taken_back`, frozen or not | one row per workspace; `reserved` >= 0; `available` >= 0, and below that only by what was taken back |
 | `credit_entry` | kind, reference, change of both amounts, who, why | **unique (kind, reference)**; never changed or removed (trigger); the database sets the time |
-| `credit_hold` | build, workspace, API key, price, reserved minutes, state, charged minutes, id of the Mac | the build id is the key |
+| `credit_hold` | build, workspace, API key, price, reserved minutes, state, charged minutes, id of the Mac; for a phone of "My phones" its id, the low price, and how many of the minutes have it | the build id is the key |
+| `phone_day` | workspace, phone, the moment in which a day of it began, how many of its minutes had the full price | one row per phone and begin; 1 to 20 minutes |
 | `credit_money` | money that came to our wallet, and what became of it (section 7) | one row per transaction on the chain; booked only with a workspace |
 | `price`, `topup` | sections 1 and 7; what somebody ordered, at which price | a whole number of cents; the order's id makes the call to Ping repeatable |
 | `ping_shop` | each shop that we had at Ping: its address, our wallet, the end of the last list | one row per address and wallet; each order names its own |
@@ -53,7 +56,7 @@ migration changes, so a reviewed pull request. It is copied into the hold at sub
   takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
   `refund` gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md));
   on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
-  `freeze` and `unfreeze` move nothing and keep who and why.
+  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)).
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -112,7 +115,7 @@ the slice is never visible as a limit.
   with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
 - **No answer:** the phone goes on for 24 hours beyond what is reserved: nothing ends a phone but its owner or an empty balance, and a
   fault of our own service is neither. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so at
-  risk is only what there is no credit for by then, at most 720 GRID a phone. A **new** phone without an answer is refused, as any order.
+  risk is only what there is no credit for by then: about 24 GRID for one of "My phones", at most 720 GRID for one of a link. A **new** phone without an answer is refused, as any order.
 - **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
   about 5 minutes after its first picture, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
@@ -171,6 +174,42 @@ exactly this time**, source and results included (#887).
   `timeout_secs`; charged. A report that comes in between counts. A silent Mac is found earlier, by the second and third row.
 - Without a VM the command could stop the program that reports, so such a Mac gets only builds of its owner.
 
+**The day of a phone** (decided 26 December 2026). At 0.5 GRID for every minute a phone that is never closed cost 720 GRID a day, so nobody could keep one, as one keeps a small
+machine in a cloud. Since then a phone of "My phones" costs:
+
+| | |
+|---|---|
+| each of the first 20 minutes of its day | 0.5 GRID |
+| each further minute of that day | 0.01 GRID |
+| what is saved in it, open or paused | 0.1 GRID a day for each started GB |
+
+An hour a day is 10.4 GRID a day, and a phone that is never closed 24.2 GRID. Builds, and phones that a link opens for somebody else, cost 0.5 GRID a minute as before: there a Mac works at
+full load, or a new machine starts for each guest. Without the first 20 minutes, opening a phone for a minute would cost next to nothing, and it costs a Mac most.
+
+- **A day is 24 hours from its first paid minute,** not a date: at midnight nothing gets dearer, and nobody has to know a time zone. It belongs to the phone, over all its openings and on whatever Mac.
+  The first minute after its end begins the next one, also in the middle of an opening.
+- **The minutes count, not the slices.** Minute *n* of a hold begins at `started_at`, plus the free time without a line, plus *n* − 1 minutes, and the day in which it begins decides
+  its price. The rule is one function without a clock or a database (`coordinator/shared/phoneday`): the ledger charges by it, and `build-gateway` says by the same one how long the credit is enough.
+- **A hold keeps how many of its minutes are low,** beside how many it has: reserved, earned and charged. The amount follows from both, and none is stored a second time. Without a phone
+  there are none, so every older hold, every build and every link is right as it stands.
+- **It holds ahead at the right price:** 10 minutes are 5 GRID at first and 0.1 GRID later. Minutes that nobody used come back with their own price. A close charges a
+  minute at the full price only if the hold has one, so never more than what was held.
+- **Two openings of one phone** cannot both have the 20 minutes, and cannot both miss them. **Lock order:** the row of the workspace, the hold, the days of the phone, then earnings and payouts.
+  Whoever comes second waits, and reads the days that the first one wrote. Minutes that are counted late, after those of a later opening, belong to the day that has already begun around them: no two days of a phone overlap.
+- **A repeated or late call** gets the hold as it stands, before anybody looks at a day. So it counts no minute again.
+- **On its owner's Mac** a phone costs nothing for its minutes, and begins no day. What is saved in it costs the same as for everybody.
+- **A refund** gives back what was charged. The day stays, so the next opening on that day begins at the low price: that is for the customer.
+- **The owner of the Mac** gets 85 % of each part, whatever its minutes cost ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)).
+- **What is saved:** `build-gateway` says once a day (by UTC) for each kept phone with data how many bytes its present version has. The ledger takes a phone and a date once,
+  by the key of the entry. A second call, by another pod or after a restart, gets the same answer and changes nothing. A date that is not today, give or take one, is refused, so nothing is charged
+  afterwards. This is ours alone: the data lies with us, on no Mac. **Without credit for it nothing is deleted and nothing is owed** ([ADR 0008](./0008-phones-that-stay.md), section 3).
+
+**Pattern:** the change of a tariff within a renewed quota (*Tariff-Time-Change*, RFC 8506). Hold, day, entry, balance and earning lie in one database: one local transaction, no saga.
+The saga between the services stays as it was, with the build id as its idempotency key; for storage at-least-once delivery to an idempotent receiver, whose key is phone and date.
+In a roll-out the older `billing-svc` leaves such a hold alone and refuses its slices, and `build-gateway` asks again until a new one answers. An older `build-gateway` names no phone, and then every minute costs 0.5 GRID as before.
+*Rejected:* a flat price a month, with minutes that are included (two kinds of price for one thing, before anybody has seen how phones are used); the calendar day; the sum of all phones of a
+workspace (then the third one is free to open and close); amounts for each part of a hold in columns of their own (two truths); counting the day in `build-gateway` (the one who charges must know the price).
+
 ### 6. Answers, limits, keys
 
 | Answer of `POST /v1/builds` | When | `iogrid build` |
@@ -192,6 +231,8 @@ exactly this time**, source and results included (#887).
   one node (READ `infra/k8s/overlays/prod/kustomization.yaml:10-34`), a roll-out starts the new pod first, and the tool waits.
 
 ### 7. Filling the balance
+
+**From his own Macs:** what they earned comes in by itself as soon as it is payable, into the first workspace that he owns ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)). It is balance like any other. The lock on the owner's wallet comes before the one on the account, as for money that is sent to a wallet.
 
 **From an operator:** a grant with workspace, amount and reason, at most 1,000 GRID each and 10,000 a day in all (settings).
 No wallet and no chain, so a CI job works the same day. The open faucet is gone (#879). *Rejected:* credit for every new account.
@@ -340,9 +381,10 @@ changes them every week makes wrong; a service that hands them out, which all ot
 
 | Call | Only from |
 |---|---|
-| reserve, close, "is the hold good" at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
+| reserve, renew, close, "is the hold good" and a day of kept data at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
 | grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
+| the first workspace that a person owns, at `identity-svc` | `billing-svc` |
 | whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
 | making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
@@ -351,7 +393,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
   money the website shows the user's own signed login instead of a user id.
 - **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
-  started minute of what runs. Website: the same number, which goes down while a build or a phone runs, and history, with the
+  started minute of what runs, and for how many minutes that is enough: for the phones that are open, all together, and for one more. Website: the same number, which goes down while a build or a phone runs, and history, with the
   id, minutes and charge of each build; the tool shows the rest. The ledger has an entry for a phone or a build only at its end, so the
   history begins with a line for each that runs (`runs` of `GET /v1/builds/credit`): with them the entries come to the balance at every moment. The
   page has the 50 newest entries, so on a long account the older ones are missing from that sum.
@@ -380,8 +422,10 @@ second signer and no second transfer path, so what ADR 0009 says of attempts, lo
    payout and the row of the send. Before that commit nothing can be signed, after it nobody can spend the amount again. The table
    that `payout-svc` reads is the outbox. The page makes the id, so a second press, a second tab with the same press or a repeated
    call is the same transfer, and hears what became of it.
-2. **Who, and where to.** The owner or an admin of the workspace, and only to **his own** wallet that has stood its wait: the call
-   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent.
+2. **Who, and where to.** The owner of the workspace, and only to **his own** wallet that has stood its wait: the call
+   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent. An admin
+   buys and uses, but does not send: what the owner has earned is in the same balance
+   ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)), and he would send it to a wallet of his own.
 3. **How much.** At least 1 GRID, at most what is available: never what runs now holds. Not the tokens that were bought in the last
    7 days (`IOGRID_SEND_AGE`; on the test network 10 minutes, as `IOGRID_EARNING_AGE`): a payment can still turn out wrong, and a
    transfer cannot be taken back. What was spent since then counts as older credit.

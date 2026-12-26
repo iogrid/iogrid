@@ -40,6 +40,9 @@ type Deps struct {
 	// BuildGateway passes status, log and files of iOS builds on to the
 	// build-gateway's internal API. nil == not configured.
 	BuildGateway handlers.BuildGatewayForwarder
+	// PollWait is how long a Mac waits for its answer while there is nothing new for it, see
+	// dispatcher.Ask. 0: not at all.
+	PollWait time.Duration
 	// Callers counts who submits the iOS builds.
 	Callers *workload.Receiver
 }
@@ -78,6 +81,7 @@ func Mount(deps Deps) func(chi.Router) {
 		})
 
 		r.Post("/internal/v1/providers/{providerID}/release", releaseHandler(deps))
+		r.Post("/internal/v1/providers/{providerID}/switch-off", switchOffHandler(deps))
 		r.Get("/internal/v1/macs", macsHandler(deps))
 
 		sub := handlers.NewSubmissionHandler(deps.Store, deps.Dispatcher, deps.Log)

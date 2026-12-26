@@ -8,7 +8,7 @@ import { formatGrid, formatPrice } from "@/lib/grid";
 import { phonesOf } from "@/lib/phones";
 import { cn } from "@/lib/utils";
 import { giveUp, onItsWay, type State, type TopUp } from "./shop";
-import { minutes, USES } from "./words";
+import { atLeast, minutes } from "./words";
 
 const NAMES: Record<State, string> = {
   waiting: "Not paid yet",
@@ -37,6 +37,7 @@ export function Current({
   top,
   sure,
   has,
+  pays,
   worth,
   changed,
 }: {
@@ -44,8 +45,10 @@ export function Current({
   top: TopUp;
   /** Nobody has paid it, while it waits for its money. Else we are still looking. */
   sure: boolean;
-  /** What the balance is with this order in it, or null while that is not read yet. */
+  /** What he has with this order in it, or null while that is not read yet. */
   has: bigint | null;
+  /** And what of it pays for phones and builds. */
+  pays: bigint | null;
   /** How many minutes an amount of tokens is, 0 when nobody can say it. */
   worth: (amount: bigint) => bigint;
   changed: (canceled: boolean) => void;
@@ -63,7 +66,7 @@ export function Current({
   const done = top.state === "added";
   // It comes near the end and never reaches it by itself: only the answer does that.
   const part = done ? 100 : Math.round(33 + 60 * (1 - Math.exp(-waited / 20)));
-  const enough = has === null ? 0n : worth(has);
+  const enough = pays === null ? 0n : worth(pays);
   return (
     <section
       aria-labelledby="returned"
@@ -113,7 +116,7 @@ export function Current({
           </p>
         ) : top.state === "waiting" ? (
           <>
-            <p>
+            <p role="status">
               {sure
                 ? `We have no payment for ${formatGrid(top.amount)} for ${formatPrice(top.price, top.currency)} yet. If you have just paid, this changes by itself in a moment.`
                 : "One moment: we are looking whether your payment is here. If you have paid, please do not pay again."}
@@ -123,7 +126,7 @@ export function Current({
         ) : done ? (
           <>
             <p>
-              {enough > 0n ? `That is enough for ${minutes(enough)} of ${USES}.` : null} <Notes top={top} />
+              {enough > 0n ? `${pays === has ? "That is" : `${formatGrid(String(pays))} of them pay for phones and builds:`} enough for ${atLeast(enough)}.` : null} <Notes top={top} />
             </p>
             <Button asChild className="w-full sm:w-auto">
               <Link href={phonesOf(workspace)}>Open a phone</Link>

@@ -13,8 +13,12 @@ import (
 // is paid what, and to which wallet; payout-svc, which holds the key, reads it from the
 // database, checks it once more and sends. Nothing else approves a payout.
 
-// earned is true for a payout p of what an owner earned, and false for what a customer sent.
-const earned = `NOT EXISTS (SELECT 1 FROM wallet_send s WHERE s.payout_id = p.id)`
+// noSend is true for a payout p of what an owner earned, and false for what a customer sent. earned
+// is true for one that goes to his wallet, and false also for what went into his balance.
+const (
+	noSend = `NOT EXISTS (SELECT 1 FROM wallet_send s WHERE s.payout_id = p.id)`
+	earned = `p.wallet <> 'balance' AND ` + noSend
+)
 
 // nextPayout is true for a wallet w whose owner may get a payout now: none of his is open, and
 // the last one is as old as the rhythm, $1. Each payout that came back from this wallet since
@@ -31,11 +35,11 @@ const nextPayout = `NOT EXISTS (
 	            SELECT least(count(*), 20) FROM owner_payout r
 	             WHERE NOT EXISTS (SELECT 1 FROM wallet_send s WHERE s.payout_id = r.id) AND r.owner_user_id = w.owner_user_id AND r.wallet = w.wallet AND r.returned_at IS NOT NULL
 	               AND r.created_at > coalesce((SELECT max(o.created_at) FROM owner_payout o
-	                                             WHERE o.owner_user_id = w.owner_user_id AND o.paid_at IS NOT NULL
+	                                             WHERE o.owner_user_id = w.owner_user_id AND o.wallet <> 'balance' AND o.paid_at IS NOT NULL
 	                                               AND o.created_at <= clock_timestamp()), '-infinity')))))))`
 
-// makePayouts approves one payout for each owner who has one due. When it fails for one
-// owner, the others still get theirs.
+// makePayouts approves one payout for each owner who has one due, and whose earnings go to his
+// wallet. When it fails for one owner, the others still get theirs.
 func (l *Ledger) makePayouts(ctx context.Context) error {
 	if !l.limits.Payouts {
 		return nil
@@ -47,7 +51,7 @@ func (l *Ledger) makePayouts(ctx context.Context) error {
 		SELECT e.owner_user_id
 		  FROM earning_now e
 		  JOIN payout_wallet_now w ON w.owner_user_id = e.owner_user_id AND w.network = e.network AND w.usable
-		 WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4 AND `+nextPayout+`
+		 WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4 AND `+toWallet("e.owner_user_id")+` AND `+nextPayout+`
 		 GROUP BY e.owner_user_id HAVING sum(e.amount) >= $3
 		 ORDER BY min(e.closed_at)`, l.limits.PayoutEvery, Network, l.limits.PayoutMin, l.limits.PayoutOwnerPerDay)
 	if err != nil {
@@ -75,7 +79,7 @@ func (l *Ledger) lookForTooLarge(ctx context.Context) error {
 		SELECT 'payout_too_large', build_id, 'The share of build ' || build_id || ' is ' || ceil(amount / $3::bigint::numeric)
 		       || ' GRID, more than the ' || $2::bigint / $3::bigint || ' GRID that an owner gets in a day. It is not paid, '
 		       || 'the other builds are. If it is right, raise the limit; if not, refund it.'
-		  FROM earning_now WHERE state = 'payable' AND network = $1 AND amount > $2::bigint
+		  FROM earning_now e WHERE state = 'payable' AND network = $1 AND amount > $2::bigint AND `+toWallet("e.owner_user_id")+`
 		    ON CONFLICT (kind, reference) DO NOTHING`, Network, l.limits.PayoutOwnerPerDay, int64(Grid))
 	return err
 }
@@ -98,7 +102,7 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 		}
 		var due bool
 		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM payout_wallet_now w WHERE w.owner_user_id = $2 AND w.usable AND `+nextPayout+`)`,
+			SELECT EXISTS (SELECT 1 FROM payout_wallet_now w WHERE w.owner_user_id = $2 AND w.usable AND `+toWallet("w.owner_user_id")+` AND `+nextPayout+`)`,
 			l.limits.PayoutEvery, owner).Scan(&due); err != nil {
 			return err
 		}
@@ -143,13 +147,18 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 			owner, today, wallet.Address, amount, Network).Scan(&id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
-			SELECT $1, build_id, part, amount
-			  FROM earning JOIN unnest($2::text[], $3::int[]) AS taken (build_id, part) USING (build_id, part)
-			 ORDER BY build_id, part`, id, builds, parts)
-		return err
+		return takeParts(ctx, tx, id, builds, parts)
 	})
+}
+
+// takeParts puts the parts of the builds into a payout, always in the same order: each locks its part.
+func takeParts(ctx context.Context, tx pgx.Tx, payout uuid.UUID, builds []string, parts []int) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+		SELECT $1, build_id, part, amount
+		  FROM earning JOIN unnest($2::text[], $3::int[]) AS taken (build_id, part) USING (build_id, part)
+		 ORDER BY build_id, part`, payout, builds, parts)
+	return err
 }
 
 // lockPayouts lets one approval follow the other: each counts against the limit for all.
@@ -166,13 +175,13 @@ type ofDay struct {
 
 // paidToday adds it up. payout-svc counts a payout on the day on which it signs it. So it counts
 // here on that day too, and as long as it is open on every day: what is approved never waits
-// there for a limit that was not seen here.
+// there for a limit that was not seen here. What went into a balance left nobody's wallet.
 func (l *Ledger) paidToday(ctx context.Context, tx pgx.Tx, owner uuid.UUID) (d ofDay, err error) {
 	err = tx.QueryRow(ctx, `
 		SELECT d.today, coalesce(sum(p.amount) FILTER (WHERE p.owner_user_id = $1), 0)::bigint,
 		       coalesce(sum(p.amount), 0)::bigint, coalesce(sum(p.amount) FILTER (WHERE s.id IS NOT NULL), 0)::bigint
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d
-		  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
+		  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND p.wallet <> 'balance' AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
 		       SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.day = d.today AND a.outcome IN ('', 'paid')))
 		  LEFT JOIN wallet_send s ON s.payout_id = p.id
 		 GROUP BY d.today`, owner).Scan(&d.today, &d.own, &d.all, &d.sent)
@@ -216,7 +225,7 @@ func (l *Ledger) lookAtPayouts(ctx context.Context) error {
 		    SELECT e.owner_user_id, min(e.payable_from) AS first
 		      FROM late, earning_now e
 		      JOIN payout_wallet_now w ON w.owner_user_id = e.owner_user_id AND w.network = e.network
-		     WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4
+		     WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4 AND `+toWallet("e.owner_user_id")+`
 		       AND e.payable_from < late.since AND w.usable_at < late.since
 		       AND NOT EXISTS (SELECT 1 FROM owner_payout p
 		                        WHERE p.owner_user_id = e.owner_user_id AND p.created_at BETWEEN late.since AND now() AND `+earned+`)

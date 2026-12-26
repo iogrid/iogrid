@@ -156,6 +156,9 @@ message IssuePairingTokenRequest {
   // Time-to-live in seconds. 0 == server default (10 minutes). Capped
   // server-side to one hour.
   uint32 ttl_seconds = 2;
+  // How the owner recognises his account, for example "al…@example.com". It is stored nowhere:
+  // it becomes a part of the token, and the machine shows it.
+  string owner_label = 3;
 }
 message IssuePairingTokenResponse {
   // Opaque token displayed in the install.sh output / Pair-Device card.

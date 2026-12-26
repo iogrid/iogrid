@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -64,8 +65,8 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 41 {
-		t.Errorf("%d routes were tried, want 41", n)
+	if n != 44 {
+		t.Errorf("%d routes were tried, want 44", n)
 	}
 }
 
@@ -78,6 +79,8 @@ func TestTheLedgerTakesOnlyPlainTexts(t *testing.T) {
 		longest    int
 	}{
 		{aHold, `{` + ws + `,"api_key":"%s","timeout_secs":60}`, 200},
+		{aHold, `{` + ws + `,"api_key":"x","timeout_secs":600,"renewable":true,"phone_id":"%s"}`, 200},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"%s","day":"` + time.Now().UTC().Format(time.DateOnly) + `","bytes":1}`, 200},
 		{aHold + "/refund", `{"by":"%s","reason":"x"}`, 200},
 		{aHold + "/refund", `{"by":"x","reason":"%s"}`, 2000},
 		{"/v1/credit/grants", `{"id":"` + aWorkspace + `",` + ws + `,"amount":"5","by":"x","reason":"%s"}`, 2000},
@@ -112,6 +115,7 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 	d := &CreditDeps{ServiceToken: "token", Ledger: ledger.New(nil, ledger.Limits{}), Ping: ping.NewShop(ping.Settings{}, nil, nil)}
 	const ws, id = `"workspace_id":"` + aWorkspace + `"`, `"id":"` + aWorkspace + `"`
 	const run = `"started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:05:00Z","provider_id":"` + aWorkspace + `"`
+	today := time.Now().UTC().Format(time.DateOnly)
 	for _, c := range []struct{ path, body string }{
 		{aHold, `{}`},
 		{aHold, `{` + ws + `,"api_key":"ci"}`},
@@ -122,6 +126,18 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{aHold, `{` + ws + `,"api_key":"ci","timeout_secs":60,"price":"1"}`},
 		{"/v1/credit/holds/" + strings.ToUpper(aBuild), `{` + ws + `,"api_key":"ci","timeout_secs":60}`},
 		{"/v1/credit/holds/b1", `{` + ws + `,"api_key":"ci","timeout_secs":60}`},
+		// Only what runs without an end can be a phone of somebody.
+		{aHold, `{` + ws + `,"api_key":"ci","timeout_secs":60,"phone_id":"p1"}`},
+		{aHold + "/extend", `{` + ws + `,"slice":1,"minutes":20,"idle_seconds":5}`},
+		{aHold + "/extend", `{` + ws + `,"slice":1,"minutes":20,"started_at":"2026-12-24T10:00:00Z","idle_seconds":-1}`},
+		{aHold + "/extend", `{` + ws + `,"slice":1,"minutes":20,"started_at":"0001-01-01T00:00:00Z"}`},
+		{"/v1/credit/storage", `{` + ws + `,"day":"` + today + `","bytes":1}`},
+		{"/v1/credit/storage", `{"phone_id":"p1","day":"` + today + `","bytes":1}`},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"p1","bytes":1}`},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"p1","day":"` + today + `T00:00:00Z","bytes":1}`},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"p1","day":"` + today + `"}`},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"p1","day":"` + today + `","bytes":-1}`},
+		{"/v1/credit/storage", `{` + ws + `,"phone_id":"p1","day":"` + today + `","bytes":9000000000000000}`},
 		{aHold + "/extend", `{"slice":1,"minutes":20}`},
 		{aHold + "/extend", `{` + ws + `,"minutes":20}`},
 		{aHold + "/extend", `{` + ws + `,"slice":1}`},

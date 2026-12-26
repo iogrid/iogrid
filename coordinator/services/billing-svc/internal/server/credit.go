@@ -60,6 +60,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		builds.Get("/v1/credit/holds/{buildID}", d.good)
 		builds.Post("/v1/credit/holds/{buildID}/extend", d.extend)
 		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
+		builds.Post("/v1/credit/storage", d.storage)
 		builds.Get("/v1/credit/accounts/{workspaceID}", d.account)
 
 		operators := r.With(callers.From(workload.GatewayBFF))
@@ -73,6 +74,8 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
 		operators.Post("/v1/earnings/{ownerID}/stop", d.stopPayouts)
+		operators.Get("/v1/earnings/{ownerID}/choice", d.earningChoice)
+		operators.Put("/v1/earnings/{ownerID}/choice", d.chooseEarnings)
 		operators.Get("/v1/earnings/{ownerID}/wallet", d.wallet)
 		operators.Post("/v1/earnings/{ownerID}/wallet", d.walletSet)
 		operators.Post("/v1/earnings/{ownerID}/wallet/ask", d.walletAsk)
@@ -109,6 +112,7 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Kind    string     `json:"kind"`
 		Amount  int64      `json:"amount,string"`
 		Minutes int        `json:"minutes,omitempty"`
+		GB      int        `json:"gb,omitempty"`
 		Phone   bool       `json:"phone,omitempty"`
 		Test    bool       `json:"test,omitempty"`
 		TopUp   *uuid.UUID `json:"topup,omitempty"`
@@ -116,6 +120,8 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		State   string     `json:"state,omitempty"`
 		Sent    *string    `json:"signature,omitempty"`
 		Reason  string     `json:"reason,omitempty"`
+		Builds  int        `json:"builds,omitempty"` // what was earned came from so many builds
+		Phones  int        `json:"phones,omitempty"` // and from so many openings of a phone
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -141,6 +147,8 @@ type holdJSON struct {
 	WorkspaceID     uuid.UUID  `json:"workspace_id"`
 	State           string     `json:"state"` // open or closed
 	PricePerMinute  int64      `json:"price_per_minute,string"`
+	PhoneID         string     `json:"phone_id,omitempty"`                    // of "My phones"
+	LowPrice        int64      `json:"low_price_per_minute,omitempty,string"` // of a phone: of a further minute of its day
 	ReservedMinutes int        `json:"reserved_minutes"`
 	Reserved        int64      `json:"reserved,string"`
 	ChargedMinutes  int        `json:"charged_minutes"`
@@ -149,6 +157,9 @@ type holdJSON struct {
 	RefundedAmount  int64      `json:"refunded_amount,string"`   // less than charged when an owner was paid a part of it
 	Slice           int        `json:"slice,omitempty"`          // the last one that a renewed hold grew by
 	EarnedMinutes   int        `json:"earned_minutes,omitempty"` // what its slices have charged so far
+	ReservedLow     int        `json:"reserved_low_minutes,omitempty"`
+	ChargedLow      int        `json:"charged_low_minutes,omitempty"`
+	EarnedLow       int        `json:"earned_low_minutes,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 }
@@ -163,6 +174,7 @@ func toJSON(h ledger.Hold) holdJSON {
 		ReservedMinutes: h.ReservedMinutes, Reserved: h.Reserved(),
 		ChargedMinutes: h.ChargedMinutes, Charged: h.Charged(), Refunded: h.Refunded,
 		RefundedAmount: h.RefundedAmount, Slice: h.Slice, EarnedMinutes: h.EarnedMinutes,
+		PhoneID: h.PhoneID, LowPrice: h.LowPrice, ReservedLow: h.ReservedLow, ChargedLow: h.ChargedLow, EarnedLow: h.EarnedLow,
 		CreatedAt: h.CreatedAt, ClosedAt: h.ClosedAt,
 	}
 }
@@ -193,6 +205,7 @@ var statusOf = map[string]int{
 	ledger.PayoutsStopped:     http.StatusForbidden,
 	ledger.WalletChanged:      http.StatusConflict,
 	ledger.WalletWaits:        http.StatusConflict,
+	ledger.NoWallet:           http.StatusConflict,
 	ledger.SendOpen:           http.StatusConflict,
 	ledger.TokensTooNew:       http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
@@ -291,6 +304,8 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		Platform    string    `json:"platform"` // ios (also without it) or android
 		// A build without a time limit: timeout_secs is the first slice of its time.
 		Renewable bool `json:"renewable"`
+		// The phone of "My phones" that it opens, whose day has its own price. Without it, none.
+		PhoneID string `json:"phone_id"`
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -303,9 +318,13 @@ func (d *CreditDeps) reserve(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "workspace_id, api_key and timeout_secs (1 to 86400) are needed"+plainly)
 		return
 	}
+	if in.PhoneID != "" && (!in.Renewable || !plain(longestName, in.PhoneID)) {
+		badRequest(w, "phone_id goes with renewable only"+plainly)
+		return
+	}
 	h, err := d.Ledger.Reserve(r.Context(), ledger.Order{
 		BuildID: id, Platform: in.Platform, WorkspaceID: in.WorkspaceID, APIKey: in.APIKey,
-		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second), Renewable: in.Renewable,
+		Minutes: ledger.StartedMinutes(time.Duration(in.TimeoutSecs) * time.Second), Renewable: in.Renewable, PhoneID: in.PhoneID,
 	})
 	d.answer(w, r, toJSON(h), err)
 }
@@ -327,6 +346,10 @@ func (d *CreditDeps) extend(w http.ResponseWriter, r *http.Request) {
 		ProviderID *uuid.UUID `json:"provider_id"`
 		OwnerID    *uuid.UUID `json:"owner_user_id"`
 		OrderedBy  *uuid.UUID `json:"ordered_by"`
+		// When its first minute began: the start and the time in which nobody could use it, as at
+		// the close. The day of a phone is counted from there.
+		StartedAt   *time.Time `json:"started_at"`
+		IdleSeconds int64      `json:"idle_seconds"`
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -343,6 +366,17 @@ func (d *CreditDeps) extend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		use = &ledger.Use{Minutes: *in.Used, ProviderID: *in.ProviderID, OwnerID: *in.OwnerID, OrderedBy: *in.OrderedBy}
+	}
+	if in.IdleSeconds < 0 || in.IdleSeconds > int64(longestRun/time.Second) || in.StartedAt == nil && in.IdleSeconds > 0 ||
+		in.StartedAt != nil && time.Since(*in.StartedAt).Abs() > longestRun {
+		badRequest(w, "started_at lies at most two years back, and idle_seconds (from 0) go with it")
+		return
+	}
+	if in.StartedAt != nil {
+		if use == nil {
+			use = &ledger.Use{}
+		}
+		use.Began = in.StartedAt.Add(time.Duration(in.IdleSeconds) * time.Second)
 	}
 	h, err := d.Ledger.Extend(r.Context(), id, in.WorkspaceID, in.Slice, in.Minutes, use)
 	d.answer(w, r, toJSON(h), err)
@@ -410,6 +444,36 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
 	d.answer(w, r, toJSON(h), err)
 }
+
+// storage charges one day of the data that is kept for a phone. The same phone and day may be
+// told again: the answer is what it cost, and nothing is charged twice.
+func (d *CreditDeps) storage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		PhoneID     string    `json:"phone_id"`
+		Day         string    `json:"day"` // of UTC, as 2026-12-31
+		Bytes       int64     `json:"bytes"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	day, err := time.Parse(time.DateOnly, in.Day)
+	if err != nil || in.WorkspaceID == uuid.Nil || !plain(longestName, in.PhoneID) || in.Bytes < 1 || in.Bytes > mostBytes {
+		badRequest(w, "workspace_id, phone_id, day (as 2026-12-31) and bytes (from 1) are needed"+plainly)
+		return
+	}
+	cost, err := d.Ledger.Storage(r.Context(), in.WorkspaceID, in.PhoneID, day, in.Bytes)
+	if errors.Is(err, ledger.ErrOtherDay) {
+		badRequest(w, "the day is at most one day from today")
+		return
+	}
+	d.answer(w, r, struct {
+		Charged int64 `json:"charged,string"`
+	}{cost}, err)
+}
+
+// mostBytes is more than any phone can hold: a larger number is a mistake of the caller.
+const mostBytes = 1 << 40
 
 func known(id *uuid.UUID) bool { return id != nil && *id != uuid.Nil }
 
@@ -495,13 +559,43 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		prices.IOS, prices.Android, err = d.Ledger.MinutePrices(r.Context())
 	}
+	var phones ledger.PhonePrice
+	if err == nil {
+		phones, err = d.Ledger.Phones(r.Context(), workspace)
+	}
 	d.answer(w, r, struct {
 		WorkspaceID uuid.UUID  `json:"workspace_id"`
 		Available   int64      `json:"available,string"`
 		Reserved    int64      `json:"reserved,string"`
 		Frozen      bool       `json:"frozen"`
 		Prices      pricesJSON `json:"prices_per_minute"`
-	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices}, err)
+		Phones      phonesJSON `json:"phones"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices, toPhonesJSON(phones)}, err)
+}
+
+// phonesJSON is what a phone of "My phones" costs: the first minutes of its day at the price of
+// prices_per_minute, the others at the low one, and its data for each started GB and day.
+type phonesJSON struct {
+	Low          int64          `json:"low_price_per_minute,string"`
+	GBDay        int64          `json:"gb_day,string"`
+	FirstMinutes int            `json:"first_minutes"`
+	DaySeconds   int64          `json:"day_seconds"`
+	Days         []phoneDayJSON `json:"days"` // that still run or ended a short time ago, the oldest of a phone first
+}
+
+type phoneDayJSON struct {
+	PhoneID  string    `json:"phone_id"`
+	BeginsAt time.Time `json:"begins_at"`
+	Minutes  int       `json:"minutes"` // of the first ones: these are charged
+}
+
+func toPhonesJSON(p ledger.PhonePrice) phonesJSON {
+	out := phonesJSON{Low: p.Low, GBDay: p.GBDay, FirstMinutes: p.First, DaySeconds: int64(p.Day / time.Second),
+		Days: make([]phoneDayJSON, 0, len(p.Days))}
+	for _, day := range p.Days {
+		out.Days = append(out.Days, phoneDayJSON{day.PhoneID, day.Begins.UTC(), day.Minutes})
+	}
+	return out
 }
 
 // pricesJSON is what a minute of a build or of a phone in the browser costs now. One without a price has none.
@@ -514,6 +608,7 @@ type accountJSON struct {
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Available   int64      `json:"available,string"`
 	Reserved    int64      `json:"reserved,string"`
+	Earned      int64      `json:"earned,string"` // came in so far from what its owner has earned
 	FrozenAt    *time.Time `json:"frozen_at,omitempty"`
 	FrozenWhy   string     `json:"frozen_why,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`

@@ -76,7 +76,7 @@ func (f *fakeStore) SetPrimaryProvider(context.Context, string, string) (*store.
 func (f *fakeStore) SelectProviderForOwner(context.Context, string) (*store.Provider, error) {
 	panic("unused")
 }
-func (f *fakeStore) IssuePairingToken(context.Context, string, time.Duration) (string, error) {
+func (f *fakeStore) IssuePairingToken(context.Context, string, string, time.Duration) (string, error) {
 	panic("unused")
 }
 func (f *fakeStore) Pair(context.Context, string, *store.Provider) error { panic("unused") }
@@ -98,6 +98,7 @@ func (f *fakeStore) ListAuditEvents(context.Context, string, store.AuditQuery) (
 }
 func (f *fakeStore) SubscribeAuditEvents(string) (<-chan store.AuditEvent, func()) { panic("unused") }
 func (f *fakeStore) CreditEarnings(context.Context, store.EarningsEntry) error    { panic("unused") }
+func (f *fakeStore) Earns(context.Context, *store.Provider) (bool, error)         { panic("unused") }
 func (f *fakeStore) SumEarnings(context.Context, string, time.Time, time.Time) (int64, map[string]int64, string, error) {
 	panic("unused")
 }

@@ -117,6 +117,8 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
+| `off_done` | the number of the last order of the owner to switch something off that this Mac has done, 0 for none ([ADR 0011](0011-a-mac-joins-without-the-terminal.md)). A program that leaves it out does not know such orders and gets none |
+| `renews` | `true`: its owner has changed something, and the program starts again when nothing runs here. It gets nothing new, and the phones on it move |
 | `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
 
 Each assignment has these fields besides the old ones:
@@ -137,10 +139,35 @@ Each assignment has these fields besides the old ones:
 
 An assignment comes again with every poll until the Mac has reported on it.
 
+While there is something that the owner has switched off and the Mac has not, the answer has
+`switch_off`, for example `{"order": 3, "platforms": ["ios"]}`. The words are `ios`, `android` and `connection`, which
+no service sends yet ([ADR 0011](./0011-a-mac-joins-without-the-terminal.md)). There is no word for the opposite.
+
 The answer also has `active`: the ids of all attempts this Mac still has. A Mac
 that runs an attempt which is not in it stops the VM (the build was cancelled, or
 given to another Mac). A Mac that has ended an attempt which is still in it sends its
 final status again.
+
+**The question waits for its answer** (a long poll). The program asks every ten seconds. When there
+is nothing that the Mac has not heard yet, `workloads-svc` keeps the question for up to 9 seconds
+(`WORKLOADS_SVC_POLL_WAIT`) and answers as soon as a build comes into the queue, or something
+changes about a build of this Mac. So an order goes to a free Mac at once, and one that is
+cancelled ends there at once. No program on a Mac had to change: each waits 15 seconds for an
+answer. The limits on the way are longer as well: the edge has none below a minute, and the
+service none for its answers.
+
+- A question that waits holds no connection to the database. Each pod has one connection for all
+  of them, on which PostgreSQL says what the pods write (`LISTEN`, `NOTIFY` in the same transaction).
+  While that is broken nobody is woken, and an order is found by the next question, as before.
+- An order for which several Macs wait goes to one of them; the claim decides, as ever.
+- Each pod remembers what it has told a Mac last. Another answer than that is given at once, and so
+  is the one after a question whose Mac went away before it was answered.
+- When a pod is told to stop it answers all of them at once, and the Macs ask the next one.
+- What the Mac has said counts for as long as its question waits. An owner who pauses his Mac in
+  these seconds may still get an order that comes in them.
+
+*Rejected:* asking more often, because every Mac would cost the database a look each second; an open
+stream, which the edge has cut (#705), and which would need a new program on every Mac.
 
 **The source** `GET …/assigned-workloads/{attempt}/source`: the archive, with
 `Content-Length` and `X-Iogrid-Sha256`. `Range` works, so a broken download can go
@@ -396,8 +423,10 @@ for 24 hours at most, then it ends as `rejected`, and the reason says whether on
 way. No phone is ended for a build. If `workloads-svc` cannot be reached when a build is handed
 over to it, the build stays `queued` and is handed over later.
 
-A Mac that has the build and is silent for 15 minutes loses it. A Mac that comes back
-gets `409` and stops.
+A Mac that has the build and is silent for 15 minutes loses it. One that does not even ask
+again within 30 s of the hand-over, though it asks every ten, has most likely gone while its
+question was open (lid closed, network lost): the next Mac gets the build then, up to five
+times. A Mac that comes back gets `409` and stops.
 
 A Mac that keeps polling can still forget a build, so `workloads-svc` has limits of its
 own. Each ends the build as `timed_out`; a report that comes before that counts.
@@ -498,7 +527,7 @@ upload the code.
 
 ## Patterns behind it
 
-- **Delivery to a Mac is at-least-once**, by polling: the attempt id makes it
+- **Delivery to a Mac is at-least-once**, by a long poll: the attempt id makes it
   idempotent, and only the first final report counts. A build may run twice when a
   Mac disappears; it is never paid twice.
 - **The queue prefers consistency.** Every change locks the build's row in

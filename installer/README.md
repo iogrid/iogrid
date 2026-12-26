@@ -68,8 +68,8 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | account `_iogrid`, without a password | the person | account `iogrid`, may manage the network | LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host` and `org.iogrid.tools` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password; the third one as root | the person | account `iogrid`, may manage the network | LocalService |
 | State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
@@ -107,7 +107,8 @@ Good to know:
 - **`IOGRID_BIN_DIR` on a Mac** must be a folder that only root can change, and so must those
   above it, without a link on the way: a service of the system starts what is in there.
 - **Building iOS apps for others** is off until the owner says yes: with `y` to the
-  question of the installer or with `IOGRID_IOS_RUNNER=tart`. The question names what it
+  question of the installer, with `IOGRID_IOS_RUNNER=tart`, or in the browser
+  (`iogridd connect`, or the icon at the top of the screen). The question names what it
   means: strangers' programs in a closed virtual machine, space, download, memory, and
   administrator rights for one tool. The numbers in it are those of this Mac: with an own
   Xcode it makes a small image, otherwise it fetches a large one. It is asked once, on a Mac
@@ -122,11 +123,15 @@ Good to know:
   `/usr/local/libexec/iogrid`, which only root can change. Homebrew is not used, and a Tart
   of the owner is not touched. The installer and the service run only programs of macOS and
   these two, none from a folder that a person can change. Without them, or when a check fails, only the iOS builds
-  stay off. To change a version: read its release notes, licence and source, then change
+  stay off, and iogridd tries again by itself. To change a version: read its release notes, licence and source, then change
   the numbers in `install.sh` and Addendum 14 of the ADR.
+- **After a yes in the browser** nobody runs the installer again. The service `org.iogrid.tools`
+  is root and does nothing until iogridd asks it over its socket; then it runs the part
+  `vm-tools` of the `install.sh` that is in the program. It knows three words, `put`,
+  `put-with-rosetta` and `remove` ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
-- **`iogridd uninstall`** on a Mac asks for the password and removes both services, the build
+- **`iogridd uninstall`** on a Mac asks for the password and removes its services, the build
   VMs and the images and all else that iogridd has in its state folder, the two tools, the
   log, the account and its group. macOS lets an account be deleted only by a program that may
   administer the computer, and asks for that in the Terminal; over `ssh` the account can stay
@@ -155,16 +160,19 @@ and so does the one that the installer took the identity from.
 | Path | What it is |
 |---|---|
 | `install.sh`, `install.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
-| `macos/` | the `.pkg` (`make ARCH=arm64 DAEMON_BIN=<file>`), with a menu bar app |
+| `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, and `vm-tools.sh`, what it sets up for iOS builds |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody |
 | `auto-update/` | a plan that does not work yet, see its README |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
-The packages install the program and the service and point to
-<https://iogrid.org/onboard>; they do not pair. The `.pkg` runs the same `install.sh`.
+The packages for Windows and Linux install the program and the service and point to
+<https://iogrid.org/onboard>; they do not pair. The `.pkg` runs the same `install.sh`, and then
+opens the page in the browser that connects the Mac
+([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). On a Mac that is in an account
+already it opens nothing and asks nothing.
 
 ## Release
 
@@ -177,15 +185,37 @@ The packages install the program and the service and point to
    `.sha256` for each and `SHA256SUMS` into the release of the tag and into
    `provider-latest`.
 4. For WinGet, start `winget-submit.yml` by hand with the version.
+5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
+   release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
+   `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
+   `mac-release.yml` with the version and the step `package`: it adds `iogrid-unsigned.pkg` and,
+   beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
+   signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
+   `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
+6. Start `mac-release.yml` again with the step `publish` and with the SHA-256 of the signed
+   package. That is `archive_sha256` in the log of the signing service, of its last step before it
+   hands the package out. Never take it from the release. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
+   Only if Apple says `Accepted` it puts Apple's ticket behind the package, installs it on a Mac,
+   and publishes it as `iogrid.pkg`. Otherwise nothing goes out, and `notary-log` among the results
+   of the run is Apple's answer. If Apple needs longer, start the step again: a package that Apple
+   has accepted is not sent twice.
+   The step `try` does the same and stops before the package is installed and published. The
+   package with its ticket is then the result `mac-package` of the run, for a week.
+
+   All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
+   that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in
+   a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
+   `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
 `https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in
 `infra/k8s/traefik/ingressroutes.yaml`. Programs are called
 `iogridd-<linux|darwin|windows>-<amd64|arm64>[.exe]`.
 
-The packages are signed only where the signing secrets exist (macOS:
-`macos/Makefile`, Windows: `windows/build.ps1`). Without them macOS and Windows warn
-about an unknown publisher; the command from the website does not run into that.
+The package for Windows is signed only where the signing secrets exist
+(`windows/build.ps1`). Without them Windows warns about an unknown publisher; the command from
+the website does not run into that. No key that signs for a Mac is in GitHub, and an unsigned
+`.pkg` is never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
 
 ## Tests
 

@@ -26,28 +26,35 @@ const (
 	Payable  = "payable"   // goes into the next payout
 	InPayout = "in_payout" // approved, on its way
 	Paid     = "paid"      // final on the chain
+	Credited = "credited"  // went into the balance of the owner
 )
+
+// earningNow is the view with that last state of its own. In the view it is a paid one, so that the
+// version before this one takes it for what it is: nothing more is to be paid for it.
+const earningNow = `(SELECT build_id, part, provider_id, owner_user_id, minutes, charged, amount, closed_at, payable_from,
+	       payout_id, paid_at, signature, CASE WHEN credited THEN 'credited' ELSE state END AS state FROM earning_now) n`
 
 // Several is the state of a build whose parts are in more than one.
 const Several = "several"
 
 // States are all that an earning can be in; his are those of what the owner has earned.
 var (
-	his    = []string{Held, Waiting, Payable, InPayout, Paid}
+	his    = []string{Held, Waiting, Payable, InPayout, Paid, Credited}
 	States = append([]string{Refunded, Unknown, OwnBuild}, his...)
 )
 
 // earnPart writes what the minutes that the hold was just charged have earned, in the same
 // transaction: part 0 at its close, part n with its n-th slice.
-func (l *Ledger) earnPart(ctx context.Context, tx pgx.Tx, build string, part, minutes int, owner, orderedBy *uuid.UUID) error {
+func (l *Ledger) earnPart(ctx context.Context, tx pgx.Tx, build string, part, minutes, low int, owner, orderedBy *uuid.UUID) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO earning (build_id, part, minutes, workspace_id, provider_id, owner_user_id, ordered_by,
-		                     charged, share, network, closed_at, payable_from)
-		SELECT build_id, $2, $3, workspace_id, provider_id, $4, $5, price * $3::int, $6, $7, at, at + make_interval(secs => $8)
+		                     charged, share, network, closed_at, payable_from, low_minutes)
+		SELECT build_id, $2, $3, workspace_id, provider_id, $4, $5, minutes_cost(price, low_price, $3::int, $9::int),
+		       $6, $7, at, at + make_interval(secs => $8), $9
 		  FROM (SELECT *, CASE WHEN $2::int = 0 THEN closed_at ELSE renewed_at END AS at
 		          FROM credit_hold WHERE build_id = $1) h
 		    ON CONFLICT (build_id, part) DO NOTHING`,
-		build, part, minutes, owner, orderedBy, Share, Network, l.limits.EarningAge.Seconds())
+		build, part, minutes, owner, orderedBy, Share, Network, l.limits.EarningAge.Seconds(), low)
 	return err
 }
 
@@ -59,7 +66,7 @@ func (l *Ledger) earn(ctx context.Context, tx pgx.Tx, h Hold, run Run) (*Refusal
 		return nil, nil
 	}
 	if !h.Refunded {
-		if err := l.earnPart(ctx, tx, h.BuildID, 0, rest, run.OwnerID, run.OrderedBy); err != nil {
+		if err := l.earnPart(ctx, tx, h.BuildID, 0, rest, h.ChargedLow-h.EarnedLow, run.OwnerID, run.OrderedBy); err != nil {
 			return nil, err
 		}
 	}
@@ -131,12 +138,14 @@ type Sum struct {
 }
 
 // Earnings is what one owner earned. Earned is all that is his: what is held, waits, is
-// payable, is on its way and was paid.
+// payable, is on its way, was paid and went into his balance.
 type Earnings struct {
 	Earned      Sum
 	States      map[string]Sum // by the state of an earning
 	NextPayable *time.Time     // when the next build that waits becomes payable
 	Stopped     bool           // an operator stopped the payouts
+	InBalance   int64          // how much of the balance of his workspace he earned
+	GoesTo      string         // ToBalance or ToWallet
 }
 
 // EarningsOf adds up what an owner earned with all his Macs.
@@ -148,6 +157,13 @@ func (l *Ledger) EarningsOf(ctx context.Context, owner uuid.UUID) (Earnings, err
 	err = l.pool.QueryRow(ctx, `
 		SELECT coalesce((SELECT stopped FROM owner_payout_stop WHERE owner_user_id = $1 ORDER BY id DESC LIMIT 1), false)`,
 		owner).Scan(&e.Stopped)
+	if err != nil {
+		return Earnings{}, err
+	}
+	if e.InBalance, err = l.inBalance(ctx, owner); err != nil {
+		return Earnings{}, err
+	}
+	e.GoesTo, _, err = l.GoesTo(ctx, owner)
 	return e, err
 }
 
@@ -166,7 +182,7 @@ func (l *Ledger) earnings(ctx context.Context, column string, id uuid.UUID) (Ear
 	// A phone has parts in several states: it is one build of each of them, and one of all.
 	rows, err := l.pool.Query(ctx, `
 		SELECT state, his, count(DISTINCT build_id), sum(amount)::bigint, min(payable_from)
-		  FROM (SELECT *, state = ANY ($2) AS his FROM earning_now WHERE `+column+` = $1) e
+		  FROM (SELECT *, state = ANY ($2) AS his FROM `+earningNow+` WHERE `+column+` = $1) e
 		 GROUP BY GROUPING SETS ((state), (his))`, id, his)
 	if err != nil {
 		return Earnings{}, err
@@ -203,7 +219,8 @@ type Earning struct {
 	Minutes     int
 	Charged     int64 // what the customer paid for them
 	Amount      int64 // the owner's share of it
-	Paid        int64 // of the amount, as the next three; what is left is held back
+	Paid        int64 // of the amount, as the next four; what is left is held back
+	Credited    int64
 	InPayout    int64
 	Payable     int64
 	Waiting     int64
@@ -229,11 +246,12 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	rows, err := l.pool.Query(ctx, `
 		WITH e AS (
 		    SELECT *, max(closed_at) OVER build AS last, bool_and(state = 'refunded') OVER build AS all_refunded
-		      FROM earning_now WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
+		      FROM `+earningNow+` WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
 		SELECT e.build_id, e.provider_id,
 		       min(greatest(e.closed_at - make_interval(mins => e.minutes), h.created_at)), max(e.closed_at),
 		       sum(e.minutes), sum(e.charged)::bigint, sum(e.amount)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'paid'), 0)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'credited'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'in_payout'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'payable'), 0)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'waiting'), 0)::bigint,
@@ -254,7 +272,7 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Earning, error) {
 		var e Earning
 		err := row.Scan(&e.BuildID, &e.ProviderID, &e.From, &e.To, &e.Minutes, &e.Charged, &e.Amount,
-			&e.Paid, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Running,
+			&e.Paid, &e.Credited, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Running,
 			&e.ClosedAt, &e.PayableFrom, &e.WaitsUntil, &e.PaidAt, &e.Signature)
 		return e, err
 	})
@@ -273,7 +291,7 @@ type Payout struct {
 	ReturnReason string
 }
 
-// PayoutsOf returns the 100 newest payouts of what an owner earned.
+// PayoutsOf returns the 100 newest payouts to the wallets of an owner of what he earned.
 func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, error) {
 	rows, err := l.pool.Query(ctx, `
 		SELECT p.id, p.wallet, (SELECT count(DISTINCT build_id) FROM owner_payout_item i WHERE i.payout_id = p.id), p.amount, p.created_at,
@@ -305,16 +323,34 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		      FROM earning e JOIN credit_hold h ON h.build_id = e.build_id
 		     GROUP BY h.build_id
 		    HAVING sum(e.minutes) <> greatest(h.charged_minutes, h.earned_minutes)
-		        OR sum(e.charged) <> h.price * sum(e.minutes) OR bool_or(e.provider_id <> h.provider_id)
+		        OR sum(e.low_minutes) <> CASE WHEN h.closed_at IS NULL THEN h.earned_low ELSE h.charged_low END
+		        OR sum(e.charged) <> sum(minutes_cost(h.price, h.low_price, e.minutes, e.low_minutes))
+		        OR bool_or(e.provider_id <> h.provider_id)
 		        OR coalesce(sum(e.charged) FILTER (WHERE e.reversed_at IS NOT NULL), 0) <>
 		           coalesce((SELECT sum(r.available) FROM credit_entry r WHERE r.kind = 'refund' AND r.reference = h.build_id), 0)
 		    UNION ALL
+		    -- Each minute at the full price that a phone was charged is one of its days, once.
+		    SELECT phone, 'Phone ' || phone || ' was charged ' || coalesce(h.minutes, 0) || ' minutes at the full price, and its days have ' ||
+		           coalesce(d.minutes, 0) || '.'
+		      FROM (SELECT workspace_id, phone_id AS phone, sum(greatest(charged_minutes - charged_low, earned_minutes - earned_low)) AS minutes
+		              FROM credit_hold WHERE phone_id <> '' GROUP BY workspace_id, phone_id) h
+		      FULL JOIN (SELECT workspace_id, phone_id AS phone, sum(minutes) AS minutes
+		                   FROM phone_day GROUP BY workspace_id, phone_id) d USING (workspace_id, phone)
+		     WHERE coalesce(h.minutes, 0) <> coalesce(d.minutes, 0)
+		    UNION ALL
 		    SELECT p.id::text, 'Payout ' || p.id || ' does not fit its builds.'
 		      FROM owner_payout p
-		     WHERE `+earned+` AND (EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
+		     WHERE `+noSend+` AND (EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		                    WHERE i.payout_id = p.id AND (i.amount <> e.amount OR e.owner_user_id IS DISTINCT FROM p.owner_user_id
 		                       OR i.held <> (p.returned_at IS NULL) OR (i.held AND e.reversed_at IS NOT NULL)))
 		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id))
+		    UNION ALL
+		    -- What went into a balance is what the parts of the builds earned, and came in once.
+		    SELECT id, 'What went into a balance, ' || id || ', does not fit what was earned.'
+		      FROM (SELECT id::text FROM owner_payout WHERE wallet = 'balance'
+		            UNION SELECT payout_id::text FROM earning_credit
+		            UNION SELECT reference FROM credit_entry WHERE kind = 'earned') c
+		     WHERE CASE WHEN id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN NOT earning_credit_fits(id::uuid) ELSE true END
 		    UNION ALL
 		    -- What was sent left the balance once, and is back in it when its payout is returned.
 		    SELECT coalesce(s.id::text, e.reference), 'What was sent to a wallet, ' || coalesce(s.id::text, e.reference) || ', does not fit its entries.'
@@ -331,7 +367,8 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		      FROM credit_account a
 		      LEFT JOIN (SELECT workspace_id, sum(available) AS available, sum(reserved) AS reserved
 		                   FROM credit_entry GROUP BY workspace_id) e USING (workspace_id)
-		      LEFT JOIN (SELECT workspace_id, sum(price * (reserved_minutes - first_minutes)) AS slices FROM credit_hold
+		      LEFT JOIN (SELECT workspace_id, sum(minutes_cost(price, low_price, reserved_minutes, reserved_low)
+		                                          - minutes_cost(price, low_price, first_minutes, first_low)) AS slices FROM credit_hold
 		                  WHERE closed_at IS NULL AND first_minutes IS NOT NULL GROUP BY workspace_id) h USING (workspace_id)
 		     WHERE a.available <> coalesce(e.available, 0) - coalesce(h.slices, 0)
 		        OR a.reserved <> coalesce(e.reserved, 0) + coalesce(h.slices, 0)

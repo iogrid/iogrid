@@ -125,6 +125,9 @@ type D struct {
 	tunMu   sync.RWMutex
 	tunnels map[string]tunnel
 
+	toldMu sync.Mutex
+	told   map[string]told // by Mac, see Ask
+
 	attemptTimeout time.Duration
 
 	now func() time.Time
@@ -144,6 +147,7 @@ func New(s store.Store, log *slog.Logger) *D {
 		Log:            log,
 		connections:    make(map[string]*Connection),
 		tunnels:        make(map[string]tunnel),
+		told:           make(map[string]told),
 		attemptTimeout: DefaultAttemptTimeout,
 		BuildsPerMac:   1,
 		DemosWait:      DemosWaitOneMac,

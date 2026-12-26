@@ -39,7 +39,7 @@ import type {
 export function EarningsView() {
   const machines = useFresh<ProviderDashboard>("/api/v1/provide/dashboard", LIVE_MS);
   const hasNoMachine = machines.value?.has_provider === false;
-  const { value: sums, failed } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
+  const { value: sums, failed, ask } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
   const mine = useFresh<OwnerWallet>("/api/v1/provide/earnings/wallet");
   const [which, setWhich] = React.useState<Which>({});
 
@@ -59,7 +59,7 @@ export function EarningsView() {
         <p className="text-muted-foreground">
           You earn {sums ? `${sums.share} %` : "a share"} of what a customer pays
           for a build or a phone on your Mac, in GRID on a test network, without
-          value.{sums && !sums.paying_out ? " It is kept for you here." : ""} What you order
+          value.{sums && !sums.paying_out && sums.goes_to !== "balance" ? " It is kept for you here." : ""} What you order
           yourself earns nothing on your own Mac.
         </p>
       </div>
@@ -81,6 +81,9 @@ export function EarningsView() {
         <SumCard label="Earned" sum={sums?.earned} hint={sums ? countOf(sums.earned.builds) : undefined} />
         <SumCard label="Waiting" sum={sums?.waiting} hint={whyItWaits(sums)} />
         <SumCard label="Can be paid out" sum={sums?.payable} hint={howItIsPaid(sums, mine.value)} />
+        {sums?.credited ? (
+          <SumCard label="In your balance" sum={sums.credited} hint="All that went into it so far. It pays for phones and builds." />
+        ) : null}
         <SumCard label="On its way" sum={sums?.in_payout} hint="The transfer to your wallet is being made." />
         <SumCard label="Paid" sum={sums?.paid} hint="In your wallet." />
         {held ? <SumCard label="Held back" sum={held} hint="While an account is looked at." /> : null}
@@ -88,7 +91,15 @@ export function EarningsView() {
 
       {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
 
-      <PayoutWalletCard mine={mine.value} failed={mine.failed} onChange={mine.set} />
+      <PayoutWalletCard
+        mine={mine.value}
+        failed={mine.failed}
+        goesTo={sums?.goes_to}
+        onChange={(now) => {
+          mine.set(now);
+          ask(); // where it goes from now on may be another place
+        }}
+      />
 
       {sums && sums.payouts.length > 0 ? (
         <Payouts
@@ -109,7 +120,8 @@ export function EarningsView() {
 }
 
 /** When he is paid, as his wallet is now. */
-function whenPaid({ paying_out: rule }: OwnerEarnings, mine: OwnerWallet | null): string {
+function whenPaid({ paying_out: rule, goes_to: to }: OwnerEarnings, mine: OwnerWallet | null): string {
+  if (to === "balance") return "What you earn goes into your balance by itself, after a while. There it pays for phones and builds.";
   if (!rule) return "Paying out is not open yet.";
   const often = `about every ${spell(rule.every_seconds)}, as soon as there is ${formatLedgerGrid(rule.from)} or more`;
   if (mine && !mine.wallet) return `Connect a wallet below. Then you are paid automatically, ${often}.`;
@@ -127,6 +139,12 @@ function whyItWaits(sums: OwnerEarnings | null): string | undefined {
 
 function howItIsPaid(sums: OwnerEarnings | null, mine: OwnerWallet | null): string | undefined {
   if (!sums) return undefined;
+  if (sums.goes_to === "balance") {
+    if (sums.stopped) return "Not while we look at your account.";
+    return Number(sums.payable.amount) > 0
+      ? "It goes into your balance by itself. If it stays here for more than an hour, we are looking at the Mac it comes from."
+      : "It goes into your balance by itself.";
+  }
   if (!sums.paying_out) return "As soon as paying out opens.";
   if (sums.stopped) return "Not while your payouts are stopped.";
   if (mine && !mine.wallet) return "As soon as you have a wallet.";
@@ -193,6 +211,7 @@ const TABS: { label: string; state?: EarningState }[] = [
   { label: "All" },
   { label: "Waiting", state: "waiting" },
   { label: "Can be paid out", state: "payable" },
+  { label: "In your balance", state: "credited" },
   { label: "On its way", state: "in_payout" },
   { label: "Paid", state: "paid" },
   { label: "Held back", state: "held" },

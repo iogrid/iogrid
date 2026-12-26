@@ -1,25 +1,32 @@
 import * as React from "react";
 import Link from "next/link";
 
-import { MAC_NEEDS, NO_LIMIT, OWNER_MINUTE, OWNER_SHARE, PRODUCTS } from "@/content/products";
+import { BEFORE } from "@/content/before-switches";
+import {
+  CONNECTION,
+  CONNECTION_OF_A_MAC,
+  MAC_NEEDS,
+  MAC_NEEDS_WORDS,
+  OWNER_MINUTE,
+  OWNER_PHONE,
+  OWNER_SHARE,
+} from "@/content/products";
 import type { SystemId } from "@/lib/pairing";
 
 type Row = [what: string, text: string];
 
-const { macos, memory, memoryInUse, withXcode, withoutXcode } = MAC_NEEDS;
+const { memory, memoryInUse, withXcode, withoutXcode, android } = MAC_NEEDS;
 
-const MAC: Row[] = [
+// `switches`: see programHasSwitches().
+const mac = (switches: boolean): Row[] => [
   [
     "What runs on it",
-    "Apps of people whom you do not know: your Mac builds them, or runs them on a phone that a customer uses in the browser. Each one runs in a closed virtual machine, which is deleted afterwards. The command asks you first, and a no leaves all of it off.",
+    "Apps of people whom you do not know: your Mac builds them, or runs them on a phone that a customer uses in the browser. Each one runs in a closed virtual machine, which is deleted afterwards. You are asked first, and a no leaves all of it off.",
   ],
-  [
-    "What it needs",
-    `An Apple chip, macOS ${macos} or newer, ${memory} GB of memory and ${withXcode.free} GB of free space; ${withoutXcode.free} GB if Xcode is not on it. A smaller Mac earns nothing today.`,
-  ],
+  ["What it needs", switches ? `It needs ${MAC_NEEDS_WORDS}` : BEFORE.macNeeds],
   [
     "What you earn",
-    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
+    `A build brings you ${OWNER_MINUTE} a minute. A phone brings you ${OWNER_PHONE}. That is ${OWNER_SHARE} of what its customer pays for the minutes. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
   ],
   [
     "When it begins",
@@ -31,19 +38,25 @@ const MAC: Row[] = [
   ],
 ];
 
-const MAC_DETAILS = [
+const macDetails = (switches: boolean) => [
   `While a build or a phone runs, it takes ${memoryInUse} GB of memory and most of the processors.`,
-  `It keeps ${withXcode.taken} GB of the disk for good, up to ${withoutXcode.taken} GB if Xcode is not on the Mac.`,
+  switches
+    ? `It keeps ${withXcode.taken} GB of the disk for good for the iPhone, up to ${withoutXcode.taken} GB if Xcode is not on the Mac, and ${android.taken} GB for Android.`
+    : BEFORE.macDisk,
   "The work uses your internet line, but it reaches neither your Mac nor the other devices in your home.",
-  "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights.",
-  `${NO_LIMIT} Shared internet traffic is not paid yet.`,
+  switches
+    ? "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights. For Android, Apple's Rosetta is installed too, under Apple's licence."
+    : BEFORE.macTools,
+  switches ? CONNECTION_OF_A_MAC : BEFORE.macConnection,
 ];
 
-const OTHERS: Row[] = [
-  ["What runs on it", NO_LIMIT],
+const others = (switches: boolean): Row[] => [
+  ["What runs on it", switches ? `Nothing yet. ${CONNECTION}` : BEFORE.connection],
   [
     "What you earn",
-    `Nothing yet: shared internet traffic is not paid yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`,
+    switches
+      ? `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`
+      : BEFORE.othersEarn,
   ],
 ];
 
@@ -51,11 +64,22 @@ const OTHERS: Row[] = [
  * What an owner agrees to, before he gets the command. Once he has it, the same words fold
  * up, so that the command is the one thing on the page.
  */
-export function Conditions({ system, folded }: { system: SystemId; folded: boolean }) {
+export function Conditions({
+  system,
+  folded,
+  download,
+  switches,
+}: {
+  system: SystemId;
+  folded: boolean;
+  /** Whether there is a file to download too. */
+  download: boolean;
+  switches: boolean;
+}) {
   const words = (
     <>
       <dl className="space-y-3">
-        {(system === "mac" ? MAC : OTHERS).map(([what, text]) => (
+        {(system === "mac" ? mac : others)(switches).map(([what, text]) => (
           <div key={what} className="sm:grid sm:grid-cols-[8.5rem_1fr] sm:gap-4">
             <dt className="font-medium">{what}</dt>
             <dd className="text-muted-foreground">{text}</dd>
@@ -68,14 +92,14 @@ export function Conditions({ system, folded }: { system: SystemId; folded: boole
             Memory, disk and your internet line
           </summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
-            {MAC_DETAILS.map((line) => (
+            {macDetails(switches).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
         </details>
       ) : null}
       <p className="mt-3">
-        With the command you accept the{" "}
+        With the {download ? "download or the command" : "command"} you accept the{" "}
         <Link href="/terms#owners" className="underline">
           terms for owners
         </Link>

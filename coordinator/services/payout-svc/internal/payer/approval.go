@@ -55,7 +55,7 @@ type build struct {
 	owner   uuid.UUID
 	orderer uuid.UUID
 	charged int64
-	price   int64 // by the ledger's own count: the price of a minute times the minutes
+	price   int64 // by the ledger's own count: its minutes, each at the price that the hold has for it
 	share   int64
 	due     bool
 	back    bool // the customer has his money back
@@ -154,10 +154,14 @@ func (t *turn) approval(ctx context.Context, id uuid.UUID) (*approval, error) {
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, fmt.Errorf("read what a customer sends: %w", err)
 	}
+	// Of the minutes of a phone some count at the low price of its day. Neither those at the full
+	// price nor all together may be more than the hold has, or a part says a dearer minute than was charged.
 	rows, _ = t.db.Query(ctx, `
 		SELECT i.build_id, i.amount, coalesce(e.owner_user_id, $2), coalesce(e.ordered_by, $2), e.charged,
-		       h.price * e.minutes, e.share, e.payable_from <= now(), e.reversed_at IS NOT NULL,
-		       (SELECT sum(x.minutes) FROM earning x WHERE x.build_id = i.build_id) > greatest(h.charged_minutes, h.earned_minutes)
+		       h.price * (e.minutes - e.low_minutes) + h.low_price * e.low_minutes, e.share, e.payable_from <= now(), e.reversed_at IS NOT NULL,
+		       (SELECT sum(x.minutes) > greatest(h.charged_minutes, h.earned_minutes)
+		            OR sum(x.minutes - x.low_minutes) > greatest(h.charged_minutes - h.charged_low, h.earned_minutes - h.earned_low)
+		        FROM earning x WHERE x.build_id = i.build_id)
 		FROM owner_payout_item i
 		JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		JOIN credit_hold h ON h.build_id = i.build_id

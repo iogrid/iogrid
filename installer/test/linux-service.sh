@@ -173,6 +173,7 @@ while [ $# -gt 1 ]; do
     [ "$1" != -o ] || to=$2
     shift
 done
+[ "$to" != - ] || exec /bin/cat "$WWW/${1#https://*/}"
 exec cp "$WWW/${1#https://*/}" "$to"
 EOF
 stand_in systemctl <<'EOF'
@@ -235,7 +236,9 @@ case "$1" in
         mkdir -p "$state"
         [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
         echo "a certificate" >"$state/cert.pem" ;;
-    configure) mkdir -p "$state"; echo "region = \"$IOGRID_REGION\"" >"$state/config.toml" ;;
+    configure)
+        mkdir -p "$state"
+        { echo "region = \"$IOGRID_REGION\""; echo "share_connection = \"$IOGRID_SHARE_CONNECTION\""; } >"$state/config.toml" ;;
 esac
 EOF
 offer() { # <version> [broken]: what the download server has
@@ -273,7 +276,7 @@ go() {
     esac
     run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" timeout 120 /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     root_stays_out "$how $*"
-    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|sum|systemctl' | tr '\n' ' ')" "" "$how $*: notes"
+    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|systemctl' | tr '\n' ' ')" "" "$how $*: notes"
     grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
 }
 # Root asks what is in a folder of the person, and does nothing there.
@@ -615,3 +618,15 @@ same "$rc" 1 "an update, and the person can change a folder above the state fold
 grep -q "Others than root can change $L/opt/plain, .*Repair it: sudo chown root '$L/opt/plain'" "$work/out" || fail "it does not say what to do"
 runs_as iogrid "after that"
 echo "passed: a service of the system comes back as it was"
+
+# The connection of a machine is its owner's own word, and no command without it brings one.
+settings() { find "$L" -name config.toml -exec cat {} +; }
+new_machine
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a machine without options"
+same "$(settings)" "" "the settings that nobody has asked for"
+go me IOGRID_VPN=0
+same "$rc" 0 "a machine that is no VPN exit"
+settings | grep -qx 'share_connection = "no"' || fail "IOGRID_VPN=0 does not stop sharing the connection"
+echo "passed: only its owner shares the connection of a machine"

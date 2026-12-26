@@ -78,7 +78,7 @@ const (
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
-	Moving         Reason = "moving"         // by an operator, before he updates or switches off its Mac (docs/RUNBOOKS.md, 7.6)
+	Moving         Reason = "moving"         // its Mac is needed: its owner has changed something there, or an operator updates it (docs/RUNBOOKS.md, 7.6)
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -227,7 +227,7 @@ type Service struct {
 	whole     []string // see Options
 	page      string
 	deviceURL string
-	kits      map[string][]kitFile // by the platform of the app
+	kits      map[string][]byte // by the platform of the app, see packKit
 	direct    bool
 	stun      []string
 	limits    Limits
@@ -269,13 +269,15 @@ func New(o Options) (*Service, error) {
 	if o.KitAndroid != nil {
 		raw[builds.PlatformAndroid] = o.KitAndroid
 	}
-	s.kits = map[string][]kitFile{}
+	s.kits = map[string][]byte{}
 	for platform, r := range raw {
 		kit, err := readKit(r)
+		if err == nil {
+			s.kits[platform], err = packKit(kit)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("demos: the program of the device for %s: %w", platform, err)
 		}
-		s.kits[platform] = kit
 	}
 	if o.Direct {
 		if err := checkStun(o.Stun); err != nil {
@@ -300,7 +302,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS data_url TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB`)
+  ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
+  ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -370,6 +373,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     ends_why           TEXT NOT NULL DEFAULT '',
     apps               JSONB, -- of the phone of its owner, as its order has them. NULL: one for visitors, or it has no order yet
     -- For a phone that keeps its data, see owned.go.
+    phone_id           TEXT NOT NULL DEFAULT '', -- the phone of its owner that this opens: its day decides the price. '': none
     data_url           TEXT NOT NULL DEFAULT '', -- where its machine fetches and saves it. '': it does not
     data_key_sha256    BYTEA,                    -- of the key for that in its order
     saves              BOOLEAN NOT NULL DEFAULT FALSE, -- the machine has the data, and has not said yet that all is saved

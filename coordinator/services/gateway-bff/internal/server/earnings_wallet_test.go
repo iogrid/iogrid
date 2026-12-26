@@ -18,7 +18,7 @@ import (
 // The wallet somebody is paid to is his own, and a new one needs a sign-in of the last minutes.
 func TestAnOwnerSetsHisWallet(t *testing.T) {
 	const owner = "44444444-4444-4444-4444-444444444444"
-	const wallet = "/api/v1/provide/earnings/wallet"
+	const wallet, choice = "/api/v1/provide/earnings/wallet", "/api/v1/provide/earnings/choice"
 	t.Setenv(auth.ServiceTokenEnv, "s3cret")
 	var got string
 	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +53,13 @@ func TestAnOwnerSetsHisWallet(t *testing.T) {
 		to     string
 	}{
 		"which one he has": {method: "GET", path: wallet, signed: never, want: 409, to: "GET /v1/earnings/" + owner + "/wallet"},
+
+		"where it goes": {method: "GET", path: choice, signed: never, want: 409, to: "GET /v1/earnings/" + owner + "/choice"},
+		"sends it elsewhere": {
+			method: "PUT", path: choice, signed: never, body: `{"goes_to":"wallet"}`, want: 409,
+			to: "PUT /v1/earnings/" + owner + `/choice {"goes_to":"wallet"}`,
+		},
+		"sends another's elsewhere": {method: "PUT", path: choice, signed: minute, body: `{"goes_to":"wallet","owner":"x"}`, want: 400},
 
 		"asks, just signed in":  {path: wallet + "/ask", signed: minute, body: `{"wallet":"w"}`, want: 409, to: "POST /v1/earnings/" + owner + `/wallet/ask {"wallet":"w"}`},
 		"asks, an hour later":   {path: wallet + "/ask", signed: 60 * minute, body: `{"wallet":"w"}`, want: 403},

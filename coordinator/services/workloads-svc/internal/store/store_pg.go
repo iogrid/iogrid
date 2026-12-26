@@ -32,7 +32,8 @@ import (
 // durability contract. A subscriber only sees events appended by the replica
 // it is connected to — same behaviour the dispatch-stream path already has.
 type pgStore struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	watchers watchers
 
 	subsMu sync.Mutex
 	subs   map[string][]chan Event
@@ -103,15 +104,16 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		)
 		ON CONFLICT (id) DO NOTHING
 	`
-	_, err = p.pool.Exec(ctx, q,
-		w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
-		w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
-		bw, dk, gp, ios, android, res,
-	)
-	if err != nil {
-		return fmt.Errorf("insert workload: %w", err)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, q,
+			w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
+			w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
+			bw, dk, gp, ios, android, res,
+		); err != nil {
+			return fmt.Errorf("insert workload: %w", err)
+		}
+		return notify(ctx, tx, concerned(w, nil))
+	})
 }
 
 const workloadCols = `
@@ -439,16 +441,16 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		mib = saysNoMemory
 	}
 	err := p.pool.QueryRow(ctx, `
-		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13)
+		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol, native = EXCLUDED.native, max_builds = EXCLUDED.max_builds,
 		    cannot_build = EXCLUDED.cannot_build, cannot_fetch = EXCLUDED.cannot_fetch, images = EXCLUDED.images,
 		    cannot_start = EXCLUDED.cannot_start, last_poll_at = EXCLUDED.last_poll_at, trusted = EXCLUDED.trusted, owner_user_id = EXCLUDED.owner_user_id,
-		    platforms = EXCLUDED.platforms, memory_mib = EXCLUDED.memory_mib
-		RETURNING macos`,
+		    platforms = EXCLUDED.platforms, memory_mib = EXCLUDED.memory_mib, off_done = GREATEST(build_macs.off_done, EXCLUDED.off_done), renews = EXCLUDED.renews
+		RETURNING macos, off_order, off_platforms, off_done`,
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, m.LastPollAt,
-		m.Trusted, m.OwnerUserID, m.Platforms, mib).Scan(&m.MacOS)
+		m.Trusted, m.OwnerUserID, m.Platforms, mib, m.OffDone, m.Renews).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -465,18 +467,61 @@ func (p *pgStore) SetMacOS(ctx context.Context, providerID string, version uint3
 }
 
 func (p *pgStore) Macs(ctx context.Context, since time.Time) ([]Mac, error) {
-	rows, err := p.pool.Query(ctx, `
-		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib
-		  FROM build_macs WHERE last_poll_at >= $1`, since)
+	rows, err := p.pool.Query(ctx, selectMacs+` WHERE last_poll_at >= $1`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query Macs: %w", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Mac, error) {
-		var m Mac
-		err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
-			&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB)
-		m.SaysMemory, m.MemoryMiB = m.MemoryMiB != saysNoMemory, max(m.MemoryMiB, 0)
-		return m, err
+	return pgx.CollectRows(rows, scanMac)
+}
+
+func (p *pgStore) Mac(ctx context.Context, providerID string) (Mac, error) {
+	rows, err := p.pool.Query(ctx, selectMacs+` WHERE provider_id = $1 AND last_poll_at IS NOT NULL`, providerID)
+	if err != nil {
+		return Mac{}, fmt.Errorf("query a Mac: %w", err)
+	}
+	m, err := pgx.CollectExactlyOneRow(rows, scanMac)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Mac{}, ErrNotFound
+	}
+	return m, err
+}
+
+const selectMacs = `
+		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib,
+		       off_order, off_platforms, off_done, renews
+		  FROM build_macs`
+
+func scanMac(row pgx.CollectableRow) (Mac, error) {
+	var m Mac
+	err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
+		&m.CannotStart, &m.LastPollAt, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
+		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews)
+	m.SaysMemory, m.MemoryMiB = m.MemoryMiB != saysNoMemory, max(m.MemoryMiB, 0)
+	return m, err
+}
+
+func (p *pgStore) SwitchOff(ctx context.Context, providerID, ownerUserID string, platforms []string) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, selectMacs+` WHERE provider_id = $1 AND owner_user_id = $2 AND last_poll_at IS NOT NULL FOR UPDATE`,
+			providerID, ownerUserID)
+		if err != nil {
+			return fmt.Errorf("query a Mac: %w", err)
+		}
+		m, err := pgx.CollectExactlyOneRow(rows, scanMac)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
+			return err
+		case !m.Hears():
+			return ErrInvalidState
+		}
+		m.switchOff(platforms)
+		if _, err = tx.Exec(ctx, `UPDATE build_macs SET off_order = $2, off_platforms = $3 WHERE provider_id = $1`,
+			providerID, m.OffOrder, m.OffPlatforms); err != nil {
+			return err
+		}
+		return notify(ctx, tx, []string{providerID})
 	})
 }
 
@@ -525,10 +570,12 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
-		if next == nil {
-			return nil
+		if next != nil {
+			if err := writeAttempt(ctx, tx, next); err != nil {
+				return err
+			}
 		}
-		return writeAttempt(ctx, tx, next)
+		return notify(ctx, tx, concerned(w, next))
 	})
 }
 

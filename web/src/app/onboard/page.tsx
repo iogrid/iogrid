@@ -2,7 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 
 import { ThemeToggle } from "@/components/theme-toggle";
-import { apiUrl, siteUrl } from "@/lib/hosts";
+import { apiUrl, macDownloadUrl, programHasSwitches, siteUrl } from "@/lib/hosts";
 import { detectSystem } from "@/lib/pairing";
 import { signedIn } from "@/lib/signed-in";
 import { AddMachine } from "./add-machine";
@@ -32,8 +32,7 @@ export default async function OnboardPage() {
       </div>
       <h1 className="mt-6 text-3xl font-bold">Add a machine</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        One command installs the iogrid program on a Mac, Linux or Windows
-        machine and connects it to{" "}
+        Install the iogrid program on a Mac, Linux or Windows machine and connect it to{" "}
         {email ? (
           <span className="break-words font-medium text-foreground">
             {email}
@@ -46,6 +45,8 @@ export default async function OnboardPage() {
       <AddMachine
         initialSystem={system ?? "mac"}
         installation={{ site: siteUrl(), api: apiUrl() }}
+        macDownload={macDownloadUrl()}
+        switches={programHasSwitches()}
       />
     </main>
   );

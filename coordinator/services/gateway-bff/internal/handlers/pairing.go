@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -27,12 +31,14 @@ const (
 // on to the signed-in user. The website shows it inside the install command and
 // "iogridd pair" redeems it at providers-svc.
 //
-// The owner is always the caller: the request has no body. The token is a
-// secret, so it is neither cached nor logged. The id is not one, it names the
-// token in PairingState.
+// The owner is always the caller. A page that has shown an account says which
+// one: somebody may have signed in with another one since, in another tab. The
+// token is a secret, so it is neither cached nor logged. The id is not one, it
+// names the token in PairingState.
 //
-//	POST /api/v1/provide/pairing-tokens
+//	POST /api/v1/provide/pairing-tokens, also with { "account_id": "<of the page>" }
 //	  → 201 { "id": "...", "token": "...", "expires_at": "<RFC 3339>", "expires_in": <seconds> }
+//	  → 409 { "code": "another_account" }: the caller is signed in with another one
 //
 // expires_at is the time until which the command must be started.
 func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
@@ -40,9 +46,22 @@ func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var in struct {
+		AccountID string `json:"account_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+		return
+	}
+	if in.AccountID != "" && !strings.EqualFold(in.AccountID, owner) {
+		writeError(w, http.StatusConflict, "another_account", "you are signed in with another account now")
+		return
+	}
+	claims, _ := auth.FromContext(r.Context())
 	resp, err := a.Clients.ProvidersRegistration.IssuePairingToken(r.Context(), &providersv1.IssuePairingTokenRequest{
 		OwnerUserId: &commonv1.UUID{Value: owner},
 		TtlSeconds:  uint32((pairingStartTime + pairingInstallTime) / time.Second),
+		OwnerLabel:  ownerLabel(claims.PrimaryEmail),
 	})
 	if err != nil {
 		writeUpstreamError(w, r, err)
@@ -58,6 +77,24 @@ func (a *API) IssuePairingToken(w http.ResponseWriter, r *http.Request) {
 		// For a browser whose clock is wrong.
 		"expires_in": int(max(0, time.Until(expires)) / time.Second),
 	})
+}
+
+// ownerLabel is what a machine shows of its owner's account. He recognises his address, and
+// whoever else looks at the machine does not get it: "alice@example.com" is "al…@example.com".
+func ownerLabel(mail string) string {
+	at := strings.LastIndexByte(mail, '@')
+	if at < 1 {
+		return ""
+	}
+	name, shown := []rune(mail[:at]), 2
+	if len(name) < 4 {
+		shown = 1
+	}
+	label := string(name[:shown]) + "…" + mail[at:]
+	if len(label) > 100 { // as providers-svc takes it
+		return ""
+	}
+	return label
 }
 
 // PairingState says what became of one of the caller's tokens, so that the page

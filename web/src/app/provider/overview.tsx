@@ -44,7 +44,8 @@ async function loadMachines(): Promise<{ dash: ProviderDashboard; states: States
   return { dash, states };
 }
 
-export function ProvideOverview() {
+/** `switches`: see programHasSwitches(). */
+export function ProvideOverview({ switches = false }: { switches?: boolean }) {
   const [machines, setMachines] = React.useState<Awaited<ReturnType<typeof loadMachines>> | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const [changes, changed] = React.useReducer((n: number) => n + 1, 0);
@@ -102,6 +103,7 @@ export function ProvideOverview() {
           macs={machines.dash.macs}
           running={running}
           onChange={changed}
+          switches={switches}
         />
       </Money>
     </div>
@@ -162,7 +164,10 @@ function Money({
     today && earned === 0 && running.every((r) => r.own)
       ? whyNot(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight))
       : undefined;
-  const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
+  const unpaid = sums
+    ? String(Number(sums.earned.amount) - Number(sums.paid.amount) - Number(sums.credited?.amount ?? "0"))
+    : null;
+  const intoBalance = sums?.goes_to === "balance";
 
   return (
     <>
@@ -219,8 +224,9 @@ function Money({
         <p className="text-muted-foreground">{WHEN_YOU_EARN}</p>
       </section>
 
-      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. */}
-      {wallet && !wallet.wallet && !(nothing?.step && Number(unpaid) === 0) ? (
+      {/* One next step: a wallet is it only when a Mac can earn, or when money waits for one. What goes
+          into his balance needs none. */}
+      {wallet && !wallet.wallet && !intoBalance && !(nothing?.step && Number(unpaid) === 0) ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
           <p>
             <span className="font-medium">Your next step: connect a wallet.</span>{" "}
@@ -282,6 +288,7 @@ function ranToday({ midnight, builds, running }: { midnight: number; builds: Ear
 
 function waitsFor(sums: OwnerEarnings): string {
   if (sums.stopped) return "Payouts to you are stopped while we look at your account.";
+  if (sums.goes_to === "balance") return "It goes into your balance by itself, after a while.";
   return sums.paying_out
     ? "It is paid to your wallet by itself."
     : "Paying out is not open yet. It is kept for you.";

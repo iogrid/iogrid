@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { CustomerOverview } from "@/app/customer/overview";
+import { CustomerOverview as Overview } from "@/app/customer/overview";
 import { UsageView } from "@/app/customer/usage/view";
 import type { UsageRow } from "@/lib/types";
+import { WalletProvider } from "@/lib/wallet";
+
+const CustomerOverview = () => (
+  <WalletProvider>
+    <Overview />
+  </WalletProvider>
+);
 
 const row = (part: Partial<UsageRow>): UsageRow => ({
   workloadType: "WORKLOAD_TYPE_IOS_BUILD" as UsageRow["workloadType"],
@@ -35,7 +42,7 @@ const answer = async (path: string) => {
 };
 vi.mock("@/lib/api", () => ({ ApiError: class extends Error {}, browserApi: () => ({ get: answer }) }));
 vi.mock("@/lib/use-workspace", () => ({
-  useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null }),
+  useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null, all: [] }),
   useWorkspaceLink: () => (path: string) => path,
 }));
 
@@ -111,6 +118,6 @@ describe("what a customer used", () => {
     expect(screen.getByText("iPhones and iPhone builds").parentElement).toHaveTextContent("10 min");
     expect(screen.queryByText(/^cost/i)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
-    expect(screen.getByRole("link", { name: /^Billing/ })).toHaveTextContent("Your tokens");
+    expect(screen.getByRole("link", { name: /^Wallet/ })).toHaveTextContent("Your tokens");
   });
 });

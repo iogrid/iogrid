@@ -1,6 +1,7 @@
-import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
+import { MAC_NEEDS, OWNER_MINUTE, OWNER_PHONE, tooSmall } from "@/content/products";
 import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
+import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import type { GetCurrentStateResponse, MacSays, ProviderRef } from "@/lib/types";
 
 /** The program reports every 5 seconds. providers-svc waits as long (homeaddr.HeardWithin). */
@@ -38,39 +39,50 @@ export const paidWork = ({ capabilities: can }: ProviderRef): string[] => [
   ...(can?.androidBuildEnabled ? ["builds of Android apps"] : []),
 ];
 
+/** Whether its program is from before 0.1.7, which brought a switch for each service. */
+export const isOlder = (p: ProviderRef): boolean =>
+  /^0\.(0|1\.[0-6])(?!\d)/.test(p.hostInfo?.daemonVersion ?? "");
+
+/** Whether its program says that customers use its internet connection. */
+export const sharesConnection = (p: ProviderRef): boolean =>
+  !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
+
 /**
- * Whether customers use its internet line. Its program always reports BANDWIDTH; an owner who
- * lends none has set the monthly limit to 0, and then it says from the first byte on that the
- * limit is reached. The program counts in whole GB.
+ * Whether customers really can. A monthly limit of 0 holds them off too: then the program says
+ * from the first byte on that the limit is reached. It counts in whole GB.
  */
 export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | null): boolean {
   const limitIsZero =
     schedulerStateShortName(state?.state) === "PAUSED_BANDWIDTH_CAP" && traffic(state) < 1e9;
-  return !limitIsZero && !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
+  return !limitIsZero && sharesConnection(p);
 }
 
-/** Why this Mac cannot build apps, or nothing. The installer says the same. */
-function cannotBuild({
-  hostInfo: host,
-}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn" | "other"> | undefined {
+/** What it lacks for paid work. One that shares its connection is not only ready for that. */
+const lacking = (p: ProviderRef, needs: string) =>
+  sharesConnection(p) ? `Building apps and running phones needs ${needs}. Today it earns nothing.` : tooSmall(needs);
+
+/** What a Mac is that is too small to build apps, or nothing. The installer says the same. */
+function small(p: ProviderRef): Omit<MachineNow, "can"> | undefined {
+  const host = p.hostInfo;
   const { memory, macos } = MAC_NEEDS;
-  const other = `Only another Mac can earn, with an Apple chip and ${memory} GB of memory or more.`;
+  const it = { label: "Connected", tone: "neutral" } as const;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
-    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other, other: true };
+    return { ...it, why: lacking(p, "an Apple chip, and this Mac has none"), other: true };
   }
   const mib = Number(host?.totalMemoryMib ?? 0);
   if (mib > 0 && mib < memory * 1024) {
     return {
-      why: `It cannot build apps: it has ${Math.floor(mib / 1024)} GB of memory, and ${memory} are needed.`,
-      next: other,
+      ...it,
+      why: lacking(p, `${memory} GB of memory, and this Mac has ${Math.floor(mib / 1024)}`),
       other: true,
     };
   }
   const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
   if (version < macos) {
     return {
-      why: `It cannot build apps: it has macOS ${version}, and ${macos} or newer is needed.`,
-      next: "Update macOS, then run this on the Mac to switch building on:",
+      ...it,
+      why: lacking(p, `macOS ${macos} or newer, and this Mac has ${version}`),
+      next: "To let it build apps: update macOS, then run this on the Mac:",
       switchOn: true,
     };
   }
@@ -93,7 +105,7 @@ export interface MachineNow {
   why?: string;
   /** What its owner does next. */
   next?: string;
-  /** Only another machine can earn. */
+  /** Today only another machine can earn. */
   other?: boolean;
   /** The next step is to run the installer with a yes to builds. */
   switchOn?: boolean;
@@ -142,7 +154,8 @@ export function machineNow(
       why: "It was paused on the machine itself. To go on, run there: iogridd resume",
     };
   }
-  if (!p.capabilities?.supportedWorkloadTypes?.length) {
+  // One that has reported in and can do nothing has nothing switched on.
+  if (!p.capabilities?.supportedWorkloadTypes?.length && !p.hostInfo?.daemonVersion) {
     return {
       label: "Connected",
       tone: "neutral",
@@ -173,6 +186,18 @@ export function machineNow(
         next: "If it stays so, run there: iogridd status",
       };
     }
+    if (says.renews) {
+      return {
+        label: "Takes over your change",
+        tone: "waits",
+        why: "The last build there goes to its end, and open phones are saved. Until then it gets nothing new.",
+        next: "Then the program starts again with what you have chosen.",
+      };
+    }
+    const space = tooLittle(says.cannot_build);
+    if (space) {
+      return { label: "Needs more room", tone: "waits", why: makeRoom(space), next: COUNTS_DOWN };
+    }
     const preparing = /^preparing: (.*)/s.exec(says.cannot_build)?.[1];
     if (preparing) {
       return {
@@ -190,33 +215,49 @@ export function machineNow(
         next: "It tries again by itself. To read more, run there: iogridd status",
       };
     }
+    // It goes on with Android while the iPhone waits.
+    const waits = tooLittle(says.cannot_fetch);
+    if (waits) {
+      return {
+        label: checked ? "Ready for Android" : "Ready for public builds",
+        tone: checked ? "good" : "waits",
+        ready: checked,
+        why: `Android works. The iPhone has no room yet. ${makeRoom(waits)}`,
+        next: COUNTS_DOWN,
+      };
+    }
     return {
       label: checked ? "Ready for orders" : "Ready for public builds",
       tone: checked ? "good" : "waits",
       ready: checked,
       can,
-      why: `Each minute that a customer pays for earns you ${OWNER_MINUTE}.`,
+      why: checked
+        ? `A build earns you ${OWNER_MINUTE} a minute. A phone earns you ${OWNER_PHONE}.`
+        : `A build earns you ${OWNER_MINUTE} a minute.`,
     };
   }
-  const nothing = lends
-    ? { label: "Online, earns nothing", can: `Customers can use it for ${NOT_PAID}.` }
-    : { label: "Takes no orders", can: "Its limit for internet traffic is 0." };
+  // An older program lets traffic through without a switch.
+  const can = lends ? `Customers can use it for ${NOT_PAID}.` : undefined;
   if (!isMac(p)) {
     return {
-      ...nothing,
-      tone: "waits",
-      why: `Today only a Mac earns, with an Apple chip and ${MAC_NEEDS.memory} GB of memory or more.`,
+      label: "Connected",
+      tone: "neutral",
+      can,
+      why: lacking(p, "a Mac with an Apple chip, and this is none"),
       other: true,
     };
   }
+  const tooLittleOfAMac = small(p);
+  if (tooLittleOfAMac) return { can, ...tooLittleOfAMac };
   return {
-    ...nothing,
+    label: lends ? "Online, earns nothing" : "Takes no orders",
+    can: can ?? "Customers cannot use it: nothing is switched on.",
     tone: "waits",
-    ...(cannotBuild(p) ?? {
-      why: "Building apps for customers is switched off on it. That is the work that is paid.",
-      next: "To switch it on, run this on the Mac:",
-      switchOn: true,
-    }),
+    why: "Building apps for customers is switched off on it. That is the work that is paid.",
+    next: isOlder(p)
+      ? "To switch it on, run this on the Mac:"
+      : "To switch it on, click the ioGrid icon at the top of its screen. Without the icon, run this on the Mac:",
+    switchOn: true,
   };
 }
 

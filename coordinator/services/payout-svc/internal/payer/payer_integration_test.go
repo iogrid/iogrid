@@ -1045,6 +1045,43 @@ func TestThePartsAreMoreThanTheWhole(t *testing.T) {
 	w.alarmed("payout " + payout.String())
 }
 
+// After the first minutes of its day a minute of a phone costs less: its owner gets his share of
+// what was charged for each part.
+func TestAPhoneWithTwoPricesIsPaid(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.wallet(owner)
+	phone := w.phone(owner, 4)
+	w.cheap(phone, 3)
+	payout := w.parts(owner, wallet, phone, 1, 2, 3, 4)
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, 2*slice+2*85_000_000)
+	w.alarmed("")
+}
+
+// A part says the full price for minutes that were charged at the low one: nothing goes out.
+func TestAPartIsDearerThanItsMinutes(t *testing.T) {
+	for name, lie := range map[string]string{
+		"by its charge":  `UPDATE earning SET charged = 5000000000 WHERE build_id = $1 AND part = 3`,
+		"by its minutes": `UPDATE earning SET charged = 5000000000, low_minutes = 0 WHERE build_id = $1 AND part = 3`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fresh(t)
+			owner := uuid.New()
+			wallet := w.wallet(owner)
+			phone := w.phone(owner, 4)
+			w.cheap(phone, 3)
+			w.around(lie, phone)
+			payout := w.parts(owner, wallet, phone, 3)
+			w.rounds(w.worker(nil), 25)
+			w.must(payout, "open")
+			w.sent(0)
+			w.alarmed("payout " + payout.String())
+		})
+	}
+}
+
 // What docs/RUNBOOKS.md (10.4) tells an operator to run when a restore lost a payout with some
 // parts of a phone: these parts are paid and the others are still owed.
 func TestTheRunbookEntersAPayoutWithPartsOfAPhone(t *testing.T) {

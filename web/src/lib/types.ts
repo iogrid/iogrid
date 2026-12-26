@@ -251,13 +251,22 @@ export interface OwnerEarnings {
   network: string;
   /** Percent of what the customer paid. */
   share: number;
-  /** The sum of the five states below. */
+  /** The sum of the states below. */
   earned: EarningSum;
   held: EarningSum;
   waiting: EarningSum;
   payable: EarningSum;
   in_payout: EarningSum;
   paid: EarningSum;
+  /** All that ever went into the balance of his own workspace, also what he has used since. */
+  credited?: EarningSum;
+  /**
+   * How much of the balance of his own workspace, the first one that is his, he has earned. It is there as soon as
+   * earned tokens go into that balance and pay for phones and builds, also as "0"; what is in it is in none of the sums above.
+   */
+  in_balance?: string;
+  /** Where it goes: into that balance, or to his own wallet. He chooses it. */
+  goes_to?: "balance" | "wallet";
   next_payable_at?: string;
   stopped: boolean;
   /** From which amount on it is paid out, and how much time is between two payouts. None: nothing is paid out. */
@@ -309,6 +318,8 @@ export type EarningState =
   | "payable"
   | "in_payout"
   | "paid"
+  /** In the balance of his own workspace. */
+  | "credited"
   | "held"
   | "refunded"
   | "own"
@@ -327,8 +338,10 @@ export interface EarningBuild {
   charged?: string;
   /** The owner's share of it. */
   amount: string;
-  /** Of the amount, as the next three; what is left is held back. */
+  /** Of the amount, as the next four; what is left is held back. */
   paid: string;
+  /** What is in his balance. Not from a billing-svc before it went there. */
+  credited?: string;
   in_payout?: string;
   payable?: string;
   waiting?: string;
@@ -530,6 +543,12 @@ export interface RunningNow {
 export interface MacSays {
   /** Empty: it can take one. "preparing: ..." passes by itself. */
   cannot_build: string;
+  /** Why it cannot get another image than it has: too little space for the iPhone, for example. */
+  cannot_fetch?: string;
+  /** Its owner has changed what it does. It takes that over when nothing runs there any more. */
+  renews?: boolean;
+  /** It hears what he switches off here. An older program does not. */
+  hears?: boolean;
 }
 
 export interface GetSchedulingConfigResponse {
@@ -599,13 +618,15 @@ export interface CheckoutSessionResponse {
 export interface BalanceLine {
   id: number;
   at: string;
-  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "send" | "send_back" | (string & {});
+  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "storage" | "send" | "send_back" | (string & {});
   /** With its sign. */
   amount: string;
   /** What was used, for a build. */
   minutes?: number;
   /** It was a phone in the browser and no build. */
   phone?: boolean;
+  /** Of `storage`, which is one phone for one day: so much was saved in it. */
+  gb?: number;
   /** From a test payment: nobody was charged. */
   test?: boolean;
   /** The purchase that it came from. */
@@ -639,6 +660,8 @@ export interface Send {
 /** What he can send to his wallet now (GET /api/v1/customer/billing/sends). */
 export interface Sending {
   offered: boolean;
+  /** It is an admin who asks: only the owner of the workspace sends. */
+  owner_only?: boolean;
   least: string;
   most: string;
   /** Of the balance: bought too lately. */
@@ -673,6 +696,11 @@ export interface CustomerCredit {
   used: string;
   /** One by one, the newest first: together they are `used`. Not there when nothing runs, or when nobody can say it. */
   runs?: BalanceRun[];
+  /**
+   * For how many minutes the balance lasts: `open` for all phones that are open now, together, and `phone` for
+   * one more that was not open today. No service says more than 90 days.
+   */
+  minutes?: { open?: number; phone: number };
   frozen: boolean;
 }
 

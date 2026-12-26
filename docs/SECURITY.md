@@ -23,6 +23,7 @@ Read in the code on 26 December 2026. Whoever changes one of these files changes
 
 | What we do | Where |
 |---|---|
+| Customers use the connection of a machine only when its owner has switched that on, on the machine itself. Off is the normal state and counts at once, also for what is open ([more](./ARCHITECTURE.md#114-settings-of-a-machine)) | [`egress.rs`](../daemon/crates/routing/src/egress.rs) |
 | Customers' traffic reaches the public internet only: not the machine, not its network, not the router, not the home's own public address | [`egress.rs`](../daemon/crates/routing/src/egress.rs) |
 | As long as the program does not know the home's own address, nothing leaves | the same file |
 | The ports of protocols that home routers take part in, and the port of mail servers, are closed | the same file |
