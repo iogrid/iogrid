@@ -4,6 +4,7 @@ import {
   ALL_PRODUCTS,
   ASK_FOR_INVITATION,
   GRID_PRICE,
+  KEEPING_PRICE,
   MY_PHONES,
   PRODUCTS,
   TEST_NETWORK,
@@ -15,7 +16,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "For customers — your app on a phone in the browser, by invitation",
-  description: `By invitation, for ${PRODUCTS.phones.price}: your app on a phone in your browser. ${TEST_NETWORK}`,
+  description: `By invitation: your app on a phone in your browser, for ${PRODUCTS.phones.price}. ${TEST_NETWORK}`,
 };
 
 // /customers: what somebody who does not share a machine can use (Refs #460), and the
@@ -33,14 +34,14 @@ const PHONE = [
   },
   {
     title: "Keep it",
-    body: "The phone stays until you delete it. While it is paused it costs nothing. Its card says whether what you do in it is saved.",
+    body: "The phone stays until you delete it. While it is paused, only what is saved in it costs something. Its card says whether what you do in it is saved.",
   },
 ];
 
 const FAQ = [
   {
     q: "What does it cost?",
-    a: `${PRODUCTS.phones.price}, for a phone and for a build. We take it from a balance that you fill in advance: 1 GRID costs ${GRID_PRICE}. With nothing left, the phone is paused by itself. ${TEST_NETWORK}`,
+    a: `A phone in the browser, by invitation: ${PRODUCTS.phones.price}. What is saved in it costs ${KEEPING_PRICE}, open or paused. An iOS build, by invitation: ${PRODUCTS.iosBuild.price}. We take it from a balance that you fill in advance: 1 GRID costs ${GRID_PRICE}. With nothing left, the phone is paused by itself. ${TEST_NETWORK}`,
   },
   {
     q: "Can I use the app that I have for my real iPhone?",

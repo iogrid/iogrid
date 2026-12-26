@@ -105,6 +105,10 @@ type Phone struct {
 	SavesUntil *time.Time `json:"saves_until,omitempty"`
 	// GoneAt is there for a deleted one: from then on nobody can bring it back.
 	GoneAt *time.Time `json:"gone_at,omitempty"`
+	// UnpaidSince: since then the credit is not enough for keeping its data. Nothing is deleted because of it.
+	UnpaidSince *time.Time `json:"storage_unpaid_since,omitempty"`
+	// Cost is there in the list of all phones, when billing-svc answers.
+	Cost *Cost `json:"cost,omitempty"`
 }
 
 // Kept is one version of a phone's data.
@@ -175,7 +179,9 @@ type Options struct {
 	// IPhones are the workspaces that may have an iPhone. Everybody can have a phone with Android.
 	IPhones []string
 	// Data is for keeping their data. nil: only the phones are kept.
-	Data   *Data
+	Data *Data
+	// Ledger charges for that data. nil: it costs nothing.
+	Ledger Ledger
 	Logger *slog.Logger
 }
 
@@ -184,6 +190,7 @@ type Service struct {
 	pool    *pgxpool.Pool
 	demos   Demos
 	builds  Builds
+	ledger  Ledger // see storage.go. nil when nothing is charged for data
 	key     []byte // of the viewers' keys
 	permits []byte // of the permits to send an app
 	iphones map[string]bool
@@ -219,7 +226,7 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{pool: o.Pool, demos: o.Demos, builds: o.Builds, key: key, permits: permits, iphones: map[string]bool{}, log: o.Logger}
+	s := &Service{pool: o.Pool, demos: o.Demos, builds: o.Builds, ledger: o.Ledger, key: key, permits: permits, iphones: map[string]bool{}, log: o.Logger}
 	for _, w := range o.IPhones {
 		s.iphones[w] = true
 	}
@@ -246,7 +253,8 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	// By itself, as demos.EnsureSchema says.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_phones ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS version_before BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS versions BIGINT NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS data_key BYTEA`)
+  ADD COLUMN IF NOT EXISTS data_key BYTEA, ADD COLUMN IF NOT EXISTS stored_on DATE, ADD COLUMN IF NOT EXISTS stored_asked_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS unpaid_since TIMESTAMPTZ`)
 	if err != nil {
 		return fmt.Errorf("phones: ensure schema: %w", err)
 	}
@@ -270,7 +278,10 @@ CREATE TABLE IF NOT EXISTS build_gateway_phones (
     version        BIGINT NOT NULL DEFAULT 0, -- of its data, which the next opening begins with. 0: nothing was ever saved
     version_before BIGINT NOT NULL DEFAULT 0, -- kept for the case that it cannot be read
     versions       BIGINT NOT NULL DEFAULT 0, -- the last number that was given
-    data_key       BYTEA                      -- wrapped, see seal.go. Without it nobody can read what the store has
+    data_key       BYTEA,                     -- wrapped, see seal.go. Without it nobody can read what the store has
+    stored_on       DATE,        -- the last day, by UTC, that is paid for its data, see storage.go
+    stored_asked_at TIMESTAMPTZ, -- when a pod asked for the next one
+    unpaid_since    TIMESTAMPTZ  -- the credit was not enough for a day, and since then for none
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_workspace ON build_gateway_phones (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_due ON build_gateway_phones (id) WHERE deleted_at IS NOT NULL OR NOT stays OR NOT app_kept;
@@ -303,7 +314,7 @@ type row struct {
 }
 
 const columns = `id, workspace_id, name, app, platform, build_id, link_id, stays, opening, demo_id, created_at, deleted_at, version, version_before, begun, done, why,
-  saved_at, bytes, before_saved_at, before_bytes`
+  saved_at, bytes, before_saved_at, before_bytes, unpaid_since`
 
 // table is that of the phones, with the newest opening of each and what is kept of its data.
 const table = `(SELECT p.*, o.key_sha256 IS NOT NULL AS begun, o.done_at IS NOT NULL AS done, COALESCE(o.why, '') AS why,
@@ -318,7 +329,7 @@ func scan(r pgx.CollectableRow) (p row, err error) {
 	var savedAt, beforeAt *time.Time
 	var bytes, beforeBytes *int64
 	err = r.Scan(&p.ID, &p.workspace, &p.Name, &p.App, &p.Platform, &p.BuildID, &p.link, &p.Stays, &p.opening, &p.demo, &p.CreatedAt, &p.deletedAt, &version, &before, &p.begun, &p.done, &p.why,
-		&savedAt, &bytes, &beforeAt, &beforeBytes)
+		&savedAt, &bytes, &beforeAt, &beforeBytes, &p.UnpaidSince)
 	if savedAt != nil {
 		p.Data = &Kept{Version: version, SavedAt: *savedAt, Bytes: *bytes}
 	}
@@ -652,7 +663,7 @@ func (s *Service) Open(ctx context.Context, workspaceID, id string, c Choice) (d
 	case p.State != Running && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
 		return nil, false, ErrIPhone
 	}
-	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Key: s.viewerKey, Person: c.User, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
+	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Phone: id, Key: s.viewerKey, Person: c.User, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
 		return s.begin(ctx, tx, id, demo, c)
 	}})
 	if fresh {
@@ -783,7 +794,7 @@ var longGone = fmt.Sprintf(`deleted_at < now() - interval '%d seconds'`, int(Kee
 // were never opened. And it keeps the apps of phones where that has not worked yet. Every pod runs it, and all of it may
 // be repeated. A phone that stays goes only days after its owner has deleted it, whatever has happened to its apps.
 func (s *Service) Sweep(ctx context.Context) error {
-	return errors.Join(s.sweepPhones(ctx), s.sweepData(ctx))
+	return errors.Join(s.sweepPhones(ctx), s.sweepData(ctx), s.sweepStorage(ctx))
 }
 
 func (s *Service) sweepPhones(ctx context.Context) error {
@@ -834,7 +845,7 @@ func (s *Service) Run(ctx context.Context) {
 	for {
 		once, cancel := context.WithTimeout(ctx, sweepWait)
 		if err := s.Sweep(once); err != nil && ctx.Err() == nil {
-			s.log.WarnContext(ctx, "phones: not everything was removed, it is tried again", "err", err)
+			s.log.WarnContext(ctx, "phones: not everything was removed or charged, it is tried again", "err", err)
 		}
 		cancel()
 		select {

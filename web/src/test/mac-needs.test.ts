@@ -9,6 +9,7 @@ import {
   MAC_NEEDS,
   MAC_NEEDS_WORDS,
   OWNER_MINUTE,
+  OWNER_PHONE,
   OWNER_SHARE,
   READY_FOR_NETWORK,
 } from "@/content/products";
@@ -87,4 +88,5 @@ it("the program has the same limits", () => {
 
 it("a minute of the owner is his share of what the customer pays", () => {
   expect(OWNER_MINUTE).toBe("0.425 GRID");
+  expect(OWNER_PHONE).toContain("then 0.0085 GRID a minute");
 });

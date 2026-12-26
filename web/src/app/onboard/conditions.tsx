@@ -8,8 +8,8 @@ import {
   MAC_NEEDS,
   MAC_NEEDS_WORDS,
   OWNER_MINUTE,
+  OWNER_PHONE,
   OWNER_SHARE,
-  PRODUCTS,
 } from "@/content/products";
 import type { SystemId } from "@/lib/pairing";
 
@@ -26,7 +26,7 @@ const mac = (switches: boolean): Row[] => [
   ["What it needs", switches ? `It needs ${MAC_NEEDS_WORDS}` : BEFORE.macNeeds],
   [
     "What you earn",
-    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
+    `A build brings you ${OWNER_MINUTE} a minute. A phone brings you ${OWNER_PHONE}. That is ${OWNER_SHARE} of what its customer pays for the minutes. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
   ],
   [
     "When it begins",

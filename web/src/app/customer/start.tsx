@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatGrid } from "@/lib/grid";
 import { billingOf, listPhones, phonesOf, type Phone } from "@/lib/phones";
 import { opens, pricePerMinute, total, useBalance } from "./billing/balance";
-import { minutes, USES } from "./billing/words";
+import { enoughFor } from "./billing/words";
 
 const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
 
@@ -37,7 +37,7 @@ export function Start({ workspace }: { workspace: string }) {
             {phones?.length
               ? run
                 ? `${count(run)} open now.`
-                : "None is open now, so none uses tokens."
+                : "None is open now, so no minutes are counted."
               : "An iPhone or an Android phone with your app, here in your browser."}
           </p>
         </div>
@@ -51,9 +51,7 @@ export function Start({ workspace }: { workspace: string }) {
               ? failed
                 ? "Your balance cannot be read right now. Your tokens are not lost."
                 : null
-              : has > 0n && price > 0n
-                ? `Enough for ${minutes(has / price)} of ${USES}.`
-                : "You pay for phones and builds with tokens."}
+              : ((has > 0n && enoughFor(has, price, balance.now)) || "You pay for phones and builds with tokens.")}
           </p>
         </div>
       </div>
