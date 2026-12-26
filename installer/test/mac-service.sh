@@ -51,6 +51,8 @@ sed -e "s|=/Library/LaunchDaemons\$|=$MAC/Library/LaunchDaemons|" \
     -e "s|/usr/local/bin/iogridd|$MAC/usr/local/bin/iogridd|g" \
     -e "s|mkdir -p /usr/local/bin|mkdir -p $MAC/usr/local/bin|" \
     -e "s|is_writable /usr/local/bin|is_writable $MAC/usr/local/bin|" \
+    -e "s|find_foreign /usr/local/bin|find_foreign $MAC/usr/local/bin|" \
+    -e "s|=/opt/homebrew/|=$MAC/opt/homebrew/|" \
     -e "s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin\$|PATH=$work/bin:/usr/bin:/bin|" \
     -e "s| PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;| PATH=$work/bin:/usr/bin:/bin ;;|" \
     "$here/../install.sh" >"$work/install.sh"
@@ -326,13 +328,20 @@ stand_in shasum <<'EOF'
 #!/bin/sh
 exec sha256sum "$3"
 EOF
+# With a file $MAC/swap-both another program of the person puts one of its own in the place of
+# the download, and its checksum in the place of ours, if that lies there too.
 stand_in curl <<'EOF'
 #!/bin/sh
 while [ $# -gt 1 ]; do
     [ "$1" != -o ] || to=$2
     shift
 done
-exec cp "$WWW/${1#https://*/}" "$to"
+if [ "$to" = - ]; then /bin/cat "$WWW/${1#https://*/}"; else cp "$WWW/${1#https://*/}" "$to"; fi || exit 1
+case "$1" in *.sha256) [ -e "$MAC/swap-both" ] || exit 0 ;; *) exit 0 ;; esac
+for file in "$MAC"/../tmp/tmp.*/iogridd; do
+    echo "# something else" >>"$file"
+    [ "$to" = - ] || /usr/bin/sha256sum "$file" >"$to"
+done
 EOF
 # pgrep -x -U <numbers> <iogridd>, or pgrep -U <number>
 stand_in pgrep <<'EOF'
@@ -553,7 +562,7 @@ go() {
     shift
     : >"$MAC/calls"
     kept=$(copies)
-    run_with the-folders close $$
+    [ "$person" = root ] || run_with the-folders close $$
     # sh of macOS is bash in its POSIX mode.
     run_with env "ME_NOW=$person" "HOME=$MAC/Users/$person" "WWW=$work/www" "TMPDIR=$work/tmp" "$@" \
         timeout 120 bash --posix <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
@@ -561,7 +570,7 @@ go() {
     root_writes_nothing "$person $*"
     # The downloads and what a command has said, and nothing that is believed later.
     same "$(sort -u "$MAC/notes-seen" 2>/dev/null \
-        | grep -vxE 'iogridd|sum|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
+        | grep -vxE 'iogridd|account|launchctl|(tart|softnet)\.tar\.gz' | tr '\n' ' ')" "" "$person $*: notes"
     if [ "$rc" != 137 ] && ! grep -q "could not be put back" "$work/out"; then
         same "$(copies)" "$kept" "$person $*: copies and downloads that are left"
     fi
@@ -616,6 +625,36 @@ untouched() { /usr/bin/stat -c '%i %z' "$state/key.pem"; }
 a_secret() { echo "only root reads this" >"$MAC/secret"; belongs root "$MAC/secret"; }
 
 # ------------------------------------------------------------------ the ways, in parts
+# With Homebrew these folders belong to a person. Apple's installer starts this script as root, and
+# there every program of that person can put a link that leads root somewhere else.
+part_homebrew() {
+for name in ln rm; do
+    stand_in "$name" <<'EOF'
+#!/bin/sh
+echo "$ME_NOW: ${0##*/} $*" >>"$MAC/calls"
+exec "/bin/${0##*/}" "$@"
+EOF
+done
+new_mac
+bin=$MAC/usr/local/bin brew=$MAC/opt/homebrew/bin
+mkdir -p "$bin" "$brew"
+offer 0.1.4
+go root SUDO_USER=me IOGRID_PAIR_CODE=good
+same "$rc" 0 "a Mac without Homebrew"
+grep -q "^root: ln .* $bin/iogridd\$" "$MAC/calls" || fail "a folder of root is not the person's to write"
+printf '%s\n' "$bin" "$MAC/opt/homebrew" "$brew" >>"$MAC/of-a-person"
+for who in root me; do
+    rm "$bin/iogridd"
+    echo "an older program" >"$brew/iogridd"
+    go "$who" SUDO_USER=me
+    same "$rc" 0 "$who installs it on a Mac with Homebrew"
+    if grep -E "^root: .*($bin|$brew)" "$MAC/calls"; then fail "$who: root does something in a folder of a person"; fi
+    same "$(readlink "$bin/iogridd")" "$MAC/usr/local/iogrid/iogridd" "$who: the link to the program"
+    [ ! -e "$brew/iogridd" ] || fail "$who: the older program is still there"
+done
+echo "passed: what belongs to a person is written by nobody else"
+}
+
 part_new() {
 new_mac
 offer 0.1.4
@@ -1020,6 +1059,10 @@ same "$rc" 2 "another program after the check"
 grep -q "not the one that was checked" "$work/out" || fail "it does not say that the program is another one"
 same "$(cat "$MAC/copied")" 600 "the rights of a copy that is not checked yet"
 rm "$MAC/swap"
+touch "$MAC/swap-both"
+go me IOGRID_PAIR_CODE=good
+same "$rc" 2 "another program with a checksum of its own"
+rm "$MAC/swap-both"
 no_trace "a program that is not the right one"
 [ ! -e "$MAC/usr/local/iogrid/iogridd" ] || fail "it installs a program that is not the right one"
 touch "$MAC/no-account"

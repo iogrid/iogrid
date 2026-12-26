@@ -173,6 +173,7 @@ while [ $# -gt 1 ]; do
     [ "$1" != -o ] || to=$2
     shift
 done
+[ "$to" != - ] || exec /bin/cat "$WWW/${1#https://*/}"
 exec cp "$WWW/${1#https://*/}" "$to"
 EOF
 stand_in systemctl <<'EOF'
@@ -273,7 +274,7 @@ go() {
     esac
     run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" timeout 120 /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     root_stays_out "$how $*"
-    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|sum|systemctl' | tr '\n' ' ')" "" "$how $*: notes"
+    same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|systemctl' | tr '\n' ' ')" "" "$how $*: notes"
     grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
 }
 # Root asks what is in a folder of the person, and does nothing there.

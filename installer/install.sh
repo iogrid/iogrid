@@ -209,7 +209,6 @@ nearest() {
     while [ ! -d "$folder" ]; do folder=$(dirname "$folder"); done
     printf '%s\n' "$folder"
 }
-is_writable() { [ -w "$(nearest "$1")" ]; }
 
 # sh -c "$WAY" - <folder or file>: it and all folders above it, also where each link on the way
 # leads. Whoever can change one of them can put something else in its place, also at the end
@@ -455,14 +454,16 @@ find_whose() {
     [ "${said% *}" != "$(id -u "$SERVICE_USER" 2>/dev/null || echo none)" ] || whose=$SERVICE_USER
 }
 
-# find_foreign <folder or file>: $foreign becomes what others than root can change on the way
-# to it, itself or the next one above, and $said its owner and rights. Nothing: there is none.
+# find_foreign <folder or file> [who looks, normally as_root]: $foreign becomes what others than
+# root can change on the way to it, itself or the next one above, and $said its owner and rights.
+# Nothing: there is none.
 find_foreign() {
-    ask as_root "$WAY" "$1"
+    looks=${2:-as_root}
+    ask "$looks" "$WAY" "$1"
     way=$said
     while IFS= read -r foreign; do
         [ -n "$foreign" ] || continue
-        ask as_root "$WHOSE" "$foreign" </dev/null
+        ask "$looks" "$WHOSE" "$foreign" </dev/null
         # Nothing is said of what is not there yet.
         if [ -n "$said" ] && is_foreign 0; then return 0; fi
     done <<EOF
@@ -1116,8 +1117,9 @@ download_checked() {
     problem="The download failed."
     download "$1" "$WORK/iogridd" || return 1
     problem="There is no checksum for the download."
-    download "$1.sha256" "$WORK/sum" || return 1
-    want=$(head -n 1 "$WORK/sum" | cut -c1-64 | tr 'A-F' 'a-f')
+    # Not into a file: every program of the person could write another one there.
+    want=$(download "$1.sha256" - | head -n 1 | cut -c1-64 | tr 'A-F' 'a-f')
+    [ -n "$want" ] || return 1
     got=$(sha256 "$WORK/iogridd")
     problem="The checksum is wrong: the file has $got, expected was $want."
     [ ${#got} = 64 ] && [ "$want" = "$got" ]
@@ -2117,15 +2119,17 @@ finish() {
 # ---------------------------------------------------------------------------
 
 # macOS: one program on the PATH; older installers put copies there. The program
-# runs already, so nothing here may fail or ask for a password.
+# runs already, so nothing here may fail or ask for a password. With Homebrew these folders
+# belong to a person, and his programs could lead root somewhere else: there he does it himself.
 link_program() {
-    may=
-    if [ "$(id -u)" != 0 ] && ! is_writable /usr/local/bin; then may="sudo -n"; fi
+    may=as_person
+    find_foreign /usr/local/bin as_person
+    if [ -z "$foreign" ]; then may=${SUDO:+sudo -n}; fi
     if ! { $may mkdir -p /usr/local/bin && $may ln -sfn "$PROGRAM" /usr/local/bin/iogridd; } 2>/dev/null; then
         warn "The program is not on your PATH, because /usr/local/bin cannot be written. Its full path is $PROGRAM"
     fi
     copy=/opt/homebrew/bin/iogridd
-    if [ -f "$copy" ] && ! rm -f "$copy" 2>/dev/null; then
+    if [ -f "$copy" ] && ! as_person rm -f "$copy" 2>/dev/null; then
         warn "Please delete $copy, it is an older program."
     fi
 }
