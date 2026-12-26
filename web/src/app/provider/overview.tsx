@@ -72,7 +72,7 @@ export function ProvideOverview() {
 
   if (!machines) {
     return err ? (
-      <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+      <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm">
         This page could not be loaded: {err}. It tries again by itself.
       </div>
     ) : (

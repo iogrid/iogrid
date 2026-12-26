@@ -85,7 +85,7 @@ export function WalletsView() {
         </CardHeader>
         <CardContent>
           {loadError ? (
-            <p className="mb-3 text-sm text-destructive" data-testid="wallets-load-error">
+            <p role="alert" className="mb-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm" data-testid="wallets-load-error">
               Couldn&apos;t load wallets: {loadError}
             </p>
           ) : null}

@@ -149,7 +149,7 @@ const OWNER_PAGES: [path: string, loaded: string][] = [
   ["/provider", "Mac with M4"],
   ["/provider/earnings", "Your own order, earns nothing"],
   ["/provider/audit", "It was added to your account."],
-  ["/account/wallets", "The wallet for your earnings is on the page Earnings."],
+  ["/account/wallets", "Unbind"],
   ["/account/notifications", "You get no mail"],
 ];
 for (const [path, loaded] of OWNER_PAGES) {
@@ -167,6 +167,22 @@ for (const [path, loaded] of OWNER_PAGES) {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
+  });
+}
+
+for (const [path, problem] of [
+  ["/provider", "This page could not be loaded"],
+  ["/account/wallets", "Couldn't load wallets"],
+] as const) {
+  test(`WCAG 2.2 AA — ${path}, when the server gives no answer`, async ({ page, context }) => {
+    await asOwner(page, context);
+    await page.route("**/api/v1/**", (route) => route.fulfill({ status: 502, json: {} }));
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto(path);
+      await expect(page.getByText(problem)).toBeVisible();
+      await scan(page, `${path} without an answer, ${colorScheme}`);
+    }
   });
 }
 

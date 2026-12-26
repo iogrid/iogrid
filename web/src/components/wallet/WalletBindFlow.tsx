@@ -109,7 +109,7 @@ export function WalletBindFlow({ onBound, apiClient, className }: WalletBindFlow
         {label}
       </Button>
       {status.kind === "error" ? (
-        <p className="mt-2 text-sm text-destructive" data-testid="wallet-bind-error">
+        <p role="alert" className="mt-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm" data-testid="wallet-bind-error">
           {status.message}
         </p>
       ) : null}
