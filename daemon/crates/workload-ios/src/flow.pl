@@ -3,7 +3,8 @@
 # not taken yet, and nobody hears of it (openai/tart, issue 1347).
 # flow.pl <bytes on the way> <bytes per answer> <command...>
 # From the Mac comes what the command reads, up to a zero byte. Each byte after that is an answer:
-# the Mac has taken so many bytes more.
+# the Mac has taken so many bytes more. It reads the last of them before it ends: Tart's program in
+# the machine takes one that comes later for a fault, and drops what it has not passed on yet.
 use strict;
 use warnings;
 use IO::Select;
@@ -34,7 +35,7 @@ sub pass {
 
 my $says   = IO::Select->new($out, $err);
 my $way    = 0;                             # so many bytes are on the way
-while ($says->count) {
+while ($says->count || $in || $way >= $unit) {
     my $hears = IO::Select->new(\*STDIN, $way < $most ? $says->handles : ());
     for my $from ($hears->can_read) {
         if ($from == \*STDIN) {

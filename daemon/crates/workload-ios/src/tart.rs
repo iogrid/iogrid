@@ -736,12 +736,20 @@ pub(crate) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The service keeps so much of a reason.
 const LONGEST_REASON: usize = 300;
 
+/// No machine more can start on this Mac now. It may be one of its owner, and it passes.
+pub(crate) const FULL: &str =
+    "two virtual machines run on this Mac already, and Apple allows no more";
+
 /// Tart's words for the three faults that the owner can do something about. For all others
 /// also `how` it ended.
 fn explain(words: &str, how: &str) -> String {
     let has = |parts: &[&str]| parts.iter().any(|p| words.contains(p));
-    if has(&["virtualMachineLimitExceeded", "maximum supported number"]) {
-        return "two virtual machines run on this Mac already, and Apple allows no more".into();
+    if has(&[
+        "virtualMachineLimitExceeded",
+        "maximum supported number",
+        "exceeds the system limit",
+    ]) {
+        return FULL.into();
     }
     // See `vm_host`.
     if has(&[

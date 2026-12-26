@@ -772,6 +772,10 @@ reading of a result. It passes on 128 KB at most, and then only as much as the M
 has taken: one byte for each 16 KB, over standard input, which stays open for that. It is one way
 for all machines, also those that lose nothing. It is Perl because each image has that already.
 
+It ends only when it has read the last answer. In a machine with macOS 26 the program of Tart
+(0.14.1) took an answer that came after the end of a command for a fault, `tart exec` ended with 1
+instead of the command's code (MEASURED, 1 of 7 cases), and what was not passed on yet may be lost.
+
 **When a file does not come all the same.** After 30 s without a byte, or when the connection
 breaks, the file is read again from its beginning. After three tries the order ends with a
 sentence that names the file and says that the build is not at fault. Before, it stood until its
