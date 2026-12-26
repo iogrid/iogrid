@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -156,8 +157,11 @@ func TestFirstOneThenAFewThenAll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, st := context.Background(), store.NewInMemory()
 		var ids []string
-		for i := range 5 {
-			id := uuid.NewSHA1(uuid.Nil, []byte{byte(i)}).String()
+		for i := byte(0); len(ids) < 5; i++ {
+			id := uuid.NewSHA1(uuid.Nil, []byte{i}).String()
+			if len(ids) == 0 && place(id) >= firstShare {
+				continue // the first one is in every share
+			}
 			ids = append(ids, id)
 			if err := st.CreateProvider(ctx, &store.Provider{ID: id, OwnerUserID: admin, HostInfo: store.HostInfo{Platform: store.PlatformMacOS}}); err != nil {
 				t.Fatal(err)
@@ -201,7 +205,7 @@ func TestFirstOneThenAFewThenAll(t *testing.T) {
 				}
 			}
 		}
-		const never, few = "no Mac has run 0.1.8", "no share has had 0.1.8"
+		const never, few = "no Mac has run 0.1.8", "no Mac of a small share has run 0.1.8 for 15 minutes yet: give it to up to 10 of 100 Macs first, which are "
 		for _, way := range []string{store.WayOffer, store.WaySelf, store.WayMust} {
 			doubted(order(way, 1, false), never)
 			doubted(order(way, 100, false), never, few)
@@ -233,6 +237,123 @@ func TestFirstOneThenAFewThenAll(t *testing.T) {
 			t.Errorf("the log: %+v", log)
 		}
 	})
+}
+
+// How a version did counts, and not only for how long it has been there.
+func TestABadVersionGoesNoFurther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		say := func(st store.Store, id, version, state, wanted string) {
+			t.Helper()
+			if _, err := st.ProgramSays(ctx, id, store.ProgramWord{Version: version, Can: true, State: state, Wanted: wanted}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		order := func(st store.Store, way string, share int, machines ...string) error {
+			in := store.ProgramOrder{By: admin, Reason: "it loses the network", Version: "0.1.8", Way: way, Share: share, Machines: machines}
+			if !off(in) {
+				in.What = "New."
+			}
+			_, err := OrderProgram(ctx, st, releasedHere, in)
+			return err
+		}
+		says := func(err error, words string) {
+			t.Helper()
+			if no := (NoOrder{}); words == "" && err != nil || words != "" && (!errors.As(err, &no) || no.Code != "insist" || !strings.Contains(no.Why, words)) {
+				t.Errorf("%v, want %q", err, words)
+			}
+		}
+		// 0.1.8 has run on ids[0] and has had its share of ten for 15 minutes. few are the Macs of it.
+		var few []string
+		share := func(state, version string) (st store.Store, ids []string) {
+			t.Helper()
+			st, few = store.NewInMemory(), nil
+			for i := range 60 {
+				id := uuid.NewSHA1(uuid.Nil, []byte{byte(i + 1)}).String()
+				if ids = append(ids, id); place(id) < firstShare {
+					few = append(few, id)
+				}
+				if err := st.CreateProvider(ctx, &store.Provider{ID: id, OwnerUserID: admin, HostInfo: store.HostInfo{Platform: store.PlatformMacOS}}); err != nil {
+					t.Fatal(err)
+				}
+				say(st, id, "0.1.7", "current", "")
+			}
+			says(order(st, "self", 0, ids[0]), "")
+			say(st, ids[0], "0.1.8", "current", "")
+			time.Sleep(tried)
+			say(st, ids[0], "0.1.8", "current", "")
+			says(order(st, "self", 10), "")
+			for _, id := range few {
+				say(st, id, version, state, "0.1.8")
+			}
+			time.Sleep(tried)
+			say(st, ids[0], "0.1.8", "current", "")
+			return st, ids
+		}
+		world := func() (store.Store, []string) {
+			t.Helper()
+			st, ids := share("current", "0.1.8")
+			say(st, few[0], "0.1.8", "current", "0.1.8")
+			return st, ids
+		}
+
+		st, ids := world()
+		say(st, ids[1], "0.1.7", "failed", "0.1.8")
+		says(order(st, "self", 100), "it has failed on 1 Macs, 0 have said nothing since they began to install it, and it runs on 2")
+		says(order(st, "offer", 0, ids[1]), "") // to look at it there
+
+		st, ids = world()
+		says(order(st, "self", 0), "")
+		time.Sleep(24 * time.Hour)
+		say(st, ids[0], "0.1.8", "current", "")
+		says(order(st, "self", 10), "because: it loses the network")
+		says(order(st, "self", 0, ids[1]), "")
+		time.Sleep(tried)
+		say(st, ids[0], "0.1.8", "current", "")
+		says(order(st, "self", 100), "because: it loses the network") // a trial by name is no share
+
+		// The Macs of the share have not got it yet, or began with it and never spoke again.
+		if place(ids[0]) < firstShare || len(few) < 2 {
+			t.Fatal("the machines are no example")
+		}
+		st, _ = share("fetching", "0.1.7")
+		says(order(st, "self", 100), fmt.Sprintf("which are %d of ours", len(few)))
+		st, _ = share("installing", "0.1.7")
+		silent := fmt.Sprintf("%d have said nothing since they began to install it, and it runs on 1", len(few))
+		says(order(st, "self", 100), silent)
+		says(order(st, "self", 9), silent)
+
+		// Many by name are a share, whatever it is called.
+		st, ids = world()
+		says(order(st, "offer", 0, ids...), "")
+		st = store.NewInMemory()
+		for _, id := range ids {
+			if err := st.CreateProvider(ctx, &store.Provider{ID: id, OwnerUserID: admin, HostInfo: store.HostInfo{Platform: store.PlatformMacOS}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		says(order(st, "self", 0, ids[:byName]...), "")
+		says(order(st, "offer", 0, ids[:byName+1]...), "no Mac has run 0.1.8")
+		says(order(st, "offer", 0, ids...), "no Mac of a small share has run 0.1.8")
+	})
+}
+
+// blind is a store that cannot read the machines.
+type blind struct{ store.Store }
+
+func (blind) Programs(context.Context, string) ([]store.Program, error) {
+	return nil, errors.New("the machines cannot be read")
+}
+
+func TestAStopIsNeverRefused(t *testing.T) {
+	ctx, st := context.Background(), store.NewInMemory()
+	stop := store.ProgramOrder{By: admin, Reason: "it is bad", Version: "0.1.8", Way: store.WaySelf}
+	if _, err := OrderProgram(ctx, blind{st}, releasedHere, stop); err != nil {
+		t.Errorf("while the machines cannot be read: %v", err)
+	}
+	if log, _ := st.ProgramOrders(ctx); len(log) != 1 {
+		t.Errorf("the log: %+v", log)
+	}
 }
 
 // From the offer to a Mac that has to have the version, over the calls of everybody who takes part.

@@ -1923,7 +1923,7 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 | `offer` | Its owner reads "Version X is there", what is new, and has one button. Nothing happens until he presses it, or has chosen "always update by itself" |
 | `self` | It comes when nobody uses the Mac |
 | `must` with `-due` | Until then as `self`. From then on the Mac gets no new order until it has the version: `workloads-svc` gives it none, whatever its program says |
-| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later. When `-due` is past already, all this counts from the order: phones always have their three minutes |
+| `must` with `-due` and `-now` | Only for a real danger. At that time what runs there ends: phones are saved and move, builds go to another Mac. A program that does not obey loses its orders ten minutes later. When `-due` is past already, all this counts from the order: phones always have their three minutes, also on a Mac where the new version is not there yet or has failed |
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
@@ -1943,10 +1943,12 @@ versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start 
 `providers-svc` holds us to these steps. It says what is against an order, and takes it only with `-insist` (on the page: "Do it all the same"), when
 
 - it is for a share, and no Mac has run this version for 15 minutes and still speaks to us;
-- it is for more than 10 of 100 Macs, and no share of up to 10 has had this version for 15 minutes;
+- it is for more than 10 of 100 Macs, and no Mac of a share of up to 10 has run this version for 15 minutes: it says how many of ours are in such a share. When that is none, insist;
+- it is for a share, and the version has failed on a Mac, or a Mac began to install it and has said nothing for 5 minutes: it says on how many, and on how many it runs;
+- it is for a share, and the version was stopped: it says when and why, until a share has had it again;
 - it takes the place of another order, and machines that still need the version would not get it any more.
 
-The log keeps who has insisted. To stop is never refused.
+More than three Macs by name count as a share. The log keeps who has insisted. To stop is never refused.
 
 After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
 
@@ -1966,7 +1968,7 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 | `offered` | Its owner has not said yes |
 | `waits for 2` | So many customers are there. No new ones come. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
 | `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
-| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
+| `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 

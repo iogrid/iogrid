@@ -8,7 +8,7 @@ import { formatWhen } from "@/lib/format";
 import { formatGrid } from "@/lib/grid";
 import { howLong, LITTLE, phonesOf } from "@/lib/phones";
 import type { BalanceLine, OwnerEarnings, OwnerWallet } from "@/lib/types";
-import { missing, opens, pricePerMinute, sumOf, total, WALLET_PAGE, type Wallet } from "@/lib/wallet";
+import { missing, pricePerMinute, sumOf, total, useOpens, WALLET_PAGE, type Wallet } from "@/lib/wallet";
 import { enoughFor } from "./words";
 
 /**
@@ -32,6 +32,7 @@ export function Balance({
   label?: string;
 }) {
   const { balance, failed, earnings, again } = read;
+  const opens = useOpens(workspace, balance);
   const sum = sumOf(read);
   const earned = <Earned sum={sum.earned} usable={sum.usable} earnings={earnings} mine={mine} />;
   if (!balance) {
@@ -100,7 +101,7 @@ export function Balance({
             </p>
           ) : null}
         </div>
-        {opens(balance) ? (
+        {opens ? (
           <Button asChild className="w-full sm:w-auto">
             <Link href={phonesOf(workspace)}>Open a phone</Link>
           </Button>
