@@ -14,9 +14,29 @@ import { isPhone, recall, remember } from "@/lib/demo/calls";
 import { goFull, isApple, leaveFull } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
-import { Speaks } from "@/lib/demo/voice";
+import { Speaks, type Voice } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
-import { billingOf, isLost, isPause, NO_TOKENS, onePhone, openPhone, ownerOf, phonesOf, saved, takeBegins, clock, when, why, type Choice, type Phone } from "@/lib/phones";
+import {
+  billingOf,
+  clock,
+  DELETED,
+  GONE,
+  isLost,
+  isPause,
+  NO_TOKENS,
+  onePhone,
+  openPhone,
+  ownerOf,
+  phonesOf,
+  saved,
+  takeBegins,
+  when,
+  why,
+  type Choice,
+  type Phone,
+} from "@/lib/phones";
+
+import { Used } from "./used";
 
 type Stage =
   | { at: "looks" }
@@ -54,7 +74,6 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
   const [held, setHeld] = React.useState(false);
   const [awake] = React.useState(() => new Awake(setHeld));
   const name = phone?.name ?? "Your phone";
-  const voice = React.useMemo(() => ownerOf(phone), [phone]);
 
   const no = React.useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) {
@@ -147,10 +166,26 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
 
   const over = (words: Words) => {
     remember({});
-    // He has paused it, here or on the page with all phones. A window of its own has nothing more to say.
-    if (isPause(words) && isOwnWindow()) window.close();
-    setStage({ at: "message", words, ended: true });
+    // A temporary one is gone then, and nothing of it is saved.
+    setStage({ at: "message", words, ended: phone?.stays !== false });
+    if (!isPause(words)) return;
+    // For the service a phone that somebody deletes is paused first. Only the phone itself knows the difference.
+    const instead = (words: Words) => setStage((was) => (was.at === "message" && isPause(was.words) ? { at: "message", words } : was));
+    onePhone(workspace, id)
+      .then(
+        (p) => (p.state === "deleted" ? DELETED : undefined),
+        (e: unknown) => (e instanceof ApiError && e.code === "not_found" ? GONE : undefined),
+      )
+      .then((other) => {
+        if (other) instead(other);
+        // He has paused it, here or on the page with all phones. A window of its own has nothing more to say.
+        else if (isOwnWindow()) window.close();
+      });
   };
+  const voice = React.useMemo<Voice>(
+    () => ({ ...ownerOf(phone), buy: billingOf(workspace), used: <Used workspace={workspace} id={id} /> }),
+    [phone, workspace, id],
+  );
 
   switch (stage.at) {
     case "looks":
@@ -170,7 +205,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
             <div className="mt-auto">
               {phone && <p className="mb-2 text-balance text-center text-sm">{saved(phone)}</p>}
               <p id="cost" className="text-balance text-center text-sm text-muted-foreground">
-                It uses tokens by the minute, until you pause it.
+                It uses tokens by the minute, from the moment your phone is there until you pause it.
               </p>
               <Button size="lg" className="mt-4 h-14 w-full rounded-2xl text-lg" aria-describedby="cost" onClick={() => void open()}>
                 Open
@@ -251,7 +286,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
               {now && saved(now)}
             </p>
             <div className="flex flex-wrap gap-3">
-              {stage.words === NO_TOKENS && (
+              {title === NO_TOKENS.title && (
                 <Button asChild size="lg">
                   <a href={billingOf(workspace)} target={isOwnWindow() ? "_blank" : undefined} rel="noopener">
                     Buy tokens

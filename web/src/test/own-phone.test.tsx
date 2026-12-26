@@ -1,11 +1,11 @@
 /** The page of one phone for its owner, with a made-up service. From the start on it is the page of a demo (demo-page.test.tsx). */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
-import { clock, when, type Phone } from "@/lib/phones";
+import { clock, OWNER, when, type Phone, type PhoneCredit } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -25,13 +25,19 @@ class Socket {
     Socket.all.push(this);
   }
   send(m: string) {
-    this.sent.push(JSON.parse(m) as ToServer);
+    const said = JSON.parse(m) as ToServer;
+    if (said.t !== "line") this.sent.push(said); // that one is demo-connection.test.ts's
   }
   close() {}
 }
 
 let state: Phone["state"];
 let more: Partial<Phone>;
+let stays: boolean;
+/** Of the opening, once it has a picture. */
+let picture_at: string | undefined;
+let credit: PhoneCredit;
+const GRID = 1_000_000_000;
 let refused: Record<string, [number, string]>;
 const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const { pathname, searchParams } = new URL(url, "http://localhost");
@@ -40,7 +46,9 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  return Response.json({ id: ID, name: "For Ada", app: "Shop", platform: "android", stays: true, state, ...more });
+  const phone = { id: ID, name: "For Ada", app: "Shop", platform: "android", stays, state, ...more };
+  if (call === "GET /api/v1/customer/phones") return Response.json({ phones: [{ ...phone, opening: { number: 1, ...demo, picture_at } }], credit });
+  return Response.json(phone);
 });
 /** What the page has said when it opened the phone. */
 const chosen = () => fetched.mock.calls.filter(([url, init]) => init?.method === "POST" && url.includes("/open")).map(([, init]) => (init!.body ? (JSON.parse(String(init!.body)) as object) : undefined));
@@ -75,6 +83,15 @@ beforeEach(() => {
   window.name = "";
   state = "paused";
   more = {};
+  stays = true;
+  picture_at = undefined;
+  credit = {
+    balance: String(23 * GRID),
+    available: "0",
+    used: "0",
+    frozen: false,
+    prices_per_minute: { ios: String(GRID / 2), android: String(GRID / 2) },
+  };
   refused = {};
   Socket.all = [];
   fetched.mockClear();
@@ -118,7 +135,7 @@ describe("the page of a phone", () => {
   it("spends nothing for whoever only has its address", async () => {
     await show();
     expect(screen.getByRole("heading", { name: "For Ada" })).toBeVisible();
-    expect(screen.getByText("It uses tokens by the minute, until you pause it.")).toBeVisible();
+    expect(screen.getByText("It uses tokens by the minute, from the moment your phone is there until you pause it.")).toBeVisible();
     expect(opened()).toBe(0);
     await press("Open");
     expect(opened()).toBe(1);
@@ -155,7 +172,92 @@ describe("the page of a phone", () => {
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted/i);
   });
 
-  it("also while the phone cannot be reached, and until his pause is heard", async () => {
+  it("shows in its menu what it has used and what is left", async () => {
+    picture_at = new Date(Date.now() - 11.5 * 60_000).toISOString();
+    begins();
+    await show();
+    await picture();
+    await press("Menu");
+    const menu = within(screen.getByRole("dialog", { name: "Shop" }));
+    expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID, enough for 46 minutes.");
+    const buy = menu.getByRole("link", { name: "Buy tokens" });
+    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy, "the phone stays").toHaveAttribute("target", "_blank");
+    // He has bought some in the other tab.
+    credit.balance = String(33 * GRID);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID, enough for 66 minutes.");
+    // The menu opens again: a second look, but not when the focus only goes from one entry to the next.
+    credit.balance = String(13 * GRID);
+    await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: buy.parentElement })));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID");
+    await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: document.body })));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID, enough for 26 minutes.");
+    // No answer: the last numbers stay.
+    refused["GET /api/v1/customer/phones"] = [503, "busy"];
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID");
+  });
+
+  it("leads to buying when the tokens run out, beside the phone", async () => {
+    begins();
+    await show();
+    await picture();
+    expect(document.body).not.toHaveTextContent("Buying keeps this phone open.");
+    await say({ t: "warning", reason: "no_credit", seconds: 300 });
+    const warning = screen.getByText(/your tokens are nearly used up/).closest("[role=status]")!;
+    expect(warning).toHaveTextContent("Buying keeps this phone open.");
+    const buy = within(warning.parentElement!).getByRole("link", { name: "Buy tokens" });
+    expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(buy).toHaveAttribute("target", "_blank");
+  });
+
+  describe("that is temporary", () => {
+    beforeEach(() => {
+      stays = false;
+      window.name = `iogrid-phone-${ID}`;
+      begins();
+    });
+
+    it("says before and after that it goes for good", async () => {
+      await show();
+      await act(async () => Socket.all[0]!.onopen!());
+      await picture();
+      await press("Menu");
+      await press("Pause the phone");
+      expect(screen.getByText("It uses no tokens then. It is temporary, so it goes for good. Its app is still here.")).toBeInTheDocument();
+      await press("Pause it");
+      await say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
+      expect(screen.getByRole("heading", { name: "This phone was temporary and is gone." })).toHaveFocus();
+      expect(screen.getByText("Its app is still here.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+      expect(closed, "he has to read it").not.toHaveBeenCalled();
+    });
+
+    it("does not offer to open it again when the tokens are used up", async () => {
+      await show();
+      await say({ t: "demo", ...demo, state: "ended", reason: "no_credit" });
+      expect(screen.getByRole("heading", { name: "Your tokens are used up." })).toHaveFocus();
+      expect(screen.getByText("This phone was temporary and is gone. Its app is still here.")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Buy tokens" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    });
+  });
+
+  it("says that it is deleted, not that it is paused", async () => {
+    window.name = `iogrid-phone-${ID}`;
+    begins();
+    await show();
+    await picture();
+    state = "deleted";
+    await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
+    expect(screen.getByRole("heading", { name: "This phone is deleted." })).toHaveFocus();
+    expect(screen.getByText("You can bring it back for 7 days, on the page with all your phones.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    expect(closed, "he has to read it").not.toHaveBeenCalled();
+  });
+
+  it("speaks to its owner also while the phone cannot be reached, and until his pause is heard", async () => {
     begins();
     await show();
     await act(async () => Socket.all[0]!.onopen!());
@@ -235,13 +337,76 @@ describe("the page of a phone", () => {
     expect(opened()).toBe(2);
   });
 
+  describe("without a network", () => {
+    const CUT = "No connection. Your phone goes on and uses tokens.";
+    const network = (is: "offline" | "online") => act(async () => void window.dispatchEvent(new Event(is)));
+    const back = async () => {
+      await network("online");
+      await act(async () => Socket.all.at(-1)!.onopen!());
+      await say({ t: "demo", ...demo, state: "running" });
+    };
+    const cut = () => waitFor(() => expect(screen.getAllByText(CUT)[0]).toBeVisible(), { timeout: 2500 });
+    const tap = () => {
+      const canvas = screen.getByRole("application");
+      for (const what of ["down", "up"]) fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    };
+    const touches = () => Socket.all.flatMap((s) => s.sent).filter((m) => m.t === "touch").length;
+    beforeEach(async () => {
+      begins();
+      await show();
+      await act(async () => Socket.all[0]!.onopen!());
+      await picture();
+      expect(document.title).toMatch(/is ready/);
+    });
+
+    it("says that the phone goes on and costs, takes nothing, and is back by itself", async () => {
+      await press("Menu");
+      fireEvent.click(screen.getByText("Use a text field"));
+      await network("offline");
+      tap();
+      expect(touches(), "it would arrive much later").toBe(0);
+      await cut();
+      expect(document.title).toMatch(/^No connection/);
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(CUT);
+      expect(screen.getByRole("textbox")).toHaveAttribute("readonly");
+      await back();
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(document.title).toMatch(/is ready/);
+      expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+      tap();
+      expect(touches()).toBe(2);
+    });
+
+    it("does not speak about a moment", async () => {
+      await network("offline");
+      await back();
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(document.title).toMatch(/is ready/);
+    });
+
+    it("keeps the wish to pause, says that it is not heard yet, and sends it when there is a line", { timeout: 15_000 }, async () => {
+      await network("offline");
+      await cut();
+      await press("Pause it");
+      const question = screen.getByRole("dialog", { name: "Pause the phone?" });
+      await act(async () => void fireEvent.click(within(question).getByRole("button", { name: "Pause it" })));
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(screen.getAllByText(OWNER.ending.now)[0]).toBeVisible();
+      await waitFor(() => expect(screen.getAllByText(OWNER.ending.noService)[0]).toBeVisible(), { timeout: 4000 });
+      expect(screen.queryByRole("button", { name: "Pause it" })).toBeNull();
+      await back();
+      expect(Socket.all.at(-1)!.sent.at(-1)).toEqual({ t: "end" });
+    });
+  });
+
   it("closes its own window when it is paused, also from the page with all phones", async () => {
     window.name = `iogrid-phone-${ID}`;
     begins();
     await show();
     await picture();
     await say({ t: "demo", ...demo, state: "ended", reason: "paused" });
-    expect(closed).toHaveBeenCalledOnce();
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
   });
 
   it.each([
@@ -373,7 +538,7 @@ describe("the page of a phone", () => {
   it.each<[Partial<Phone>, string]>([
     [{ keeps_data: true }, "It uses no tokens then. What you did in it is saved."],
     [{ keeps_data: false }, "It uses no tokens then. What you do in it is not saved: each time you open it, its app starts fresh."],
-    [{ stays: false }, "It uses no tokens then. It is temporary, so it is gone then."],
+    [{ stays: false }, "It uses no tokens then. It is temporary, so it goes for good. Its app is still here."],
   ])("says before the pause what becomes of it: %j", async (part, words) => {
     more = part;
     begins();

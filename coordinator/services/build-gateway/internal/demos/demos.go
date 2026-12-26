@@ -89,7 +89,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // StartFailed, a maker without room as NoRoom, and one who cannot pay as NoCredit, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
-// failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
+// failedStarts in a row end a link: each takes a Mac for minutes that nobody pays, and a visitor cannot
 // know that the next start will fail too.
 const failedStarts = 3
 
@@ -109,6 +109,7 @@ var (
 	ErrLinkUsedUp  = &Refusal{"link_used_up", "this link has been started as often as it may be"}
 	ErrRunning     = &Refusal{"already_running", "somebody is using this link at the moment"}
 	ErrWorkspace   = &Refusal{"too_many_for_workspace", "too many demos of this maker are running"}
+	ErrManyStarts  = &Refusal{"too_many_starts", "too many phones were started in the last 24 hours and hardly used"}
 	ErrBusy        = &Refusal{"busy", "too many people are trying apps at the moment"}
 	ErrAppGone     = &Refusal{"app_gone", "the app is not kept any more"}
 	ErrNoApp       = &Refusal{"no_app", "no result of this build is an app for the simulator"}
@@ -147,6 +148,7 @@ type Limits struct {
 	App             int64         // bytes of the app
 	WaitFor         time.Duration // for a turn and a Mac
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
+	FreeStarts      time.Duration // in 24 hours, of a workspace, and also of a person: see freeStarts
 	VisitorAway     time.Duration // while he is in the line, see expire
 	Lease           time.Duration
 	SaveWithin      time.Duration // after the end, for a machine with the data of a phone, see owned.go
@@ -160,7 +162,7 @@ func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
 		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
-		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
+		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute), FreeStarts: cmp.Or(l.FreeStarts, time.Hour),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		SaveWithin:     cmp.Or(l.SaveWithin, 10*time.Minute),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),

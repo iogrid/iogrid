@@ -80,6 +80,7 @@ export const REFUSALS: Record<string, Words> = {
   app_gone: say("This app is no longer available.", "Its maker has to build it again and give you a new link.", false),
   already_running: say("Someone is using this link right now.", "Only one person at a time can use a link. If that was you, go on in the browser where you opened it, or end the demo there."),
   too_many_for_workspace: say("This maker has too many demos.", "Too many are running right now. Please try again when one of them has ended."),
+  too_many_starts: say("This maker's apps were started too often today.", "They were started many times and hardly used. Please try again tomorrow."),
   busy: say("Too many people are here right now.", "Please try again in a few minutes."),
   switched_off: say("Demos are switched off at the moment.", "Please try again later."),
   late_body: say("Your connection is too slow.", "Your request did not reach us in time, so nothing was started. Please try again."),

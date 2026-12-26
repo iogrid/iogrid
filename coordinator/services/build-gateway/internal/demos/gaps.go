@@ -2,6 +2,7 @@ package demos
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,17 @@ type Gap struct {
 	Until *time.Time `json:"until,omitempty"`
 }
 
-// Away is how much of the time between two moments the phone with this order had no line (builds.Service.NoLine). A gap
+// Shown is from when to when whoever opened the phone with this order had it (builds.Phones): from its first picture, not from the
+// hello of its device. Our program says hello before the phone in its machine starts, and that takes half a minute to two.
+func (s *Service) Shown(ctx context.Context, order string) (from, until *time.Time, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT picture_at, ended_at FROM build_gateway_demos WHERE order_id = $1`, order).Scan(&from, &until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	return from, until, err
+}
+
+// Away is how much of the time between two moments the phone with this order had no line (builds.Phones). A gap
 // without an end lasts until the second one, and where two of them lie over each other the time counts once.
 func (s *Service) Away(ctx context.Context, order string, from, to time.Time) (time.Duration, error) {
 	if !from.Before(to) {

@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
       { source: "/provide/:path*", destination: "/provider/:path*", permanent: true },
       // Links with a code in them, from before #859.
       { source: "/onboard/:path+", destination: "/onboard", permanent: true },
+      // Placeholders of May 2026 that said other things than these pages.
+      { source: "/legal/tos", destination: "/terms", permanent: true },
+      { source: "/legal/aup", destination: "/terms#use", permanent: true },
+      { source: "/legal/privacy", destination: "/privacy", permanent: true },
     ];
   },
   // i18n is configured at the routing layer via the App Router middleware

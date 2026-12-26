@@ -146,11 +146,8 @@ does not speak of it.
 
 - **Running time, built.** Each opening is an order. It holds a **slice** of its price ahead, and `build-gateway` renews the slice before it is used up
   (**quota renewal**, as in prepaid credit control, RFC 8506); what was used is charged, the rest goes back at the end. The slice is an inner step
-  and never an end that somebody sees. The workspace of the phone pays. Charged are the started minutes from `running` on, as for a build.
-  The last save counts into them: seconds for a small app, ten minutes at the most. Waiting for a Mac that had no line at the end costs nothing, like all time
-  without a line ([ADR 0006](./0006-demo-in-the-browser.md), section 13).
-  *To come:* from the **first picture** to the end of the visit, for starting, putting data in and saving are ours; an opening without a picture is
-  free then.
+  and never an end that somebody sees. The workspace of the phone pays. Charged are the started minutes from its first picture until somebody ends it, or something
+  else does ([ADR 0004](./0004-paying-for-builds.md), section 4). So the start, putting the data in and the last save are ours, and so is waiting for a Mac that had no line at the end.
 - **Kept data, when it gets a price.** Once a day `build-gateway` tells `billing-svc` the size of each phone's current version. It books once per phone and day
   (`unique (kind, reference)`, reference = phone and date). The version before and the backups are ours. That needs a new kind of entry.
 - **The owner's limit:** minutes a day and an amount a month, for all phones and for each one. Guests use the same limit.

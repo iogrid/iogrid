@@ -104,7 +104,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "What happens if my IP is used for something illegal?",
-    a: "Anti-abuse runs at the coordinator before bytes reach your daemon — CSAM hashes, fraud blocklists, sanctions lists, customer category disallowances. If something slips through, the audit log gives you proof of what was attempted and from which customer. We handle takedown and law-enforcement liaison; we never disclose your identity without a court order.",
+    a: "The program lets customers reach the public internet only, never your machine or your home network, and no mail servers. If somebody asks you about a connection, the list on your transparency page shows when it was, where it went and for which customer. Write to us and we help you with it.",
   },
 ];
 
@@ -147,9 +147,8 @@ export default function ProvidersPage() {
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
             Customers use hardware that you already own, and iogrid records your
-            share of each job. The program is a single binary, audited per byte.
-            You see exactly what your IP is doing, and you can stop the program
-            at any time.
+            share of each job. The program is a single file. You see what passes
+            through your connection, and you can stop the program at any time.
           </p>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
             Power asymmetry favours the supplier. Providers can leave at any
@@ -211,8 +210,8 @@ export default function ProvidersPage() {
             </table>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Customers pay {PRODUCTS.proxy.price} for the residential proxy. See
-            the{" "}
+            By invitation, customers pay {PRODUCTS.phones.price} for a build or
+            for a phone in the browser. See the{" "}
             <Link
               href="/pricing"
               className="text-foreground underline-offset-2 hover:underline"

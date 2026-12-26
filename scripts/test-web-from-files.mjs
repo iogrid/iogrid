@@ -236,7 +236,6 @@ async function main() {
       IOGRID_ADMIN_EMAILS: "person@example.org",
       IOGRID_ADMIN_HOST: "localhost",
       IOGRID_IDENTITY_SVC_URL: id.url,
-      PROXY_ENDPOINT: "proxy.example.org:8443",
       IOGRID_SITE_URL: "https://site.example.org",
       EMAIL_FROM: "no-reply@example.org",
       ...env,
@@ -482,7 +481,7 @@ async function main() {
   // The image is built once for every installation.
   const shown = async (p) => (await fetch(base + p)).text();
   if (app === "web") {
-    check("/proxy shows the address of this installation", (await shown("/proxy")).includes("proxy.example.org:8443"));
+    check("/proxy says that it is not open yet", (await shown("/proxy")).includes("Residential proxy (not open yet)"));
     check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
     // Only iogrid.org has the server behind this script.
     const count = "/_m/script.js";

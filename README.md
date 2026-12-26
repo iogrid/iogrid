@@ -2,7 +2,7 @@
 
 **Distributed compute + bandwidth mesh for the post-cloud era.**
 
-iogrid is a peer-to-peer network where home PC and Mac owners share their bandwidth with paying enterprise customers. iOS builds on real Macs can be ordered by invitation, and the owner of the Mac gets 85 % of what the customer pays, in $GRID on a test network, without value. A residential-IP proxy is built but not switched on yet; containers and GPU jobs are planned. ioGrid is closed: who is invited signs in. [What works today](./docs/ledger/TRACKER.md) is one page.
+iogrid is a peer-to-peer network where home PC and Mac owners share what their machines can do. By invitation, customers use their app on a phone in the browser and have iOS builds made on real Macs, and the owner of the Mac gets 85 % of what the customer pays, in $GRID on a test network, without value. A residential-IP proxy is built but not switched on yet; containers and GPU jobs are planned. ioGrid is closed: who is invited signs in. [What works today](./docs/ledger/TRACKER.md) is one page.
 
 Mobile users (iOS / Android) are VPN consumers only — they never share resources, only consume them.
 
@@ -18,16 +18,15 @@ You see every byte flowing through your IP in real-time, categorized. The machin
 
 Mobile devices cannot be providers (iOS / Android platform policy prohibits background bandwidth-sharing).
 
-### To customers — businesses that need residential IPs or affordable compute
+### To customers — people who make apps
 
 | Workload | Use cases | State |
 |----------|-----------|-------|
-| **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not switched on yet, planned price $0.40 per GB |
+| **Phones in the browser** | Use and show an Android app, or an iPhone app made for the simulator | by invitation, 0.5 GRID per started minute |
 | **iOS builds** | Xcode CI on real Mac hardware | by invitation, 0.5 GRID per started minute |
+| **Residential proxy** | E-commerce monitoring, SEO tracking, ad verification | built, not open yet |
 | **Containers** | Batch processing, internal jobs | planned |
 | **GPU jobs** | LLM serving, vision models | planned |
-
-Geo-targeting by country, session stickiness, real-time telemetry, audit logs.
 
 ### To consumers — a VPN
 
@@ -142,7 +141,7 @@ iogrid/
 
 - [ARCHITECTURE](./docs/ARCHITECTURE.md) — how iogrid works: system overview, components, scheduling, transparency layer, DNS + TLS, install UX, observability
 - [BUSINESS-STRATEGY](./docs/BUSINESS-STRATEGY.md) — market, competitive landscape, unit economics, currency model ($GRID), multi-tenant fiat-rail relationship with Sociable Cash, off-ramp partners, legal risk
-- [SECURITY](./docs/SECURITY.md) — threat model, trust boundaries, service mTLS, secrets policy, identity, supply chain
+- [SECURITY](./docs/SECURITY.md) — what protects builds, homes, accounts and services, with the file that does it
 - [ROADMAP](./docs/ROADMAP.md) — module shipping sequence toward the end state
 - [Whitepaper](./docs/whitepaper.md) — $GRID token whitepaper (regulatory artifact, PDF-exported by CI for counsel review)
 
@@ -181,9 +180,9 @@ iogrid/
 ## Engineering principles
 
 - **End-state architecture, not iterative MVPs.** We design for the target and ship modules toward it. We do not redesign architecture between releases.
-- **Bleeding-edge stack.** Rust on the edge (smallest binary, zero GC), Go microservices on k8s, Next.js 15 with React Server Components on the web plane. Connect-Go + Buf for service contracts. NATS JetStream for events. Cilium for service mesh.
+- **Bleeding-edge stack.** Rust on the edge (smallest binary, zero GC), Go microservices on k8s, Next.js 15 with React Server Components on the web plane. Connect-Go + Buf for service contracts. NATS JetStream for events.
 - **Microservices with strict bounded contexts.** Each service owns one bounded context (identity, providers, workloads, anti-abuse, billing, telemetry). No cross-service joins.
-- **Quality is non-negotiable.** WCAG 2.2 AA from day 1. SLOs defined before launch. SOC 2 Type II roadmap.
+- **Quality is non-negotiable.** WCAG 2.2 AA from day 1. SLOs defined before launch.
 - **Strict ticketing discipline.** All work tracked as GitHub Issues on this org. Kanban: `status/in-progress` → `status/uat` → `status/completed`. No untracked work.
 
 ---
@@ -196,4 +195,4 @@ End-state architecture documented. Building toward it. See [`docs/ROADMAP.md`](.
 
 ## License
 
-All source unpublished pending public launch. License TBD (likely AGPL-3.0 for daemon, proprietary for coordinator).
+The source is public. No licence is chosen yet (likely AGPL-3.0 for the daemon, proprietary for the coordinator).

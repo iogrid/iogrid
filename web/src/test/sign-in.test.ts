@@ -9,7 +9,7 @@ import { authConfig, keepSession } from "@/auth.config";
 import { plainAddress } from "@/lib/address";
 import { closedMessage } from "@/lib/closed";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
-import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
+import { apiUrl, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
 import { mailServer } from "@/lib/mail-server";
 import { organizationButton, organizationProviders } from "@/lib/organization";
@@ -480,21 +480,14 @@ describe("the addresses that pages show", () => {
     ]) {
       vi.stubEnv(name, "");
     }
-    vi.stubEnv("PROXY_ENDPOINT", undefined);
     expect(siteUrl()).toBe("https://iogrid.org");
     expect(apiUrl()).toBe("https://api.iogrid.org");
-    expect(proxyEndpoint()).toBe("proxy.iogrid.org:443");
   });
 
   it("are read when they are asked for", () => {
     vi.stubEnv("AUTH_URL", "https://grid.example/api/auth");
     vi.stubEnv("IOGRID_API_URL", "https://api.grid.example/");
-    vi.stubEnv("PROXY_ENDPOINT", "proxy.grid.example:8443");
     expect(siteUrl()).toBe("https://grid.example");
     expect(apiUrl()).toBe("https://api.grid.example");
-    expect(proxyEndpoint()).toBe("proxy.grid.example:8443");
-    // This installation has no proxy.
-    vi.stubEnv("PROXY_ENDPOINT", "");
-    expect(proxyEndpoint()).toBe("");
   });
 });
