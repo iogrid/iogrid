@@ -27,7 +27,7 @@ describe("/install", () => {
     const page = document.createElement("div");
     page.innerHTML = renderToStaticMarkup(<InstallPage />);
     const update = [...page.querySelectorAll("section")].find(
-      (s) => s.querySelector("h2")?.textContent === "Update a machine",
+      (s) => s.querySelector("h2")?.textContent === "Update a Mac or PC",
     );
     const text = update?.textContent?.replace(/\s+/g, " ") ?? "";
     expect(text).toContain("An update never switches on iPhone builds");
