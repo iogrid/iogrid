@@ -153,7 +153,8 @@ const covered = (page: Page, at: "focus" | "end") =>
         const { left, top, width, bottom } = one.getBoundingClientRect();
         if (bottom <= 0) return false; // above what one sees
         const front = document.elementFromPoint(left + width / 2, Math.max(top + 1, bottom - 3));
-        return !front || !(one.contains(front) || front.contains(one));
+        // The strip in which a list runs out belongs to the page itself.
+        return !front || front.matches("main") || !(one.contains(front) || front.contains(one));
       })
       .map((one) => one.textContent || one.id);
   }, at);

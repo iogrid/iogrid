@@ -1720,10 +1720,6 @@
     .has-bar .foot {
       padding-bottom: 20px;
     }
-    /* What the keyboard or a link leads to stops above the bar, and not under it. */
-    html:has(.has-bar) {
-      scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
-    }
     .stage {
       display: block;
       min-height: 0;
@@ -2293,14 +2289,6 @@
     transform: scaleY(0.62);
     transform-origin: 50% 100%;
   }
-  @keyframes said {
-    30% {
-      translate: 7px;
-    }
-    65% {
-      translate: -4px;
-    }
-  }
   @media (prefers-reduced-motion: no-preference) {
     :is(.mistake, .no)[data-asked] {
       animation: said 0.32s var(--move);
@@ -2322,6 +2310,22 @@
       transition: none !important;
       animation: none !important;
     }
+  }
+}
+
+/* On a phone, what the keyboard or a link leads to stops above the bar, and not under it. */
+@media (max-width: 860px) {
+  html:has(.has-bar) {
+    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes said {
+  30% {
+    translate: 7px;
+  }
+  65% {
+    translate: -4px;
   }
 }
 

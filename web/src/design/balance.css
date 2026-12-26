@@ -326,6 +326,9 @@
     height: calc(6.5rem + env(safe-area-inset-bottom));
     background: linear-gradient(transparent, var(--paper) 1.75rem);
   }
+  html:has(main.runs-out) {
+    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* A way that is not open yet keeps its place and the focus. */
