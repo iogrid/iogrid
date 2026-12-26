@@ -170,7 +170,7 @@ test("from the first page: \"Sign in\" leads to Home, and nobody is asked for a 
   // The logo leads there from every page, and the public page has the way back.
   await page.goto(`${grid.webUrl}/macs`);
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
-  await page.getByRole("link", { name: "io Grid, home" }).click();
+  await page.getByRole("link", { name: "io Grid home" }).click();
   await expect(page).toHaveURL(`${grid.webUrl}/home`);
   await page.goto(grid.webUrl);
   await page.getByRole("banner").getByRole("link", { name: "Open ioGrid" }).click();

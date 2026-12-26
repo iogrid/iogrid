@@ -256,7 +256,8 @@ describe("one wallet", () => {
     await passes(0);
     await passes(0);
     expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
-    expect(parts()[1]).toContain("78 GRID more are on their way.");
+    expect(parts()[1]).toContain("8 GRID more are on their way.");
+    expect(parts()[1]).toContain("70 GRID more are not in your balance yet. They come by themselves");
     expect(screen.queryByText("That did not work. Please try again.")).toBeNull();
 
     // And back.
