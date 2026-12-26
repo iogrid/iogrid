@@ -270,7 +270,7 @@ function Orders({ which, onWhich, network }: { which: Which; onWhich: (which: Wh
   const rows = page?.builds ?? [];
   return (
     <Section title="Builds and phones">
-      <div className="chips" role="group" aria-label="Which ones">
+      <div className="chips mt-4" role="group" aria-label="Which ones">
         {STATES.map(({ word, state }) => (
           <Button
             key={word}

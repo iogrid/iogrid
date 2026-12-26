@@ -109,8 +109,8 @@ export default function InstallPage() {
           settings stay. On any other it installs nothing.
         </p>
         <p className="soft mt-3">
-          An update never switches on iPhone builds. A Mac takes part only after a yes of its owner: put <code>IOGRID_IOS_RUNNER=tart</code> in front of sh for
-          yes, <code>IOGRID_IOS_RUNNER=off</code> for no.
+          An update never switches on iPhone builds. A Mac takes part only after a yes of its owner: put <code className="break-words">IOGRID_IOS_RUNNER=tart</code> in front of sh for
+          yes, <code className="break-words">IOGRID_IOS_RUNNER=off</code> for no.
         </p>
         {SYSTEMS.map((s) => (
           <div key={s.id} className="mt-5">

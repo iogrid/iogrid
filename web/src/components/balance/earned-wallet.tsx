@@ -98,13 +98,13 @@ export function EarnedWallet({
     <div id="wallet">
       <Section title="My wallet">
         {!mine ? (
-          <p role="status" className="soft">
+          <p role="status" className="soft mt-3">
             {failed ? "Your wallet does not answer right now. We ask again by ourselves." : "One moment."}
           </p>
         ) : (
           <>
             {wallet ? (
-              <p style={{ maxWidth: "62ch" }}>
+              <p className="mt-3" style={{ maxWidth: "62ch" }}>
                 <b>
                   It ends in <span className="num">{last(wallet.address)}</span>.
                 </b>{" "}
@@ -112,7 +112,7 @@ export function EarnedWallet({
               </p>
             ) : (
               <>
-                <p className="soft" style={{ maxWidth: "62ch" }}>
+                <p className="soft mt-3" style={{ maxWidth: "62ch" }}>
                   {goesTo === "balance"
                     ? "You have none here, and you need none: what your Macs earn comes into your balance. With a wallet you can also send GRID out of ioGrid."
                     : "You have none here yet. Nothing can be sent to you before you connect one."}
