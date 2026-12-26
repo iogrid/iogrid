@@ -19,7 +19,7 @@ const MAC: Row[] = [
   ],
   [
     "What you earn",
-    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. GRID is on a test network and has no value today.`,
+    `${OWNER_MINUTE} a minute. A customer pays ${PRODUCTS.iosBuild.price}, and ${OWNER_SHARE} of it is yours. A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing. GRID is on a test network and has no value today.`,
   ],
   [
     "When it begins",
