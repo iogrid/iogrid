@@ -733,6 +733,82 @@ func TestData_OfADeletedPhone(t *testing.T) {
 	e.stored(p, 0)
 }
 
+// The owner of a workspace deletes his account. His phones go with it, whatever they are doing, and nobody can read their data
+// from that moment on. Nobody else notices anything.
+func TestData_OfAWorkspaceThatIsErased(t *testing.T) {
+	e := newEnv(t)
+	e.places = 5
+	base := e.serve(e.pod())
+	open, closed, deleted, never := e.android(), e.android(), e.android(), e.android()
+	e.closed(closed, base, "his")
+	e.closed(deleted, base, "his, too")
+	if err := e.pod().Delete(bg, ours, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	other := e.make(theirs, e.built(builds.PlatformAndroid, theirs), NewPhone{})
+	d, _, err := e.pod().Open(bg, theirs, other.ID, Choice{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := e.machine(base, d)
+	next.begin().must(t, "begin", 200, "")
+	next.save(1, "somebody else's").must(t, "save", 200, "")
+	m := e.opened(open, base, Choice{})
+	m.save(1, "his, and open").must(t, "save", 200, "")
+
+	e.data.Fail(errors.New("the store is away")) // the keys do not wait for it
+	for range 2 {
+		if err := e.pod().EraseWorkspace(bg, ours); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.data.Fail(nil)
+	if n := one[int](e, `SELECT count(*)::int FROM build_gateway_phones WHERE workspace_id = $1`, ours); n != 0 {
+		t.Errorf("%d of his phones are left, with their keys", n)
+	}
+	if all, err := e.pod().List(bg, ours); err != nil || len(all) != 0 {
+		t.Errorf("%+v, %v", all, err)
+	}
+	if _, err := e.pod().BringBack(bg, ours, deleted.ID); !errors.Is(err, ErrNoPhone) {
+		t.Errorf("brought back: %v", err)
+	}
+	if !m.cancelled() {
+		t.Error("the machine goes on, and the Mac still has his data")
+	}
+	m.save(2, "the end").must(t, "a save after that", 401, "bad_key")
+	m.fetch().must(t, "a fetch after that", 401, "bad_key")
+	e.sweep()
+	for _, p := range []*Phone{open, closed, deleted, never} {
+		e.stored(p, 0)
+	}
+	e.stored(other, 1)
+	next.save(2, "somebody else's, and more").must(t, "the save of somebody else", 200, "")
+}
+
+// The key is sealed with as a file has it, and what is typed from its copy opens the same: the proof of the runbook, 7.6.
+func TestData_TheCopyOfTheKey(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	key := e.dataKey
+	e.dataKey = key + "\n"
+	p := e.android()
+	e.closed(p, base, "sealed with the original")
+	for _, c := range []struct {
+		copied string
+		fits   bool
+	}{{key, true}, {" " + key + "\r\n", true}, {key[1:], false}, {strings.ToUpper(key), false}} {
+		e.dataKey = c.copied
+		if err := e.pod().Fits(bg); (err == nil) != c.fits {
+			t.Errorf("%q: %v", c.copied, err)
+		}
+	}
+	e.dataKey = key
+	base = e.serve(e.pod())
+	if got := e.opened(p, base, Choice{}).fetch(); got.body != "sealed with the original" {
+		t.Errorf("he finds %q", got.body)
+	}
+}
+
 // The setting for the keys is missing or another one, or the data of this platform is not kept any more: rather no phone
 // than an empty one. A phone without any data opens as ever.
 func TestData_NoPhoneStartsWithoutItsData(t *testing.T) {

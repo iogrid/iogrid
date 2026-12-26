@@ -152,6 +152,14 @@ func TestWrapping(t *testing.T) {
 	if _, err := other.open("one", wrapped); err == nil {
 		t.Error("another setting opens the key")
 	}
+	// `openssl rand -hex 32 > file` ends with a line feed, and a password store drops it.
+	written, _ := newWrapping(setting + "\n")
+	if got, err := written.open("one", wrapped); err != nil || !bytes.Equal(got, key) || written.mark != w.mark {
+		t.Errorf("the same text with the end of its line: %v", err)
+	}
+	if _, err := newWrapping(strings.Repeat("x", 31) + "\n"); err == nil || other.mark == w.mark {
+		t.Error("white space counts as key, or two keys have the same mark")
+	}
 	if _, err := w.open("one", nil); err == nil {
 		t.Error("nothing opens")
 	}

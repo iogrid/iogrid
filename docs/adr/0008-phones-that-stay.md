@@ -338,6 +338,7 @@ code: the settings of the store name another one (`docs/RUNBOOKS.md`, 7.6).
 | Who gets what | the workspace pays and owns. The website's session names the person, `gateway-bff` asks whether he is a member, and an owner or admin for everything but looking, `build-gateway` takes the workspace from the path and from no body | |
 | Whose iPhone | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, by default only our own workspace (#865). To others the page offers Android and says so. While Android is off (ADR 0007), it says that new phones are switched off | |
 | Deleted | a mark with a day; after 7 days a sweeper takes the row, and the app goes with the rules for results | |
+| A workspace that is erased | `phones.Service.EraseWorkspace`, once the workspace is closed: every row goes at once, also of phones that are deleted or open, and with it the key of the data (**crypto-shredding**). The files follow within a minute | the 7 days: whoever deletes his account does not want anything back |
 
 ### 11. As built: the data
 

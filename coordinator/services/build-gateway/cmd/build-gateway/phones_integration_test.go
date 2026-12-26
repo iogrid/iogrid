@@ -26,6 +26,7 @@ func TestPhones_AKeyThatDoesNotFit(t *testing.T) {
 	}
 	key := "BUILD_GATEWAY_PHONES_KEY=" + strings.Repeat("k", 32)
 	start("no key", `"data":false`)
+	start("the end of a line and nothing else", `"data":false`, "BUILD_GATEWAY_PHONES_KEY=\n")
 	start("nothing was ever saved", `"data":true`, key)
 
 	db, err := pgx.Connect(context.Background(), os.Getenv("BUILD_GATEWAY_TEST_DATABASE_URL"))

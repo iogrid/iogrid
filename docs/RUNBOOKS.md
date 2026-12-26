@@ -1246,7 +1246,7 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds. From 2 on a workspace, and a person in all his workspaces, has at most one open phone fewer than that, 2 of 3 (`429 too_many_for_workspace`). The demos of his links come on top: they have the number of `_PER_WORKSPACE`.
 4. Android is on (7.7). An iPhone is only for the workspaces of `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, so without Android nobody else can make a phone: the page then says that new phones are switched off, and asks for no file.
 
-An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Wait until `SELECT count(*) FROM build_gateway_demos WHERE saves AND NOT order_done;` says 0: until then phones are being saved, and an older `build-gateway` takes their machines away. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
 
 ```sql
 UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
@@ -1258,20 +1258,36 @@ UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = n
 1. An image of `build-gateway` from a commit that has the folder `demo-device/internal/keep`: the program for the machines comes with it, and an older one saves nothing while the page says that it does. Then `gateway-bff` and the website of the same release.
 2. The edge leads the calls of the machines to `build-gateway`. Proof: `curl -sS -X POST https://build.iogrid.org/v1/phones/00000000000000000000000000000000/openings/1/begin` answers `phones_unavailable`, not `404 page not found`. The time limit of 7.2 holds for a save too.
 3. Room for `BUILD_GATEWAY_PHONES_MAX_STORED_MB` beside the builds, in the quota and on the disk (7.5). **The store is all there is of a phone, and nothing makes a copy of it.** As long as it is `iogrid-minio`, it lies on one disk of one node, and with that disk every phone is empty. Before customers rely on it, take a store that does not hang on one disk (7.1).
-4. The key, made where nobody sees it. **Its copy comes before its first use:** put the file into the password store of whoever runs the service, by hand, and read it back from there.
+4. The key, made where nobody sees it, without the end of a line. **Its copy comes before its first use:** put it into the password store of whoever runs the service, by hand.
 
    ```bash
-   (umask 077; openssl rand -hex 32 > /dev/shm/phones-key)
+   (umask 077; openssl rand -hex 32 | tr -d '\n' > /dev/shm/phones-key)
    kubectl -n iogrid create secret generic build-gateway-phones-key --from-file=BUILD_GATEWAY_PHONES_KEY=/dev/shm/phones-key
    shred -u /dev/shm/phones-key
    ```
 
 5. `kubectl apply` of `deployment.yaml` of `build-gateway`, or its restart where it has the setting already. Proof: its log has `phones in the browser that stay` with `"data":true`, and the call of step 2 answers `bad_key`.
-6. Open a phone, write something, pause it, open it again.
+6. Open a phone, write something, pause it, open it again. Pause it.
+7. **The proof that the copy opens what the original has sealed, before the first customer.** Take the key out of the password store, by hand, into `/dev/shm/phones-key` (`umask 077` first), and put it in the place of the original:
+
+   ```bash
+   kubectl -n iogrid create secret generic build-gateway-phones-key --from-file=BUILD_GATEWAY_PHONES_KEY=/dev/shm/phones-key --dry-run=client -o yaml | kubectl replace -f -
+   shred -u /dev/shm/phones-key
+   kubectl -n iogrid rollout restart deploy/build-gateway
+   ```
+
+   The log has `phones in the browser that stay` with `"data":true` again, and the phone of step 6 opens with what was written in it. From here on the service runs with the copy, so there is no other key that anybody could miss. If the log says `do not fit` instead, the copy is not the key. Nobody has lost anything yet: empty the phone with the statements below, delete the Secret and begin again at step 4.
 
 *Who can read it:* whoever has both the database and this key, so whoever rules `build-gateway` or the cluster. The store alone, or a backup of the database alone, is worth nothing. The owner of the Mac where a phone is open can look into it while it is open.
 
-*Back:* `BUILD_GATEWAY_PHONES_DATA: "off"` and a restart. Nothing is saved any more and nothing is deleted. A phone that has data is refused with `data_unavailable`, and opens as it was when the setting is gone; the others go on without. An older image of `build-gateway` knows nothing of the data and **opens every phone empty**. It does not touch what was saved: with the new image it is there again.
+*Back:* first end what is open, or everybody who has a phone open loses what he does in it from the restart on. The pages say that it was for an update, and each phone is saved. When the second statement says 0, after a quarter of an hour at the most, go on:
+
+```sql
+UPDATE build_gateway_demos SET status = 'ended', reason = 'moving', ended_at = now() WHERE status <> 'ended' AND saves;
+SELECT count(*) FROM build_gateway_demos WHERE saves AND NOT order_done;
+```
+
+Then `BUILD_GATEWAY_PHONES_DATA: "off"` and a restart. Nothing is saved any more and nothing is deleted. A phone that has data is refused with `data_unavailable`, and opens as it was when the setting is gone; the others go on without. An older image of `build-gateway` knows nothing of the data and **opens every phone empty**. It does not touch what was saved: with the new image it is there again.
 
 | In the log of `build-gateway` | What it is |
 |---|---|
@@ -1280,8 +1296,12 @@ UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = n
 | the same, `"why":"other_system"` | the image of that Mac is older than the data: take a newer one there. Until then the phone stays as it is |
 | `the end of an opening is in no save` | somebody has lost up to five minutes, and reads it on his page. `not_sent`: the line of the Mac or the store; `too_large`: a phone with more than a quarter of the share |
 | `the data of a phone cannot be reached` | the store does not answer, see 7.5 |
+| `the store of the phones has nothing of what the database names as saved last` | the database was set back, below |
+| `the store for the data of phones is full, so a phone is not opened` | nobody who has none open gets one, for he could not save it. 7.5: more room |
 
-*The database is set back* to an earlier day: a phone then names a version that was deleted since. Its owner is asked for the version before, and if that is gone too it opens no more. **Only then, and only when he has said so,** or when the key is lost for good, this makes a phone empty that opens again. What it had is deleted within minutes, for good:
+*The database is set back* to an earlier day: a phone that was used since then names a version that was deleted. Its owner is asked for the version before, and if that is gone too it opens no more. **What he saved last still lies in the store**, under `phones/<id of the phone>/`, in files that no row of `build_gateway_phone_files` names, and the key in the row of the phone opens them. No program brings them back yet, and nothing deletes them. The statements below delete that key, and with it the last chance: so ask the developers first.
+
+**Only then, and only when he has said so,** or when the key is lost for good, this makes a phone empty that opens again. What it had is deleted within minutes, for good. *When the key is lost* every phone needs it, so leave out both `WHERE`, then restart `build-gateway`: as long as one of the ten phones that were saved last has the old key, its log says `do not fit`, and nothing is kept for anybody, nor for a phone that is empty already.
 
 ```sql
 UPDATE build_gateway_phones SET version = 0, version_before = 0, data_key = NULL WHERE id = '<id of the phone>';

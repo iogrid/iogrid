@@ -630,6 +630,27 @@ func (s *Service) erase(ctx context.Context, id, link, due string) error {
 	return err
 }
 
+// EraseWorkspace removes all phones of a workspace for good, also those that could still be brought back: its owner deletes his
+// account. What is open ends at once, without a last save. The key of each goes in that moment, so nobody can read any more what
+// the store has, and Sweep deletes that within a minute. Before this call the workspace has to be closed, or somebody makes the
+// next phone meanwhile. After an error it is called again, and where there is no phone it does nothing.
+func (s *Service) EraseWorkspace(ctx context.Context, workspaceID string) error {
+	found, err := s.pool.Query(ctx, `SELECT id, link_id FROM build_gateway_phones WHERE workspace_id = $1 ORDER BY id`, workspaceID)
+	if err != nil {
+		return err
+	}
+	type phone struct{ ID, Link string }
+	all, err := pgx.CollectRows(found, pgx.RowToStructByPos[phone])
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, p := range all {
+		failed = errors.Join(failed, s.erase(ctx, p.ID, p.Link, `true`))
+	}
+	return failed
+}
+
 // longGone is what the table says of a phone whose days to be brought back are over.
 var longGone = fmt.Sprintf(`deleted_at < now() - interval '%d seconds'`, int(KeepDeleted.Seconds()))
 
