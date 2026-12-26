@@ -1383,8 +1383,7 @@ async fn a_vm_that_ends_without_a_word_says_how() {
         let says = || service.last_poll().contains("&cannot_build=the+");
         wait_for("the reason in the question", says).await;
         assert!(!service.last_poll().contains("&images="));
-        let state = program.state.lock().unwrap().clone();
-        assert!(state.starts_with("cannot build: the "), "{state}");
+        program.says("cannot build: the ").await;
     }
 }
 
