@@ -155,6 +155,8 @@ function Money({
   const soFar = today && sums ? notBooked(today.running, sums.share, today.builds) : 0;
   const line = runningNow(running, sums?.share);
   const earned = today ? Number(earnedSince(today.builds, today.midnight)) + soFar : null;
+  // With what is not booked yet, as today's sum. The two come from two calls: never less than today.
+  const inAll = sums ? Math.max(Number(sums.earned.amount) + soFar, earned ?? 0) : 0;
   // A phone of a customer that runs has earned, or does so any moment.
   const nothing =
     today && earned === 0 && running.every((r) => r.own)
@@ -164,6 +166,8 @@ function Money({
 
   return (
     <>
+      {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatsCard
           label={soFar > 0 ? "Earned today, so far" : "Earned today"}
@@ -179,8 +183,13 @@ function Money({
         />
         <StatsCard
           label="Earned in all"
-          value={sums ? formatLedgerGrid(sums.earned.amount) : "—"}
-          hint={sums ? countOf(sums.earned.builds) : undefined}
+          value={sums ? formatLedgerGrid(String(inAll)) : "—"}
+          hint={
+            sums
+              ? countOf(sums.earned.builds) +
+                (soFar > 0 ? `, and ${formatLedgerGrid(String(soFar))} not booked yet` : "")
+              : undefined
+          }
         />
         <StatsCard
           label="Not paid out yet"
@@ -193,8 +202,6 @@ function Money({
           hint={sums ? countOf(sums.paid.builds) : undefined}
         />
       </div>
-
-      {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
 
       <section className="space-y-3 text-sm">
         {nothing ? (
