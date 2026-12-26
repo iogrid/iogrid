@@ -293,8 +293,8 @@ protection (the owner of the Mac has that key).
 
 ### 6. What people see
 
-**"My phones"**, a page of the signed-in customer: one card for each phone with name, kind, state in words ("paused, saved today 14:05"), size, minutes
-this month, and who is in it.
+**"My phones"** (`/phones`), a page of whoever is signed in: each phone is a picture of a phone with its apps, its name, its state in words and one button.
+All about one phone stands at `/phones/<id>`: its apps, what it keeps and what that costs, its name, and "Delete". A new one is made at `/phones/new`.
 
 | Action | |
 |---|---|
@@ -303,8 +303,9 @@ this month, and who is in it.
 | **Pause** | saves and lets the Mac go. Closing the page does not: the phone goes on, and the page says that it uses tokens |
 | **Rename, delete, bring back** | delete asks once and names the 7 days |
 | **Let somebody in** | *into this phone*, with my apps and sign-ins, with an end or without; or *a fresh phone for each visitor*, today's link of ADR 0006, which never holds any data of mine |
-| **Its apps** | the card has all of them. "Add an app": a file from his device or one that is here; a newer version of one that he has takes its place, and its data stays. "Remove" asks once, and its data goes with it |
-| **In the phone** | its home screen first, and no app by itself. "Home", and "Back" on an Android phone, stand in the menu |
+| **Its apps** | the page of the phone has all of them. "Bring an app": a file from his device or one that is here; a newer version of one that he has takes its place, and its data stays. "Take it off" asks once, and its data goes with it |
+| **In the phone** | its home screen first, and no app by itself. "All its apps", and "Back" on an Android phone, stand in the menu, or beside the phone on a wide page |
+| **Without GRID** | one button pays with Ping, and then the phone opens by itself. The browser keeps the number of the order, and our service says whether it is paid |
 
 After the first start nobody is asked anything. The phone is called "My iPhone" or "My Android phone" until he calls it something else, and stays. Whoever opens a link without an account has a temporary
 phone, as today.

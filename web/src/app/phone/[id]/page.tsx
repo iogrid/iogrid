@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 
-import { VisitorPage } from "@/components/visitor-page";
 import { buildUrl } from "@/lib/hosts";
 import { signedIn } from "@/lib/signed-in";
 
@@ -33,8 +32,9 @@ export default async function PhonePage({ params, searchParams }: Props) {
   const workspace = typeof query.workspace === "string" ? query.workspace : "";
   await signedIn(`/phone/${id}?${new URLSearchParams({ workspace })}`);
   return (
-    <VisitorPage>
+    // Nothing of a website stands around it: it is the phone, or one thing that he has to know.
+    <main id="page" className="io own1">
       <OwnPhone buildUrl={buildUrl()} id={id} workspace={workspace} />
-    </VisitorPage>
+    </main>
   );
 }

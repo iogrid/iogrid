@@ -107,7 +107,7 @@ fn status_from_slug(s: &str) -> i32 {
 }
 
 /// Map the daemon's scheduler-state slug (e.g. `"active"`,
-/// `"paused_bandwidth_cap"`) to the proto enum the coordinator expects.
+/// `"paused_bandwidth_cap"`, see `state_slug`) to the proto enum the coordinator expects.
 fn scheduler_state_from_slug(s: &str) -> i32 {
     use provv1::SchedulerState as S;
     let v = match s {
@@ -117,7 +117,9 @@ fn scheduler_state_from_slug(s: &str) -> i32 {
         "paused_memory_cap" => S::PausedMemoryCap,
         "paused_outside_calendar" => S::PausedOutsideCalendar,
         "paused_user_active" => S::PausedUserActive,
-        "paused_operations" => S::PausedOperations,
+        "paused_operations_pause" => S::PausedOperations,
+        // The enum has no value for the pause that the owner has set at the machine itself.
+        "paused_manually_paused" => S::Unspecified,
         _ => S::Unspecified,
     };
     v as i32
@@ -520,6 +522,50 @@ mod payload_tests {
                 host_macos_version, ..
             } => assert_eq!(host_macos_version, 15),
             other => panic!("expected DaemonHello, got {other:?}"),
+        }
+    }
+
+    /// What the service hears for each reason, by the way that a heartbeat goes. A new reason does not
+    /// compile before it stands here.
+    #[test]
+    fn every_pause_has_its_own_value() {
+        use iogrid_scheduler::{PauseReason as R, State};
+        use provv1::SchedulerState as S;
+        let expected = |reason: &R| match reason {
+            R::BandwidthCapReached => (S::PausedBandwidthCap, Some(R::CpuCapReached)),
+            R::CpuCapReached => (S::PausedCpuCap, Some(R::MemoryCapReached)),
+            R::MemoryCapReached => (S::PausedMemoryCap, Some(R::OutsideCalendarWindow)),
+            R::OutsideCalendarWindow => (S::PausedOutsideCalendar, Some(R::UserActive)),
+            R::UserActive => (S::PausedUserActive, Some(R::OperationsPause)),
+            R::OperationsPause => (S::PausedOperations, Some(R::ManuallyPaused)),
+            // The only one without a value of its own.
+            R::ManuallyPaused => (S::Unspecified, None),
+        };
+        let heard = |state: &State| {
+            heartbeat_to_pb(&Heartbeat {
+                provider_id: String::new(),
+                state: crate::state_slug(state),
+                cpu_pct: 0,
+                memory_pct: 0,
+                idle_secs: 0,
+                bandwidth_bytes_this_month: 0,
+                sequence: 1,
+                emitted_at: String::new(),
+            })
+            .state()
+        };
+        assert_eq!(heard(&State::Active), S::Active);
+        let mut seen = vec![S::Active];
+        let mut next = Some(R::BandwidthCapReached);
+        while let Some(reason) = next {
+            let (value, then) = expected(&reason);
+            assert_eq!(heard(&State::Paused(reason.clone())), value, "{reason:?}");
+            seen.push(value);
+            next = then;
+        }
+        // And no value of the enum is one that nobody sends.
+        for value in (0..).map_while(|n| S::try_from(n).ok()) {
+            assert!(seen.contains(&value), "{value:?}");
         }
     }
 }

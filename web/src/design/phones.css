@@ -1,0 +1,863 @@
+/*
+ * What only the pages of the phones need (src/components/phones, src/app/phone): the cards, which phone it
+ * shall be, one phone, the colour that rises, the open phone, and what is said when one does not run. As in
+ * design.css everything stands below `.io`, and the values are its own.
+ */
+
+:where(.io) {
+  /* my phones */
+  .few {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 5.25rem;
+    align-items: start;
+  }
+  .few .apps {
+    margin-top: 2.125rem;
+  }
+  .few h2 {
+    font-size: 1.75rem;
+  }
+  .phones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2.25rem 2.375rem;
+    margin-top: 2.125rem;
+  }
+  .pbig {
+    display: flex;
+    flex-direction: column;
+    width: 10.75rem;
+  }
+  .pbig .ph {
+    font-size: calc(10.75rem / 39);
+  }
+  .phones.many .pbig {
+    width: 8.3rem;
+  }
+  .phones.many .pbig .ph {
+    font-size: calc(8.3rem / 39);
+  }
+  .pbig > .pic {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .pbig .n {
+    font: 600 1.125rem/1.25 var(--fd);
+    margin-top: 0.875rem;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .pbig .s {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    color: var(--soft);
+    margin-bottom: 0.75rem;
+  }
+  .low1 {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--fg);
+  }
+  .pbig .btn {
+    padding: 0 0.375rem;
+  }
+  .pbig .txt {
+    justify-content: center;
+    text-align: center;
+  }
+  .plist .th {
+    display: block;
+    flex: none;
+    width: 3.875rem;
+    height: 3.875rem;
+    overflow: hidden;
+    border-radius: 0.625rem 0.625rem 0 0;
+    color: inherit;
+    padding: 2px 2px 0;
+  }
+  .plist .th .ph {
+    font-size: calc((3.875rem - 4px) / 39);
+  }
+  .plist .w a {
+    font: 600 1.0938rem/1.3 var(--fd);
+  }
+  .gph {
+    flex: none;
+    display: block;
+  }
+  .gph .ph {
+    font-size: 0.72px;
+  }
+
+  /* which phone */
+  .npg {
+    grid-template-columns: auto 1fr;
+    gap: 1.75rem 5.25rem;
+    margin-top: 1.875rem;
+    align-items: center;
+  }
+  .npr {
+    display: grid;
+    gap: 1.125rem;
+  }
+  .npr > * {
+    min-width: 0;
+  }
+  /* What decides is in balance.css. Here a computer says too what he has and what it costs. */
+  .npr .decide .dl {
+    display: flex;
+  }
+  .npr .decide .btn {
+    width: 100%;
+  }
+  .kinds {
+    display: flex;
+    gap: 1.625rem;
+  }
+  .kind {
+    position: relative;
+    display: block;
+  }
+  .kind input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .kind > span {
+    display: block;
+    padding: 1.25rem 1.25rem 1.125rem;
+    border-radius: 2rem;
+    box-shadow: inset 0 0 0 1.5px transparent;
+  }
+  .kind .kp {
+    display: block;
+  }
+  .kind .kp .ph {
+    font-size: 4.1px;
+  }
+  .kind b {
+    display: block;
+    font: 700 1.5rem/1.1 var(--fd);
+    letter-spacing: -0.02em;
+    margin-top: 1.125rem;
+  }
+  .kind small {
+    font-size: 0.9688rem;
+    color: var(--soft);
+  }
+  .kind input:checked + span {
+    box-shadow: inset 0 0 0 3px var(--fg);
+  }
+  .kind input:focus-visible + span {
+    outline: 3px solid var(--fg);
+    outline-offset: 3px;
+  }
+  .kind input:disabled {
+    cursor: default;
+  }
+  .kind input:disabled + span .ph {
+    opacity: 0.5;
+  }
+  .appl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 18px;
+    min-height: 54px;
+  }
+  .appl .w {
+    overflow-wrap: anywhere;
+  }
+  .appl.over {
+    outline: 2px dashed var(--fg);
+    outline-offset: 8px;
+    border-radius: 1rem;
+  }
+  .refuse {
+    border-radius: 1.25rem;
+    padding: 1rem 1.125rem 1.125rem;
+    background: var(--card);
+    color: var(--ink);
+    --soft: var(--muted-foreground);
+    box-shadow: inset 0 0 0 2px var(--bad);
+    overflow-wrap: anywhere;
+  }
+  .refuse > b {
+    color: var(--bad);
+  }
+  .refuse > p {
+    margin: 0.25rem 0 0.75rem;
+  }
+  .refuse > p:last-child {
+    margin-bottom: 0;
+  }
+  .field .refuse .btn {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .field .refuse .btn.line {
+    background: transparent;
+    color: inherit;
+    box-shadow: inset 0 0 0 1.5px currentColor;
+  }
+  .ownl {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+  }
+  .gob {
+    display: grid;
+    gap: 0.75rem;
+    max-width: 29.375rem;
+  }
+  .plainf {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  /* one phone, about it */
+  .phd {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4.5rem;
+    align-items: start;
+    margin-top: 0.5rem;
+  }
+  .phd > .big .ph {
+    font-size: 5px;
+  }
+  .phd h2 {
+    margin-top: 2.375rem;
+  }
+
+  /* it opens: the colour climbs, and the words change colour exactly at its edge */
+  .rise {
+    position: relative;
+    height: 100%;
+    min-height: min(37.5rem, 100svh);
+    overflow: hidden;
+  }
+  .rl {
+    position: absolute;
+    inset: 0;
+    padding: 0 max(var(--pad), calc((100vw - 73rem) / 2));
+    display: grid;
+    align-items: center;
+  }
+  .rl .rt {
+    max-width: 35rem;
+    padding: 6rem 0 7.25rem;
+  }
+  .rl .logo {
+    position: absolute;
+    top: 1rem;
+    left: var(--pad);
+  }
+  .rl.up {
+    clip-path: inset(calc(100% - var(--rise, 0%)) 0 0 0);
+  }
+  .rn {
+    display: flex;
+    align-items: baseline;
+    gap: 0.875rem;
+  }
+  .rn .num {
+    font-size: clamp(6.75rem, 15vw, 11.875rem);
+  }
+  .ru {
+    font: 600 1.625rem/1 var(--fd);
+    letter-spacing: -0.02em;
+  }
+  .rise .rh {
+    font: 700 clamp(1.75rem, 3vw, 2.5rem)/1.1 var(--fd);
+    letter-spacing: -0.026em;
+    margin-top: 0.875rem;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    outline: none;
+  }
+  .rl .steps {
+    margin-top: 1.875rem;
+  }
+  .rl .steps li {
+    font-size: 1.125rem;
+  }
+  .rl .note {
+    margin-top: 1.625rem;
+    color: var(--soft);
+  }
+  .rp {
+    position: absolute;
+    right: max(var(--pad), calc((100vw - 68.75rem) / 2));
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .rp .ph {
+    font-size: min(7.4px, calc((100svh - 130px) / 80));
+    box-shadow: 0 0 0 0.22em rgba(255, 255, 255, 0.4);
+  }
+  .rb {
+    position: absolute;
+    left: max(var(--pad), calc((100vw - 73rem) / 2));
+    bottom: 2.375rem;
+  }
+  .btn.w1 {
+    background: #0B3B47;
+    color: #fff;
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+  }
+
+  /* a phone is open. `only`: nothing but the phone, `under` and `beside`: one line where the picture leaves room, `cols`: it has the whole page */
+  .ph1 {
+    position: absolute;
+    inset: 0;
+    user-select: none;
+  }
+  .ph1 .hold {
+    position: absolute;
+    inset: 0;
+    container-type: size;
+  }
+  .ph1.under .hold {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom));
+  }
+  .ph1.beside .hold {
+    right: calc(6.5rem + env(safe-area-inset-right));
+  }
+  .ph1.cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: clamp(1.75rem, 4vw, 3.5rem);
+    align-items: center;
+    padding: 0 var(--pad);
+  }
+  .ph1.cols .hold {
+    position: relative;
+    inset: auto;
+    width: calc(100dvh * var(--glass, 0.46));
+    height: 100dvh;
+    /* The two sides of the phone. Above and below there is no room for it: that belongs to the picture. */
+    box-shadow: 11px 0 0 #0B0C12, -11px 0 0 #0B0C12, 13px 0 0 rgba(255, 255, 255, 0.4), -13px 0 0 rgba(255, 255, 255, 0.4);
+  }
+  .ph1 .s1 {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.25rem;
+    padding: 1.75rem 0;
+    min-width: 0;
+  }
+  .ph1 .s1 h1 {
+    font-size: clamp(1.875rem, 3vw, 2.625rem);
+    margin-top: auto;
+    overflow-wrap: anywhere;
+    outline: none;
+  }
+  .ph1 .cbox {
+    margin-bottom: auto;
+  }
+  .cbox .cost {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+  }
+  .cbox .cost .num {
+    font-size: clamp(4rem, 9vw, 7.75rem);
+  }
+  .ph1.turned .cbox .cost .num {
+    font-size: 3.875rem;
+  }
+  .ctl {
+    max-width: 18.125rem;
+    display: grid;
+    gap: 0.875rem;
+    justify-items: start;
+  }
+  .quiet {
+    border-top: 1px solid var(--line);
+    margin-top: 0.625rem;
+    width: 100%;
+  }
+  .quiet li {
+    border-bottom: 1px solid var(--line);
+  }
+  .quiet :is(a, button) {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 3.125rem;
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    font: 600 1.0312rem/1.2 var(--fd);
+    text-decoration: none;
+    color: inherit;
+  }
+  .quiet :is(a, button):hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+  }
+  .quiet :disabled {
+    opacity: 0.5;
+  }
+  .quiet small {
+    display: block;
+    font: 400 0.9062rem/1.35 var(--fs);
+    color: var(--soft);
+  }
+  .quiet .ent {
+    position: relative;
+    padding: 0.625rem 0;
+  }
+  .quiet .ent :is(a, button) {
+    min-height: 0;
+  }
+  .quiet .ent :is(a, button)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .quiet .ent :is(a, button):focus-visible {
+    outline: 0;
+  }
+  .quiet .ent :is(a, button):focus-visible::after {
+    outline: 3px solid var(--focus, var(--o));
+    border-radius: 10px;
+  }
+  .quiet .ent:has(:disabled) small {
+    opacity: 0.5;
+  }
+  .thinw {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0 0.75rem calc(0.625rem + env(safe-area-inset-bottom));
+  }
+  .thin {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 3.5rem;
+  }
+  .thin .tx {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.2;
+  }
+  .thin .tx b {
+    display: block;
+    font: 600 1.0312rem/1.2 var(--fd);
+  }
+  .thin .tx small {
+    font-size: 0.875rem;
+    color: var(--soft);
+  }
+  .gohome {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--edge);
+  }
+  .gohome svg {
+    height: 1.0625rem;
+    width: auto;
+  }
+  .mr {
+    min-height: 2.75rem;
+    background: none;
+    border: 0;
+    padding: 0 0.5rem;
+    color: inherit;
+    font: 600 1rem/1 var(--fd);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+  }
+  .beside .thinw {
+    left: auto;
+    top: 0;
+    width: calc(6.5rem + env(safe-area-inset-right));
+    padding: 0.625rem calc(0.625rem + env(safe-area-inset-right)) 0.625rem 0;
+  }
+  .beside .thin {
+    flex-direction: column;
+    height: 100%;
+    justify-content: space-between;
+    text-align: center;
+  }
+  .beside .thin .tx {
+    flex: none;
+  }
+  .beside .thin .btn {
+    padding: 0 0.875rem;
+  }
+  .lowl {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    background: #fff;
+    color: #0E1A1E;
+    border-radius: 1.375rem;
+    padding: 1.125rem 1.25rem;
+    max-width: 20.625rem;
+  }
+  .lowl.flat {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    max-width: none;
+    padding: 0.6875rem 0.5rem 0.6875rem 1rem;
+    font-size: 0.9688rem;
+    line-height: 1.3;
+  }
+  .lowl .btn,
+  .field .lowl .btn {
+    background: #0E1A1E;
+    color: #fff;
+    flex: none;
+  }
+
+  /* what he has to know now, over the picture */
+  .over1 {
+    position: absolute;
+    inset: 0 0 auto;
+    margin: 0 auto;
+    max-width: 28rem;
+    padding: env(safe-area-inset-top) 0.75rem 0;
+    pointer-events: none;
+    display: grid;
+    gap: 0.625rem;
+  }
+  .over1 > * {
+    pointer-events: auto;
+  }
+  .over1 > .note1 {
+    margin-top: 0.75rem;
+    background: var(--card);
+    color: var(--ink);
+    border-radius: 1.25rem;
+    padding: 0.875rem 1.125rem;
+    font-size: 0.9688rem;
+    line-height: 1.4;
+    box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(3, 16, 20, 0.28);
+  }
+  .over1 .btn {
+    margin-top: 0.75rem;
+  }
+  .over1 .lowl {
+    margin-top: 0.75rem;
+    box-shadow: 0 10px 30px rgba(3, 16, 20, 0.28);
+  }
+  .over1 .lowl .btn {
+    margin-top: 0;
+  }
+  .xx {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+    color: inherit;
+  }
+  .xx svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  .sheet .quiet {
+    margin-top: 1rem;
+  }
+  .sheet .have1 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 0.25rem;
+  }
+  .sheet .have1 .txt {
+    flex: none;
+  }
+  .sheet.menu {
+    padding: 1.375rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom));
+  }
+  .sheet.menu .foot1 {
+    position: sticky;
+    bottom: calc(-1.25rem - env(safe-area-inset-bottom));
+    background: var(--card);
+    margin: 1rem -1.5rem calc(-1.25rem - env(safe-area-inset-bottom));
+    padding: 0.875rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 0.625rem;
+  }
+
+  /* one thing went wrong, or nothing runs: what happened, what is safe, one button */
+  .msgp {
+    display: grid;
+    overflow: hidden;
+    padding-bottom: 0;
+    min-height: 100svh;
+  }
+  .msgp .in1 {
+    width: 100%;
+    height: 100%;
+  }
+  .msgp h1 {
+    overflow-wrap: anywhere;
+    outline: none;
+  }
+  .msgp .pbar {
+    margin-top: 1.625rem;
+    max-width: 26.25rem;
+  }
+  .mpic {
+    justify-self: center;
+    align-self: end;
+  }
+  .cp1 {
+    overflow: hidden;
+    border-radius: 2.125rem 2.125rem 0 0;
+  }
+  .mpic .cp1 {
+    height: min(35rem, 66svh);
+    padding: 0.25rem 0.25rem 0;
+  }
+  .mpic .ph {
+    font-size: 7.6px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .rl.up {
+      transition: clip-path 1s linear;
+    }
+  }
+
+  @media (min-width: 861px) {
+    .npr .decide {
+      margin-top: 0.25rem;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .phones {
+      gap: 1.625rem 0.875rem;
+      margin-top: 1.5rem;
+    }
+    .pbig {
+      width: 9.5rem;
+    }
+    .pbig .ph {
+      font-size: calc(9.5rem / 39);
+    }
+    .phd {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .phd > .big {
+      display: none;
+    }
+    .few {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.25rem;
+    }
+    .plist {
+      margin-top: 1.25rem;
+    }
+    .plist > li {
+      padding: 0.75rem 0;
+    }
+    .npg {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.125rem;
+      margin-top: 1.25rem;
+    }
+    .kinds {
+      gap: 0.625rem;
+    }
+    .kind {
+      flex: 1;
+    }
+    .kind > span {
+      padding: 1rem 0.875rem 0.875rem;
+      border-radius: 1.625rem;
+      display: grid;
+      justify-items: center;
+      text-align: center;
+    }
+    .kind b {
+      font-size: 1.3125rem;
+      margin-top: 0.625rem;
+    }
+    .kind .kp {
+      height: 7.75rem;
+      overflow: hidden;
+      padding: 3px 3px 0;
+      border-radius: 1rem 1rem 0 0;
+    }
+    .kind .kp .ph {
+      font-size: 3.1px;
+    }
+    .rl {
+      align-items: start;
+    }
+    .rl .rt {
+      padding: calc(4.375rem + env(safe-area-inset-top)) 0 0;
+    }
+    .rl .logo {
+      top: calc(0.5rem + env(safe-area-inset-top));
+      left: 1.25rem;
+    }
+    .rn .num {
+      font-size: 7.375rem;
+    }
+    .rl .steps {
+      margin-top: 1.125rem;
+      gap: 0.5625rem;
+    }
+    .rl .steps li {
+      font-size: 1.0625rem;
+    }
+    .rl .note {
+      margin-top: 1rem;
+      font-size: 0.9688rem;
+      max-width: 14.375rem;
+    }
+    .rp {
+      right: 20px;
+      top: auto;
+      bottom: calc(96px + env(safe-area-inset-bottom));
+      transform: none;
+    }
+    .rp .ph {
+      font-size: clamp(2px, calc((100svh - 575px) / 80), 4px);
+    }
+    .rb {
+      left: 1.25rem;
+      right: 1.25rem;
+      bottom: calc(1.125rem + env(safe-area-inset-bottom));
+    }
+    .rb .btn {
+      flex: 1 1 auto;
+    }
+    .msgp .in1 {
+      grid-template-rows: auto 1fr;
+      align-items: start;
+    }
+    .mpic .cp1 {
+      height: min(25rem, 46svh);
+    }
+    .mpic .ph {
+      font-size: 6px;
+    }
+  }
+
+  @media (min-width: 861px) and (max-width: 1160px) {
+    .npg {
+      gap: 1.75rem 2.75rem;
+    }
+    .phd {
+      gap: 2.75rem;
+    }
+    .few {
+      gap: 2.75rem;
+    }
+  }
+
+  /* a low screen: the number, the name, the one step that runs, the button */
+  @media (max-width: 860px) and (max-height: 37.5em) {
+    .rise .rp {
+      display: none;
+    }
+    .rl .steps li:not(.z) {
+      display: none;
+    }
+    .rl .rt {
+      padding-top: 3.5rem;
+    }
+    .rn .num {
+      font-size: 5.5rem;
+    }
+    .rl .note {
+      max-width: none;
+    }
+    .mpic .cp1 {
+      height: 34svh;
+    }
+  }
+  @media (max-height: 30em) and (orientation: landscape) {
+    .rl {
+      align-items: start;
+    }
+    .rl .rt {
+      padding: 3.75rem 0 0;
+    }
+    .rn .num {
+      font-size: 4.75rem;
+    }
+    .rise .rh {
+      font-size: 1.375rem;
+      margin-top: 0.25rem;
+    }
+    .rl .steps {
+      margin-top: 0.75rem;
+    }
+    .rl .steps li:not(.z) {
+      display: none;
+    }
+    .rl .note {
+      margin-top: 0.5rem;
+    }
+    .rb {
+      bottom: 1rem;
+    }
+    .mpic {
+      display: none;
+    }
+  }
+  @media (max-width: 350px) {
+    .rl .note {
+      max-width: 11.25rem;
+    }
+    .rn .num {
+      font-size: 5.75rem;
+    }
+    .kind .kp .ph {
+      font-size: 2.2px;
+    }
+  }
+}
+
+/* The line at the top, over the dark of an open phone. */
+body:has(#page > .head.night.on) .top {
+  color: #FFFFFF;
+}
+
+/* Around the picture is the colour of the page, where that has columns: nothing is left beside it. */
+.ph1.cols [data-glass] {
+  background: transparent !important;
+}
+
+/* The page of a phone is the phone and nothing else, and what it says fills the screen. */
+.own1 {
+  min-height: 100dvh;
+  background: var(--night-pale);
+}

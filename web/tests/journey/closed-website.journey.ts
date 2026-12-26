@@ -77,7 +77,7 @@ const signedOut = async (page: Page) => {
   // With a cookie from before, the page itself leads away, and names itself.
   await page.goto(`${grid.webUrl}/balance`);
   await expect(page).toHaveURL(/\/in\?to=%2Fbalance$/);
-  await expect(page.getByTestId("buy-tokens")).toHaveCount(0);
+  await expect(page.getByTestId("balance")).toHaveCount(0);
   for (const at of ["home", "macs", "macs/new/get", "phones", "builds", "you"]) {
     await page.goto(`${grid.webUrl}/${at}`);
     await expect(page).toHaveURL(new RegExp(`/in\\?to=%2F${at.replaceAll("/", "%2F")}$`));
@@ -228,12 +228,13 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
 
 test("who is invited buys tokens, with nothing but the ready link", async () => {
   await agent.goto(`${grid.webUrl}/balance`);
+  await agent.getByTestId("balance").getByRole("link", { name: "Buy GRID" }).click();
   await agent.getByLabel(/How many GRID/).fill("10");
   await agent.keyboard.press("Enter");
   await agent.waitForURL(`${grid.ping.url}/pay/*`);
   await agent.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(agent.getByTestId("returned")).toContainText("10 GRID were added");
-  await expect(agent.getByTestId("available")).toHaveText("10 GRID");
+  await expect(agent.getByTestId("returned")).toContainText("10 GRID are here.");
+  await expect(agent.getByTestId("available")).toHaveText("10");
   expect(await inside("billing", (sql) => sql`SELECT workspace_id FROM topup`)).toEqual(
     (await workspacesOf(AGENT)).map(({ id }) => ({ workspace_id: id })),
   );

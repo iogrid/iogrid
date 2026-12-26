@@ -9,5 +9,5 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: "list",
   // The whole browser: the small one that Playwright takes by itself never keeps a screen on.
-  use: { channel: "chromium", trace: "retain-on-failure" },
+  use: { channel: "chromium", actionTimeout: 15_000, trace: "retain-on-failure" },
 });

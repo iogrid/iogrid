@@ -201,7 +201,7 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.
 - **A link** can be the address of a web page here: `hello` says `"browser":true`, and iOS or Android opens it as if its owner had tapped it. A phone that is locked to
   its app says nothing and refuses it. `env WHOLE=1 WEB=1 bash stay.sh` of `try/stay` tries that on a real phone, together with a long address that is pasted into the
-  browser; against a real one it has not run yet.
+  browser. With iOS 26.5 the link has opened Safari and was asked for whole (26 December 2026); the pasted address, and Android, are not proven yet.
 - **At the end of an iPhone** the home screen comes to the front and iOS is asked, by its own log, which apps still run: the last one gets the time to write down what it has,
   as on a phone in the hand. That log is read from before the owner gets the phone, or an app that he opened first would be missed.
 
@@ -218,7 +218,7 @@ their phone.
   the service hears `done`. Touched or not: an app that starts may renew its sign-in, and the old one is then worth nothing.
   - Many apps write only when they leave the glass, some ask for more time for that, and on a busy Mac iOS told an app 5 s late that it has left.
     So no fixed time is right, and the phone says itself when the app is at rest: iOS in its log (`Suspending task.`, for the app's process), Android
-    in its list of activities (`STOPPED`). When that does not come within a minute, or 30 s with Android, the log says what may be missing.
+    in its list of activities (`STOPPED`). When that does not come within a minute, or 30 s with Android, the log says what may be missing. On the phone of its owner that goes for all apps that were on the glass. Those of iOS itself get 10 s at most, and one that iOS never shows to a person (`SBAppTags`: `hidden`) none: iOS says of the program that draws the widgets, too, that it is in the foreground.
   - On a busy Mac an iPhone was off before iOS had written the settings of the last seconds down. So the app ends next, then iOS has to write
     them, and we wait for it.
   - iOS's keeper of settings (`cfprefsd`) does not always write when it is told to end: seen twice on real Macs, once in 94 rounds of a trial. So

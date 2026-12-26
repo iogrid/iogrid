@@ -2,6 +2,7 @@
 export * from "./amount";
 export * from "./button";
 export * from "./choice";
+export * from "./decide";
 export * from "./drawings";
 export * from "./field";
 export * from "./frame";
@@ -13,3 +14,4 @@ export * from "./rows";
 export * from "./sheet";
 export * from "./small";
 export * from "./stage";
+export * from "./still";

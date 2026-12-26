@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { Frame } from "@/components/layout/frame";
+import { BackToPhone } from "@/components/phones/back-to-phone";
 import { Skip, TopLine } from "@/design";
 import { auth } from "@/lib/auth";
 
@@ -24,5 +25,10 @@ export default async function MineLayout({ children }: { children: React.ReactNo
       </>
     );
   }
-  return <Frame me={user.name || user.email || "You"}>{children}</Frame>;
+  return (
+    <Frame me={user.name || user.email || "You"}>
+      <BackToPhone />
+      {children}
+    </Frame>
+  );
 }

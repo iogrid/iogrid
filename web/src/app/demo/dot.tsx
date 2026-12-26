@@ -34,6 +34,7 @@ export function Dot({ shape, spot, onSpot, onOpen }: Props) {
       type="button"
       aria-haspopup="dialog"
       aria-label="Menu"
+      data-out=""
       style={{ left: at.x, top: at.y }}
       className="absolute flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring"
       onPointerDown={(e) => {

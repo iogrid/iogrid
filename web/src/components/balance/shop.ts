@@ -225,3 +225,19 @@ export function useShop(workspace: string) {
   }, [workspace, back, asked]);
   return { shop, back, failed, sure, again };
 }
+
+const NAMES: Record<State, string> = {
+  waiting: "Not paid yet",
+  checking: "On its way to you",
+  added: "In your balance",
+  taken_back: "Taken back",
+  expired: "Not paid in time",
+  given_up: "Cancelled",
+  help: "We look at it",
+  closed: "Closed",
+};
+
+export const nameOf = (t: TopUp) => NAMES[t.state] ?? NAMES.help;
+
+/** Somebody still has to do something about it: its buyer, Ping or one of us. */
+export const isOpen = (t: TopUp) => onItsWay(t) || nameOf(t) === NAMES.help;

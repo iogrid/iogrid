@@ -1,0 +1,339 @@
+/*
+ * The balance and the pages where one thing is decided: buying, sending, a receipt.
+ * Same rules as design.css: values come from there, nothing here names a colour of its own.
+ */
+:where(.io) {
+  /* A number as large as its place allows: --w is its width in figures, --most the largest it may be. */
+  .fit {
+    display: inline-block;
+    white-space: nowrap;
+    font-size: min(var(--most, 8.625rem), calc(var(--room, 20rem) / var(--w, 1.75)));
+  }
+
+  /* What is decided: on a phone it stands fixed at the lower edge, with the price above the button. */
+  .decide {
+    margin-top: 1.25rem;
+  }
+  .dl {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.125rem 1rem;
+    margin-bottom: 0.625rem;
+    font-size: 0.9688rem;
+    color: var(--soft);
+  }
+  .dl b {
+    color: var(--fg, var(--ink));
+  }
+
+  /* One number is the sum of two. */
+  .eqs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem 1.625rem;
+  }
+  .eqn .num {
+    display: block;
+    --most: clamp(3.625rem, 6.4vw, 5.25rem);
+    --room: 16rem;
+  }
+  .eqn.a .num {
+    --most: clamp(7.375rem, 15vw, 12.25rem);
+    --room: min(100vw - 2 * var(--pad), 44rem);
+  }
+  .eqn .lb {
+    display: block;
+    margin-top: 0.75rem;
+    font-size: 1.0625rem;
+    color: var(--soft);
+  }
+  .eqn.a .lb {
+    color: var(--ink);
+    font: 600 1.25rem/1.3 var(--fd);
+  }
+  .sg {
+    padding-bottom: 2.75rem;
+    font: 600 2.75rem/1 var(--fd);
+    color: var(--soft);
+  }
+
+  /* A payment that is on its way. */
+  .payc {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1.5rem 3rem;
+    margin-bottom: 2.5rem;
+  }
+  .payc > div {
+    max-width: 35rem;
+  }
+
+  .buyn {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.875rem;
+  }
+  .buyn input {
+    width: calc(var(--d, 3) * 0.565em + 0.08em);
+    min-width: 1.25em;
+    padding: 0 0 0.04em;
+    border: 0;
+    border-bottom: 3px solid var(--edge);
+    border-radius: 0;
+    background: none;
+    font-size: clamp(6.5rem, 13vw, 10.25rem);
+  }
+  .buyn input:focus {
+    outline: none;
+    border-bottom-color: var(--o);
+  }
+  .gu {
+    font: 600 1.625rem/1 var(--fd);
+  }
+  .buyn + .h3 {
+    margin-top: 0.875rem;
+    color: var(--soft);
+  }
+  .h3.no,
+  .buyn + .h3.no {
+    color: var(--bad);
+  }
+  .h3.no[data-asked] {
+    color: var(--paper);
+  }
+
+  .stay .num {
+    --most: clamp(6.25rem, 14vw, 11.5rem);
+    --room: 32rem;
+  }
+  .stay p {
+    margin-top: 0.875rem;
+    font: 600 1.25rem/1.3 var(--fd);
+  }
+
+  .upd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+  }
+  .wch .w b {
+    display: block;
+    font: 600 1.1875rem/1.3 var(--fd);
+  }
+  .wch .w span {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--soft);
+  }
+  .wch {
+    margin-top: 1.5rem;
+    max-width: 52rem;
+  }
+  .wch + details,
+  .print + details {
+    margin-top: 1.75rem;
+  }
+
+  /* What is on its way, with its mark beside the first line. */
+  .come {
+    align-items: flex-start;
+  }
+  .come > i {
+    margin-top: 0.25rem;
+  }
+  .txt.ctr {
+    width: 100%;
+    justify-content: center;
+    margin-top: 0.25rem;
+  }
+  /* A last step never stands where the step before it was pressed: on a phone the way back is there, on a wide screen each has its own half. */
+  .look .txt.ctr {
+    min-height: 3.25rem;
+  }
+  @media (min-width: 861px) {
+    .look {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    .look[data-last] .txt.ctr {
+      grid-area: 1 / 1;
+      margin-top: 0;
+    }
+    .look[data-last] .btn {
+      grid-area: 1 / 2;
+    }
+  }
+  .addr {
+    font-size: 1.125rem;
+    line-height: 1.4;
+  }
+  .addr b {
+    font-weight: 600;
+  }
+
+  @media (max-width: 860px) {
+    .decide {
+      position: fixed;
+      z-index: 20;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      margin: 0;
+      padding: 0.6875rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: var(--bg, var(--paper));
+    }
+    &.has-decide,
+    .has-decide {
+      padding-bottom: 9.5rem;
+    }
+    .eqs {
+      display: grid;
+      grid-template-columns: fit-content(42%) auto minmax(0, 1fr);
+      gap: 0.875rem min(1rem, 4vw);
+      align-items: start;
+    }
+    .eqn.a {
+      grid-column: 1 / -1;
+    }
+    .eqn .num {
+      --most: 3.125rem;
+      --room: calc((100vw - 5.5rem) / 2);
+    }
+    .eqn.a .num {
+      --room: calc(100vw - 2.5rem);
+    }
+    .eqn .lb {
+      font-size: 0.9688rem;
+      margin-top: 0.5rem;
+    }
+    .sg {
+      padding: 0.375rem 0 0;
+      font-size: 1.875rem;
+    }
+    .s0 {
+      display: none;
+    }
+    .payc {
+      display: grid;
+      margin-bottom: 1.625rem;
+    }
+    .buyn input {
+      font-size: min(6.25rem, calc((100vw - 2.5rem) / (var(--d, 3) * 0.565 + 0.08)));
+    }
+    .bs2 {
+      display: none;
+    }
+    .upd {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .stay {
+      display: flex;
+      align-items: baseline;
+      gap: 0.875rem;
+    }
+    .stay[data-step] {
+      display: none;
+    }
+    .stay .num {
+      --most: 4.5rem;
+      --room: 13rem;
+    }
+    .stay p {
+      margin: 0;
+      font-size: 1.0625rem;
+    }
+  }
+
+  @media (max-width: 350px) {
+    .buyn input {
+      font-size: 4.5rem;
+    }
+    .eqs,
+    .stay {
+      display: block;
+    }
+    .sg {
+      display: none;
+    }
+  }
+
+  /* A month is a part of the history: it stands at the edge of the page, not once more inside it. */
+  .sec > .sec {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  /* While he looks at a sending once more there is nothing else to do. */
+  div:has(> .two [data-step]) > .besides {
+    display: none;
+  }
+
+  /* What needs a look, on the page itself and not in a field. */
+  .needs {
+    max-width: 38rem;
+    border-radius: 18px;
+    padding: 0.875rem 1.125rem;
+    background: var(--sun-pale);
+  }
+  .needs.bad {
+    background: var(--bad-pale);
+  }
+
+  .sec > .sec:first-child {
+    padding-top: 0;
+  }
+
+  @media (min-width: 861px) {
+    .decide .dl {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .decide {
+      border: 1px solid CanvasText;
+    }
+  }
+}
+
+/* Where one thing is decided a phone shows nothing else at its lower edge. */
+@media (max-width: 860px) {
+  body:has(main.has-decide) :is(.bar, .foot) {
+    display: none;
+  }
+  html:has(main.has-decide) {
+    scroll-padding-bottom: 10.5rem;
+  }
+  /* There it can also stand what is wrong, in two lines. */
+  main.has-decide:has(.decide .mistake) {
+    padding-bottom: 14rem;
+  }
+  html:has(.decide .mistake) {
+    scroll-padding-bottom: 14rem;
+  }
+  /* A list runs out behind the bar: nothing looks out beside it half covered, and nobody presses what he cannot see. */
+  main.runs-out::after {
+    content: "";
+    position: fixed;
+    z-index: 19;
+    inset: auto 0 0;
+    height: calc(6.5rem + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, var(--paper) 1.75rem);
+  }
+  html:has(main.runs-out) {
+    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* A way that is not open yet keeps its place and the focus. */
+.io a.btn[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.5;
+}

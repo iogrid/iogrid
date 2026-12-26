@@ -315,6 +315,30 @@ func TestTheOrderSaysHowMuchIsAdded(t *testing.T) {
 	}
 }
 
+// A purchase has its receipt for as long as the balance shows its line, however many orders
+// came to nothing after it.
+func TestAPurchaseStaysListed(t *testing.T) {
+	l := fresh(t, wide)
+	bought, other := l.ordered(t, l.funded(t, 100), 2), l.ordered(t, l.funded(t, 100), 3)
+	l.took(t, copyAt(bought, 1, receipt(bought)))
+	l.took(t, copyAt(other, 1, receipt(other)))
+	var newest TopUp
+	for range 25 {
+		newest = l.ordered(t, bought.WorkspaceID, 1)
+		nothing := copyAt(newest, 1)
+		nothing.Status = "canceled"
+		l.took(t, nothing)
+	}
+	l.is(t, bought, "added", 2)
+	list, err := l.TopUps(t.Context(), bought.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(list); n != 21 || list[0].ID != newest.ID || list[20].ID != bought.ID {
+		t.Errorf("%d top-ups are listed, want the 20 newest and then the one that was paid", n)
+	}
+}
+
 func TestAReceiptIsCreditOnce(t *testing.T) {
 	l := fresh(t, wide)
 	top := l.ordered(t, l.funded(t, 100), 2)

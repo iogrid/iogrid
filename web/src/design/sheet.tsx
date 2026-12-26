@@ -2,6 +2,10 @@
 
 import * as React from "react";
 
+import { useSettled } from "@/lib/use-settled";
+
+import { Still } from "./still";
+
 export interface SheetProps {
   open: boolean;
   /** The question, as its heading. */
@@ -10,10 +14,14 @@ export interface SheetProps {
   children: React.ReactNode;
 }
 
-/** One question over the page. The safe answer is the full button. Escape and a press beside it close it. */
+/**
+ * One question over the page. The safe answer is the full button. Escape and a press beside it close it. No press
+ * answers it before it has stood there for a moment: whoever presses a button twice has not read it.
+ */
 export function Sheet({ open, title, onClose, children }: SheetProps) {
   const ref = React.useRef<HTMLDialogElement>(null);
   const id = React.useId();
+  const ready = useSettled(open);
   React.useEffect(() => {
     const sheet = ref.current;
     if (!sheet) return;
@@ -33,13 +41,13 @@ export function Sheet({ open, title, onClose, children }: SheetProps) {
       aria-labelledby={id}
       onClose={onClose}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (e.target === ref.current && ready) onClose();
       }}
     >
       {open ? (
         <>
           <h2 id={id}>{title}</h2>
-          {children}
+          <Still ready={ready}>{children}</Still>
         </>
       ) : null}
     </dialog>

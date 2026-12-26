@@ -48,9 +48,18 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
     setSent((all) => (all.some((s) => !does[s as Service["does"]]) ? all.filter((s) => does[s as Service["does"]]) : all));
   }, [does]);
 
+  // The question gives the focus back to the switch, and that takes none from now on.
+  const title = React.useRef<HTMLHeadingElement>(null);
+  const [presses, setPresses] = React.useState(0);
+  React.useEffect(() => {
+    if (presses > 0) title.current?.focus({ preventScroll: true });
+  }, [presses]);
+
   return (
     <div data-testid="may">
-      <h2>What it may do</h2>
+      <h2 ref={title} tabIndex={-1} className="outline-none">
+        What it may do
+      </h2>
       <Rows>
         {never(mac) && mac.lacks ? (
           <Row title="Phones and app builds" more={needs(mac, mac.lacks)}>
@@ -116,6 +125,7 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
         done={() => {
           const s = asked!;
           setSent((all) => [...all, s.does]);
+          setPresses((n) => n + 1);
           say(`${s.name}: off on ${mac.name} as soon as nobody uses it there.`);
           again();
         }}

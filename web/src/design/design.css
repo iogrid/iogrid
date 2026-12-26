@@ -1299,9 +1299,6 @@
   .led .z {
     padding-left: 28px;
   }
-  .w .dt::before {
-    content: "· ";
-  }
   .led .mid {
     display: block;
     text-align: center;
@@ -1384,6 +1381,10 @@
     background: currentColor;
     border-radius: 5px;
   }
+  /* Without motion it is full and pale, so that it looks like no share. */
+  .pbar.moves i {
+    opacity: 0.35;
+  }
   details {
     border-top: 1px solid var(--line);
   }
@@ -1461,6 +1462,12 @@
   }
   .sheet::backdrop {
     background: rgba(3, 16, 20, 0.6);
+  }
+  .still .btn {
+    transition: opacity 0.2s;
+  }
+  .still[aria-disabled="true"] .btn {
+    opacity: 0.5;
   }
   .sheet h2 {
     font-size: 1.875rem;
@@ -1717,9 +1724,11 @@
     .seg.b .num {
       font-size: 1.75rem;
     }
+    &.has-bar,
     .has-bar {
       padding-bottom: 104px;
     }
+    &.has-bar .foot,
     .has-bar .foot {
       padding-bottom: 20px;
     }
@@ -1920,9 +1929,6 @@
     .w .dt {
       display: block;
     }
-    .w .dt::before {
-      content: none;
-    }
     .led > div,
     .led .a,
     .led .z {
@@ -2088,6 +2094,14 @@
   .field .mistake {
     color: inherit;
   }
+  /* Somebody has pressed the button all the same: now nobody overlooks it. */
+  :is(.mistake, .no)[data-asked] {
+    width: fit-content;
+    padding: 0.4375rem 0.75rem;
+    border-radius: 0.75rem;
+    background: var(--bad);
+    color: var(--paper);
+  }
   .sheet .btn {
     background: var(--ink);
     color: var(--paper);
@@ -2136,6 +2150,8 @@
   .hs .ics .tile > span {
     overflow: hidden;
     max-width: 6.6em;
+    margin-block: -0.2em;
+    line-height: 1.6;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -2288,8 +2304,16 @@
     transform-origin: 50% 100%;
   }
   @media (prefers-reduced-motion: no-preference) {
+    :is(.mistake, .no)[data-asked] {
+      animation: said 0.32s var(--move);
+    }
     .btn[aria-busy="true"]::after {
       animation: turn 0.9s linear infinite;
+    }
+    .pbar.moves i {
+      width: 30%;
+      opacity: 1;
+      animation: pass 1.8s ease-in-out infinite;
     }
     .ringwrap circle.fill {
       animation: minute-ring 60s linear infinite;
@@ -2305,6 +2329,22 @@
       transition: none !important;
       animation: none !important;
     }
+  }
+}
+
+/* On a phone, what the keyboard or a link leads to stops above the bar, and not under it. */
+@media (max-width: 860px) {
+  html:has(.has-bar) {
+    scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes said {
+  30% {
+    translate: 7px;
+  }
+  65% {
+    translate: -4px;
   }
 }
 
@@ -2329,6 +2369,15 @@
   }
   to {
     transform: scaleY(1);
+  }
+}
+
+@keyframes pass {
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 334%;
   }
 }
 

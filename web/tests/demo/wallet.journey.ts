@@ -54,7 +54,7 @@ async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean;
       return { network: "devnet", share: 85, earned: sum, held: none, waiting: none, payable: sum, in_payout: none, paid: none, stopped: false, payouts: [] };
     },
     "/api/v1/provide/dashboard": () => ({ has_provider: false, providers: [], macs: {}, running: [] }),
-    "/api/v1/customer/phones": () => ({ phones: [], platforms: ["ios"] }),
+    "/api/v1/customer/phones": () => ({ phones: [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
   };
   await context.route(`${web.site}/api/**`, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
@@ -122,8 +122,9 @@ test("whoever comes back from Ping reads what became of his payment", async () =
   const behind = `?workspace=${TEAM}&topup=${ORDER}&payment=pay_1`;
   await page.goto(`${web.site}/customer/billing${behind}`);
   await expect(page).toHaveURL(`${web.site}/balance${behind}`);
-  await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
-  await expect(page.getByTestId("returned")).toContainText("25 GRID were added. You have 125 GRID.");
+  await expect(page.getByRole("heading", { name: "Balance", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("returned").getByRole("heading", { name: "25 GRID are here." })).toBeVisible();
+  await expect(page.getByTestId("returned")).toContainText("You have 125 GRID.");
   await expect(page.getByTestId("bar-balance")).toHaveText("125");
   expect(await wrong(page)).toEqual([]);
   await context.close();
