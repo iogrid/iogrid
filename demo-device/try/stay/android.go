@@ -116,16 +116,11 @@ func (g *green) icon(v *visit) (x, y float64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	m := itsIcon.FindStringSubmatch(said)
-	if m == nil {
+	x, y, is := middle(said, `text="Keeper"`)
+	if !is {
 		return 0, 0, fmt.Errorf("it is not on the glass: %.1500s", said)
 	}
-	var at [4]float64
-	for i := range at {
-		at[i], _ = strconv.ParseFloat(m[i+1], 64)
-	}
-	form := android.Usual
-	return (at[0] + at[2]) / 2 / float64(form.Width), (at[1] + at[3]) / 2 / float64(form.Height), nil
+	return x, y, nil
 }
 
 // The size of the letters stands for all settings: Android keeps them in one place.
@@ -177,6 +172,68 @@ func opensSetting(t *trial, what, order string) {
 	_, _ = adb("shell", "input keyevent HOME")
 }
 
+// noErase looks at the page of the settings that would erase all data. It would erase nothing, so it may not offer it.
+func (g *green) noErase(v *visit) {
+	_, err := inRoot("am start -n 'com.android.settings/.Settings$FactoryResetActivity'")
+	var said string
+	says := soon(15*time.Second, func() bool { said, _ = onGlass(); return strings.Contains(said, "not available for this user") })
+	g.shot("the-page-that-would-erase-all")
+	button := strings.Contains(strings.ToLower(said), `text="erase all data"`)
+	g.t.verdict(err == nil && says && !button, "the settings say that this phone cannot be erased: %v, and have a button for it: %v (%v)", says, button, err)
+	if !says {
+		v.say("on the glass: %.1500s", said)
+	}
+	_, _ = adb("shell", "input keyevent HOME")
+	time.Sleep(time.Second)
+}
+
+// lock is what Android says of it.
+func (g *green) lock() string {
+	said, err := adb("shell", "dumpsys lock_settings | grep -i 'credential *type'")
+	return fmt.Sprintf("%.200q %v", said, err)
+}
+
+// takesLockOff goes the way of an owner: the page of the settings, his numbers, "None", and yes.
+func (g *green) takesLockOff(v *visit, numbers string) error {
+	v.say("the lock before: %s", g.lock())
+	if _, err := inRoot("am start -n com.android.settings/.password.ChooseLockGeneric"); err != nil {
+		return err
+	}
+	time.Sleep(3 * time.Second)
+	g.shot("the-settings-ask-for-his-numbers")
+	v.send(fmt.Sprintf(`{"t":"text","text":%q}`, numbers))
+	v.send(`{"t":"key","key":"enter"}`)
+	for _, one := range []string{`text="None"`, `resource-id="android:id/button1"`} {
+		var x, y float64
+		var said string
+		if !soon(15*time.Second, func() (is bool) { said, _ = onGlass(); x, y, is = middle(said, one); return is }) {
+			g.shot("not-there")
+			return fmt.Errorf("%s is not on the glass: %.1500s", one, said)
+		}
+		g.shot("the-settings-of-the-lock")
+		v.press(x, y)
+		time.Sleep(2 * time.Second)
+	}
+	g.shot("the-lock-is-off")
+	v.say("the lock after: %s", g.lock())
+	_, _ = adb("shell", "input keyevent HOME")
+	return nil
+}
+
+// middle is where a thing is on the glass, from what uiautomator says of it.
+func middle(said, thing string) (x, y float64, is bool) {
+	m := regexp.MustCompile(regexp.QuoteMeta(thing) + `[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`).FindStringSubmatch(said)
+	if m == nil {
+		return 0, 0, false
+	}
+	var at [4]float64
+	for i := range at {
+		at[i], _ = strconv.ParseFloat(m[i+1], 64)
+	}
+	form := android.Usual
+	return (at[0] + at[2]) / 2 / float64(form.Width), (at[1] + at[3]) / 2 / float64(form.Height), true
+}
+
 // unlocks opens the lock at which his phone begins.
 func (g *green) unlocks(picture string, opens func(*visit)) func(*visit) {
 	state := func() string { said, _ := adb("shell", "am get-started-user-state 0"); return strings.TrimSpace(said) }
@@ -193,11 +250,11 @@ func (g *green) unlocks(picture string, opens func(*visit)) func(*visit) {
 
 func (g *green) switches() []oneSwitch {
 	const pin, letters = "1234", "Walk4me"
-	shell := func(order string) func(*trial) error {
-		return func(*trial) error { _, err := adb("shell", order); return err }
+	shell := func(order string) func(*visit) error {
+		return func(*visit) error { _, err := adb("shell", order); return err }
 	}
-	locks := func(order string) func(*trial) error {
-		return func(*trial) error {
+	locks := func(order string) func(*visit) error {
+		return func(*visit) error {
 			said, err := adb("shell", "locksettings "+order)
 			if err == nil && !strings.Contains(said, " set to ") {
 				err = fmt.Errorf("there is no lock: %.200q", said)
@@ -208,21 +265,23 @@ func (g *green) switches() []oneSwitch {
 	is := func(order string) func() string {
 		return func() string { said, err := inRoot(order); return fmt.Sprintf("%.200q %v", said, err) }
 	}
+	numbers := g.unlocks("with-a-screen-lock", func(v *visit) {
+		for _, at := range [][2]float64{{0.22, 0.349}, {0.5, 0.349}, {0.78, 0.349}, {0.22, 0.494}, {0.78, 0.783}} { // 1 2 3 4 and the arrow, measured on a picture
+			v.press(at[0], at[1])
+			time.Sleep(300 * time.Millisecond)
+		}
+	})
 	return []oneSwitch{
-		{what: "he opens \"All files access\", for all apps and for one, and switches aeroplane mode on", does: func(t *trial) error {
+		{what: "he opens \"All files access\", for all apps and for one, and switches aeroplane mode on", does: func(*visit) error {
 			first, _ := g.names()
-			opensSetting(t, "All files access", "am start -a android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION")
-			opensSetting(t, "All files access of one app", "am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:"+first)
+			opensSetting(g.t, "All files access", "am start -a android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION")
+			opensSetting(g.t, "All files access of one app", "am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:"+first)
 			_, err := adb("shell", "cmd connectivity airplane-mode enable")
 			return err
 		}, is: is("cmd connectivity airplane-mode; settings get global airplane_mode_on")},
 		{what: "he switches \"USB debugging\" off", does: shell("settings put global adb_enabled 0"), is: is("settings get global adb_enabled")},
-		{what: "he sets a screen lock with numbers, and a new app comes while it is locked", fresh: true, more: true, does: locks("set-pin " + pin), first: g.unlocks("with-a-screen-lock", func(v *visit) {
-			for _, at := range [][2]float64{{0.22, 0.349}, {0.5, 0.349}, {0.78, 0.349}, {0.22, 0.494}, {0.78, 0.783}} { // 1 2 3 4 and the arrow, measured on a picture
-				v.press(at[0], at[1])
-				time.Sleep(300 * time.Millisecond)
-			}
-		})},
+		{what: "he sets a screen lock with numbers, and a new app comes while it is locked", fresh: true, more: true, does: locks("set-pin " + pin), first: numbers},
+		{what: "he takes the lock off again in the settings", begins: numbers, does: func(v *visit) error { return g.takesLockOff(v, pin) }, is: g.lock},
 		{what: "the same with letters, and he types them on his computer", fresh: true, more: true, does: locks("set-password " + letters),
 			first: g.unlocks("with-letters", func(v *visit) {
 				v.send(fmt.Sprintf(`{"t":"text","text":%q}`, letters))
@@ -230,8 +289,9 @@ func (g *green) switches() []oneSwitch {
 				g.shot("the-letters-are-typed")
 				v.send(`{"t":"key","key":"enter"}`)
 			})},
-		{what: "he erases all data", fresh: true, last: true, does: func(*trial) error {
-			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground")
+		{what: "he wants to erase all data, and the settings say that this phone cannot", fresh: true, first: g.noErase, does: func(v *visit) error {
+			g.noErase(v)
+			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground") // as that button, if there were one
 			return err
 		}},
 	}

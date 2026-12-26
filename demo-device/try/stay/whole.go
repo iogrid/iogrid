@@ -14,7 +14,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// WHOLE=1: the phone of its owner, which begins at its home screen with several apps.
+// WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=1 only the page of Android's settings that would
+// erase all data, in the phones that were brought along and in a new one, each opened twice.
 
 // ofOwner is what the two kinds of a whole phone have each in their own way.
 type ofOwner interface {
@@ -139,7 +140,11 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := t.order(all...); err != nil {
 			return nil, err
 		}
-		v, err := t.open(keeper.File)
+		file := keeper.File
+		if len(all) > 0 {
+			file = all[0].File
+		}
+		v, err := t.open(file)
 		if err != nil {
 			return nil, err
 		}
@@ -183,6 +188,29 @@ func (t *trial) runWhole(o ofOwner) error {
 	}
 
 	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	if g, ok := o.(interface{ noErase(*visit) }); ok && os.Getenv("SHORT") != "" {
+		for _, name := range append(brought, "a new one") {
+			fmt.Println("--- the page that would erase all data:", filepath.Base(name))
+			t.fresh()
+			if _, err := t.brought(name); err != nil {
+				return err
+			}
+			for i := range 2 {
+				v, err := opens(keeper, second)
+				if err != nil {
+					return err
+				}
+				g.noErase(v)
+				if name == "a new one" && i == 0 {
+					finds(v, "a new phone is empty", "sign-in", "NEW", "touches", "0", "shared", "NEW")
+				} else {
+					finds(v, "the app finds all again")
+				}
+				t.verdict(v.close() == nil, "it is closed and saved")
+			}
+		}
+		return t.newest("phone.data")
+	}
 	for _, name := range brought {
 		if there, err := t.brought(name); err != nil || !there {
 			t.verdict(false, "the phone of another machine: %v", err)
@@ -288,12 +316,17 @@ func (t *trial) runWhole(o ofOwner) error {
 	if !ok {
 		return nil
 	}
+	list, version := []wanted{keeper}, "1"
 	for i, one := range switches.switches() {
 		fmt.Printf("--- %d. %s\n", 8+i, one.what)
 		if one.fresh {
 			t.fresh()
+			list, version = []wanted{keeper}, "1"
 		}
-		if v, err = opens(keeper); err != nil {
+		unlocks = one.begins
+		v, err = opens(list...)
+		unlocks = nil
+		if err != nil {
 			return err
 		}
 		if one.fresh {
@@ -302,19 +335,18 @@ func (t *trial) runWhole(o ofOwner) error {
 			v.tap(3)
 			touches = v.touches()
 		}
-		if err := one.does(t); err != nil {
+		if err := one.does(v); err != nil {
 			t.verdict(false, "%s: %v", one.what, err)
 		}
 		time.Sleep(5 * time.Second)
 		if err := v.close(); err != nil {
 			v.say("the phone has ended by itself: %v", err)
 		}
-		all := []wanted{keeper}
 		if one.more {
-			all = append(all, second)
+			list, version = []wanted{{t.app("keeper-2"), first, "Keeper"}, second}, "2"
 		}
 		unlocks = one.first
-		v, err = opens(all...)
+		v, err = opens(list...)
 		unlocks = nil
 		if err != nil {
 			t.verdict(false, "his phone opens after that: %v", err)
@@ -327,11 +359,7 @@ func (t *trial) runWhole(o ofOwner) error {
 		if one.is != nil {
 			fmt.Println("  the phone says of it now:", one.is())
 		}
-		if one.last { // whatever became of the data, the phone has to go on
-			fmt.Println("  the app has found", v.entered(o), found(v.says()))
-		} else {
-			finds(v, "the app finds all again", "touches", touches, "left", touches)
-		}
+		finds(v, "the app finds all again", "touches", touches, "left", touches, "version", version)
 		if err := v.close(); err != nil {
 			return err
 		}
@@ -341,11 +369,11 @@ func (t *trial) runWhole(o ofOwner) error {
 
 // oneSwitch is one thing in the settings that could shut the phone.
 type oneSwitch struct {
-	what  string
-	fresh bool // in a new phone, so that nothing of the one before is in it
-	does  func(*trial) error
-	more  bool         // a new app is on the list in the next opening
-	first func(*visit) // what he has to do in it before he is at his home screen
-	is    func() string
-	last  bool // his data may be gone with it
+	what   string
+	fresh  bool         // in a new phone, so that nothing of the one before is in it
+	begins func(*visit) // what he has to do before he is at his home screen
+	does   func(*visit) error
+	more   bool         // in the next opening his list has a new app, and the next version of the other one
+	first  func(*visit) // as begins, in the next opening
+	is     func() string
 }

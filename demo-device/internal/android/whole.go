@@ -37,6 +37,14 @@ func (p *Phone) Whole(ctx context.Context) error {
 	if _, err := adb(ctx, time.Minute, "shell", "settings put secure clipboard_show_access_notifications 0"); err != nil {
 		return err
 	}
+	// "Erase all data" would erase nothing and not say so: Android leaves that to its recovery program, and here is none (measured). With this
+	// the page has no button, and says that it is not possible. Who wants to be rid of everything deletes the phone.
+	if _, err := p.Root(ctx, time.Minute, "pm set-user-restriction no_factory_reset 1"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p.Log("the settings still offer to erase all data: %v", err)
+	}
 	all, err := p.who(ctx, homes)
 	if err != nil {
 		return err

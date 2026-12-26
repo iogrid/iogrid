@@ -181,7 +181,7 @@ func read(folder, name string) string {
 // at is where something stands. What the phone still knows after it was off is in its data: the apps, and which programs are off.
 func at(folder, name string) string {
 	kind, _, _ := strings.Cut(name, " of ")
-	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "adb is off", "lock", "keys", "path", "setting", "sum", "version", "broken"}, kind) {
+	if slices.Contains([]string{"apps", "off", "home", "icon", "icon list", "adb is off", "lock", "no erasing", "keys", "path", "setting", "sum", "version", "broken"}, kind) {
 		return filepath.Join(folder, "data", "system", name)
 	}
 	if kind == "files" {
@@ -269,7 +269,7 @@ func docker(args []string) error {
 			front = "com.android.settings/.FallbackHome"
 		}
 		return errors.Join(say("rules in the phone", ""), say("rules in the phone, iptables", ""), say("front", front),
-			say("begun", time.Now().Format(time.RFC3339Nano)), say("bar", "0"), say("numbers", ""), say("lock is open", ""))
+			say("begun", time.Now().Format(time.RFC3339Nano)), say("bar", "0"), say("numbers", ""), say("lock is open", ""), say("page of the lock", ""))
 	case "logs":
 		fmt.Println(asks("dies"))
 	case "exec":
