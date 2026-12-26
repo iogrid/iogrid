@@ -9,6 +9,7 @@ import { Button, Details, Foot, Head, Receipt } from "@/design";
 import { formatGrid } from "@/lib/grid";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { useWallet } from "@/lib/wallet";
 import { nameOf, useShop } from "./shop";
 import { About } from "./orders";
 import { dollars, whenOf } from "./words";
@@ -29,10 +30,13 @@ export function ReceiptPage({ id }: { id: string }) {
 
 function One({ workspace, id }: { workspace: string; id: string }) {
   const { shop, failed } = useShop(workspace);
-  const late = useLate(!shop && !failed);
+  // When it was paid stands in the balance alone. Without an answer from there the receipt does not wait for it.
+  const read = useWallet();
+  const books = read.balance?.books.lines;
+  const late = useLate(shop ? !books && !read.failed : !failed);
   const link = useWorkspaceLink();
   const top = shop?.topups.find((t) => t.id === id);
-  if (!shop) {
+  if (!shop || (!books && !read.failed && !late)) {
     return (
       <p role="status" className="soft" style={{ marginTop: 14 }}>
         {failed || late ? "We cannot reach ioGrid. We try again by ourselves." : "One moment."}
@@ -48,6 +52,7 @@ function One({ workspace, id }: { workspace: string; id: string }) {
     );
   }
   const paid = BigInt(top.added) > 0n || top.state === "taken_back";
+  const paidAt = books?.find((l) => l.kind === "topup" && l.topup === id && BigInt(l.amount) > 0n)?.at;
   return (
     <div style={{ maxWidth: "36rem", marginTop: "1.25rem" }} data-testid="receipt">
       <Receipt
@@ -56,7 +61,8 @@ function One({ workspace, id }: { workspace: string; id: string }) {
           paid
             ? { name: "Paid", value: `${dollars(top.price, top.currency)}, with Ping` }
             : { name: "Price", value: dollars(top.price, top.currency) },
-          { name: "When", value: whenOf(top.created_at) },
+          ...(paidAt ? [{ name: "Paid on", value: whenOf(paidAt) }] : []),
+          { name: "Ordered", value: whenOf(top.created_at) },
           ...(paid ? [] : [{ name: "Now", value: nameOf(top) }]),
           ...(top.test ? [{ name: "Kind", value: "Test payment" }] : []),
         ]}

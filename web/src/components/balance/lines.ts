@@ -110,6 +110,9 @@ function daysTogether(lines: Line[]): Line[] {
   return all;
 }
 
+/** "8.00 dollars, paid with Ping." */
+const paid = (t: TopUp) => `${dollars(t.price, t.currency)}, ${t.late ? "paid late" : "paid"} with Ping.`;
+
 /** Everything that has changed the balance, newest first. */
 export function history({
   lines,
@@ -138,7 +141,7 @@ export function history({
       amount: BigInt(l.amount),
       then: then.get(l.id) ?? null,
       title: name,
-      more: l.kind === "topup" && top ? `${dollars(top.price, top.currency)}, paid with Ping.` : about,
+      more: l.kind === "topup" && top ? paid(top) : about,
       when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
       paid: l.kind === "topup" ? top : undefined,
       link:
@@ -160,8 +163,8 @@ export function history({
       amount: BigInt(t.added),
       then: null,
       title: "Bought",
-      more: `${dollars(t.price, t.currency)}, paid with Ping.`,
-      when: whenOf(t.created_at),
+      more: paid(t),
+      when: `Ordered ${whenOf(t.created_at)}`, // when it was paid is no longer known here
       paid: t,
       link: { href: names.receipt(t.id), word: "receipt" },
     };

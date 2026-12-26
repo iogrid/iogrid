@@ -11,14 +11,14 @@ import { Button, ButtonLink, Fit, Foot, In, Out, short } from "@/design";
 import { useApart } from "@/lib/home/apart";
 import { goes } from "@/lib/home/keep";
 import { clock, howLong, LITTLE, phonesOf } from "@/lib/phones";
-import type { OwnerWallet } from "@/lib/types";
+import type { BalanceLine, OwnerWallet } from "@/lib/types";
 import { useLate } from "@/lib/use-late";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { isStopped, pricePerMinute, sumOf, total, useWallet, type Sum, type Wallet } from "@/lib/wallet";
 import { Books } from "./books";
 import { Current, OpenOrders } from "./orders";
-import { beside, booked, cameIn, isAhead, isOpen, onItsWay, useShop, type Shop } from "./shop";
+import { beside, booked, cameIn, isAhead, isOpen, isOver, onItsWay, useShop, type Shop, type TopUp } from "./shop";
 import { dollars, worth } from "./words";
 
 const Main = ({ children }: { children: React.ReactNode }) => (
@@ -56,8 +56,15 @@ export function Balance() {
   return <Mine key={id} workspace={id} team={all.find((w) => w.id === id && !w.own)?.name} />;
 }
 
+/** When something last happened to an order: right now, while it is on its way. 0: it has come to nothing so far. */
+function moment(t: TopUp, lines: BalanceLine[] = []): number {
+  if (isOver(t) || t.state === "given_up") return 0;
+  if (onItsWay(t)) return Infinity;
+  return Math.max(Date.parse(t.created_at), ...lines.filter((l) => l.topup === t.id).map((l) => Date.parse(l.at)));
+}
+
 function Mine({ workspace, team }: { workspace: string; team?: string }) {
-  const { shop, back, failed, sure, again } = useShop(workspace);
+  const { shop, back, failed, sure, over, shut, close, again } = useShop(workspace);
   // The order that was cancelled on this page. The answer to that press is newer than the list.
   const [cancelled, setCancelled] = React.useState("");
   const notice = React.useRef<HTMLParagraphElement>(null);
@@ -80,11 +87,27 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
   }, [ahead, again]);
   const wallet = useFresh<OwnerWallet>(WALLET);
 
-  // He is busy with his newest order, and with no older one: what became of that is in the history.
+  // He is busy with the order to which something has happened last: his newest one, the one that he comes back from,
+  // or one that this page has spoken of. An older one can be paid after a newer one is done. What became of any
+  // other is in the history.
+  const when = (t: TopUp) => moment(t, lines);
   const newest = topups[0];
-  const busy = newest && (onItsWay(newest) || newest.id === back || newest.id === cancelled) ? newest : undefined;
-  const gone = topups.some((t) => t.id === cancelled && t.state === "given_up") || busy?.state === "given_up";
-  const current = busy?.state === "given_up" ? undefined : busy;
+  const here = topups.filter((t) => t.state !== "given_up" && !(isOver(t) && shut.includes(t.id)));
+  const [current] = here
+    .filter(
+      (t) =>
+        (t === newest && onItsWay(t)) ||
+        t.id === cancelled ||
+        over.has(t.id) ||
+        (t.id === back && !topups.some((other) => when(other) > when(t))),
+    )
+    .sort((a, b) => (when(a) === when(b) ? 0 : when(b) - when(a)));
+  const others = here.filter((t) => t !== current && (isOpen(t) || (isOver(t) && over.has(t.id))));
+  const gone = topups.some((t) => t.state === "given_up" && (t.id === cancelled || (t === newest && t.id === back)));
+  const closes = (id: string) => {
+    close(id);
+    document.getElementById("page")?.focus(); // the button that he pressed is gone
+  };
   const changed = (id: string, canceled: boolean) => {
     if (canceled) setCancelled(id);
     again();
@@ -98,6 +121,8 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
         <div className="in1">
           <p ref={notice} tabIndex={-1} role="status" className={gone ? "key outline-none" : "vh"}>
             {gone ? "The order is cancelled. Nothing was charged." : ""}
+            {/* Ping's page of it can still be there, and takes a payment. Whoever has cancelled it there has left it. */}
+            {gone && cancelled ? " If the payment tab is still open, close it." : ""}
           </p>
           <p role="status" className={failed ? "key" : "vh"}>
             {failed ? "Your purchases cannot be read right now. Nothing is lost, and this page keeps trying." : ""}
@@ -110,9 +135,10 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
               sure={sure.has(current.id)}
               has={counted ? sum.all : null}
               changed={(yes) => changed(current.id, yes)}
+              close={() => closes(current.id)}
             />
           ) : null}
-          <OpenOrders workspace={workspace} topups={topups.filter((t) => t.id !== current?.id && isOpen(t))} sure={sure} changed={changed} />
+          <OpenOrders workspace={workspace} topups={others} sure={sure} changed={changed} close={closes} />
           <h1 className="vh">Balance</h1>
           <Whose workspace={workspace} />
           <Has workspace={workspace} team={team} read={read} sum={sum} mac={mac} mine={wallet.value} shop={shop} failed={failed} />
@@ -121,7 +147,7 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
       <Books
         read={read}
         topups={topups}
-        shown={current?.id}
+        shown={[current, ...others].map((t) => t?.id)}
         mac={mac}
         network={wallet.value?.network ?? read.earnings?.network}
       />

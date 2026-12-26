@@ -810,7 +810,7 @@ test("each end of a payment has its sentence, and is counted once", async () => 
   await expect(returned).toContainText("Not paid yet");
   await expect(returned.getByRole("link", { name: "Continue to the payment" })).toHaveAttribute("href", new RegExp(payment));
   await at(payment, "expire");
-  await expect(returned).toContainText("Not paid in time", { timeout: 20_000 });
+  await expect(returned).toContainText("Time is over for this order.", { timeout: 20_000 });
   expect(await credit(ws)).toBe(217.5);
   // His money arrives after that, and then a second time.
   await pays(payment);
@@ -860,7 +860,7 @@ test("a buyer cancels an order, and money that comes after all is still his", as
   await expect(returned.getByRole("alert")).toContainText("nothing has changed");
   await grid.gateway.start();
   await returned.getByRole("button", { name: "Cancel this order" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "The order is cancelled. Nothing was charged. If the payment tab is still open, close it." })).toBeVisible();
   await expect(returned).toHaveCount(0);
   await expect(page.getByTestId("top-up").filter({ hasText: "Not paid yet" })).toHaveCount(0);
   await forCustomers(page, MONEY);

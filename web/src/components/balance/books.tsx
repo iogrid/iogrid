@@ -27,7 +27,7 @@ export function Books({
   read: Wallet;
   topups: TopUp[];
   /** The order that stands above already. */
-  shown?: string;
+  shown: readonly (string | undefined)[];
   mac?: string;
   /** Where what was sent can be seen. */
   network?: string;
@@ -50,7 +50,7 @@ export function Books({
   // Half a month has no sums and no file. The newest of them is named, for the others are before it.
   const cut = all.filter((month) => !month.sums);
   let room = older ? many : FIRST;
-  const unpaid = topups.filter((t) => t.id !== shown && !isOpen(t) && t.added === "0" && t.taken_back === "0");
+  const unpaid = topups.filter((t) => !shown.includes(t.id) && !isOpen(t) && t.added === "0" && t.taken_back === "0");
   const payouts = own ? (earnings?.payouts ?? []) : [];
   return (
     <div className="sec" style={{ paddingTop: "1.25rem" }} data-testid="history">

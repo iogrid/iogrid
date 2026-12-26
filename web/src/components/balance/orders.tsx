@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { atMost, Button, ButtonLink, Progress, short, Steps } from "@/design";
 import { phonesOf } from "@/lib/phones";
-import { giveUp, nameOf, onItsWay, type TopUp } from "./shop";
+import { giveUp, isOver, nameOf, type TopUp } from "./shop";
 import { dollars, many, whenOf } from "./words";
 
 const grid = (nano: string) => `${short(BigInt(nano))} GRID`;
@@ -32,12 +32,42 @@ interface OrderProps {
   changed: (canceled: boolean) => void;
 }
 
+/** An order whose time has run out while somebody may be paying it. */
+const OVER = "Time is over for this order.";
+
+function Over({ top, ordered }: { top: TopUp; ordered?: boolean }) {
+  return (
+    <>
+      {grid(top.amount)}, {dollars(top.price, top.currency)}
+      {ordered ? `, ordered ${whenOf(top.created_at)}` : null}. If you have paid it after all, do not pay again: your GRID come by
+      themselves.
+    </>
+  );
+}
+
+/** It has said what there is to say. */
+const Close = ({ top, close }: { top: TopUp; close: () => void }) => (
+  <p style={{ marginTop: 14 }}>
+    <Button look="line" small about={`the order of ${grid(top.amount)}`} onClick={close}>
+      Close
+    </Button>
+  </p>
+);
+
 /**
  * The order that somebody is busy with. That he is back from Ping's page says nothing about it: this shows
  * how far it is, and changes by itself.
  */
-export function Current({ workspace, top, sure, has, changed }: OrderProps & { /** With this order in it. */ has: bigint | null }) {
+export function Current({
+  workspace,
+  top,
+  sure,
+  has,
+  changed,
+  close,
+}: OrderProps & { /** With this order in it. */ has: bigint | null; close: () => void }) {
   const checking = top.state === "checking";
+  const over = isOver(top);
   const waited = useWaited(checking);
   const done = top.state === "added";
   const amount = grid(top.amount);
@@ -52,6 +82,8 @@ export function Current({ workspace, top, sure, has, changed }: OrderProps & { /
       {has === null ? null : `You have ${atMost(has)} GRID.`}
       <Notes top={top} />
     </>
+  ) : over ? (
+    <Over top={top} />
   ) : top.state === "waiting" ? (
     sure ? (
       `We have no payment for ${amount}, ${dollars(top.price, top.currency)}, yet. If you have just paid, this changes by itself in a moment.`
@@ -70,15 +102,21 @@ export function Current({ workspace, top, sure, has, changed }: OrderProps & { /
               ? `${amount} are on their way.`
               : done
                 ? `${grid(top.added)} are here.`
-                : top.state === "waiting"
-                  ? "Not paid yet"
-                  : `${amount}: ${nameOf(top)}`}
+                : over
+                  ? OVER
+                  : top.state === "waiting"
+                    ? "Not paid yet"
+                    : `${amount}: ${nameOf(top)}`}
           </h2>
           <p className="soft" style={{ marginTop: 8 }}>
             {about}
           </p>
         </div>
-        {top.state === "waiting" ? <NotPaid workspace={workspace} top={top} sure={sure} changed={changed} /> : null}
+        {over ? (
+          <Close top={top} close={close} />
+        ) : top.state === "waiting" ? (
+          <NotPaid workspace={workspace} top={top} sure={sure} changed={changed} />
+        ) : null}
       </div>
       {checking || done ? <Steps steps={WAY} now={done ? WAY.length : 1} /> : null}
       {done ? (
@@ -94,13 +132,6 @@ export function Current({ workspace, top, sure, has, changed }: OrderProps & { /
 function NotPaid({ workspace, top, sure, changed }: OrderProps) {
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  if (!top.pay_at) {
-    return (
-      <p style={{ marginTop: 8 }}>
-        The time to pay is over. If you have paid just before, your GRID come by themselves. If not, just buy again.
-      </p>
-    );
-  }
   async function cancel() {
     if (busy) return;
     setBusy(true);
@@ -209,17 +240,19 @@ export function About({ top: t }: { top: TopUp }) {
   }
 }
 
-/** The other orders that somebody still has to do something about. */
+/** The other orders that somebody still has to do something about, and those whose time has just run out. */
 export function OpenOrders({
   workspace,
   topups,
   sure,
   changed,
+  close,
 }: {
   workspace: string;
   topups: TopUp[];
   sure: ReadonlySet<string>;
   changed: (id: string, canceled: boolean) => void;
+  close: (id: string) => void;
 }) {
   return topups.map((top) => (
     <section
@@ -231,11 +264,11 @@ export function OpenOrders({
     >
       <div>
         <h2 className="h3">
-          {grid(top.amount)}, {dollars(top.price, top.currency)}: {nameOf(top)}
+          {isOver(top) ? OVER : `${grid(top.amount)}, ${dollars(top.price, top.currency)}: ${nameOf(top)}`}
         </h2>
         <p role="status" className="soft" style={{ marginTop: 6 }}>
-          Ordered {whenOf(top.created_at)}.{" "}
-          {top.state !== "waiting" ? (
+          {isOver(top) ? <Over top={top} ordered /> : `Ordered ${whenOf(top.created_at)}. `}
+          {isOver(top) ? null : top.state !== "waiting" ? (
             <About top={top} />
           ) : sure.has(top.id) ? (
             "We have no payment for it yet."
@@ -243,7 +276,9 @@ export function OpenOrders({
             "One moment: we are looking whether it is paid already."
           )}
         </p>
-        {onItsWay(top) && top.state === "waiting" ? (
+        {isOver(top) ? (
+          <Close top={top} close={() => close(top.id)} />
+        ) : top.state === "waiting" ? (
           <NotPaid workspace={workspace} top={top} sure={sure.has(top.id)} changed={(yes) => changed(top.id, yes)} />
         ) : null}
       </div>
