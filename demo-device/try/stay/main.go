@@ -133,10 +133,12 @@ type visit struct {
 	mu       sync.Mutex
 	states   []string
 	keys     []string // that the page shall show
+	lines    []string // of the device
 	pictures []time.Time
 }
 
 func (v *visit) buttons() []string { v.mu.Lock(); defer v.mu.Unlock(); return v.keys }
+func (v *visit) heard() []string   { v.mu.Lock(); defer v.mu.Unlock(); return v.lines }
 
 const relayKey = "key-of-the-trial"
 
@@ -215,6 +217,9 @@ const tooLate = "may not be in this save"
 func (v *visit) hear(out *os.File) {
 	for lines := bufio.NewScanner(out); lines.Scan(); {
 		fmt.Println(lines.Text())
+		v.mu.Lock()
+		v.lines = append(v.lines, lines.Text())
+		v.mu.Unlock()
 		if strings.Contains(lines.Text(), tooLate) {
 			v.late.Add(1)
 		}

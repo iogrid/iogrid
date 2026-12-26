@@ -900,6 +900,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 	t.Run("locked", func(t *testing.T) { iPhoneTrial(t, try, apps) })
 	t.Setenv("STAND_IN_OWNER", "yes")
 	t.Run("whole", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1") })
+	t.Run("pauses", func(t *testing.T) { iPhoneTrial(t, try, apps, "WHOLE=1", "SHORT=pauses") })
 }
 
 func iPhoneTrial(t *testing.T, try, apps string, more ...string) {

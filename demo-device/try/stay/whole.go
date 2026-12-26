@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=1 only the page of Android's settings that would
+// WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=pauses only what pauses.go has. With SHORT=1 only the page of Android's settings that would
 // erase all data, in the phones that were brought along and in a new one, each opened twice. With SHORT=rights only what the owner of an Android
 // phone chooses on it (choices.go).
 
@@ -196,6 +196,9 @@ func (t *trial) runWhole(o ofOwner) error {
 	}
 
 	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	if os.Getenv("SHORT") == "pauses" {
+		return t.pauses(o, &owned{opens: opens, finds: finds, first: keeper, second: second})
+	}
 	if g, ok := o.(interface{ choices(*owned) error }); ok && os.Getenv("SHORT") == "rights" {
 		return g.choices(&owned{opens: opens, finds: finds, first: keeper, second: second})
 	}
