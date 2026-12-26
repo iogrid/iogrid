@@ -226,7 +226,7 @@ func (v *visit) hear(out *os.File) {
 func (v *visit) inTime() {
 	time.Sleep(200 * time.Millisecond) // for the last lines
 	if n := v.late.Load(); n > 0 {
-		v.verdict(false, "iOS was too late with the settings for %d saves", n)
+		v.verdict(false, "what an app writes when it leaves the glass is missing in %d saves", n)
 	}
 }
 

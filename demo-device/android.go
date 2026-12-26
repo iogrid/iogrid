@@ -246,6 +246,9 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 // it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
 func (r *robot) off(ctx context.Context) error {
 	if r.whole != nil {
+		if err := r.phone.Reached(ctx); err != nil {
+			r.log("before the last save: %v", err)
+		}
 		if is, err := r.phone.All(ctx); err != nil {
 			r.log("which apps he has removed is not known: %v", err)
 		} else {
