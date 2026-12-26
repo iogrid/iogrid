@@ -267,7 +267,7 @@ A page or a relay that does not know `buttons` has no Home button; the finger fr
 ## What the order gives the program of the device
 
 The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`
-at its top. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `DEMO_URL` (the whole address of its socket),
+at its top. It has two gzip members, `demo/` packed and the apps as they are: they are packed already. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `DEMO_URL` (the whole address of its socket),
 `DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long the order may last at most: 63072000, two years, which stands for "no time limit") and the secret
 `DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there, and no
 address of the direct way.

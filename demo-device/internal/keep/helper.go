@@ -34,7 +34,7 @@ type Told struct {
 }
 
 // The exit codes for the errors that have a name.
-var codes = map[int]error{3: ErrUnreadable, 4: ErrTooLarge, 5: ErrOther}
+var codes = map[int]error{3: ErrUnreadable, 4: ErrTooLarge, 5: ErrOther, 6: ErrChanged}
 
 // Helper is that second program.
 func Helper(args []string) int {
