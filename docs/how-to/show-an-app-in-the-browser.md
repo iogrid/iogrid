@@ -14,8 +14,8 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 
 For yourself you need neither a build nor an API key. Sign in on the website, open **My phones**, and press **New phone**. Choose a file
 from your device: an Android app (`.apk`, for `arm64-v8a`), or, where iPhones are open for your workspace, an iPhone app for the simulator (a `.zip` that
-holds `Name.app`). An app that one of your builds has made is there to choose too. It may have 250 MB, and a file that does not fit is refused with a
-sentence that says why.
+holds `Name.app`). An app that one of your builds has made is there to choose too. It may have 250 MB, all of yours together
+1000 MB, and a file that does not fit is refused with a sentence that says why.
 
 **Open** shows it in a window of its own, on a mobile on the whole screen. It costs 0.5 GRID for each minute that has begun, from the moment a Mac
 works for you, and goes on until you press **Pause**, also when you close the page. The card says what you have and for how long it lasts. With nothing left

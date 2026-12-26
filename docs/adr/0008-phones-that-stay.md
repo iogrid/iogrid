@@ -185,7 +185,10 @@ decision of its own). Deleting as soon as the credit ends.
   whoever cannot begin sees his place in the line and what is ahead of him.
 - **A phone that nobody touches goes on,** also when the page is closed, because its owner pays for it. "My phones" shows what runs and since when, and ends it
   with one click. "Pause it after ... without a touch" is a choice of the owner, off by default.
-- **No limit per workspace** on open or kept phones. Waiting goes in turn between workspaces.
+- **His open phones leave a place for others.** A workspace, and a person in all his workspaces, has at most one open phone fewer than there are places
+  (`BUILD_GATEWAY_DEMO_ORDERS`; with one place it is that one). A phone keeps its place for as long as it is paid, so without this one customer
+  would shut out all others for as long as he likes. Demos of his links are counted apart (ADR 0006), so with a visitor on one of them he can still have all
+  the places. Kept phones have no limit but the room of their apps. Waiting goes in turn between workspaces.
 
 **What the owner of a Mac at home agrees to.** Today he says yes to iPhone builds and, apart from that, to Android builds, on the machine itself
 (READ `docs/RUNBOOKS.md` 7.7; `daemon/crates/core/src/lib.rs:121, 241`). Demos came in under these. Phones need **a yes of their own**, off by default,
@@ -326,7 +329,8 @@ hang on one disk**: today's bucket is made for files that live three days, and p
 | One opening at a time | the **lock** of all demos, then the row of the phone. "Open" on an open phone gives the way to it: **idempotent** | an answer "it is open already" helps nobody |
 | The viewer's key | **derived** from the service's key and the id of the opening's demo (HMAC), so every device of the owner gets the same and no row holds it | a stored key: one more secret at rest |
 | An app of one's own | **an upload past the website:** `gateway-bff` gets a signed **permit** for one file of one size and one workspace, good for 15 minutes; the browser sends the file with it straight to `build-gateway`, which looks into it as into a build's result before it is stored. It becomes a finished build without a Mac: kept, counted and shown like one | an address of the store itself (it is not public, and what comes past us is not looked at); the bytes through website and `gateway-bff` (memory and time limits of two more services) |
-| Who gets what | the workspace pays and owns. The website's session names the person, `gateway-bff` asks whether he is a member, `build-gateway` takes the workspace from the path and from no body | |
+| Room for the apps | a **share** of the store (**bulkhead**): two fifths of what a workspace may keep, and of what all may, are for apps from devices, 1000 and 2000 MB | no share: such apps stay for good and cost nothing, so 19 of 250 MB from somebody without a token would have stopped every build, link and phone |
+| Who gets what | the workspace pays and owns. The website's session names the person, `gateway-bff` asks whether he is a member, and an owner or admin for everything but looking, `build-gateway` takes the workspace from the path and from no body | |
 | Whose iPhone | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, by default only our own workspace (#865). To others the page offers Android and says so. While Android is off (ADR 0007), it says that new phones are switched off | |
 | Deleted | a mark with a day; after 7 days a sweeper takes the row, and the app goes with the rules for results | |
 

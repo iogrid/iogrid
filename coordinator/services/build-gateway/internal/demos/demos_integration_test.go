@@ -1617,7 +1617,7 @@ func TestOrder_NoRoomForTheOrder(t *testing.T) {
 	d := e.start(reference)
 	e.sql(`INSERT INTO build_gateway_files (key, build_id, place, workspace_id, bytes, touched_at) VALUES ('k', 'b', 'source', $1, 1::bigint << 40, now())`, maker)
 	e.round()
-	e.ended(d, StartFailed)
+	e.ended(d, NoRoom)
 }
 
 // An app may be built with a version of Xcode that no trusted Mac has. Its order would wait

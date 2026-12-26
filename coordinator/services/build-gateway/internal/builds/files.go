@@ -299,7 +299,11 @@ func (s *Service) Wait(ctx context.Context) error {
 // reserve counts f before its first byte comes, or again with its real size.
 func (s *Service) reserve(ctx context.Context, f StoredFile) error {
 	return s.store.Reserve(ctx, f, func(with Usage) error {
-		if err := s.room(with); err != nil {
+		room := s.room
+		if f.fromDevice() {
+			room = s.roomForApp
+		}
+		if err := room(with); err != nil {
 			return err
 		}
 		s.nearlyFull(with)

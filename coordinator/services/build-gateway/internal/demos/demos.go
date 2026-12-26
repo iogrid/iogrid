@@ -73,6 +73,7 @@ const (
 	StartFailed    Reason = "start_failed"   // no picture came
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
+	NoRoom         Reason = "no_room"        // the files of whoever pays take up all of his room
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
@@ -84,7 +85,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // givenBack: the link gets its start back, if there was no picture. Only for what neither a
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
-// StartFailed, and so does a maker without room, or as NoCredit one who cannot pay, within seconds.
+// StartFailed, a maker without room as NoRoom, and one who cannot pay as NoCredit, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
@@ -137,7 +138,7 @@ type Limits struct {
 	LinksPerBuild   int
 	OpenPerSpace    int           // of a workspace, and also of a person, see person
 	Open            int           // in all, those that wait included
-	OwnedPerSpace   int           // phones of a workspace that are open, see owned.go
+	OwnedPerSpace   int           // open phones of a workspace, and also of a person: one place fewer than Orders, see owned.go
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
@@ -154,7 +155,7 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
-		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, 50), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
+		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
