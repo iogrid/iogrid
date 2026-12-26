@@ -45,7 +45,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
-| `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
+| `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, or on [the phone of its owner](#the-phone-of-its-owner) the address of a web page, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
 | `{"t":"keyframe"}` | also from the relay itself: a visitor has come, or was too slow. Once a second at most. The answer is a key frame, also when nothing has moved |
@@ -56,7 +56,8 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 
 For an app that has links of its own, to come back from a sign-in or a payment, or to connect. The device opens a link only when the app
 itself has declared its first part (`example:`), and hands it to this app and no other program. It never opens `http`, `https`, `file`,
-`content`, `intent`, `javascript`, `data` or one of the phone's own, also when the app has declared it. On an iPhone it can happen that iOS asks
+`content`, `intent`, `javascript`, `data` or one of the phone's own, also when the app has declared it; `http` and `https` only on
+[the phone of its owner](#the-phone-of-its-owner). On an iPhone it can happen that iOS asks
 whether to open the app: that is for the visitor, nothing presses it for him. An app that does not run is started first.
 
 A link can hold a secret. It stands in no log and no error, neither of the relay nor of the device, and not in the address of the page.
@@ -257,6 +258,9 @@ locked to its app.
   have the field. The relay passes on the names that it knows and leaves out the others; a field that is no list of words ends the connection.
 - `{"t":"button","name":"home"}` leads to the home screen, `back` is Android's Back. On the glass a finger from the lower edge does the same as
   on a real iPhone, and one from the upper edge brings iOS's messages or switches. So the page gives the edges of the picture to the phone.
+- `hello` has `"browser":true`, behind `buttons`: this phone opens the address of a web page (`http://…`, `https://…`) that comes as a `link`, in its browser or in
+  whatever the phone opens such an address with. The page sends one only to a phone that says so. Without the word, also from a device or a relay from before,
+  it goes on refusing them.
 - `state` is `running` when the home screen is there with all apps. No app opens by itself, and `app_stopped` never comes: when an app ends, the home screen
   is there. `restart` is about one app, so nothing happens, and the answer is `running`.
 - When its owner has set a screen lock (Android), the phone opens at that lock, and `state` is `running` there, too: he sees it and can touch it. Nothing of

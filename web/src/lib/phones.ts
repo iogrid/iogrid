@@ -275,7 +275,8 @@ const STOPPED: Record<string, Words> = {
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
 /** The file of an app is gone. The only one cannot be removed, and a phone that is no whole one now takes no other. */
-function missing({ apps, whole }: Partial<Phone> = {}): Words {
+function missing({ apps, whole, stays }: Partial<Phone> = {}): Words {
+  if (stays === false) return say("Its app is missing.", "We do not have its file any more, so your phone did not start. It cost you nothing. It was temporary and is gone: make a new phone with your app.", false);
   const only = apps?.length === 1;
   const next =
     whole === false
@@ -394,6 +395,7 @@ export function ownerOf(phone?: Phone): Voice {
     question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
     ended: ({ reason }) => {
       const words = stopped(reason, phone);
+      if (reason === "app_gone") return words; // its app is not here either
       return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
     },
     unknown: GONE,

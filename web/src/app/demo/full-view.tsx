@@ -11,7 +11,7 @@ import { isPhone } from "@/lib/demo/calls";
 import { snaps, restsAt, type Spot } from "@/lib/demo/dot";
 import { fromHomeScreen, goFull, hold, isApple, mayBeFull, useFull, useSideways } from "@/lib/demo/full-screen";
 import { fit, isOwnWindow } from "@/lib/demo/own-window";
-import { BUTTONS, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
+import { BUTTONS, textMessages, type DemoState, type Hello, type Linked, type PhoneButton, type ToServer } from "@/lib/demo/protocol";
 import type { Route } from "@/lib/demo/ways";
 import { THE_APP } from "@/lib/demo/words";
 import { platformOf } from "@/lib/platform";
@@ -123,13 +123,15 @@ export function FullView(props: Props) {
   const { app, title, state, hello, route, picture, notThere, stopped, locked, away, lost, cut, warning, question, two, keys, tell, toApp } = props;
   const menu = React.useRef<HTMLDialogElement>(null);
   const link = React.useRef<HTMLDialogElement>(null);
-  const [typing, setTyping] = React.useState(false);
+  /** The text field is open, to type or to paste. */
+  const [typing, setTyping] = React.useState<"type" | "paste">();
   const [spot, setSpot] = React.useState<Spot>();
   const full = useFull();
   const sideways = useSideways();
   const android = hello !== undefined && platformOf(hello) === "android";
   /** The phone of its owner. A visitor has one app, which fills it, and an Android phone its way back in that. */
   const whole = hello?.buttons !== undefined;
+  const pages = whole && hello.browser === true;
   const buttons = whole ? BUTTONS.filter((b) => hello.buttons!.includes(b)) : android ? (["back"] as const) : [];
   const push = (name: PhoneButton) => tell({ t: "button", name });
   const shape = hello ? hello.width / hello.height : 1;
@@ -141,7 +143,7 @@ export function FullView(props: Props) {
     if (menu.current!.open) menu.current!.close();
     else if (link.current!.open) link.current!.close();
     else if (question.current!.open) question.current!.close();
-    else if (typing) setTyping(false);
+    else if (typing) setTyping(undefined);
     else if (!picture) ask();
     else if (buttons.some((b) => b === "back")) push("back");
     else menu.current!.showModal();
@@ -212,11 +214,19 @@ export function FullView(props: Props) {
     setSpot(snaps({ x: x < room.width / 2 ? room.width : 0, y: Math.min(y, room.height * 0.6) }, room));
   };
   // At once, in the click: only then a phone shows its keyboard for the field.
-  const type = () =>
+  const type = (how: "type" | "paste") =>
     flushSync(() => {
-      setTyping(true);
+      setTyping(how);
       props.onLetter(false);
     });
+  // The simulated phone's own "Paste" knows only what was copied in it. A browser that does not let us read what he has copied, or asks
+  // him and hears no, lets him paste it into the field himself.
+  const paste = async () => {
+    const copied = await navigator.clipboard?.readText?.().catch(() => "");
+    if (!copied) return type("paste");
+    textMessages(copied).forEach(tell);
+    toApp();
+  };
   const chosen = (what: () => void) => () => {
     what();
     toApp();
@@ -244,9 +254,9 @@ export function FullView(props: Props) {
         {typing && picture && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-background p-3">
             <div className="min-w-0 flex-1">
-              <TypeField tell={tell} wanted={props.wanted} locked={locked} />
+              <TypeField tell={tell} wanted={props.wanted} locked={locked} pastes={typing === "paste"} />
             </div>
-            <Button variant="ghost" size="icon" aria-label="Close the text field" className="-mr-1 -mt-1 h-11 w-11 shrink-0" onClick={chosen(() => setTyping(false))}>
+            <Button variant="ghost" size="icon" aria-label="Close the text field" className="-mr-1 -mt-1 h-11 w-11 shrink-0" onClick={chosen(() => setTyping(undefined))}>
               <X aria-hidden="true" className="h-5 w-5" />
             </Button>
           </div>
@@ -271,12 +281,12 @@ export function FullView(props: Props) {
         {props.letter && picture && !typing && !lost && !notThere && (
           <Notice>
             This letter does not reach the phone from here.
-            <Button size="lg" className="mt-3 flex" onClick={type}>
+            <Button size="lg" className="mt-3 flex" onClick={() => type("type")}>
               {isPhone() ? "Use your own keyboard" : "Use a text field"}
             </Button>
           </Notice>
         )}
-        <AppLink ref={link} whole={whole} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
+        <AppLink ref={link} whole={whole} pages={pages} android={android} locked={locked} linked={props.linked} tell={tell} toApp={toApp} />
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
         {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
       </div>
@@ -293,10 +303,12 @@ export function FullView(props: Props) {
         buttons={buttons}
         onButton={(name) => chosen(() => push(name))()}
         onTurn={chosen(turn)}
-        onType={type}
+        onType={() => type("type")}
+        onPaste={() => void paste()}
         // An app that ends shows the home screen, and is opened again there.
         onRestart={whole ? undefined : chosen(props.onRestart)}
         whole={whole}
+        pages={pages}
         onLink={() => link.current!.showModal()}
         onMove={chosen(move)}
         onTwo={chosen(() => props.onTwo(!two))}

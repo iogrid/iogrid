@@ -80,6 +80,8 @@ type Device struct {
 	Platform string
 	// Buttons are the keys of the phone itself that its owner has: home, back. A phone that is locked to its app has no word for them.
 	Buttons []string
+	// Browser: a link may be the address of a web page. A phone that is locked to its app has no browser.
+	Browser bool
 }
 
 // Line is for the relay alone.
@@ -107,9 +109,10 @@ func FirstHello(f Form, d Device, l Line) []byte {
 		Direct   bool     `json:"direct,omitempty"`
 		Platform string   `json:"platform,omitempty"`
 		Buttons  []string `json:"buttons,omitempty"`
+		Browser  bool     `json:"browser,omitempty"`
 		Again    string   `json:"again,omitempty"`
 		Line     int      `json:"line,omitempty"`
-	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, d.Buttons, l.Again, l.Number})
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, d.Buttons, d.Browser, l.Again, l.Number})
 }
 
 func State(state string) []byte {

@@ -42,6 +42,8 @@ export interface Hello {
   platform?: string;
   /** Only the phone of its owner has it: a whole phone with a home screen, and these are its buttons. */
   buttons?: string[];
+  /** A link may be the address of a web page: this phone has its own browser. */
+  browser?: boolean;
 }
 
 /** The buttons of a phone that this page can show. */
@@ -124,7 +126,7 @@ const number = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const known: Record<string, (m: Fields) => boolean> = {
   demo: isDemoState,
   warning: (m) => text(m.reason) && number(m.seconds),
-  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined && (m.buttons === undefined || (Array.isArray(m.buttons) && m.buttons.every(text))),
+  hello: (m) => number(m.width) && number(m.height) && m.width > 0 && m.height > 0 && text(m.codec) && text(m.device) && platformOf(m) !== undefined && (m.buttons === undefined || (Array.isArray(m.buttons) && m.buttons.every(text))) && (m.browser === undefined || typeof m.browser === "boolean"),
   state: (m) => text(m.state),
   keyboard: (m) => typeof m.shown === "boolean",
   link: (m) => number(m.id) && (LINKED as readonly unknown[]).includes(m.is),

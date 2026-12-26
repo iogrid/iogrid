@@ -332,6 +332,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           edges={glass}
           app={app}
           tell={tell}
+          shown={picture}
           opens={picture && now === "launching"}
           locked={locked}
           two={two}
