@@ -21,6 +21,7 @@ vi.mock("@/lib/api", () => ({
 // payout-wallet.test.tsx
 vi.mock("@/app/provider/earnings/wallet", () => ({ PayoutWalletCard: () => null }));
 
+const DASHBOARD = "/api/v1/provide/dashboard";
 const EARNINGS = "/api/v1/provide/earnings";
 const BUILDS = "/api/v1/provide/earnings/builds";
 const WALLET = "/api/v1/provide/earnings/wallet";
@@ -334,7 +335,7 @@ describe("EarningsView", () => {
       expect(screen.getByText("17 GRID")).toBeVisible();
       expect(line("b1")).toHaveTextContent("On its way");
       for (const id of ["b0", "b2", "b3"]) expect(line(id)).toBeVisible();
-      expect(asked.sort()).toEqual([EARNINGS, BUILDS, `${BUILDS}?before=b1`, WALLET]);
+      expect(asked.sort()).toEqual([DASHBOARD, DASHBOARD, EARNINGS, BUILDS, `${BUILDS}?before=b1`, WALLET]);
 
       // No answer for once: what is known stays.
       answers = {};
@@ -342,6 +343,20 @@ describe("EarningsView", () => {
       expect(screen.getByText("17 GRID")).toBeVisible();
       expect(line("b1")).toBeVisible();
       expect(screen.getByRole("status")).toHaveTextContent("This page asks again by itself.");
+    });
+
+    it("says what runs now within 15 seconds, and stops when nobody knows it any more", async () => {
+      render(<EarningsView />);
+      await screen.findByText("15.3 GRID");
+      expect(screen.queryByText(/^Running now/)).toBeNull();
+      const phone = { build_id: "p", provider_id: "m1", phone: true, minutes: 3, charged: "1500000000", own: false };
+      answers[DASHBOARD] = { has_provider: true, running: [phone] };
+      await wait(15_000);
+      expect(screen.getByText("Running now: 3 minutes, 1.275 GRID so far. It is booked every few minutes.")).toBeVisible();
+      delete answers[DASHBOARD];
+      await wait(15_000);
+      expect(screen.queryByText(/^Running now/)).toBeNull();
+      expect(screen.getByText("15.3 GRID")).toBeVisible();
     });
 
     it("rests while nobody looks at it, and asks at once when somebody does", async () => {

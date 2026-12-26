@@ -41,6 +41,8 @@ type providerDashboard struct {
 	// Macs has what each of his Macs said about builds and phones in the last minutes, by its id.
 	// null: workloads-svc did not answer.
 	Macs map[string]macSays `json:"macs"`
+	// Running is what runs on all of his Macs now. null: build-gateway did not answer.
+	Running []running `json:"running"`
 }
 
 // providerSchedule mirrors the JSON envelope returned by GET
@@ -120,9 +122,14 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		state    *providersv1.GetCurrentStateResponse
 		events   *providersv1.ListAuditEventsResponse
 		macs     map[string]macSays
+		runs     []running
 	)
 	g.Go(func() error {
 		macs = a.macsOf(ctx, claims.UserID().String())
+		return nil
+	})
+	g.Go(func() error {
+		runs = a.runningOn(ctx, claims.UserID().String(), owned)
 		return nil
 	})
 	g.Go(func() error {
@@ -170,7 +177,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to encode dashboard")
 		return
 	}
-	out.Macs = macs
+	out.Macs, out.Running = macs, runs
 	writeJSON(w, http.StatusOK, out)
 }
 

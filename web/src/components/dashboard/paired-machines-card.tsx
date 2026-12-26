@@ -7,8 +7,9 @@ import { hostInfoLines } from "@/lib/host-info";
 import { BuildCheck, RemoveMachine } from "@/components/dashboard/machine-actions";
 import { CommandBox } from "@/components/ui/command-box";
 import { isMac, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
+import { inUse, NOTHING_RUNS } from "@/lib/running";
 import { cn } from "@/lib/utils";
-import type { GetCurrentStateResponse, MacSays, ProviderDashboard, ProviderRef } from "@/lib/types";
+import type { GetCurrentStateResponse, MacSays, ProviderDashboard, ProviderRef, RunningNow } from "@/lib/types";
 
 /**
  * The machines of the owner (#318): what each can do now, what is missing, what its owner
@@ -21,6 +22,8 @@ export interface PairedMachinesCardProps {
   states?: Record<string, GetCurrentStateResponse | null | undefined>;
   /** What each Mac says about orders, by its id. Nothing: not known. */
   macs?: ProviderDashboard["macs"];
+  /** What runs on all of them now. Nothing: not known, or nothing runs. */
+  running?: RunningNow[];
   /** The owner has changed something: ask the server again. */
   onChange?: () => void;
   /** Override "now" for deterministic tests. */
@@ -31,6 +34,7 @@ export function PairedMachinesCard({
   providers,
   states = {},
   macs,
+  running = NOTHING_RUNS,
   onChange = () => {},
   nowMs,
 }: PairedMachinesCardProps) {
@@ -57,6 +61,7 @@ export function PairedMachinesCard({
             provider={p}
             state={states[p.id?.value ?? ""]}
             says={macs ? (macs[p.id?.value ?? ""] ?? null) : undefined}
+            running={running.filter((r) => r.provider_id === p.id?.value)}
             onChange={onChange}
             nowMs={nowMs}
           />
@@ -70,17 +75,20 @@ function Machine({
   provider,
   state,
   says,
+  running,
   onChange,
   nowMs,
 }: {
   provider: ProviderRef;
   state?: GetCurrentStateResponse | null;
   says?: MacSays | null;
+  running: RunningNow[];
   onChange: () => void;
   nowMs?: number;
 }) {
   const { name, technical } = machineName(provider);
   const now = machineNow(provider, state, nowMs, says);
+  const used = inUse(running);
   const usage = now.tone === "bad" ? null : state?.usage;
   const small = [
     ...hostInfoLines(provider.hostInfo),
@@ -96,6 +104,7 @@ function Machine({
         </p>
         <NowBadge now={now} />
       </div>
+      {used ? <p className="font-medium">{used}</p> : null}
       {now.can ? <p>{now.can}</p> : null}
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
@@ -103,7 +112,7 @@ function Machine({
       <BuildCheck provider={provider} onChange={onChange} />
       {usage ? (
         <p className="text-muted-foreground">
-          In use now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
+          Its load now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
           its memory
         </p>
       ) : null}

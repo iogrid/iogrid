@@ -104,6 +104,7 @@ func (p *phone) has(used, earned int) {
 	if got := p.w.earned(p.t, p.owner) - p.earned; got != share(earned) {
 		p.t.Errorf("after %d minutes the owner has earned %d, want %d for %d", used, got, share(earned), earned)
 	}
+	p.ownerReads(p.t, used)
 	var minutes, inParts int
 	if err := p.w.billing.db.QueryRow(p.ctx, `SELECT h.earned_minutes, coalesce(sum(e.minutes), 0)
 		FROM credit_hold h LEFT JOIN earning e USING (build_id) WHERE h.build_id = $1 AND h.closed_at IS NULL GROUP BY h.build_id`,

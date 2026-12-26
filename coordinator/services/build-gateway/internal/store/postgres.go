@@ -543,6 +543,14 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
+// ListRunningOn implements Store.
+func (s *Postgres) ListRunningOn(ctx context.Context, providerIDs []string) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE status = 'running' AND record->>'provider_id' = ANY($1::text[])
+ ORDER BY submitted_at DESC`, providerIDs)
+}
+
 func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {

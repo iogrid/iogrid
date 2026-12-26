@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ProvideOverview } from "@/app/provider/overview";
 import { buildsSince, earnedSince } from "@/lib/earnings";
-import type { EarningBuild, OwnerEarnings, ProviderDashboard } from "@/lib/types";
+import type { EarningBuild, OwnerEarnings, ProviderDashboard, RunningNow } from "@/lib/types";
 
 /** The answer per path; none means that the server does not answer. */
 let answers: Record<string, unknown>;
@@ -41,7 +41,7 @@ let earnings: OwnerEarnings;
 
 beforeEach(() => {
   asked.length = 0;
-  earnings = { earned: sum(9, 15.3), paid: sum(4, 6.8), stopped: false } as OwnerEarnings;
+  earnings = { share: 85, earned: sum(9, 15.3), paid: sum(4, 6.8), stopped: false } as OwnerEarnings;
   answers = {
     [DASHBOARD]: {
       has_provider: true,
@@ -147,7 +147,81 @@ describe("ProvideOverview", () => {
     cleanup();
     answers[BUILDS] = { builds: [build("phone", { running: true, minutes: 90 })], more: false };
     render(<ProvideOverview />);
-    expect(await screen.findByTestId("latest-build")).toHaveTextContent(/^Phone, running for 90 minutes/);
+    expect(await screen.findByTestId("latest-build")).toHaveTextContent(/^Phone, still running, 90 minutes booked/);
+  });
+
+  describe("while somebody uses a Mac", () => {
+    const run = (id: string, minutes: number, more: Partial<RunningNow> = {}): RunningNow => ({
+      build_id: id, provider_id: "m1", phone: true, minutes, charged: String(minutes * 500_000_000), own: false, ...more,
+    });
+    const phone = (minutes: number, running = true) =>
+      build("phone", { running, minutes, amount: String(minutes * 425_000_000) });
+    /** What the services say from now on, and the page has asked again. */
+    const later = async (running: RunningNow[] | null | undefined, builds: EarningBuild[]) => {
+      (answers[DASHBOARD] as ProviderDashboard).running = running;
+      answers[BUILDS] = { builds, more: false };
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+    };
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => vi.useRealTimers());
+
+    it("shows a phone from its first minute to its end, and counts no minute twice", async () => {
+      answers[BUILDS] = { builds: [], more: false };
+      const { container } = render(<ProvideOverview />);
+      await waitFor(() => expect(tile("Earned today")).toHaveTextContent(/0 GRID.*0 builds and phones/));
+      expect(container).not.toHaveTextContent(/In use now|Running now/);
+
+      // 15 seconds later the page says it, and so it goes on each minute.
+      for (const minutes of [1, 5]) {
+        await later([run("phone", minutes)], []);
+        const earned = `${minutes * 0.425} GRID`;
+        expect(screen.getByText(`In use now: a phone in the browser, for ${minutes} minute${minutes > 1 ? "s" : ""}.`)).toBeVisible();
+        expect(container).toHaveTextContent(`${earned} so far. It is booked every few minutes.`);
+        expect(tile("Earned today, so far")).toHaveTextContent(`${earned}1 build or phone, ${earned} of it not booked yet`);
+      }
+      // Its first slice is booked.
+      await later([run("phone", 6)], [phone(5)]);
+      expect(container).toHaveTextContent("Running now: 6 minutes, 2.55 GRID so far.");
+      expect(tile("Earned today, so far")).toHaveTextContent("2.55 GRID1 build or phone, 0.425 GRID of it not booked yet");
+      expect(screen.getAllByTestId("latest-build")).toHaveLength(1);
+      // Its end, all of it booked.
+      await later([], [phone(7, false)]);
+      expect(tile("Earned today")).toHaveTextContent(/^Earned today2\.975 GRID1 build or phone$/);
+      expect(container).not.toHaveTextContent(/In use now|Running now|so far/);
+    });
+
+    it("says it on each of two Macs, and in one line", async () => {
+      (answers[DASHBOARD] as { providers: unknown[] }).providers.push(machine("m2", "Desk"));
+      answers[BUILDS] = { builds: [], more: false };
+      render(<ProvideOverview />);
+      await screen.findByText("Desk");
+      await later([run("a", 3), run("b", 2, { provider_id: "m2", phone: false })], []);
+      const card = (name: string) => screen.getByText(name).closest("li");
+      expect(card("Studio Mac")).toHaveTextContent("In use now: a phone in the browser, for 3 minutes.");
+      expect(card("Desk")).toHaveTextContent("In use now: a build, for 2 minutes.");
+      expect(screen.getByText(/^Running now: 2 orders, 5 minutes together, 2\.125 GRID so far\./)).toBeVisible();
+      expect(tile("Earned today, so far")).toHaveTextContent("2.125 GRID2 builds and phones");
+    });
+
+    it("says that his own phone earns nothing", async () => {
+      render(<ProvideOverview />);
+      await screen.findByText("15.3 GRID");
+      await later([run("a", 3, { own: true, charged: "0" })], []);
+      expect(screen.getByText(/^In use now: your own phone in the browser, for 3 minutes, earns nothing/)).toBeVisible();
+      expect(screen.getByText("Running now: 3 minutes. What you order yourself earns nothing on your own Mac.")).toBeVisible();
+      expect(tile("Earned today")).toHaveTextContent("0 GRID");
+    });
+
+    it("stays as it was when nobody answers what runs", async () => {
+      const { container } = render(<ProvideOverview />);
+      await waitFor(() => expect(tile("Earned today")).toHaveTextContent(/1\.7 GRID/));
+      for (const running of [null, undefined]) {
+        (answers[DASHBOARD] as ProviderDashboard).running = running;
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+        expect(tile("Earned today")).toHaveTextContent(/^Earned today1\.7 GRID3 builds and phones$/);
+        expect(container).not.toHaveTextContent(/In use now|Running now|so far/);
+      }
+    });
   });
 
   it("asks for the state of each other machine", async () => {

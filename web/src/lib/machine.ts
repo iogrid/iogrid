@@ -213,6 +213,6 @@ export function machineNow(
 }
 
 /** "a", "a and b", "a, b and c". */
-function listed(all: string[]): string {
+export function listed(all: string[]): string {
   return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 }

@@ -48,6 +48,11 @@ func TestWhoCallsIsCounted(t *testing.T) {
 			return req
 		}, "Authorization", workload.GatewayBFF)
 	}
+	cluster.Door(t, workload.BuildGateway, r, func() *http.Request {
+		req := httptest.NewRequest("GET", "/internal/v1/owners/owner/running?provider=mac", nil)
+		req.Header.Set("Authorization", "Bearer s3cret")
+		return req
+	}, "Authorization", workload.GatewayBFF)
 	for _, path := range []string{"/v1/builds", "/v1/builds/credit", "/v1/builds/" + id, "/v1/builds/" + id + "/install-links", "/v1/xcode-versions"} {
 		cluster.NoDoor(t, workload.BuildGateway, r, func() *http.Request {
 			req := httptest.NewRequest("GET", path, nil)
