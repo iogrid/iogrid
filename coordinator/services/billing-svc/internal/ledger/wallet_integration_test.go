@@ -51,13 +51,22 @@ func (l *Ledger) set(t *testing.T, owner uuid.UUID, w aWallet) Wallet {
 	return l.has1(t, owner, w.address)
 }
 
-// setUsable gives him one that has stood its wait.
+// setUsable gives him one that has stood its wait, and to which his earnings go.
 func (l *Ledger) setUsable(t *testing.T, owner uuid.UUID, w aWallet) Wallet {
 	t.Helper()
 	wait := l.limits.WalletWait
 	l.limits.WalletWait = 0
 	defer func() { l.limits.WalletWait = wait }()
-	return l.set(t, owner, w)
+	has := l.set(t, owner, w)
+	l.chooses(t, owner, ToWallet)
+	return has
+}
+
+func (l *Ledger) chooses(t *testing.T, owner uuid.UUID, to string) {
+	t.Helper()
+	if err := l.Choose(t.Context(), owner, to); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // has1 checks which wallet an owner has.
