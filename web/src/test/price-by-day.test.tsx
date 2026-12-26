@@ -73,7 +73,7 @@ describe("before a phone is made", () => {
     expect(newPrice(costs, ["android", "ios"], true)).toBe(
       "While it is open, it costs 0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute. " +
         "One hour a day is 10.4 GRID, and never closed it is 24.2 GRID a day. " +
-        "Paused, only what is saved in it costs something: 0.1 GRID a day for each started GB.",
+        "What is saved in it costs 0.1 GRID a day for each started GB, open or paused.",
     );
   });
   it("promises no cost for saved data where nothing is saved", () => {

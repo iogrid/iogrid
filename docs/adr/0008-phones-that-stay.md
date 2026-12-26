@@ -357,7 +357,7 @@ tested with its examples. What a package holds is up to the program (`demo-devic
 | What is lost, and who says so | the program says why the end of an opening is in no save. When it says nothing, its Mac has vanished. The card and the page of the phone name the time from which on something is missing | |
 | Data that no phone starts with | the program says `unreadable`, or the service sees it while it decrypts. The owner is asked: the version before, or once more. Nothing is overwritten until he has chosen | taking the version before by ourselves: perhaps it was the Mac, and not the data |
 | A Mac that gets an update | an operator ends its openings first, with the reason `moving`, and each is saved (`docs/RUNBOOKS.md`, 7.6). Without that the machine ends without a word, and up to five minutes are lost | a signal from the program on the Macs to the machine, which then has 30 seconds: needs a new version there |
-| Price | none for what is kept, and the page does not speak of it | section 3 |
+| Price | what is kept costs something by the day, for each started GB: section 3. The version before is not charged | |
 
 **The service's key** is one Secret, and the whole of the protection: whoever has it and the database reads every phone, so whoever rules `build-gateway` or its
 cluster does. The store alone, or a copy of the database alone, is worth nothing. If it is lost, everything that was saved is lost with it, so it never
@@ -383,7 +383,7 @@ visitor, who has a link to one app, and wrong for an owner. What the program of 
 | A temporary phone | has its home screen and its one app, and takes no other: that would be there at the next opening, and it has none | adding before the first opening: he can choose that app when he makes the phone |
 | A screen lock whose numbers its owner has forgotten | nobody opens it any more, as with a phone in the hand, and the menu says so: he deletes the phone and makes a new one | the version before: every save after he has set the lock has it, and after two openings no other one is left |
 | Phones from before | a round of the service gives each its list, in which the one app stands (**backfill**). An app that does not say what it is called cannot be in a list: its phone stays as it was, and takes no second app | a migration at the start: it would read every file before the service answers |
-| Price | the minute of a phone, however many apps are on it | |
+| Price | the minute of a phone, however many apps are on it. What is saved is one file for the whole phone and is charged once. With an Android phone its apps are in that file, with an iPhone only their data | a price for each app |
 | On, and the way back | `BUILD_GATEWAY_PHONES_WHOLE`, which names the platforms. Without a value there is none, so an image that comes before its setting changes no phone (**secure by default**). With `off` each phone of another one opens with its oldest app as before, and all others are there again when its platform is | the image before: its program does not know how the data of a whole iPhone is packed. It says so and starts nothing, so nothing is lost, and no such phone opens either |
 
 ## Not met yet
@@ -398,7 +398,7 @@ Measured on a real Mac before the piece in brackets is built:
 - An iPhone and an Android phone together on 16 GB: `main` does not start both yet, and 8 + 4 + 4 GB for the owner leave nothing over. No piece needs it, but
   without it a Mac with 16 GB that has an open phone does nothing else.
 
-Open without a measurement: the price of kept data, the days after the end of credit; Apple's licence for customers' iPhones (#865); a new key for
+Open without a measurement: Apple's licence for customers' iPhones (#865); a new key for
 the service; the text for owners of Macs; taking one's data out as a file; push messages to a paused phone, which nobody receives; sound; Google's services.
 
 ## Consequences

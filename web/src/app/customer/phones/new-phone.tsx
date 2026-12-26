@@ -37,9 +37,9 @@ const where = (several: boolean) =>
 
 /** To which phones he can add apps later. */
 function more(whole: Platform[], all: boolean): string {
-  if (all) return "You can add more apps to a phone that stays. They cost nothing extra.";
+  if (all) return "You can add more apps to a phone that stays. A minute costs the same with all of them.";
   const [kind, other] = whole.includes("android") ? ["an Android phone", "An iPhone"] : ["an iPhone", "An Android phone"];
-  return `You can add more apps to ${kind} that stays. They cost nothing extra. ${other} has this one app and nothing else.`;
+  return `You can add more apps to ${kind} that stays. A minute costs the same with all of them. ${other} has this one app and nothing else.`;
 }
 
 /** The same from a server that knows only one price for all minutes. Undefined: nobody can say it right now. */

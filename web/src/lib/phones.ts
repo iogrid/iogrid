@@ -457,7 +457,7 @@ export function newPrice(costs: Phones["new_phone"], platforms: Platform[], keep
       ? ` One hour a day is ${costOfDay(one, 60)}, and never closed it is ${costOfDay(one, 24 * 60)} a day.`
       : "";
   const kept = keeps && units(one.gb_day) > 0n;
-  const paused = kept ? `Paused, only what is saved in it costs something: ${formatGrid(one.gb_day)} a day for each started GB.` : "Paused, it costs nothing.";
+  const paused = kept ? `What is saved in it costs ${formatGrid(one.gb_day)} a day for each started GB, open or paused.` : "Paused, it costs nothing.";
   return `While it is open, ${open}.${example} ${paused}`;
 }
 
