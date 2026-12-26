@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     h: "3. What we collect — customers",
-    body: "Your mail address and your workspaces. For each sign-in the IP address and the browser, so that you can see it and end it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. How long they ran, and how much traffic your VPN carried. Your balance and your payments, and the address of a Solana wallet if you connect one.",
+    body: "Your mail address and your workspaces. For each sign-in the IP address and the browser, so that you can see it and end it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. How long they ran, and how much traffic your VPN carried. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.",
   },
   {
     h: "4. What we collect — visitors",
@@ -40,7 +40,7 @@ const SECTIONS = [
   },
   {
     h: "7. Retention",
-    body: "Your account: until you ask us to delete it. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you ask us to delete it. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
