@@ -133,7 +133,7 @@ const ROOM: u64 = 1000;
 /// After so many power cuts in the middle it is the update.
 const CUTS: u32 = 3;
 /// So often something may be in the way of the installer. iogridd asks after 10, 20, 40 ...
-/// minutes, so this is a week.
+/// minutes, at most a day, so this is five days.
 const IN_THE_WAY: u32 = 12;
 
 /// A line for each try to go back that did not work. macOS empties this folder when it starts: so
