@@ -355,16 +355,18 @@ func (l *Ledger) Good(ctx context.Context, build string) (*Hold, string, error) 
 	return h, reason, nil
 }
 
-// Run is what is charged for: a started minute from Started to Finished, on one Mac.
+// Run is what is charged for: a started minute from Started to Finished, on one Mac, but for the
+// time in between in which nobody could use it.
 type Run struct {
 	Started, Finished time.Time
+	Idle              time.Duration
 	ProviderID        uuid.UUID
 	OwnerID           *uuid.UUID // of the Mac, when the build ended; nil when nobody knows
 	OrderedBy         *uuid.UUID // the user who ordered the build; nil when nobody knows
 }
 
 func (r *Run) minutes(reserved int) int {
-	return min(max(StartedMinutes(r.Finished.Sub(r.Started)), 1), reserved)
+	return min(max(StartedMinutes(r.Finished.Sub(r.Started)-r.Idle), 1), reserved)
 }
 
 // StartedMinutes is how many minutes began in d.

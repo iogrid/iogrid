@@ -241,6 +241,9 @@ type Hold struct {
 	NoAnswerSince *time.Time `json:"-"`
 	// Refused is why it gave nothing more to the last question, a code of internal/credit.
 	Refused string `json:"-"`
+	// AwaySeconds is how long nobody could use the phone (Service.NoLine). It is counted once, after
+	// the end, so that every call that closes the hold says the same.
+	AwaySeconds *int `json:"-"`
 
 	// Owner is the user whose Mac runs or ran the build, NoOwner when providers-svc does not know
 	// the Mac, and empty until it has answered: at the end of a build, at the first slice of a phone.
@@ -380,6 +383,9 @@ func (b *Build) BillableMinutes(now time.Time) int64 {
 		end = *b.FinishedAt
 	}
 	d := end.Sub(*b.StartedAt)
+	if b.Hold != nil && b.Hold.AwaySeconds != nil {
+		d -= time.Duration(*b.Hold.AwaySeconds) * time.Second
+	}
 	if b.TimeoutSecs > 0 {
 		d = min(d, time.Duration(b.TimeoutSecs)*time.Second)
 	}

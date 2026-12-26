@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,7 @@ const (
 	demoID    = "0123456789abcdef0123456789abcdef"
 	viewerKey = "the-key-of-the-visitor"
 	deviceKey = "the-key-of-the-device"
+	secondKey = "the-key-with-which-it-comes-back"
 	site      = "https://site.example"
 	// All times of the package are this much shorter. It is long enough for the race detector.
 	second = 60 * time.Millisecond
@@ -42,11 +45,13 @@ type gateway struct {
 	epoch  int64
 	till   time.Time
 	spent  bool
+	again  string          // the hash of the key to come back with
 	said   control.Request // everything that was true once
 	answer control.Answer
 	away   bool // it does not answer
 	calls  int
 	viewer bool // what the last renewal said of him
+	gaps   []control.Gap
 
 	anyDemo bool // each has its own, and all are held by who asks
 }
@@ -65,10 +70,11 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 	}
 	if r.Epoch == 0 {
 		key := map[string]string{control.AsViewer: viewerKey, control.AsDevice: deviceKey}[r.As]
-		if id != demoID || r.KeySHA256 != control.Hash(key) {
+		a.Again, a.Had = r.As == control.AsDevice && g.again != "" && r.KeySHA256 == g.again, g.again != ""
+		if id != demoID || r.KeySHA256 != control.Hash(key) && !a.Again {
 			return nil, control.ErrUnknown
 		}
-		if r.As == control.AsDevice && g.spent {
+		if r.As == control.AsDevice && g.spent && !a.Again {
 			return nil, control.ErrSpent
 		}
 		if a.State.State == control.Ended {
@@ -79,14 +85,43 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			return &a, nil
 		}
 		g.epoch++
+		if g.holder != r.Relay {
+			a.Before = g.holder
+		}
 		g.holder = r.Relay
+		if g.again != "" {
+			if g.open() == nil {
+				g.gaps = append(g.gaps, control.Gap{From: g.till.Add(-time.Duration(a.LeaseSeconds) * second)})
+			}
+			since := g.open().From.UTC().Truncate(time.Microsecond)
+			g.open().From = since
+			a.AwaySince = &since
+		}
 	} else if r.Epoch != g.epoch || r.Relay != g.holder {
-		return nil, control.ErrLost
+		if r.End != control.EndedByVisitor {
+			return nil, control.ErrLost
+		}
+		g.answer.State.State, g.answer.State.Reason = control.Ended, r.End
+		a.State = g.answer.State
+		return &a, nil
 	}
 	g.till = time.Now().Add(time.Duration(a.LeaseSeconds) * second)
+	for _, said := range r.Gaps {
+		if i := slices.IndexFunc(g.gaps, func(has control.Gap) bool { return has.From.Equal(said.From) }); i >= 0 {
+			g.gaps[i] = said
+		} else {
+			g.gaps = append(g.gaps, said)
+		}
+	}
 	if r.Release {
 		g.till = time.Now()
 		g.said.Release = true
+		if g.open() == nil && g.again != "" {
+			g.gaps = append(g.gaps, control.Gap{From: g.till})
+		}
+	}
+	if r.Device && !g.spent {
+		g.again = r.AgainSHA256
 	}
 	g.spent = g.spent || r.Device
 	g.viewer = r.Viewer
@@ -99,9 +134,19 @@ func (g *gateway) Hold(_ context.Context, id string, r control.Request) (*contro
 			g.answer.State.State, g.answer.State.Reason = control.Ended, r.End
 		}
 	}
-	a = g.answer
-	a.Mine, a.Epoch = true, g.epoch
+	a.State, a.IdleSeconds = g.answer.State, g.answer.IdleSeconds
+	a.Mine, a.Epoch, a.Had = true, g.epoch, g.again != ""
 	return &a, nil
+}
+
+// open is the gap that has no end yet.
+func (g *gateway) open() *control.Gap {
+	for i := range g.gaps {
+		if g.gaps[i].Until == nil {
+			return &g.gaps[i]
+		}
+	}
+	return nil
 }
 
 func (g *gateway) do(f func()) {
@@ -189,12 +234,14 @@ type end struct {
 
 	mu       sync.Mutex
 	texts    []string
+	stamps   []string // the messages that say when, as they came
 	pictures []uint32 // their numbers
 	wrong    string   // a picture that could not be shown
 	code     websocket.StatusCode
 	closed   chan struct{}
 	slow     atomic.Bool
 	deaf     atomic.Bool // reads one more message, and then none
+	mute     atomic.Bool // sends no clock back
 }
 
 func dial(p *pod, path string, h http.Header) (*websocket.Conn, *http.Response, error) {
@@ -220,14 +267,20 @@ func (e *env) visitor(p *pod) *end {
 	return v
 }
 
-func (e *env) device(p *pod) *end {
+func (e *env) device(p *pod) *end { return e.deviceWith(p, deviceKey) }
+
+func (e *env) deviceWith(p *pod, key string) *end {
 	e.t.Helper()
-	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + deviceKey}})
+	d := e.dial(p, "device", http.Header{"Authorization": {"Bearer " + key}})
 	go d.read()
 	return d
 }
 
 const hello = `{"t":"hello","width":1206,"height":2622,"scale":3,"codec":"avc1.640032","device":"iPhone 17"}`
+
+const clock = `{"t":"clock"}`
+
+var stamp = regexp.MustCompile(`^\{"at":([0-9]+),`)
 
 func (c *end) read() {
 	defer close(c.closed)
@@ -245,6 +298,17 @@ func (c *end) read() {
 			c.code = websocket.CloseStatus(err)
 			c.mu.Unlock()
 			return
+		}
+		if at := stamp.Find(raw); kind == websocket.MessageText && at != nil { // to a device that can come back
+			c.stamps = append(c.stamps, string(raw))
+			raw = append([]byte("{"), raw[len(at):]...)
+		}
+		if string(raw) == clock {
+			c.mu.Unlock()
+			if !c.mute.Load() {
+				_ = c.conn.Write(bg, kind, raw)
+			}
+			continue
 		}
 		if kind == websocket.MessageText {
 			c.texts = append(c.texts, string(raw))

@@ -48,7 +48,7 @@ func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
 		}
 	})
 	g.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(g.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), again: 2 * time.Second})
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second})
 	must(t, g.demo.forAndroid())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
@@ -203,7 +203,7 @@ func TestAndroidWaitsForHello(t *testing.T) {
 	w.relay.say(503)
 	log.SetOutput(w.log)
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: phone.File(theApp), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), again: 20 * time.Second})
+		work: t.TempDir(), reports: t.TempDir(), first: 20 * time.Second})
 	must(t, w.demo.forAndroid())
 	go func() { w.ended <- w.demo.run(t.Context()) }()
 	phone.Has("adb shell dumpsys statusbar")
@@ -339,7 +339,7 @@ func TestAndroidNothingBesideTheApp(t *testing.T) {
 		`{"t":"text","text":"secret"}`, `{"t":"key","key":"enter"}`, `{"t":"button","name":"back"}`, `{"t":"rotate","to":"portrait"}`)
 	w.phone.Has("eye: touch up 0")
 	w.phone.Has("adb shell wm user-rotation lock 0") // it goes another way
-	time.Sleep(300 * time.Millisecond) // for what must not come
+	time.Sleep(300 * time.Millisecond)               // for what must not come
 	for _, call := range w.phone.Calls() {
 		if strings.HasPrefix(call, "eye: touch down 1") || strings.HasPrefix(call, "eye: touch up 1") || strings.HasPrefix(call, "eye: text") || strings.HasPrefix(call, "eye: key") {
 			t.Errorf("the visitor is in another program: %s", call)

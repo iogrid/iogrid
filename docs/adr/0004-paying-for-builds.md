@@ -100,7 +100,26 @@ the slice is never visible as a limit.
 - **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
   about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
-- *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
+- **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
+  nobody can use it then. That time costs nothing, **up to 20 minutes and a twentieth of the time that the phone runs, all its gaps
+  together.** What is longer is charged like any other time, and the phone goes on: it ends only when nobody pays, or by the limit of its
+  maker. Why a limit: the app runs in the same machine as our program and may silence it. Its Mac is well then, so nothing else ends that
+  phone, and without a limit it had a Mac for nothing, for good. **All phones of a workspace together have an hour of those 20 minutes in
+  24 hours,** or whoever opens a phone again and again had 20 free minutes each time: 220 minutes in ten openings, 10 of them paid. A phone
+  counts what the others had that ended in the 24 hours before its own order. So nothing that happens later takes free time from a phone
+  that runs, and its end never comes nearer without a warning. Phones that run beside each other do not see each other, and somebody with
+  several workspaces has the hour in each: both can have no more Macs than the limits on open phones allow. A Mac that has really lost its line gives the order back after 15 to 20
+  minutes, so the limit takes nothing from an honest phone. After a longer fault of ours, or more than an hour of them in a day, an
+  operator gives the credit back.
+  **After an outage nothing is counted that nobody knows yet:** a new `build-gateway` takes no slice for a phone without a pod of
+  `demo-gateway`, and ends none, until it has been awake for two minutes. Until then the relay says since when the phone was away; what a
+  slice has charged by then would stay charged.
+  `build-gateway` takes the free time off in one place: no slice is asked for it, `no_credit` and
+  `max_minutes` come so much later, and the balance does not show it as used. At the end its seconds are counted once and stored, and
+  `close` says them as `idle_seconds`. `billing-svc` takes them off before it counts the started minutes, at least one. So a repeated
+  `close` says the same, also when more is known about the lines by then.
+- *Rejected:* a limit for each single gap (five minutes away, ten seconds there, and so on: 1,000 minutes cost 41); to end a phone that is
+  away for long (only its owner or an empty balance does); an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
 | What goes wrong | What happens |
 |---|---|
@@ -112,7 +131,8 @@ the slice is never visible as a limit.
 
 ### 5. What is charged
 
-The started minutes from `running` to the final status, at least one, never more than reserved. **`timeout_secs` limits
+The started minutes from `running` to the final status, for a phone without its free time without a line, at least one, never
+more than reserved. **`timeout_secs` limits
 exactly this time**, source and results included (#887).
 
 | How the build ends | The customer pays |

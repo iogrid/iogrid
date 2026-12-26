@@ -407,6 +407,7 @@ A build that a Mac loses or gives back returns to its place in the queue:
 | before it, for example because no VM started | five times | the same |
 
 Then it waits for at least 8 hours more, and first for a Mac that has not had it yet.
+A phone in the browser whose machine was there does not begin anew: `build-gateway` ends it then, see ADR 0006, section 13.
 
 A Mac that cannot begin builds must not use up the queue, and a build that can begin
 nowhere must not stop a Mac for everybody else. So a failure is counted for the image:

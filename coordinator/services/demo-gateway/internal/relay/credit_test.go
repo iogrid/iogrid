@@ -44,7 +44,7 @@ func TestEnds_TheFirstOfTwo(t *testing.T) {
 	in := 200
 	s := newSession(h, demoID, &control.Answer{
 		Epoch: 1, IdleSeconds: 100, LeaseSeconds: 30, EndsInSeconds: &in, EndsWhy: "no_credit", State: control.State{State: "running"},
-	}, now)
+	})
 	s.picture = now
 	for _, c := range []struct {
 		after time.Duration
@@ -55,7 +55,7 @@ func TestEnds_TheFirstOfTwo(t *testing.T) {
 			t.Errorf("after %v: the warning %q, want %q (ended: %q)", c.after, s.warned, c.want, s.reason)
 		}
 	}
-	s = newSession(h, demoID, &control.Answer{Epoch: 1, LeaseSeconds: 30, EndsInSeconds: &in, EndsWhy: "no_credit", State: control.State{State: "running"}}, now)
+	s = newSession(h, demoID, &control.Answer{Epoch: 1, LeaseSeconds: 30, EndsInSeconds: &in, EndsWhy: "no_credit", State: control.State{State: "running"}})
 	s.picture = now
 	if s.look(now.Add(210 * time.Second)); s.reason != "" {
 		t.Errorf("the relay has ended it: %q", s.reason)

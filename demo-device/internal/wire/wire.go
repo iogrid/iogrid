@@ -5,6 +5,7 @@ package wire
 import (
 	"encoding/binary"
 	"encoding/json"
+	"time"
 )
 
 const (
@@ -20,7 +21,10 @@ const (
 	header = 16
 )
 
-// Message is one from the visitor, or one from the relay itself: keyframe, gone, and what it says when the
+// Clock goes back to the relay, which sees by it that this side lives.
+var Clock = []byte(`{"t":"clock"}`)
+
+// Message is one from the visitor, or one from the relay itself: keyframe, gone, kept, clock, and what it says when the
 // visitor's page is to try a direct way.
 type Message struct {
 	T     string  `json:"t"`
@@ -36,6 +40,10 @@ type Message struct {
 	Kbps  int     `json:"kbps"`
 	// N is the number of a thing that the visitor does (Order), 0 when the page gives none.
 	N uint32 `json:"n"`
+	// At is when it came to the relay, in ms since this side has connected. 0: a relay of before.
+	At int64 `json:"at"`
+	// Till is how long it is of use, zero: for ever.
+	Till time.Time `json:"-"`
 
 	// The direct way: direct, answer, candidate, way.
 	Try         int      `json:"try"`
@@ -71,10 +79,21 @@ type Device struct {
 	Platform string
 }
 
+// Line is for the relay alone.
+type Line struct {
+	// Again is the SHA-256 (hex) of the key with which this program comes back when its line breaks.
+	Again string
+	// Number of this connection, from 1. The relay takes no older one after a newer one.
+	Number int
+}
+
 const Android = "android"
 
-// Hello comes first.
-func Hello(f Form, d Device) []byte {
+// Hello comes first, and again when something of it has changed.
+func Hello(f Form, d Device) []byte { return FirstHello(f, d, Line{}) }
+
+// FirstHello begins a connection.
+func FirstHello(f Form, d Device, l Line) []byte {
 	return write(struct {
 		T        string  `json:"t"`
 		Width    int     `json:"width"`
@@ -84,7 +103,9 @@ func Hello(f Form, d Device) []byte {
 		Device   string  `json:"device"`
 		Direct   bool    `json:"direct,omitempty"`
 		Platform string  `json:"platform,omitempty"`
-	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform})
+		Again    string  `json:"again,omitempty"`
+		Line     int     `json:"line,omitempty"`
+	}{"hello", f.Width, f.Height, d.Scale, f.Codec, d.Name, d.Direct, d.Platform, l.Again, l.Number})
 }
 
 func State(state string) []byte {

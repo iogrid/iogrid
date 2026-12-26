@@ -364,7 +364,7 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 		}
 		otherMac := run != nil && provider != "" && provider != run.ProviderID
 		if run != nil && !otherMac {
-			minutes = max(minutes, min(max(int((run.Finished.Sub(run.Started)+time.Minute-1)/time.Minute), 1), h.ReservedMinutes))
+			minutes = max(minutes, min(max(int((run.Finished.Sub(run.Started)-time.Duration(run.IdleSeconds)*time.Second+time.Minute-1)/time.Minute), 1), h.ReservedMinutes))
 			provider = run.ProviderID
 		}
 		if !h.Open {
