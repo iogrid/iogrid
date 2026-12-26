@@ -508,6 +508,12 @@ final class Program: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    /// A link that somebody has opened.
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        Heard.tell("link", url.absoluteString)
+        return true
+    }
+
     /// iOS asks this and not the Info.plist when an app has it. So an app can turn itself without naming it anywhere.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         return .allButUpsideDown

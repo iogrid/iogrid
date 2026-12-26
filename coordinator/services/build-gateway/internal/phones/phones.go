@@ -1,6 +1,7 @@
 // Package phones is the phone in the browser that stays (ADR 0008): it has an owner and a name, and it is
 // there until its owner deletes it. The machine under it is not: each opening is a demo of package
-// demos, with a fresh machine, and between two openings no Mac works for the phone.
+// demos, with a fresh machine, and between two openings no Mac works for the phone. Its data lies in the store
+// meanwhile, see data.go.
 //
 // The state is in PostgreSQL, so any number of pods can do all of this. What concerns the phone and
 // its opening together is one transaction (demos/owned.go), and all openings and ends go one after
@@ -8,6 +9,7 @@
 package phones
 
 import (
+	"cmp"
 	"context"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -31,16 +33,19 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 )
 
 // Demos is what this package needs of demos.Service.
 type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
-	StartOwned(ctx context.Context, link string, key func(demo string) string, also func(tx pgx.Tx, demo string) error) (*demos.Started, bool, error)
+	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	StandOf(ctx context.Context, ids []string) (map[string]demos.Stand, error)
+	WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *demos.Machine) error) error
+	SaveWithin() time.Duration
 	Look(ctx context.Context, platform string, f io.ReadSeeker, size int64) (app string, err error)
 	Shows(platform string) bool
 	MostBytes() int64
@@ -60,6 +65,7 @@ type State string
 const (
 	Paused  State = "paused"  // no Mac works for it
 	Running State = "running" // it has an opening, which may still wait for a Mac
+	Saving  State = "saving"  // its opening is over, and the Mac still saves its data
 	Deleted State = "deleted" // it can be brought back until Phone.GoneAt
 )
 
@@ -78,13 +84,30 @@ type Phone struct {
 	Opening *Opening `json:"opening,omitempty"`
 	// Last is how the opening before ended.
 	Last *Last `json:"last,omitempty"`
+	// Keeps: its data is kept, too, and not only the phone.
+	Keeps bool `json:"keeps_data"`
+	// Data is what is kept now, and Before the version before it. Neither is there before there is something.
+	Data   *Kept `json:"data,omitempty"`
+	Before *Kept `json:"before,omitempty"`
+	// Trouble says that the end of the last opening is in no save, or why the phone did not start with its data: too_large,
+	// not_sent, not_packed, unreadable, other_system, or cut_off when the Mac has vanished without a word.
+	Trouble string `json:"trouble,omitempty"`
+	// SavesUntil is there while it is Saving: until then at the latest.
+	SavesUntil *time.Time `json:"saves_until,omitempty"`
 	// GoneAt is there for a deleted one: from then on nobody can bring it back.
 	GoneAt *time.Time `json:"gone_at,omitempty"`
 }
 
+// Kept is one version of a phone's data.
+type Kept struct {
+	Version int64     `json:"version"`
+	SavedAt time.Time `json:"saved_at"`
+	Bytes   int64     `json:"bytes"`
+}
+
 // Opening is one stretch of time on one Mac.
 type Opening struct {
-	// Number is 1 for the first opening of the phone. Only the newest one will be allowed to save.
+	// Number is 1 for the first opening of the phone. Only the newest one may save.
 	Number int64 `json:"number"`
 	demos.Stand
 }
@@ -93,6 +116,8 @@ type Opening struct {
 type Last struct {
 	At     time.Time    `json:"at"`
 	Reason demos.Reason `json:"reason"`
+	// Away: the Mac had no line then. So nobody knows whether it still saves.
+	Away bool `json:"away,omitempty"`
 }
 
 // App is a result of a build that a phone can be made with.
@@ -138,7 +163,9 @@ type Options struct {
 	Secret string
 	// IPhones are the workspaces that may have an iPhone. Everybody can have a phone with Android.
 	IPhones []string
-	Logger  *slog.Logger
+	// Data is for keeping their data. nil: only the phones are kept.
+	Data   *Data
+	Logger *slog.Logger
 }
 
 // Service is the owner of the phones.
@@ -150,6 +177,15 @@ type Service struct {
 	permits []byte // of the permits to send an app
 	iphones map[string]bool
 	log     *slog.Logger
+
+	// See data.go. files is nil when no data is kept.
+	files   s3artifact.Storage
+	wrap    *wrapping
+	dataURL string
+	kept    map[string]bool // platforms
+	most    int64           // bytes of all phones in the store
+	each    int64           // bytes of one package
+	places  *builds.Places
 }
 
 // New checks the options.
@@ -175,12 +211,35 @@ func New(o Options) (*Service, error) {
 	for _, w := range o.IPhones {
 		s.iphones[w] = true
 	}
+	if o.Data == nil {
+		return s, nil
+	}
+	if o.Data.Storage == nil || o.Data.URL == "" {
+		return nil, errors.New("phones: their data needs an object store, and an address of this service for the machines")
+	}
+	if s.wrap, err = newWrapping(o.Data.Secret); err != nil {
+		return nil, err
+	}
+	s.files, s.dataURL, s.kept = o.Data.Storage, strings.TrimRight(o.Data.URL, "/"), map[string]bool{}
+	for _, p := range o.Data.Platforms {
+		s.kept[p] = true
+	}
+	s.most = cmp.Or(o.Data.Most, mostStored)
+	s.each = min(s.most/4, mostEver) // so that one phone cannot take the room of all others
+	s.places = builds.NewPlaces(parallelSaves, savesPerSpace)
 	return s, nil
 }
 
-// EnsureSchema creates the table, under the lock that all tables of this service are made with.
+// EnsureSchema creates the tables, under the lock that all tables of this service are made with.
 func (s *Service) EnsureSchema(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	// By itself, as demos.EnsureSchema says.
+	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_phones ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS version_before BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS versions BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS data_key BYTEA`)
+	if err != nil {
+		return fmt.Errorf("phones: ensure schema: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
 SELECT pg_advisory_xact_lock(hashtextextended('build-schema', 0));
 CREATE TABLE IF NOT EXISTS build_gateway_phones (
     id           TEXT PRIMARY KEY,
@@ -196,11 +255,15 @@ CREATE TABLE IF NOT EXISTS build_gateway_phones (
     demo_id      TEXT,                           -- the demo that is that opening
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     opened_at    TIMESTAMPTZ,
-    deleted_at   TIMESTAMPTZ
+    deleted_at   TIMESTAMPTZ,
+    version        BIGINT NOT NULL DEFAULT 0, -- of its data, which the next opening begins with. 0: nothing was ever saved
+    version_before BIGINT NOT NULL DEFAULT 0, -- kept for the case that it cannot be read
+    versions       BIGINT NOT NULL DEFAULT 0, -- the last number that was given
+    data_key       BYTEA                      -- wrapped, see seal.go. Without it nobody can read what the store has
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_workspace ON build_gateway_phones (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_phones_due ON build_gateway_phones (id) WHERE deleted_at IS NOT NULL OR NOT stays OR NOT app_kept;
-`)
+`+dataSchema)
 	if err != nil {
 		return fmt.Errorf("phones: ensure schema: %w", err)
 	}
@@ -222,18 +285,41 @@ type row struct {
 	opening         int64
 	demo            *string
 	deletedAt       *time.Time
+
+	// Of its newest opening: the machine has begun with the data, and has said that nothing more comes.
+	begun, done bool
+	why         string
 }
 
-const columns = `id, workspace_id, name, app, platform, build_id, link_id, stays, opening, demo_id, created_at, deleted_at`
+const columns = `id, workspace_id, name, app, platform, build_id, link_id, stays, opening, demo_id, created_at, deleted_at, version, version_before, begun, done, why,
+  saved_at, bytes, before_saved_at, before_bytes`
+
+// table is that of the phones, with the newest opening of each and what is kept of its data.
+const table = `(SELECT p.*, o.key_sha256 IS NOT NULL AS begun, o.done_at IS NOT NULL AS done, COALESCE(o.why, '') AS why,
+       v.saved_at, v.size AS bytes, b.saved_at AS before_saved_at, b.size AS before_bytes
+  FROM build_gateway_phones p
+  LEFT JOIN build_gateway_phone_openings o ON o.phone_id = p.id AND o.number = p.opening
+  LEFT JOIN build_gateway_phone_files v ON v.phone_id = p.id AND v.version = p.version
+  LEFT JOIN build_gateway_phone_files b ON b.phone_id = p.id AND b.version = p.version_before) AS phone`
 
 func scan(r pgx.CollectableRow) (p row, err error) {
-	err = r.Scan(&p.ID, &p.workspace, &p.Name, &p.App, &p.Platform, &p.BuildID, &p.link, &p.Stays, &p.opening, &p.demo, &p.CreatedAt, &p.deletedAt)
+	var version, before int64
+	var savedAt, beforeAt *time.Time
+	var bytes, beforeBytes *int64
+	err = r.Scan(&p.ID, &p.workspace, &p.Name, &p.App, &p.Platform, &p.BuildID, &p.link, &p.Stays, &p.opening, &p.demo, &p.CreatedAt, &p.deletedAt, &version, &before, &p.begun, &p.done, &p.why,
+		&savedAt, &bytes, &beforeAt, &beforeBytes)
+	if savedAt != nil {
+		p.Data = &Kept{Version: version, SavedAt: *savedAt, Bytes: *bytes}
+	}
+	if beforeAt != nil {
+		p.Before = &Kept{Version: before, SavedAt: *beforeAt, Bytes: *beforeBytes}
+	}
 	return p, err
 }
 
 // rows reads phones, and asks the demos where their openings stand. over says that a temporary one has had its opening.
 func (s *Service) rows(ctx context.Context, where string, args ...any) (all []row, over map[string]bool, err error) {
-	found, err := s.pool.Query(ctx, `SELECT `+columns+` FROM build_gateway_phones WHERE `+where, args...)
+	found, err := s.pool.Query(ctx, `SELECT `+columns+` FROM `+table+` WHERE `+where, args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -253,20 +339,29 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 	over = map[string]bool{}
 	for i := range all {
 		p := &all[i]
-		p.State = Paused
+		p.State, p.Keeps = Paused, p.Stays && s.keeps(p.Platform)
 		if p.demo != nil {
 			stand, known := stands[*p.demo] // an old one is forgotten after 90 days
 			switch {
 			case known && stand.State.State != demos.Ended:
 				p.State, p.Opening = Running, &Opening{Number: p.opening, Stand: stand}
 			case known && stand.EndedAt != nil:
-				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason}
+				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason, Away: stand.Away}
+			}
+			if stand.SavesUntil != nil {
+				p.State, p.SavesUntil = Saving, stand.SavesUntil
 			}
 			over[p.ID] = !p.Stays && p.State != Running
 		}
+		if p.State == Paused && p.begun {
+			p.Trouble = p.why
+			if p.why == "" && !p.done {
+				p.Trouble = cutOff
+			}
+		}
 		if p.deletedAt != nil {
 			gone := p.deletedAt.Add(KeepDeleted)
-			p.State, p.Opening, p.GoneAt = Deleted, nil, &gone
+			p.State, p.Opening, p.SavesUntil, p.GoneAt = Deleted, nil, nil, &gone
 		}
 	}
 	return all, over, nil
@@ -380,17 +475,12 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 		if name == "" {
 			name = l.App
 		}
-		var have int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM build_gateway_phones WHERE workspace_id = $1`, workspaceID).Scan(&have); err != nil {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary); err != nil {
 			return err
 		}
-		if have >= mostPhones {
-			return ErrMany
-		}
-		_, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_phones (id, workspace_id, name, app, platform, build_id, link_id, stays) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			id, workspaceID, name, l.App, l.Platform, l.BuildID, l.ID, !n.Temporary)
-		return err
+		return s.many(ctx, tx, workspaceID)
 	})
 	if err != nil {
 		return nil, err
@@ -416,26 +506,30 @@ func (s *Service) keepApp(ctx context.Context, id, build string) error {
 	return err
 }
 
+// Choice is what somebody may say when he opens a phone. Without a word it goes on from the last save.
+type Choice struct {
+	// User is who opens it. "" is whoever made the phone.
+	User string `json:"user"`
+	// Version is Data.Version or Before.Version, after a machine could not read the last one.
+	Version int64 `json:"version"`
+	// Now: he does not wait for a Mac that may still save (Phone.SavesUntil). What it has not saved yet is lost then.
+	Now bool `json:"now"`
+}
+
 // Open begins an opening of the phone, or returns the one that goes on: fresh says which. It has the key for the page.
-func (s *Service) Open(ctx context.Context, workspaceID, id string) (d *demos.Started, fresh bool, err error) {
+func (s *Service) Open(ctx context.Context, workspaceID, id string, c Choice) (d *demos.Started, fresh bool, err error) {
 	p, err := s.find(ctx, workspaceID, id)
 	switch {
 	case err != nil:
 		return nil, false, err
 	case p.State == Deleted:
 		return nil, false, ErrDeleted
-	case p.State == Paused && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
+	case p.State != Running && p.Platform == builds.PlatformIOS && !s.iphones[workspaceID]:
 		return nil, false, ErrIPhone
 	}
-	d, fresh, err = s.demos.StartOwned(ctx, p.link, s.viewerKey, func(tx pgx.Tx, demo string) error {
-		tag, err := tx.Exec(ctx, `
-UPDATE build_gateway_phones SET opening = opening + 1, demo_id = $2, opened_at = now()
- WHERE id = $1 AND deleted_at IS NULL AND (stays OR opening = 0)`, id, demo)
-		if err == nil && tag.RowsAffected() == 0 {
-			err = ErrNoPhone // since it was read above it was deleted, or the one opening of a temporary one is over
-		}
-		return err
-	})
+	d, fresh, err = s.demos.StartOwned(ctx, p.link, demos.Opening{Key: s.viewerKey, Person: c.User, Now: c.Now, Also: func(tx pgx.Tx, demo string) (string, error) {
+		return s.begin(ctx, tx, id, demo, c)
+	}})
 	if fresh {
 		s.log.InfoContext(ctx, "phone opened", "phone_id", id, "demo_id", d.ID)
 	}
@@ -485,11 +579,31 @@ func (s *Service) Delete(ctx context.Context, workspaceID, id string) error {
 
 // BringBack takes the deletion back.
 func (s *Service) BringBack(ctx context.Context, workspaceID, id string) (*Phone, error) {
-	if _, err := s.pool.Exec(ctx, `
-UPDATE build_gateway_phones SET deleted_at = NULL WHERE id = $1 AND workspace_id = $2 AND deleted_at > now() - $3::interval`, id, workspaceID, KeepDeleted); err != nil {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		back, err := tx.Exec(ctx, `
+UPDATE build_gateway_phones SET deleted_at = NULL WHERE id = $1 AND workspace_id = $2 AND deleted_at > now() - $3::interval`, id, workspaceID, KeepDeleted)
+		if err != nil || back.RowsAffected() == 0 {
+			return err
+		}
+		return s.many(ctx, tx, workspaceID)
+	}); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, workspaceID, id)
+}
+
+// many refuses one more phone. Whoever deletes one has room for another at once: a deleted one does not count, but there is
+// an end to them too.
+func (s *Service) many(ctx context.Context, tx pgx.Tx, workspaceID string) error {
+	var there, all int
+	if err := tx.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE deleted_at IS NULL), count(*) FROM build_gateway_phones WHERE workspace_id = $1`, workspaceID).Scan(&there, &all); err != nil {
+		return err
+	}
+	if there > mostPhones || all > 5*mostPhones {
+		return ErrMany
+	}
+	return nil
 }
 
 var errStays = errors.New("phones: somebody has brought it back meanwhile")
@@ -500,6 +614,10 @@ func (s *Service) erase(ctx context.Context, id, link, due string) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM build_gateway_phones WHERE id = $1 AND (`+due+`)`, id)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = errStays
+		}
+		if err == nil {
+			// The key of its data went with the row. What the store has, sweepData deletes.
+			_, err = tx.Exec(ctx, `DELETE FROM build_gateway_phone_openings WHERE phone_id = $1`, id)
 		}
 		return err
 	})
@@ -512,6 +630,27 @@ func (s *Service) erase(ctx context.Context, id, link, due string) error {
 	return err
 }
 
+// EraseWorkspace removes all phones of a workspace for good, also those that could still be brought back: its owner deletes his
+// account. What is open ends at once, without a last save. The key of each goes in that moment, so nobody can read any more what
+// the store has, and Sweep deletes that within a minute. Before this call the workspace has to be closed, or somebody makes the
+// next phone meanwhile. After an error it is called again, and where there is no phone it does nothing.
+func (s *Service) EraseWorkspace(ctx context.Context, workspaceID string) error {
+	found, err := s.pool.Query(ctx, `SELECT id, link_id FROM build_gateway_phones WHERE workspace_id = $1 ORDER BY id`, workspaceID)
+	if err != nil {
+		return err
+	}
+	type phone struct{ ID, Link string }
+	all, err := pgx.CollectRows(found, pgx.RowToStructByPos[phone])
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, p := range all {
+		failed = errors.Join(failed, s.erase(ctx, p.ID, p.Link, `true`))
+	}
+	return failed
+}
+
 // longGone is what the table says of a phone whose days to be brought back are over.
 var longGone = fmt.Sprintf(`deleted_at < now() - interval '%d seconds'`, int(KeepDeleted.Seconds()))
 
@@ -519,6 +658,10 @@ var longGone = fmt.Sprintf(`deleted_at < now() - interval '%d seconds'`, int(Kee
 // were never opened. And it keeps the apps of phones where that has not worked yet. Every pod runs it, and all of it may
 // be repeated.
 func (s *Service) Sweep(ctx context.Context) error {
+	return errors.Join(s.sweepPhones(ctx), s.sweepData(ctx))
+}
+
+func (s *Service) sweepPhones(ctx context.Context) error {
 	never := fmt.Sprintf(`NOT stays AND opening = 0 AND created_at < now() - interval '%d seconds'`, int(unopened.Seconds()))
 	all, over, err := s.rows(ctx, longGone+` OR `+never+` OR NOT stays AND opening > 0 OR NOT app_kept AND created_at < now() - interval '1 minute' ORDER BY id LIMIT 1000`)
 	if err != nil {

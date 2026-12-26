@@ -21,6 +21,7 @@ type Wallet struct {
 	SetAt, UsableAt time.Time
 	Usable          bool
 	Before          string // while it waits: the wallet that UndoWallet brings back, if there is one
+	Ping            bool   // it was connected with Ping
 }
 
 // Ask is the text that a wallet has to sign, until Until.
@@ -70,37 +71,57 @@ func (l *Ledger) SetWallet(ctx context.Context, owner uuid.UUID, wallet, number,
 		if asked.RowsAffected() == 0 {
 			return &Refusal{Code: NumberExpired, Message: "this text is no longer good. Sign a new one"}, nil
 		}
+		return l.put(ctx, tx, now, owner, wallet, number, signature, "", mailTo)
+	})
+}
 
-		var of uuid.UUID
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO payout_wallet_of (wallet, owner_user_id) VALUES ($1, $2) ON CONFLICT (wallet) DO NOTHING`, wallet, owner); err != nil {
+// put makes a wallet that has proven itself the one of an owner, and writes to him. The lock of
+// his wallet is held. A Ping wallet comes with the message that it has signed.
+func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID, wallet, number, signature, message, mailTo string) (*Refusal, error) {
+	if now.Address == wallet {
+		return nil, nil // it keeps the wait that it has stood
+	}
+	var of uuid.UUID
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO payout_wallet_of (wallet, owner_user_id) VALUES ($1, $2) ON CONFLICT (wallet) DO NOTHING`, wallet, owner); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT owner_user_id FROM payout_wallet_of WHERE wallet = $1`, wallet).Scan(&of); err != nil {
+		return nil, err
+	}
+	if of != owner {
+		return &Refusal{Code: WalletTaken, Message: "this wallet belongs to another account. Take another wallet"}, nil
+	}
+	if now.ID != 0 && !now.Usable {
+		if err := undo(ctx, tx, now.ID, "followed"); err != nil {
 			return nil, err
 		}
-		if err := tx.QueryRow(ctx, `SELECT owner_user_id FROM payout_wallet_of WHERE wallet = $1`, wallet).Scan(&of); err != nil {
-			return nil, err
-		}
-		if of != owner {
-			return &Refusal{Code: WalletTaken, Message: "this wallet belongs to another account. Take another wallet"}, nil
-		}
-		if now.ID != 0 && !now.Usable {
-			if err := undo(ctx, tx, now.ID, "followed"); err != nil {
-				return nil, err
-			}
-		}
-		var usable time.Time
-		if err := tx.QueryRow(ctx, `
+	}
+	var id int64
+	var usable time.Time
+	if err := tx.QueryRow(ctx, `
 			INSERT INTO payout_wallet (owner_user_id, wallet, network, number, signature, usable_at)
-			VALUES ($1, $2, $3, $4, $5, now() + $6::interval) RETURNING usable_at`,
-			owner, wallet, Network, number, signature, l.limits.WalletWait).Scan(&usable); err != nil {
+			VALUES ($1, $2, $3, $4, $5, now() + $6::interval) RETURNING id, usable_at`,
+		owner, wallet, Network, number, signature, l.limits.WalletWait).Scan(&id, &usable); err != nil {
+		return nil, err
+	}
+	if message != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO payout_wallet_message (wallet_id, message) VALUES ($1, $2)`, id, message); err != nil {
 			return nil, err
 		}
-		return nil, writeTo(ctx, tx, mailTo, "ioGrid: a new wallet for your earnings", fmt.Sprintf(
-			"Your account at ioGrid has a new wallet for its earnings:\r\n\r\n%s\r\n\r\n"+
-				"Nothing is paid until %s. From then on your earnings go to this wallet.\r\n\r\n"+
-				"If this was not you, sign in to ioGrid, open the page Earnings and press Undo before that time. "+
+		return nil, writeTo(ctx, tx, mailTo, "ioGrid: your Ping wallet is connected", fmt.Sprintf(
+			"This Ping wallet was connected to your account at ioGrid:\r\n\r\n%s\r\n\r\n"+
+				"Nothing is sent to it until %s. From then on what you earn at ioGrid goes to it. Nothing can be taken from it.\r\n\r\n"+
+				"If this was not you, sign in to ioGrid, open the page Billing and press Disconnect before that time. "+
 				"Then change how you sign in: somebody else has used your account.\r\n",
 			wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
-	})
+	}
+	return nil, writeTo(ctx, tx, mailTo, "ioGrid: a new wallet for your earnings", fmt.Sprintf(
+		"Your account at ioGrid has a new wallet for its earnings:\r\n\r\n%s\r\n\r\n"+
+			"Nothing is paid until %s. From then on your earnings go to this wallet.\r\n\r\n"+
+			"If this was not you, sign in to ioGrid, open the page Earnings and press Undo before that time. "+
+			"Then change how you sign in: somebody else has used your account.\r\n",
+		wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
 }
 
 // UndoWallet takes back a wallet that still waits. The one before it counts again at once.
@@ -139,13 +160,14 @@ func (l *Ledger) WalletOf(ctx context.Context, owner uuid.UUID) (Wallet, error) 
 
 func walletOf(ctx context.Context, db querier, owner uuid.UUID) (w Wallet, err error) {
 	err = db.QueryRow(ctx, `
-		SELECT n.id, n.wallet, n.set_at, n.usable_at, n.usable, coalesce((
-		       SELECT b.wallet FROM payout_wallet b
+		SELECT n.id, n.wallet, n.set_at, n.usable_at, n.usable, n.message <> '', coalesce((
+		       SELECT CASE WHEN NOT EXISTS (SELECT FROM payout_wallet_ended e WHERE e.wallet_id = b.id) THEN b.wallet END
+		         FROM payout_wallet b
 		        WHERE b.owner_user_id = n.owner_user_id AND b.network = n.network AND b.id < n.id AND NOT n.usable
 		          AND NOT EXISTS (SELECT FROM payout_wallet_undone u WHERE u.wallet_id = b.id)
 		        ORDER BY b.id DESC LIMIT 1), '')
 		  FROM payout_wallet_now n WHERE n.owner_user_id = $1 AND n.network = $2`, owner, Network).
-		Scan(&w.ID, &w.Address, &w.SetAt, &w.UsableAt, &w.Usable, &w.Before)
+		Scan(&w.ID, &w.Address, &w.SetAt, &w.UsableAt, &w.Usable, &w.Ping, &w.Before)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Wallet{}, nil
 	}

@@ -68,7 +68,7 @@ export function GetWallet({ children }: { children?: React.ReactNode }) {
   );
 }
 
-function isPhone(): boolean {
+export function isPhone(): boolean {
   // An iPad calls itself a Mac.
   const agent = navigator.userAgent;
   return /android|iphone|ipad|ipod/i.test(agent) || (/mac/i.test(agent) && navigator.maxTouchPoints > 1);

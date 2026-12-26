@@ -206,7 +206,17 @@ func (d *demo) landings(ctx context.Context) {
 var toAskAgain = 5 * time.Second // another one in tests
 
 func (d *demo) readLandings(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "xcrun", "simctl", "spawn", d.phone.udid, "log", "stream", "--style", "ndjson", "--predicate", landing)
+	var last uncovered
+	return d.phone.hears(ctx, landing, func(message string) {
+		if window := toWindow.FindStringSubmatch(message); window != nil && !slices.Contains(mayStay, window[1]) && d.inApp() {
+			last = d.uncover(window[1], last)
+		}
+	})
+}
+
+// hears passes on what iOS writes into its log from now on, one message after the other. The first one is empty: then it listens.
+func (p *phone) hears(ctx context.Context, which string, takes func(message string)) error {
+	cmd := exec.CommandContext(ctx, "xcrun", "simctl", "spawn", p.udid, "log", "stream", "--style", "ndjson", "--predicate", which)
 	// It ends its half inside the phone only when it is asked to.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second
@@ -217,18 +227,13 @@ func (d *demo) readLandings(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	var last uncovered
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
 		var line struct {
 			Message string `json:"eventMessage"`
 		}
-		if json.Unmarshal(lines.Bytes(), &line) != nil {
-			continue // its first line is no JSON
-		}
-		if window := toWindow.FindStringSubmatch(line.Message); window != nil && !slices.Contains(mayStay, window[1]) && d.inApp() {
-			last = d.uncover(window[1], last)
-		}
+		_ = json.Unmarshal(lines.Bytes(), &line) // its first line is no JSON
+		takes(line.Message)
 	}
 	return errors.Join(lines.Err(), cmd.Wait())
 }

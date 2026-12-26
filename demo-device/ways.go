@@ -17,6 +17,7 @@ func (r reached) Do(m wire.Message) {
 	r.d.mu.Unlock()
 	if has { // nobody can touch what he does not see
 		r.d.hands.put(m)
+		r.d.kept.touched()
 	}
 }
 

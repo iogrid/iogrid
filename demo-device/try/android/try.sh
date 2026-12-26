@@ -2,6 +2,7 @@
 # In a machine as for Android orders (Debian 13 for arm64, an account with sudo that asks for nothing): the whole demo, against a stand-in
 # for the relay and the visitor, and then iogrid-phone. bash try.sh; the results are in build/. No key.
 # Made by: bash kit-android.sh --try <folder>
+# PARTS="link": only these parts of the trial, and nothing of iogrid-phone.
 # bash try.sh prepare: only what such a machine has before an order. bash try.sh go: without that.
 cd "$(dirname "$0")" || exit 1
 here=$PWD
@@ -52,6 +53,7 @@ go() {
   { uname -a; nproc; free -m; df -m /; docker version; docker image inspect -f '{{json .Config}}' "$image"; } > build/machine.txt 2>&1
   ./try "$here/probe.apk" build bash demo/run.sh 2>&1 | tee build/log.txt
   [ "${PIPESTATUS[0]}" = 0 ] || wrong=1
+  if [ -n "${PARTS:-}" ]; then return "$wrong"; fi
   {
     echo "--- iogrid-phone"
     sudo -n rm -rf /var/lib/iogrid-phone # as in a new machine
@@ -91,6 +93,6 @@ case "${1:-}" in
   *)
     prepare || { echo "try: the machine could not be prepared"; exit 1; }
     # A new shell: this one began before its account was let to Docker.
-    sudo -n -iu "$(id -un)" bash "$here/try.sh" go
+    sudo -n -iu "$(id -un)" env PARTS="${PARTS:-}" bash "$here/try.sh" go
     ;;
 esac

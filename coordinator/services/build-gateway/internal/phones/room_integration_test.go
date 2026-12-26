@@ -56,7 +56,7 @@ func TestSent_LeavesRoomForOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.list(theirs)[0]
-	d, _, err := e.pod().Open(bg, theirs, p.ID)
+	d, _, err := e.pod().Open(bg, theirs, p.ID, Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}

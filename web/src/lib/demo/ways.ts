@@ -12,7 +12,7 @@ const AGAIN_AFTER_NOTHING = 60_000;
 /** So many tries count in one connection to the relay. */
 const TRIES = 10;
 
-const DOES: ReadonlySet<string> = new Set<Does["t"]>(["touch", "text", "key", "button", "rotate", "restart"]);
+const DOES: ReadonlySet<string> = new Set<Does["t"]>(["touch", "text", "key", "button", "rotate", "restart", "link"]);
 const isDoes = (m: ToServer): m is Does => DOES.has(m.t);
 
 interface Try {

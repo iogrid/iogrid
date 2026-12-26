@@ -115,7 +115,7 @@ The same `done` again: `204`. With the last three the save of a pause is over as
 | 400, 411 | `invalid_header`, `invalid_body`, `length_required` | stops: it has a fault |
 | 401 | `bad_key`: the phone, the opening or the key is not that one. The same after `done` | stops |
 | 404 | `no_data` | stops |
-| 409 | `key_spent`, `saved_already`, `old_save`, `not_newest` | stops |
+| 409 | `key_spent`, `saved_already`, `old_save`, `not_newest`; `data_unreadable`: a save of an opening whose data the service itself could not read | stops |
 | 410 | `phone_gone` | stops |
 | 413 | `too_large`: above `most_bytes` | stops, `done` with `too_large` |
 | 507 | `store_full`, `store_unavailable` | tries again |

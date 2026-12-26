@@ -27,8 +27,8 @@ import (
 // bucket is a single token bucket. Tokens float so we can refill
 // fractionally between requests without losing precision.
 type bucket struct {
-	tokens    float64
-	lastTick  time.Time
+	tokens   float64
+	lastTick time.Time
 }
 
 // Limiter is the shared bucket store + refill clock. Safe for
@@ -180,6 +180,26 @@ func serve(l *Limiter, key string, next http.Handler, w http.ResponseWriter, r *
 		next.ServeHTTP(w, r)
 		return
 	}
+	TooMany(w, retry)
+}
+
+// PerCaller limits one public route by the address of the caller, on top of Middleware, and
+// reaps like PerUser. Who comes without an address of his own has passed the common limit there.
+func PerCaller(l *Limiter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			l.Reap()
+			if ip := server.Caller(server.ClientIP(r.Header, r.RemoteAddr)); ip != "" {
+				serve(l, "ip:"+ip, next, w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// TooMany answers a caller who has to wait for so long.
+func TooMany(w http.ResponseWriter, retry time.Duration) {
 	after := int(retry.Round(time.Second).Seconds()) + 1
 	w.Header().Set("Retry-After", strconv.Itoa(after))
 	w.Header().Set("Content-Type", "application/json")
