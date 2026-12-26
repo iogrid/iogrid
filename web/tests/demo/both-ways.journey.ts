@@ -104,6 +104,7 @@ async function visit(browser: Browser, { platform = "ios", owner = {}, before = 
     expect(await mac.ended, "the script on the Mac ends by itself").toBe(0);
     console.log(mac.said());
     expect(mac.said(), "no address in the log").not.toMatch(/\d+\.\d+\.\d+\.\d+|::/);
+    expect(mac.said(), "his browser has said the time zone, and the relay has passed it on").toContain("the time zone of the visitor has come");
     if (did !== undefined) expect(Number(/ and (\d+) events/.exec(mac.said())?.[1]), "nothing is lost, and nothing is done twice").toBe(did);
     expect(wrong, "what the page must not do").toEqual([]);
     await context.close();

@@ -458,10 +458,12 @@ func (d *device) keyboard(ctx context.Context, shown bool) error {
 }
 
 func (d *device) answer(ctx context.Context, m wire.Message) error {
-	if !slices.Contains([]string{"codec", "keyframe", "quality"}, m.T) { // his page says those by itself
+	if !slices.Contains([]string{"codec", "keyframe", "quality", "zone"}, m.T) { // his page says those by itself
 		d.did++
 	}
 	switch m.T {
+	case "zone": // it shows a recording, which has no clock. Which one it is stands in no log
+		log.Print("made-up device: the time zone of the visitor has come")
 	case "touch":
 		if m.Phase != "up" {
 			return nil
