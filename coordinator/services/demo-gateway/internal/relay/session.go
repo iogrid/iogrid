@@ -573,6 +573,9 @@ func (s *session) readViewer(ctx context.Context, v *viewer) websocket.StatusCod
 		case wire.KeyFrame:
 			s.askKey()
 			d = nil
+		case wire.Line: // the page does that by itself too, and wants to hear it back
+			s.toViewer(m.Out, false)
+			d = nil
 		case wire.Stay:
 			s.touched = time.Now()
 			d = nil

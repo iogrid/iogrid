@@ -537,8 +537,9 @@ comes back when it ends. A build that never ran costs nothing, and neither does 
 `credit` in a build has `price_per_minute`, `reserved`, `reserved_minutes`, `charged`, `charged_minutes`, and `open` as long as it is
 not settled. A phone also has `earned_minutes` while it runs: the minutes that are already sure for the owner of the Mac. `refunded_amount` is
 what was given back later. `GET /v1/builds/credit` has `balance`: your credit, less each minute that your builds and phones have begun, so it goes down
-while they run. `available` is what a new order can use, `reserved` what is set aside, `used` what of that is used already. All amounts
-are texts with whole numbers of 0.000000001 GRID: `"500000000"` is 0.5 GRID.
+while they run. `available` is what a new order can use, `reserved` what is set aside, `used` what of that is used already. `runs` says it one by
+one: `build_id`, `phone` (left out for a build), `since`, `minutes` and `amount`, which together are `used`. It is not there when nothing runs, and for a
+moment when one of them has just been charged. All amounts are texts with whole numbers of 0.000000001 GRID: `"500000000"` is 0.5 GRID.
 
 The status goes `awaiting_credit` (for a moment), `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,

@@ -4,6 +4,7 @@ import type { DemoState } from "@/lib/demo/protocol";
 import type { Voice } from "@/lib/demo/voice";
 import { VISITOR, away, notYet } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
+import { formatGrid } from "@/lib/grid";
 import type { Platform } from "@/lib/platform";
 
 /** The phones in the browser that belong to a workspace (docs/adr/0008-phones-that-stay.md). */
@@ -40,6 +41,8 @@ export interface PhoneCredit {
   balance: string;
   /** What something new can use. */
   available: string;
+  /** Taken off the balance for all that is open now. */
+  used?: string;
   frozen: boolean;
   prices_per_minute: Partial<Record<Platform, string>>;
 }
@@ -135,6 +138,7 @@ const REFUSED: Record<string, string> = {
   phones_unavailable: "Phones are switched off at the moment. Please try again later.",
   busy: "Too much is going on at the moment. Please try again in a minute.",
   too_many_for_workspace: "You have as many phones open as you can at a time, so that others get one too. Pause one, then open this one.",
+  too_many_starts: "Your phones were started too often today without being used. Please try again tomorrow.",
   too_many_phones: "You have too many phones. Delete one first.",
   owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
   wrong_name: "A name has 1 to 60 characters.",
@@ -189,6 +193,7 @@ export const OWNER: Voice = {
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
   because: { no_credit: "your tokens are nearly used up" },
+  cut: "No connection. Your phone goes on and uses tokens.",
   ending: {
     title: "Pausing the phone",
     now: "We are pausing your phone.",
@@ -200,6 +205,29 @@ export const OWNER: Voice = {
   unknown: PAUSED,
 };
 
+/** The app outlives its phone: he finds it where he makes a new one. */
+const ITS_APP = "Its app is still here.";
+/** Said where a temporary phone was, whoever has closed it. */
+export const wasTemporary = (it: string) => `${it} was temporary and is gone. ${ITS_APP}`;
+export const GONE = say("This phone was temporary and is gone.", ITS_APP, false);
+export const DELETED = say("This phone is deleted.", "You can bring it back for 7 days, on the page with all your phones.", false);
+/** A temporary phone goes with its one opening, whatever has ended that. */
+export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
+
+/** To the owner of this phone. */
+export function ownerOf(phone?: Phone): Voice {
+  if (!phone || phone.stays) return OWNER;
+  return {
+    ...OWNER,
+    question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
+    ended: ({ reason }) => {
+      const words = stopped(reason);
+      return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
+    },
+    unknown: GONE,
+  };
+}
+
 // ---- tokens ---------------------------------------------------------------
 
 const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0n);
@@ -207,12 +235,50 @@ const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0
 /** Fewer minutes than this are little. */
 export const LITTLE = 30n;
 
+/** "3 minutes" */
+export const inMinutes = (n: number | bigint) => `${n.toLocaleString("en-US")} ${String(n) === "1" ? "minute" : "minutes"}`;
+
 /** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
 export function lasts(credit: PhoneCredit | undefined, platform: Platform): { price: string; minutes: bigint; none: boolean; little: boolean } | undefined {
   const price = units(credit?.prices_per_minute?.[platform]);
   if (!credit || price <= 0n) return undefined;
   const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
   return { price: price.toString(), minutes, none: units(credit.available) < price, little: minutes < LITTLE };
+}
+
+const has = (balance: string, minutes: bigint) =>
+  minutes > 0n ? `You have ${formatGrid(balance)}, enough for ${inMinutes(minutes)}.` : "You have no tokens left.";
+
+/** What is there for a phone alone. */
+export function enough(credit: PhoneCredit | undefined, platform: Platform): string | undefined {
+  const tokens = lasts(credit, platform);
+  return tokens && has(credit!.balance, tokens.minutes);
+}
+
+/**
+ * Phones that are open at the same time use the same tokens. So one sentence is for all of them: next to each
+ * of two phones its own "enough for 13 minutes" promises twice what there is. Undefined: fewer than two are
+ * open, or nobody can say it now.
+ */
+export function together(phones: Phone[], credit: PhoneCredit | undefined): { text: string; little: boolean } | undefined {
+  const prices = phones.filter((p) => p.state === "running").map((p) => units(credit?.prices_per_minute?.[p.platform]));
+  if (!credit || prices.length < 2 || prices.some((p) => p <= 0n)) return undefined;
+  const price = prices.reduce((sum, p) => sum + p, 0n);
+  const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
+  const many = ["Two", "Three", "Four"][prices.length - 2] ?? prices.length;
+  return { text: `${many} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit.balance, minutes)}`, little: minutes < LITTLE };
+}
+
+/** What an open phone has used since its first picture. Undefined: there is none yet, or nobody can say it now. */
+export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = Date.now()): { minutes: bigint; tokens: string } | undefined {
+  const price = units(credit?.prices_per_minute?.[phone.platform]);
+  const since = Date.parse(phone.opening?.picture_at ?? "");
+  if (price <= 0n || Number.isNaN(since)) return undefined;
+  let minutes = BigInt(Math.max(1, Math.ceil((now - since) / 60_000)));
+  // The clock of this device may be wrong. More than what is taken off for all that is open it cannot be.
+  const most = units(credit?.used) / price;
+  if (most > 0n && minutes > most) minutes = most;
+  return { minutes, tokens: (minutes * price).toString() };
 }
 
 export const billingOf = (workspace: string) => `/customer/billing?${new URLSearchParams({ workspace })}` as const;

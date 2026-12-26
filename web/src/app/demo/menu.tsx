@@ -38,7 +38,7 @@ export interface MenuProps {
 /** All that one can do with the phone beside touching it. A sheet from below, over the picture. */
 export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu(props, ref) {
   const { app, state, route, android, locked, two, keys } = props;
-  const { untilWhen } = useVoice();
+  const { untilWhen, used } = useVoice();
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   /** The sheet goes first: what is chosen may put the focus somewhere. */
@@ -65,6 +65,7 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
       close="Close the menu"
       foot={
         <>
+          {used}
           <End className="w-full" onEnd={then(props.onEnd)} />
           <p className="mt-2 text-sm text-muted-foreground">{untilWhen(state, isOwnWindow() ? "window" : "page")}</p>
         </>

@@ -32,7 +32,10 @@ refuses the call (503). There is no switch that turns a check off.
 
 The provider credential does not expire. It ends when the provider is
 deactivated or suspended (other services notice within a minute; an open stream
-runs on until it reconnects), or when the host is paired with a new `key.pem`.
+runs on until it reconnects), when its owner removes the machine (then the stream
+ends too), or when the host is paired with a new `key.pem`. After a removal the
+one thing it still opens is the poll for builds, whose answer is that the machine
+has none any more: with that its program ends the virtual machines that run.
 While providers-svc cannot be reached, the other services go on with the last
 key they got, for up to 15 minutes.
 The client certificate from pairing is not used: TLS ends at the edge, and
@@ -155,6 +158,8 @@ else. Handlers are in
 | `POST /provide/pairing-tokens` | nothing | the owner is the user from the login; ten per user and hour; the token works once, for 30 minutes |
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
+| `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |

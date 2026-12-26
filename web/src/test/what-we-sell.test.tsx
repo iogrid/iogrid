@@ -43,7 +43,7 @@ import {
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
-vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: async () => new Headers() }));
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/solana/provider", () => ({
@@ -481,6 +481,13 @@ describe("work that cannot be ordered is not sold", () => {
   it.each(files(path.resolve(SRC, "../public"), /\.(?:txt|md|html)$/))("in $name", ({ name, file }) => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
+
+  it("and the price page says which minutes of a phone one pays", async () => {
+    const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
+    const [body] = await render(file, route);
+    expect(body.textContent).toContain("Each started minute from the moment your phone is there until you press Pause");
+    expect(body.textContent).toContain("Its start costs nothing, and neither does a paused phone.");
+  }, 60_000);
 
   it("nor promised to a provider in the README, which has our prices and states", () => {
     const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");

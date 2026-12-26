@@ -107,6 +107,9 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 		if open >= s.limits.OwnedPerSpace {
 			return ErrWorkspace
 		}
+		if err := s.freeStarts(ctx, tx, workspace, who, true); err != nil {
+			return err
+		}
 		d, fresh = &Started{ID: newID()}, true
 		d.ViewerKey = key(d.ID)
 		if _, err := tx.Exec(ctx, `

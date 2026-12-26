@@ -359,18 +359,19 @@ func shows(t *testing.T, w *world, m *mac, id, platform string) {
 	}
 	eventually(t, "the end of the order", func() bool { s := w.build(t, order).Status; return s == "succeeded" || s == "cancelled" })
 	w.paid(t, order, m) // by the maker, like each build
-	var ran float64
+	var ran, machine float64
 	var away int
 	if err := w.gateway.db.QueryRow(visit.ctx, `
-SELECT EXTRACT(EPOCH FROM (record->>'finished_at')::timestamptz - (record->>'started_at')::timestamptz)::float8, (credit->>'away_seconds')::int
-  FROM build_gateway_builds WHERE id = $1`, order).Scan(&ran, &away); err != nil {
+SELECT EXTRACT(EPOCH FROM (credit->>'counts_until')::timestamptz - (credit->>'counts_from')::timestamptz)::float8, (credit->>'away_seconds')::int,
+       EXTRACT(EPOCH FROM (record->>'finished_at')::timestamptz - (record->>'started_at')::timestamptz)::float8
+  FROM build_gateway_builds WHERE id = $1`, order).Scan(&ran, &away, &machine); err != nil {
 		t.Fatal(err)
 	}
 	c := w.charge(t, order)
 	if want := int(math.Ceil((ran - float64(away)) / 60)); c.minutes != want || platform == "ios" && away < 25 {
 		t.Errorf("the maker pays %d minutes for %.1f s, %d of them without a line, want %d", c.minutes, ran, away, want)
 	}
-	t.Logf("%.1f s, %d of them without a line: %d minutes are paid", ran, away, c.minutes)
+	t.Logf("%.1f s, %d of them without a line: %d minutes are paid. Its machine ran %.1f s", ran, away, c.minutes, machine)
 
 	// Its key is worth nothing after the end, for the device too.
 	if _, resp, err := websocket.Dial(visit.ctx, visit.address+"/device", &websocket.DialOptions{

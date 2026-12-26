@@ -77,6 +77,9 @@ func Mount(deps Deps) func(chi.Router) {
 			})
 		})
 
+		r.Post("/internal/v1/providers/{providerID}/release", releaseHandler(deps))
+		r.Get("/internal/v1/macs", macsHandler(deps))
+
 		sub := handlers.NewSubmissionHandler(deps.Store, deps.Dispatcher, deps.Log)
 		disp := handlers.NewDispatchHandler(deps.Store, deps.Dispatcher, deps.Log)
 		disp.ProviderEndpointTemplate = deps.ProviderEndpointTemplate

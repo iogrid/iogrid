@@ -118,7 +118,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
-  await expect(card).toContainText("0.5 GRID a minute while it is open. You have 1 GRID, enough for 2 minutes.");
+  await expect(card).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 1 GRID, enough for 2 minutes.");
   await keep(page, "3-tokens");
 
   const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);
@@ -138,6 +138,15 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(card.getByRole("status")).toHaveText(/^Open/);
   await expect(card).toContainText("You have 0.5 GRID", { timeout: 90_000 });
   await keep(page, "6-goes-down");
+  // And the statement says why: what was given, less the line of the phone that runs.
+  const billing = await page.context().newPage();
+  await billing.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
+  await expect(billing.getByTestId("available")).toHaveText("0.5 GRID");
+  await expect(billing.getByTestId("runs")).toContainText(/Phone in the browser, runs since .*1 minute so far/);
+  await expect(billing.getByTestId("runs")).toContainText("−0.5 GRID");
+  await expect(billing.getByTestId("line")).toContainText("+1 GRID");
+  await keep(billing, "6-statement");
+  await billing.close();
 
   // Nothing left: the phone is paused, and the way goes on to buying.
   await expect(card.getByRole("status")).toHaveText("Paused. Your tokens are used up.", { timeout: 150_000 });

@@ -81,6 +81,7 @@ function Tokens({ workspace }: { workspace: string }) {
         workspace={workspace}
         topups={topups}
         lines={balance?.books.lines ?? []}
+        runs={balance?.now?.runs}
         shown={current?.id}
         changed={changed}
       />

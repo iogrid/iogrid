@@ -245,10 +245,10 @@ func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, pu
 	if !bytes.Equal(p.PublicKey, publicKey) {
 		return nil
 	}
-	if p.Status == store.StatusSuspended || p.Status == store.StatusDeactivated {
+	if p.Stopped() {
 		return errMachineBlocked
 	}
-	if p.OwnerUserID != owner && !change {
+	if p.OwnerUserID != owner && !change && !p.Removed() {
 		return connect.NewError(connect.CodeAlreadyExists,
 			errors.New("this machine is in another iogrid account than this code"))
 	}
@@ -362,6 +362,7 @@ func (h *RegistrationHandler) ListProviders(
 		OwnerUserID: uuidString(req.Msg.GetOwnerUserId()),
 		Status:      statusToStore(req.Msg.GetStatusFilter()),
 	}
+	opts.Removed = opts.OwnerUserID == "" // for the administrator
 	if page != nil {
 		opts.PageSize = int(page.GetPageSize())
 		opts.PageToken = page.GetPageToken()

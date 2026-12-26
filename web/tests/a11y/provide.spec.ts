@@ -230,6 +230,24 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await context.close();
 });
 
+test("WCAG 2.2 AA — /provider, the question before a machine is removed", async ({ page, context }) => {
+  await asOwner(page, context);
+  for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/provider");
+    // By keyboard alone, and back.
+    const opener = page.getByRole("button", { name: "Remove this machine: Mac with M4" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Remove Mac with M4 from your account?" })).toBeFocused();
+    await scan(page, `the question, ${colorScheme}, ${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: "Keep it" }).press("Enter");
+    await expect(opener).toBeFocused();
+  }
+});
+
 for (const [path, problem] of [
   ["/provider", "This page could not be loaded"],
   ["/account/wallets", "Couldn't load wallets"],
