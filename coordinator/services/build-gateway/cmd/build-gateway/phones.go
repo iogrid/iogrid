@@ -34,8 +34,11 @@ import (
 //	                                 Not set: a phone stays, but its data is not kept.
 //	BUILD_GATEWAY_PHONES_DATA        the platforms whose data is kept, default android,ios; off for none.
 //	BUILD_GATEWAY_PHONES_MAX_STORED_MB
-//	                                 what is kept of all phones together, default 1000. One phone may have a quarter of it. It
-//	                                 lies beside the files of builds (BUILD_GATEWAY_S3_*), under phones/.
+//	                                 what is kept of all phones together, default 1000. It lies beside the files of builds
+//	                                 (BUILD_GATEWAY_S3_*), under phones/.
+//	BUILD_GATEWAY_PHONES_MAX_CUSTOMER_MB
+//	                                 the share of one workspace, default 500, and never more than half of all. One save may have
+//	                                 half of a share.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
 func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, callers *workload.Receiver) func(chi.Router) {
@@ -106,7 +109,8 @@ func phoneData(logger *slog.Logger, storage s3artifact.Storage, base string) (*p
 		logger.Warn("the data of phones is not kept", "missing", missing)
 		return nil, nil
 	}
-	return &phones.Data{Storage: storage, Secret: key, URL: base, Platforms: platforms, Most: numberEnv(logger, "BUILD_GATEWAY_PHONES_MAX_STORED_MB") << 20}, nil
+	return &phones.Data{Storage: storage, Secret: key, URL: base, Platforms: platforms, Most: numberEnv(logger, "BUILD_GATEWAY_PHONES_MAX_STORED_MB") << 20,
+		Share: numberEnv(logger, "BUILD_GATEWAY_PHONES_MAX_CUSTOMER_MB") << 20}, nil
 }
 
 // platformsOf reads a list of platforms: all of them without one, and none for off.

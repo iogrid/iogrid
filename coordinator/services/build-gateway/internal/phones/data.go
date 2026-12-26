@@ -2,6 +2,7 @@ package phones
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -42,11 +43,23 @@ type Data struct {
 	Platforms []string
 	// Most is how many bytes all phones together may have in the store. 0: the default.
 	Most int64
+	// Share is how many of them those of one workspace may have. 0: the default.
+	Share int64
+}
+
+// shares are how much all phones may have, those of one workspace, and one package. A phone keeps two packages, so the largest has
+// half of a share. And a workspace gets above its share with the phones that it has open (begin), so its share is a small part of
+// all: else a few customers could close the door for all others.
+func (d *Data) shares() (all, workspace, one int64) {
+	all = cmp.Or(d.Most, mostStored)
+	workspace = min(cmp.Or(d.Share, mostShare), all/2)
+	return all, workspace, min(workspace/2, mostEver)
 }
 
 const (
 	// mostStored fits beside the files of builds into a bucket of 6 GiB.
 	mostStored = 1000 << 20
+	mostShare  = 500 << 20
 	// mostEver is the largest package of all: from the line of a home it takes seven minutes.
 	mostEver = 1 << 30
 	// saveEvery is how often a phone is saved while somebody uses it. So much is lost when its Mac vanishes.
@@ -349,7 +362,7 @@ SELECT COALESCE(sum(f.bytes), 0) FROM build_gateway_phone_files f JOIN build_gat
  WHERE p.workspace_id = $1 AND p.deleted_at IS NULL AND f.version IN (p.version, p.version_before)`, workspace).Scan(&kept); err != nil {
 		return "", err
 	}
-	if kept > s.most/2 {
+	if kept > s.share {
 		return "", ErrMuchKept
 	}
 	// When there is no room for one more save like the last one, whatever he does in it would be lost, whoever has filled the store.

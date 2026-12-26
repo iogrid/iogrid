@@ -18,11 +18,8 @@ const AGAIN = 2_000;
 
 export const lastFour = (address: string) => address.slice(-4);
 
-/** Whether there is anything to do here: he can connect a Ping wallet, or he has one. */
-export const hasPing = (mine: OwnerWallet | null) => Boolean(mine?.connects_ping || mine?.wallet?.ping);
-
 /**
- * Connects a Ping wallet, and disconnects it (ADR 0009, section 5.1). Ping answers a code, and
+ * Connects a Ping wallet, and disconnects any wallet (ADR 0009, section 5.1). Ping answers a code, and
  * whoever sees the code can answer it with a wallet of his own. So the wallet is his only when
  * he says yes here, in the browser that made the code.
  */
@@ -42,6 +39,8 @@ export function PingWallet({
   const [problem, setProblem] = React.useState<Problem | null>(null);
   const [done, setDone] = React.useState("");
   const news = React.useRef<HTMLParagraphElement>(null);
+  // The ask to which he has said yes. While he has no answer to that, nobody knows whether it is connected.
+  const said = React.useRef("");
   const change = React.useRef(onChange);
   change.current = onChange;
 
@@ -133,14 +132,25 @@ export function PingWallet({
     }
   }
   const ask = () => step(async () => show(await browserApi().post<PingAsk>(CONNECT, {})));
-  const yes = (id: string) => step(async () => connected(await browserApi().post<OwnerWallet>(`${CONNECT}/${id}`, {})));
-  const no = (id: string, words: string) => {
-    // Without his yes it is worth nothing, also when this does not arrive.
-    browserApi().del(`${CONNECT}/${id}`).catch(() => {});
-    show(null);
-    setProblem(null);
-    setDone(words);
-  };
+  const yes = (id: string) =>
+    step(async () => {
+      said.current = id;
+      connected(await browserApi().post<OwnerWallet>(`${CONNECT}/${id}`, {}));
+    });
+  const no = (id: string, words: string) =>
+    step(async () => {
+      let now: OwnerWallet | undefined;
+      try {
+        now = await browserApi().del<OwnerWallet>(`${CONNECT}/${id}`);
+      } catch (err) {
+        // Without his yes it is worth nothing, also when this does not arrive.
+        if (said.current === id) throw err;
+      }
+      // A yes may have arrived before, from here or from another tab: then the wallet is his.
+      if (now?.wallet && now.wallet.id !== mine.wallet?.id) return connected(now);
+      show(null);
+      setDone(words);
+    });
   const disconnect = (id: string) =>
     step(async () => {
       change.current(await browserApi().post<OwnerWallet>(`${WALLET}/disconnect`, { id }));
@@ -163,16 +173,21 @@ export function PingWallet({
           onNo={(words) => no(asked.id, words)}
           onAgain={ask}
         />
-      ) : wallet?.ping ? (
-        <Button type="button" variant="outline" disabled={busy} onClick={() => disconnect(wallet.id)}>
-          Disconnect
-          <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
-        </Button>
-      ) : mine.connects_ping ? (
-        <Button type="button" variant="outline" disabled={busy} onClick={ask}>
-          Connect my Ping wallet
-        </Button>
-      ) : null}
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {mine.connects_ping && !wallet?.ping ? (
+            <Button type="button" variant="outline" disabled={busy} onClick={ask}>
+              Connect my Ping wallet
+            </Button>
+          ) : null}
+          {wallet ? (
+            <Button type="button" variant="outline" disabled={busy} onClick={() => disconnect(wallet.id)}>
+              Disconnect
+              <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
+            </Button>
+          ) : null}
+        </div>
+      )}
       <WalletProblem problem={problem} here={here} />
     </div>
   );
@@ -272,17 +287,45 @@ function Asked({
               </p>
             </>
           )}
+          {link ? <CopyLink link={link} /> : null}
           <p className="mt-3 text-muted-foreground">
             This page goes on by itself.{good_until ? ` The code is good until ${formatWhen(good_until)}.` : ""}
           </p>
           <p role="status" className={silent ? "mt-1 text-muted-foreground" : "sr-only"}>
             {silent ? "There is no answer right now. This page keeps trying." : ""}
           </p>
-          <Button type="button" variant="outline" className="mt-3" onClick={() => onNo("Nothing was connected.")}>
+          <Button type="button" variant="outline" className="mt-3" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
             Cancel
           </Button>
         </>
       )}
+    </div>
+  );
+}
+
+/** For a Ping on one of his phones at ioGrid: a link comes into such a phone only by hand. */
+function CopyLink({ link }: { link: string }) {
+  const [said, setSaid] = React.useState("");
+  const copy = async () => {
+    setSaid("");
+    try {
+      await navigator.clipboard.writeText(link);
+      setSaid("The link is copied.");
+    } catch {
+      setSaid("Your browser did not copy it. Hold the link above, or click it with the right button, and copy it there.");
+    }
+  };
+  return (
+    <div className="mt-3">
+      <p className="text-muted-foreground">
+        Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.
+      </p>
+      <Button type="button" variant="outline" className="mt-2" onClick={copy}>
+        Copy the link
+      </Button>
+      <p role="status" className="mt-1 text-muted-foreground">
+        {said}
+      </p>
     </div>
   );
 }

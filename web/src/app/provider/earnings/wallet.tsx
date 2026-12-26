@@ -5,7 +5,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { toast } from "sonner";
 import { GetWallet } from "@/components/wallet/get-wallet";
-import { WALLET, PingWallet, hasPing } from "@/components/wallet/ping-wallet";
+import { WALLET, PingWallet } from "@/components/wallet/ping-wallet";
 import { WalletProblem, type Problem } from "@/components/wallet/problem";
 import { Button } from "@/components/ui/button";
 import { ApiError, browserApi } from "@/lib/api";
@@ -147,24 +147,22 @@ export function PayoutWalletCard({
             >
               {address || wallet ? "Connect another wallet" : "Connect a wallet"}
             </Button>
-            {/* Without one before it, Disconnect says the same of a Ping wallet. */}
-            {wallet && !wallet.usable && (!wallet.ping || wallet.before) ? (
+            {/* Without one before it, there is Disconnect below. */}
+            {wallet?.before && !wallet.usable ? (
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
                 onClick={() => undo(wallet.id)}
               >
-                {wallet.before
-                  ? `Undo, back to ${truncateMiddle(wallet.before, 4, 4)}`
-                  : "Undo, you then have no wallet"}
+                Undo, back to {truncateMiddle(wallet.before, 4, 4)}
               </Button>
             ) : null}
           </div>
           {another && !connected.signMessage ? (
             <p className="mt-2 text-muted-foreground">This wallet cannot sign a text. Use another one.</p>
           ) : null}
-          {hasPing(mine) ? <PingWallet mine={mine} onChange={onChange} here={HERE} /> : null}
+          <PingWallet mine={mine} onChange={onChange} here={HERE} />
         </>
       )}
 

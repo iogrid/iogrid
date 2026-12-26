@@ -16,7 +16,7 @@ import (
 // SignIn is a person whom a provider has just identified. The provider has
 // proven that Email and OtherEmails belong to this person.
 type SignIn struct {
-	Kind         store.IdentifierKind // KindMagicLink or KindGoogle
+	Kind         store.IdentifierKind // KindMagicLink, KindGoogle or KindApple
 	Email        string
 	OtherEmails  []string
 	Subject      string // the provider's own id of the person; none for an e-mail link
@@ -33,9 +33,14 @@ type SignIn struct {
 var ErrInvalidSignIn = errors.New("auth: a sign-in needs a kind and an e-mail address in small letters, without spaces around it")
 
 // ErrAddressTaken is a Google account whose address came from another Google
-// account before. Google gives an address of a closed account to a new one, so
-// this need not be the same person.
-var ErrAddressTaken = Refusal{errors.New("auth: this address belongs to another Google account; sign in by e-mail link")}
+// account before, or an Apple account with one of another Apple account. Google
+// gives an address of a closed account to a new one, so this need not be the
+// same person.
+var ErrAddressTaken = Refusal{errors.New("auth: this address belongs to another account of the same provider; sign in by e-mail")}
+
+// ErrRemoved is an account at a provider that this user has removed. Its address is
+// still his, but he has said that nobody signs in with it any more.
+var ErrRemoved = Refusal{errors.New("auth: this account was removed from the user; sign in by e-mail")}
 
 // signedIn is the user of a sign-in.
 type signedIn struct {
@@ -54,7 +59,8 @@ func (s *Service) SignInUser(ctx context.Context, in SignIn) (*store.User, bool,
 	if in.Email != strings.ToLower(strings.TrimSpace(in.Email)) {
 		return nil, false, ErrInvalidSignIn
 	}
-	if !strings.Contains(in.Email, "@") || (in.Kind != store.KindMagicLink && (in.Kind != store.KindGoogle || in.Subject == "")) {
+	named := in.Kind == store.KindMagicLink || (byAccount(in.Kind) && in.Subject != "")
+	if !strings.Contains(in.Email, "@") || !named {
 		return nil, false, ErrInvalidSignIn
 	}
 	var found signedIn
@@ -77,6 +83,12 @@ func (s *Service) SignInUser(ctx context.Context, in SignIn) (*store.User, bool,
 	}
 	s.notifyJoined(found, in.Email)
 	return found.user, found.created, nil
+}
+
+// byAccount reports whether somebody of this kind has an account at a provider,
+// who has an id for him that never changes and says which address he has proven.
+func byAccount(kind store.IdentifierKind) bool {
+	return kind == store.KindGoogle || kind == store.KindApple
 }
 
 // userForSignIn finds or creates the user of a sign-in. Every way to sign in
@@ -113,7 +125,7 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 		}
 		for i := range identifiers {
 			known := &identifiers[i]
-			if !known.Verified || (known.Kind != store.KindMagicLink && known.Kind != store.KindGoogle) {
+			if !known.Verified || (known.Kind != store.KindMagicLink && !byAccount(known.Kind)) {
 				continue
 			}
 			owner, err := s.liveUser(ctx, tx, known)
@@ -124,7 +136,7 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 			case owner == nil:
 			case in.Kind == store.KindMagicLink && known.Kind == store.KindMagicLink:
 				return signedIn{user: owner}, s.Store.TouchIdentifier(ctx, tx, known.ID)
-			case in.Kind == store.KindGoogle && known.Kind == store.KindGoogle:
+			case in.Kind == known.Kind:
 				if email == in.Email {
 					return signedIn{}, ErrAddressTaken
 				}
@@ -159,6 +171,15 @@ func (s *Service) userForSignIn(ctx context.Context, tx pgx.Tx, in SignIn) (sign
 	}
 
 	created := user == nil
+	if !created {
+		removed, err := s.Store.WasRemoved(ctx, tx, user.ID, in.Kind, in.Subject)
+		if err != nil {
+			return signedIn{}, err
+		}
+		if removed {
+			return signedIn{}, ErrRemoved
+		}
+	}
 	if created {
 		user = newUser
 		if err := s.Store.CreateUser(ctx, tx, user); err != nil {

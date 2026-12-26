@@ -137,7 +137,7 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 	want := ledger.Limits{
 		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid, BookedPerDay: 10_000 * ledger.Grid,
-		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour, Site: "app.iogrid.org",
+		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour, SendAge: 7 * 24 * time.Hour, Site: "app.iogrid.org",
 		PayoutEvery: 24 * time.Hour,
 		PayoutMin:   10 * ledger.Grid, PayoutOwnerPerDay: 5000 * ledger.Grid, PayoutAllPerDay: 50_000 * ledger.Grid,
 	}
@@ -247,6 +247,7 @@ func TestTheTimesToWait(t *testing.T) {
 		"IOGRID_ALARM_EVENT_WAITS": {time.Hour, func(c *Config) time.Duration { return c.EventTooLong }},
 		"IOGRID_EARNING_AGE":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.EarningAge }},
 		"IOGRID_WALLET_WAIT":       {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.WalletWait }},
+		"IOGRID_SEND_AGE":          {7 * 24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.SendAge }},
 		"IOGRID_PAYOUT_EVERY":      {24 * time.Hour, func(c *Config) time.Duration { return c.CreditLimits.PayoutEvery }},
 	} {
 		t.Run(name, func(t *testing.T) {

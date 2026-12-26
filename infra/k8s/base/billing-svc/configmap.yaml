@@ -45,7 +45,7 @@ data:
   IOGRID_GRID_WALLET: ""
   # The times below are short because the test network's GRID has no value
   # and who tries it wants to see it arrive (ADR 0009). With real money the
-  # first two are 168h and the third 24h, which is also what the service takes when
+  # first three are 168h and the fourth 24h, which is also what the service takes when
   # nothing is set here.
   #
   # How long after its build an earning of a provider can be paid out: the time
@@ -54,6 +54,9 @@ data:
   # How long a new wallet of an owner waits before anything is paid to it: the
   # time in which he notices a change that was not his.
   IOGRID_WALLET_WAIT: "10m"
+  # How long tokens that were bought wait before their owner can send them to his wallet: the
+  # time in which a payment can still be found wrong.
+  IOGRID_SEND_AGE: "10m"
   # The link that opens Ping, up to its question mark, for "Connect my Ping wallet".
   # Empty: nobody is offered it. A wallet that is connected already stays.
   IOGRID_PING_CONNECT: "cash://connect"

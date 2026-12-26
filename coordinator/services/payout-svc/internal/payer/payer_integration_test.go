@@ -61,6 +61,115 @@ func TestAPayoutReachesAPingWallet(t *testing.T) {
 	w.alarmed("")
 }
 
+func TestWhatACustomerSendsReachesHisWallet(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.pingWallet(owner)
+	payout, workspace := w.sends(owner, wallet)
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, fifty)
+	w.sent(1)
+	w.left(workspace, 80*grid-fifty)
+	w.alarmed("")
+}
+
+// What the chain refuses for good is in the balance again, once.
+func TestWhatACustomerSendsComesBack(t *testing.T) {
+	w := fresh(t)
+	w.net.OnSend(func(int) fakechain.Verdict { return fakechain.Verdict{Fail: refusal} })
+	owner := uuid.New()
+	wallet := w.pingWallet(owner)
+	payout, workspace := w.sends(owner, wallet)
+	p := w.worker(nil)
+	w.until(p, func() bool { return strings.HasPrefix(w.is(payout), "open: failed") })
+	if strings.HasPrefix(w.is(payout), "open") {
+		w.left(workspace, 80*grid-fifty) // refused once is not refused for good
+	}
+	w.ends()
+	w.must(payout, "the network refused it: failed, failed, failed")
+	w.got(wallet)
+	w.left(workspace, 80*grid)
+	w.net.OnSend(nil)
+	w.rounds(w.worker(nil), 10)
+	w.sent(3)
+	w.left(workspace, 80*grid)
+}
+
+// While nobody can ask the chain, nobody knows, so nothing comes back and nothing goes out twice.
+func TestTheChainIsAwayWhileACustomerSends(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.pingWallet(owner)
+	payout, workspace := w.sends(owner, wallet)
+	away := func(string) error { return errors.New("the chain is away") }
+	p := w.worker(nil)
+	w.net.OnCall(away) // before anything is signed
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	p.Run(ctx)
+	stop()
+	w.must(payout, "open")
+	w.left(workspace, 80*grid-fifty)
+
+	// And right after it was sent, for longer than it can count.
+	w.net.OnCall(nil)
+	w.net.OnSend(func(int) fakechain.Verdict { return fakechain.Verdict{Last: true, Answer: "timeout"} })
+	w.until(p, func() bool { return len(w.net.Sent()) > 0 })
+	w.net.OnCall(away)
+	w.net.Advance(400)
+	ctx, stop = context.WithTimeout(t.Context(), time.Second)
+	p.Run(ctx)
+	stop()
+	w.must(payout, "open: under way")
+	w.left(workspace, 80*grid-fifty)
+	w.net.OnCall(nil)
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, fifty)
+	w.left(workspace, 80*grid-fifty)
+}
+
+func TestWhatChangedSinceACustomerSent(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(w *world, payout, owner, workspace uuid.UUID)
+		is     string
+		left   int64
+	}{
+		"he changed his wallet": {func(w *world, _, owner, _ uuid.UUID) { w.wallet(owner) }, "you changed your wallet", 80 * grid},
+		"he disconnected it": {func(w *world, _, owner, _ uuid.UUID) {
+			w.do(`INSERT INTO payout_wallet_ended (wallet_id) SELECT id FROM payout_wallet WHERE owner_user_id = $1`, owner)
+		}, "you changed your wallet", 80 * grid},
+		"he was stopped": {func(w *world, _, owner, _ uuid.UUID) {
+			w.do(`INSERT INTO owner_payout_stop (owner_user_id, stopped, who, why) VALUES ($1, true, 'an operator', 'a test')`, owner)
+		}, "your payouts were stopped", 80 * grid},
+		"his credit was frozen": {func(w *world, _, _, workspace uuid.UUID) {
+			w.do(`UPDATE credit_account SET frozen_at = now(), frozen_why = 'a test' WHERE workspace_id = $1`, workspace)
+		}, "your credit was frozen", 80 * grid},
+		"it became more": {func(w *world, payout, _, _ uuid.UUID) {
+			w.around(`UPDATE owner_payout SET amount = amount + 1 WHERE id = $1`, payout)
+		}, "open", 80*grid - fifty},
+		"it came back by hand": {func(w *world, payout, _, workspace uuid.UUID) {
+			w.do(`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who)
+				SELECT workspace_id, 'send_back', id::text, amount, 0, 'by hand' FROM wallet_send WHERE payout_id = $1`, payout)
+			w.do(`UPDATE credit_account SET available = available + 50000000000 WHERE workspace_id = $1`, workspace)
+		}, "open", 80 * grid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fresh(t)
+			owner := uuid.New()
+			payout, workspace := w.sends(owner, w.pingWallet(owner))
+			c.change(w, payout, owner, workspace)
+			w.rounds(w.worker(nil), 25)
+			w.must(payout, c.is)
+			w.sent(0)
+			w.left(workspace, c.left)
+			if got := w.alarms(); (got != "") != (c.is == "open") {
+				t.Errorf("the alarms are about %q", got)
+			}
+		})
+	}
+}
+
 // mortal is a payout-svc that ends at one event: before or after a call of the chain or a
 // query of the database. Nothing it does after that has an effect.
 type mortal struct {
@@ -104,6 +213,20 @@ func (m *mortal) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData
 // TestPaidOnceWhereverItEnds ends payout-svc before and after every single call of the chain
 // and of the database, starts it anew, and counts what the owner got.
 func TestPaidOnceWhereverItEnds(t *testing.T) {
+	paidOnce(t, earned, func(w *world, owner uuid.UUID, wallet string) (uuid.UUID, func()) {
+		return w.approve(owner, wallet, 1), func() {}
+	})
+}
+
+// The same for what a customer sends: it also left his balance once.
+func TestSentOnceWhereverItEnds(t *testing.T) {
+	paidOnce(t, fifty, func(w *world, owner uuid.UUID, wallet string) (uuid.UUID, func()) {
+		payout, workspace := w.sends(owner, wallet)
+		return payout, func() { w.left(workspace, 80*grid-fifty) }
+	})
+}
+
+func paidOnce(t *testing.T, amount uint64, approve func(w *world, owner uuid.UUID, wallet string) (uuid.UUID, func())) {
 	w := fresh(t)
 	owner := uuid.New()
 	wallet := w.wallet(owner)
@@ -123,7 +246,7 @@ func TestPaidOnceWhereverItEnds(t *testing.T) {
 					w.clear()
 					w.newChain()
 					w.net.OnSend(c.send)
-					payout := w.approve(owner, wallet, 1)
+					payout, check := approve(w, owner, wallet)
 
 					ctx, cancel := context.WithCancel(t.Context())
 					m := &mortal{at: at, cancel: cancel}
@@ -148,7 +271,8 @@ func TestPaidOnceWhereverItEnds(t *testing.T) {
 					}
 					w.net.Advance(c.away)
 					w.ends()
-					w.got(wallet, earned)
+					w.got(wallet, amount)
+					check()
 					if is := w.is(payout); !strings.HasPrefix(is, "paid: ") || strings.Count(is, "paid") != 2 {
 						t.Fatalf("ended at place %d: %s", n, is)
 					}
@@ -857,6 +981,27 @@ func TestTheLimitsOfADay(t *testing.T) {
 		w.must(first, "paid: paid")
 		w.must(second, "open")
 		w.sent(1)
+	})
+	// What customers send takes half of them and no more: the owners are still paid.
+	t.Run("of the fees, by what customers send", func(t *testing.T) {
+		w := fresh(t)
+		w.set.LamportsPerDay = 2*fakechain.Rent + 4*fakechain.Fee
+		send := func() uuid.UUID {
+			owner := uuid.New()
+			payout, _ := w.sends(owner, w.wallet(owner))
+			return payout
+		}
+		first, second := send(), send()
+		w.until(w.worker(nil), func() bool { return w.alarms() != "" })
+		earned, _, _ := w.one()
+		w.until(w.worker(nil), func() bool {
+			return w.text(`SELECT coalesce(paid_at::text, '') FROM owner_payout WHERE id = $1`, earned) != ""
+		})
+		w.alarmed("fees of sends")
+		w.must(first, "paid: paid")
+		w.must(second, "open")
+		w.must(earned, "paid: paid")
+		w.sent(2)
 	})
 	// What the chain refused counts as well, and as if it had opened the account.
 	t.Run("of the fees, by refused ones", func(t *testing.T) {

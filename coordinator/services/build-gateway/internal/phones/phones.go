@@ -9,7 +9,6 @@
 package phones
 
 import (
-	"cmp"
 	"context"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -184,6 +183,7 @@ type Service struct {
 	dataURL string
 	kept    map[string]bool // platforms
 	most    int64           // bytes of all phones in the store
+	share   int64           // of one workspace
 	each    int64           // bytes of one package
 	places  *builds.Places
 }
@@ -224,8 +224,7 @@ func New(o Options) (*Service, error) {
 	for _, p := range o.Data.Platforms {
 		s.kept[p] = true
 	}
-	s.most = cmp.Or(o.Data.Most, mostStored)
-	s.each = min(s.most/4, mostEver) // so that one phone cannot take the room of all others
+	s.most, s.share, s.each = o.Data.shares()
 	s.places = builds.NewPlaces(parallelSaves, savesPerSpace)
 	return s, nil
 }

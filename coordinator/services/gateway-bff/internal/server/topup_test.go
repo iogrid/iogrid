@@ -107,8 +107,12 @@ func TestWhoMayBuyCredit(t *testing.T) {
 		{"identity-svc is away", member{err: connect.NewError(connect.CodeUnavailable, errors.New("away"))}, 503, 503},
 	} {
 		h, got := till(t, c.m, 200)
+		balance := "GET /v1/credit/accounts/" + team + "/balance"
+		if c.buy == 200 {
+			balance += "?wallets=true" // whose wallet something went to is not for every member
+		}
 		if code := send(h, "GET", "/api/v1/customer/billing/balance?workspace_id="+team, "a login", ""); code != c.get ||
-			(code == 200) != (len(*got) == 1 && (*got)[0].line == "GET /v1/credit/accounts/"+team+"/balance") {
+			(code == 200) != (len(*got) == 1 && (*got)[0].line == balance) {
 			t.Errorf("%s: the balance is %d, and billing-svc heard %+v", c.name, code, *got)
 		}
 		*got = nil

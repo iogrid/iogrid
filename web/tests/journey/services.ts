@@ -212,6 +212,9 @@ export async function startInstallation(administrators: string[]) {
         IOGRID_PING_DIR: pingFiles,
         IOGRID_PING_SIMULATED: "true", // nobody pays at the stand-in
         IOGRID_PING_CONNECT: "cash://connect",
+        IOGRID_PAYOUTS: "devnet", // approved here; no payout-svc runs, so a test says what the chain did
+        IOGRID_WALLET_WAIT: "1s",
+        IOGRID_SEND_AGE: "1s",
       }),
       workloads: service("workloads-svc", {
         DATABASE_URL: db("workloads"),

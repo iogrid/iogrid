@@ -20,7 +20,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  * identity-svc gets it there too, so what is registered under it stays theirs.
  */
 export async function signInAtIdentity(person: {
-  kind: "magic_link" | "google";
+  kind: "magic_link" | "google" | "apple";
   email: string;
   subject?: string;
   name?: string | null;
@@ -47,7 +47,7 @@ export async function signInAtIdentity(person: {
     signal: AbortSignal.timeout(10_000),
   });
   if (res.status === 409) {
-    throw new SignInRefused("the address belongs to another Google account");
+    throw new SignInRefused("the address belongs to another account of the same provider, or this one was removed");
   }
   if (res.status === 403) {
     throw new SignInRefused("the address is not invited");

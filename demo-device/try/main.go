@@ -153,7 +153,7 @@ func (v *visitor) run(app string, command []string) error {
 	}()
 
 	device := exec.Command(command[0], command[1:]...)
-	device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+key, "DEMO_APP="+app, "DEMO_SECONDS=1500")
+	device.Env = append(os.Environ(), "DEMO_ID=try", "DEMO_URL=ws://"+l.Addr().String()+"/device", "DEMO_DEVICE_KEY="+key, "DEMO_APP="+app, "DEMO_SECONDS=3300") // all parts need more than 26 minutes
 	device.Stdout, device.Stderr = os.Stderr, os.Stderr
 	v.from = time.Now()
 	fmt.Fprintf(os.Stderr, "try: begins at %s\n", v.from.Format(time.TimeOnly))
@@ -200,7 +200,7 @@ func (v *visitor) run(app string, command []string) error {
 		v.results["own_app"] = answer
 		return v.over(ended)
 	}
-	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"letters", v.letters}}
+	parts := []part{{"first_seconds", v.firstSeconds}, {"ways_out", v.waysOut}, {"place", v.place}, {"upper_edge", v.upperEdge}, {"touch", v.touches}, {"keys", v.keys}, {"glass", v.glassStays}, {"letters", v.letters}}
 	if os.Getenv("TRY") != "start" {
 		parts = append(parts, []part{{"zones", v.zones}, {"edges", v.edges}, {"honest", v.honest}, {"drawers", v.drawers}, {"sides", v.sides}, {"restarts", v.restarts}, {"dark_page", v.darkPage}, {"turns_in_code", v.turnsInCode}, {"question", v.question}, {"net", v.net}, {"two_hands", v.twoHands}, {"over_the_app", v.overTheApp}, {"home_screen", v.homeScreen}, {"sheets", v.sheets}, {"hidden_links", v.hiddenLinks}, {"link", v.link}, {"busy", v.busy}, {"web", v.web}, {"two_fingers", v.twoFingers}, {"turn", v.turns},
 			{"moving", v.moving}, {"direct", v.direct}, {"slow_visitor", v.slow}, {"encoder", v.encoder}, {"jpeg", v.jpeg},

@@ -1,7 +1,7 @@
 /**
  * What the sign-in page says for the `error` in its address: a type of NextAuth
- * or one of our own, MailNotSent, TooManyLinks and AddressNotProven. web/ and
- * admin/ have the same copy.
+ * or one of our own, MailNotSent, TooManyLinks, AddressNotProven and
+ * AddressNotAtGoogle. web/ and admin/ have the same copy.
  */
 export function signInMessage(error: string | undefined): string | undefined {
   switch (error) {
@@ -15,6 +15,8 @@ export function signInMessage(error: string | undefined): string | undefined {
       return "Too many sign-in links were asked for, so we have not sent another one. Please try again in an hour. If you have a link in a mail, it still works.";
     case "AddressNotProven":
       return "We cannot sign you in: your organization has not given us a verified email address of yours. Ask its administrator to check it, then sign in again.";
+    case "AddressNotAtGoogle":
+      return "Google does not run this mailbox, so it cannot tell us that the address is still yours. Please type it below, and sign in with the mail that we send you.";
     case "AccessDenied":
     case "OAuthAccountNotLinked":
       return "We cannot sign you in with this account. Use another way to sign in, for example a link by email.";
