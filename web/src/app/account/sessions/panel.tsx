@@ -264,7 +264,7 @@ export function SessionsPanel() {
                     {humaniseUA(ua)}
                     {current ? (
                       <span
-                        className="ml-2 rounded-full bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-success dark:bg-success/15 dark:text-success"
+                        className="ml-2 rounded-full border border-border px-1.5 py-0.5 text-xs font-medium text-foreground"
                         data-testid="current-session-pill"
                       >
                         Current session

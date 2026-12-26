@@ -564,8 +564,8 @@ export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = D
   return { minutes, tokens: (minutes * price).toString() };
 }
 
-export const billingOf = (workspace: string) => `/customer/billing?${new URLSearchParams({ workspace })}` as const;
-export const phonesOf = (workspace: string) => `/customer/phones?${new URLSearchParams({ workspace })}` as const;
+export const billingOf = (workspace: string) => `/balance?${new URLSearchParams({ workspace })}` as const;
+export const phonesOf = (workspace: string) => `/phones?${new URLSearchParams({ workspace })}` as const;
 
 // ---- the phone's own page ---------------------------------------------------
 

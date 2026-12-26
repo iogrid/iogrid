@@ -1,5 +1,5 @@
 /**
- * Buying tokens on /customer/billing. What the person sees comes from our own service alone,
+ * Buying tokens on /balance. What the person sees comes from our own service alone,
  * on every load of the page, and never from the address he comes back to.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -10,6 +10,7 @@ import { Billing as Page } from "@/app/customer/billing/billing";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { WalletProvider } from "@/lib/wallet";
+import { withHome } from "./home-answer";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const OWN = "44444444-4444-4444-8444-444444444444";
@@ -18,7 +19,7 @@ let address = "";
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: chosen, error: null, all: [] }) }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(address),
-  usePathname: () => "/customer/billing",
+  usePathname: () => "/balance",
 }));
 
 const Billing = () => (
@@ -76,13 +77,14 @@ beforeEach(() => {
     lines: [],
   });
   const get = (path: string) => {
+    if (path.includes("/provide/dashboard")) return Promise.resolve({ has_provider: false });
     if (path.includes("/customer/credit")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
     if (path.includes("/customer/phones")) return Promise.resolve({ phones: [], platforms: [] });
-    if (path.endsWith("/provide/earnings")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
+    if (path.includes("/provide/earnings?") || path.endsWith("/provide/earnings")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
     if (path.endsWith("/earnings/wallet")) return Promise.resolve({ network: "devnet", wallet: null });
     return path.includes("/billing/balance") ? balance(path) : topups(path);
   };
-  vi.spyOn(api, "browserApi").mockReturnValue({ get, post } as unknown as ApiClient);
+  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post } as unknown as ApiClient);
   vi.stubGlobal("location", { ...window.location, assign: go });
 });
 afterEach(() => {
@@ -493,7 +495,7 @@ describe("coming back from the page of Ping", () => {
     );
     expect(card().getByRole("link", { name: "Open a phone" })).toHaveAttribute(
       "href",
-      `/customer/phones?workspace=${WORKSPACE}`,
+      `/phones?workspace=${WORKSPACE}`,
     );
     expect(steps()).toHaveAttribute("aria-valuenow", "100");
     expect(sent()).toEqual([OWN, OWN, OWN]);

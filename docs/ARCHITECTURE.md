@@ -266,18 +266,24 @@ Buf lints + breaking-change detection runs in CI. Generated Go bindings to `coor
 
 ### 4.1 Audience split
 
-The user-facing web management plane serves provider, customer, account, and consumer-VPN surfaces through a single Next.js app on the **apex `iogrid.org`**, route-segmented:
+The website is a single Next.js app on the **apex `iogrid.org`**. There are no sides and no roles to choose: a person has one home and one balance, whether his Macs earn, his phones run, or both.
 
-| Route prefix | Audience | Surface |
-|--------------|----------|---------|
-| `/provide/*` | Providers | Earnings dashboard, schedule editor, opt-in categories, transparency feed, payout settings |
-| `/customer/*` | B2B customers | API keys, usage metrics, billing, audit logs, support |
-| `/account/*` | Both | Identity management (linked emails / OAuth providers), preferences |
-| `/vpn/*` | Consumer VPN | Download links, account upgrade, server selection (for paid Plus/Pro tiers) |
+| Address | What stands there |
+|---------|-------------------|
+| `/home` | What comes in, what one has, what goes out |
+| `/macs`, `/macs/<id>`, `/macs/reports` | One's Macs, one of them, what they report |
+| `/macs/new`, `/macs/new/gets`, `/macs/new/small` | Which Mac it is and what it would bring, open to everybody |
+| `/macs/new/get`, `/mac` | The line or the file that connects the Mac |
+| `/phones` | One's phones in the browser |
+| `/balance`, `/balance/earned`, `/balance/used`, `/balance/wallets` | The balance, buying and sending, what was earned and used, one's wallets |
+| `/builds`, `/builds/addresses` | Keys for tools that build apps, requests through a home |
+| `/you` | How one signs in, where one is signed in |
+
+The numbers on all of them come from one answer, `GET /api/home`, which the website's server puts together from the calls to `gateway-bff` (*a view composed at the edge*). Each part may fail alone: its name is then in `missing`, and no sum is shown. The addresses of before (`/provide/*`, `/provider/*`, `/customer/*`, `/onboard`, `/account/*`) lead there.
 
 iogrid **staff/admin tooling** (abuse review, customer KYC, financial ops) lives in a **separate, independent admin app** served from `admin.iogrid.org` — its own codebase, Deployment, CI, and auth session. The admin app never renders provider/customer surfaces, and the user app never renders admin surfaces; the same human needs two distinct sessions.
 
-Sign-in is email **magic-link** (working), or a six-digit **code by mail** where the platform sends them ([ADR 0010](./adr/0010-invited-only.md#signing-in-with-a-code)), plus **Google** and **Apple** (each button is there while its keys are stored, [`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-with-google-and-apple)), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). While ioGrid is closed only an invited address can sign in, on every way ([ADR 0010](./adr/0010-invited-only.md)). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
+Sign-in is email **magic-link** (working), or a six-digit **code by mail** where the platform sends them ([ADR 0010](./adr/0010-invited-only.md#signing-in-with-a-code)), plus **Google** and **Apple** (each button is there while its keys are stored, [`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-with-google-and-apple)), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). While ioGrid is closed only an invited address can sign in, on every way ([ADR 0010](./adr/0010-invited-only.md)). Whoever is signed in lands on `/home`, or on the page that he wanted to see.
 
 > **Note on `app.iogrid.org`:** the `app.` subdomain was **dropped** (EPIC #422). It now 301-redirects to the apex; the product app serves `iogrid.org` directly. Do not treat `app.iogrid.org` as a live surface.
 
@@ -369,7 +375,7 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 
 - Short-lived access token: 15 minutes, signed (EdDSA or RS256), includes user ID + active roles.
 - Refresh token: 30 days, opaque, stored server-side (rotation on use).
-- Session revocation: users can revoke any session from `/account/sessions`.
+- Session revocation: users can revoke any session from `/you#sessions`.
 
 ### 5.4 Which service calls
 
@@ -487,7 +493,7 @@ This default makes grandma's PC contribute only when she's not using it.
 
 ### 7.3 Power-user customisation
 
-The management plane's `/provide/schedule` page exposes everything:
+**Not built.** A page with these limits existed until December 2026; what was saved there reached no machine. The plan:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -800,7 +806,7 @@ There are two ways, and one token. On a Mac without the Terminal: the owner open
 opens `/connect`. There he presses Connect, and the browser brings the token to the program on `127.0.0.1:7777`
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). From step 3 on both are the same.
 
-With a command: a signed-in person opens `https://iogrid.org/onboard`, and the page shows one command with a pairing token
+With a command: a signed-in person opens `https://iogrid.org/macs/new/get`, and the page shows one command with a pairing token
 in it:
 
 ```bash
@@ -859,8 +865,8 @@ the machine itself switches it on; `no` counts at once. While it is off, the dae
 - opens no VPN exit, and does not offer `BANDWIDTH` to the scheduler,
 - ends what was open when it went off (`not_shared`).
 
-The limits in `config.toml` (idle time, GB per month, processor, memory) do not apply to customers' traffic yet. The
-choices saved on `/provider/schedule` are stored by providers-svc, but daemons do not fetch them yet.
+The limits in `config.toml` (idle time, GB per month, processor, memory) do not apply to customers' traffic yet. What
+`providers-svc` stores as a schedule is not fetched by the daemons yet, and no page asks for it.
 
 ### 11.5 What gets installed where
 

@@ -7,6 +7,8 @@ export function signInMessage(error: string | undefined): string | undefined {
   switch (error) {
     case undefined:
       return undefined;
+    case "SignedOut":
+      return "You were signed out. Your GRID are safe.";
     case "Verification":
       return "This sign-in link was already used or is too old. Ask for a new one.";
     case "MailNotSent":

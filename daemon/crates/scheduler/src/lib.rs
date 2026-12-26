@@ -480,6 +480,23 @@ mod tests {
         assert_eq!(h.current(), State::Paused(PauseReason::OperationsPause));
     }
 
+    /// The owner can pause it on the website too, and take that back there. What he has paused at
+    /// the machine itself he ends only at the machine.
+    #[test]
+    fn handle_operations_pause_leaves_the_manual_one() {
+        let h = SchedulerHandle::new(SchedulerConfig {
+            idle_only: false,
+            ..Default::default()
+        });
+        h.set_manual_pause(true);
+        h.set_operations_pause(true);
+        h.set_operations_pause(false);
+        assert_eq!(h.current(), State::Paused(PauseReason::ManuallyPaused));
+        h.set_manual_pause(false);
+        h.set_sensors(sensors(0, 0, 0, u64::MAX));
+        assert_eq!(h.current(), State::Active);
+    }
+
     #[test]
     fn record_bytes_accumulates_into_gb() {
         let h = SchedulerHandle::new(SchedulerConfig {

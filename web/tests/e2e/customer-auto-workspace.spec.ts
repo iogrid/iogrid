@@ -7,20 +7,20 @@ import { encode } from "@auth/core/jwt";
 // HKDF/JWE pipeline that the server-side `auth()` decoder uses.
 
 /**
- * E2E — first-login customer dashboard auto-creates a workspace (#232).
+ * E2E — the first visit makes a workspace by itself (#232).
  *
- * Pre-fix behaviour: after sign-in, `/customer` rendered a "Pick a
+ * Pre-fix behaviour: after sign-in, the first page rendered a "Pick a
  * workspace" panel demanding the user paste a UUID by hand. The user
  * had no workspace and no provisioning flow, so they were dead-ended.
  *
  * Post-fix behaviour:
- *   1. The CustomerOverview mounts and POSTs `/api/customer/workspaces/init`.
+ *   1. The page mounts and POSTs `/api/customer/workspaces/init`.
  *   2. The BFF returns the workspace id (creating one in identity-svc when
  *      there is none).
- *   3. The dashboard renders inline within 5 seconds.
+ *   3. Home shows the balance within 5 seconds.
  *
  * This test stubs both the NextAuth session cookie (so middleware lets
- * us through to /customer) AND the workspaces/init route (so we don't
+ * us through to /home) AND the workspaces/init route (so we don't
  * need a live identity-svc on CI). The contract under test is the
  * CLIENT logic — we assert what the user sees. tests/journey does the same
  * with the real services.
@@ -106,15 +106,20 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
         }),
       });
     });
-    // The usage call after bootstrap also hits the BFF — stub it too
-    // so we don't depend on a live gateway-bff.
-    await context.route("**/api/v1/customer/usage**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ rows: [] }),
-      });
-    });
+    // Home asks for everything at once. Nobody has anything here yet.
+    const none = { amount: "0", builds: 0 };
+    await context.route("**/api/home?*", (route) =>
+      route.fulfill({
+        json: {
+          as_of: new Date().toISOString(),
+          missing: {},
+          balance: { books: { available: "0", reserved: "0", frozen: false, price_per_minute: "500000000", low: false, lines: [] }, now: null },
+          earnings: { network: "devnet", share: 85, earned: none, held: none, waiting: none, payable: none, in_payout: none, paid: none, stopped: false, payouts: [] },
+          macs: [],
+          phones: { phones: [], platforms: ["ios"] },
+        },
+      }),
+    );
     const ok = await authenticate(context, page);
     if (!ok) {
       test.skip(
@@ -127,38 +132,22 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
   test("logged-in user with no workspace lands on the dashboard, not the paste prompt", async ({
     page,
   }) => {
-    await page.goto("/customer", { waitUntil: "domcontentloaded" });
+    await page.goto("/home", { waitUntil: "domcontentloaded" });
 
-    // If middleware redirected us back to /account, the session-cookie
+    // If the middleware sent us to the sign-in, the session-cookie
     // shape didn't match what `auth()` expects in this NextAuth build
     // — treat that as a fixture problem, not a regression of #232.
-    if (/\/account/.test(page.url())) {
+    if (new URL(page.url()).pathname === "/in") {
       test.skip(
         true,
-        "middleware redirected to /account; minted session-cookie did not decode (fixture skew, not a #232 regression)",
+        "the middleware leads to the sign-in; minted session-cookie did not decode (fixture skew, not a #232 regression)",
       );
       return;
     }
 
-    // Hard contract: the dashboard renders within 5s. The bootstrap
-    // POST + state transition must complete inside the budget.
-    await expect(page.getByTestId("customer-dashboard")).toBeVisible({
-      timeout: 5_000,
-    });
-
-    // Quick-link cards confirm the dashboard is fully wired, not a
-    // half-rendered loading shell. Each label now appears twice (a sidebar
-    // nav link + the dashboard quick-link card), so scope to `.first()` —
-    // the contract is "at least one is visible", not a single match (#671:
-    // the unscoped getByRole tripped strict-mode with 2 elements).
-    await expect(
-      page.getByRole("link", { name: /api keys/i }).first(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: /workloads/i }).first(),
-    ).toBeVisible();
-    await expect(
-      page.getByTestId("customer-dashboard").getByRole("link", { name: /wallet/i }),
-    ).toBeVisible();
+    // What he has is there within 5s, and so are the two things that he can do now.
+    await expect(page.getByTestId("balance")).toHaveText("0", { timeout: 5_000 });
+    await expect(page.getByRole("link", { name: "Connect a Mac" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "See what one costs" })).toBeVisible();
   });
 });

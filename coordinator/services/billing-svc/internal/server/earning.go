@@ -68,6 +68,7 @@ type earningJSON struct {
 	Payable     int64      `json:"payable,string"`
 	Waiting     int64      `json:"waiting,string"`
 	State       string     `json:"state"`
+	Phone       bool       `json:"phone"`
 	Running     bool       `json:"running"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	PayableFrom time.Time  `json:"payable_from"`

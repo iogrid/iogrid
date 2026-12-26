@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The package for Macs with Apple's signature. .github/workflows/mac-release.yml runs it on a
-# Mac, twice for each version. The keys that sign never leave the signing service, which gets
+# The package for Macs with Apple's signature. .github/workflows/mac-release.yml runs it,
+# twice for each version. The keys that sign never leave the signing service, which gets
 # files and gives signed files back. The one key here is for App Store Connect. It has wide
 # rights in our account at Apple and is lent to the step "notarize" alone. A key with fewer
 # rights is better: that step needs no more than the role Developer.
@@ -12,20 +12,28 @@
 #   Mac.tar.gz              installer-ci.yml: the two programs, unsigned
 #   Mac-signed.tar.gz       the signing service made it of that
 #   programs.json           and what it says of that order
-#   iogrid-unsigned.pkg     signed.sh package <version>: the package around the signed programs
+#   iogrid-unsigned.pkg     the package around the signed programs
 #   iogrid-unsigned.pkg.order   and the sums of all that went into it
 #   iogrid-signed.pkg       the signing service made it of that
 #   iogrid-signed.json      and what it says of that order, with its seal, iogrid-signed.json.p7s
 #   iogrid.pkg              the same with Apple's ticket behind it, for everybody
 #
 # This script runs as it is on main. SOURCE is another folder, with the source of the release:
-# "package" builds it, and "check" compares with it. A tag can be put on any commit and moved,
+# "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,
 # so both refuse one that is not on main, before they touch anything in there.
+#
+# The package around the programs takes three calls, because a Mac of ioGrid makes it:
+#
+#   signed.sh order <version>      puts all that the Mac needs into the folder OUT: the programs, the
+#                                  source of the release, and this script. Needs gh
+#   signed.sh package <version>    in that folder, on the Mac: are these the programs that were sent,
+#                                  and signed by us? Then it makes the package. Needs no gh
+#   signed.sh add <version>        puts what came back to OUT into the release. Needs gh
 #
 # The last file takes three calls. They hand it on in the folder OUT:
 #
 #   signed.sh check <version>      is it the package that was ordered? SHA256 is its sum in the
-#                                  log of the signing service. Needs gh, like "package"
+#                                  log of the signing service. Needs gh
 #   signed.sh notarize <version>   Apple looks at it, and its ticket goes behind it. Needs
 #                                  APP_STORE_CONNECT_KEY_ID, _ISSUER_ID and _PRIVATE_KEY, the
 #                                  .p8 file as base64. Gives the sum of iogrid.pkg to the
@@ -80,14 +88,23 @@ check_program() { # <file> <identifier>
     done
 }
 
-make_package() {
-    local its=$SOURCE/installer/macos
+make_order() {
     release_is_on_main
     get Mac.tar.gz
     get Mac-signed.tar.gz
+    mkdir -p "$OUT/macos" "$OUT/release"
+    mv "$work/Mac.tar.gz" "$work/Mac-signed.tar.gz" "$OUT/"
+    cp "$here/signed.sh" "$here/same.py" "$OUT/macos/"
+    git -C "$SOURCE" rev-parse HEAD >"$OUT/commit"
+    git -C "$SOURCE" archive HEAD installer | tar -xf - -C "$OUT/release"
+}
+
+make_package() {
+    local order=${here%/macos}
+    local its=$order/release/installer/macos
     mkdir "$work/sent" "$work/mac"
-    tar -xzf "$work/Mac.tar.gz" -C "$work/sent"
-    tar -xzf "$work/Mac-signed.tar.gz" -C "$work/mac"
+    tar -xzf "$order/Mac.tar.gz" -C "$work/sent"
+    tar -xzf "$order/Mac-signed.tar.gz" -C "$work/mac"
     python3 "$here/same.py" "$work/sent" "$work/mac" || fail "these are not the programs that were sent"
     check_program "$work/mac/iogridd" org.iogrid.daemon
     check_program "$work/mac/iogridd.app" org.iogrid.statusbar
@@ -97,11 +114,14 @@ make_package() {
     # Else no Mac that has this version ever gets the next one by itself.
     grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
     mkdir -p "$its/dist"
-    cp "$work/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
-    make -C "$its" package VERSION="$version"
-    cp "$its/dist/iogrid.pkg" "$work/iogrid-unsigned.pkg"
-    cp "$its/dist/iogrid.pkg.order" "$work/iogrid-unsigned.pkg.order"
-    gh release upload "$tag" "$work/iogrid-unsigned.pkg" "$work/iogrid-unsigned.pkg.order" --repo "$repo" --clobber
+    cp "$order/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
+    make -C "$its" package VERSION="$version" COMMIT="$(cat "$order/commit")"
+    cp "$its/dist/iogrid.pkg" "$order/iogrid-unsigned.pkg"
+    cp "$its/dist/iogrid.pkg.order" "$order/iogrid-unsigned.pkg.order"
+}
+
+add_package() {
+    gh release upload "$tag" "$OUT/iogrid-unsigned.pkg" "$OUT/iogrid-unsigned.pkg.order" --repo "$repo" --clobber
     echo "signed.sh: iogrid-unsigned.pkg is in $tag, for the signing service"
 }
 
@@ -219,12 +239,14 @@ publish_package() {
 [ -n "$version" ] || step=
 [[ -z "$step" || "${TEAM:-}" =~ ^[A-Z0-9]{10}$ ]] || fail "the variable APPLE_TEAM_ID of the repository does not say whose the signature has to be"
 case "$step" in
+    order) make_order ;;
     package) make_package ;;
+    add) add_package ;;
     check) check_package ;;
     notarize) notarize_package ;;
     publish) publish_package ;;
     *)
-        echo "usage: signed.sh package|check|notarize|publish <version>" >&2
+        echo "usage: signed.sh order|package|add|check|notarize|publish <version>" >&2
         exit 2
         ;;
 esac

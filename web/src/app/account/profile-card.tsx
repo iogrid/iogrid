@@ -48,16 +48,14 @@ export function ProfileCard({
         </div>
         <Button
           variant="outline"
-          onClick={() => signOut({ callbackUrl: "/signed-out" })}
+          onClick={() => signOut({ callbackUrl: "/" })}
           aria-label="Sign out"
         >
           Sign out
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Email + Google identifiers are merged server-side — adding a Google
-        identity to an account that already has an email-only login keeps
-        all your providing/customer history.
+        Google and the mail with your code lead to this same account, as long as it is the same address.
       </p>
     </div>
   );

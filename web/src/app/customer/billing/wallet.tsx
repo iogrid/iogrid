@@ -45,7 +45,7 @@ export function Wallet({
             } Nothing can be taken from it.`
           : "Your tokens are kept for you here. If you have Ping, you can connect its wallet too."}
       </p>
-      <PingWallet mine={mine} onChange={set} here="/customer/billing" />
+      <PingWallet mine={mine} onChange={set} here="/balance" />
       {wallet ? (
         <SendToWallet workspace={workspace} person={person} wallet={wallet} network={mine.network} available={available} moved={moved} />
       ) : null}

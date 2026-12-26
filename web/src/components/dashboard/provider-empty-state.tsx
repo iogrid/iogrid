@@ -42,7 +42,7 @@ export function ProviderEmptyState({
       </p>
       <div className="mt-5">
         <Link
-          href="/onboard"
+          href="/macs/new"
           className="inline-flex items-center gap-1 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:bg-foreground/80 dark:bg-foreground dark:text-background dark:hover:bg-muted"
         >
           Add a machine

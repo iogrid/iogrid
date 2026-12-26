@@ -16,7 +16,8 @@ import { day, minutes } from "./words";
 /** So many rows are there at first. */
 const FIRST = 10;
 
-function name(line: BalanceLine): string {
+/** What a line of the books is, in a few words. */
+export function lineName(line: BalanceLine): string {
   switch (line.kind) {
     case "grant":
       return "Credit from ioGrid";
@@ -39,6 +40,22 @@ function name(line: BalanceLine): string {
     default:
       return "Changed";
   }
+}
+
+const TITLES: Record<string, string> = {
+  grant: "Present",
+  topup: "Payment",
+  takeback: "Payment",
+  storage: "Phones",
+  send: "Sent",
+  send_back: "Came back",
+  earned: "Mac",
+};
+
+/** The same in one word, for Home. */
+export function lineTitle(line: BalanceLine): string {
+  if (line.kind === "close" || line.kind === "refund") return line.phone ? "Phone" : "Build";
+  return TITLES[line.kind] ?? "Changed";
 }
 
 interface Row {
@@ -169,7 +186,7 @@ export function History({
           line ? (
             <li key={line.id} data-testid="line" className="flex items-baseline justify-between gap-4 p-3 text-sm">
               <span>
-                {days ? `What is saved in your phones, kept for ${days.many === 1 ? "a day" : `${days.many} days`}` : name(line)}
+                {days ? `What is saved in your phones, kept for ${days.many === 1 ? "a day" : `${days.many} days`}` : lineName(line)}
                 {line.kind === "topup" && top?.amount === line.amount ? ` for ${formatPrice(top.price, top.currency)}` : ""}
                 <span className="block text-xs text-muted-foreground">
                   {days && days.many > 1 ? (
@@ -228,7 +245,7 @@ export function History({
       ) : earned?.more ? (
         <p className="text-sm text-muted-foreground">
           What you earned before that stands on{" "}
-          <Link href="/provider/earnings" className="font-medium text-foreground underline underline-offset-4">
+          <Link href="/balance/earned" className="font-medium text-foreground underline underline-offset-4">
             Earnings
           </Link>
           .

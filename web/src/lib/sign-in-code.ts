@@ -28,6 +28,8 @@ export interface Asked {
   browser: string;
   /** When, in milliseconds. */
   at: number;
+  /** The address has a place on the list of who asked for an invitation. */
+  listed?: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ let last = { yes: false, at: -Infinity };
  * answer is the same for every address: identity-svc decides after it whether a mail
  * leaves.
  */
-export async function askForCode(typed: string): Promise<CodeProblem | undefined> {
+export async function askForCode(typed: string, listed?: boolean): Promise<CodeProblem | undefined> {
   let email: string;
   try {
     email = plainAddress(typed);
@@ -64,7 +66,7 @@ export async function askForCode(typed: string): Promise<CodeProblem | undefined
   const browser = (await asked())?.browser ?? randomBytes(32).toString("base64url");
   const status = await answer("POST", "", { email, browser });
   if (status === 202) {
-    const value = Buffer.from(JSON.stringify({ email, browser, at: Date.now() } satisfies Asked));
+    const value = Buffer.from(JSON.stringify({ email, browser, at: Date.now(), ...(listed && { listed }) } satisfies Asked));
     (await cookies()).set(cookieName(), value.toString("base64url"), { ...cookie(), maxAge: CODE_MINUTES * 60 });
     return undefined;
   }
@@ -94,10 +96,10 @@ export async function asked(): Promise<Asked | undefined> {
   const value = (await cookies()).get(cookieName())?.value;
   if (!value) return undefined;
   try {
-    const { email, browser, at } = JSON.parse(Buffer.from(value, "base64url").toString()) as Asked;
+    const { email, browser, at, listed } = JSON.parse(Buffer.from(value, "base64url").toString()) as Asked;
     const age = Date.now() - at;
     if (!(age >= 0 && age < CODE_MINUTES * 60_000) || !/^[\w-]{43}$/.test(browser)) return undefined;
-    return { email: plainAddress(email), browser, at };
+    return { email: plainAddress(email), browser, at, ...(listed === true && { listed }) };
   } catch {
     return undefined; // somebody else's
   }

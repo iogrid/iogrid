@@ -13,46 +13,20 @@ import { test, expect } from "@playwright/test";
  * For now we ship the public-route contracts that we KNOW will be
  * stable for both shipped users and authenticated walkthroughs:
  *
- *   - Homepage renders nav links to every portal.
- *   - Nav clicks navigate to the routed surface (no console errors).
+ *   - The public page says what ioGrid is and leads to both sides.
  *   - 404 routes return 404 (sanity).
  */
 test.describe("Public marketing routes", () => {
-  test("homepage renders the headline + every portal nav link", async ({
-    page,
-  }) => {
+  test("the public page: a phone, a Mac that earns, and the way to each", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-
-    // What a customer can use comes first, what an owner of a machine gets after it.
-    await expect(
-      page.getByRole("heading", { name: "Your app on a phone, in your browser.", level: 1 }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "The mesh that shows you every byte.", level: 2 }),
-    ).toBeVisible();
-
-    // The restored Nav surfaces marketing-rich product anchor links.
-    // (Products dropdown lists /proxy, /compute, /gpu, /ios-build,
-    // /vpn — those live inside a closed <details> by default.)
-    for (const href of ["/providers", "/pricing", "/token", "/blog"]) {
+    await expect(page.getByRole("heading", { name: "A phone in your browser.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your Mac earns while it rests.", level: 2 })).toBeVisible();
+    for (const href of ["/prices", "/today", "/help", "/soon/vpn"]) {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
-
-    // The two ways from here: a customer's and a provider's.
-    await expect(page.getByRole("link", { name: "See how it works" })).toHaveAttribute("href", "/customers");
-    await expect(
-      page.getByRole("link", { name: /become a provider/i }).first(),
-    ).toBeVisible();
-  });
-
-  test("landing leads to adding a machine", async ({ page }) => {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(
-      page.getByRole("heading", { name: /add a machine/i, level: 2 }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "Add a machine" }),
-    ).toHaveAttribute("href", "/onboard");
+    // Open to everybody here: the phones are behind the door, and what a Mac would bring everybody may read.
+    await expect(page.getByRole("link", { name: "Open a phone" }).first()).toHaveAttribute("href", /^\/in\?to=/);
+    await expect(page.getByRole("link", { name: "Share my Mac" }).first()).toHaveAttribute("href", "/macs/new");
   });
 
   test("non-existent page returns 404 not a server crash", async ({ page }) => {

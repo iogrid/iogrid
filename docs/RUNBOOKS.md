@@ -599,7 +599,7 @@ kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-k
 shred -u google-client-id google-client-secret client_secret_*.json "$key"
 ```
 
-The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/in` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
 
 **On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
 
@@ -612,7 +612,7 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 
 - **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
 - **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
-- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **An account that somebody removes** on `/you` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
 - **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
@@ -650,14 +650,14 @@ env:
 
 and in its network policy the way out to the pods of that service. The comparison of section 6 then names this rule as not in the table: that line is right and stays.
 
-- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/account` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
+- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/in` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
 - **Try it without a mail:** ask for a code for an address that is not invited, while the installation is closed. `We sent a code to …` says that the service is there and knows this pod: it was asked before the answer. `This does not work just now` says that it does not, and the log of `identity-svc` has the reason in the line `a call failed`: `401` is the token, `no answer` the network policy or the address.
 - **A person says that no code comes.** The page tells everybody the same. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
 - **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
 
 ### Closed website
 
-With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages and `/beta`.
+With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages, and can ask for an invitation at `/ask`.
 
 ```bash
 invited() { kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited "$@"; }
@@ -666,6 +666,14 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
+- **Who has asked.** The page `Who asked` of the console (`admin`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it too when somebody wants his account deleted. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
+- **Too many addresses at once,** left by a program: see in which hours, then delete those hours. Whoever really asked meanwhile is gone too, so look at the page first and write down whom you know.
+  ```bash
+  wishes() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "$1"; }
+  wishes "SELECT date_trunc('hour', asked_at) AS hour, count(*) FROM wishes GROUP BY 1 ORDER BY 1 DESC LIMIT 48"
+  wishes "DELETE FROM wishes WHERE asked_at >= '2026-01-31 20:00+00' AND asked_at < '2026-01-31 22:00+00'"
+  ```
+- **The version before** runs on the same database, there is nothing to take back in it. Never run the `Down` of the migration `0011_wishes.sql`: it deletes everybody who has asked.
 - **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
@@ -1092,7 +1100,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 
 | Caller and receiver | One call on purpose |
 |---|---|
-| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/you` |
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
@@ -1150,7 +1158,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_PUBLIC_BASE_URL` | build-gateway | This service as an Android phone reaches it, `https://<host>` and nothing more: the browser of the phone fetches the app from there. It has to be the same as `IOGRID_BUILD_URL` of `web`, or the page takes no address. Default `https://build.iogrid.org`. |
 | `IOGRID_INSTALL_APP_URL` | web | Where one gets the app that opens an install link, an `https` address without a login. While it is empty the page behind a link says that this app is not out yet. Default empty. |
 | `IOGRID_PROGRAM_HAS_SWITCHES` | web | `true` once `https://releases.iogrid.org/latest/` has version 0.1.7 of the program or a newer one, and not before: the pages and the terms for owners then say that the connection of a machine carries nobody's traffic until its owner switches that on, and "Your machines" asks owners of an older program to update once. Default empty: they say what is so without that switch (`web/src/content/before-switches.ts`). Set it before `IOGRID_MAC_DOWNLOAD_URL`. |
-| `IOGRID_MAC_DOWNLOAD_URL` | web | The installer for a Mac that `/onboard` and `/install` offer, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid.pkg`. Set it only after `mac-release.yml` has published a package with Apple's signature ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)): macOS refuses any other. Default empty: only the command. |
+| `IOGRID_MAC_DOWNLOAD_URL` | web | The installer for a Mac that `/macs/new/get` and `/install` offer, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid.pkg`. Set it only after `mac-release.yml` has published a package with Apple's signature ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)): macOS refuses any other. Default empty: only the command. |
 | `IOGRID_INSTALL_APP_ID` | web | The same app as Apple names it, `<prefix of ten characters>.<bundle identifier>`. With it `/.well-known/apple-app-site-association` says that iOS opens `/install/b` and `/install/i` in that app. It takes a while: Apple keeps a copy of this file for up to a day, and an iPhone asks for that copy when it installs or updates the app and about once a week. Default empty: no such entry. **Set it first, and `IOGRID_INSTALL_APP_URL` a day later:** without it the link opens the page again, and not the app that somebody has just got. |
 | `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time, for the iPhone and Android together: 1 (default) or 2. With 2 a Mac gets a second one only if its owner allows two (`ios_max_builds = 2`) and its memory carries both: with 16 GB a demo of an Android app beside a build for the iPhone, two for the iPhone only with 24 GB. |
@@ -1216,7 +1224,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 | It runs the newest released program | The console shows its version |
 | The owner has accepted the terms for owners: he does not look into the apps and data of customers, and keeps none of them | He does it with his question. The console shows the version of the text, and the table `build_checks` of `providers-svc` has the time and the person |
 
-**An owner asks** with "Ask for the check" on his overview. No mail goes out: look into the console every day, under Providers, where the open questions stand on top, the longest first. Yes and no both need a reason, and he reads it on his overview. After a no he can ask again. A question alone changes nothing about what the Mac gets.
+**An owner asks** with "Ask us to look" on the page of his Mac (`/macs`). No mail goes out: look into the console every day, under Providers, where the open questions stand on top, the longest first. Yes and no both need a reason, and he reads it there. After a no he can ask again. A question alone changes nothing about what the Mac gets.
 
 **Without a question**, for a Mac of our own, with the login of an administrator:
 
@@ -1402,7 +1410,7 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
  WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
 ```
 
-**"My phones"** (`/customer/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
+**"My phones"** (`/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
 
 1. The edge leads `PUT https://build.iogrid.org/v1/phones/apps/<32 characters>` to `build-gateway`: a customer's browser sends its app there, past the website. The rule is in `infra/k8s/traefik/ingressroutes.yaml` and `infra/k8s/gateways/httproute-build.yaml`. Proof: `curl -sS -X PUT https://build.iogrid.org/v1/phones/apps/00000000000000000000000000000000` answers `bad_permit`, not `404 page not found`. The time limit of 7.2 holds for it: with Traefik's 60 seconds an app from a slow line never arrives, and the page says that the connection broke.
 2. `gateway-bff` and the website of the same release, after `build-gateway`.
@@ -1625,7 +1633,7 @@ Somebody has sent test GRID to the wallet of this installation. It becomes credi
 
 ### 8.2 Buying credit through Ping
 
-An owner or admin of a workspace buys tokens on `/customer/billing`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
+An owner or admin of a workspace buys tokens on `/balance`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
 
 **The connection** is five things, and one decision.
 
@@ -1658,13 +1666,13 @@ Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and t
 kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
-- `connected to Ping: tokens can be bought`: `/customer/billing` now has the button "Buy tokens".
+- `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
 - `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
 
-**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
+**The proof:** open `/balance` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 
@@ -2021,3 +2029,29 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 ### 11.4 Settings
 
 `PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.
+
+---
+
+## 12. Macs that their owners have paused on the website
+
+An owner pauses his Mac under **My Macs** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
+
+While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first.
+
+### 12.1 The way back to an older website
+
+A website from before My Macs has no "Go on", so a Mac that was paused there would earn nothing, and its owner could not change it. Look who that is:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "SELECT id, owner_user_id, paused_at FROM providers WHERE paused_at IS NOT NULL ORDER BY paused_at"
+```
+
+Then do one of these two, right after the website:
+
+| | What happens | When the newer version is back |
+|---|---|---|
+| End the pauses: `sql "UPDATE providers SET paused_at = NULL WHERE paused_at IS NOT NULL"` | These Macs take work again within a minute | They are not paused; their owners pause them again if they want to |
+| Put `providers-svc` back too. It starts on the newer database and does not know the column | The same | **The pauses are still stored, and count again** |
+
+Either way a Mac works that its owner wanted to rest. Write to the owners in the list: until the newer website is back, `iogridd pause` at the Mac does it.

@@ -93,7 +93,7 @@ changed setting never moves an earning that exists. It is there for a refund and
 
 #### 5.1 A wallet that is connected with Ping
 
-Whoever has Ping connects its wallet without an extension of a browser, an owner on the page Earnings and a customer on the page Wallet. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
+Whoever has Ping connects its wallet without an extension of a browser, an owner on the page of what he earned and a customer on the page of his balance. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
 one account, and the payer reads its signature again. Nobody needs one: tokens are kept here without it.
 
 1. **The ask.** The page gets 32 random characters, tied to the login, good for 10 minutes and for one wallet. They stand in a link that opens Ping: a button on a phone, a code to scan on a computer. The page also gets an **id** that
@@ -272,7 +272,7 @@ a wallet app may receive the test token and neither list it nor send it on, and 
 
 ### One wallet with what he has bought
 
-An owner is often a customer too, and asks where all of his tokens are. So **one sum** stands at the top of every signed-in page and on the page Wallet (`/customer/billing`): the balance of the workspace, and in his own workspace also what he has earned and what has not left yet, `waiting` and `payable`. Under it stand the two parts.
+An owner is often a customer too, and asks where all of his tokens are. So **one number** stands in the bar of every signed-in page, on Home and on the page of the balance (`/balance`): the balance of the workspace, with what he has earned in it. What is earned and not in it yet, `waiting` and `payable`, stands apart as "on its way". Under the number stand the two parts, bought and earned. An older `billing-svc` puts nothing earned into the balance: then it is counted on top.
 
 - What is held back, on its way to his wallet or paid is in no sum, and is said beside it.
 - What he earned is his alone. It is added in the first workspace that he owns (`own` in the website's list of workspaces) and in no other one.

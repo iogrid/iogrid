@@ -162,6 +162,10 @@ func look(ctx context.Context, parts []Part, head *Head) (sum [sha256.Size]byte,
 			if head.Bytes > MostBytes || head.Things > MostThings {
 				return ErrTooLarge
 			}
+			if t.info.IsDir() && part.empty(t.path) { // its size and times say only that something has changed that no package takes
+				_, _ = fmt.Fprintf(all, "%q %v %v\n", t.path, t.info.Mode(), inodeOf(t.info))
+				return nil
+			}
 			_, _ = fmt.Fprintf(all, "%q %v %v %d %d %d\n", t.path, t.info.Mode(), inodeOf(t.info), t.info.Size(), t.info.ModTime().UnixNano(), changed(t.info).UnixNano())
 			return nil
 		})

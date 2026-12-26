@@ -114,6 +114,8 @@ type D struct {
 	DemosWait    DemosWait
 	// Trust says whether an administrator marked a provider as trusted; nil: none is.
 	Trust func(ctx context.Context, providerID string) (Trust, error)
+	// heldBack has the machines that get nothing new, by the last answer of Trust: see trust.
+	heldBack sync.Map // of Trust, by provider
 	// Job returns what a Mac needs for a build besides the fields of the workload
 	// (ErrNoJob, or store.ErrInvalidState if the build has ended). nil: nothing.
 	Job func(ctx context.Context, buildID string) (map[string]json.RawMessage, error)
