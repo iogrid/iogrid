@@ -38,6 +38,11 @@ const (
 	// ProviderSilentLimit is how long a provider holding a build may go
 	// without a poll or a report (it polls every 10s, also while building).
 	ProviderSilentLimit = 15 * time.Minute
+	// AskAgainWithin is for the first question after a build was handed over. That it
+	// comes says that the answer has arrived: a Mac may have gone without a word while
+	// its question was on the way or waited (lid closed, network lost), and somebody who
+	// opens a phone sits there. It is three questions, and the check before one of them.
+	AskAgainWithin = 30 * time.Second
 	// BeginWithin and ReportWithin bound a build that a live Mac forgot. Until it
 	// begins it may load an image for three hours, and other builds may be before it.
 	// Then it ends the build itself after Workload.Timeout; what it does after that,
@@ -442,6 +447,9 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 	known := map[string]bool{}               // images about which nothing older matters
 	notBegun := map[string]map[string]bool{} // builds by image
 	for _, a := range last {
+		if a.LastSeenAt.IsZero() {
+			continue // the Mac was away and never had it, which says nothing about the image
+		}
 		if known[a.Image] || !a.Began() && (a.LatestStatus == store.StatusDispatched || a.LatestStatus == store.StatusCancelled) {
 			continue // or it says nothing
 		}
@@ -862,7 +870,11 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		until := w.SubmittedAt.Add(PlaceWithin)
 		why := fmt.Sprintf("no %s picked the build up within %s; it never started, submit it again", w.Host(), PlaceWithin)
 		if again := w.GivenBackAt.Add(WaitAgain); !w.GivenBackAt.IsZero() {
-			why = "a " + w.Host() + " had the build and could not finish it, and since then no other one has picked it up; submit it again"
+			did := "finish"
+			if w.GivenBack == 0 {
+				did = "begin"
+			}
+			why = "a " + w.Host() + " had the build and could not " + did + " it, and since then no other one has picked it up; submit it again"
 			if again.After(until) {
 				until = again
 			}
@@ -884,10 +896,19 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		requeue(w, a, "not collected by the provider in time")
 		return a, a.RejectionReason
 	}
+	begun := a.LatestStatus == store.StatusRunning
+	// Both times are written together, so equal means that nothing was heard since. When it
+	// comes back all the same it hears that the build is not its own any more, and stops.
+	if !begun && a.LastSeenAt.Equal(a.DeliveredAt) && min(sweeping, now.Sub(a.DeliveredAt)) >= AskAgainWithin {
+		why := fmt.Sprintf("the %s has not been heard of since it was given the build", w.Host())
+		if giveBack(w, a, begun, why, now) {
+			a.LastSeenAt = time.Time{}
+			return a, why
+		}
+	}
 	if sweeping < RestartGrace {
 		return nil, ""
 	}
-	begun := a.LatestStatus == store.StatusRunning
 	switch {
 	case now.Sub(a.LastSeenAt) >= ProviderSilentLimit:
 		why := fmt.Sprintf("lost contact with the %s (nothing heard for %s)", w.Host(), ProviderSilentLimit)
