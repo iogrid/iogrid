@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Bar, Button, CodeInput, GRID, Input, Ledger, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay } from "@/design";
+import { Bar, Button, CodeInput, GRID, Input, Ledger, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay, width } from "@/design";
 
 afterEach(() => {
   cleanup();
@@ -16,6 +16,13 @@ describe("amounts", () => {
     expect([178, 24.2, 0.425, 1240, 0, -0.5, -0.001].map((n) => short(g(n)))).toEqual(["178", "24.2", "0.43", "1,240", "0", "−0.5", "0"]);
     expect([signed(g(0.43)), signed(g(-10.2)), signed(0n)]).toEqual(["+0.43", "−10.2", "0"]);
   });
+});
+
+it("a large number of 10,000 or more has no decimals, and counts as wide as it is", () => {
+  render(<Plate balance={g(12523.67)} />);
+  expect(screen.getByTestId("balance")).toHaveTextContent("12,523");
+  expect(width(g(178))).toBe(3);
+  expect(width(g(1240))).toBeGreaterThan(width(g(24.36)));
 });
 
 describe("the plate", () => {
@@ -53,7 +60,7 @@ describe("the bar", () => {
   it("says what is so in three links, and which page this is", () => {
     render(<Bar here="macs" macs={macs} phones={phones} balance={g(178)} />);
     const [a, b, c] = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
-    expect(a).toHaveTextContent("Mac miniearns");
+    expect(a).toHaveTextContent("Mac mini earns");
     expect(a).toHaveAttribute("aria-current", "page");
     expect(a).toHaveClass("sun", "on");
     expect(b).toHaveAccessibleName("178 GRID, see what came in and went out");
