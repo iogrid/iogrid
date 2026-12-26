@@ -40,8 +40,10 @@ ends after 15 minutes at most, and `Refresh` gives no new one.
 `web` asks for the list itself, whatever the switch of `identity-svc` is. So the website
 stays shut when that one was forgotten.
 
-**The page never says who is invited.** Everybody gets the same answer to the question for
-a link. The decision comes after it, when the mail would leave. Who asks too often is
+**The page never says who is invited, and never promises a mail.** Everybody gets the same
+answer to the question for a link or a code: "If this address is invited, a code is on its
+way there", with the way to ask for an invitation below. "We sent a code" was not true for
+whoever is not invited, and he waited for it. The decision comes after it, when the mail would leave. Who asks too often is
 refused before it, and that counts the caller alone, whichever address he names.
 
 **A link is used up by a button, not by loading it.** Programs that check mails and show

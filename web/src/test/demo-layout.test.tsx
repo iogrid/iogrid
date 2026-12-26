@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RootLayout from "@/app/layout";
 
 let nonce: string | undefined;
-vi.mock("next/headers", () => ({ headers: () => Promise.resolve(new Headers(nonce ? { "x-nonce": nonce } : {})) }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: () => Promise.resolve(new Headers(nonce ? { "x-nonce": nonce } : {})) }));
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "font" }) }));
 vi.mock("@/components/site-providers", () => ({ SiteProviders: () => "wallet and toasts" }));
 
