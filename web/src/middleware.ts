@@ -49,7 +49,7 @@ const APP_PREFIXES = [
   "/vpn/upgrade",
 ];
 
-/** Where Ping leads a buyer back to (docs/adr/0004-prepaid-credit.md, section 7). */
+/** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
 const BILLING = "/customer/billing";
 
 /** Where somebody signs in, also while the website is closed. */
