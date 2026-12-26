@@ -1,14 +1,19 @@
 package org.iogrid.keeper;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.role.RoleManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -31,7 +36,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /**
  * Keeps things the ways most apps do, and says at each start what it finds again: a sign-in whose key lies in Android's keystore, a
  * database that is written at each touch, a note that nobody waits for, one that is written when the app leaves the glass, and a file in
- * the shared storage. Its picture never stands still, so that a phone that does is seen.
+ * the shared storage. It says also what its user allows it. Its picture never stands still, so that a phone that does is seen.
  */
 public final class Main extends Activity {
     private static final String KEY = "keeper";
@@ -56,14 +61,40 @@ public final class Main extends Activity {
         long version = getSystemService(android.app.ActivityManager.class) == null ? 0 : version();
         say("found sign-in=" + sign + " database=" + whole + " touches=" + one("SELECT count(*) FROM touches")
                 + " note=" + notes.getInt("note", 0) + " left=" + notes.getInt("left", 0) + " shared=" + shared()
-                + " version=" + version + " phone=" + Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID));
+                + " version=" + version + " phone=" + Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID) + may());
         setContentView(new Moving(this));
+        if (getIntent().hasExtra("asks")) {
+            requestPermissions(new String[] {Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS,
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+        }
+    }
+
+    /** What its user allows it, and has chosen it for. */
+    private String may() {
+        String keys = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+        return is("files", Environment.isExternalStorageManager())
+                + is("installs", getPackageManager().canRequestPackageInstalls())
+                + is("over", Settings.canDrawOverlays(this))
+                + is("camera", has(Manifest.permission.CAMERA))
+                + is("notices", has(Manifest.permission.POST_NOTIFICATIONS))
+                + is("place", has(Manifest.permission.ACCESS_FINE_LOCATION))
+                + is("browser", getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_BROWSER))
+                + is("keys", keys != null && keys.startsWith(getPackageName() + "/"))
+                + is("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
+    }
+
+    private static String is(String what, boolean yes) {
+        return " " + what + "=" + (yes ? "yes" : "no");
+    }
+
+    private boolean has(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     private long version() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        } catch (PackageManager.NameNotFoundException e) {
             return -1;
         }
     }

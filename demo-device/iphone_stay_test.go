@@ -285,8 +285,7 @@ func TestIPhoneInUse(t *testing.T) {
 		must(t, o.sets(setting))
 		before := o.times(goesOn)
 		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
-		for end := time.Now().Add(10 * time.Second); len(service.Versions()) == i && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		}
+		arrives(func() bool { return len(service.Versions()) > i })
 		if n := len(service.Versions()); n != i+1 {
 			t.Fatalf("%d versions after touch %d", n, i+1)
 		}
@@ -433,16 +432,14 @@ func TestIPhoneLineBreaks(t *testing.T) {
 	was := o.app()
 	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 	const packs = "the phone stood still for "
-	for end := time.Now().Add(10 * time.Second); !strings.Contains(o.log.String(), packs) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-	}
+	arrives(func() bool { return strings.Contains(o.log.String(), packs) })
 	time.Sleep(200 * time.Millisecond) // it goes out now, and the service takes a second for it
 	_ = o.conn.CloseNow()
 	if n := len(service.Versions()); n != 0 || !strings.Contains(o.log.String(), packs) {
 		t.Errorf("no save is on its way: %d versions", n)
 	}
 	o.opened() // it comes back, with the phone as it is
-	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	if n := len(service.Versions()); n != 1 || o.times("xcrun simctl shutdown") != 0 || o.times("xcrun simctl boot SEVENTEEN") != 1 {
 		t.Errorf("%d versions after a line that broke during a save", n)
 	}
@@ -535,8 +532,7 @@ func TestIPhoneNeverRests(t *testing.T) {
 		o.send(`{"t":"touch","phase":"move","x":0.5,"y":0.25,"id":0}`)
 	}
 	must(t, o.sets("made-while-he-plays"))
-	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 1 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 1 })
 	time.Sleep(2500 * time.Millisecond)
 	if n := len(service.Versions()); n != 2 {
 		t.Fatalf("%d versions", n)
@@ -573,6 +569,39 @@ func TestLetsGoWhenSaved(t *testing.T) {
 	<-plays
 	if n := saves.Load(); n != 2 {
 		t.Errorf("%d saves", n)
+	}
+}
+
+// A phone that has gone off by itself can leave a program behind that still writes: then the save at the end is made again, but not for ever.
+func TestLastSaveAgain(t *testing.T) {
+	service := newIPhones(t)
+	settle := toCalm
+	defer func() { toCalm = settle }()
+	ends := func(changes int) error {
+		address, phoneKey := service.Open()
+		k, err := newStay(address, phoneKey, t.TempDir(), nil)
+		must(t, err)
+		k.log, k.opened = t.Logf, true
+		must(t, k.Begin(t.Context()))
+		k.began = true
+		n := 0
+		return k.end(t.Context(), nil, func(context.Context) error { return nil }, func(_ context.Context, file string, _ int64) (keep.Head, error) {
+			if n++; n <= changes {
+				return keep.Head{}, fmt.Errorf("a file is away: %w", keep.ErrChanged)
+			}
+			return keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, os.WriteFile(file, []byte("a package"), 0o600)
+		})
+	}
+	if err := ends(2); err != nil || len(service.Versions()) != 1 || service.Done() != `{"last_save":1}` {
+		t.Errorf("after two changes: %v, %d versions, %s", err, len(service.Versions()), service.Done())
+	}
+	toCalm = 1500 * time.Millisecond
+	from := time.Now()
+	if err := ends(1000); err == nil || len(service.Versions()) != 1 || service.Done() != `{"last_save":0,"why":"not_packed"}` {
+		t.Errorf("without an end: %v, %d versions, %s", err, len(service.Versions()), service.Done())
+	}
+	if took := time.Since(from); took > 10*time.Second {
+		t.Errorf("it tries for %v", took)
 	}
 }
 
@@ -798,6 +827,27 @@ func TestIPhoneWhatIsSaved(t *testing.T) {
 		o.kills()
 		must(t, os.Remove(o.beside("on")))
 		o.ends(`{"last_save":1}`)
+	})
+	t.Run("it has gone off by itself, and one of its programs still writes", func(t *testing.T) {
+		o := opensIPhone(t, service).opened()
+		o.kills()
+		must(t, os.Remove(o.beside("on")))
+		from, over := len(service.Versions()), make(chan struct{})
+		go func() {
+			defer close(over)
+			f, err := os.OpenFile(filepath.Join(o.device.home(), "Documents/left"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			for end := time.Now().Add(1500 * time.Millisecond); err == nil && time.Now().Before(end); time.Sleep(50 * time.Microsecond) {
+				_, err = f.WriteString("x")
+			}
+			if err = errors.Join(err, f.Close()); err != nil {
+				t.Error(err)
+			}
+		}()
+		o.ends(`{"last_save":1}`)
+		<-over
+		if all := service.Versions(); len(all) != from+1 {
+			t.Errorf("%d versions more", len(all)-from)
+		}
 	})
 	t.Run("the screen is gone", func(t *testing.T) {
 		t.Setenv("STAND_IN_SCREEN", "ends")
