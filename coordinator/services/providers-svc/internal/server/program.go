@@ -498,7 +498,7 @@ func orderProgram(st store.Store, released Released, log *slog.Logger) http.Hand
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in store.ProgramOrder
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "this is no order: "+err.Error())
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "this is no order: its JSON cannot be read or has a wrong kind of value")
 			return
 		}
 		reached, err := OrderProgram(r.Context(), st, released, in)
