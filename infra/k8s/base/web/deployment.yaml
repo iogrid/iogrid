@@ -91,10 +91,19 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: web
-            # The control plane is scaled to 0: app entry points lead to /beta
-            # (web/src/middleware.ts). Drop when the backends are back.
+            # Closed: only an address on the list can sign in, and the pages of the app
+            # lead to /beta (docs/adr/0010-invited-only.md). The same value as in
+            # identity-svc, which is the lock.
             - name: IOGRID_PRIVATE_BETA
               value: "true"
+            # The login at the mail server, for the sign-in links. Host, port and sender
+            # are settings of web-config. Without it no link goes out by mail.
+            - name: EMAIL_SERVER_USER
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_USER, optional: true}
+            - name: EMAIL_SERVER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_PASSWORD, optional: true}
           envFrom:
             - configMapRef:
                 name: web-config

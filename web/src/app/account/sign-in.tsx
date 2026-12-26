@@ -18,6 +18,7 @@ export function SignInPanel({
   organization,
   signInWithOrganization,
   emailEnabled = true,
+  invitedOnly = false,
 }: {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (data: FormData) => Promise<void>;
@@ -36,6 +37,8 @@ export function SignInPanel({
   signInWithOrganization?: () => Promise<void>;
   /** False where there is an issuer and no mail server for the links. */
   emailEnabled?: boolean;
+  /** True while the website is closed. */
+  invitedOnly?: boolean;
 }) {
   const ways = [
     organization && "your organization",
@@ -53,6 +56,14 @@ export function SignInPanel({
         {` ${ways.join(" or ")}`} — your role (provider / customer / both) is chosen
         after first login.
       </p>
+      {invitedOnly ? (
+        <p className="mt-2 text-sm">
+          ioGrid is in private beta: a sign-in link is sent only to an invited address.{" "}
+          <Link href="/beta" className="font-medium underline">
+            Ask for an invitation
+          </Link>
+        </p>
+      ) : null}
 
       {message ? (
         <p

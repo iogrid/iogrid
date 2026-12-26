@@ -54,6 +54,9 @@ const (
 func main() {
 	logger := logpkg.Setup(serviceName)
 	settings.LoadOrExit(logger)
+	if len(os.Args) > 1 {
+		os.Exit(command(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	logger.Info("starting identity-svc", slog.String("version", serviceVersion))
 
 	cfg, err := config.Load()
@@ -186,6 +189,10 @@ func main() {
 		limiter = ratelimit.NewMemory()
 	}
 
+	if cfg.InvitedOnly {
+		logger.Info("this installation is closed: only the invited sign in")
+	}
+
 	// --- auth service + handlers ------------------------------------
 	authSvc := auth.New(auth.Options{
 		Store:                     st,
@@ -196,6 +203,7 @@ func main() {
 		Logger:                    logger,
 		BaseURL:                   cfg.BaseURL,
 		AllowedReturnHosts:        cfg.AllowedReturnHosts,
+		InvitedOnly:               cfg.InvitedOnly,
 		MagicLinkTTL:              cfg.MagicLinkTTL,
 		RefreshTokenTTL:           cfg.RefreshTokenTTL,
 		StepUpTTL:                 cfg.StepUpTTL,

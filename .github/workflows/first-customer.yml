@@ -23,6 +23,7 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/join-users/**"
+      - "scripts/sign-in-link.sh"
       - ".github/workflows/first-customer.yml"
   pull_request:
     paths:
@@ -40,6 +41,7 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "scripts/join-users/**"
+      - "scripts/sign-in-link.sh"
       - ".github/workflows/first-customer.yml"
 
 permissions:

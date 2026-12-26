@@ -93,7 +93,7 @@ func (s *Service) CompleteAppleSignIn(ctx context.Context, idToken, clientNonce,
 			if err := s.ensureAppleIdentifierTx(ctx, tx, user.ID, claims.Subject, claims.Email); err != nil {
 				return err
 			}
-			bundle, err := s.issueBundleTx(ctx, tx, user, req, false, false)
+			bundle, err := s.issueBundleTx(ctx, tx, user, claims.Email, req, false, false)
 			if err != nil {
 				return err
 			}
@@ -161,7 +161,7 @@ func (s *Service) CompleteAppleSignIn(ctx context.Context, idToken, clientNonce,
 				s.Logger.Warn("apple: consume invites failed", "error", err.Error())
 			}
 		}
-		bundle, err := s.issueBundleTx(ctx, tx, u, req, true, false)
+		bundle, err := s.issueBundleTx(ctx, tx, u, claims.Email, req, true, false)
 		if err != nil {
 			return err
 		}

@@ -16,7 +16,7 @@ import {
 } from "@playwright/test";
 import postgres from "postgres";
 
-import { type Installation, LINKS_AN_HOUR, startInstallation } from "./services";
+import { type Installation, LINKS_AN_HOUR, openLink, startInstallation } from "./services";
 
 test.describe.configure({ mode: "serial" });
 
@@ -131,7 +131,7 @@ async function createKey(page: Page, label: string) {
 /** From the page that needs a sign-in to the dashboard, with a mail between. */
 async function signIn(context: BrowserContext, email: string) {
   const page = await context.newPage();
-  await page.goto(await askForLink(page, `${grid.webUrl}/customer`, email));
+  await openLink(page, await askForLink(page, `${grid.webUrl}/customer`, email));
   await expect(page).toHaveURL(`${grid.webUrl}/customer`);
   await expect(page.getByTestId("customer-dashboard")).toBeVisible();
   await expect(page.getByText("Couldn't load")).toHaveCount(0);
@@ -284,14 +284,14 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
   await page.getByRole("button", { name: "Send magic link" }).click();
   await page.waitForURL(/verify-request/);
   await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
-  await page.goto(await grid.link(asDNS, WEB_LINK, before));
+  await openLink(page, await grid.link(asDNS, WEB_LINK, before));
   await expect(page.getByTestId("customer-dashboard")).toBeVisible();
   const id = await userId(page);
 
   const again = grid.mail.mails.length;
   expect(await askAsAProgram(grid.web.url, letters)).toBe(200);
   const other = await (await browser.newContext()).newPage();
-  await other.goto(await grid.link(asDNS, WEB_LINK, again));
+  await openLink(other, await grid.link(asDNS, WEB_LINK, again));
   await other.goto(`${grid.webUrl}/customer`);
   await expect(other.getByTestId("customer-dashboard")).toBeVisible();
   expect(await userId(other)).toBe(id);
@@ -318,18 +318,18 @@ test("a sign-in says what is wrong, and the link works later", async () => {
   await fillIn(page, FIRST);
   await expect(page.getByText("could not send you a sign-in link")).toBeVisible();
   expect(grid.mail.mails).toHaveLength(mails);
-  await page.goto(link);
+  await openLink(page, link);
   await expect(page.getByText("The sign-in did not work")).toBeVisible();
   expect(await userId(page)).toBeUndefined();
 
   await grid.identity.start();
-  await page.goto(link);
+  await openLink(page, link);
   await expect(page.getByTestId("customer-dashboard")).toBeVisible();
   expect(await userId(page)).toBe(first.id);
 
   // Once only.
   await page.context().clearCookies();
-  await page.goto(link);
+  await openLink(page, link);
   await expect(page.getByText("already used or is too old")).toBeVisible();
 });
 
@@ -380,7 +380,7 @@ test("the scripts for a person with two users join them", async () => {
 
   // The choice is in the address, and stays there when a sign-in comes between.
   const linked = await (await browser.newContext()).newPage();
-  await linked.goto(await askForLink(linked, keysPage(theirs), FIRST));
+  await openLink(linked, await askForLink(linked, keysPage(theirs), FIRST));
   await expect(linked).toHaveURL(keysPage(theirs));
   await expect(linked.getByTestId("api-keys-list")).toContainText("a key of the other user");
 

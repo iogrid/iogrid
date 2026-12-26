@@ -464,6 +464,8 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | gateway-bff base URL (browser bundle) | `NEXT_PUBLIC_GATEWAY_URL` | Browser-side `ApiClient` + the `/provide/audit` SSE feed only | Next.js requires the `NEXT_PUBLIC_` prefix to expose any env var to the browser bundle. This is the **only** legal browser-visible spelling — it is the browser-bundle mirror of `IOGRID_GATEWAY_BFF_URL`. Leave it unset in production so all `/api/v1/*` traffic stays same-origin (the BFF proxy bridges to gateway-bff). |
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in, each mail with a sign-in link and the first workspace; `admin`: each mail with a sign-in link | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
+| Whether ioGrid is closed | `IOGRID_PRIVATE_BETA` | `identity-svc` (the lock), `web` | `true`: only invited addresses sign in ([Closed website](#closed-website)). The same in both. `identity-svc` does not start with a word that is neither true nor false; `web` takes such a word for closed. |
+| The login of the website at the mail server | `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD` | `web` | From the Secret `iogrid-smtp`, optional. `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT` and `EMAIL_FROM` stand in `web-config`. Without a login a mail server that asks for one takes no sign-in link; [ready links](#closed-website) need no mail. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
@@ -550,8 +552,53 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Sign-out** ends the session of iogrid, not the one at the issuer: the next press of the button can sign the same person in without a question. The other way round, who is locked out at the issuer keeps an open session of iogrid until it ends, 30 days after the sign-in. For the console take the address off the list; a new `AUTH_SECRET` ends every session.
 - **Network.** The policies in `infra/k8s/base/web` and `infra/k8s/base/admin` do not let the two reach an issuer. The installation opens the way to it on port 443 for both, in its own overlay. The comparison of section 6 then names this rule as not in the table: that line is right and stays. An issuer with a certificate of a private CA also needs `NODE_EXTRA_CA_CERTS`.
 - **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email.
-- **Closed website.** With `IOGRID_PRIVATE_BETA=true` the sign-in page of `web` is closed, also for this way. Only the page: `/api/auth` still signs in whoever calls it, so the switch hides the website and is no lock.
+- **Closed website.** With `IOGRID_PRIVATE_BETA=true` only an [invited](#closed-website) address signs in, also on this way.
 - **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
+
+### Closed website
+
+With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages and `/beta`.
+
+```bash
+invited() { kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited "$@"; }
+invited add person@example.org          # several addresses in one call are fine
+invited list
+invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
+```
+
+- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
+- **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
+- **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
+- **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
+
+**A ready link**, for a person or a program without a mailbox. It signs in as that address, once, and leads to the page that you name:
+
+```bash
+invited add agent@agents.example.org
+scripts/sign-in-link.sh agent@agents.example.org 24 /customer ~/link.txt   # good for 24 hours, 168 at most
+```
+
+The file has mode 600 and the link is not shown. **Until it is used, the link is a login:** hand it over like a password and remove the file. Loading it uses nothing up, only the button on its page does, so it can go through a messenger that shows previews. It also means that a link that was only loaded is still good: switch on no access log at the edge that writes the query of `/api/auth/callback/nodemailer`. A program opens it in a browser and presses `Sign in`. A link that went to the wrong person: `invited remove` stops it at once, and signs him out if he has used it. The address can be added again after the time that the link is good for, but only if it was not used: otherwise his browser is signed in again. Then invite another address of the right person, or wait 30 days.
+
+**To close an installation that runs:**
+
+1. Set the switch where it is not set yet, before the new images come. The reroll brings images and no settings. So the new `identity-svc` is closed from its first second:
+   ```bash
+   kubectl -n iogrid set env deploy/identity-svc deploy/web IOGRID_PRIVATE_BETA=true
+   ```
+2. Bring the new `identity-svc` and `web`. The reroll does it by itself after the merge, in any order: the website asks for the list, and an empty list or an older `identity-svc` lets in nobody. `identity-svc` says that it is closed when it starts:
+   ```bash
+   kubectl -n iogrid logs deploy/identity-svc | grep 'only the invited'
+   ```
+3. API keys from before go on working. 15 minutes after the new `identity-svc` runs look at them, in the database of `billing-svc`: `SELECT id, workspace_id, label, created_at, last_used_at FROM api_key WHERE revoked_at IS NULL AND label <> 'consumer:self-registered'`. Revoke those that belong to nobody whom you invite. The query leaves out the accounts of the iPhone app.
+4. `invited add` for each address, then `invited list`. From here on these people can come in with a ready link.
+5. For links by mail, the login at the mail server and the way to it. The policy of `web` is applied as [section 6](#6-network-policies-one-at-a-time) says, with the mail server of the installation:
+   ```bash
+   kubectl -n iogrid set env deploy/web --from=secret/iogrid-smtp --keys=EMAIL_SERVER_USER,EMAIL_SERVER_PASSWORD
+   ```
+6. Try it. Ask for a link for an address that is not on the list: the page says that a link is on its way, and no mail comes. Make a ready link for one that is, open it, press the button: `/customer` opens.
+
+**Way back.** `invited remove` for everybody: nobody signs in, and the public pages go on. If the website itself is broken, revert the merge; an older `identity-svc` works with the new table. **To open ioGrid to everybody** set the variable to `false` in both. The list stays and has no effect then.
 
 ### Adding a new env var
 
@@ -620,9 +667,9 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet), or `IOGRID_PRIVATE_BETA` of `web` is not `"true"` (443 or 587). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` or `web` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -664,7 +711,7 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
-  - target: {kind: NetworkPolicy, name: admin}
+  - target: {kind: NetworkPolicy, name: admin|web}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}

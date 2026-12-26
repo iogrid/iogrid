@@ -582,10 +582,10 @@ func (s *Store) CreateSession(ctx context.Context, q Querier, sess *Session) err
 		ip = sess.IP.String()
 	}
 	row := q.QueryRow(ctx, `
-		INSERT INTO sessions (user_id, refresh_token_hash, ip, user_agent, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO sessions (user_id, refresh_token_hash, ip, user_agent, expires_at, address)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at, last_used_at`,
-		sess.UserID, sess.RefreshTokenHash, ip, sess.UserAgent, sess.ExpiresAt)
+		sess.UserID, sess.RefreshTokenHash, ip, sess.UserAgent, sess.ExpiresAt, sess.Address)
 	return row.Scan(&sess.ID, &sess.CreatedAt, &sess.LastUsedAt)
 }
 
@@ -603,13 +603,13 @@ func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash st
 	// class). host() returns the bare "203.0.113.42" that ParseIP accepts.
 	err := q.QueryRow(ctx, `
 		SELECT id, user_id, refresh_token_hash, host(ip), user_agent, created_at, last_used_at,
-		       expires_at, revoked_at, step_up_until
+		       expires_at, revoked_at, step_up_until, address
 		  FROM sessions
 		 WHERE refresh_token_hash = $1
 		   AND revoked_at IS NULL
 		   AND expires_at > now()`, hash).
 		Scan(&sess.ID, &sess.UserID, &sess.RefreshTokenHash, &ipStr, &sess.UserAgent,
-			&sess.CreatedAt, &sess.LastUsedAt, &sess.ExpiresAt, &sess.RevokedAt, &sess.StepUpUntil)
+			&sess.CreatedAt, &sess.LastUsedAt, &sess.ExpiresAt, &sess.RevokedAt, &sess.StepUpUntil, &sess.Address)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
