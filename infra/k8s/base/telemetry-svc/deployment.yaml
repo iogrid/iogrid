@@ -34,7 +34,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T21:53:07Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T22:18:11Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -51,7 +51,7 @@ spec:
       containers:
         # ---------- telemetry-svc control surface ----------
         - name: telemetry-svc
-          image: harbor.openova.io/iogrid/telemetry-svc@sha256:385f5b69657eed9bd7a4dd206f2d267836af23baf429e3128ced2a4b0eb365b7
+          image: harbor.openova.io/iogrid/telemetry-svc@sha256:b6c551c3af9a8548486c93d753ae5905ec1ffc1e99bd9c12e2781606d1813dea
           imagePullPolicy: Always
           ports:
             - name: http
