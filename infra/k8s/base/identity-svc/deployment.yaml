@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-25T23:23:32Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:07:38Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -49,7 +49,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: identity-svc
-          image: harbor.openova.io/iogrid/identity-svc@sha256:0b8280f7920a36578b4df176109044a8f4b46a2c5232bbf416c5fbba0de17784
+          image: harbor.openova.io/iogrid/identity-svc@sha256:bcbd2144adee1feb49b5b72397e98dcd3a35c1a13fec2689122c50f1664c3640
           imagePullPolicy: Always
           ports:
             - name: http
@@ -104,15 +104,6 @@ spec:
             # to start otherwise. Closes #452.
             - name: JWT_KEYPAIR_AUTOGEN
               value: "0"
-            # The token that build-gateway shows to identity-svc when it asks for the wallet of
-            # a workspace. Both take it from this one Secret, which the installation makes
-            # (docs/RUNBOOKS.md, section 5). Without it identity-svc refuses that call.
-            - name: IDENTITY_INTERNAL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: identity-internal-token
-                  key: IDENTITY_INTERNAL_TOKEN
-                  optional: true
           envFrom:
             - configMapRef:
                 name: identity-svc-config

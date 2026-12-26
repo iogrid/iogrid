@@ -115,6 +115,9 @@ func TestHTTP(t *testing.T) {
 		t.Errorf("%d %v", code, got)
 	}
 	for _, key := range []string{"", reference, "x"} {
+		if code, _, _ := (call{"POST", strings.Replace(state, "/state", "%00/state", 1), "", bearer(key)}).to(h); code != 404 {
+			t.Errorf("an id that no database takes, and the key %q: %d", key, code)
+		}
 		if code, _, _ := (call{"POST", state, "", bearer(key)}).to(h); code != 404 {
 			t.Errorf("the state with the key %q: %d", key, code)
 		}

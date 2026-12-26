@@ -37,10 +37,6 @@ type MountConfig struct {
 	// so existing test wiring without sessions keeps compiling.
 	Auth   *handlers.AuthHandler
 	Signer *tokens.Signer
-	// InternalToken guards the cluster-internal, NON-bearer endpoints
-	// (e.g. build-gateway wallet resolution, #718). Empty disables them
-	// (fail closed). Wired from IDENTITY_INTERNAL_TOKEN in main.
-	InternalToken string
 	// ServiceToken guards the sign-in of the website. Empty refuses it.
 	ServiceToken string
 	// Callers counts which service names a user.
@@ -95,12 +91,7 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		})
 		// Cluster-internal, NON-bearer endpoints (token-guarded). Added to
 		// the parent OUTSIDE the bearer Group above — these are reached by
-		// trusted services, not user sessions. #718: build-gateway wallet
-		// resolution for $GRID build settlement.
-		if cfg.Auth != nil {
-			r.Get("/internal/v1/users/{userID}/wallet",
-				handlers.InternalAuth(cfg.InternalToken, cfg.Auth.InternalGetUserWallet))
-		}
+		// trusted services, not user sessions.
 		r.Post("/internal/v1/users/sign-in", cfg.API.InternalSignIn(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/invited", cfg.API.InternalInvited(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/sign-in-mails", cfg.API.InternalSignInMail(cfg.ServiceToken, cfg.Callers))

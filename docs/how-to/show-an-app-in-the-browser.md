@@ -46,6 +46,7 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
    | Field | |
    |---|---|
    | `idle_seconds` | ends a phone that nobody has touched for so long, 60 to 604800. The visitor is warned 30 seconds before |
+   | `max_minutes` | ends each phone of this link after so many minutes, 1 to 527040, whatever the visitor does. So it is what one start can cost you at most. He is warned a minute before |
    | `starts` | how often the link can be started, 1 to 1000000 |
    | `expires_at` | its last day, such as `"2027-03-31T00:00:00Z"` |
 
@@ -70,7 +71,7 @@ An answer `503 switched_off` means that demos are switched off for the moment. T
 |---|---|
 | `POST /v1/builds/{id}/demo-links` | makes a link: `201` with the fields above |
 | `GET /v1/builds/{id}/demo-links` | the links of a build with the limits that you have set, without their `url`. `ended_why: "app_does_not_start"`: see below |
-| `PUT /v1/builds/{id}/demo-links/{link}` | gives a link other limits, all three at once: what you leave out has none any more. `200` with the link; `404` when it is over |
+| `PUT /v1/builds/{id}/demo-links/{link}` | gives a link other limits, all of them at once: what you leave out has none any more. `200` with the link; `404` when it is over |
 | `DELETE /v1/builds/{id}/demo-links/{link}` | ends a link at once, and the demo that runs with it: `204` |
 | `GET /v1/demos` | your phones that run now, whoever has started them: `{"demos": [{"id", "link_id", "build_id", "app", "platform", "state", "created_at", "picture_at"}]}` |
 | `DELETE /v1/demos/{id}` | ends one of them: `204`, also when it has ended already |
@@ -148,7 +149,8 @@ On a phone the page keeps the screen on. Whoever leaves the page while he waits 
 it:** the phone runs on, and so do your minutes. He opens the same link in the same browser, also hours later, and finds the phone as
 he left it. Another browser, or a private window that was closed, knows nothing of it: there he reads that someone is using the link.
 
-`GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. Now and then a phone ends by a
+`GET /v1/demos` shows what runs, `DELETE /v1/demos/{id}` ends it, and `idle_seconds` does it by itself. It also ends when your balance
+is used up: `GET /v1/builds/credit` shows what is left, and the page says so about 5 minutes ahead. Now and then a phone ends by a
 fault: its Mac is switched off or loses the internet, or it still runs seven days after an update of our service.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.

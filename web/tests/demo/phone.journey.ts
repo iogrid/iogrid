@@ -10,6 +10,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, type Browser, type BrowserContextOptions, type CDPSession, type Page } from "@playwright/test";
 
+import { press } from "./pages";
 import { EDGES, PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
 
@@ -438,5 +439,39 @@ test("the way back of an Android phone is the app's, and a question to him is th
   await expect(page.getByRole("banner"), "the website is back").toBeVisible();
   expect(await page.evaluate(() => document.fullscreenElement), "without the full screen").toBeNull();
   await keep(page, "android-ended");
+  await end();
+});
+
+test("the phone ends soon, and then there is credit again: a line over the app, that takes nothing from him", async ({ browser }) => {
+  const phone = await PretendPhone.start(browser, "ios");
+  const { page, cdp, start, end } = await visitor(browser, phone, PHONES[0]![2]);
+  await start();
+  const line = page.getByText(/^This phone ends/);
+  const credit = "This phone ends in about 5 minutes: the credit behind this link is used up.";
+  phone.tell({ t: "warning", reason: "no_credit", seconds: 300 });
+  await expect(line).toHaveText(credit);
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await keep(page, "iphone-ends-soon");
+  await accessible(page, "the phone ends soon");
+  const [screen, over] = [(await glass(page).boundingBox())!, (await line.locator("..").boundingBox())!];
+  expect(over.height / screen.height, "what of the app lies under it").toBeLessThan(0.12);
+
+  await finger(cdp, "touchStart", { x: screen.x + 50, y: over.y + over.height + 20 });
+  await finger(cdp, "touchEnd");
+  await expect.poll(() => phone.said.at(-1), "right under it the app has his finger").toMatchObject({ t: "touch", phase: "up" });
+  await press(page, "Use your own keyboard");
+  await expect(page.getByRole("textbox")).toBeFocused();
+  await expect(page.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await keep(page, "iphone-ends-soon-typing");
+  phone.tell({ t: "warning", reason: "none", seconds: 0 });
+  await expect(line).toBeHidden();
+  await expect(page.getByRole("textbox"), "and he goes on with what he wrote").toBeFocused();
+
+  phone.tell({ t: "warning", reason: "no_credit", seconds: 300 });
+  await expect(line).toHaveText(credit);
+  await page.getByRole("button", { name: "Close this message" }).tap();
+  await expect(line).toBeHidden();
+  await expect(page.getByRole("textbox"), "nor does closing it take his keyboard").toBeFocused();
   await end();
 });

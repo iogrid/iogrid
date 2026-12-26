@@ -21,16 +21,19 @@
 //	IOGRID_SERVICE_TOKEN            sent to workloads-svc and providers-svc,
 //	                                which refuse callers without it. gateway-bff
 //	                                sends it to us for a signed-in customer.
-//	PROVIDERS_SVC_URL               where to ask whether a Mac is trusted, and for the
-//	                                wallet of its owner. Without it no app gets a link
-//	                                for an iPhone.
+//	BILLING_SVC_URL                 where the customers' credit is: each build reserves
+//	                                it there and is charged there (ADR 0004). Without
+//	                                it the service does not start.
+//	PROVIDERS_SVC_URL               where to ask whether a Mac is trusted. Without it no
+//	                                app gets a link for an iPhone.
 //	BUILD_GATEWAY_STATIC_API_KEY    when set, registers this single key
 //	                                in the in-memory validator. Stops
 //	                                the gateway from being a wide-open
 //	                                test fixture if the deployment is
 //	                                missing a billing-svc wiring.
 //	BUILD_GATEWAY_STATIC_WORKSPACE  workspace id paired with
-//	                                BUILD_GATEWAY_STATIC_API_KEY.
+//	                                BUILD_GATEWAY_STATIC_API_KEY. A UUID, as for all
+//	                                keys: only such a workspace can have credit.
 //	BUILD_GATEWAY_STATIC_PLAN       plan (free / pro / enterprise),
 //	                                default "free".
 //	BUILD_GATEWAY_STATIC_API_KEYS   additional static keys so a dedicated
@@ -102,12 +105,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/gridsettle"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
-	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/providerwallet"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/webhook"
@@ -164,47 +165,27 @@ func main() {
 
 	webhookDisp := webhook.NewAsyncDispatcher(ctx, logger, 4, 256)
 
-	gridSettler := buildSettler(logger)
-	// Wallet resolution (#718): identity-svc internal endpoint. Empty
-	// IDENTITY_SVC_URL → Noop (builds settle to no wallet = no-op).
-	var walletResolver gridsettle.WalletResolver = gridsettle.NoopWalletResolver{}
-	if idURL := os.Getenv("IDENTITY_SVC_URL"); idURL != "" {
-		walletResolver = &gridsettle.HTTPWalletResolver{
-			IdentityURL: idURL,
-			Token:       os.Getenv("IDENTITY_INTERNAL_TOKEN"),
-		}
-		logger.Info("grid wallet resolution enabled", slog.String("identity_svc", idURL))
-	}
-
-	// Provider payout-wallet resolution (#748): chain providers-svc GetProvider
-	// (provider_id → owner_user_id) into the identity wallet resolver so a
-	// finished build's settlement row says whose wallet earned it. Empty
-	// PROVIDERS_SVC_URL → Noop (provider settles to no wallet).
-	var providerWalletResolver gridsettle.ProviderWalletResolver = gridsettle.NoopProviderWalletResolver{}
-	if provURL := os.Getenv("PROVIDERS_SVC_URL"); provURL != "" {
-		providerWalletResolver = &providerwallet.Resolver{
-			Providers: providersv1connect.NewProviderRegistrationServiceClient(serviceClient(), provURL),
-			Wallets:   walletResolver,
-		}
-		logger.Info("grid provider payout-wallet resolution enabled", slog.String("providers_svc", provURL))
+	ledger, err := buildCredit()
+	if err != nil {
+		logger.Error("no way to the customers' credit; no build is free", slog.String("error", err.Error()))
+		os.Exit(1)
 	}
 
 	storage, limits, android := buildStorage(ctx, logger), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
 	logger.Info("builds for Android", slog.Bool("on", android))
 	svc := builds.NewService(builds.Options{
-		Store:           st,
-		Dispatcher:      disp,
-		Storage:         storage,
-		Sealer:          buildSealer(logger),
-		Limits:          limits,
-		Retention:       time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
-		Webhooks:        webhookDisp,
-		GridSettle:      gridSettler,
-		Wallets:         walletResolver,
-		ProviderWallets: providerWalletResolver,
-		Metering:        buildMeteringEmitter(logger),
-		Logger:          logger,
-		Android:         android,
+		Store:      st,
+		Dispatcher: disp,
+		Storage:    storage,
+		Sealer:     buildSealer(logger),
+		Limits:     limits,
+		Retention:  time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour,
+		Webhooks:   webhookDisp,
+		Credit:     ledger,
+		Owner:      ownerOf(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
+		Metering:   buildMeteringEmitter(logger),
+		Logger:     logger,
+		Android:    android,
 	})
 
 	// Build reconciler (#843) and stale-build reaper (#811): reads the state of
@@ -338,18 +319,12 @@ func buildStore(ctx context.Context, logger *slog.Logger) (builds.Store, *pgxpoo
 	return pg, pool
 }
 
-// buildSettler selects who records the $GRID of a finished build (#700/#712).
-// BILLING_SVC_URL set → POST /v1/grid/build-end there; empty → nobody (dev).
-func buildSettler(logger *slog.Logger) gridsettle.Settler {
+// buildCredit is the way to the ledger of billing-svc, which takes these calls only from
+// build-gateway.
+func buildCredit() (*credit.Client, error) {
 	url := os.Getenv("BILLING_SVC_URL")
-	if url == "" {
-		return gridsettle.Noop{}
-	}
-	logger.Info("grid build settlement enabled", slog.String("billing_svc", url))
-	return &gridsettle.HTTPSettler{BaseURL: url, Client: &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: workload.Transport(nil, map[string]string{workload.BillingSvc: url}),
-	}}
+	return credit.New(url, svcauth.Transport(os.Getenv(svcauth.EnvVar),
+		workload.Transport(nil, map[string]string{workload.BillingSvc: url})))
 }
 
 // buildDispatcher selects the workloads-svc dispatch backend.
@@ -381,9 +356,8 @@ type failedPublisher struct{ err error }
 func (p failedPublisher) Publish(context.Context, string, []byte) error { return p.err }
 
 // buildMeteringEmitter selects the metering backend. NATS_URL set → publish
-// per-build usage to the BILLING stream so billing-svc writes a
-// provider-attributed usage_event (the row /provide earnings sums, #744);
-// empty → in-memory (builds are never metered, earnings stay 0 — dev/test).
+// the minutes of each build to the BILLING stream, so that billing-svc writes a usage_event;
+// empty → in-memory (dev/test).
 //
 // With NATS_URL set, an event that was not stored is an error, also when NATS was
 // away as the gateway started: the settlement of the build then stays due and is
@@ -392,7 +366,7 @@ func buildMeteringEmitter(logger *slog.Logger) metering.Emitter {
 	natsURL := os.Getenv("NATS_URL")
 	if natsURL == "" {
 		logger.Warn("no NATS_URL set; build metering events are NOT published",
-			slog.String("impact", "finished builds never write a usage_event → /provide earnings stay 0 for builds; set NATS_URL for prod"))
+			slog.String("impact", "the minutes of builds are missing on the page about usage; set NATS_URL for prod"))
 		return metering.NewInMemory()
 	}
 	nc, err := natsconn.Open(natsURL, "build-gateway-metering", logger, natsconn.Billing)
@@ -428,6 +402,17 @@ const minAPIKey = 24
 func buildValidator(logger *slog.Logger) auth.Validator {
 	static := auth.NewStaticValidator()
 	registered := 0
+	// add takes the key's owner as its name, so all keys of one user count as one, also after
+	// a key was replaced.
+	add := func(key string, id auth.Identity) {
+		id.KeyName = "settings:" + id.WorkspaceID + "/" + id.UserID
+		static.Add(key, id)
+		registered++
+		if err := credit.Workspace(id.WorkspaceID); err != nil {
+			logger.Error("the orders of an api key will all be refused: its workspace cannot have credit",
+				slog.String("workspace_id", id.WorkspaceID), slog.String("error", err.Error()))
+		}
+	}
 	checkLength := func(key, workspace string) {
 		// Not refused: a customer has it already.
 		if len(key) < minAPIKey {
@@ -445,18 +430,13 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 		if plan == "" {
 			plan = "free"
 		}
-		// UserID is the submitter the build is attributed to. Without it the
-		// service skips wallet resolution (Submit: `userID != ""`), so $GRID
-		// settlement no-ops — the static key must carry a real user for the
-		// dog-food to settle (#718/#740).
 		userID := os.Getenv("BUILD_GATEWAY_STATIC_USER")
 		checkLength(key, ws)
-		static.Add(key, auth.Identity{
+		add(key, auth.Identity{
 			WorkspaceID: ws,
 			UserID:      userID,
 			Plan:        plan,
 		})
-		registered++
 		logger.Info("static api key registered",
 			slog.String("workspace_id", ws),
 			slog.String("user_id", userID),
@@ -494,8 +474,7 @@ func buildValidator(logger *slog.Logger) auth.Validator {
 				plan = strings.TrimSpace(parts[2])
 			}
 			checkLength(key, ws)
-			static.Add(key, auth.Identity{WorkspaceID: ws, UserID: userID, Plan: plan})
-			registered++
+			add(key, auth.Identity{WorkspaceID: ws, UserID: userID, Plan: plan})
 			logger.Info("static api key registered (multi)",
 				slog.String("workspace_id", ws),
 				slog.String("user_id", userID),

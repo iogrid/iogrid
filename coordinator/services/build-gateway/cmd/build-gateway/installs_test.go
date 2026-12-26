@@ -67,3 +67,33 @@ func TestTrustedSince(t *testing.T) {
 		t.Error("no error without an address")
 	}
 }
+
+// The owner of a Mac earns from a build. A Mac that nobody knows has none, and that is an answer;
+// everything unclear is an error, and then the question is asked again.
+func TestOwnerOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		body   string
+		want   string
+		fails  bool
+	}{
+		"a Mac":             {200, `{"trusted":false,"owner_user_id":"x"}`, "x", false},
+		"without its owner": {200, `{"trusted":true,"trusted_at":"2026-01-02T03:04:05Z"}`, "", true},
+		"not known":         {404, `{}`, "", false},
+		"no JSON":           {200, `<html>`, "", true},
+		"it fails":          {500, `{"owner_user_id":"x"}`, "", true},
+	} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		got, err := ownerOf(ts.URL, "token")(context.Background(), "a")
+		if got != c.want || (err != nil) != c.fails {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+		ts.Close()
+		if _, err := ownerOf(ts.URL, "token")(context.Background(), "a"); err == nil {
+			t.Errorf("%s: no error when nobody answers", name)
+		}
+	}
+}

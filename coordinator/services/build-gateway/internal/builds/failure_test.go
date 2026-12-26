@@ -192,7 +192,7 @@ func TestOnFailure_FilesComeBack(t *testing.T) {
 		// No longer than the results, and nothing is left. A pod that has no store must not
 		// say so.
 		e.clock.Advance(4 * 24 * time.Hour)
-		blind := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now})
+		blind := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now, Credit: e.credit})
 		if err := blind.Purge(bg); !errors.Is(err, builds.ErrNoObjectStore) || len(e.stored(t, b.ID).ArtifactsOnFailure) != 2 {
 			t.Errorf("deleted without a store: %v", err)
 		}

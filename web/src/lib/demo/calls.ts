@@ -107,6 +107,19 @@ export function lostOne(reference?: string): Memory | undefined {
 }
 
 /**
+ * What this tab knows and, when that is no demo, the one that this browser has: another tab can have
+ * started it a moment ago. Two starts with one link are never two phones.
+ */
+export function find(): Memory {
+  const m = recall();
+  const lost = m.id ? undefined : lostOne(m.reference);
+  if (!lost) return m;
+  const found = { ...lost, apart: m.apart ?? lost.apart };
+  remember(found);
+  return found;
+}
+
+/**
  * Takes the reference out of the address: whoever sees the address bar could use up the link.
  * The browser's own history keeps the address of the first load all the same, and no page can
  * change that. It returns undefined if there is none, and "" for one that cannot be right.

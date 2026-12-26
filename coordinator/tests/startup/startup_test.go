@@ -105,7 +105,7 @@ func table(t *testing.T) []service {
 	return []service{
 		{
 			name: "identity-svc", database: true, table: "goose_db_version", valkey: true,
-			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
+			secrets: []string{token, "GOOGLE_CLIENT_SECRET", "SMTP_PASSWORD", "SMTP_USERNAME",
 				"JWT_SIGNING_SECRET", "JWT_PREVIOUS_SIGNING_SECRET"},
 			// Google cannot be reached, whatever the machine of the test can reach.
 			env: map[string]string{"GOOGLE_CLIENT_ID": "test", "HTTPS_PROXY": "http://127.0.0.1:1"},
@@ -113,8 +113,8 @@ func table(t *testing.T) []service {
 				if code := r.call(t, "POST", "/v1/auth/google/complete", "", "", `{"code":"c","state":"s"}`); code != 503 {
 					t.Errorf("a sign-in with Google while Google is away: %d", code)
 				}
-				path := "/internal/v1/users/11111111-1111-4111-8111-111111111111/wallet"
-				r.guarded(t, "GET", path, "X-Internal-Token", r.value["IDENTITY_INTERNAL_TOKEN"], "")
+				// No user at all: one without a verified address is refused with 403 too.
+				r.guarded(t, "POST", "/internal/v1/users/sign-in", "Authorization", "Bearer "+r.value[token], "[]")
 			},
 		},
 		{
@@ -167,11 +167,11 @@ func table(t *testing.T) []service {
 		},
 		{
 			name: "build-gateway", database: true, table: "build_gateway_builds", nats: true,
-			secrets: []string{token, "IDENTITY_INTERNAL_TOKEN", "BUILD_GATEWAY_DISPATCH_TOKEN",
+			secrets: []string{token, "BUILD_GATEWAY_DISPATCH_TOKEN",
 				"BUILD_GATEWAY_STATIC_API_KEY", "BUILD_GATEWAY_STATIC_API_KEYS",
 				"BUILD_GATEWAY_SECRETS_KEY", "BUILD_GATEWAY_S3_SECRET_ACCESS_KEY", "DEMO_GATEWAY_TOKEN"},
-			// It starts without its object store, and says so.
-			env: map[string]string{"BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
+			// It starts without its object store and without billing-svc, and says so.
+			env: map[string]string{"BILLING_SVC_URL": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
 				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test",
 				"BUILD_GATEWAY_DEMOS": "on", "BUILD_GATEWAY_DEMO_PAGE_URL": "https://iogrid.org/demo",
 				"BUILD_GATEWAY_DEMO_DEVICE_URL": "wss://build.iogrid.org", "BUILD_GATEWAY_DEMO_KIT": demoKit(t, tmp)},
@@ -755,6 +755,7 @@ func TestPasswordThatIsNotEscaped(t *testing.T) {
 					env: map[string]string{
 						c.setting + "_FILE": writeFile(t, t.TempDir(), "address", c.scheme+"://user:"+password+"@localhost:1/x\n"),
 						"STUN_LISTEN_ADDR":  "127.0.0.1:0",
+						"BILLING_SVC_URL":   "http://127.0.0.1:1", // build-gateway does not start without one
 					},
 				}
 				r.env["LISTEN_ADDR"], r.env["HEALTH_ADDR"] = r.health, r.health

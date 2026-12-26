@@ -89,7 +89,6 @@ var fileForm = map[string]kind{
 	"GOOGLE_CLIENT_SECRET":               secret,
 	"GRID_TOKEN_MINT_ADDRESS":            open,
 	"GSB_API_KEY":                        secret,
-	"IDENTITY_INTERNAL_TOKEN":            secret,
 	"IOGRID_SERVICE_TOKEN":               secret,
 	"JWT_PREVIOUS_SIGNING_SECRET":        secret,
 	"JWT_SIGNING_SECRET":                 secret,

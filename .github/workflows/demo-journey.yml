@@ -1,7 +1,7 @@
 name: demo-journey
 
 # A visitor tries an app for iPhone or Android in the browser (docs/adr/0006-demo-in-the-browser.md):
-# the page, build-gateway and demo-gateway as they are, with PostgreSQL, an S3 server and
+# the page, billing-svc, build-gateway and demo-gateway as they are, with PostgreSQL, an S3 server and
 # Chromium. A made-up device plays a recording, so it needs no Mac (web/tests/demo).
 # And somebody opens a link that installs an app (docs/adr/0005-install-links.md, section 6),
 # with the same services but demo-gateway (web/tests/install).
@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "coordinator/services/billing-svc/**"
       - "coordinator/services/build-gateway/**"
       - "coordinator/services/demo-gateway/**"
       - "coordinator/shared/**"
@@ -25,6 +26,7 @@ on:
   pull_request:
     paths:
       - "web/**"
+      - "coordinator/services/billing-svc/**"
       - "coordinator/services/build-gateway/**"
       - "coordinator/services/demo-gateway/**"
       - "coordinator/shared/**"
@@ -46,7 +48,14 @@ concurrency:
 
 jobs:
   journey:
-    name: A visitor of a demo, with the real services
+    name: A visitor of a demo, with the real services (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "1 of 3", run: "test:demo --shard=1/2" }
+          - { part: "2 of 3", run: "test:demo --shard=2/2" }
+          - { part: "3 of 3, install links", run: "test:install" }
     # Pinned, because Playwright has browsers for named releases only.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -75,6 +84,7 @@ jobs:
           go-version-file: coordinator/go.work
           cache-dependency-path: |
             coordinator/shared/go.sum
+            coordinator/services/billing-svc/go.sum
             coordinator/services/build-gateway/go.sum
             coordinator/services/demo-gateway/go.sum
             demo-device/go.sum
@@ -103,19 +113,14 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
         working-directory: web
 
-      - name: The journey
-        run: bash ../scripts/with-s3.sh pnpm test:demo
-        working-directory: web
-
-      - name: The journey of an install link
-        if: success() || failure()
-        run: bash ../scripts/with-s3.sh pnpm test:install
+      - name: The journeys of this part
+        run: bash ../scripts/with-s3.sh pnpm ${{ matrix.run }}
         working-directory: web
 
       - name: Keep the trace of a failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: demo-journey-trace
+          name: demo-journey-trace-${{ strategy.job-index }}
           path: web/test-results
           retention-days: 7

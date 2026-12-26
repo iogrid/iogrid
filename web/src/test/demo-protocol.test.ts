@@ -304,7 +304,9 @@ describe("words", () => {
   it("each reason of an end has its sentence", () => {
     const reasons = all(/\bReason = "([a-z_]+)"/g);
     expect(reasons.length).toBeGreaterThan(8);
-    expect(Object.keys(REASONS).sort()).toEqual(reasons.sort());
+    // The page knows this one before the service says it: it comes with the first phones that somebody pays for.
+    const early = ["no_credit"].filter((r) => !reasons.includes(r));
+    expect(Object.keys(REASONS).sort()).toEqual([...reasons, ...early].sort());
   });
 
   // demos.go gives a start back when no picture came and no visitor can have brought that about.

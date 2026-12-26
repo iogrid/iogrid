@@ -742,7 +742,7 @@ func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait t
 			// Only follow decides what is final. Until then the service has to hear of us, or
 			// it takes us for gone.
 			now = fmt.Sprintf("asking for the build: %v; trying again", err)
-		case b.Status == "queued" || b.Status == "awaiting_source":
+		case b.Status == "queued" || b.Status == "awaiting_source" || b.Status == "awaiting_credit":
 			now = "waiting: " + b.WaitingReason
 			if b.QueuePosition > 0 {
 				now += fmt.Sprintf(" (place %d in the queue)", b.QueuePosition)

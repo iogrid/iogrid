@@ -165,7 +165,7 @@ func TestOrder_NothingAboutTheSecretsIsKept(t *testing.T) {
 	kept := func(sealer *builds.Sealer, secrets map[string]string) string {
 		e := newRestartEnv(t)
 		pod := builds.NewService(builds.Options{
-			Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files, Now: e.clock.Now, Sealer: sealer, Limits: e.limits,
+			Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files, Now: e.clock.Now, Sealer: sealer, Limits: e.limits, Credit: e.credit,
 		})
 		req := keyed("k-1")
 		req.Secrets = secrets

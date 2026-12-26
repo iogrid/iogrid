@@ -13,7 +13,10 @@ interface SheetProps {
   under?: React.ReactNode;
   /** What the button that closes it is called. */
   close: string;
-  /** Always in view, however little of the rest there is room for. */
+  /**
+   * Always in view, but where that would hide the rest: a small window on a computer, where the
+   * browser enlarges the page too, is hardly higher than this alone.
+   */
   foot?: React.ReactNode;
   onClose?(): void;
   children: React.ReactNode;
@@ -48,7 +51,7 @@ export const Sheet = React.forwardRef<HTMLDialogElement, SheetProps>(function Sh
         {children}
       </div>
       {foot && (
-        <div className="sticky bottom-0 border-t border-border bg-background px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">{foot}</div>
+        <div className="bottom-0 border-t border-border bg-background px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 [@media_(min-height:26rem),(pointer:coarse)]:sticky">{foot}</div>
       )}
     </dialog>
   );

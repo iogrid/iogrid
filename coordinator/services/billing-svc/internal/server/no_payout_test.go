@@ -26,8 +26,8 @@ func TestNoRoutePaysOut(t *testing.T) {
 		{http.MethodPost, "/v1/solana/run-daily", http.StatusNotFound},
 		{http.MethodPost, "/v1/solana/burn-now", http.StatusNotFound},
 		{http.MethodPost, "/v1/devnet/faucet", http.StatusNotFound},
+		{http.MethodPost, "/v1/grid/build-end", http.StatusNotFound},
 
-		{http.MethodPost, "/v1/grid/build-end", http.StatusServiceUnavailable},
 		{http.MethodPost, "/v1/grid/session-end", http.StatusServiceUnavailable},
 		{http.MethodPost, "/v1/stripe/webhook", http.StatusServiceUnavailable},
 		{http.MethodPost, "/v1/subscriptions/" + user + "/checkout", http.StatusServiceUnavailable},

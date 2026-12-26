@@ -82,7 +82,7 @@ func TestLink_OwnLimits(t *testing.T) {
 	e := newEnv(t)
 	app := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")).ID
 	last := time.Now().Add(400 * 24 * time.Hour).Truncate(time.Second)
-	l, err := e.pod().CreateLink(bg, maker, "maker", app, "", OwnLimits{IdleSeconds: 90, Starts: 2, ExpiresAt: &last})
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", OwnLimits{IdleSeconds: 90, Starts: 2, ExpiresAt: &last})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestLink_OwnLimits(t *testing.T) {
 
 	// Each limit stands alone, and the others are not there.
 	for name, own := range map[string]OwnLimits{"idle": {IdleSeconds: maxIdle}, "starts": {Starts: maxStarts}, "the last day": {ExpiresAt: &last}, "none": {}} {
-		l, err := e.pod().CreateLink(bg, maker, "maker", app, "", own)
+		l, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", own)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestLink_OwnLimits(t *testing.T) {
 	past, never := time.Now().Add(-time.Second), builds.KeepForGood
 	for name, own := range map[string]OwnLimits{"59 seconds": {IdleSeconds: minIdle - 1}, "-1 seconds": {IdleSeconds: -1}, "more than a week": {IdleSeconds: maxIdle + 1},
 		"-1 starts": {Starts: -1}, "too many starts": {Starts: maxStarts + 1}, "a day that is over": {ExpiresAt: &past}, "the year 9999": {ExpiresAt: &never}} {
-		_, err := e.pod().CreateLink(bg, maker, "maker", app, "", own)
+		_, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", own)
 		refused(t, name, err, errOwnLimits)
 	}
 }
@@ -347,7 +347,8 @@ func TestHTTP_Phones(t *testing.T) {
 		header map[string]string
 		id     string
 		want   int
-	}{"without a key": {nil, d.ID, 401}, "with the key of somebody else": {foreign, d.ID, 404}, "no such phone": {mine, "x", 404}} {
+	}{"without a key": {nil, d.ID, 401}, "with the key of somebody else": {foreign, d.ID, 404}, "no such phone": {mine, "x", 404},
+		"an id with a zero in it": {mine, "%00", 404}, "an id that is no text": {mine, "%ff", 404}} {
 		if code, _, _ := (call{"DELETE", "/v1/demos/" + c.id, "", c.header}).to(h); code != c.want {
 			t.Errorf("%s: %d, want %d", name, code, c.want)
 		}

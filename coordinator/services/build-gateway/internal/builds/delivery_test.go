@@ -20,6 +20,8 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
@@ -323,9 +325,10 @@ func TestUpload_BuildWithoutSourceEnds(t *testing.T) {
 	if _, err := e.gateway().PutSource(bg, "ws-1", b.ID, sumOf("x"), -1, strings.NewReader("x")); !errors.Is(err, builds.ErrInvalidTransition) {
 		t.Fatalf("the source after the end: %v", err)
 	}
-	if len(e.disp.Submissions()) != 0 || len(e.paid) != 0 {
-		t.Fatal("it was submitted or paid for")
+	if len(e.disp.Submissions()) != 0 {
+		t.Fatal("it was submitted")
 	}
+	e.wantCharged(t, b.ID, 0)
 }
 
 // The pod is stopped in the middle of an upload: the object is, or will be, in the
@@ -446,7 +449,7 @@ func TestSecrets_WithAnotherKey(t *testing.T) {
 	b := e.submitted(t, secretRequest())
 	pod := builds.NewService(builds.Options{
 		Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Storage: e.files, Now: e.clock.Now,
-		Sealer: mustSealer(strings.Repeat("z", 32)),
+		Sealer: mustSealer(strings.Repeat("z", 32)), Credit: e.credit,
 	})
 	if _, err := pod.Job(bg, b.ID); !errors.Is(err, builds.ErrInvalidTransition) {
 		t.Fatalf("err = %v", err)
@@ -461,7 +464,7 @@ func TestSecrets_WithAnotherKey(t *testing.T) {
 
 func TestSubmit_WhatTheInstallationCannotDo(t *testing.T) {
 	e := newRestartEnv(t)
-	bare := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now})
+	bare := builds.NewService(builds.Options{Store: e.store, Dispatcher: restartDispatcher{e.disp, e}, Now: e.clock.Now, Credit: e.credit})
 	withList := validSubmit()
 	withList.ArtifactPaths = []string{"build/*.ipa"}
 	for name, c := range map[string]struct {
@@ -725,9 +728,10 @@ func TestGivenBack_TheSecondMacStartsAnew(t *testing.T) {
 			got.Artifacts[0].ProviderID != "mac-2" || got.Artifacts[0].AttemptID != "attempt-2" {
 			t.Fatalf("by report=%v: %+v, %v", byReport, got, err)
 		}
-		if got.ProviderID != "mac-2" || got.BillableMinutes(e.clock.Now()) != 5 || len(e.paid) != 1 {
-			t.Fatalf("by report=%v: %s is paid %d minutes, %d times", byReport, got.ProviderID, got.BillableMinutes(e.clock.Now()), len(e.paid))
+		if got.ProviderID != "mac-2" {
+			t.Fatalf("by report=%v: %s is paid", byReport, got.ProviderID)
 		}
+		e.wantCharged(t, b.ID, 5)
 	}
 }
 
@@ -826,7 +830,7 @@ func TestWhoPays(t *testing.T) {
 		st     workloadclient.State
 		begun  bool
 		took   time.Duration
-		charge int64 // minutes; 0: nothing
+		charge int // minutes; 0: nothing
 	}{
 		"succeeded":                 {workloadclient.State{Status: "succeeded"}, true, 7 * m, 7},
 		"failed":                    {workloadclient.State{Status: "failed", ExitCode: 65}, true, 6*m + 1, 7},
@@ -838,6 +842,9 @@ func TestWhoPays(t *testing.T) {
 		"given up":                  {workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, true, 7 * m, 0},
 		"never begun":               {workloadclient.State{Status: "failed", ExitCode: -1}, false, 7 * m, 0},
 		"never begun, cancelled":    {workloadclient.State{Status: "cancelled", ExitCode: -1}, false, 7 * m, 0},
+		"no Mac in 24 hours":        {workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, false, 24 * 60 * m, 0},
+		"8 hours without a start":   {workloadclient.State{Status: "timed_out", ExitCode: 124}, false, 8 * 60 * m, 0},
+		"refused by the Mac":        {workloadclient.State{Status: "rejected", ExitCode: -1}, false, 1 * m, 0},
 	} {
 		for _, reported := range []bool{true, false} {
 			e := newRestartEnv(t)
@@ -853,14 +860,50 @@ func TestWhoPays(t *testing.T) {
 			} else {
 				e.reconcile(t, b.ID)
 			}
-			var got int64
-			for _, ev := range e.meter.Events() {
-				got += ev.BillableMinutes
-			}
-			if got != c.charge || len(e.paid) != min(1, int(c.charge)) {
-				t.Errorf("%s, reported=%v: charged %d minutes, want %d; settled %+v", name, reported, got, c.charge, e.paid)
-			}
+			t.Run(fmt.Sprintf("%s, reported=%v", name, reported), func(t *testing.T) { e.wantCharged(t, b.ID, c.charge) })
 		}
+	}
+}
+
+// A Mac that falls silent, or says with retry that it was stopped, gives its build back. That
+// costs nothing, how long it ran and how near its time was to its end, and is so only once:
+// whatever the second Mac does counts like the first one's.
+func TestWhoPays_AfterAMacWasLost(t *testing.T) {
+	const m = time.Minute
+	for name, c := range map[string]struct {
+		silentAfter time.Duration
+		then        workloadclient.State
+		charge      int
+	}{
+		"the second one builds it":         {5 * m, workloadclient.State{Status: "succeeded"}, 4},
+		"silent just before the time over": {60*m - time.Second, workloadclient.State{Status: "failed", ExitCode: 65}, 4},
+		"the second one is lost too":       {5 * m, workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true}, 0},
+		"cancelled on the second one":      {5 * m, workloadclient.State{Status: "cancelled", ExitCode: -1}, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 100*credit.Grid)
+			b := e.submitted(t, validSubmit())
+			e.disp.SetState(b.ID, workloadclient.State{Status: "running", StartedAt: e.clock.Now(), ProviderID: "mac-1"})
+			e.report(t, b.ID, builds.StatusRunning, 0)
+			e.clock.Advance(c.silentAfter + 15*m)
+			e.disp.SetState(b.ID, workloadclient.State{Status: "queued", GivenBack: 1})
+			if got := e.reconcile(t, b.ID); !got.Hold.Open || got.SettleDue != nil || e.credit.Calls(credittest.Close) != 0 {
+				t.Fatalf("its credit is not kept for the second Mac: %+v, due %v", got.Hold, got.SettleDue)
+			}
+			if _, err := e.gateway().Job(bg, b.ID); err != nil {
+				t.Fatal(err)
+			}
+			c.then.StartedAt, c.then.FinishedAt = e.clock.Now(), e.clock.Now().Add(4*m)
+			c.then.ProviderID, c.then.GivenBack = "mac-2", 1
+			e.clock.Advance(20 * m)
+			e.disp.SetState(b.ID, c.then)
+			e.reconcile(t, b.ID)
+			e.wantCharged(t, b.ID, c.charge)
+			if left, want := e.credit.Available("ws-1"), 100*credit.Grid-credittest.Price*credit.Amount(c.charge); left != want {
+				t.Fatalf("left %s, want %s", left, want)
+			}
+		})
 	}
 }
 
@@ -943,7 +986,7 @@ func TestRetention_OneThatFailsDoesNotStopIt(t *testing.T) {
 	}
 	e.clock.Advance(40 * 24 * time.Hour)
 	pod := builds.NewService(builds.Options{Store: e.store, Dispatcher: e.disp, Now: e.clock.Now,
-		Storage: failingStorage{e.files, []string{ids[0], ids[2]}}})
+		Storage: failingStorage{e.files, []string{ids[0], ids[2]}}, Credit: e.credit})
 	if err := pod.Purge(bg); err == nil || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), ids[2]) {
 		t.Errorf("error = %v", err)
 	}
@@ -1091,7 +1134,7 @@ func TestKeep_WhileItIsPurged(t *testing.T) {
 		kept = e.gateway().Keep(bg, b.ID, &u)
 	}
 	pod := func(store builds.Store, storage s3artifact.Storage) *builds.Service {
-		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage})
+		return builds.NewService(builds.Options{Store: store, Dispatcher: e.disp, Now: e.clock.Now, Storage: storage, Credit: e.credit})
 	}
 	if err := pod(&meanwhile{e.store, keep}, e.files).Purge(bg); err != nil || kept != nil || calls != 1 {
 		t.Fatal(err, kept, calls)

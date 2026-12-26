@@ -86,6 +86,8 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.reserved) FROM credit_entry e WHERE e.workspace_id = a.workspace_id), 0)::bigint,
 		       coalesce((SELECT sum(e.available) FROM credit_entry e WHERE e.workspace_id = a.workspace_id AND e.kind = 'grant'), 0)::bigint,
+		       coalesce((SELECT sum(h.price * (h.reserved_minutes - h.first_minutes)) FROM credit_hold h
+		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
 		       coalesce((SELECT sum(h.price * h.reserved_minutes) FROM credit_hold h
 		                  WHERE h.workspace_id = a.workspace_id AND h.closed_at IS NULL), 0)::bigint,
 		       coalesce((SELECT sum(h.price * h.charged_minutes) FROM credit_hold h WHERE h.workspace_id = a.workspace_id
@@ -98,13 +100,13 @@ func checkSums(t *testing.T, pool *pgxpool.Pool) {
 	defer rows.Close()
 	for rows.Next() {
 		var ws string
-		var available, reserved, sumAvailable, sumReserved, granted, open, charged int64
-		if err := rows.Scan(&ws, &available, &reserved, &sumAvailable, &sumReserved, &granted, &open, &charged); err != nil {
+		var available, reserved, sumAvailable, sumReserved, granted, grown, open, charged int64
+		if err := rows.Scan(&ws, &available, &reserved, &sumAvailable, &sumReserved, &granted, &grown, &open, &charged); err != nil {
 			t.Error(err)
 			return
 		}
-		if available != sumAvailable || reserved != sumReserved {
-			t.Errorf("%s has %d and %d, its entries say %d and %d", ws, available, reserved, sumAvailable, sumReserved)
+		if available != sumAvailable-grown || reserved != sumReserved+grown {
+			t.Errorf("%s has %d and %d, its entries say %d and %d, and open holds grew by %d", ws, available, reserved, sumAvailable, sumReserved, grown)
 		}
 		if reserved != open || available != granted-charged-open {
 			t.Errorf("%s has %d and %d; granted %d, open holds %d, charged %d", ws, available, reserved, granted, open, charged)
@@ -738,27 +740,28 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 	l := fresh(t, limits)
 	mac := uuid.New()
 	type known struct {
-		id string
-		ws uuid.UUID
+		id    string
+		ws    uuid.UUID
+		phone bool
 	}
 	var spaces []uuid.UUID
 	var builds []known
 	for range 3 {
 		ws := l.funded(t, 60)
 		spaces = append(spaces, ws)
-		for range 40 {
-			builds = append(builds, known{build(), ws})
+		for i := range 40 {
+			builds = append(builds, known{build(), ws, i%2 == 0})
 		}
 	}
-	var kinds [5]atomic.Int64
+	var kinds [6]atomic.Int64
 	for _, err := range l.atOnce(t, 24, func(worker int) error {
 		r := rand.New(rand.NewPCG(868, uint64(worker)))
 		for range 60 {
 			b := builds[r.IntN(len(builds))]
-			step, err := r.IntN(10), error(nil)
+			step, err := r.IntN(14), error(nil)
 			switch {
 			case step < 4:
-				_, err = l.Reserve(context.Background(), Order{BuildID: b.id, WorkspaceID: b.ws, APIKey: "ci", Minutes: 10})
+				_, err = l.Reserve(context.Background(), Order{BuildID: b.id, WorkspaceID: b.ws, APIKey: "ci", Minutes: 10, Renewable: b.phone})
 				step = 0
 			case step < 6:
 				_, err = l.Close(context.Background(), b.id, b.ws, ran(time.Duration(r.IntN(12))*time.Minute, mac))
@@ -769,6 +772,9 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 			case step < 8:
 				_, err = l.Refund(context.Background(), b.id, who, "x")
 				step = 3
+			case step < 12:
+				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20))
+				step = 5
 			default:
 				err = l.Grant(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(5)*minutePrice+1, who, "x")
 				step = 4

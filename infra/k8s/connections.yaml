@@ -115,7 +115,6 @@ connections:
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go"}
 
   - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
-  - {from: build-gateway, to: identity-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}

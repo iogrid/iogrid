@@ -17,6 +17,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/archive"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 )
 
@@ -32,10 +33,11 @@ type Link struct {
 	App       string    `json:"app"`
 	Platform  string    `json:"platform"`
 	CreatedAt time.Time `json:"created_at"`
-	// The next three are there only if its maker has set such a limit, see OwnLimits.
+	// The next four are there only if its maker has set such a limit, see OwnLimits.
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	StartsLeft  *int       `json:"starts_left,omitempty"`
 	IdleSeconds *int       `json:"idle_seconds,omitempty"`
+	MaxMinutes  *int       `json:"max_minutes,omitempty"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	// EndedWhy is there when its maker did not end it himself: app_does_not_start.
 	EndedWhy string `json:"ended_why,omitempty"`
@@ -46,6 +48,8 @@ type Link struct {
 type OwnLimits struct {
 	// IdleSeconds ends a phone that nobody has touched for so long.
 	IdleSeconds int `json:"idle_seconds"`
+	// MaxMinutes is how long one phone runs, and so what it costs at most.
+	MaxMinutes int `json:"max_minutes"`
 	// Starts is how many phones the link starts.
 	Starts int `json:"starts"`
 	// ExpiresAt is when the link starts no more phones. One that runs goes on.
@@ -53,9 +57,10 @@ type OwnLimits struct {
 }
 
 const (
-	minIdle   = 60 // the page warns half a minute before
-	maxIdle   = 7 * 24 * 60 * 60
-	maxStarts = 1_000_000
+	minIdle     = 60 // the page warns half a minute before
+	maxIdle     = 7 * 24 * 60 * 60
+	maxStarts   = 1_000_000
+	mostMinutes = 366 * 24 * 60
 	// manyStarts and later is how the table says "no limit" to a link that has none, and later is
 	// builds.KeepForGood for its last day. They are values and not NULL, because the pods of the
 	// release before read the same table while a new one is rolled out, and cannot read a NULL
@@ -63,17 +68,18 @@ const (
 	manyStarts = 2_000_000_000
 )
 
-var errOwnLimits = &Refusal{"wrong_limit", fmt.Sprintf("idle_seconds must be from %d to %d, starts from 1 to %d, and expires_at a time to come before the year 9999; leave out what shall have no limit",
-	minIdle, maxIdle, maxStarts)}
+var errOwnLimits = &Refusal{"wrong_limit", fmt.Sprintf("idle_seconds must be from %d to %d, max_minutes from 1 to %d, starts from 1 to %d, and expires_at a time to come before the year 9999; leave out what shall have no limit",
+	minIdle, maxIdle, mostMinutes, maxStarts)}
 
 func (o OwnLimits) wrong(now time.Time) bool {
 	return o.IdleSeconds != 0 && (o.IdleSeconds < minIdle || o.IdleSeconds > maxIdle) ||
+		o.MaxMinutes < 0 || o.MaxMinutes > mostMinutes ||
 		o.Starts < 0 || o.Starts > maxStarts ||
 		o.ExpiresAt != nil && (!o.ExpiresAt.After(now) || o.ExpiresAt.Year() >= builds.KeepForGood.Year())
 }
 
 // stored is what the table says for them.
-func (o OwnLimits) stored() (expires time.Time, starts int, idle *int) {
+func (o OwnLimits) stored() (expires time.Time, starts int, idle, minutes *int) {
 	expires, starts = builds.KeepForGood, cmp.Or(o.Starts, manyStarts)
 	if o.ExpiresAt != nil {
 		expires = *o.ExpiresAt
@@ -81,7 +87,10 @@ func (o OwnLimits) stored() (expires time.Time, starts int, idle *int) {
 	if o.IdleSeconds > 0 {
 		idle = &o.IdleSeconds
 	}
-	return expires, starts, idle
+	if o.MaxMinutes > 0 {
+		minutes = &o.MaxMinutes
+	}
+	return expires, starts, idle, minutes
 }
 
 // setLimits takes the two limits from the table, where each of them always has a value.
@@ -101,7 +110,8 @@ const linkNoteAndroid = "Every server that the app calls sees the address of the
 
 // CreateLink makes a link to the app that a build returned. artifact names the result;
 // it may be empty if there is only one app among them that the phone can show.
-func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, artifact string, own OwnLimits) (*Link, error) {
+func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, artifact string, own OwnLimits) (*Link, error) {
+	workspaceID := maker.WorkspaceID
 	if !s.on {
 		return nil, ErrOff
 	}
@@ -133,8 +143,8 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 	}
 	reference, hash := newKey()
 	l := &Link{ID: newID(), URL: s.page + "#" + reference, Note: linkNote, BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
-	expires, starts, idle := own.stored()
-	l.IdleSeconds = idle
+	expires, starts, idle, minutes := own.stored()
+	l.IdleSeconds, l.MaxMinutes = idle, minutes
 	if b.Platform == builds.PlatformAndroid {
 		l.Note = linkNoteAndroid
 	}
@@ -143,9 +153,9 @@ func (s *Service) CreateLink(ctx context.Context, workspaceID, userID, buildID, 
 			return err
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, idle_seconds)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING created_at, expires_at`,
-			l.ID, hash, b.ID, workspaceID, userID, l.Artifact, l.App, l.Platform, expires, starts, l.IdleSeconds).Scan(&l.CreatedAt, &expires)
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, idle_seconds, made_with, max_minutes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING created_at, expires_at`,
+			l.ID, hash, b.ID, workspaceID, maker.UserID, l.Artifact, l.App, l.Platform, expires, starts, l.IdleSeconds, maker.KeyName, l.MaxMinutes).Scan(&l.CreatedAt, &expires)
 	})
 	if err != nil {
 		return nil, err
@@ -225,28 +235,28 @@ SELECT `+linkColumns+` FROM build_gateway_demo_links WHERE build_id = $1 AND wor
 	return links, err
 }
 
-const linkColumns = `id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, ended_at, ended_why`
+const linkColumns = `id, build_id, artifact, app, platform, created_at, expires_at, starts_left, idle_seconds, max_minutes, ended_at, ended_why`
 
 func scanLink(row pgx.CollectableRow) (l Link, err error) {
 	var expires time.Time
 	var starts int
-	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.EndedAt, &l.EndedWhy)
+	err = row.Scan(&l.ID, &l.BuildID, &l.Artifact, &l.App, &l.Platform, &l.CreatedAt, &expires, &starts, &l.IdleSeconds, &l.MaxMinutes, &l.EndedAt, &l.EndedWhy)
 	l.setLimits(expires, starts)
 	return l, err
 }
 
-// SetLimits gives a link other limits, all three at once: what own leaves out has none from now
-// on, as when a link is made. A phone of the link that runs hears of idle_seconds with the next
-// renewal of its lease. A link that is over stays over.
+// SetLimits gives a link other limits, all four at once: what own leaves out has none from now
+// on, as when a link is made. idle_seconds and max_minutes count for a phone of the link that runs
+// within seconds. A link that is over stays over.
 func (s *Service) SetLimits(ctx context.Context, workspaceID, buildID, id string, own OwnLimits) (*Link, error) {
 	if own.wrong(time.Now()) {
 		return nil, errOwnLimits
 	}
-	expires, starts, idle := own.stored()
+	expires, starts, idle, minutes := own.stored()
 	rows, err := s.pool.Query(ctx, `
-UPDATE build_gateway_demo_links SET expires_at = $4, starts_left = $5, idle_seconds = $6
+UPDATE build_gateway_demo_links SET expires_at = $4, starts_left = $5, idle_seconds = $6, max_minutes = $7
  WHERE id = $1 AND workspace_id = $2 AND build_id = $3 AND ended_at IS NULL AND expires_at > now()
-RETURNING `+linkColumns, id, workspaceID, buildID, expires, starts, idle)
+RETURNING `+linkColumns, id, workspaceID, buildID, expires, starts, idle, minutes)
 	if err != nil {
 		return nil, err
 	}

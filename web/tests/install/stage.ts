@@ -1,10 +1,10 @@
 /**
- * Starts what an install link needs: build-gateway on an empty database, this website, and an
- * edge with TLS in front of both, each on its own address as in public. The machine that builds is
+ * Starts what an install link needs: build-gateway on an empty database, billing-svc with credit
+ * for the maker, this website, and an edge with TLS in front of both, each on its own address as in public. The machine that builds is
  * this test: it gives a small app back. Who knows the machines (providers-svc) is a stand-in.
  *
- * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the database `journey_install` is
- * dropped) and scripts/with-s3.sh around it; `pnpm install --frozen-lockfile` and `pnpm build`
+ * Needs Go, psql's server in DATABASE_URL (a THROWAWAY one; the databases `journey_install` and
+ * `journey_install_billing` are dropped) and scripts/with-s3.sh around it; `pnpm install --frozen-lockfile` and `pnpm build`
  * done in web/.
  */
 import { execFileSync } from "node:child_process";
@@ -20,6 +20,7 @@ import postgres from "postgres";
 
 import { eventually, layOut } from "../../../scripts/built-app.mjs";
 import { freePort, onFreePorts } from "../../../scripts/free-port.mjs";
+import { ledger } from "../journey/ledger";
 import { Service } from "../journey/services";
 
 const root = path.resolve(__dirname, "../../..");
@@ -57,6 +58,8 @@ async function begin() {
   const secret = () => randomBytes(24).toString("hex");
   const [apiKey, dispatch, service] = [secret(), secret(), secret()];
 
+  const billing = await ledger(tmp, "journey_install_billing", service);
+
   let macsKnown = true;
   const macs = http.createServer((req, res) => {
     const right = req.url === `/internal/v1/providers/${MAC}/build-trust` && req.headers.authorization === `Bearer ${service}`;
@@ -66,10 +69,11 @@ async function begin() {
   await new Promise<void>((listens) => macs.listen(0, "127.0.0.1", listens));
 
   const all = {
+    billing: billing.service,
     builds: new Service("build-gateway", builds, { file: path.join(tmp, "build-gateway"), args: [], cwd: tmp }, {
       LISTEN_ADDR: `127.0.0.1:${builds}`,
       DATABASE_URL: server.href,
-      IOGRID_SERVICE_TOKEN: service,
+      ...billing.env,
       PROVIDERS_SVC_URL: `http://127.0.0.1:${(macs.address() as AddressInfo).port}`,
       BUILD_GATEWAY_STATIC_API_KEY: apiKey,
       BUILD_GATEWAY_DISPATCH_TOKEN: dispatch,
@@ -104,6 +108,7 @@ async function begin() {
     rmSync(tmp, { recursive: true, force: true });
   };
   try {
+    await billing.start();
     await Promise.all([all.builds.start(), all.web.start()]);
   } catch (err) {
     await stop();

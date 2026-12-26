@@ -171,7 +171,7 @@ func TestAndroid_HandoversOfTheContract(t *testing.T) {
 	defer srv.Close()
 	e := newRestartEnv(t)
 	gateway := builds.NewService(builds.Options{Store: e.store, Dispatcher: workloadclient.NewConnect(srv.URL, srv.Client()),
-		Storage: e.files, Sealer: testSealer, Limits: e.limits, Now: e.clock.Now, Android: true})
+		Storage: e.files, Sealer: testSealer, Limits: e.limits, Now: e.clock.Now, Android: true, Credit: e.credit})
 	seen := 0
 	for _, want := range c.Handovers.Cases {
 		if want.Refused {

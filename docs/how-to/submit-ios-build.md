@@ -486,6 +486,7 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `DELETE /v1/builds/{id}` | cancels it; the status follows within half a minute. What has run so far is charged |
 | `DELETE /v1/builds/{id}/lease` | the build goes on although nobody asks for it, see `lease_secs` |
 | `GET /v1/builds` | your latest builds, without their `env_vars` (`?status=`, `?limit=`, at most 100) |
+| `GET /v1/builds/credit` | [what is left](#what-a-build-costs) of your credit |
 | `POST /v1/builds/{id}/demo-links` | makes a [link with which others try the app in a browser](./show-an-app-in-the-browser.md); `GET` lists them, `DELETE …/{link}` ends one |
 | `GET /v1/demos`, `DELETE /v1/demos/{id}` | your [phones in the browser](./show-an-app-in-the-browser.md) that run now, and the end of one |
 
@@ -516,7 +517,25 @@ of the first one. Another order with that key is refused with `422 idempotency_k
 `invalid_body`, `plan_required`, `too_many_builds` and so on), `message` for a person, and
 `field`, the name of the field or header that is wrong, if it is one.
 
-The status goes `awaiting_source` (only with `upload`), `queued`, `dispatched`,
+#### What a build costs
+
+A workspace pays from a balance in GRID that is filled beforehand: 0.5 GRID for each started minute from `running` to the end. An
+order sets aside what its `timeout_secs` can cost at most, 30 GRID for the default of an hour, and what the build does not use
+comes back when it ends. A build that never ran costs nothing, and neither does one on a Mac of your own.
+
+| Answer to an order | What it means |
+|---|---|
+| `402 insufficient_credit` | the credit does not pay for it, `needed` and `available` say by how much. Add credit, or order with a smaller `timeout_secs` |
+| `429 try_again_later` | it fits when builds of yours have ended. `Retry-After` says when to ask again |
+| `403 account_frozen`, `daily_limit_reached`, `key_revoked` | `message` says what to do |
+| `503 billing_unavailable` | nobody could say whether there is credit. Send the order again with the same `Idempotency-Key` after `Retry-After` |
+
+`credit` in a build has `price_per_minute`, `reserved`, `reserved_minutes`, `charged`, `charged_minutes`, and `open` as long as it is
+not settled. `GET /v1/builds/credit` has `balance`: your credit, less each minute that your builds and phones have begun, so it goes down
+while they run. `available` is what a new order can use, `reserved` what is set aside, `used` what of that is used already. All amounts
+are texts with whole numbers of 0.000000001 GRID: `"500000000"` is 0.5 GRID.
+
+The status goes `awaiting_credit` (for a moment), `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,
 `rejected`. `status_note` says why.
 

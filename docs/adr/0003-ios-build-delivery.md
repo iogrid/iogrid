@@ -37,6 +37,9 @@ it wait for its source or for a Mac. No build has that status yet.
 `git@` addresses are refused: they work only with a key on the Mac, and no login
 may be there.
 
+An order first reserves its price ([ADR 0004](./0004-paying-for-builds.md)): without
+enough credit the answer is `402 insufficient_credit`, and there is no build.
+
 With `"source": "upload"`, `POST /v1/builds` answers with the status
 `awaiting_source` and a `source_url`. The customer sends the archive there:
 
