@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AppleButton, GoogleButton } from "./provider-buttons";
 
 /**
  * SignInPanel — the unauthenticated /account view. Server Component;
@@ -15,7 +16,10 @@ export function SignInPanel({
   signInWithGoogle,
   signInWithEmail,
   message,
+  calm = false,
   googleEnabled = true,
+  signInWithApple,
+  appleEnabled = false,
   organization,
   signInWithOrganization,
   emailEnabled = true,
@@ -26,6 +30,8 @@ export function SignInPanel({
   signInWithEmail: (data: FormData) => Promise<void>;
   /** Why the last attempt did not work. */
   message?: string;
+  /** True when that is no fault, but something that he can do otherwise. */
+  calm?: boolean;
   /**
    * Whether Google OAuth is actually configured (real client id, not the
    * phase0 placeholder). Decided server-side; when false we hide the
@@ -33,6 +39,9 @@ export function SignInPanel({
    * magic-link path instead of a Google `invalid_client` error page.
    */
   googleEnabled?: boolean;
+  signInWithApple?: () => Promise<void>;
+  /** The same for Apple: whether all of its keys are here. */
+  appleEnabled?: boolean;
   /** The text on the button of the organization's issuer, when there is one. */
   organization?: string;
   signInWithOrganization?: () => Promise<void>;
@@ -46,6 +55,7 @@ export function SignInPanel({
   const ways = [
     organization && "your organization",
     googleEnabled && "Google",
+    appleEnabled && "Apple",
     (code || emailEnabled) && "email",
   ].filter(Boolean);
   return (
@@ -65,7 +75,7 @@ export function SignInPanel({
         <p
           key={randomUUID()} // a new element each time, or a screen reader is silent when it says the same again
           role="alert"
-          className="mt-6 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-foreground"
+          className={`mt-6 rounded-md border p-3 text-sm text-foreground ${calm ? "border-border bg-muted" : "border-destructive/50 bg-destructive/10"}`}
         >
           {message}
         </p>
@@ -81,9 +91,12 @@ export function SignInPanel({
         ) : null}
         {googleEnabled ? (
           <form action={signInWithGoogle}>
-            <Button type="submit" variant="outline" className="w-full">
-              Continue with Google
-            </Button>
+            <GoogleButton />
+          </form>
+        ) : null}
+        {appleEnabled ? (
+          <form action={signInWithApple}>
+            <AppleButton />
           </form>
         ) : null}
         {code ? (

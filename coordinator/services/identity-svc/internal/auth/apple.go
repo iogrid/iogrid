@@ -8,19 +8,17 @@
 //   2. Compute SHA-256(apple_sub + APPLE_SUB_SALT). The salt is held in
 //      the Service as a byte slice; sourced from env APPLE_SUB_SALT by
 //      the bootstrap.
-//   3. Find user by apple_sub_hash. On miss, mint a fresh User row
-//      WITH the hash in the same INSERT (no race window where another
-//      concurrent first-launch could mint a duplicate).
-//   4. Ensure the companion `identifiers` row exists (kind='apple',
-//      subject=<raw sub>) so the account-management surface can see
-//      the binding. The INSERT is idempotent via unique (kind, subject).
+//   3. Find user by apple_sub_hash. On miss, find or create the user as every
+//      other sign-in does (userForSignIn): the website signs people in with
+//      Apple too, and one person is one user.
+//   4. Remember the hash at the user; the canonical `identifiers` row
+//      (kind='apple', subject=<raw sub>) is what the website looks for.
 //   5. Issue the standard AuthBundle (access JWT + refresh token).
 //
 // Email handling: Apple may return a real address, an Apple
-// private-relay address, or no email at all. We accept whatever's
-// present as the User's primary_email on first sign-in but NEVER use
-// email as the canonical id — the salted sub hash is the only identity
-// anchor.
+// private-relay address, or no email at all. The sub decides who somebody is;
+// an address only joins a new sub to a user who has proven the same address, and
+// only when Apple says that it is verified. One that is not is left out.
 
 package auth
 
@@ -77,102 +75,49 @@ func (s *Service) CompleteAppleSignIn(ctx context.Context, idToken, clientNonce,
 	if err != nil {
 		return nil, err
 	}
+	if said := claims.EmailVerified; said != true && said != "true" {
+		claims.Email = "" // nobody has proven it, so it says nothing about who this is
+	}
 	claims.Email, _ = sharedmail.Forms(claims.Email)
 	hash := hashAppleSub(claims.Subject, s.AppleSubSalt)
-	nonceValidated := clientNonce != ""
 
-	var result AppleSignInResult
-	result.NonceValidated = nonceValidated
-
+	result := AppleSignInResult{NonceValidated: clientNonce != ""}
+	var found signedIn
 	err = s.Store.WithTx(ctx, func(tx pgx.Tx) error {
 		// 1. Fast path: existing apple_sub_hash row.
 		user, err := s.Store.FindUserByAppleSubHash(ctx, tx, hash)
-		if err == nil {
-			// Returning user — touch / backfill the companion identifier
-			// row, then mint a bundle.
+		found = signedIn{user: user}
+		switch {
+		case err == nil:
 			if err := s.ensureAppleIdentifierTx(ctx, tx, user.ID, claims.Subject, claims.Email); err != nil {
 				return err
 			}
-			bundle, err := s.issueBundleTx(ctx, tx, user, claims.Email, req, false, false)
-			if err != nil {
-				return err
-			}
-			wallet, err := s.firstSolanaAddressTx(ctx, tx, user.ID)
-			if err != nil {
-				return fmt.Errorf("apple: first solana address: %w", err)
-			}
-			result.Bundle = bundle
-			result.NewUser = false
-			result.WalletAddress = wallet
-			return nil
-		}
-		if !errors.Is(err, store.ErrNotFound) {
+		case !errors.Is(err, store.ErrNotFound):
 			return fmt.Errorf("find user by apple_sub_hash: %w", err)
-		}
-		// 2. Fresh user — INSERT with the hash.
-		u := &store.User{
-			PrimaryEmail: claims.Email,
-			DisplayName:  fullName,
-		}
-		if err := s.Store.CreateUserWithAppleSubHash(ctx, tx, u, hash); err != nil {
-			if isUniqueViolation(err) {
-				// Lost the race against another concurrent first-launch
-				// for the same Apple sub. The unique violation has
-				// already aborted this transaction at the Postgres
-				// level (any further statement on `tx` would return
-				// SQLSTATE 25P02 "current transaction is aborted"), so
-				// we cannot do an in-tx re-read here — instead we
-				// return store.ErrRetryTx and let store.WithTx restart
-				// the whole flow. On retry the fast path
-				// (FindUserByAppleSubHash) sees the winner's committed
-				// row and returns the existing user. See #620.
-				return fmt.Errorf("apple race lost on user insert: %w", store.ErrRetryTx)
+		default:
+			// 2. New at the app. The website may know this person already, by the
+			// same sub or by the same address.
+			found, err = s.userForSignIn(ctx, tx, SignIn{Kind: store.KindApple, Subject: claims.Subject, Email: claims.Email, Name: fullName})
+			if err != nil {
+				return fmt.Errorf("apple: find or create the user: %w", err)
 			}
-			return fmt.Errorf("create apple user: %w", err)
-		}
-		// Companion identifier row (idempotent via unique kind+subject).
-		// A 23505 here means a concurrent first-launch raced us on the
-		// identifier insert too — same recovery as the user-insert
-		// race above: bounce back through WithTx so the next attempt
-		// hits the fast path with both rows present and committed.
-		// (Any further statement on this tx would return 25P02 "current
-		// transaction is aborted" — we cannot continue inline.)
-		ident := &store.Identifier{
-			UserID:   u.ID,
-			Kind:     store.KindApple,
-			Subject:  claims.Subject,
-			Email:    claims.Email,
-			Verified: true,
-		}
-		if err := s.Store.CreateIdentifier(ctx, tx, ident); err != nil {
-			if isUniqueViolation(err) {
-				return fmt.Errorf("apple race lost on identifier insert: %w", store.ErrRetryTx)
-			}
-			return fmt.Errorf("create apple identifier: %w", err)
-		}
-		// Personal workspace + invite consumption mirror the Google path
-		// so a fresh Apple user lands with a workspace ready to use.
-		if _, err := s.Store.EnsurePersonalWorkspace(ctx, tx, u); err != nil {
-			return fmt.Errorf("ensure personal workspace: %w", err)
-		}
-		if claims.Email != "" {
-			if _, err := s.Store.ConsumeInvitesForEmail(ctx, tx, claims.Email, u.ID); err != nil {
-				// Non-fatal — only affects workspace list visibility.
-				s.Logger.Warn("apple: consume invites failed", "error", err.Error())
+			if err := s.Store.SetUserAppleSubHash(ctx, tx, found.user.ID, hash); err != nil {
+				return fmt.Errorf("apple: remember the sub: %w", retryRace(err))
 			}
 		}
-		bundle, err := s.issueBundleTx(ctx, tx, u, claims.Email, req, true, false)
-		if err != nil {
+		if result.Bundle, err = s.issueBundleTx(ctx, tx, found.user, claims.Email, req, found.created, false); err != nil {
 			return err
 		}
-		result.Bundle = bundle
-		result.NewUser = true
-		result.WalletAddress = "" // Brand new — no wallet bound yet.
+		if result.WalletAddress, err = s.firstSolanaAddressTx(ctx, tx, found.user.ID); err != nil {
+			return fmt.Errorf("apple: first solana address: %w", err)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	result.NewUser = found.created
+	s.notifyJoined(found, claims.Email)
 	return &result, nil
 }
 

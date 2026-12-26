@@ -277,7 +277,7 @@ The user-facing web management plane serves provider, customer, account, and con
 
 iogrid **staff/admin tooling** (abuse review, customer KYC, financial ops) lives in a **separate, independent admin app** served from `admin.iogrid.org` — its own codebase, Deployment, CI, and auth session. The admin app never renders provider/customer surfaces, and the user app never renders admin surfaces; the same human needs two distinct sessions.
 
-Sign-in is email **magic-link** (working), or a six-digit **code by mail** where the platform sends them ([ADR 0010](./adr/0010-invited-only.md#signing-in-with-a-code)), plus **Google OAuth** (the button is hidden until a real OAuth client is configured), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). While ioGrid is closed only an invited address can sign in, on every way ([ADR 0010](./adr/0010-invited-only.md)). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
+Sign-in is email **magic-link** (working), or a six-digit **code by mail** where the platform sends them ([ADR 0010](./adr/0010-invited-only.md#signing-in-with-a-code)), plus **Google** and **Apple** (each button is there while its keys are stored, [`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-with-google-and-apple)), plus the installation's own **OpenID Connect issuer** where one is set ([`RUNBOOKS.md` §5](./RUNBOOKS.md#sign-in-at-the-organizations-own-issuer)). While ioGrid is closed only an invited address can sign in, on every way ([ADR 0010](./adr/0010-invited-only.md)). The user lands on a context-appropriate dashboard based on their primary role. Role-switching is available in nav (a provider who is also a customer can toggle).
 
 > **Note on `app.iogrid.org`:** the `app.` subdomain was **dropped** (EPIC #422). It now 301-redirects to the apex; the product app serves `iogrid.org` directly. Do not treat `app.iogrid.org` as a live surface.
 
@@ -336,8 +336,11 @@ Auth NEVER stores passwords. The web paths:
 
 1. **Magic link** (working today) — user types email; we send a single-use, 10-minute, signed token via Stalwart SMTP. They click → authenticated. Same as Notion, Vercel, Linear. The website and the admin console mail their links themselves and ask identity-svc first (a central rate limiter: identity-svc decides, who sends obeys; without its answer no mail leaves). It counts the mails for an address at each place apart, and for the caller too; over the caller's count only an address with an account still gets one. That is decided after the answer, so that nobody can see who has an account. The admin console mails only to the administrators on its list.
 2. **Google OAuth** — standard authorization-code flow. We pull `email`, `email_verified`, `name`, `picture`, `sub`. Additionally, Google's `id_token` may include `hd` (hosted domain — for Google Workspace users) which feeds enterprise routing. **The Google sign-in button is hidden in the UI until a real OAuth client is configured** — magic-link is the live path until then.
+3. **Sign in with Apple** — the same flow, but Apple answers with a form on its own page (`response_mode=form_post`), and our password there is a JWT that `web` signs for each call with the key from a mounted file. We keep `sub` and the address, which may be a relay address that Apple made up; the name comes once.
 
-On **mobile (iOS)**, the path is **Sign in with Apple** (native ASAuthorization), which mints/links a `kind=apple` identifier through the same identity-svc.
+At Google and Apple the `sub` is the person. An address joins a new `sub` to a user who has proven the same address, only when the provider calls it verified; a second account of the same provider with that address is refused.
+
+On **mobile (iOS)**, the path is **Sign in with Apple** (native ASAuthorization), which mints/links a `kind=apple` identifier through the same identity-svc. Apple gives one person the same `sub` in the app and on the website when the Services ID of the website is grouped with the App ID, so both are one user.
 
 ### 5.2 Account merging — auto when safe
 

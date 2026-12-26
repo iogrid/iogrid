@@ -1,7 +1,4 @@
 # Checked against infra/k8s/connections.yaml, where the reason for each rule is.
-#
-# Not open on purpose: 443 to the outside (Google sign-in). Whoever sets a client id of
-# Google adds the rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -33,3 +30,8 @@ spec:
         - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}
       ports: [{protocol: TCP, port: 5432}]
     - ports: [{protocol: TCP, port: 587}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports: [{protocol: TCP, port: 443}]

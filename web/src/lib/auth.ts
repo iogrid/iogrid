@@ -1,15 +1,16 @@
-import NextAuth from "next-auth";
+import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import Google from "next-auth/providers/google";
 import Nodemailer from "next-auth/providers/nodemailer";
 
 import { authConfig, keepSession } from "@/auth.config";
 import { db } from "@/db/client";
 import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
+import { isClosed } from "@/lib/closed";
+import { cookiesForApple, fromApple, googleAndApple } from "@/lib/google-apple";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
-import { whileInvited } from "@/lib/invited";
+import { isInvited, whileInvited } from "@/lib/invited";
 import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
@@ -42,18 +43,16 @@ const adapter = db ? withLinks(signInAdapter(db)) : undefined;
  * user (`lib/identity.ts`), and its id is the one in the session. The website's
  * own tables only serve NextAuth (links, and one row for each address). While the
  * website is closed, a session is good for an invited person only.
+ *
+ * The configuration is made for each request, because the keys of Google and
+ * Apple may come while the website runs (`lib/sign-in-keys.ts`).
  */
-export const { handlers, signIn, signOut, auth } = NextAuth({
+export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig => ({
   ...authConfig,
+  ...cookiesForApple(),
   adapter,
   providers: [
-    Google({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      // One person may use both ways to sign in. Safe because `signIn` below
-      // only lets in an address that Google has verified.
-      allowDangerousEmailAccountLinking: true,
-    }),
+    ...googleAndApple(),
     ...organizationProviders(),
     Nodemailer({
       server: mailServer(),
@@ -78,22 +77,37 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     ...authConfig.callbacks,
     // NextAuth asks before it makes and mails a link, whichever way somebody
     // asks for one, and then again when somebody signs in.
-    signIn: ({ account, profile, email }) =>
-      email?.verificationRequest
-        ? mayMailLink(account!.providerAccountId, "website")
-        : addressIsProven({ account: asLink(account), profile }),
+    async signIn({ account, profile, email }) {
+      if (email?.verificationRequest) return mayMailLink(account!.providerAccountId, "website");
+      const apple = account?.provider === "apple" ? fromApple(profile) : undefined;
+      const proven = addressIsProven({ account: asLink(account), profile: apple ?? profile });
+      // Nobody can have invited an address that Apple has made up for him, so he hears what
+      // helps. When identity-svc does not answer here, it says yes or no below.
+      if (proven === true && apple?.hidden && isClosed()) {
+        const invited = await isInvited(apple.email!.toLowerCase()).catch(() => true);
+        if (!invited) return "/account?error=HiddenAddress";
+      }
+      return proven;
+    },
     async jwt({ token, user, account, profile }) {
       if (!user || !account) return whileInvited(keepSession(token));
-      const google = account.provider === "google";
-      const person = provenPerson({ account: asLink(account), profile, user });
+      const byAccount = account.provider === "google" || account.provider === "apple";
+      const apple = account.provider === "apple" ? fromApple(profile) : undefined;
+      const person = provenPerson({
+        account: asLink(account),
+        // Apple says the name once, so afterwards it is the one that we have.
+        profile: apple ? { ...apple, name: apple.name ?? user.name, picture: user.image } : profile,
+        user,
+      });
       const uid = await signInAtIdentity({
         ...person,
         // An address that the organization's issuer has verified is as good as
         // one proven by a link: the same user, whichever way is used.
-        kind: google ? "google" : "magic_link",
-        subject: google ? account.providerAccountId : undefined,
+        kind: byAccount ? (account.provider as "google" | "apple") : "magic_link",
+        subject: byAccount ? account.providerAccountId : undefined,
         webId: user.id,
       });
+      if (apple?.name && !user.name) await adapter?.updateUser?.({ id: user.id!, name: apple.name });
       return {
         ...token,
         ...person,
@@ -104,4 +118,4 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       };
     },
   },
-});
+}));

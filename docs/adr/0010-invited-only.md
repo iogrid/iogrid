@@ -7,7 +7,7 @@ Date: 2026-12-26
 ioGrid opens to people one by one. Somebody who signs in gets a workspace and can buy. So
 who is invited has to be decided where people sign in, and not by the pages that are shown.
 
-There are several ways in: a link by e-mail, Google and the organization's issuer at
+There are several ways in: a link by e-mail, Google, Apple and the organization's issuer at
 `web`; a link by e-mail, Apple and a Solana wallet at `identity-svc`.
 
 ## Decision

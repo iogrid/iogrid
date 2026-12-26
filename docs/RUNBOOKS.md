@@ -480,6 +480,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
 | Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
+| Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
 | Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
 | Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
@@ -522,7 +523,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 |---|---|
 | `password` in `DATABASE_BINDING_DIR` | Yes: every new connection reads it. Open connections stay open. |
 | `NATS_CREDENTIALS_FILE` with a credentials file | Yes: every new connection reads it, and a refused one is tried again until the file has arrived. |
-| The two files of Ping | Yes: read at each use. |
+| The two files of Ping, and those of Google and Apple | Yes: read at each use. |
 | Everything else, also a NATS password, the Valkey password and the other files of the database folder | No: read once at the start. Restart the workload. |
 
 ### The database and the mail server of web and admin
@@ -555,6 +556,48 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email. At `web` it has one for a [code](#sign-in-codes) where there are codes.
 - **Closed website.** With `IOGRID_PRIVATE_BETA=true` only an [invited](#closed-website) address signs in, also on this way.
 - **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
+
+### Sign-in with Google and Apple
+
+`web` shows "Continue with Google" and "Continue with Apple", each while everything it needs is stored, and without a restart. Each is one Secret; none, or one that is not complete, means no button and nothing else.
+
+| Secret | Its keys | Where they come from |
+|---|---|---|
+| `iogrid-google-sign-in` | `google-client-id`, `google-client-secret` | [Google Auth Platform](https://console.cloud.google.com/auth/clients), Clients: a client for a web application with the return address `https://<website host>/api/auth/callback/google`. Its JSON file can be downloaded once, when it is made. |
+| `iogrid-apple-sign-in` | `apple-services-id`, `apple-team-id`, `apple-key-id`, `apple-key.p8` | [Apple Developer](https://developer.apple.com/account/resources), Identifiers and Keys: a Services ID with the domain `<website host>` and the return address `https://<website host>/api/auth/callback/apple`, grouped with the App ID of the iPhone app, and a key for Sign in with Apple. Its file `AuthKey_<key id>.p8` can be downloaded once. |
+
+**Storing them**, where the two files are and `kubectl` works. Nothing is shown, and no secret stands on a command line:
+
+```bash
+umask 077
+jq -j .web.client_id     client_secret_*.json > google-client-id
+jq -j .web.client_secret client_secret_*.json > google-client-secret
+kubectl -n iogrid create secret generic iogrid-google-sign-in --from-file=google-client-id --from-file=google-client-secret
+
+key=$(ls AuthKey_*.p8); id=${key#AuthKey_}                     # one file; its name has the key id
+kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-key.p8="$key" \
+  --from-literal=apple-key-id="${id%.p8}" --from-literal=apple-team-id=<10 characters> --from-literal=apple-services-id=<identifier>
+
+shred -u google-client-id google-client-secret client_secret_*.json "$key"
+```
+
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+
+**On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. The policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says, and the volume, which restarts `web` one time:
+
+```bash
+yq '.spec.template.spec as $p | {"spec": {"template": {"spec": {
+    "containers": [{"name": "web", "volumeMounts": [$p.containers[0].volumeMounts[] | select(.name == "sign-in")]}],
+    "volumes": [$p.volumes[] | select(.name == "sign-in")]}}}}' infra/k8s/base/web/deployment.yaml > /dev/shm/sign-in.yaml
+kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl -n iogrid rollout status deploy/web
+```
+
+- **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
+- **Closed website.** Only an [invited](#closed-website) address signs in, also here.
+- **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
+- **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, replace the Secret, sign in once, then revoke the first.
+- **When it does not work** the page says so, after about 10 seconds when nobody answers. The reason is in the log of `web`, in the line with `[auth][error]`: `invalid_client` = the key, the key id, the team id or the Services ID do not belong together, `signature verification failed` = the token was not signed by them, a `TimeoutError` = the way out on 443 is closed. Never a token, a name or an address of a person.
+- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`). The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address.
 
 ### Sign-in codes
 
@@ -591,7 +634,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
+- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
 - **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
@@ -692,7 +735,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` or `web` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
 **The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 

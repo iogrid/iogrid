@@ -1,0 +1,286 @@
+/**
+ * "Continue with Google" and "Continue with Apple", from the button through to the console:
+ * with the real services, a real browser and a made-up Google and Apple at their own names. So
+ * Apple's answer is a form that another site sends, and the cookies are what a browser makes of
+ * them. The steps build on each other.
+ */
+import { type Browser, chromium, expect, type Page, test } from "@playwright/test";
+import postgres from "postgres";
+
+import { type Answer, startIssuers } from "./issuers";
+import { type Installation, openLink, startInstallation } from "./services";
+
+test.describe.configure({ mode: "serial" });
+
+type Whose = "Google" | "Apple";
+const run = Date.now().toString(36);
+const at = (name: string) => `${name}.${run}@example.org`;
+const LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
+const CLOSED = { IOGRID_PRIVATE_BETA: "true" };
+
+let grid: Installation;
+let browser: Browser;
+let issuers: Awaited<ReturnType<typeof startIssuers>>;
+
+test.beforeAll(async () => {
+  test.setTimeout(300_000);
+  issuers = await startIssuers();
+  browser = await chromium.launch({ args: issuers.browserArgs });
+  grid = await startInstallation([]);
+  await grid.web.stop();
+  await grid.web.start(issuers.env);
+});
+test.afterEach(async ({}, info) => {
+  if (info.status !== info.expectedStatus) console.log(issuers?.problems, grid?.web.log(80), grid?.identity.log());
+});
+test.afterAll(async () => {
+  await browser?.close();
+  await grid?.stop();
+  issuers?.stop();
+});
+
+const newPage = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
+const session = async (page: Page) => (await (await page.request.get(`${grid.webUrl}/api/auth/session`)).json())?.user;
+const buttonOf = (page: Page, whose: Whose) => page.getByRole("button", { name: `Continue with ${whose}` });
+
+async function inside<T>(name: string, fn: (sql: postgres.Sql) => Promise<T>) {
+  const sql = postgres(grid.db(name), { max: 1 });
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
+const waysOf = (user: string) =>
+  inside("identity", (sql) => sql`SELECT kind::text, subject, email::text, verified FROM identifiers WHERE user_id = ${user} ORDER BY kind::text`);
+const users = async () => (await inside("identity", (sql) => sql`SELECT count(*)::int AS n FROM users`))[0]!.n as number;
+
+/** Presses the button on our page, and the one on theirs. */
+async function signIn(page: Page, whose: Whose, answer: Answer) {
+  issuers.next = answer;
+  await page.goto(`${grid.webUrl}/account?callbackUrl=/customer/api-keys`);
+  await buttonOf(page, whose).click();
+  await page.waitForURL(whose === "Google" ? "https://accounts.google.com/**" : "https://appleid.apple.com/**");
+  await goOn(page);
+}
+async function goOn(page: Page) {
+  await page.getByRole("button", { name: "Go on" }).click();
+  await page.waitForURL((url) => url.origin === grid.webUrl);
+}
+/** Somebody is signed in, on the page where he wanted to go, and nothing was wrong on the way. */
+async function isIn(page: Page, email: string) {
+  await expect(page).toHaveURL(`${grid.webUrl}/customer/api-keys`);
+  await expect(page.getByLabel("Label")).toBeVisible();
+  expect(issuers.problems).toEqual([]);
+  const user = await session(page);
+  expect(user.email).toBe(email);
+  return user as { id: string; name?: string };
+}
+async function isOut(page: Page, error: string) {
+  await expect(page).toHaveURL(`${grid.webUrl}/account?error=${error}`);
+  expect(await session(page)).toBeUndefined();
+}
+async function withLink(page: Page, email: string) {
+  const n = grid.mail.mails.length;
+  await page.goto(`${grid.webUrl}/account?callbackUrl=/customer/api-keys`);
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send magic link" }).click();
+  await page.waitForURL(/verify-request/);
+  await openLink(page, await grid.link(email, LINK, n));
+}
+
+test("the buttons come with the keys, while the website runs", async () => {
+  const page = await newPage();
+  await page.goto(`${grid.webUrl}/account`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByText(/Continue with/)).toHaveCount(0);
+
+  issuers.store("Apple");
+  await page.reload();
+  await expect(buttonOf(page, "Apple")).toBeVisible();
+  await expect(buttonOf(page, "Google")).toHaveCount(0);
+  issuers.store("Google");
+  await page.reload();
+  const form = (await page.getByLabel("Email").boundingBox())!;
+  const boxes = await Promise.all((["Google", "Apple"] as const).map(async (whose) => (await buttonOf(page, whose).boundingBox())!));
+  for (const box of boxes) {
+    expect(box.y + box.height).toBeLessThan(form.y);
+    expect(box).toMatchObject({ width: boxes[0]!.width, height: 44 });
+  }
+  await expect(page.locator('img[src="/google-g.png"]')).toHaveJSProperty("naturalWidth", 80);
+});
+
+const ann = { sub: "001.ann", email: at("ann"), email_verified: "true" };
+
+test("Apple: the form of another site brings somebody new to the page where she wanted to go", async () => {
+  const page = await newPage();
+  const back = page.waitForRequest((r) => r.method() === "POST" && r.url() === `${grid.webUrl}/api/auth/callback/apple`);
+  await signIn(page, "Apple", { claims: { ...ann, email: ann.email.toUpperCase() }, user: { name: { firstName: "Ann", lastName: "Example" }, email: at("somebody.else") } });
+  const { id, name } = await isIn(page, ann.email);
+  expect(name).toBe("Ann Example");
+  expect(await waysOf(id)).toEqual([{ kind: "apple", subject: "001.ann", email: ann.email, verified: true }]);
+  expect(await (await back).allHeaders()).toMatchObject({ "sec-fetch-site": "cross-site" });
+  // What may come with a form of another site is what this one sign-in needs, and never the session.
+  const cookies = await page.context().cookies(grid.webUrl);
+  expect(cookies.filter((c) => c.sameSite === "None").map((c) => c.name)).toEqual(["iogrid.callback-url"]);
+  expect(cookies.find((c) => c.name.endsWith("session-token"))).toMatchObject({ sameSite: "Lax", httpOnly: true });
+
+  await page.getByLabel("Label").fill("a key");
+  await page.getByRole("button", { name: "Create key" }).click();
+  await expect(page.getByTestId("api-keys-list")).toContainText("a key");
+
+  // Apple says the name once. In another browser, and with another address, it is the same person.
+  const later = await newPage();
+  await signIn(later, "Apple", { claims: { ...ann, email_verified: true } });
+  expect(await isIn(later, ann.email)).toMatchObject({ id, name: "Ann Example" });
+  const moved = await newPage();
+  await signIn(moved, "Apple", { claims: { ...ann, email: at("ann.moved") } });
+  expect((await isIn(moved, at("ann.moved"))).id).toBe(id);
+});
+
+test("Apple: who hides the address has an account all the same", async () => {
+  const page = await newPage();
+  const relay = `x${run}@relay.example.org`;
+  await signIn(page, "Apple", { claims: { sub: "002.eve", email: relay, email_verified: "true", is_private_email: "true" } });
+  const { id } = await isIn(page, relay);
+  expect(await waysOf(id)).toHaveLength(1);
+});
+
+test("one person is one user, whichever way comes first", async () => {
+  const ben = { email: at("ben"), email_verified: true };
+  const link = await newPage();
+  await withLink(link, ben.email);
+  const { id } = await isIn(link, ben.email);
+  const [google, apple, again] = [await newPage(), await newPage(), await newPage()];
+  await signIn(google, "Google", { claims: { ...ben, sub: "1002", name: "Ben Example" } });
+  expect(await isIn(google, ben.email)).toMatchObject({ id, name: "Ben Example" });
+  await signIn(apple, "Apple", { claims: { ...ben, sub: "003.ben" } });
+  expect((await isIn(apple, ben.email)).id).toBe(id);
+  expect((await waysOf(id)).map(({ kind }) => kind)).toEqual(["apple", "google", "magic_link"]);
+
+  // Google first, then a link.
+  const kim = { sub: "1004", email: at("kim"), email_verified: true };
+  await signIn(again, "Google", { claims: kim });
+  const first = await isIn(again, kim.email);
+  await again.context().clearCookies();
+  await withLink(again, kim.email);
+  expect((await isIn(again, kim.email)).id).toBe(first.id);
+
+  // Another account of the same provider that has the address now may be another person.
+  for (const whose of ["Google", "Apple"] as const) {
+    const other = await newPage();
+    await signIn(other, whose, { claims: { ...ben, sub: "999.other" } });
+    await isOut(other, "AccessDenied");
+    await expect(other.getByRole("alert").first()).toContainText("Use another way to sign in");
+  }
+});
+
+test("nobody gets in with an answer that is not in order", async () => {
+  test.setTimeout(180_000);
+  const before = await users();
+  const good = { sub: "666", email: ann.email, email_verified: true };
+  const old = { iat: Math.floor(Date.now() / 1_000) - 7_200, exp: Math.floor(Date.now() / 1_000) - 3_600 };
+  // Each with what the log says about it: refused for another reason would prove nothing.
+  const bad: [string, string, Answer, string][] = [
+    ["a token that somebody else has signed", "signature verification failed", { claims: good, forged: true }, "Configuration"],
+    ["a token for somebody else", 'unexpected JWT "aud"', { claims: { ...good, aud: "org.example.other" } }, "Configuration"],
+    ["a token of somebody else", 'unexpected JWT "iss"', { claims: { ...good, iss: "https://issuer.example" } }, "Configuration"],
+    ["a token that is too old", 'unexpected JWT "exp"', { claims: { ...good, ...old } }, "Configuration"],
+    ["an address that is not verified", "AccessDenied", { claims: { ...good, email_verified: false } }, "AccessDenied"],
+    ["an address about which nothing is said", "AccessDenied", { claims: { ...good, email_verified: undefined } }, "AccessDenied"],
+    ["no address", "AccessDenied", { claims: { sub: "666" } }, "AccessDenied"],
+  ];
+  const refused = async (what: string, page: Page, why: string, error: string, from: number) => {
+    await expect(page, what).toHaveURL(`${grid.webUrl}/account?error=${error}`);
+    expect(await session(page), what).toBeUndefined();
+    await expect.poll(() => grid.web.log(10_000).slice(from), { message: what }).toContain(why);
+  };
+  const log = () => grid.web.log(10_000).length;
+  for (const whose of ["Google", "Apple"] as const) {
+    for (const [what, why, answer, error] of bad) {
+      const page = await newPage();
+      const from = log();
+      await signIn(page, whose, answer);
+      await refused(`${whose}: ${what}`, page, why, error, from);
+      await page.context().close();
+    }
+  }
+  const page = await newPage();
+  for (const [what, why, answer] of [
+    ["the word of Apple is no as text", "AccessDenied", { claims: { ...good, email_verified: "false" } }],
+    ["he has said no there", "user_cancelled_authorize", { claims: {}, error: "user_cancelled_authorize" }],
+    ["a token from an earlier sign-in", 'unexpected ID Token "nonce"', { claims: { ...good, nonce: "an earlier one" } }],
+  ] as [string, string, Answer][]) {
+    const from = log();
+    await signIn(page, "Apple", answer);
+    await refused(what, page, why, new URL(page.url()).searchParams.get("error") ?? "none", from);
+  }
+
+  // Her answer once more: in her own browser, in the one of a victim, and in one that has just asked itself.
+  const ours = await newPage();
+  await signIn(ours, "Apple", { claims: ann });
+  await isIn(ours, ann.email);
+  await ours.context().clearCookies({ name: /session-token/ });
+  const asking = await newPage();
+  await asking.goto(`${grid.webUrl}/account`);
+  const form = issuers.form;
+  await buttonOf(asking, "Apple").click();
+  await asking.waitForURL("https://appleid.apple.com/**");
+  issuers.form = form;
+  for (const [what, replayed, why] of [
+    ["again in her browser", ours, "state value could not be parsed"],
+    ["in another browser", await newPage(), "state value could not be parsed"],
+    ["in one that waits for its own answer", asking, 'unexpected "state" response parameter value'],
+  ] as const) {
+    const from = log();
+    await replayed.goto("https://appleid.apple.com/again");
+    await goOn(replayed);
+    await refused(what, replayed, why, "Configuration", from);
+  }
+  expect(issuers.problems).toEqual([]);
+  expect(await users()).toBe(before);
+});
+
+test("while ioGrid is closed only the invited come in, and who hides the address reads what to do", async () => {
+  await grid.identity.stop();
+  await grid.identity.start(CLOSED);
+  const invited = (...args: string[]) => grid.identity.run([grid.identity.command.file, "invited", ...args], CLOSED);
+  invited("add", at("ben"), at("zoe"));
+  await grid.web.stop();
+  await grid.web.start({ ...issuers.env, ...CLOSED });
+  const before = await users();
+
+  for (const whose of ["Google", "Apple"] as const) {
+    const stranger = await newPage();
+    await signIn(stranger, whose, { claims: { sub: "777", email: at("stranger"), email_verified: true } });
+    await isOut(stranger, "AccessDenied");
+    await expect(stranger.getByText("Use the address of your invitation")).toBeVisible();
+    // Who was known before is no different.
+    const known = await newPage();
+    await signIn(known, whose, whose === "Google" ? { claims: { sub: "1004", email: at("kim"), email_verified: true } } : { claims: ann });
+    await isOut(known, "AccessDenied");
+    const page = await newPage();
+    await signIn(page, whose, { claims: { sub: whose === "Google" ? "1002" : "003.ben", email: at("ben"), email_verified: true } });
+    await isIn(page, at("ben"));
+  }
+
+  // Zoe is invited, and Apple does not say that it is her.
+  const zoe = await newPage();
+  await signIn(zoe, "Apple", { claims: { sub: "004.zoe", email: `z${run}@relay.example.org`, email_verified: "true", is_private_email: "true" }, user: { name: { firstName: "Zoe", lastName: "Example" } } });
+  await isOut(zoe, "HiddenAddress");
+  await expect(zoe.getByText("Please type the address that was invited below")).toBeVisible();
+  expect(await users()).toBe(before);
+  await withLink(zoe, at("zoe"));
+  await isIn(zoe, at("zoe"));
+});
+
+test("without the keys the buttons are gone, and everybody can still sign in", async () => {
+  issuers.remove("Apple");
+  issuers.remove("Google");
+  const page = await newPage();
+  await page.goto(`${grid.webUrl}/account`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByText(/Continue with/)).toHaveCount(0);
+  await withLink(page, at("ben"));
+  await isIn(page, at("ben"));
+});

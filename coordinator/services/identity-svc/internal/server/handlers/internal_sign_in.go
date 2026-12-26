@@ -17,11 +17,12 @@ import (
 // signed in, and answers with the one id that every service knows them by.
 //
 //	POST /internal/v1/users/sign-in
-//	{"kind":"magic_link"|"google", "email":"…", "email_verified":true,
+//	{"kind":"magic_link"|"google"|"apple", "email":"…", "email_verified":true,
 //	 "subject":"…", "name":"…", "picture":"…", "web_id":"<uuid>"}
 //	200 {"id":"<uuid>", "created":false}
 //	400 when the body names no person, 403 when the address is not proven or, while
-//	the installation is closed, not invited, 409 when it belongs to another Google account
+//	the installation is closed, not invited, 409 when it belongs to another account
+//	of the same provider
 //
 // The caller decides who somebody is, so it needs the service token, and the
 // path must never be public (scripts/check-public-routes.py). callers counts who it is.

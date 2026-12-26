@@ -40,7 +40,8 @@ export async function whileInvited(session: JWT | null): Promise<JWT | null> {
   }
 }
 
-async function isInvited(email: string): Promise<boolean> {
+/** What identity-svc says about this address. */
+export async function isInvited(email: string): Promise<boolean> {
   const { status } = await fetch(`${identityUrl()}/internal/v1/invited`, {
     method: "POST",
     headers: {
