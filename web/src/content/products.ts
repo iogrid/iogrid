@@ -1,13 +1,14 @@
 /**
  * What iogrid sells to customers: the one place with the name, the state and
  * the price of each kind of work. The pages, the menu, the footer, llms.txt and
- * the sitemap take them from here, and src/test/what-we-sell.test.tsx holds
- * every public page against it.
+ * the sitemap take them from here, in this order, and
+ * src/test/what-we-sell.test.tsx holds every public page against it.
  *
- * Only work that is "available" can be ordered. Work "by invitation" runs and
- * costs its price, but we hand out the keys for it (#868): no page offers it for
- * order. A state changes together with the code that makes the work run: #864
- * for containers and GPU jobs.
+ * Only work that is "available" can be ordered by everybody. Work "by invitation"
+ * runs and costs its price, but who uses it is invited (#868): no page offers it
+ * for order. Work that is "not open yet" is built and switched off, and "planned"
+ * work is not built: both have no price, no key and no order button anywhere. A
+ * state changes together with what makes the work run.
  */
 export type Product = {
   name: string;
@@ -18,21 +19,26 @@ export type Product = {
 } & (
   | { state: "available"; price: string }
   | { state: "by invitation"; price: string }
-  | { state: "planned"; issue: number }
+  | OffProduct
 );
+
+/** Work that nobody can use today, with the page on GitHub that says how far it is. */
+type OffProduct = { state: "not open yet" | "planned"; follow: string };
 
 /** What a customer pays for a started minute, in GRID, and how much of it is the owner's (billing-svc has both). */
 const MINUTE_GRID = 0.5;
 const OWNER_PERCENT = 85;
 
+const MINUTE_PRICE = `${MINUTE_GRID} GRID per started minute`;
+
 export const PRODUCTS = {
-  proxy: {
-    name: "Residential proxy",
-    page: "/proxy",
+  phones: {
+    name: "Phones in the browser",
+    page: "/customers",
     summary:
-      "SOCKS5 and HTTP CONNECT on opted-in residential IPs, geo-targeted, session-sticky, with cryptographic audit.",
-    state: "available",
-    price: "$0.40 per GB",
+      "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
+    state: "by invitation",
+    price: MINUTE_PRICE,
   },
   iosBuild: {
     name: "iOS builds",
@@ -40,21 +46,29 @@ export const PRODUCTS = {
     summary:
       "Your Xcode project is built on a real Mac with an Apple chip, in a virtual machine of its own, and you download the finished app.",
     state: "by invitation",
-    price: `${MINUTE_GRID} GRID per started minute`,
+    price: MINUTE_PRICE,
+  },
+  proxy: {
+    name: "Residential proxy",
+    page: "/proxy",
+    summary:
+      "Not open yet: your requests leave through the internet connections of people who share theirs.",
+    state: "not open yet",
+    follow: "blob/main/docs/ledger/TRACKER.md#being-built",
   },
   containers: {
     name: "Containers",
     page: "/compute",
     summary: "Planned: your containers run on idle home PCs and Macs.",
     state: "planned",
-    issue: 864,
+    follow: "issues/864",
   },
   gpu: {
     name: "GPU jobs",
     page: "/gpu",
     summary: "Planned: your jobs run on idle graphics cards.",
     state: "planned",
-    issue: 864,
+    follow: "issues/864",
   },
 } as const satisfies Record<string, Product>;
 
@@ -74,6 +88,8 @@ export const OWNERS_ARE_PAID = `The owner of a Mac gets ${OWNER_SHARE} of what a
 export const CLOSED = "ioGrid is closed: who is invited signs in.";
 /** Where somebody without an invitation asks for one. */
 export const ASK_FOR_INVITATION = "https://manassa.om/#contact";
+/** Where a customer with an invitation makes and opens his phones. */
+export const MY_PHONES = "/customer/phones";
 
 /**
  * What a Mac needs to build apps and to run phones for customers, in GB. The program has

@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ALL_PRODUCTS,
-  CLOSED,
+  ASK_FOR_INVITATION,
+  GRID_PRICE,
+  MY_PHONES,
   PRODUCTS,
   TEST_NETWORK,
   label,
@@ -12,43 +14,41 @@ import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
-  title: "For customers — residential proxy by the byte",
-  description:
-    "Buy residential SOCKS5 proxy by the byte. Per-byte transparency. No long-term contracts.",
+  title: "For customers — your app on a phone in the browser, by invitation",
+  description: `${PRODUCTS.phones.summary} By invitation, ${PRODUCTS.phones.price}. ${TEST_NETWORK}`,
 };
 
-// /customers marketing page (Refs #460).
-// Sister surface to /providers (which targets people sharing their PC).
-// This targets the enterprise buyers. What is on sale, and what is not yet,
-// comes from content/products.ts.
+// /customers: what somebody who does not share a machine can use (Refs #460), and the
+// page of the phones in the browser. What is open, and what is not, comes from
+// content/products.ts.
 
-const STEPS = [
+const PHONE = [
   {
-    title: "Mint an API key",
-    body: `${CLOSED} Name your workspace, mint a key.`,
+    title: "Choose your app",
+    body: "An Android app (.apk), or an iPhone app made for the simulator (.zip). Take it from your device or from a build that ioGrid has made. iPhones are open for some workspaces only, and the page says whether yours is one of them.",
   },
   {
-    title: "Wire one of four SDKs",
-    body: "TypeScript, Python, Go, or Java. Each SDK speaks Connect-RPC; the same proto contract works from curl too. Self-serve docs include a 10-line proxy quickstart and a working vCard-enrich example.",
+    title: "Open the phone",
+    body: "It runs in your browser, on a computer or on a mobile. You touch it, type on it and turn it like one in your hand.",
   },
   {
-    title: "Pay only for what you use",
-    body: "Stripe handles cards; \$GRID on-chain handles crypto. Metered per byte. Cancel any time — no annual contracts, no minimums.",
+    title: "Keep it",
+    body: "The phone stays until you delete it. While it is paused it costs nothing. What you do inside the app is not kept yet: each time the app starts fresh.",
   },
 ];
 
 const FAQ = [
   {
-    q: "How is this not Bright Data / Oxylabs?",
-    a: "Two differences. (1) Per-byte transparency — every provider sees the bytes they relayed, you see the bytes you spent, the audit trail is on-chain. (2) Open SDKs, no salesperson — mint a key and start in 60 seconds.",
+    q: "What does it cost?",
+    a: `${PRODUCTS.phones.price}, for a phone and for a build. We take it from a balance that you fill in advance: 1 GRID costs ${GRID_PRICE}. With nothing left, the phone is paused by itself. ${TEST_NETWORK}`,
   },
   {
-    q: "What about the abuse layer?",
-    a: "Default-deny on top-1000 sensitive categories (NCMEC PhotoDNA, Google Safe Browsing, PhishTank). Customers can block per-destination, per-category, per-country at the API layer. Every block is logged + auditable. We do NOT relay traffic we cannot prove is legal.",
+    q: "Can I use the app that I have for my real iPhone?",
+    a: "No, an .ipa does not run there. The app has to be made for the simulator. An iOS build, by invitation, can make it for you.",
   },
   {
-    q: "Pricing in one line?",
-    a: `${PRODUCTS.proxy.price} for the residential proxy.`,
+    q: "Where does the phone run?",
+    a: "On a Mac with an Apple chip, in a virtual machine of its own. That machine is deleted when you pause the phone.",
   },
 ];
 
@@ -56,76 +56,59 @@ export default function CustomersPage() {
   return (
     <MarketingShell>
       <PageHero
-        eyebrow="For customers"
-        title="Residential proxy, paid by the byte."
-        subtitle="One API key. Four SDKs. Pay only for what you ship."
+        eyebrow="For customers, by invitation"
+        title="Your app on a phone in your browser."
+        subtitle="Choose your app and use it at once, without a phone in your hand. ioGrid builds iPhone apps too."
       />
 
       <section className="border-b border-border">
-        <div className="mx-auto max-w-5xl px-6 py-16">
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            What you can buy
-          </h2>
-          <ProductList
-            products={ALL_PRODUCTS.filter((p) => p.state === "available")}
-          />
+        <div className="mx-auto max-w-3xl px-6 py-16">
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href={MY_PHONES}
+              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
+            >
+              I have an invitation: open My phones
+            </Link>
+            <a
+              href={ASK_FOR_INVITATION}
+              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              Ask for an invitation
+            </a>
+          </div>
+          <p className="mt-4 text-sm text-muted-foreground">
+            No invitation yet? Tell us what your app does and whether it is for
+            Android or for the iPhone.
+          </p>
         </div>
       </section>
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            By invitation
+            What you can use today
           </h2>
-          <ProductList
-            products={ALL_PRODUCTS.filter((p) => p.state === "by invitation")}
-          />
+          <ProductList products={ALL_PRODUCTS.filter((p) => "price" in p)} />
           <p className="mt-6 text-sm text-muted-foreground">{TEST_NETWORK}</p>
-        </div>
-      </section>
-
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-5xl px-6 py-16">
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            What we are working on
-          </h2>
-          <ProductList
-            products={ALL_PRODUCTS.filter((p) => p.state === "planned")}
-          />
         </div>
       </section>
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            How to start
+            How a phone works
           </h2>
-          <dl className="mt-8 space-y-6">
-            {STEPS.map((s) => (
-              <div key={s.title}>
-                <dt className="text-base font-semibold text-foreground">
-                  {s.title}
-                </dt>
-                <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  {s.body}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/account"
-              className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
-            >
-              Mint an API key
-            </Link>
-            <Link
-              href="/docs"
-              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-            >
-              Read the docs
-            </Link>
-          </div>
+          <Texts rows={PHONE} />
+        </div>
+      </section>
+
+      <section className="border-b border-border">
+        <div className="mx-auto max-w-5xl px-6 py-16">
+          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            What comes later
+          </h2>
+          <ProductList products={ALL_PRODUCTS.filter((p) => !("price" in p))} />
         </div>
       </section>
 
@@ -134,21 +117,25 @@ export default function CustomersPage() {
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             FAQ
           </h2>
-          <dl className="mt-8 space-y-8">
-            {FAQ.map((row) => (
-              <div key={row.q}>
-                <dt className="text-base font-semibold text-foreground">
-                  {row.q}
-                </dt>
-                <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  {row.a}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <Texts rows={FAQ.map(({ q, a }) => ({ title: q, body: a }))} />
         </div>
       </section>
     </MarketingShell>
+  );
+}
+
+function Texts({ rows }: { rows: { title: string; body: string }[] }) {
+  return (
+    <dl className="mt-8 space-y-6">
+      {rows.map((r) => (
+        <div key={r.title}>
+          <dt className="text-base font-semibold text-foreground">{r.title}</dt>
+          <dd className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {r.body}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -158,13 +145,17 @@ function ProductList({ products }: { products: Product[] }) {
       {products.map((p) => (
         <div key={p.page} className="space-y-3">
           <h3 className="text-base font-semibold text-foreground">
-            <Link href={p.page} className="underline-offset-2 hover:underline">
-              {label(p)}
-            </Link>
+            {p === PRODUCTS.phones ? (
+              label(p)
+            ) : (
+              <Link href={p.page} className="underline-offset-2 hover:underline">
+                {label(p)}
+              </Link>
+            )}
           </h3>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {p.summary}
-            {p.state === "planned" ? null : ` ${p.price}.`}
+            {"price" in p ? ` ${p.price}.` : null}
           </p>
         </div>
       ))}

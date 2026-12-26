@@ -42,7 +42,7 @@ iogrid is a single coordinated platform with pluggable workload modules. The sam
                                           │
                               ┌───────────▼──────────┐
                               │  Provider transport  │
-                              │  gRPC over mTLS,     │
+                              │  gRPC over TLS,      │
                               │  long-lived bidi     │
                               │  streams. WireGuard  │
                               │  tunnel for bandwidth│
@@ -75,7 +75,7 @@ iogrid is a single coordinated platform with pluggable workload modules. The sam
 | **Data plane** | Postgres (CloudNativePG, the `iogrid-pg` cluster) + Valkey (today still Redis) + NATS JetStream | k8s | Postgres-per-service (logical) for isolation; continuous WAL archiving + PITR to an **in-cluster MinIO** today (offsite Hetzner is a follow-up). Valkey for hot session/routing state. NATS for cross-service events. |
 | **Object storage** | S3-compatible (in-cluster MinIO; Hetzner Object Storage as a later offsite target) | | Postgres backups. The source and the results of iOS builds, once `build-gateway` has a bucket ([RUNBOOKS, section 7](./RUNBOOKS.md)). |
 | **Observability** | OpenTelemetry + Grafana + Loki + Tempo | k8s | Existing OpenOva mothership stack — federated in. |
-| **Service mesh** | Cilium (existing) | k8s | mTLS via SPIFFE-style identities, network policy isolation per microservice. |
+| **Between services** | NetworkPolicy, projected service-account tokens | k8s | One policy per workload: only the connections in `infra/k8s/connections.yaml` are open. The callers show which service they are (§5.4). |
 | **CI/CD** | GitHub Actions → ghcr.io + harbor.openova.io (dual-push) → `scripts/reroll-iogrid-deployments.sh` (image-only roll) | k8s | SHA-pinned image deploys. ghcr.io is the public source of truth; `harbor.openova.io/iogrid` is the in-cluster mirror the cluster actually pulls from (bypasses per-package ACLs). The 6h `harbor-mirror-verify` cron catches silent dual-push regressions. **iogrid is NOT Flux-wired yet** — the reference Flux Kustomizations are suspended because the committed manifests drifted from working prod; the only safe live deploy is the image-only reroll script. An off-prod runtime-validation gate runs green in CI. See [`runbooks/2026-05-24-harbor-mirror-bypass.md`](./runbooks/2026-05-24-harbor-mirror-bypass.md). |
 
 ### 1.3 Where the present installation departs from the platform standard
@@ -220,9 +220,9 @@ Each microservice is a separate Go module. Communication via gRPC (internal) + N
 
 ### 3.3 Transport
 
-- **Service-to-service:** gRPC over mTLS via Cilium service-mesh policies. Each service has a SPIFFE-style identity (`spiffe://iogrid/ns/iogrid/sa/billing-svc`). Identity-aware policy + SPIRE-backed mutual auth implemented as `CiliumNetworkPolicy` per service with `authentication.mode: required` — see §5.4 below.
+- **Service-to-service:** Connect-Go inside the cluster, over the connections that the NetworkPolicies open, with a token of the calling service (§5.4).
 - **Service-to-daemon:** Connect-Go (gRPC-compatible, HTTP/2 with JSON fallback for easier debugging).
-- **Daemon-to-coordinator:** persistent bi-directional gRPC stream over mTLS (re-establish on disconnect with exponential backoff, max 60 s).
+- **Daemon-to-coordinator:** persistent bi-directional gRPC stream over TLS (re-establish on disconnect with exponential backoff, max 60 s).
 - **Inter-service async:** NATS JetStream for events. Two are consumed today: usage, by `billing-svc`, and what `proxy-gateway` blocks, by `providers-svc`.
   - *Transactional outbox:* `vpn-svc` and `build-gateway` keep usage in their database, and `proxy-gateway` in Valkey, until NATS has stored it. A payout is a row that `billing-svc` writes and `payout-svc` alone reads, without a broker.
   - *Saga:* `build-gateway` leads the payment of an order: reserve, extend while a phone runs, close at the end. The last step is due in the same transaction as the final status, and is repeated until `billing-svc` has it.
@@ -368,13 +368,9 @@ The Google verified-emails trick: Google APIs expose all emails verified on a Go
 - Refresh token: 30 days, opaque, stored server-side (rotation on use).
 - Session revocation: users can revoke any session from `/account/sessions`.
 
-### 5.4 Service mTLS (SPIFFE-style identities via Cilium)
+### 5.4 Which service calls
 
-Every coordinator microservice carries a SPIFFE-style identity issued from the Cilium service-mesh control plane. Identity-aware `CiliumNetworkPolicy` enforces mutual auth at L7 — a connection from `proxy-gateway` to `billing-svc` is rejected at the kernel unless `proxy-gateway`'s SVID is presented and matches the policy's `selector.matchLabels`. SPIFFE IDs are of the form `spiffe://iogrid/ns/iogrid/sa/<service>`.
-
-The plain Kubernetes `NetworkPolicy` (L3/L4) ships in parallel as defence-in-depth. Operators verify mutual auth via `cilium hubble observe --identity=<svid>`. The detailed mTLS debug walk lives in [`SECURITY.md`](./SECURITY.md) §3.
-
-The check that the services make themselves is a simpler one: a single shared secret, `IOGRID_SERVICE_TOKEN`, which every service that calls another sends and which the called one compares ([`coordinator/shared/svcauth`](../coordinator/shared/svcauth/svcauth.go)). Whoever has it can call every service.
+One NetworkPolicy per workload opens the connections of `infra/k8s/connections.yaml` and no others; CI holds the policies against that table. A service that calls another sends the shared secret `IOGRID_SERVICE_TOKEN`, and the called one compares it ([`coordinator/shared/svcauth`](../coordinator/shared/svcauth/svcauth.go)).
 
 Beside it a caller shows which service it is, with a token that Kubernetes projects into its pod for one receiver and ten minutes (header `X-Iogrid-Workload`; [`coordinator/shared/workload`](../coordinator/shared/workload/workload.go), for the websites `src/lib/workload.ts`). The receiver checks signature, issuer, audience, time and service account against the keys that the API server of its own cluster publishes. It asks nobody else, also where the issuer is an outside address, and needs no right for it. A list of keys counts for ten minutes, and while the API server does not answer for an hour (`stale`). The edge takes the header out of what comes from outside. Today the receivers only **count** what they find, and only for the calls in the table of [ADR 0004, section 8](./adr/0004-paying-for-builds.md#8-who-may-call-what-people-see-restore); a later step refuses the others. Who shows it to whom is in `infra/k8s/connections.yaml` (`token: shown`), how to read the count in [RUNBOOKS §6.1](./RUNBOOKS.md#61-which-service-calls).
 
@@ -954,8 +950,8 @@ These are explicit "we use the modern thing" decisions, not "we'll pick later":
 - **Connect-Go** over raw gRPC for the customer-facing API — HTTP/2 compatible, JSON-fallback for debugging, single-binary code-gen.
 - **Buf** for protobuf management instead of `protoc` — lint + breaking-change detection + reproducible builds.
 - **NATS JetStream** for cross-service events instead of Kafka — operates on a 50 MB pod (vs Kafka's 4 GB JVM minimum).
-- **Cilium** instead of kube-proxy — Linux eBPF kernel-bypass, lower latency, native L7 mTLS.
-- **SPIFFE / SPIRE-style** workload identities instead of Vault for service mTLS.
+- **Cilium** instead of kube-proxy — Linux eBPF kernel-bypass, lower latency.
+- **Projected service-account tokens** of Kubernetes for the identity of a service (§5.4).
 - **Bun** alongside Node.js for build tooling on Next.js side — faster cold builds.
 - **Drizzle ORM** instead of Prisma — closer to SQL, no migration black box.
 - **Rust tonic + h2** for gRPC on daemon — single async runtime stack, no Python/Node interop.

@@ -4,20 +4,33 @@ import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import robots from "@/app/robots";
-import { ASK_FOR_INVITATION, GRID_PRICE, OWNER_MINUTE, PRODUCTS, type Product } from "@/content/products";
+import {
+  ASK_FOR_INVITATION,
+  GRID_PRICE,
+  MY_PHONES,
+  OWNER_MINUTE,
+  PRODUCTS,
+  label,
+  type Product,
+} from "@/content/products";
 
 /**
- * Nobody may be sold work that cannot be ordered. What can be ordered stands in
+ * Nobody may be sold work that he cannot use. What can be used stands in
  * content/products.ts. This file renders every public page, found from the
  * folders, together with its menu, footer and metadata, llms.txt and the root
  * layout, and holds them against it. For work that not everybody can order:
  *
  *  - no price in any notation, except its own where we hand it out by invitation;
- *  - no link to a place where one orders or signs up, and no button;
+ *  - no link to a place where one orders or signs up, and no button; only "My phones"
+ *    may be named to somebody who has an invitation;
  *  - its name never without its state, in the same sentence, in the heading
  *    above it or as a badge in the same card.
  *
- * And the proxy has one price everywhere.
+ * Work that is off, "not open yet" or "planned", has in addition no key, no
+ * discount and no command to copy. Nothing at all is sold by the gigabyte.
+ *
+ * Nor may a page claim a protection that nobody has built or measured: whoever
+ * wants to write one of these words shows the file that does it (docs/SECURITY.md).
  *
  * Nor may a provider be promised what does not exist yet: a cap on the traffic,
  * blocking a customer, a category or a destination, cash, a day on which we pay,
@@ -43,10 +56,16 @@ type Key = keyof typeof PRODUCTS;
 const KEYS = Object.keys(PRODUCTS) as Key[];
 const product = (k: Key): Product => PRODUCTS[k];
 const notOnSale = (k: Key) => product(k).state !== "available";
+/** Nobody can use it today: "not open yet" or "planned". */
+const isOff = (k: Key) => !("price" in product(k));
+const OFF = KEYS.filter(isOff);
 
 /** How the site speaks of each kind of work. */
 const WORDS: Record<Key, RegExp> = {
-  proxy: /\bprox(?:y|ies)\b|\bbandwidth\b|\bSOCKS5/i,
+  phones:
+    /\b(?:phones?|iPhones?)(?: that you use)? in (?:your|the|a|any) browser\b|\bMy phones\b|\bapp on a phone\b/i,
+  // Bandwidth is what owners share: it is an offer to customers only by the gigabyte (PER_GB).
+  proxy: /\bprox(?:y|ies)\b|\bSOCKS5|\bHTTP CONNECT\b|\bresidential IPs?\b/i,
   iosBuild:
     /\biOS\b[\s/-]*(?:(?:macOS|apps?)\s+)?(?:builds?|built|CI)\b|\bbuil[dt]\w*\s+(?:\S+\s+){0,3}(?:iOS|iPhone|iPad)\b|\bxcode|\bmac(?:OS)?[\s-]+(?:CI|builds?|minutes?|hours?|time|runners?)\b|\bbuild CI\b/i,
   containers: /\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,
@@ -59,9 +78,9 @@ const NO_OFFER =
 
 const STATE =
   /\b(?:planned|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
-const ONLY_STATE = /^(?:planned|not (?:available )?yet)\.?$/i;
+const ONLY_STATE = /(?:^|[,(]\s?)(?:planned|not (?:available |open )?yet)\)?\.?$/i;
 const INVITED = /\bby invitation\b|\binvited\b/i;
-const ONLY_INVITED = /^by invitation\.?$/i;
+const ONLY_INVITED = /(?:^|[,(]\s?)by invitation\)?\.?$/i;
 const byInvitation = (k: Key) => product(k).state === "by invitation";
 
 const MONEY =
@@ -75,6 +94,14 @@ const isPrice = (s: string) =>
 const PER_GB = /[$€£]?\d[\d.,–-]*\s*(?:USD\s*)?(?:\/|per)\s*(?:GB|gigabyte)\b/i;
 /** Prices per GB that are not ours: competitors, and what a provider earns. */
 const OTHER_PRICE = /Bright Data|Honeygain|Pawns|of bandwidth shared/;
+
+/** What only somebody who sells it says of work that is off. */
+const SELLING =
+  /\b(?:get|mint|make|create|need|with|one|your)\b[^.]*\b(?:API |proxy )?keys?\b|\bdiscounts?\b|\blist price\b|\bSLAs?\b|\bmetered\b|\binvoices?\b/i;
+
+/** Protections and proofs that no file of this repository gives (read on 26 December 2026). */
+const NOT_BUILT =
+  /\bcosign|\bSBOM\b|\bTrivy\b|\bSLSA\b|\bmTLS\b|\bSPIFFE\b|\bKyverno\b|\bFalco\b|\bPhotoDNA\b|\bSOC ?2\b|\bISO ?27001\b|\bpen(?:etration)?[\s-]?test|\bred[\s-]team|\bbounty\b|\bPGP\b|\bcryptographic(?:ally)? (?:proof|audit|record|signed|verifi)|\bon-chain audit|\baudit (?:trail|record)s? (?:is|are) (?:on-chain|signed)/i;
 
 const mentions = (text: string) => {
   const offer = text.replace(NO_OFFER, "");
@@ -220,12 +247,13 @@ function findings(body: Element, route = ""): Finding[] {
       ) {
         report(`has a price for ${about.join(" and ") || "work by the hour"}`);
       }
-      if (
-        PER_GB.test(sentence.replace(PRODUCTS.proxy.price, "")) &&
-        !OTHER_PRICE.test(sentence)
-      ) {
-        report(`the price of the proxy is ${PRODUCTS.proxy.price}`);
+      if (PER_GB.test(sentence) && !OTHER_PRICE.test(sentence)) {
+        report("has a price per gigabyte, and nothing is sold by the gigabyte");
       }
+      if (about.length > 0 && about.every(isOff) && SELLING.test(sentence)) {
+        report(`sells ${about.join(" and ")}, which nobody can use`);
+      }
+      if (NOT_BUILT.test(sentence)) report("claims what nobody has built or measured");
     }
   }
 
@@ -240,9 +268,13 @@ function findings(body: Element, route = ""): Finding[] {
     const href = el.getAttribute("href");
     if (href === null) {
       out.push({ text, why: `a <${el.localName}> for ${about.join(" and ")}` });
-    } else if (!isHarmless(href, route)) {
+    } else if (!isHarmless(href, route) && !isMyPhones(href, text, about)) {
       out.push({ text, why: `leads from ${about.join(" and ")} to ${href}` });
     }
+  }
+  for (const el of body.querySelectorAll("pre")) {
+    const about = ownPage.length ? ownPage : mentions(textOf(cardOf(el)));
+    if (about.some(isOff)) out.push({ text: textOf(el), why: `a command for ${about.join(" and ")}` });
   }
   return out;
 }
@@ -299,9 +331,9 @@ function outdated(body: Element): Finding[] {
 
 /** The price of work by invitation, what the owner gets of it, or what a customer pays for the $GRID. */
 function isOurPrice(sentence: string, about: Key[]): boolean {
-  const [p, ...others] = about.map(product);
-  if (p?.state !== "by invitation" || others.length > 0) return false;
-  const rest = [p.price, `${OWNER_MINUTE} for each minute`, `1 GRID costs ${GRID_PRICE}`].reduce(
+  if (about.length === 0 || !about.every(byInvitation)) return false;
+  const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price] : []));
+  const rest = [...prices, `${OWNER_MINUTE} for each minute`, `1 GRID costs ${GRID_PRICE}`].reduce(
     (left, ours) => left.replace(ours, ""),
     sentence,
   );
@@ -333,6 +365,10 @@ function isHarmless(href: string, route: string): boolean {
     (PUBLIC.some((p) => p.route === target) && !under(target, ORDER_AREAS))
   );
 }
+
+/** The way of somebody who has an invitation to his phones: the link says for whom it is. */
+const isMyPhones = (href: string, text: string, about: Key[]) =>
+  href.split("?")[0] === MY_PHONES && /\binvitation\b/i.test(text) && about.every((k) => !isOff(k));
 
 // ------------------------------------------------- what is there, from the folders
 
@@ -446,16 +482,38 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
-  it("nor promised to a provider in the README, which has our price", () => {
+  it("nor promised to a provider in the README, which has our prices and states", () => {
     const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");
     const lines = markdown(readme);
-    expect(readme).toContain(`by invitation, ${PRODUCTS.iosBuild.price}`);
+    for (const k of KEYS) {
+      const p = product(k);
+      const row = readme.split("\n").find((l) => l.startsWith(`| **${p.name}** |`));
+      expect(row, p.name).toMatch(
+        "price" in p ? `| ${p.state}, ${p.price} |` : new RegExp(`${p.state} \\|$`),
+      );
+    }
     expect([
       ...lines.flatMap(emptyPromises),
       ...silentAboutGrid(lines),
       ...lines.flatMap(outdated),
     ]).toEqual([]);
   });
+
+  it.each(["README.md", "docs/SECURITY.md"])("nor a protection claimed in %s that is not there", (name) => {
+    const text = fs.readFileSync(path.resolve(SRC, "../..", name), "utf8");
+    expect(text.split("\n").filter((line) => NOT_BUILT.test(line))).toEqual([]);
+  });
+
+  it.each(OFF)("and the page of %s says that nobody can use it, and what one can use", async (k) => {
+    const p = product(k);
+    const { file, route } = PUBLIC.find((page) => page.route === p.page)!;
+    const [body] = await render(file, route);
+    const main = body.querySelector("main") ?? body;
+    expect(main.textContent).toContain(label(p));
+    expect(main.textContent).toContain("Not available yet. You cannot order it today.");
+    expect([...main.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toContain(PRODUCTS.phones.page);
+    expect(main.querySelectorAll("button,form,input,pre")).toHaveLength(0);
+  }, 60_000);
 
   it.each(SIGNED_IN)("nor promised to a provider on $route", async ({ file, route }) => {
     expect((await render(file, route)).flatMap(emptyPromises), route).toEqual([]);
@@ -503,19 +561,42 @@ describe("the rules themselves", () => {
     "<table><tr><td>iOS builds</td><td>Planned</td></tr></table>",
     "<h3>Containers</h3><p>By invitation</p>",
     "<p>Half the price of any other Mac CI, by invitation.</p>",
-    "<p>The proxy costs $0.30 per GB.</p>",
+    "<p>Your app on a phone in your browser.</p>",
+    "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>Start</a>",
+    "<h3>Phones in the browser (by invitation)</h3><p>0.4 GRID per started minute</p>",
+    // The proxy as it was sold until 26 December, while nobody could use it.
+    "<h3>Residential proxy</h3><p>$0.40 per GB</p><a href='/customer'>Get an API key</a>",
+    "<h3>Residential proxy</h3><p>SOCKS5 and HTTP CONNECT.</p>",
+    "<h3>Residential proxy, by invitation</h3><p>SOCKS5 and HTTP CONNECT.</p>",
+    "<p>Buying services? Start with the proxy.</p>",
+    "<p>The proxy is not open yet and costs $0.40 per GB.</p>",
+    "<p>Traffic by the byte: $0.40 per GB.</p>",
+    "<h3>Residential proxy (not open yet)</h3><p>Get a key today.</p>",
+    "<h3>Residential proxy (not open yet)</h3><p>10% discount from $500 a month.</p>",
+    "<h3>Residential proxy (not open yet)</h3><a href='/customer/phones'>I have an invitation</a>",
+    "<h3>Residential proxy (not open yet)</h3><pre>curl -x proxy.example:443</pre>",
+    // Protections that nobody has built.
+    "<p>Every image is cosign-signed at push time.</p>",
+    "<p>mTLS between every service.</p>",
+    "<p>The audit log is cryptographically signed.</p>",
+    "<p>Bounty: $500 to $25k.</p>",
   ])("find %s", (html) => {
     expect(found(html)).not.toEqual([]);
   });
 
   it("find an order link anywhere on the page of work that is not on sale", () => {
-    const html = "<main><p><a href='/customer'>Get an API key</a> for the proxy</p></main>";
-    expect(found(html, "/compute")).not.toEqual([]);
-    expect(found(html, "/proxy")).toEqual([]);
+    const html = "<main><p><a href='/customer'>Start</a></p></main>";
+    for (const k of KEYS) expect(found(html, product(k).page), k).not.toEqual([]);
+    expect(found(html, "/about")).toEqual([]);
   });
 
   it.each([
-    "<h3>Residential proxy</h3><p>$0.40 per GB</p><a href='/customer'>Get an API key</a>",
+    "<h3>Residential proxy</h3><p>Not open yet</p><a href='/proxy'>Residential proxy: our plan</a>",
+    "<p>A residential proxy is built and not open yet.</p>",
+    "<p>Owners share their bandwidth.</p>",
+    "<h3>Phones in the browser (by invitation)</h3><p>0.5 GRID per started minute.</p>",
+    "<p>By invitation, a phone in the browser and an iOS build each cost 0.5 GRID per started minute.</p>",
+    "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>I have an invitation</a>",
     "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",
     "<p>0.425 GRID for each minute of an iOS build, by invitation.</p>",

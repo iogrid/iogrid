@@ -34,9 +34,10 @@ const cols = [
   {
     title: "Legal",
     links: [
-      { href: "/legal/tos", label: "Terms of service" },
-      { href: "/legal/privacy", label: "Privacy" },
-      { href: "/legal/aup", label: "Acceptable use" },
+      { href: "/terms", label: "Terms of service" },
+      { href: "/terms#use", label: "Acceptable use" },
+      { href: "/privacy", label: "Privacy" },
+      { href: "/security", label: "Security" },
     ],
   },
 ];
