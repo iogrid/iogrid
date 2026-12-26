@@ -193,8 +193,8 @@ already it opens nothing and asks nothing.
    signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
 6. Start `mac-release.yml` again with the step `publish` and with the SHA-256 of the signed
-   package. Take that from the log of the signing service and never from the release. The run
-   compares the package with the order, sends it to Apple, and waits up to an hour for the word.
+   package. That is `archive_sha256` in the log of the signing service, of its last step before it
+   hands the package out. Never take it from the release. The run compares the package with the order, sends it to Apple, and waits up to an hour for the word.
    Only if Apple says `Accepted` it puts Apple's ticket behind the package, installs it on a Mac,
    and publishes it as `iogrid.pkg`. Otherwise nothing goes out, and `notary-log` among the results
    of the run is Apple's answer. If Apple needs longer, start the step again: a package that Apple
@@ -203,8 +203,9 @@ already it opens nothing and asks nothing.
    package with its ticket is then the result `mac-package` of the run, for a week.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
-   that has to have signed it. `publish` and `try` run from `main` or from the tag of a release,
-   and use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
+   that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in
+   a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
+   `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
 `https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in

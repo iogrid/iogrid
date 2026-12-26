@@ -5,10 +5,11 @@ name: mac-release
 # without its end: Apple looks at the package, and nobody gets it but as a result of the run.
 # installer/macos/signed.sh says what waits where, and checks all of it.
 #
-# The keys that sign are not here. The job "notarize" has the one that says to Apple who asks. So
-# it runs from main or from the tag of a release only, it cannot write into the repository, one of
-# its steps alone gets the key, and there is no action in it but GitHub's own, each by its commit.
-# installer/test/signed.py holds this file to that.
+# The keys that sign are not here. The job "notarize" has one for App Store Connect. So this runs
+# from main only, and what runs is the script on main. The tag of the release has its own folder,
+# "release": it is the source that is built and compared, and signed.sh refuses one that is not on
+# main. The job cannot write into the repository, one of its steps alone gets the key, and there is
+# no action in it but GitHub's own, each by its commit. installer/test/signed.py holds this file to that.
 # The variable APPLE_TEAM_ID of the repository is the number of our account at Apple; without it
 # nothing goes on.
 
@@ -24,7 +25,7 @@ on:
         type: choice
         options: [package, try, publish]
       sha256:
-        description: "For try and publish: the SHA-256 of the signed package, from the log of the signing service."
+        description: "For try and publish: archive_sha256 of the signed package, from the log of the signing service."
         default: ""
 
 permissions:
@@ -37,7 +38,7 @@ env:
 jobs:
   package:
     name: package ${{ inputs.version }}
-    if: inputs.step == 'package'
+    if: inputs.step == 'package' && github.ref == 'refs/heads/main'
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -45,31 +46,46 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0 # to see whether the release is on main
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
           ref: refs/tags/provider-v${{ inputs.version }}
+          path: release
           persist-credentials: false
       - run: installer/macos/signed.sh package "$VERSION"
         env:
+          SOURCE: ${{ github.workspace }}/release
           GH_TOKEN: ${{ github.token }}
 
   notarize:
     name: notarize ${{ inputs.version }}
-    if: inputs.step != 'package' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/provider-v'))
+    if: inputs.step != 'package' && github.ref == 'refs/heads/main'
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.apple.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0 # to see whether the release is on main
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
           ref: refs/tags/provider-v${{ inputs.version }}
+          path: release
           persist-credentials: false
 
       - name: It is the package that was ordered
         run: installer/macos/signed.sh check "$VERSION"
         env:
           OUT: ${{ runner.temp }}/out
+          SOURCE: ${{ github.workspace }}/release
           SHA256: ${{ inputs.sha256 }}
           GH_TOKEN: ${{ github.token }}
 
       - name: Apple looks at it
+        id: apple
         run: exec installer/macos/signed.sh notarize "$VERSION"
         env:
           OUT: ${{ runner.temp }}/out
@@ -114,7 +130,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: refs/tags/provider-v${{ inputs.version }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -122,5 +137,6 @@ jobs:
           path: ${{ runner.temp }}/out
       - run: installer/macos/signed.sh publish "$VERSION"
         env:
+          SHA256: ${{ needs.notarize.outputs.sha256 }}
           OUT: ${{ runner.temp }}/out
           GH_TOKEN: ${{ github.token }}

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Whether the signed package is the one that was ordered for this release.
 
-    sealed.py <folder> <the SHA-256 of iogrid-signed.pkg, from the log of the signing service>
+    sealed.py <folder> <source> <the SHA-256 of iogrid-signed.pkg, from the log of the signing service>
 
-It runs in the source of the release. The folder holds, as they lie in the release:
+<source> is the source of the release, at its tag. <folder> holds, as they lie in the release:
 
     iogrid-signed.pkg        the signed package
     iogrid-signed.json       what the signing service says of the order (its result.json)
@@ -30,8 +30,8 @@ from pathlib import Path
 
 from order import script_of
 
-MACOS = Path(__file__).resolve().parent
 # All that a person has written of the package, by the names that the signing service gives them.
+# The places are those in installer/macos of the source.
 WRITTEN = {
     "postinstall": "scripts/postinstall",
     "install.sh": "../install.sh",
@@ -82,8 +82,8 @@ def check_seal(folder, certificate):
         raise Differs(f"the seal does not belong to iogrid-signed.json: {done.stderr.strip()[-300:]}")
 
 
-def main(folder, ordered):
-    folder = Path(folder)
+def main(folder, source, ordered):
+    folder, macos = Path(folder), Path(source, "installer/macos")
     package = (folder / "iogrid-signed.pkg").read_bytes()
     if not re.fullmatch("[0-9a-f]{64}", ordered):
         raise Differs("say the SHA-256 that the log of the signing service has: 64 digits and small letters")
@@ -92,9 +92,9 @@ def main(folder, ordered):
     packed, table = table_of(package)
     check_seal(folder, certificate_of(table))
 
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=MACOS, capture_output=True, text=True, check=True)
-    files = {name: sha256((MACOS / path).read_bytes()) for name, path in WRITTEN.items()}
-    files["Distribution.js"] = sha256(script_of(MACOS / "distribution.xml"))
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=macos, capture_output=True, text=True, check=True)
+    files = {name: sha256((macos / path).read_bytes()) for name, path in WRITTEN.items()}
+    files["Distribution.js"] = sha256(script_of(macos / "distribution.xml"))
     ours = {
         "commit": commit.stdout.strip(),
         "package_sha256": sha256((folder / "iogrid-unsigned.pkg").read_bytes()),

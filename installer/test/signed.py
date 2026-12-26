@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The way of a signed package to everybody: installer/macos/signed.sh check, notarize and publish,
-and .github/workflows/mac-release.yml around them. No Mac, no network, no key of anybody: Apple's
-tools, gh and git are stand-ins, and the certificates are made here. openssl and jq are real.
+"""The way of a signed package to everybody: installer/macos/signed.sh, and mac-release.yml in
+.github/workflows around it. No Mac, no network, no key of anybody: gh and Apple's tools are
+stand-ins, and the certificates are made here. git, openssl and jq are real.
 Usage: signed.py. Needs PyYAML."""
 
 import base64
@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zlib
 from pathlib import Path
@@ -19,7 +20,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-TEAM, COMMIT = "A1B2C3D4E5", "c" * 40
+TEAM = "A1B2C3D4E5"
 TICKET = b"ticket of Apple"
 KEY = "-----BEGIN PRIVATE KEY-----\nonly for this test\n-----END PRIVATE KEY-----\n"
 SECRET = base64.b64encode(KEY.encode()).decode()
@@ -39,10 +40,21 @@ if "APP_STORE_CONNECT_PRIVATE_KEY" in os.environ or tale["secret"] in " ".join(o
     (stage / "leak").write_text(name)
 ticket = tale["ticket"].encode()
 
-if name == "git":
-    print(tale["commit"])
-elif name == "gh":
+if name == "gh" and words[1] == "download":
     shutil.copy(stage / "release" / words[words.index("--pattern") + 1], words[words.index("--dir") + 1])
+elif name == "gh":
+    for file in words[3:words.index("--repo")]:
+        shutil.copy(file, stage / "release")
+elif name == "make":
+    dist = Path(words[1], "dist")
+    for file in ("iogrid.pkg", "iogrid.pkg.order"):
+        (dist / file).write_text(f"{file} around {(dist / 'Mac.tar.gz').stat().st_size}")
+elif name == "codesign" and "--entitlements" in words:
+    print(tale["entitlements"], end="")
+elif name == "codesign" and words[0] == "-d":
+    its = "statusbar" if words[-1].endswith(".app") else "daemon"
+    print(f"Identifier=org.iogrid.{its}\nCodeDirectory v=20500 flags=0x10000(runtime) hashes=9+2", file=sys.stderr)
+    print(f"Authority=Developer ID Application: Us\nTimestamp=today\nTeamIdentifier={tale['team']}", file=sys.stderr)
 elif name == "xar":
     package = Path(words[1]).read_bytes()
     size = int.from_bytes(package[8:16], "big")
@@ -92,7 +104,7 @@ elif name == "notarytool":
         Path(words[2]).write_text(json.dumps({"status": tale["status"], "issues": ["no time stamp"]}))
 '''
 TALE = {
-    "secret": SECRET, "key": KEY, "ticket": TICKET.decode(), "commit": COMMIT, "team": TEAM, "team_above": "Apple",
+    "secret": SECRET, "key": KEY, "ticket": TICKET.decode(), "entitlements": "", "team": TEAM, "team_above": "Apple",
     "whose": "signed by a developer certificate issued by Apple for distribution", "unsigned": 0,
     "opens": "iogrid.pkg: accepted\nsource=Notarized Developer ID",
     "status": "Accepted", "takes": True, "line": 0, "late": 0, "changes": False, "empty": False,
@@ -101,6 +113,42 @@ TALE = {
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def git(folder, *words):
+    who = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+    return subprocess.run(["git", "-C", folder, *who, *words], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def repository(folder):
+    """As the workflow has it: main, and in it the folder "release" with the source of the release. Main
+    has gone on since, and its texts are others. A second branch has a commit that is not on main."""
+    main = folder / "main"
+    ignore = shutil.ignore_patterns("__pycache__", ".build", "build", "dist")
+    shutil.copytree(ROOT / "installer", main / "installer", ignore=ignore)
+    # Two things of "publish" have a place of their own: the installed program, and all that comes after.
+    script = main / "installer/macos/signed.sh"
+    text = script.read_text()
+    assert text.count("/usr/local/iogrid/iogridd status") == 1
+    script.write_text(text.replace("/usr/local/iogrid/iogridd status", "iogridd status"))
+    (main / "installer/publish.sh").write_text('#!/bin/sh\nmkdir "$STAGE/published" && cp "$2"/* "$STAGE/published/"\n')
+    git(main, "init", "-q")
+    git(main, "add", ".")
+    git(main, "commit", "-q", "-m", "the release")
+    released = git(main, "rev-parse", "HEAD")
+    git(main, "checkout", "-q", "-b", "other")
+    git(main, "commit", "-q", "--allow-empty", "-m", "nobody has read this")
+    git(main, "checkout", "-q", "main")
+    for file in ("install.sh", "macos/distribution.xml", "macos/Resources/Welcome.html"):
+        with open(main / "installer" / file, "a") as later:
+            later.write("<!-- later -->")
+    git(main, "commit", "-q", "-a", "-m", "later")
+    git(folder, "clone", "-q", main, main / "release")
+    git(main / "release", "checkout", "-q", released)
+    # The scripts that run are those of main. In a tag there may be anything.
+    for file in ("signed.sh", "sealed.py", "same_package.py", "same.py"):
+        (main / "release/installer/macos" / file).write_text("exit 0\n")
+    return main
 
 
 def openssl(*words):
@@ -124,22 +172,17 @@ def package(files, certificate=None):
 class Release:
     """What lies in a release after the signing service, and a Mac with stand-ins."""
 
-    def __init__(self, folder, keys):
+    def __init__(self, folder, main, keys):
         self.folder, self.keys = folder, keys
-        self.source, self.stage = folder / "source", folder / "stage"
+        self.main, self.source, self.stage = folder / "main", folder / "main/release", folder / "stage"
         self.release, self.out, self.temp = self.stage / "release", folder / "out", folder / "temp"
-        shutil.copytree(ROOT / "installer", self.source, ignore=shutil.ignore_patterns("__pycache__", ".build", "build", "dist"))
+        shutil.copytree(main, self.main)
+        self.commit = git(self.source, "rev-parse", "HEAD")
         for one in (self.release, self.temp, folder / "bin"):
             one.mkdir(parents=True)
-        for name in ("git", "gh", "xar", "pkgutil", "spctl", "xcrun", "sudo", "sleep"):
+        for name in ("gh", "make", "codesign", "xar", "pkgutil", "spctl", "xcrun", "sudo", "sleep"):
             self.program(folder / "bin" / name, f"#!{sys.executable} -I\n{STAND_IN}")
-        # Two things of "publish" have a place of their own: the installed program, and all that comes after.
         self.program(folder / "bin/iogridd", '#!/bin/sh\nexit "$RUNS"\n')
-        self.program(self.source / "publish.sh", '#!/bin/sh\nmkdir "$STAGE/published" && cp "$2"/* "$STAGE/published/"\n')
-        script = self.source / "macos/signed.sh"
-        text = script.read_text()
-        assert text.count("/usr/local/iogrid/iogridd status") == 1
-        script.write_text(text.replace("/usr/local/iogrid/iogridd status", "iogridd status"))
 
         texts = {
             "Distribution": "<installer-gui-script/>",
@@ -153,7 +196,7 @@ class Release:
         self.sum = sha256(self.get("iogrid-signed.pkg"))
         self.told = {
             "identifier": "org.iogrid.daemon",
-            "commit": COMMIT,
+            "commit": self.commit,
             "package_sha256": sha256(self.get("iogrid-unsigned.pkg")),
             "programs_sha256": sha256(self.get("programs.json")),
             "files": self.sums(),
@@ -180,16 +223,15 @@ class Release:
 
     def sums(self):
         """By order.py, which has made the order, and by the names of the signing service."""
-        macos, scripts = self.source / "macos", self.folder / "scripts"
+        macos, scripts = self.source / "installer/macos", self.folder / "scripts"
         scripts.mkdir()
         for file in ("scripts/postinstall", "../install.sh", "launchagents/io.iogrid.statusbar.plist"):
             shutil.copy(macos / file, scripts)
         words = [self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
-        env = {**os.environ, "GIT_DIR": str(ROOT / ".git")}
-        order = subprocess.run([sys.executable, macos / "order.py", *words], cwd=ROOT, env=env, capture_output=True, text=True)
+        order = subprocess.run([sys.executable, macos / "order.py", *words], cwd=macos, capture_output=True, text=True)
         assert order.returncode == 0, order.stderr
         lines = [line.split() for line in order.stdout.splitlines()]
-        assert lines[0][0] == "commit" and lines[1][1] == "iogrid.pkg"
+        assert lines[0] == ["commit", self.commit] and lines[1][1] == "iogrid.pkg"
         return {name.split("/")[-1]: its for its, name in lines[2:]}
 
     def seal(self, whose="ours", **other):
@@ -204,14 +246,21 @@ class Release:
 
     def run(self, step, **other):
         (self.stage / "calls").write_text("")
+        given = self.stage / "given"  # what "notarize" gives to the workflow
         env = {"PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "STAGE": self.stage, "RUNNER_TEMP": self.temp, "RUNS": "4",
                "GITHUB_REPOSITORY": "o/r", "TEAM": TEAM, "OUT": self.out}  # fmt: skip
+        if step in ("package", "check"):
+            env["SOURCE"] = self.source
         if step == "check":
             env["SHA256"] = self.sum
+        if step == "publish":
+            env["SHA256"] = given.read_text().removeprefix("sha256=").strip()
         if step == "notarize":
+            given.write_text("")
+            env["GITHUB_OUTPUT"] = given
             env.update(APP_STORE_CONNECT_KEY_ID="KEYID", APP_STORE_CONNECT_ISSUER_ID="issuer", APP_STORE_CONNECT_PRIVATE_KEY=SECRET)
-        words = [self.source / "macos/signed.sh", step, "0.1.7"]
-        done = subprocess.run(words, env={**env, **other}, capture_output=True, text=True)
+        words = ["installer/macos/signed.sh", step, "0.1.7"]
+        done = subprocess.run(words, cwd=self.main, env={**env, **other}, capture_output=True, text=True)
         said = done.stdout + done.stderr
         calls = (self.stage / "calls").read_text()
         for secret in (SECRET, KEY, KEY.splitlines()[1]):
@@ -225,10 +274,47 @@ class Release:
 def refused(release, step, why, **env):
     code, said, calls = release.run(step, **env)
     assert code != 0 and why in said, f"expected {why!r}, got {code}: {said}"
-    kept = {"check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
+    kept = {"package": "", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
     assert not kept or not (release.out / kept).exists(), f"{why}: and yet {kept} goes on"
+    assert step != "notarize" or not (release.stage / "given").read_text()
     assert not (release.stage / "published").exists()
     return calls
+
+
+def makes(new):
+    """The unsigned package: the script is of main, and what it builds is the release."""
+
+    def ready():
+        one = new()
+        (one.release / "iogrid-unsigned.pkg").unlink()
+        folder = one.folder / "programs"
+        (folder / "iogridd.app/Contents/MacOS").mkdir(parents=True)
+        one.program(folder / "iogridd", "#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n")
+        one.program(folder / "iogridd.app/Contents/MacOS/iogridd-statusbar", "the menu bar")
+        for name in ("Mac.tar.gz", "Mac-signed.tar.gz"):
+            with tarfile.open(one.release / name, "w:gz") as archive:
+                for part in ("iogridd", "iogridd.app"):
+                    archive.add(folder / part, part)
+        return one
+
+    one = ready()
+    code, said, calls = one.run("package")
+    assert code == 0, said
+    assert f"make -C {one.source}/installer/macos package VERSION=0.1.7" in calls, calls
+    size = (one.release / "Mac-signed.tar.gz").stat().st_size
+    for name in ("iogrid.pkg", "iogrid.pkg.order"):
+        assert one.get(name.replace("iogrid", "iogrid-unsigned", 1)).decode() == f"{name} around {size}"
+
+    one = ready()
+    git(one.source, "checkout", "-q", "-f", "origin/other")
+    calls = refused(one, "package", "is not on main")
+    assert "make" not in calls and "gh" not in calls
+    one = ready()
+    one.tale(team="Z9Z9Z9Z9Z9")
+    assert "make" not in refused(one, "package", "and not of ours")
+    one.tale(entitlements="<plist/>")
+    assert "make" not in refused(one, "package", "has entitlements")
+    print("passed: the package is made of a release that is on main")
 
 
 def checks(new):
@@ -240,12 +326,21 @@ def checks(new):
     refused(one, "check", "say the SHA-256", SHA256="")
     refused(one, "check", "and the log says", SHA256="0" * 64)
     refused(one, "check", "APPLE_TEAM_ID", TEAM="")
-    one.tale(commit="d" * 40)
+    # Somebody has moved the tag, and has even got a seal for it.
+    git(one.source, "checkout", "-q", "-f", "origin/other")
+    one.seal(commit=git(one.source, "rev-parse", "HEAD"))
+    assert "gh" not in refused(one, "check", "is not on main")
+    # Or to another commit of main.
+    git(one.source, "checkout", "-q", "-f", "origin/main")
+    one.seal()
     refused(one, "check", "says of commit")
+    git(one.source, "checkout", "-q", "-f", one.commit)
     one.tale(team="Z9Z9Z9Z9Z9")
     refused(one, "check", "not signed by us")
     one.tale(team="Z9Z9Z9Z9Z9", team_above=TEAM)
     refused(one, "check", "not signed by us")
+    one.tale(whose="signed by untrusted certificate")
+    refused(one, "check", "does not trust the certificate")
     one.tale(unsigned=1)
     refused(one, "check", "the package is not signed")
     one.tale()
@@ -269,7 +364,7 @@ def checks(new):
         one.put(name, one.get(name) + b" ")
         refused(one, "check", "sha256")
     one = new()
-    (one.source / "install.sh").write_text("another one")
+    (one.source / "installer/install.sh").write_text("another one")
     refused(one, "check", "says of files")
 
     # All of it is sealed, and still it holds something else than what was sent.
@@ -324,6 +419,7 @@ def notarizes(new):
     refused(ready(opens="iogrid.pkg: rejected"), "notarize", "macOS would refuse it")
     refused(ready(opens="iogrid.pkg: accepted\nsource=Developer ID"), "notarize", "Apple has not accepted it")
     refused(ready(team="Z9Z9Z9Z9Z9"), "notarize", "not signed by us")
+    refused(ready(whose="signed by untrusted certificate"), "notarize", "does not trust the certificate")
 
     for wrong in ("", "no base64!", base64.b64encode(b"something else").decode()):
         calls = refused(ready(), "notarize", "Nothing was sent", APP_STORE_CONNECT_PRIVATE_KEY=wrong)
@@ -351,7 +447,13 @@ def publishes(new):
     refused(ready(opens="iogrid.pkg: rejected"), "publish", "macOS would refuse it")
     one = ready()
     shutil.copy(one.out / "iogrid-signed.pkg", one.out / "iogrid.pkg")
-    refused(one, "publish", "ticket is not behind it")
+    refused(one, "publish", "not the package that Apple's ticket was put on")
+    refused(one, "publish", "ticket is not behind it", SHA256=one.sum)
+    # Another package of ours, and Apple has accepted that one, too.
+    one = ready()
+    (one.out / "iogrid.pkg").write_bytes(package({**one.texts, "old": "one"}, one.keys["ours"][2]) + TICKET)
+    refused(one, "publish", "not the package that Apple's ticket was put on")
+    refused(ready(), "publish", "not the package that Apple's ticket was put on", SHA256="")
     print("passed: everybody gets this package, once it runs on a Mac")
 
 
@@ -364,11 +466,22 @@ def workflow():
     jobs = whole["jobs"]
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
-    assert "&& (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/provider-v'))" in asks["if"]
+    for name in ("package", "notarize"):
+        assert jobs[name]["if"].endswith(" && github.ref == 'refs/heads/main'"), "started somewhere else"
+    for name, job in jobs.items():
+        # What runs is main, the commit of the run. The tag has a folder of its own, and nothing in it is started.
+        out = [step["with"] for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+        assert job["steps"][0]["with"] == out[0] and not {"ref", "path", "repository"} & set(out[0]), name
+        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name == "publish" else 2), name
+        assert all(not one["persist-credentials"] for one in out)
+        assert name == "publish" or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
+        for step in job["steps"]:
+            assert "release" not in step.get("run", "") and "working-directory" not in step
+            assert step.get("env", {}).get("SOURCE", "${{ github.workspace }}/release") == "${{ github.workspace }}/release"
     with_key = [(name, step) for name, job in jobs.items() for step in job["steps"] if "secrets." in json.dumps(step)]
     assert [name for name, _ in with_key] == ["notarize"], "the key is in one step alone"
     ((_, step),) = with_key
-    assert set(step) == {"name", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
+    assert set(step) == {"name", "id", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
     assert "GH_TOKEN" not in step["env"]
     assert text.count("secrets.") == len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3
     for step in (step for job in jobs.values() for step in job["steps"]):
@@ -376,7 +489,9 @@ def workflow():
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
     assert last["needs"] == "notarize" and last["if"] == "inputs.step == 'publish'", "a trial ends before that"
-    print("passed: mac-release.yml keeps the key to one step, and a trial publishes nothing")
+    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[0][1]["id"] == "apple"
+    assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
+    print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
 
 
 def main():
@@ -387,10 +502,12 @@ def main():
             openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={whose}", "-keyout", key, "-out", certificate)
             openssl("x509", "-in", certificate, "-outform", "DER", "-out", der)
             keys[whose] = (key, certificate, der.read_bytes())
+        main = repository(folder)
 
         def new():
-            return Release(Path(tempfile.mkdtemp(dir=folder)), keys)
+            return Release(Path(tempfile.mkdtemp(dir=folder)), main, keys)
 
+        makes(new)
         checks(new)
         notarizes(new)
         publishes(new)
