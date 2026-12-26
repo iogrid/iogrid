@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Cpu, Boxes, ShieldCheck } from "lucide-react";
+import { OWNERS_ARE_PAID } from "@/content/products";
 
 export const metadata: Metadata = {
   title: "Welcome to iogrid",
@@ -38,7 +39,7 @@ const OPTIONS: PersonaOption[] = [
     badge: "Provider",
     title: "Share my hardware.",
     blurb:
-      "Add a Mac, Linux or Windows machine with one command. Your share of each job is recorded in $GRID; paying out is not open yet. Per-byte audit, stop anytime.",
+      `Add a Mac, Linux or Windows machine with one command. ${OWNERS_ARE_PAID} Per-byte audit, stop anytime.`,
     cta: "Add a machine",
   },
   {

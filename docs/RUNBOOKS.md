@@ -8,9 +8,9 @@ This document is the **canonical procedural catalog**. Each section is a self-co
 
 ---
 
-## 1. $GRID: nothing pays out
+## 1. $GRID: who pays out
 
-Nothing pays out tokens or money until somebody switches on what [section 10](#10-paying-the-owners-of-macs) describes: `payout-svc`, which sends the owners of Macs what they earned, with a key of its own in the Secret `payout-svc-key`. No other service holds a key that could. `billing-svc` has no payout route, no daily loop and no `settlement-worker` any more. `GET /v1/grid/balance` is gone: what the website shows is the balance of the workspace in our own ledger.
+Only `payout-svc` pays out: it sends the owners of Macs what they earned, in test GRID, with a key of its own in the Secret `payout-svc-key` ([section 10](#10-paying-the-owners-of-macs)). No other service holds a key that could, and none pays out money. `billing-svc` has no payout route, no daily loop and no `settlement-worker` any more. `GET /v1/grid/balance` is gone: what the website shows is the balance of the workspace in our own ledger.
 
 What is still there:
 
@@ -1501,7 +1501,7 @@ A replay is recorded in the stream `AUDIT` for 90 days before it is done. The re
 
 ## 10. Paying the owners of Macs
 
-An owner of a Mac earns 85 % of every charged build ([ADR 0009](./adr/0009-providers-earn.md)). `billing-svc` keeps the earnings and approves the payouts, for each owner in the rhythm `IOGRID_PAYOUT_EVERY` and never two at a time; `payout-svc` alone holds a key and sends them, in test GRID on Solana's test network. **Both are off:** `IOGRID_PAYOUTS` is `off`, and `payout-svc` has no replica. The earnings and the wallets are kept all the same, and nothing is lost by waiting.
+An owner of a Mac earns 85 % of every charged build ([ADR 0009](./adr/0009-providers-earn.md)). `billing-svc` keeps the earnings and approves the payouts, for each owner in the rhythm `IOGRID_PAYOUT_EVERY` and never two at a time; `payout-svc` alone holds a key and sends them, in test GRID on Solana's test network. Both are switched on by hand, with the steps below. Until then `IOGRID_PAYOUTS` is `off` and `payout-svc` has no replica; the earnings and the wallets are kept all the same, and nothing is lost by waiting.
 
 In this section:
 
@@ -1526,8 +1526,7 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
    sql "INSERT INTO payout_look (slot, who) VALUES (<the number>, '<your name>')"
    ```
 6. **`payout-svc`:** `replicas: 1` in its manifest. It becomes ready, its log says `the paying wallet` with the address of step 2, and no alarm stands on the first page of `admin`.
-7. **The texts.** The website still says on these pages that paying out is not open: the first page and the text below every link to it (`layout.tsx`), `/welcome`, `/providers`, `/proxy`, `/terms`, `/token` and `/account/wallets`; so do `concepts/providers`, `concepts/workloads` and `getting-started/provider-quickstart` in `docs-site`. `web/src/test/what-we-sell.test.tsx` holds the website to it. Change them with the switch, in one pull request. The owner's own page and `billing/payouts` need nothing: the page says what `billing-svc` tells it, that paying out is not open or from which amount on and how often he is paid.
-8. **`IOGRID_PAYOUTS: devnet`** in `billing-svc-config`, and restart `billing-svc`. The first payouts are approved within minutes. The proof is one of them with its transaction on the owner's page, and the same transaction in the public explorer.
+7. **`IOGRID_PAYOUTS: devnet`** in `billing-svc-config`, and restart `billing-svc`. The first payouts are approved within minutes. The proof is one of them with its transaction on the owner's page, and the same transaction in the public explorer.
 
 ### 10.2 Alarms
 
@@ -1559,7 +1558,7 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 
 - **One owner:** `POST /api/v1/admin/earnings/<user id>/stop` with `{"stopped": true, "reason": "…"}`, as an administrator. `admin` has no page for it yet. A payout that is approved and not signed comes back; a signed one goes on, since nobody can call it back. `false` lets him be paid again.
 - **All of them, at once:** `kubectl -n iogrid scale deployment/payout-svc --replicas=0`. What is signed may still count on the chain; the service finds it when it runs again.
-- **All of them, for longer:** `IOGRID_PAYOUTS: "off"` and a restart of `billing-svc`: no new payout is approved, and the owners' pages say so.
+- **All of them, for longer:** `IOGRID_PAYOUTS: "off"` and a restart of `billing-svc`: no new payout is approved, and the owners' pages say so. The public texts do not know it: `OWNERS_ARE_PAID` in `web/src/content/products.ts` and the pages that use it, `/token`, `/terms`, the README and `docs-site` say that owners are paid. `web/src/test/what-we-sell.test.tsx` holds the website to it.
 
 ### 10.4 After a restore of the database
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ALL_PRODUCTS, PRODUCTS, label } from "@/content/products";
+import { ALL_PRODUCTS, CLOSED, OWNERS_ARE_PAID, PRODUCTS, label } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { Hero } from "@/components/marketing-rich/Hero";
 import { FeatureGrid } from "@/components/marketing-rich/FeatureGrid";
@@ -21,8 +21,7 @@ export default function LandingPage() {
         subtitle={
           <>
             Share your bandwidth. See exactly what your hardware is doing in
-            real time. Your share of each job is recorded in $GRID; paying out
-            is not open yet.
+            real time. {OWNERS_ARE_PAID}
           </>
         }
         primaryCta={{ href: "/providers", label: "Become a provider" }}
@@ -34,7 +33,7 @@ export default function LandingPage() {
 
       <FeatureGrid
         title="Four networks. One mesh."
-        subtitle="One program on each machine. Today it shares bandwidth. iOS builds are in preparation, containers and GPU jobs are planned."
+        subtitle="One program on each machine. Today it shares bandwidth, and on a Mac it builds iOS apps by invitation. Containers and GPU jobs are planned."
         features={ALL_PRODUCTS.map((p) => ({ title: label(p), body: p.summary }))}
         columns={4}
       />
@@ -121,8 +120,8 @@ export default function LandingPage() {
             Add a machine with one command.
           </h2>
           <p className="mt-4 text-lead">
-            Sign in, copy the command, run it on your Mac, Linux or Windows
-            machine. The page shows the machine as soon as it is online.
+            {CLOSED} Then copy the command and run it on your Mac, Linux or
+            Windows machine. The page shows the machine as soon as it is online.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link href="/onboard" className="btn-primary">
