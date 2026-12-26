@@ -282,6 +282,20 @@ func TestIconThatIsThere(t *testing.T) {
 	second.ends(`{"last_save":1}`)
 }
 
+// The settings do not offer to erase all data. When that button does not go, the phone opens all the same.
+func TestNoEraseButton(t *testing.T) {
+	first := home(t, newPhones(t), apps(theApp))
+	if first.phone.Asks("no erasing") != "yes" {
+		t.Error("the settings have a button that erases nothing")
+	}
+	first.ends(`{"last_save":1}`)
+	other := home(t, newPhones(t), apps(theApp), func(p *madeup.Phone) { p.Say("no erasing", "fails") })
+	if !strings.Contains(other.log.String(), "the settings still offer to erase all data") {
+		t.Error("the log does not say so")
+	}
+	other.ends(`{"last_save":1}`)
+}
+
 // Its owner has set a screen lock. His phone opens at that lock, with all that it had, and he opens it with his numbers.
 func TestScreenLock(t *testing.T) {
 	service := newPhones(t)

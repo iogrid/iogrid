@@ -14,7 +14,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// WHOLE=1: the phone of its owner, which begins at its home screen with several apps.
+// WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=1 only the page of Android's settings that would
+// erase all data, in the phones that were brought along and in a new one, each opened twice.
 
 // ofOwner is what the two kinds of a whole phone have each in their own way.
 type ofOwner interface {
@@ -187,6 +188,29 @@ func (t *trial) runWhole(o ofOwner) error {
 	}
 
 	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	if g, ok := o.(interface{ noErase(*visit) }); ok && os.Getenv("SHORT") != "" {
+		for _, name := range append(brought, "a new one") {
+			fmt.Println("--- the page that would erase all data:", filepath.Base(name))
+			t.fresh()
+			if _, err := t.brought(name); err != nil {
+				return err
+			}
+			for i := range 2 {
+				v, err := opens(keeper, second)
+				if err != nil {
+					return err
+				}
+				g.noErase(v)
+				if name == "a new one" && i == 0 {
+					finds(v, "a new phone is empty", "sign-in", "NEW", "touches", "0", "shared", "NEW")
+				} else {
+					finds(v, "the app finds all again")
+				}
+				t.verdict(v.close() == nil, "it is closed and saved")
+			}
+		}
+		return t.newest("phone.data")
+	}
 	for _, name := range brought {
 		if there, err := t.brought(name); err != nil || !there {
 			t.verdict(false, "the phone of another machine: %v", err)
@@ -335,11 +359,7 @@ func (t *trial) runWhole(o ofOwner) error {
 		if one.is != nil {
 			fmt.Println("  the phone says of it now:", one.is())
 		}
-		if one.last { // whatever became of the data, the phone has to go on
-			t.verdict(v.entered(o), "his app opens, and has found %v", found(v.says()))
-		} else {
-			finds(v, "the app finds all again", "touches", touches, "left", touches, "version", version)
-		}
+		finds(v, "the app finds all again", "touches", touches, "left", touches, "version", version)
 		if err := v.close(); err != nil {
 			return err
 		}
@@ -356,5 +376,4 @@ type oneSwitch struct {
 	more   bool         // in the next opening his list has a new app, and the next version of the other one
 	first  func(*visit) // as begins, in the next opening
 	is     func() string
-	last   bool // his data may be gone with it
 }

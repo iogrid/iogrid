@@ -673,6 +673,7 @@ func TestStayTrial(t *testing.T) {
 	withVideo(t)
 	t.Run("locked", func(t *testing.T) { stayTrial(t, "the first Mac", "another one") })
 	t.Run("whole", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1") })
+	t.Run("short", func(t *testing.T) { stayTrial(t, "the first Mac", "another one", "WHOLE=1", "SHORT=1") })
 }
 
 func stayTrial(t *testing.T, first, another string, more ...string) {

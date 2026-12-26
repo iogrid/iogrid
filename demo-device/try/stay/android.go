@@ -172,6 +172,21 @@ func opensSetting(t *trial, what, order string) {
 	_, _ = adb("shell", "input keyevent HOME")
 }
 
+// noErase looks at the page of the settings that would erase all data. It would erase nothing, so it may not offer it.
+func (g *green) noErase(v *visit) {
+	_, err := inRoot("am start -n 'com.android.settings/.Settings$FactoryResetActivity'")
+	var said string
+	says := soon(15*time.Second, func() bool { said, _ = onGlass(); return strings.Contains(said, "not available for this user") })
+	g.shot("the-page-that-would-erase-all")
+	button := strings.Contains(strings.ToLower(said), `text="erase all data"`)
+	g.t.verdict(err == nil && says && !button, "the settings say that this phone cannot be erased: %v, and have a button for it: %v (%v)", says, button, err)
+	if !says {
+		v.say("on the glass: %.1500s", said)
+	}
+	_, _ = adb("shell", "input keyevent HOME")
+	time.Sleep(time.Second)
+}
+
 // lock is what Android says of it.
 func (g *green) lock() string {
 	said, err := adb("shell", "dumpsys lock_settings | grep -i 'credential *type'")
@@ -274,9 +289,9 @@ func (g *green) switches() []oneSwitch {
 				g.shot("the-letters-are-typed")
 				v.send(`{"t":"key","key":"enter"}`)
 			})},
-		{what: "he erases all data", fresh: true, last: true, does: func(v *visit) error {
-			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground")
-			v.say("the phone goes off with it: %v", soon(30*time.Second, func() bool { said, err := adb("shell", "true"); return err != nil || said != "" }))
+		{what: "he wants to erase all data, and the settings say that this phone cannot", fresh: true, first: g.noErase, does: func(v *visit) error {
+			g.noErase(v)
+			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground") // as that button, if there were one
 			return err
 		}},
 	}

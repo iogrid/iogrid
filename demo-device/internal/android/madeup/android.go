@@ -237,6 +237,8 @@ func shell(script string, root bool) error {
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
 			err = say("runs", "")
+		case line == "am start -n 'com.android.settings/.Settings$FactoryResetActivity'":
+			err = say("page of the lock", "erase")
 		case line == "am start -n com.android.settings/.password.ChooseLockGeneric":
 			err = errors.Join(say("page of the lock", "numbers"), say("numbers", ""))
 		case what == "am start -n":
@@ -268,6 +270,11 @@ func shell(script string, root bool) error {
 			for _, name := range slices.Concat([]string{"android"}, names("-3"), names("-s"), strings.Fields(asks("off"))) {
 				fmt.Println("package:" + name)
 			}
+		case line == "pm set-user-restriction no_factory_reset 1":
+			if !root || asks("no erasing") == "fails" {
+				return errors.New("java.lang.SecurityException: You need MANAGE_USERS permission")
+			}
+			err = say("no erasing", "yes")
 		case strings.HasPrefix(what, "pm default-state"):
 			err = say("off", strings.Join(slices.DeleteFunc(strings.Fields(asks("off")), func(one string) bool { return one == last }), " "))
 		case words[0] == "sha256sum":
@@ -327,6 +334,8 @@ func shell(script string, root bool) error {
 				err = say("under the finger", keeper+"/.Main")
 			case "list":
 				fmt.Println(`<node index="0" text="None" resource-id="android:id/title" bounds="[32,300][240,380]" />`)
+			case "erase":
+				fmt.Println(map[bool]string{true: `<node text="Factory reset is not available for this user" />`, false: `<node text="Erase all data" />`}[asks("no erasing") == "yes"])
 			case "sure":
 				fmt.Println(`<node index="0" text="Delete" resource-id="android:id/button1" bounds="[400,700][640,780]" />`)
 			}
@@ -338,7 +347,7 @@ func shell(script string, root bool) error {
 		case line == "settings put global adb_enabled 0":
 			err = say("adb is off", "yes")
 		case line == "input keyevent HOME":
-			err = start(homeOf())
+			err = errors.Join(say("page of the lock", ""), start(homeOf()))
 		case strings.HasPrefix(line, "am get-started-user-state 0"):
 			fmt.Println(map[bool]string{true: "RUNNING_LOCKED", false: "RUNNING_UNLOCKED"}[shut()])
 		case strings.HasPrefix(line, "locksettings set-pin "), strings.HasPrefix(line, "locksettings set-password "):
