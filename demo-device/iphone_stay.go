@@ -211,9 +211,11 @@ func move(from, to string) error {
 // toRest is for an app that leaves the glass, toListen for iOS's log to begin, and toGoOff for iOS to end. That needs 4 s. Others in tests.
 var toRest, toListen, toGoOff = time.Minute, 10 * time.Second, 20 * time.Second
 
-// toWriteDown is for its keeper of settings while the phone is used, where nobody notices, and atTheEnd when the phone ends. On a real Mac it
-// needed 1.5 s at most, but one that iOS had started only 5 s before was still there after 2 s. Others in tests.
-var toWriteDown, atTheEnd = 5 * time.Second, 30 * time.Second
+// What an app gives to UserDefaults is in the memory of one program of iOS first. By itself that writes it down up to 14 s later (measured), so
+// before a save in use the phone rests for forSettings. When the phone ends that program is told to end, which makes it write at once: on real
+// Macs within 7 s, and atTheEnd is for that. Never while an app runs: on a busy Mac the setting of 12 s before was not on the disk after it.
+// Others in tests.
+var forSettings, atTheEnd = 30 * time.Second, 30 * time.Second
 
 // resting is what iOS writes into its log when it puts an app to rest.
 const resting = `process == "runningboardd" AND eventMessage ENDSWITH "Suspending task."`
@@ -302,7 +304,7 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 	if stands > longStand {
 		return keep.Head{}, errStandsLong
 	}
-	head, err := p.takeRunning(ctx, file, most, func(ctx context.Context) { p.writesDown(ctx, toWriteDown) }, stands)
+	head, err := p.takeRunning(ctx, file, most, stands)
 	if errors.Is(err, errStandsLong) {
 		p.keeps.stands = 2 * stands
 	}
@@ -311,10 +313,10 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 
 // takeAtOnce is for a stop signal. Nobody looks at the phone any more, and nobody says how much time there is: so it waits for nothing.
 func (p *phone) takeAtOnce(ctx context.Context, file string, most int64) (keep.Head, error) {
-	return p.takeRunning(ctx, file, most, func(context.Context) {}, time.Minute)
+	return p.takeRunning(ctx, file, most, time.Minute)
 }
 
-func (p *phone) takeRunning(ctx context.Context, file string, most int64, before func(context.Context), stands time.Duration) (keep.Head, error) {
+func (p *phone) takeRunning(ctx context.Context, file string, most int64, stands time.Duration) (keep.Head, error) {
 	to, err := os.MkdirTemp(p.keeps.work, "phone.copy-")
 	if err != nil {
 		return keep.Head{}, err
@@ -326,7 +328,6 @@ func (p *phone) takeRunning(ctx context.Context, file string, most int64, before
 	}()
 	var stood time.Duration
 	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func(context.Context) error) error {
-		before(ctx)
 		still, err := p.stop(ctx)
 		if err != nil {
 			return err
@@ -427,7 +428,7 @@ func ends(all []process, which func(command string) bool) (n int) {
 	return n
 }
 
-// keepsSettings is iOS's own keeper of settings. What an app gives to UserDefaults is in its memory only, for some seconds.
+// keepsSettings is iOS's own keeper of settings.
 func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
 
 // writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.

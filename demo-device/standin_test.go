@@ -52,7 +52,7 @@ func TestMain(m *testing.M) {
 	}
 	if folder := os.Getenv("AS_DEMO_IPHONE"); folder != "" {
 		launchdFolder, besides = folder, "swift"
-		toWrite, toLearn, soon, toArrive = 0, 0, 0, 0
+		toWrite, toLearn, soon, toArrive, forSettings = 0, 0, 0, 0, 2*time.Second
 		main()
 		os.Exit(0)
 	}

@@ -44,6 +44,8 @@ func (g *green) says() string {
 
 func (g *green) wants(string) map[string]string { return nil }
 
+func (g *green) settles(int) {} // Android keeps nothing of this app in the memory of another program
+
 // The phone of its owner.
 
 func (g *green) names() (keeper, second string) { return "org.iogrid.keeper", "org.iogrid.probe" }

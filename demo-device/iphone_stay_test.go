@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,10 +35,10 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	rest, listen, short, long, down, end := toRest, toListen, shortStand, longStand, toWriteDown, atTheEnd
-	toRest = 5 * time.Second
+	rest, listen, short, long, settings, end := toRest, toListen, shortStand, longStand, forSettings, atTheEnd
+	toRest, forSettings = 5*time.Second, 0
 	t.Cleanup(func() {
-		toRest, toListen, shortStand, longStand, toWriteDown, atTheEnd = rest, listen, short, long, down, end
+		toRest, toListen, shortStand, longStand, forSettings, atTheEnd = rest, listen, short, long, settings, end
 	})
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	service := newPhones(t)
@@ -244,6 +245,7 @@ func TestIPhoneInUse(t *testing.T) {
 	t.Setenv("STAND_IN_BUSY", "yes")
 	service := newIPhones(t)
 	service.Every = 1
+	forSettings = 1500 * time.Millisecond // the made-up iOS writes them down after 0.9 s
 	o := opensIPhone(t, service).opened()
 	was := o.app()
 	number := func(all []string, name string) int {
@@ -268,6 +270,8 @@ func TestIPhoneInUse(t *testing.T) {
 		stood <- false
 	}()
 	for i := range 3 {
+		setting := fmt.Sprintf("made-by-touch-%d", i+1)
+		must(t, o.sets(setting))
 		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 		for end := time.Now().Add(10 * time.Second); len(service.Versions()) == i && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		}
@@ -279,8 +283,8 @@ func TestIPhoneInUse(t *testing.T) {
 		if a < 2 || a != b && a != b+1 {
 			t.Errorf("the copy is not of one moment: %d in the app's folder and %d in the shared one", a, b)
 		}
-		// iOS had it in its memory only, until it was asked to write it down.
-		if !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist of-"+was.id) {
+		// iOS had it in its memory only at first.
+		if !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist "+setting) {
 			t.Errorf("save %d has not the setting that the app has made: %q", i+1, all)
 		}
 		now, err := os.ReadFile(filepath.Join(o.home(), "Documents/count"))
@@ -300,6 +304,9 @@ func TestIPhoneInUse(t *testing.T) {
 		if s := stateOf(one.pid); s == "T" {
 			t.Errorf("it stands still: %s", one.command)
 		}
+	}
+	if strings.Contains(o.log.String(), "written the settings") {
+		t.Error("iOS's keeper of settings was ended while the app runs")
 	}
 	if o.times("xcrun simctl shutdown") != 0 || !strings.Contains(o.log.String(), "the phone stood still for 0.") {
 		t.Error("the phone was ended for it, or nothing is said")
@@ -497,22 +504,67 @@ func TestIPhoneStopSignal(t *testing.T) {
 	}
 }
 
+// Somebody plays without a pause: the phone is saved all the same, and once more when he lets go, for what may have been missing.
+func TestIPhoneNeverRests(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	forSettings = 1500 * time.Millisecond
+	o := opensIPhone(t, service).opened()
+	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
+	for end := time.Now().Add(15 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		o.send(`{"t":"touch","phase":"move","x":0.5,"y":0.25,"id":0}`)
+	}
+	must(t, o.sets("made-while-he-plays"))
+	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 1 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if n := len(service.Versions()); n != 2 {
+		t.Fatalf("%d versions", n)
+	}
+	if all := inside(t, service.Versions()[1].Package, "group.shop"); !slices.Contains(all, "home/Library/Preferences/com.example.shop.plist made-while-he-plays") {
+		t.Errorf("the setting is missing: %q", all)
+	}
+	o.ends(`{"last_save":3}`)
+}
+
+// He plays without a pause and lets go when the save begins: nothing is touched after it, and the next one has what this one may lack.
+func TestLetsGoWhenSaved(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	address, phoneKey := service.Open()
+	k, err := newStay(address, phoneKey, t.TempDir(), nil)
+	must(t, err)
+	k.log, k.rest = t.Logf, 300*time.Millisecond
+	must(t, k.Begin(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	var saves atomic.Int32
+	plays := make(chan struct{})
+	go func() {
+		defer close(plays)
+		for ; saves.Load() == 0 && ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
+			k.touched()
+		}
+	}()
+	k.inUse(ctx, func(_ context.Context, file string, _ int64) (keep.Head, error) {
+		saves.Add(1)
+		return keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, os.WriteFile(file, []byte("a package"), 0o600)
+	})
+	<-plays
+	if n := saves.Load(); n != 2 {
+		t.Errorf("%d saves", n)
+	}
+}
+
 // iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
 func TestIPhoneSlowSettings(t *testing.T) {
 	service := newIPhones(t)
-	service.Every = 1
-	toWriteDown, atTheEnd = 100*time.Millisecond, 200*time.Millisecond
+	atTheEnd = 200 * time.Millisecond
 	t.Setenv("STAND_IN_SETTINGS", "slow")
 	o := opensIPhone(t, service).opened()
-	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
-	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
 	const said = "the settings of the last seconds may not be in this save"
-	if len(service.Versions()) != 1 || strings.Count(o.log.String(), said) != 1 {
-		t.Errorf("%d versions", len(service.Versions()))
-	}
-	o.ends(`{"last_save":2}`)
-	if strings.Count(o.log.String(), said) != 2 || o.times("xcrun simctl shutdown") != 1 {
+	o.ends(`{"last_save":1}`)
+	if strings.Count(o.log.String(), said) != 1 || o.times("xcrun simctl shutdown") != 1 {
 		t.Error("nobody says that the end may lack settings, or the phone does not end")
 	}
 }
@@ -529,8 +581,8 @@ func TestIPhoneShortStand(t *testing.T) {
 		for end := time.Now().Add(10 * time.Second); strings.Count(o.log.String(), said) < times && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		}
 	}
-	if n, looks := strings.Count(o.log.String(), said), o.times("ps "); n < 4 || looks != 6 {
-		t.Errorf("it is said %d times, and the phone was stopped %d times", n, looks/3)
+	if n, looks := strings.Count(o.log.String(), said), o.times("ps "); n < 4 || looks != 4 {
+		t.Errorf("it is said %d times, and the phone was stopped %d times", n, looks/2)
 	}
 	its, _ := o.ofPhone()
 	if slices.ContainsFunc(its, func(one process) bool { return stateOf(one.pid) == "T" }) {
@@ -782,7 +834,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
 		cmd := exec.Command(try, apps, out, self(t))
 		cmd.Dir = out
-		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAY_APP=com.example.shop", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
 		if name == "another one" { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
 			cmd.Env = append(cmd.Env, "STAND_IN_BOOTS=45s", "SHORT=1")
 		}

@@ -211,6 +211,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 	var keeps *belongings
 	if d.kept != nil {
 		keeps = &belongings{work: d.work, log: d.log}
+		d.kept.rest = forSettings
 		beside.Go(func() { came <- d.comesBack(ctx, keeps, p.system) })
 	} else {
 		came <- nil
