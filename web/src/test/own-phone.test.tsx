@@ -86,6 +86,9 @@ const picture = async (hello: object = {}) => {
 };
 const closed = vi.fn();
 
+// Some of these press thirty buttons one after another, or wait through minutes: on a busy machine that is more than 5 seconds.
+vi.setConfig({ testTimeout: 20_000 });
+
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
