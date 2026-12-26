@@ -1056,10 +1056,16 @@ test("a customer sends GRID from his balance to his wallet, and the balance is r
   await expect(page.getByTestId("available")).toHaveText("100 GRID");
   await expect(newest(page)).toContainText("Your wallet cannot take the token");
 
-  // All of it, and it arrives.
+  // All of it. The answer gets lost on its way back, and the page finds out by itself. It arrives.
+  await page.route("**/api/v1/customer/billing/sends", async (route) => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
   await open.click();
   await card.getByRole("button", { name: "All of it" }).click();
   await card.getByRole("button", { name: "Send 100 GRID" }).click();
+  await expect(card).toContainText(`100 GRID on the way to your wallet that ends in ${his.last}.`);
+  await expect(card.getByRole("textbox")).toHaveCount(0);
   await expect(page.getByTestId("available")).toHaveText("0 GRID");
   const sent = await underway();
   expect(String(sent.amount)).toBe("100000000000");

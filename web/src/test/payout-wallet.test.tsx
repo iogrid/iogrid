@@ -113,6 +113,12 @@ describe("the wallet an owner is paid to", () => {
     expect(await button("Connect my Ping wallet")).toBeVisible();
     cleanup();
 
+    // Any wallet can be disconnected, with a word of Ping or without.
+    show(wallet());
+    expect(await button(/^Disconnect/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Ping/ })).toBeNull();
+    cleanup();
+
     // Without a wallet before it, Undo and Disconnect would be the same.
     show(waits({ ping: true }));
     expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
@@ -142,14 +148,16 @@ describe("the wallet an owner is paid to", () => {
     expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
   });
 
-  it("says before he presses Undo that he then has no wallet", async () => {
+  it("disconnects a new wallet that has none before it", async () => {
     connected(FIRST);
     post.mockResolvedValue(none);
     show(waits({ id: "w-2", address: SECOND }));
     expect(await button(/^Use 7cVf/)).toBeVisible(); // it does not come back by itself
-    await press("Undo, you then have no wallet");
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    await press(/^Disconnect/);
     expect(await screen.findByText(/^None yet/)).toBeVisible();
-    expect(toastSuccess).toHaveBeenCalledWith("You have no wallet now.");
+    expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "w-2" });
+    expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toBeVisible();
   });
 
   it("asks him to sign in again when his sign-in is too old, and brings him back", async () => {

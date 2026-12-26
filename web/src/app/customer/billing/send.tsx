@@ -17,6 +17,8 @@ const AGAIN = 3_000;
 const SELDOM = 30_000;
 /** After so long without a key we say what is wrong with an amount. */
 const TYPED = 600;
+/** For so long a transfer is expected to be under way, in milliseconds. */
+const USUAL = 5 * 60_000;
 
 /**
  * Sends tokens from the balance to the wallet that is connected (ADR 0004, section 9). They leave
@@ -48,6 +50,9 @@ export function SendToWallet({
   const opener = React.useRef<HTMLButtonElement>(null);
   // What he did last on this page: the element that he pressed is gone, and he goes on here.
   const did = React.useRef<"sent" | "closed" | "">("");
+  // The presses of which nobody knows yet what became, by their amount. One more press, also after
+  // Cancel, is the same transfer until the ledger has said what became of it.
+  const pressed = React.useRef(new Map<string, string>());
   const tell = React.useRef(moved);
   tell.current = moved;
 
@@ -64,7 +69,17 @@ export function SendToWallet({
           setSilent(false);
           setNow(next);
           more = next.last?.state === "on_its_way";
-          if (more) setWatched(next.last!.id);
+          const lost = [...pressed.current].find(([, id]) => id === next.last?.id);
+          if (more || lost) setWatched(next.last!.id);
+          if (lost) {
+            // It has arrived there, and only the answer was lost: he must not press once more.
+            pressed.current.delete(lost[0]);
+            did.current = "sent";
+            setOpen(false);
+            tell.current();
+          } else if (pressed.current.size > 0 && wait < SELDOM) {
+            more = true; // it may still arrive there
+          }
         } catch (e) {
           if (gone) return;
           more = !(e instanceof ApiError && e.status < 500);
@@ -115,6 +130,7 @@ export function SendToWallet({
           workspace={workspace}
           wallet={wallet}
           now={now}
+          pressed={pressed.current}
           onSent={(sent) => {
             did.current = "sent";
             setOpen(false);
@@ -151,7 +167,11 @@ function became(s: Send): string {
     case "came_back":
       return `did not arrive and went back to your balance${s.reason ? `: ${s.reason}` : ""}.`;
     default:
-      return `on the way to your wallet that ends in ${s.ends_in}. That takes a minute or two.`;
+      return `on the way to your wallet that ends in ${s.ends_in}. ${
+        Date.now() - Date.parse(s.at) < USUAL
+          ? "That takes a minute or two."
+          : "It takes longer than usual. Nothing is lost: it arrives, or it goes back to your balance."
+      }`;
   }
 }
 
@@ -186,6 +206,7 @@ function Form({
   workspace,
   wallet,
   now,
+  pressed,
   onSent,
   onOther,
   onCancel,
@@ -193,14 +214,13 @@ function Form({
   workspace: string;
   wallet: PayoutWallet;
   now: Sending;
+  /** The ids of the presses without an answer, by workspace and amount. */
+  pressed: Map<string, string>;
   onSent: (sent: Send) => void;
-  /** What he can send is not what stands here any more. */
+  /** What he can send may be another amount now, or his press has arrived after all. */
   onOther: () => void;
   onCancel: () => void;
 }) {
-  // Kept until there is an answer: a second press, or one more try after a lost connection, is
-  // the same transfer. Another amount is another one.
-  const press = React.useRef<{ id: string; amount: string } | null>(null);
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -237,19 +257,25 @@ function Form({
       field.current?.focus();
       return;
     }
-    if (press.current?.amount !== amount) press.current = { id: crypto.randomUUID(), amount };
+    // Another amount is another transfer.
+    const press = `${workspace} ${amount}`;
+    const id = pressed.get(press) ?? crypto.randomUUID();
+    pressed.set(press, id);
     setBusy(true);
     setError("");
     try {
-      onSent(await browserApi().post<Send>(PATH, { id: press.current.id, workspace_id: workspace, amount, wallet: wallet.id }));
+      const sent = await browserApi().post<Send>(PATH, { id, workspace_id: workspace, amount, wallet: wallet.id });
+      pressed.delete(press);
+      onSent(sent);
     } catch (err) {
       setBusy(false);
       if (!(err instanceof ApiError) || err.status >= 500) {
         setError("There is no answer right now. Press the button once more: it is sent only once.");
-        return;
+      } else {
+        // The ledger has looked for this id and refused it. Anybody else on the way knows nothing of it.
+        if (REFUSED.has(err.code)) pressed.delete(press);
+        setError(REFUSED.get(err.code) ?? inPlainWords(err));
       }
-      press.current = null; // that one is over: the next press is a new one
-      setError(inPlainWords(err));
       onOther();
     }
   }
@@ -320,29 +346,24 @@ function Form({
 /** "1000500000000" → "1000.5", as he would write it. */
 const plain = (units: string) => formatGrid(units).replace(/[^\d.]/g, "");
 
-/** Why it was not sent, and what he can do now. */
+const STOPPED = "Nothing can be sent right now. Write to us, and we tell you why.";
+/** What the ledger refuses after it has looked for the id: that press is over, and nothing went out for it. */
+const REFUSED = new Map([
+  ["send_open", "Something is on its way to your wallet already. Send the next one when it has arrived."],
+  ["insufficient_credit", "There is less in your balance now. Nothing was sent."],
+  ["too_little", "That is less than can be sent. Nothing was sent."],
+  ["tokens_too_new", "Some of your tokens were bought lately and can be sent a little later. Nothing was sent."],
+  ["daily_limit_reached", "So much cannot be sent today any more. Nothing was sent."],
+  ["wallet_changed", "Your wallet has changed. Nothing was sent. Load this page again."],
+  ["wallet_waits", "Your wallet is new, and nothing is sent to it yet. Nothing was sent."],
+  ["account_frozen", STOPPED],
+  ["payouts_stopped", STOPPED],
+  ["other_content", "Your last try has arrived after all. You find it on this page."],
+]);
+
+/** Why there is no answer of the ledger. An earlier press may have arrived: so nothing is said about that. */
 function inPlainWords(err: ApiError): string {
-  switch (err.code) {
-    case "send_open":
-      return "Something is on its way to your wallet already. Send the next one when it has arrived.";
-    case "insufficient_credit":
-      return "There is less in your balance now. Nothing was sent.";
-    case "tokens_too_new":
-      return "Some of your tokens were bought lately and can be sent a little later. Nothing was sent.";
-    case "daily_limit_reached":
-      return "So much cannot be sent today any more. Nothing was sent.";
-    case "wallet_changed":
-      return "Your wallet has changed. Nothing was sent. Load this page again.";
-    case "wallet_waits":
-      return "Your wallet is new, and nothing is sent to it yet. Nothing was sent.";
-    case "account_frozen":
-    case "payouts_stopped":
-      return "Nothing can be sent right now. Write to us, and we tell you why.";
-    case "owner_or_admin_only":
-      return "Only an owner or admin of this workspace can send its tokens.";
-    case "other_content":
-      return "Your last try has arrived after all. You find it on this page.";
-    default:
-      return "That did not work, and nothing was sent. Please try again in a moment.";
-  }
+  return err.code === "owner_or_admin_only"
+    ? "Only an owner or admin of this workspace can send its tokens."
+    : "That did not work. Please try again in a moment.";
 }

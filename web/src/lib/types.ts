@@ -610,7 +610,10 @@ export interface BalanceLine {
   test?: boolean;
   /** The purchase that it came from. */
   topup?: string;
-  /** Of a send, and of what came back: the last four characters of the wallet. */
+  /**
+   * Of a send, and of what came back: the last four characters of the wallet. This one, the
+   * transfer and the reason are only there for an owner or admin of the workspace.
+   */
   ends_in?: string;
   /** Of a send: how far it is. */
   state?: SendState;

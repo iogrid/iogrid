@@ -1,6 +1,6 @@
 "use client";
 
-import { PingWallet, hasPing, lastFour } from "@/components/wallet/ping-wallet";
+import { PingWallet, lastFour } from "@/components/wallet/ping-wallet";
 import { formatWhen } from "@/lib/format";
 import type { OwnerWallet } from "@/lib/types";
 import { SendToWallet } from "./send";
@@ -24,7 +24,7 @@ export function Wallet({
   /** The balance is another one now. */
   moved: () => void;
 }) {
-  if (!mine || !(hasPing(mine) || mine.wallet)) return null;
+  if (!mine || !(mine.connects_ping || mine.wallet)) return null;
   const { wallet } = mine;
   return (
     <section

@@ -191,6 +191,25 @@ describe("a Ping wallet on the Billing page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("shows the wallet when his yes had arrived, and he says no because he heard nothing", async () => {
+    await show();
+    await press("Connect my Ping wallet");
+    asked = proven;
+    await later(2_100);
+    post.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("Yes");
+    // Without an answer to the no either, nobody knows it, and the question stays.
+    del.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press("No, this is not my wallet");
+    expect(screen.getByRole("alert")).toHaveTextContent("No connection. Please try again.");
+    expect(screen.queryByText("Nothing was connected.")).toBeNull();
+    del.mockResolvedValueOnce(has()); // the ledger leaves a wallet that is connected
+    await press("No, this is not my wallet");
+    expect(screen.getByText("The wallet that ends in hcpb is connected.")).toHaveFocus();
+    expect(screen.queryByText("Nothing was connected.")).toBeNull();
+    expect(button(/^Disconnect/)).toBeVisible();
+  });
+
   it("knows when he has said yes in another tab", async () => {
     await show();
     await press("Connect my Ping wallet");
@@ -205,6 +224,7 @@ describe("a Ping wallet on the Billing page", () => {
     mine = has(OTHER, { ping: false });
     await show();
     expect(screen.getByText(/^Your wallet that ends in AWWM is connected\./)).toBeVisible();
+    expect(button("Disconnect the wallet that ends in AWWM")).toBeVisible(); // any wallet
     await press("Connect my Ping wallet");
     asked = proven;
     await later(2_100);

@@ -45,7 +45,7 @@ test("who has no wallet reads what it is, gets one and finds it in the list", as
   await expect(list(page).getByRole("button", { name: /Phantom/ })).toBeVisible();
 });
 
-test("he refuses, then signs, sees from when on he is paid, and undoes it", async ({ page, context }) => {
+test("he refuses, then signs, sees from when on he is paid, and disconnects it", async ({ page, context }) => {
   await withPhantom(page);
   await asOwner(page, context);
   // What the ledger knows. This stands before the answers of asOwner.
@@ -56,7 +56,7 @@ test("he refuses, then signs, sees from when on he is paid, and undoes it", asyn
     if (route.request().method() === "POST") {
       sent.push(route.request().postDataJSON());
       if (step === "/ask") return route.fulfill({ json: { number: "n-1", text: "Pay me here", good_until: soon() } });
-      wallet = step === "/undo" ? null : { id: "7", address: HIS, set_at: soon(), usable_at: soon(), usable: false };
+      wallet = step === "/disconnect" ? null : { id: "7", address: HIS, set_at: soon(), usable_at: soon(), usable: false };
     }
     return route.fulfill({ json: { network: "devnet", wallet } });
   });
@@ -77,7 +77,7 @@ test("he refuses, then signs, sees from when on he is paid, and undoes it", asyn
   await expect(card.getByRole("alert")).toHaveCount(0);
   expect(sent[2]).toMatchObject({ wallet: HIS, number: "n-1" });
 
-  await page.getByRole("button", { name: "Undo, you then have no wallet" }).click();
+  await page.getByRole("button", { name: /^Disconnect/ }).click();
   await expect(card).toContainText("None yet.");
   expect(sent[3]).toEqual({ id: "7" });
 });
