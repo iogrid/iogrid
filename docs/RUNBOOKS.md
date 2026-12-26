@@ -1125,6 +1125,8 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
+| `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB` | two fifths of `_CUSTOMER_MB`: 1000 | of that, the apps that people of one workspace have sent from their own devices for "My phones". They stay as long as their phones | `413 too_much_stored` |
+| `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths of `_STORED_MB`: 2000 | the same for all customers together. The rest stays free for builds, links and the orders of the phones | `507 store_full` |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |

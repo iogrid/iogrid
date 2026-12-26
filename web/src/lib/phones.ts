@@ -123,7 +123,7 @@ const REFUSED: Record<string, string> = {
   app_too_large: "This file is too large.",
   app_wrong_processor: "This app does not fit the processor of our phones. Build it for arm64-v8a, or for all processors.",
   app_needs_newer_android: "This app needs a newer Android than 14, which our phones have.",
-  too_much_stored: "Your workspace has no room for this file. Delete phones that you do not need, then try again.",
+  too_much_stored: "Your apps take up all the room you have. Delete a phone that you do not need: its room comes back 7 days later.",
   store_full: "We cannot keep files at the moment. Please try again later.",
   store_unavailable: "We cannot keep files at the moment. Please try again later.",
   too_large: "This file is too large.",
@@ -169,6 +169,7 @@ const STOPPED: Record<string, Words> = {
   left: say("Your phone did not start.", "It was waiting for a Mac, and this page was gone for too long. Open it again, and stay on this page until the app is there."),
   device_lost: say("The Mac stopped responding.", "We lost contact with the Mac that had your phone. That was not your fault. Please open it again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
+  no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. It cost you nothing. Please try again later."),
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
 };

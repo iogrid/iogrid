@@ -73,6 +73,7 @@ const (
 	StartFailed    Reason = "start_failed"   // no picture came
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
+	NoRoom         Reason = "no_room"        // the files of whoever pays take up all of his room
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // the pod with the session is gone
@@ -84,7 +85,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // givenBack: the link gets its start back, if there was no picture. Only for what neither a
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
-// StartFailed, and so does a maker without room, or as NoCredit one who cannot pay, within seconds.
+// StartFailed, a maker without room as NoRoom, and one who cannot pay as NoCredit, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot

@@ -665,8 +665,7 @@ func (s *Postgres) Reserve(ctx context.Context, f builds.StoredFile, may func(bu
 		if err != nil {
 			return err
 		}
-		with.Customer += f.Bytes
-		with.All += f.Bytes
+		with.Add(f)
 		if refused = may(with); refused != nil {
 			return refused
 		}
@@ -692,10 +691,12 @@ var noFile builds.StoredFile
 func usage(ctx context.Context, q queryRower, workspaceID string, except builds.StoredFile) (u builds.Usage, err error) {
 	err = q.QueryRow(ctx, `
 SELECT COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1), 0)::bigint,
-       (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint
-  FROM (SELECT workspace_id, max(bytes) AS bytes FROM build_gateway_files
+       (COALESCE(sum(bytes), 0) + (SELECT COALESCE(sum(bytes), 0) FROM build_gateway_install_files))::bigint,
+       COALESCE(sum(bytes) FILTER (WHERE workspace_id = $1 AND starts_with(place, $4)), 0)::bigint,
+       COALESCE(sum(bytes) FILTER (WHERE starts_with(place, $4)), 0)::bigint
+  FROM (SELECT workspace_id, place, max(bytes) AS bytes FROM build_gateway_files
          WHERE NOT (build_id = $2 AND place = $3) GROUP BY workspace_id, build_id, place) AS each_file`,
-		workspaceID, except.BuildID, except.Place).Scan(&u.Customer, &u.All)
+		workspaceID, except.BuildID, except.Place, builds.PlaceDevice).Scan(&u.Customer, &u.All, &u.CustomerApps, &u.AllApps)
 	return u, err
 }
 
