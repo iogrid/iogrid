@@ -2021,3 +2021,29 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 ### 11.4 Settings
 
 `PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.
+
+---
+
+## 12. Macs that their owners have paused on the website
+
+An owner pauses his Mac under **My Macs** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
+
+While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first.
+
+### 12.1 The way back to an older website
+
+A website from before My Macs has no "Go on", so a Mac that was paused there would earn nothing, and its owner could not change it. Look who that is:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "SELECT id, owner_user_id, paused_at FROM providers WHERE paused_at IS NOT NULL ORDER BY paused_at"
+```
+
+Then do one of these two, right after the website:
+
+| | What happens | When the newer version is back |
+|---|---|---|
+| End the pauses: `sql "UPDATE providers SET paused_at = NULL WHERE paused_at IS NOT NULL"` | These Macs take work again within a minute | They are not paused; their owners pause them again if they want to |
+| Put `providers-svc` back too. It starts on the newer database and does not know the column | The same | **The pauses are still stored, and count again** |
+
+Either way a Mac works that its owner wanted to rest. Write to the owners in the list: until the newer website is back, `iogridd pause` at the Mac does it.
