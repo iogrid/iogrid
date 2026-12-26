@@ -191,8 +191,15 @@ func TestEarn_OnHisOwnMac(t *testing.T) {
 			goesOn(c.noOwner)
 			*away = false
 			e.credit.Away(true)
+			before := e.credit.Calls(credittest.Close)
 			goesOn(c.noBilling)
+			if n := time.Duration(e.credit.Calls(credittest.Close) - before); n > c.noBilling/(10*time.Second) {
+				t.Errorf("%d tries to give it back in %s", n, c.noBilling)
+			}
 			e.credit.Away(false)
+			if got := e.balance(t); c.noBilling != 0 && (got.Balance != have || got.Used != 0 || got.Reserved == 0) {
+				t.Errorf("before it is given back he has %+v", got)
+			}
 			goesOn(24 * time.Hour)
 
 			h, b := e.credit.Hold(id), e.stored(t, id)
@@ -272,6 +279,38 @@ func TestEarn_ASecondMac(t *testing.T) {
 	}
 	if a := e.credit.Alarms(); len(a) != 0 {
 		t.Errorf("alarms: %q", a)
+	}
+}
+
+// Nothing is heard of the Mac any more. The minutes since the last slice are free; what the slices
+// charged stays, also in the balance that is shown before the hold is closed.
+func TestEarn_ItsMacIsGone(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	const have, left = 100 * credittest.Price, 94 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.goesOn(t, id, 3*time.Minute)
+	e.credit.Lose(func(step, _ string, _ bool) error {
+		if step == credittest.Close {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
+	e.disp.SetState(id, workloadclient.State{Status: "failed", ExitCode: -1, Abandoned: true})
+	e.reconcile(t, id)
+	if got := e.balance(t); got.Balance != left || got.Used != have-left || e.stored(t, id).Hold.End != builds.EndFree {
+		t.Errorf("before the hold is closed he has %+v", got)
+	}
+	e.credit.Lose(nil)
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, id)
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left}); got != want {
+		t.Errorf("he has %+v, want %+v", got, want)
+	}
+	if h := e.credit.Hold(id); h.Open || !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 6)}) {
+		t.Errorf("at its end: %+v", h)
 	}
 }
 
