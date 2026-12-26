@@ -12,6 +12,11 @@ export function HasSession({ value, children }: { value: boolean; children: Reac
   return <Session.Provider value={value}>{children}</Session.Provider>;
 }
 
+/** Only for whoever has no session here: a person who is in needs no "Get started". */
+export function Visitor({ children }: { children: ReactNode }) {
+  return useContext(Session) ? null : children;
+}
+
 /** The way in, on every public page and every size of screen. */
 export function EnterButton({ className }: { className?: string }) {
   return (
