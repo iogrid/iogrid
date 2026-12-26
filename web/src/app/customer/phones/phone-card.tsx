@@ -17,6 +17,7 @@ import {
   isPause,
   pausesHere,
   lasts,
+  NO_TOKENS,
   pausePhone,
   renamePhone,
   stopped,
@@ -28,10 +29,12 @@ import {
 const KIND = { android: "Android", ios: "iPhone" } as const;
 
 /** What the phone does now, in one line. */
-function doesNow({ opening, last, state }: Phone): string {
+function doesNow({ opening, last, state }: Phone, hasTokens: boolean): string {
   if (state !== "running") {
     const words = last && stopped(last.reason);
-    return words && !isPause(words) ? `Paused. ${words.title}` : "Paused";
+    // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
+    const over = words === NO_TOKENS && hasTokens;
+    return words && !isPause(words) && !over ? `Paused. ${words.title}` : "Paused";
   }
   if (opening?.state === "waiting") return "Waiting for a free machine";
   if (opening?.state !== "running") return "Starting";
@@ -119,7 +122,7 @@ export function PhoneCard({ workspace, phone, credit, others, isNew, onChanged, 
             {!phone.stays && ", temporary"}
           </p>
           <p role="status" className="mt-1 text-sm font-medium">
-            {doesNow(phone)}
+            {doesNow(phone, tokens !== undefined && tokens.minutes > 0n)}
           </p>
         </div>
       </div>
