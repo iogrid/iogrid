@@ -703,6 +703,24 @@ mod tests {
         assert_eq!(taken(&[b"Error: something else"]), (false, String::new()));
     }
 
+    #[tokio::test]
+    async fn each_byte_that_came_counts_for_an_answer() {
+        let mut cat = Command::new("cat");
+        let mut cat = spawn(cat.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
+        let mut out = cat.stdout.take().unwrap();
+        let (came, coming) = mpsc::unbounded_channel();
+        for _ in 0..10 {
+            came.send(10_000).unwrap();
+        }
+        let mut heard = [0; 8];
+        tokio::select! {
+            read = out.read_exact(&mut heard) => assert_eq!(read.unwrap(), 8),
+            never = feed(cat.stdin.take(), "x", coming) => match never {},
+            () = tokio::time::sleep(Duration::from_secs(10)) => {}
+        }
+        assert_eq!(&heard, b"x\0++++++");
+    }
+
     // Some programs write UTF-16.
     #[tokio::test]
     async fn a_secret_with_zero_bytes_between_its_letters_is_masked() {
