@@ -157,7 +157,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		if lost := d.kept.end(ctx, p.takeAtOnce, p.off, p.take); lost != nil {
+		if lost := d.kept.end(ctx, p.takeAtOnce, func(ctx context.Context) error { return p.off(ctx, d.process()) }, p.take); lost != nil {
 			err = lost
 		}
 	}()
@@ -556,6 +556,13 @@ func (d *demo) watch(ctx context.Context) error {
 			d.hands.put(wire.Message{T: back})
 		}
 	}
+}
+
+// process is that of the app.
+func (d *demo) process() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pid
 }
 
 // inApp is false when the app has ended: then the home screen is there, and that is not for the visitor.

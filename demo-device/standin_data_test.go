@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -71,10 +72,22 @@ func (d device) asked(args []string) error {
 		}
 		return d.says(args[4])
 	case "launch":
-		if args[len(args)-1] == safari {
-			return d.leaves()
+		if args[len(args)-1] != safari {
+			return d.opens()
 		}
-		return d.opens()
+		if os.Getenv("STAND_IN_SAFARI") == "no" && d.hasApp() {
+			return errors.New("it does not open")
+		}
+		if os.Getenv("STAND_IN_SAFARI") == "later" && d.hasApp() && os.Mkdir(d.beside("tried"), 0o700) == nil {
+			return errors.New("not yet")
+		}
+		return d.beginsToLeave()
+	case "terminate":
+		for _, one := range d.programs() {
+			if strings.HasPrefix(one.command, itsProgram) {
+				_ = syscall.Kill(one.pid, syscall.SIGKILL)
+			}
+		}
 	}
 	return nil
 }
@@ -341,6 +354,9 @@ func (d device) keeper() error {
 	keys := number(d.beside("keychain in use"))
 	said := fmt.Sprintf("found sign-in=%s shared=%s file=%s database=ok moment=ok phone=%s version=%s", keeps(filepath.Join(documents, "keys"), keys),
 		shared, keeps(filepath.Join(documents, "kept.txt"), "kept"), keys, version)
+	if number(filepath.Join(documents, "left")) != number(filepath.Join(documents, "asked")) {
+		return errors.New("it has not left as the app of the trial does")
+	}
 	for _, name := range []string{"touches", "note", "mapped", "left"} {
 		said += " " + name + "=" + number(filepath.Join(documents, name))
 	}
@@ -357,7 +373,9 @@ func (d device) touches() error {
 	for _, name := range []string{"touches", "note", "mapped"} {
 		all = errors.Join(all, os.WriteFile(filepath.Join(documents, name), []byte(strconv.Itoa(n+1)), 0o600))
 	}
-	return all
+	file := filepath.Join(d.home(), "Library/Caches/said.txt")
+	said, err := os.ReadFile(file)
+	return errors.Join(all, err, os.WriteFile(file, fmt.Appendf(said, "touch %d\n", n+1), 0o600))
 }
 
 // opens is the app: it signs in when nobody has, and says what it has found.
@@ -382,7 +400,7 @@ func (d device) opens() error {
 		}
 	}
 	said := fmt.Sprintf("the app: sign-in %s %s, %s, setting %s, typed %q, %s", old, read(sign), read(d.beside("keychain in use")),
-		read(filepath.Join(home, "Library/Preferences/com.example.shop.plist")), read(filepath.Join(home, "Documents/typed")), read(filepath.Join(home, "Documents/left")))
+		read(filepath.Join(home, "Library/Preferences/com.example.shop.plist")), read(filepath.Join(home, "Documents/typed")), read(filepath.Join(home, "Documents/asked")))
 	for _, one := range groups {
 		shares := filepath.Join(one[1], "shares")
 		said += fmt.Sprintf(", %s has %s", one[0], read(shares))
@@ -398,19 +416,66 @@ func (d device) opens() error {
 	return errors.Join(d.sets("of-"+read(sign)), note(said))
 }
 
-// leaves: the app is not on the glass any more, and writes down what it has.
-func (d device) leaves() error {
-	if _, err := os.Stat(d.beside("settings in memory")); err != nil {
-		return nil // it is not open yet
+// itsProgram is what belongs to the app, for ps.
+const itsProgram = "/the/program/of com.example.shop"
+
+// hasApp: it is open.
+func (d device) hasApp() bool {
+	_, err := os.Stat(d.beside("settings in memory"))
+	return err == nil
+}
+
+// beginsToLeave: another program is over the app. iOS tells it so later, and until then it can be ended.
+func (d device) beginsToLeave() error {
+	if !d.hasApp() {
+		return nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	tells := exec.Command(self)
+	tells.Args[0] = "leaves"
+	if err := tells.Start(); err != nil {
+		return err
+	}
+	its, _ := d.ofPhone()
+	return d.lists(tells.Process.Pid, its[0].pid, itsProgram+" is told")
+}
+
+// leaves is the app, which is not on the glass any more and writes down what it has. It asks iOS for more time and writes once more, and then
+// iOS puts it to rest. In between iOS does that with another one.
+func leaves([]string) error {
+	d, _ := theDevice()
+	long, _ := time.ParseDuration(cmp.Or(os.Getenv("STAND_IN_LEAVES"), "50ms"))
+	rests := func(pid int) error {
+		f, err := os.OpenFile(filepath.Join(os.Getenv(standInFolder), "log of iOS at rest"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(f, `{"eventMessage":"[app<com.example.shop((null))>:%d] Suspending task."}`+"\n", pid)
+		return errors.Join(err, f.Close())
+	}
+	app, what := 0, []byte("it has left")
+	for _, one := range d.programs() {
+		if one.command == itsProgram {
+			app = one.pid
+		}
 	}
 	if os.Getenv("STAND_IN_KEEPER") != "" {
-		n, err := os.ReadFile(filepath.Join(d.home(), "Documents/touches"))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return errors.Join(err, os.WriteFile(filepath.Join(d.home(), "Documents/left"), n, 0o600))
+		what, _ = os.ReadFile(filepath.Join(d.home(), "Documents/touches"))
 	}
-	return os.WriteFile(filepath.Join(d.home(), "Documents/left"), []byte("it has left"), 0o600)
+	all := rests(app * 10)
+	for _, name := range []string{"left", "asked"} {
+		time.Sleep(long)
+		if len(what) > 0 {
+			all = errors.Join(all, os.WriteFile(filepath.Join(d.home(), "Documents", name), what, 0o600))
+		}
+	}
+	if os.Getenv("STAND_IN_SAFARI") == "app ends" {
+		return errors.Join(all, syscall.Kill(app, syscall.SIGKILL))
+	}
+	return errors.Join(all, rests(app))
 }
 
 // busy is a program of the phone that counts without a pause: first in the folder of the app, then in the shared one.

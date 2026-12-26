@@ -32,7 +32,7 @@ const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
 	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
-	"ps": ps, "counts": counts, "settings": settingsKeeper,
+	"ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves,
 }
 
 func TestMain(m *testing.M) {
@@ -52,7 +52,7 @@ func TestMain(m *testing.M) {
 	}
 	if folder := os.Getenv("AS_DEMO_IPHONE"); folder != "" {
 		launchdFolder, besides = folder, "swift"
-		toWrite, toLearn, soon, toLeave = 0, 0, 0, 0
+		toWrite, toLearn, soon, toArrive = 0, 0, 0, 0
 		main()
 		os.Exit(0)
 	}
@@ -143,7 +143,7 @@ func xcrun(args []string) error {
 			return fakeLetters()
 		}
 		if args[3] == "log" {
-			return fakeLog()
+			return fakeLog(strings.Contains(args[len(args)-1], "Suspending"))
 		}
 	case "listapps":
 		if said := os.Getenv("STAND_IN_LIST"); said != "" {
@@ -437,11 +437,22 @@ func sudo(args []string) error {
 	return fmt.Errorf("sudo %v", args)
 }
 
-// fakeLog is the log of iOS: what a test has written into this file.
-func fakeLog() error {
+// fakeLog is the log of iOS: what a test has written into this file, or where the stand-in says that an app is at rest. That one needs a moment
+// before it listens, and has nothing of what was said before.
+func fakeLog(rest bool) error {
+	if rest && os.Getenv("STAND_IN_LOG") == "no" {
+		return errors.New("no log today")
+	}
+	file, from := filepath.Join(os.Getenv(standInFolder), "log of iOS"), 0
+	if rest {
+		file += " at rest"
+		time.Sleep(200 * time.Millisecond)
+		said, _ := os.ReadFile(file)
+		from = len(said)
+	}
 	fmt.Println("Filtering the log data using ...")
-	for from := 0; ; time.Sleep(10 * time.Millisecond) {
-		said, _ := os.ReadFile(filepath.Join(os.Getenv(standInFolder), "log of iOS"))
+	for ; ; time.Sleep(10 * time.Millisecond) {
+		said, _ := os.ReadFile(file)
 		_, _ = os.Stdout.Write(said[from:])
 		from = len(said)
 		if bytes.HasSuffix(said, []byte("the end\n")) {

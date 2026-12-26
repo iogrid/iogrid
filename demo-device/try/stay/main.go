@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,7 @@ type visit struct {
 	ended  chan error
 	conn   *websocket.Conn
 	from   time.Time
+	has    int // so many touches the app has had, on all its phones
 
 	late     atomic.Int32
 	mu       sync.Mutex
@@ -241,7 +243,8 @@ func (v *visit) ready() error {
 	return errors.New("no phone after ten minutes")
 }
 
-// tap touches the glass n times, each time in another place.
+// tap touches the glass n times, each time in another place, and waits until the app has them. On a busy Mac that takes more than a moment,
+// and nobody closes his phone before he has seen what his touch has done.
 func (v *visit) tap(n int) {
 	for i := range n {
 		for _, phase := range []string{"down", "up"} {
@@ -252,6 +255,18 @@ func (v *visit) tap(n int) {
 			time.Sleep(60 * time.Millisecond)
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	v.has += n
+	from := time.Now()
+	for !strings.Contains(v.says()+"\n", fmt.Sprintf("touch %d\n", v.has)) {
+		if time.Since(from) > 30*time.Second {
+			v.verdict(false, "the app has not got touch %d", v.has)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if long := time.Since(from).Seconds(); long > 0.5 {
+		v.say("the app had the touch only %.1f s after that", long)
 	}
 }
 
@@ -381,6 +396,7 @@ func (v *visit) finds(name string, want map[string]string) map[string]string {
 		}
 	}
 	slices.Sort(wrong)
+	v.has, _ = strconv.Atoi(is["touches"])
 	v.say("the app has found %v", is)
 	v.verdict(len(wrong) == 0 && len(is) > 0, "%s%s", name, strings.Join(append([]string{""}, wrong...), "; "))
 	return is

@@ -27,6 +27,7 @@ type stay struct {
 	opened bool   // the app has run. Before that there is nothing to save
 	why    string // of the contract: why there was no phone
 	touch  atomic.Bool
+	last   atomic.Int64 // when that was, in thousandths of a second
 }
 
 // taker makes a package in a file that is there.
@@ -35,6 +36,7 @@ type taker func(ctx context.Context, file string, most int64) (keep.Head, error)
 // Times for a save. Others in tests.
 var (
 	forDone  = 20 * time.Second // of the time at the end: the last word needs it
+	toArrive = time.Second      // for what he has touched last: on a busy Mac it was not in the app 0.3 s later
 	kbpsAway = 4000             // so much of the line a save takes while somebody looks at the phone
 )
 
@@ -42,6 +44,7 @@ var (
 func (k *stay) touched() {
 	if k != nil {
 		k.touch.Store(true)
+		k.last.Store(time.Now().UnixMilli())
 	}
 }
 
@@ -169,6 +172,7 @@ func (k *stay) end(ctx context.Context, atOnce taker, off func(ctx context.Conte
 			}
 		default:
 		}
+		wait(inTime, toArrive-time.Since(time.UnixMilli(k.last.Load())))
 		if err = off(inTime); err != nil {
 			why = keep.NotPacked
 		} else {

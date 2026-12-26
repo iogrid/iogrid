@@ -35,9 +35,11 @@ func newPhones(t *testing.T) *depot.Service {
 	service := depot.New()
 	t.Cleanup(service.Close)
 	service.Ends = 10
-	write, pauses, spare := android.ToWrite, keep.Pauses, keep.Spare
-	android.ToWrite, keep.Pauses, keep.Spare = 0, []time.Duration{20 * time.Millisecond}, 0
-	t.Cleanup(func() { android.ToWrite, keep.Pauses, keep.Spare = write, pauses, spare })
+	stop, write, pauses, spare, arrive := android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive
+	android.ToWrite, keep.Pauses, keep.Spare, toArrive = 0, []time.Duration{20 * time.Millisecond}, 0, 0
+	t.Cleanup(func() {
+		android.ToStop, android.ToWrite, keep.Pauses, keep.Spare, toArrive = stop, write, pauses, spare, arrive
+	})
 	return service
 }
 
@@ -185,6 +187,39 @@ func TestPhoneStays(t *testing.T) {
 		t.Errorf("the folder of what is made again: %v", err)
 	}
 	third.ends(`{"last_save":1}`)
+}
+
+// An app that needs its time on leaving gets it. When Android does not say that it has stopped, the log says what may be missing.
+func TestPhoneLeaves(t *testing.T) {
+	const missing = "what the app writes when it leaves the glass may not be in this save: Android does not say in 1 s that it has stopped"
+	for name, one := range map[string]struct {
+		say, typed string
+	}{
+		"slow":    {"leaves 700ms", "typed at last"},
+		"never":   {"leaves 1m", ""},
+		"no list": {"activities no", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := newPhones(t)
+			if one.typed == "" {
+				android.ToStop = time.Second // newPhones takes it back
+			}
+			o := opens(t, service, theApp).opened()
+			what, value, _ := strings.Cut(one.say, " ")
+			o.phone.Say(what, value)
+			o.send(`{"t":"text","text":"typed at last"}`)
+			o.phone.Has("eye: text typed at last")
+			o.ends(`{"last_save":1}`)
+			if strings.Contains(o.log.String(), missing) != (one.typed == "") {
+				t.Error("the log says something else")
+			}
+			next := opens(t, service, theApp).opened()
+			if _, _, typed := next.app(); typed != one.typed && name != "no list" {
+				t.Errorf("typed: %q and not %q", typed, one.typed)
+			}
+			next.ends(`{"last_save":1}`)
+		})
+	}
 }
 
 func self(t *testing.T) string {
