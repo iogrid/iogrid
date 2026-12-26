@@ -102,7 +102,7 @@ func TestOurCalls(t *testing.T) {
 	}
 	// One price, how much of it, and not a word about how it is paid or who buys.
 	want := fmt.Sprintf(`{"merchantReference":%q,"description":"100 GRID for ioGrid","quantity":100,`+
-		`"price":{"currency":"USD","listUnitMinor":8,"unitMinor":8},"expiresInSeconds":900,`+
+		`"price":{"currency":"USD","listUnitMinor":8,"unitMinor":8},"expiresInSeconds":3600,`+
 		`"returnUrl":"https://shop.example.com/customer/billing?workspace=%s\u0026topup=%s","buyerLabel":%q}`,
 		top.Reference(), top.WorkspaceID, top.ID, Label(top.WorkspaceID))
 	if top.Request != want || len(top.Reference()) != 64 || gateway.Asked(made.ID).Quantity != 100 {
