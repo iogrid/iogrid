@@ -1866,22 +1866,23 @@ printf '#!/bin/bash\\n[ \"$1\" = result ] || exec /bin/cat \"$@\"\\nhead -c 3 re
 }
 
 /// In spite of all that is done against it a part is lost between the machine and this Mac.
-fn loses_from(mac: &Mac, word: &str, cut: bool) {
-    let program = include_str!("../stand-in/socket.pl");
-    let with = program.replace("my $word = '';", &format!("my $word = '{word}';"));
-    assert_ne!(with, program);
-    let cuts = with.replace("my $cut  = 0;", "my $cut  = 1;");
-    assert_ne!(with, cuts);
-    mac.write("loses", if cut { &cuts } else { &with });
+fn loses_from(mac: &Mac, word: &str, cut: &str) {
+    let mut program = include_str!("../stand-in/socket.pl").to_string();
+    for (name, value) in [("$word = ", word), ("$cut  = ", cut)] {
+        let empty = format!("my {name}'';");
+        assert!(program.contains(&empty));
+        program = program.replace(&empty, &format!("my {name}'{value}';"));
+    }
+    mac.write("loses", &program);
 }
 
 // After a short end nothing more comes at all. With a long one the machine waits for answers, and
 // the customer would pay until his time limit.
 #[tokio::test]
 async fn an_end_that_is_lost_is_not_the_fault_of_the_customer() {
-    for more in ["", "; seq 1 15000"] {
+    for (more, cut) in [("", ""), ("; seq 1 15000", ""), ("; seq 1 15000", "half")] {
         let mac = Mac::new();
-        loses_from(&mac, "the-last-words", false);
+        loses_from(&mac, "the-last-words", cut);
         let command = format!("echo work; sleep 0.3; echo the-last-words{more}");
         let service = Service::new(vec![build(ONE, &command)]).await;
         let _program = mac.start(RunnerKind::Tart, &service);
@@ -1898,7 +1899,7 @@ async fn an_end_that_is_lost_is_not_the_fault_of_the_customer() {
 
 #[tokio::test]
 async fn a_result_of_which_a_part_is_lost_ends_the_order() {
-    for (more, cut) in [("", false), ("; seq 1 15000", false), ("", true)] {
+    for (more, cut) in [("", ""), ("; seq 1 15000", "half"), ("", "ends")] {
         let mac = Mac::new();
         loses_from(&mac, "the-last-words", cut);
         let command = format!("(echo the-app; echo the-last-words{more}) > App.ipa");
