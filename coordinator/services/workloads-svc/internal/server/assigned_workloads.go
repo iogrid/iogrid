@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,7 +117,11 @@ func shortened(s string, limit int) string {
 func assignedWorkloadsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := macFromQuery(chi.URLParam(r, "providerID"), r.URL.Query())
-		active, handovers, err := deps.Dispatcher.Poll(r.Context(), m)
+		until, stop := sharedserver.UntilStop(r.Context())
+		defer stop()
+		until, cancel := context.WithTimeout(until, deps.PollWait)
+		defer cancel()
+		active, handovers, err := deps.Dispatcher.Ask(r.Context(), until, m)
 		if err != nil {
 			fault.Text(w, r, http.StatusInternalServerError, fmt.Errorf("poll of %s: %w", m.ProviderID, err))
 			return

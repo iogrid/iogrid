@@ -32,7 +32,8 @@ import (
 // durability contract. A subscriber only sees events appended by the replica
 // it is connected to — same behaviour the dispatch-stream path already has.
 type pgStore struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	watchers watchers
 
 	subsMu sync.Mutex
 	subs   map[string][]chan Event
@@ -103,15 +104,16 @@ func (p *pgStore) CreateWorkload(ctx context.Context, w *Workload) error {
 		)
 		ON CONFLICT (id) DO NOTHING
 	`
-	_, err = p.pool.Exec(ctx, q,
-		w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
-		w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
-		bw, dk, gp, ios, android, res,
-	)
-	if err != nil {
-		return fmt.Errorf("insert workload: %w", err)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, q,
+			w.ID, w.WorkspaceID, w.SubmittedByUserID, w.Type, w.Priority, string(w.Status),
+			w.SubmittedAt, nullTime(w.StartedAt), nullTime(w.FinishedAt), labels,
+			bw, dk, gp, ios, android, res,
+		); err != nil {
+			return fmt.Errorf("insert workload: %w", err)
+		}
+		return notify(ctx, tx, concerned(w, nil))
+	})
 }
 
 const workloadCols = `
@@ -525,10 +527,12 @@ func (p *pgStore) UpdateAttempt(ctx context.Context, workloadID, attemptID strin
 			wid, string(w.Status), nullTime(w.StartedAt), nullTime(w.FinishedAt), res, w.GivenBack, w.NotBegun, nullTime(w.GivenBackAt)); err != nil {
 			return fmt.Errorf("update workload: %w", err)
 		}
-		if next == nil {
-			return nil
+		if next != nil {
+			if err := writeAttempt(ctx, tx, next); err != nil {
+				return err
+			}
 		}
-		return writeAttempt(ctx, tx, next)
+		return notify(ctx, tx, concerned(w, next))
 	})
 }
 
