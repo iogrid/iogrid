@@ -6,7 +6,13 @@ import PaymentPage from "@/app/payment/page";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 
-afterEach(cleanup);
+const session = vi.hoisted(() => ({ now: null as null | { user: { email: string } } }));
+vi.mock("@/lib/auth", () => ({ auth: async () => session.now }));
+
+afterEach(() => {
+  cleanup();
+  session.now = null;
+});
 
 const ORDER = "/balance?workspace=w&topup=0f0f0f0f-0000-4000-8000-000000000001";
 
@@ -19,12 +25,22 @@ describe("back from a payment without a session", () => {
     [{ callbackUrl: "/\\other.example" }, "/balance"],
   ])("speaks about the payment and leads to the sign-in: %j", async (searchParams, back) => {
     render(await PaymentPage({ searchParams: Promise.resolve(searchParams) }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Thank you.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("If you have paid, your payment is with Ping.");
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
       `/in?${new URLSearchParams({ to: back })}`,
     );
     expect(screen.getByRole("main")).not.toHaveTextContent(/beta|invit/i);
+  });
+
+  it.each([
+    [ORDER, ORDER],
+    ["https://other.example/", "/balance"],
+    ["/\\other.example", "/balance"],
+  ])("goes straight on for whoever is signed in by now: %s", async (callbackUrl, to) => {
+    session.now = { user: { email: "person@example.com" } };
+    const gone: unknown = await PaymentPage({ searchParams: Promise.resolve({ callbackUrl }) }).catch((e: unknown) => e);
+    expect((gone as { digest: string }).digest).toContain(`;${to};`);
   });
 
   describe("with the order in its address", () => {
@@ -47,7 +63,7 @@ describe("back from a payment without a session", () => {
       get.mockReset();
     });
 
-    it("says that the payment is being checked, and by itself that the tokens are there", async () => {
+    it("says that the payment is being checked, and by itself that the GRID are there", async () => {
       get
         .mockResolvedValueOnce(order("waiting"))
         .mockRejectedValueOnce(new Error("Failed to fetch"))
@@ -65,9 +81,8 @@ describe("back from a payment without a session", () => {
       expect(get).toHaveBeenCalledTimes(2);
       expect(screen.getByRole("status")).toHaveTextContent("11 GRID are not paid yet"); // no answer changes nothing
       await passes(5_200);
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Your payment for 11 GRID is still being checked. Please do not pay again.",
-      );
+      expect(screen.getByRole("status")).toHaveTextContent("Your payment is still being checked.");
+      expect(main()).toHaveTextContent("It is for 11 GRID. Do not pay again");
       expect(main()).not.toHaveTextContent("nothing was charged");
       await passes(6_760);
       expect(screen.getByRole("status")).toHaveTextContent("11 GRID are in your balance.");

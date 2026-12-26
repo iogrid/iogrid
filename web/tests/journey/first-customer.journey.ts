@@ -891,7 +891,7 @@ test("back on a device without a session, the page says what became of the payme
     const way = `/balance?workspace=${first.workspace}&topup=${topup}&payment=made-up`;
     await page.goto(`${grid.webUrl}${way}`);
     await expect(page).toHaveURL((url) => url.pathname === "/payment" && url.searchParams.get("callbackUrl") === way);
-    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: says })).toBeVisible();
     const main = page.locator("main");
     await expect(main.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/in?${new URLSearchParams({ to: way })}`);
     await expect(main.getByRole("status")).toContainText(says);
