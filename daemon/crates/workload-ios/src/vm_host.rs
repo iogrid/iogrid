@@ -5,7 +5,8 @@
 //! with macOS 26). So there is a second service beside this one, `org.iogrid.vm-host`:
 //! launchd listens to its socket and starts `iogridd vm-host` for each connection. That
 //! reads one [`Order`] and then becomes `tart run` ([`serve`]). The connection stays
-//! Tart's error stream: it brings its last words, and it ends when Tart ends.
+//! Tart's two outputs: it brings its last words, and it ends when Tart ends. Why a machine
+//! has stopped by itself Tart says on its standard output, and then it ends with 0.
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
@@ -16,8 +17,10 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::ended::End;
 use crate::mac::{Blocked, Tools};
 use crate::platform::Platform;
 use crate::tart::lock;
@@ -97,9 +100,22 @@ pub(crate) struct Running {
     last_words: Arc<Mutex<Vec<u8>>>,
     /// Reads the connection to its end.
     life: JoinHandle<()>,
+    pub(crate) since: std::time::SystemTime,
+    end: EndOf,
 }
 
+/// Brings how a process ended, or nothing when nobody can tell.
+type EndOf = oneshot::Receiver<End>;
+/// The process may need a moment longer than its connection.
+const END_TELLS: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Running {
+    /// How it ended, as far as macOS says that.
+    pub(crate) async fn end(&mut self) -> Option<End> {
+        let told = tokio::time::timeout(END_TELLS, &mut self.end).await;
+        told.ok()?.ok()
+    }
+
     pub(crate) fn has_ended(&self) -> bool {
         self.life.is_finished()
     }
@@ -177,9 +193,51 @@ mod unix {
                 let connection = UnixStream::connect(&self.0).map_err(|e| {
                     format!("the service that starts virtual machines does not answer: {e}")
                 })?;
-                begin(connection, order).await
+                begin(connection, order, end_of).await
             })
         }
+    }
+
+    /// Learns how the process `pid` ends. It is no child of this program, but macOS tells
+    /// that also whoever may kill it (READ: `filt_procattach` in its kernel, macOS 15 and 26).
+    #[cfg(target_os = "macos")]
+    fn end_of(pid: i32) -> EndOf {
+        use nix::errno::Errno;
+        use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+
+        // NOTE_EXIT_DETAIL in macOS's sys/event.h, which nix does not name.
+        const DETAIL: FilterFlag = FilterFlag::from_bits_retain(0x0200_0000);
+
+        let (tell, end) = oneshot::channel();
+        let what = FilterFlag::NOTE_EXIT | FilterFlag::NOTE_EXITSTATUS | DETAIL;
+        let number = usize::try_from(pid).unwrap_or_default();
+        let process = EventFilter::EVFILT_PROC;
+        let ask = KEvent::new(number, process, EvFlags::EV_ADD, what, 0, 0);
+        let queue = Kqueue::new().and_then(|q| q.kevent(&[ask], &mut [], None).map(|_| q));
+        match queue {
+            Ok(queue) => {
+                // It sleeps in the kernel for as long as the machine runs.
+                std::thread::spawn(move || {
+                    let mut seen = [ask];
+                    let told = loop {
+                        match queue.kevent(&[], &mut seen, None) {
+                            Err(Errno::EINTR) => {}
+                            told => break told,
+                        }
+                    };
+                    if let (Ok(1), Ok(status)) = (told, i32::try_from(seen[0].data())) {
+                        let _ = tell.send(End(status));
+                    }
+                });
+            }
+            Err(e) => tracing::warn!(error = %e, "nobody will tell how this machine ends"),
+        }
+        end
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn end_of(_: i32) -> EndOf {
+        oneshot::channel().1
     }
 
     /// Does what launchd does, for tests: starts a program for a connection.
@@ -193,7 +251,7 @@ mod unix {
 
     #[cfg(any(test, feature = "stand-in-mac"))]
     impl Child {
-        fn connect(&self) -> io::Result<UnixStream> {
+        fn connect(&self) -> io::Result<(UnixStream, EndOf)> {
             let (ours, theirs) = UnixStream::pair()?;
             // It leads a session of its own there.
             let mut child = std::process::Command::new("setsid")
@@ -205,8 +263,13 @@ mod unix {
                 .stderr(Stdio::null())
                 .spawn()?;
             // Nobody else collects it.
-            std::thread::spawn(move || child.wait());
-            Ok(ours)
+            let (tell, end) = oneshot::channel();
+            std::thread::spawn(move || {
+                let status = std::os::unix::process::ExitStatusExt::into_raw(child.wait()?);
+                let _ = tell.send(End(status));
+                io::Result::Ok(())
+            });
+            Ok((ours, end))
         }
     }
 
@@ -217,12 +280,20 @@ mod unix {
         }
 
         fn start<'a>(&'a self, order: &'a Order) -> Started<'a> {
-            Box::pin(async move { begin(self.connect().map_err(|e| e.to_string())?, order).await })
+            Box::pin(async move {
+                let (connection, end) = self.connect().map_err(|e| e.to_string())?;
+                begin(connection, order, |_| end).await
+            })
         }
     }
 
     /// Give the order, and wait until the program at the other end is Tart.
-    pub(super) async fn begin(connection: UnixStream, order: &Order) -> Result<Running, String> {
+    pub(super) async fn begin(
+        connection: UnixStream,
+        order: &Order,
+        end_of: impl FnOnce(i32) -> EndOf,
+    ) -> Result<Running, String> {
+        let since = std::time::SystemTime::now();
         let order = serde_json::to_string(order).map_err(|e| e.to_string())? + "\n";
         let ask = async {
             connection.set_nonblocking(true)?;
@@ -251,6 +322,7 @@ mod unix {
                 return Err(no(&format!("{why}: {}", line.trim())));
             }
         };
+        let end = end_of(pid);
         let last_words = Arc::new(Mutex::new(Vec::new()));
         let words = Arc::clone(&last_words);
         let read = async move {
@@ -263,6 +335,8 @@ mod unix {
             pid,
             last_words,
             life: tokio::spawn(read),
+            since,
+            end,
         })
     }
 
@@ -301,13 +375,12 @@ mod unix {
         connection: &UnixStream,
         tart: &mut std::process::Command,
     ) -> io::Result<Infallible> {
+        let output = OwnedFd::from(connection.try_clone()?);
         let errors = OwnedFd::from(connection.try_clone()?);
         let pid = i32::try_from(std::process::id()).map_err(io::Error::other)?;
         let mut connection = connection;
         writeln!(connection, "{}", serde_json::to_string(&Answer::Pid(pid))?)?;
-        tart.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(errors);
+        tart.stdin(Stdio::null()).stdout(output).stderr(errors);
         Err(tart.exec())
     }
 }
@@ -391,7 +464,8 @@ mod tests {
         std::io::Write::write_all(&mut its, b"no such command\n").unwrap();
         drop(its);
         let order = Order::new(BUILD, &blocked(), None);
-        let why = unix::begin(ours, &order).await.unwrap_err();
+        let nobody = |_| oneshot::channel().1;
+        let why = unix::begin(ours, &order, nobody).await.unwrap_err();
         assert!(why.ends_with("does not answer: no such command"), "{why}");
     }
 

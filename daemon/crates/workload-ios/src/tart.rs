@@ -10,6 +10,7 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::ended::{self, End};
 use crate::images::{vms_of_builds, Image, Images, Job};
 use crate::logs::{Logs, Masker};
 use crate::mac::{self, Blocked};
@@ -369,6 +370,14 @@ impl Tart {
         lock(&self.starts).none.as_ref().map(|t| t.why.clone())
     }
 
+    /// Why it starts none with any image that it has: whatever is at fault, no order can
+    /// begin here. The trials go on.
+    pub(crate) fn trouble_with_all(&self) -> Option<String> {
+        let whys = self.images.offered().into_iter();
+        let whys: Option<Vec<String>> = whys.map(|i| self.trouble_with(&i)).collect();
+        whys?.pop()
+    }
+
     /// Why it starts none with this image.
     pub(crate) fn trouble_with(&self, image: &Image) -> Option<String> {
         let starts = lock(&self.starts);
@@ -605,7 +614,7 @@ impl Images {
         let until = Instant::now() + self.limits.boot;
         loop {
             if run.has_ended() {
-                return Err(explain(&run.last_words()));
+                return Err(self.why_it_ended(name, run).await);
             }
             let place = Place::Vm {
                 tools: Box::new(self.tools.clone()),
@@ -623,6 +632,40 @@ impl Images {
             }
             tokio::time::sleep(self.limits.pause).await;
         }
+    }
+
+    /// Why a VM has ended that nobody has stopped. Something is always said.
+    async fn why_it_ended(&self, name: &str, run: &mut Running) -> String {
+        let (words, end) = (run.last_words(), run.end().await);
+        let mut how: Vec<String> = end.iter().map(End::to_string).collect();
+        if !self.macos_version.is_empty() {
+            how.push(format!("macOS {}", self.macos_version));
+        }
+        // macOS writes it only after the end.
+        let until = Instant::now() + ended::REPORT_LIMIT;
+        let crash = loop {
+            let crash = ended::crash(&self.tools.reports, run.since);
+            let waits = matches!(crash, Ok(None)) && end.is_none_or(End::is_strange);
+            if !waits || Instant::now() > until {
+                break crash;
+            }
+            tokio::time::sleep(self.limits.pause).await;
+        };
+        tracing::warn!(
+            vm = name,
+            words,
+            ?end,
+            ?crash,
+            "a virtual machine has ended"
+        );
+        match crash {
+            Ok(crash) => how.extend(crash),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                how.push("its crash report cannot be read".into());
+            }
+            Err(_) => {}
+        }
+        explain(&words, &how.join("; "))
     }
 
     /// Stop a VM if it runs.
@@ -690,8 +733,12 @@ pub(crate) fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Tart's words for the three faults that the owner can do something about.
-fn explain(words: &str) -> String {
+/// The service keeps so much of a reason.
+const LONGEST_REASON: usize = 300;
+
+/// Tart's words for the three faults that the owner can do something about. For all others
+/// also `how` it ended.
+fn explain(words: &str, how: &str) -> String {
     let has = |parts: &[&str]| parts.iter().any(|p| words.contains(p));
     if has(&["virtualMachineLimitExceeded", "maximum supported number"]) {
         return "two virtual machines run on this Mac already, and Apple allows no more".into();
@@ -708,9 +755,19 @@ fn explain(words: &str) -> String {
                 again"
             .into();
     }
-    let last = crate::place::last_line(words.as_bytes());
-    if has(&["softnet", "Softnet"]) {
-        return format!("the protection of the home network did not start: {last}");
+    let mut last = crate::place::last_line(words.as_bytes());
+    if last.is_empty() {
+        last = "it said nothing".into();
     }
-    format!("the virtual machine did not start: {last}")
+    let what = if has(&["softnet", "Softnet"]) {
+        "the protection of the home network"
+    } else {
+        "the virtual machine"
+    };
+    // Tart's words can be long, and how it ended must not be lost behind them.
+    let how: String = how.chars().take(LONGEST_REASON * 2 / 3).collect();
+    let how = format!(" ({how})");
+    let words = format!("{what} did not start: {last}");
+    let left = LONGEST_REASON - how.chars().count();
+    words.chars().take(left).collect::<String>() + &how
 }

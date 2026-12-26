@@ -699,8 +699,18 @@ not see it, and we cannot repair it. An account of a service has none that could
   `224.0.0.0/4`, and refuses everything else. So whoever reached the socket could start no
   other program and no VM without its protection.
 - **The connection stays open** as long as the VM runs: `vm-host` passes it on to `tart` as
-  its standard error. So the program learns at once that a VM has ended, and why, without a
-  file of logs that somebody has to delete.
+  its two outputs. So the program learns at once that a VM has ended, and why, without a
+  file of logs that somebody has to delete. Tart 2.32.1 says on its standard error why a VM
+  cannot start, but only on its standard output that a running one was stopped, and then it
+  ends with 0.
+- **A VM that ends without a word** still has a reason. The program asks the kernel how the
+  process ended (`EVFILT_PROC` with `NOTE_EXITSTATUS`: macOS tells it to whoever may end the
+  process, also when it is no child) and looks for a new crash report of Tart or of macOS's own
+  program for VMs. The reason that the service gets has both, and the version of macOS. From a
+  crash report come only the kind of the crash and the names of some functions: there are names
+  of folders in it.
+- **A Mac on which no image starts** says that it cannot build, and why, also when it has only
+  one image. It was "ready" before, and no order ever came. It goes on trying.
 - **A VM now outlives the program** when that is killed. Therefore each start stops and
   deletes the VMs of builds that it finds, before it asks for the first build.
 - **People of the Mac** ask the service through a second socket, which everybody can open.

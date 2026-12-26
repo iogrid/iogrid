@@ -89,6 +89,7 @@ fn tools_in(mac: &Path) -> mac::Tools {
         arch: program("arch"),
         rosetta: mac.join("rosetta-for-linux"),
         xcode: mac.join("Xcode.app"),
+        reports: mac.join("reports"),
         owner: Some(std::fs::metadata(mac.join("tools")).unwrap().uid()),
     }
 }
@@ -283,6 +284,7 @@ impl Mac {
         settings.host = host;
         settings.outside = Outside::new(|| Ok(vec![]));
         settings.macos = 26;
+        settings.macos_version = "26.1".into();
         settings.catalog = IMAGES;
         settings.guest = images::Guest {
             apps: self.path("apps").to_str().unwrap().into(),
@@ -1330,6 +1332,84 @@ async fn a_broken_image_stops_only_its_own_builds() {
     }
 }
 
+// Tart says nothing when it is killed or crashes, and only on its standard output why a
+// machine has stopped by itself. The reason is all that anybody hears from that Mac.
+#[tokio::test]
+async fn a_vm_that_ends_without_a_word_says_how() {
+    let report = r#"{"app_name":"tart"}
+        {"procName":"tart","exception":{"type":"EXC_CRASH"},"asi":{"x":["abort() called"]},
+         "threads":[{"triggered":true,"frames":[{"symbol":"abort"},{"symbol":"_RegisterApplication"}]}]}"#;
+    let stopped = "echo 'guest has stopped the virtual machine due to error: it is gone'; exit 0";
+    for (ends, report, expected) in [
+        ("kill -ABRT $$", "", "it said nothing (SIGABRT; macOS 26.1)"),
+        (
+            "kill -ABRT $$",
+            report,
+            "it said nothing (SIGABRT; macOS 26.1; tart, EXC_CRASH, abort() called, _RegisterApplication)",
+        ),
+        ("kill -KILL $$", "", "it said nothing (SIGKILL; macOS 26.1)"),
+        ("exit 0", "", "it said nothing (exit code 0; macOS 26.1)"),
+        ("exit 7", "", "it said nothing (exit code 7; macOS 26.1)"),
+        (
+            stopped,
+            "",
+            "guest has stopped the virtual machine due to error: it is gone (exit code 0; macOS 26.1)",
+        ),
+        (
+            "echo 'the network is gone'; die 'softnet: no rights'",
+            "",
+            "the protection of the home network did not start: softnet: no rights (exit code 1; macOS 26.1)",
+        ),
+        ("die \"$(printf 'x%.0s' {1..900})\"", "", "xx (exit code 1; macOS 26.1)"),
+    ] {
+        let mac = Mac::new();
+        // It is written after the end.
+        if !report.is_empty() {
+            std::fs::create_dir(mac.path("reports")).unwrap();
+            mac.write("report", report);
+        }
+        let copy = "( sleep 0.4; cp \"$here/report\" \"$here/reports/tart-1.ips\" ) > /dev/null 2>&1 &";
+        let copy = if report.is_empty() { "" } else { copy };
+        mac.write("run-ends", &format!("{copy}\n{ends}"));
+        let service = Service::new(vec![build(ONE, "true")]).await;
+        let program = mac.start(RunnerKind::Tart, &service);
+        let end = service.end_of(ONE).await;
+        let note = end["note"].as_str().unwrap();
+        assert!(note.contains(expected), "{note}");
+        assert!(note.contains("did not start: "), "{note}");
+        assert!(note.chars().count() < 330, "{note}");
+        assert_eq!(end["retry"], true);
+        // It is the only image, so no order can begin here, and nobody calls that ready.
+        let says = || service.last_poll().contains("&cannot_build=the+");
+        wait_for("the reason in the question", says).await;
+        assert!(!service.last_poll().contains("&images="));
+        let state = program.state.lock().unwrap().clone();
+        assert!(state.starts_with("cannot build: the "), "{state}");
+    }
+}
+
+// The trials go on, and the first one that works makes it ready.
+#[tokio::test]
+async fn a_mac_whose_only_image_starts_again_is_ready() {
+    let mac = Mac::new();
+    mac.write("run-ends", "kill -SEGV $$");
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(300);
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    service.end_of(ONE).await;
+    let cannot = || service.last_poll().contains("&cannot_build=");
+    wait_for("the reason in the question", cannot).await;
+    let clones = mac.count("clone");
+    wait_for("trials", || mac.count("clone") >= clones + 2).await;
+    assert!(cannot());
+    std::fs::remove_file(mac.path("run-ends")).unwrap();
+    wait_for("a trial that works", || !cannot()).await;
+    assert!(!service.last_poll().contains("cannot_start"));
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+}
+
 #[tokio::test]
 async fn a_new_mac_goes_on_after_a_broken_image() {
     let mac = Mac::without_image();
@@ -1345,7 +1425,7 @@ async fn a_new_mac_goes_on_after_a_broken_image() {
     service.give(vec![bad]);
     let end = service.end_of(TWO).await;
     let note = end["note"].as_str().unwrap();
-    assert!(note.contains("cannot build with ghcr.io/"), "{note}");
+    assert!(note.contains("did not start: a broken image"), "{note}");
     assert_eq!((&end["retry"], mac.clones(HAS_OTHER)), (&json!(true), 1));
 
     mac.has("26.5", IMAGE);

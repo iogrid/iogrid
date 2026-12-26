@@ -160,6 +160,7 @@ case "$verb" in
     done ;;
   run)
     if has fail-run; then die "$(cat "$here/fail-run")"; fi
+    if has run-ends; then . "$here/run-ends"; fi
     vm="$tart/vms/${*: -1}"
     [ -e "$vm/config.json" ] || die "no such VM"
     if has fail-image && grep -qxF -- "$(cat "$vm/config.json")" "$here/fail-image"; then die "a broken image"; fi

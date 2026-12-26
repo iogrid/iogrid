@@ -448,6 +448,7 @@ pub(crate) struct Images {
     pub(crate) catalog: &'static [Ready],
     /// The macOS of this Mac.
     pub(crate) macos: u32,
+    pub(crate) macos_version: String,
     /// Processors that a VM may have at most.
     pub(crate) cpus: usize,
     pub(crate) guest: Guest,
@@ -509,6 +510,7 @@ impl Images {
             state_dir: settings.state_dir.clone(),
             catalog: settings.catalog,
             macos: settings.macos,
+            macos_version: settings.macos_version.clone(),
             cpus: settings.cpus_of_a_vm(),
             guest: settings.guest.clone(),
             outside: settings.outside.clone(),
