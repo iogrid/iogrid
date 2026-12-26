@@ -198,10 +198,20 @@ func TestStart_OpenedAndEndedAgainAndAgain(t *testing.T) {
 }
 
 // A Mac is slow or breaks: our program says hello, and no picture comes for fifteen minutes. Who has only waited may try again, twelve
-// times a day. Not without an end, for it can also be the app that keeps the picture away and works on a Mac for nothing.
+// times a day. Not without an end, for it can also be the app that keeps the picture away and works on a Mac for nothing. When not
+// even our program came, no app was there, and nothing counts.
 func TestStart_OnASlowMac(t *testing.T) {
-	for _, why := range []Reason{StartFailed, DeviceLost} {
-		t.Run(string(why), func(t *testing.T) {
+	for name, c := range map[string]struct {
+		why   Reason
+		hello bool
+		want  int
+	}{
+		"no picture":                 {StartFailed, true, 12},
+		"the Mac is lost":            {DeviceLost, true, 12},
+		"no hello":                   {StartFailed, false, 20},
+		"the Mac is lost before one": {DeviceLost, false, 20},
+	} {
+		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			e.credit.Grant(maker, 1000*credittest.Price)
 			link := e.ownPhone("somebody", maker)
@@ -217,9 +227,10 @@ func TestStart_OnASlowMac(t *testing.T) {
 				e.round() // it is ordered
 				e.sql(`
 UPDATE build_gateway_demos
-   SET begun_at = now() - interval '15 minutes 5 seconds', device_at = now() - interval '14 minutes', lease_until = now() + interval '1 minute'
- WHERE id = $1`, d.ID)
-				if why == StartFailed {
+   SET begun_at = now() - interval '15 minutes 5 seconds', device_at = CASE WHEN $2 THEN now() - interval '14 minutes' END,
+       lease_until = now() + interval '1 minute'
+ WHERE id = $1`, d.ID, c.hello)
+				if c.why == StartFailed {
 					err = e.pod().expire(bg)
 				} else {
 					err = e.pod().end(bg, d.ID, DeviceLost)
@@ -227,13 +238,13 @@ UPDATE build_gateway_demos
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := one[string](e, `SELECT reason FROM build_gateway_demos WHERE id = $1`, d.ID); got != string(why) {
+				if got := one[string](e, `SELECT reason FROM build_gateway_demos WHERE id = $1`, d.ID); got != string(c.why) {
 					t.Fatalf("it ended as %q", got)
 				}
 				e.stops(e.order(d.ID))
 			}
-			if n != 12 {
-				t.Errorf("he could try it %d times", n)
+			if n != c.want {
+				t.Errorf("he could try it %d times, want %d", n, c.want)
 			}
 		})
 	}
