@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const HOSTS = ["accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com", "appleid.apple.com"];
-const GOOGLE = { clientId: "a-client.apps.googleusercontent.com", clientSecret: "the secret of Google" };
+const GOOGLE = { clientId: "a-client.apps.googleusercontent.com", clientSecret: "GOCSPX-the_secret-of-Google" };
 const APPLE = { clientId: "org.example.web", teamId: "TEAM000001", keyId: "KEY0000001" };
 
 export interface Answer {
@@ -198,6 +198,8 @@ export async function startIssuers() {
   };
 
   return Object.assign(issuers, {
+    /** What the consoles of the two give out, by the names of the files. */
+    files,
     /** For the website, so that it finds these two and the keys for them. */
     env: {
       NODE_OPTIONS: `--require ${path.join(__dirname, "to-issuers.cjs")}`,

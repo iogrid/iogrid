@@ -16,6 +16,7 @@ import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
 import { CodeRefused, redeemCode } from "@/lib/sign-in-code";
+import { type SignInKeys, signInKeys } from "@/lib/sign-in-keys";
 import { mayMailLink } from "@/lib/sign-in-mail";
 
 /** A code comes by mail as a link does, and proves the same. */
@@ -52,12 +53,14 @@ const adapter = db ? withLinks(signInAdapter(db)) : undefined;
  * The configuration is made for each request, because the keys of Google and
  * Apple may come while the website runs (`lib/sign-in-keys.ts`).
  */
-export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig => ({
+export const { handlers, signIn, signOut, auth } = NextAuth(async () => configFor(await signInKeys()));
+
+const configFor = (keys: SignInKeys): NextAuthConfig => ({
   ...authConfig,
-  ...cookiesForApple(),
+  ...cookiesForApple(keys),
   adapter,
   providers: [
-    ...googleAndApple(),
+    ...googleAndApple(keys),
     ...organizationProviders(),
     Nodemailer({
       server: mailServer(),
@@ -130,4 +133,4 @@ export const { handlers, signIn, signOut, auth } = NextAuth((): NextAuthConfig =
       };
     },
   },
-}));
+});

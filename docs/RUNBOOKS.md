@@ -481,6 +481,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
 | Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
 | Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
+| Who may type in what Google and Apple gave us | `IOGRID_SIGN_IN_SETUP_BY` | `web` | The user id of one person. Without it there is no such page ([below](#sign-in-with-google-and-apple)). |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
 | Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
 | Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
@@ -559,14 +560,30 @@ Every secret can come from a mounted file instead of an environment variable. Th
 
 ### Sign-in with Google and Apple
 
-`web` shows "Continue with Google" and "Continue with Apple", each while everything it needs is stored, and without a restart. Each is one Secret; none, or one that is not complete, means no button and nothing else.
+`web` shows "Continue with Google" and "Continue with Apple", each while everything it needs is stored, and without a restart. None, or one that is not complete, means no button and nothing else. There are two ways to store it.
+
+**1. The person who has it types it in.** Nobody else has it in his hands, and it needs one setting of `web`, his user id:
+
+```bash
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT DISTINCT user_id FROM identifiers WHERE verified AND email = '<his address>'"
+kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY=<his user id>     # restarts web
+```
+
+He signs in with a code or a link and opens `https://<website host>/account/sign-in-keys`. The page takes two values for Google, and the file and three names for Apple. It says what is wrong with them, and never shows one again.
+
+- **Who.** For everybody else there is no such page (404), and for him too as soon as both are stored. It takes something only in the first five minutes after a sign-in with a mail.
+- **Where.** In the table `sign_in_key` of the website's own database, which takes these two rows and no others. They are sealed with a key that is made from `AUTH_SECRET`: a copy of the database alone opens nothing. With another `AUTH_SECRET` they cannot be read, the log of `web` says so, and he types them in again.
+- **Something was wrong with it.** Until both are stored he can type one in again. After that: `DELETE FROM sign_in_key WHERE name = 'apple'` (or `'google'`) in that database. Its button is gone within a minute, and the page is there again.
+- **Afterwards** take the setting away: `kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY-`. What is stored stays.
+
+**2. An operator stores it as Secrets**, one for each. `web` sees them as files, and they come before what was typed in.
 
 | Secret | Its keys | Where they come from |
 |---|---|---|
 | `iogrid-google-sign-in` | `google-client-id`, `google-client-secret` | [Google Auth Platform](https://console.cloud.google.com/auth/clients), Clients: a client for a web application with the return address `https://<website host>/api/auth/callback/google`. Its JSON file can be downloaded once, when it is made. |
 | `iogrid-apple-sign-in` | `apple-services-id`, `apple-team-id`, `apple-key-id`, `apple-key.p8` | [Apple Developer](https://developer.apple.com/account/resources), Identifiers and Keys: a Services ID with the domain `<website host>` and the return address `https://<website host>/api/auth/callback/apple`, grouped with the App ID of the iPhone app, and a key for Sign in with Apple. Its file `AuthKey_<key id>.p8` can be downloaded once. |
 
-**Storing them**, where the two files are and `kubectl` works. Nothing is shown, and no secret stands on a command line:
+Where the two files are and `kubectl` works. Nothing is shown, and no secret stands on a command line:
 
 ```bash
 umask 077
@@ -583,7 +600,7 @@ shred -u google-client-id google-client-secret client_secret_*.json "$key"
 
 The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
 
-**On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. The policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says, and the volume, which restarts `web` one time:
+**On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
 
 ```bash
 yq '.spec.template.spec as $p | {"spec": {"template": {"spec": {
@@ -598,10 +615,10 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 - **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
-- **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, replace the Secret, sign in once, then revoke the first.
+- **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, store it in the place of the first, sign in once, then revoke the first.
 - **When it does not work** the page says so, after about 10 seconds when nobody answers. The reason is in the log of `web`, in the line with `[auth][error]`: `invalid_client` = the key, the key id, the team id or the Services ID do not belong together, `signature verification failed` = the token was not signed by them, a `TimeoutError` = the way out on 443 is closed. Never a token, a name or an address of a person.
-- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`). The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address. Only who hides his address at Apple does not get in again before the button is back.
-- **The way back to an older image of `identity-svc`** needs one step before it. That one does not know Apple, so it would make a second user for everybody who has only that. Take the Secret of Apple away, then give each of them a row that it knows, and only then the image. It may run twice, and nothing has to be undone when the newer image comes back:
+- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`), or the row in `sign_in_key` when it was typed in. The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address. Only who hides his address at Apple does not get in again before the button is back.
+- **The way back to an older image of `identity-svc`** needs one step before it. That one does not know Apple, so it would make a second user for everybody who has only that. Take what is stored for Apple away, then give each of them a row that it knows, and only then the image. It may run twice, and nothing has to be undone when the newer image comes back:
 
   ```bash
   kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "

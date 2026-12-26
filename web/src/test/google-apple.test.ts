@@ -8,7 +8,7 @@ import { decodeProtectedHeader, jwtVerify } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appleSecret, cookiesForApple, fromApple, googleAndApple, runsMailbox } from "@/lib/google-apple";
-import { appleKeys, googleKeys } from "@/lib/sign-in-keys";
+import { signInKeys } from "@/lib/sign-in-keys";
 
 // How people sign in with them is in tests/journey/google-apple.journey.ts.
 
@@ -25,7 +25,9 @@ const APPLE = {
 let dir: string;
 const store = (files: Record<string, string>) =>
   Object.entries(files).forEach(([name, value]) => writeFileSync(path.join(dir, name), `${value}\n`));
-const ways = () => googleAndApple().map((p) => (typeof p === "function" ? p() : p).id);
+const ways = async () => googleAndApple(await signInKeys()).map((p) => (typeof p === "function" ? p() : p).id);
+const googleKeys = async () => (await signInKeys()).google;
+const appleKeys = async () => (await signInKeys()).apple;
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "sign-in-"));
@@ -39,47 +41,47 @@ afterEach(() => {
 });
 
 describe("the keys", () => {
-  it("open a way to sign in while the website runs, and close it again", () => {
-    expect(ways()).toEqual([]);
-    expect(cookiesForApple()).toEqual({});
+  it("open a way to sign in while the website runs, and close it again", async () => {
+    expect(await ways()).toEqual([]);
+    expect(cookiesForApple(await signInKeys())).toEqual({});
     store({ "google-client-id": "an-id", "google-client-secret": "a-secret" });
-    expect(ways()).toEqual(["google"]);
-    expect(googleKeys()).toEqual({ clientId: "an-id", clientSecret: "a-secret" });
+    expect(await ways()).toEqual(["google"]);
+    expect(await googleKeys()).toEqual({ clientId: "an-id", clientSecret: "a-secret" });
     store(APPLE);
-    expect(ways()).toEqual(["google", "apple"]);
-    expect(cookiesForApple()).toHaveProperty("cookies.callbackUrl");
+    expect(await ways()).toEqual(["google", "apple"]);
+    expect(cookiesForApple(await signInKeys())).toHaveProperty("cookies.callbackUrl");
     unlinkSync(path.join(dir, "google-client-id"));
     unlinkSync(path.join(dir, "apple-key.p8"));
-    expect(ways()).toEqual([]);
+    expect(await ways()).toEqual([]);
   });
 
-  it("of Google may also be settings, but no placeholders and no half", () => {
+  it("of Google may also be settings, but no placeholders and no half", async () => {
     vi.stubEnv("GOOGLE_CLIENT_ID", "an-id");
-    expect(googleKeys()).toBeUndefined();
+    expect(await googleKeys()).toBeUndefined();
     vi.stubEnv("GOOGLE_CLIENT_SECRET", "a-secret");
-    expect(googleKeys()).toEqual({ clientId: "an-id", clientSecret: "a-secret" });
+    expect(await googleKeys()).toEqual({ clientId: "an-id", clientSecret: "a-secret" });
     store({ "google-client-id": "another-id" }); // never one half of each
-    expect(googleKeys()?.clientId).toBe("an-id");
+    expect((await googleKeys())?.clientId).toBe("an-id");
   });
 
-  it.each(Object.keys(APPLE))("of Apple are all there or none: %s", (file) => {
+  it.each(Object.keys(APPLE))("of Apple are all there or none: %s", async (file) => {
     store({ ...APPLE, [file]: "" });
-    expect(appleKeys()).toBeUndefined();
+    expect(await appleKeys()).toBeUndefined();
   });
 
   it.each([
     ["a key of another kind", pem("secp384r1")],
     ["half a key", KEY.slice(0, 80)],
     ["the public key", createPublicKey(KEY).export({ type: "spki", format: "pem" }).toString()],
-  ])("of Apple are no keys with %s", (_what, key) => {
+  ])("of Apple are no keys with %s", async (_what, key) => {
     store({ ...APPLE, "apple-key.p8": key });
-    expect(appleKeys()).toBeUndefined();
+    expect(await appleKeys()).toBeUndefined();
   });
 });
 
 it("makes a password for Apple that is signed, says who we are, and is good for minutes", async () => {
   store(APPLE);
-  const secret = await appleSecret(appleKeys()!);
+  const secret = await appleSecret((await appleKeys())!);
   expect(decodeProtectedHeader(secret)).toEqual({ alg: "ES256", kid: "KEY0000001" });
   const { payload } = await jwtVerify(secret, createPublicKey(KEY));
   expect(payload).toEqual({

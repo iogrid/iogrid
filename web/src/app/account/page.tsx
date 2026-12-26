@@ -6,7 +6,7 @@ import { closedMessage, isClosed } from "@/lib/closed";
 import { siteUrl } from "@/lib/hosts";
 import { landing, START } from "@/lib/landing";
 import { organizationButton } from "@/lib/organization";
-import { appleKeys, googleKeys } from "@/lib/sign-in-keys";
+import { signInKeys } from "@/lib/sign-in-keys";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { PortalShell } from "@/components/layout/portal-shell";
@@ -61,6 +61,7 @@ export default async function AccountPage({
       redirect(url as Route);
     }
     const organization = organizationButton();
+    const keys = await signInKeys();
     const invitedOnly = isClosed();
     const byCode = await signsInByCode();
     const waiting = byCode ? await asked() : undefined;
@@ -74,9 +75,9 @@ export default async function AccountPage({
         }
         calm={error === "HiddenAddress" || error === "AddressNotAtGoogle"}
         invitedOnly={invitedOnly}
-        googleEnabled={!!googleKeys()}
+        googleEnabled={!!keys.google}
         signInWithApple={signInWithApple}
-        appleEnabled={!!appleKeys()}
+        appleEnabled={!!keys.apple}
         organization={organization}
         signInWithOrganization={signInWithOrganization}
         code={

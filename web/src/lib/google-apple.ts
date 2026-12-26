@@ -4,7 +4,7 @@ import type { Provider } from "next-auth/providers";
 import Apple, { type AppleProfile } from "next-auth/providers/apple";
 import Google from "next-auth/providers/google";
 
-import { type AppleKeys, appleKeys, googleKeys } from "@/lib/sign-in-keys";
+import type { AppleKeys, SignInKeys } from "@/lib/sign-in-keys";
 
 const APPLE = "https://appleid.apple.com";
 
@@ -69,19 +69,18 @@ function apple(keys: AppleKeys): Provider {
 }
 
 /** Google and Apple, each only while its keys are here. */
-export function googleAndApple(): Provider[] {
-  const ofGoogle = googleKeys();
-  const ofApple = appleKeys();
+export function googleAndApple(keys: SignInKeys): Provider[] {
+  const { clientId, clientSecret } = keys.google ?? {};
   return [
-    ...(ofGoogle
+    ...(keys.google
       ? [
           {
-            ...Google({ ...ofGoogle, allowDangerousEmailAccountLinking: true }),
+            ...Google({ clientId, clientSecret, allowDangerousEmailAccountLinking: true }),
             [customFetch]: calls(signedByGoogle),
           },
         ]
       : []),
-    ...(ofApple ? [apple(ofApple)] : []),
+    ...(keys.apple ? [apple(keys.apple)] : []),
   ];
 }
 
@@ -92,8 +91,8 @@ export function googleAndApple(): Provider[] {
  * The cookie of the session stays as it is. It has a name of its own, because a browser may still
  * have the other one from before the keys came.
  */
-export function cookiesForApple() {
-  if (!appleKeys()) return {};
+export function cookiesForApple(keys: SignInKeys) {
+  if (!keys.apple) return {};
   return {
     cookies: { callbackUrl: { name: "iogrid.callback-url", options: { sameSite: "none", secure: true } } },
   } as const;

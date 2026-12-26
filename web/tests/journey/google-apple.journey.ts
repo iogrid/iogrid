@@ -4,7 +4,7 @@
  * Apple's answer is a form that another site sends, and the cookies are what a browser makes of
  * them. The steps build on each other.
  */
-import { type Browser, chromium, expect, type Page, test } from "@playwright/test";
+import { type Browser, chromium, expect, type Page, type Request, test } from "@playwright/test";
 import postgres from "postgres";
 
 import { type Answer, startIssuers } from "./issuers";
@@ -335,4 +335,173 @@ test("without the keys the buttons are gone, and everybody can still sign in", a
   await expect(page.getByText(/Continue with/)).toHaveCount(0);
   await withLink(page, at("ben"));
   await isIn(page, at("ben"));
+});
+
+// The page where one person types the keys in, instead of an operator who stores them as files.
+test.describe("the page for the keys", () => {
+  const KEYS = "/account/sign-in-keys";
+  const PHONE = { width: 390, height: 844 };
+  const stored = () => inside("web", async (sql) => {
+    const [table] = await sql`SELECT to_regclass('sign_in_key') IS NOT NULL AS yes`;
+    return table!.yes ? await sql`SELECT name, sealed, stored_at FROM sign_in_key ORDER BY name` : [];
+  });
+  const part = (page: Page, whose: Whose) => page.getByRole("region", { name: whose });
+  const alert = (page: Page, whose: Whose) => part(page, whose).getByRole("alert");
+  const send = (page: Page, whose: Whose) => part(page, whose).getByRole("button", { name: "Store" }).click();
+  async function typeGoogle(page: Page, clientSecret = issuers.files.Google["google-client-secret"]) {
+    await page.getByLabel("Client ID").fill(issuers.files.Google["google-client-id"]);
+    await page.getByLabel("Client secret").fill(clientSecret);
+    await send(page, "Google");
+  }
+  /** As the Files app of an iPhone hands it over: nobody knows its type. */
+  const p8 = (content = issuers.files.Apple["apple-key.p8"]) => ({ name: "AuthKey_KEY0000001.p8", mimeType: "", buffer: Buffer.from(content) });
+  /** What a page says to somebody for whom it is not there: the status and all of its words. */
+  async function sees(page: Page, path = KEYS) {
+    const answer = await page.goto(`${grid.webUrl}${path}`);
+    return [answer!.status(), await page.locator("body").innerText()];
+  }
+  let none: Awaited<ReturnType<typeof sees>>;
+
+  let ben: Page;
+  let zoe: Page;
+  let his: string;
+  /** What his browser sent when he stored the values of Google, sent once more by `page`. */
+  let sent: Request;
+  async function again(page: Page) {
+    const { "next-action": action, "content-type": type } = await sent.allHeaders();
+    const answer = await page.request.post(`${grid.webUrl}${KEYS}`, {
+      headers: { "next-action": action!, "content-type": type!, origin: grid.webUrl },
+      data: sent.postDataBuffer()!,
+      maxRedirects: 0,
+    });
+    return answer.status();
+  }
+  const secrets = () => [...Object.values(issuers.files.Google), issuers.files.Apple["apple-key.p8"].split("\n")[1]!];
+
+  test("is there for one person only, who has signed in just now with a mail", async () => {
+    [ben, zoe] = [await newPage(), await newPage()];
+    await ben.setViewportSize(PHONE);
+    await withLink(ben, at("ben"));
+    his = (await isIn(ben, at("ben"))).id;
+    await withLink(zoe, at("zoe"));
+    await isIn(zoe, at("zoe"));
+    none = await sees(ben, "/account/there-is-no-such-page");
+    expect(none[0]).toBe(404);
+    expect(await sees(ben), "off, as it comes").toEqual(none);
+
+    await grid.web.stop();
+    await grid.web.start({ ...issuers.env, ...CLOSED, IOGRID_SIGN_IN_SETUP_BY: his });
+    expect(await sees(zoe), "somebody else").toEqual(none);
+    const nobody = await newPage();
+    await nobody.goto(`${grid.webUrl}${KEYS}`);
+    await expect(nobody).toHaveURL(/\/beta\?callbackUrl=/); // as every page of an account, there or not
+
+    await ben.goto(`${grid.webUrl}${KEYS}`);
+    await expect(ben.getByRole("heading", { name: "Connect Google and Apple" })).toBeVisible();
+    expect(await ben.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width);
+    for (const field of await ben.locator("form input:not([type=hidden])").all()) {
+      expect(await field.evaluate((e) => getComputedStyle(e).fontSize)).toBe("16px");
+    }
+  });
+
+  test("Google: what is wrong is said, what is right is stored, and its button works", async () => {
+    await typeGoogle(ben, "********");
+    await expect(alert(ben, "Google")).toContainText("This is not the whole Client secret");
+    await expect(ben.getByLabel("Client ID")).toHaveValue(issuers.files.Google["google-client-id"]); // not to type again
+    expect(await stored()).toEqual([]);
+
+    const request = ben.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(KEYS));
+    await typeGoogle(ben);
+    await expect(part(ben, "Google").getByRole("status")).toContainText("Stored, ");
+    await expect(ben.getByLabel("Client secret")).toHaveValue("");
+    expect((await stored()).map(({ name }) => name)).toEqual(["google"]);
+
+    // The same request of somebody else, and of somebody who is not signed in.
+    sent = await request;
+    let before = await stored();
+    expect(await again(zoe)).toBe(404);
+    expect(await again(await newPage())).toBe(307); // to /beta
+    expect(await stored()).toEqual(before);
+    expect(await again(ben)).toBe(200); // so it was the person that made the difference
+    expect(await stored()).not.toEqual(before);
+    before = await stored();
+
+    // With his account at Google he is in, and that is no proof of just now.
+    const google = await newPage();
+    await signIn(google, "Google", { claims: { sub: "1002", email: at("ben"), email_verified: true } });
+    expect((await isIn(google, at("ben"))).id).toBe(his);
+    await google.goto(`${grid.webUrl}${KEYS}`);
+    await expect(google.getByText("Please sign in again first")).toBeVisible();
+    await expect(google.getByRole("textbox")).toHaveCount(0);
+    // Nor when the page was open before.
+    const mine = await ben.context().cookies();
+    await ben.context().clearCookies();
+    await ben.context().addCookies(await google.context().cookies());
+    await part(ben, "Google").getByText("type it in again").click();
+    await typeGoogle(ben);
+    await expect(alert(ben, "Google")).toContainText("Nothing was stored. Sign in again");
+    expect(await stored()).toEqual(before);
+    await ben.context().clearCookies();
+    await ben.context().addCookies(mine);
+  });
+
+  test("Apple: the file and three names from a phone; then the page is gone, for him too", async () => {
+    await ben.goto(`${grid.webUrl}${KEYS}`);
+    const file = ben.getByLabel("The file from Apple");
+    await file.setInputFiles({ name: "IMG_0001.HEIC", mimeType: "image/heic", buffer: Buffer.alloc(900_000) });
+    await ben.getByLabel("Services ID").fill(issuers.files.Apple["apple-services-id"]);
+    await ben.getByLabel("Key ID").fill("KEY0000001");
+    await ben.getByLabel("Team ID").fill("team000001");
+    let posts = 0;
+    ben.on("request", (r) => void (posts += Number(r.method() === "POST" && r.url().endsWith(KEYS))));
+    await send(ben, "Apple");
+    await expect(alert(ben, "Apple")).toContainText("This is not the file from Apple");
+    expect(posts, "a photo does not leave the phone").toBe(0);
+
+    await ben.getByLabel("Key ID").fill("");
+    await file.setInputFiles(p8("no key"));
+    await expect(ben.getByLabel("Key ID")).toHaveValue("KEY0000001"); // from the name of the file
+    await send(ben, "Apple");
+    await expect(alert(ben, "Apple")).toContainText("This is not the file from Apple");
+    expect(await stored()).toHaveLength(1);
+
+    await file.setInputFiles(p8());
+    await send(ben, "Apple");
+    await expect(part(ben, "Apple").getByRole("status")).toContainText(/Stored, .*Key ID KEY0000001\..*this page is closed now/);
+    await expect(ben.getByText("type it in again")).toHaveCount(0);
+    const rows = await stored();
+    expect(rows.map(({ name }) => name)).toEqual(["apple", "google"]);
+    expect(await again(ben)).toBe(404);
+    expect(await stored()).toEqual(rows);
+    expect(await sees(ben)).toEqual(none);
+
+    // Nothing of it lies open in the database, and nothing at all is in the log.
+    for (const secret of secrets()) {
+      expect(JSON.stringify(rows)).not.toContain(secret);
+      expect(grid.web.log(10_000)).not.toContain(secret);
+    }
+    expect(grid.web.log(10_000)).toContain("the keys of apple were stored");
+  });
+
+  test("another replica has them too, and an operator can open the page again", async () => {
+    await grid.web.stop();
+    await grid.web.start({ ...issuers.env, ...CLOSED, IOGRID_SIGN_IN_SETUP_BY: his });
+    const apple = await newPage();
+    await signIn(apple, "Apple", { claims: { sub: "003.ben", email: at("ben"), email_verified: true } });
+    expect((await isIn(apple, at("ben"))).id).toBe(his);
+
+    await inside("web", (sql) => sql`DELETE FROM sign_in_key WHERE name = 'apple'`);
+    await ben.context().clearCookies();
+    await withLink(ben, at("ben"));
+    await ben.goto(`${grid.webUrl}${KEYS}`);
+    await expect(part(ben, "Google").getByRole("status")).toContainText("Stored, ");
+    await expect(ben.getByLabel("The file from Apple")).toBeVisible();
+
+    // With another AUTH_SECRET nobody can read them, so they are as good as not there.
+    await inside("web", (sql) => sql`UPDATE sign_in_key SET sealed = ${"a.b.c"}`);
+    await ben.reload();
+    await expect(ben.getByRole("status")).toHaveCount(0);
+    await ben.goto(`${grid.webUrl}/account`);
+    await expect(ben.getByRole("heading", { name: "Profile" })).toBeVisible();
+  });
 });

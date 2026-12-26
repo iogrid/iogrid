@@ -80,6 +80,24 @@ who has already proven the address here, so it has to mean "it is his today".
 *Rejected:* never to join by Apple's address. Who has signed in with a code before would then
 have two users with one address, and find an empty workspace whenever he takes the other way.
 
+## Who stores what Google and Apple give us
+
+The keys are made by a person in the consoles of the two, and that person types them in on a
+page of this website, behind his own sign-in. So they go through no chat, no file of ours and
+no other hands.
+
+- **`web` keeps them in its own database, sealed** with a key made from `AUTH_SECRET`. It is the
+  only process that uses them, and it has that database already. So nothing that the public
+  reaches gets a right in the cluster, and nothing has to be handed from one service to another.
+- **One person, once.** The operator names his user id in a setting. For everybody else there is
+  no such page. He must have signed in with a mail in the last five minutes, and when both are
+  stored the page is gone. It can write two rows, `google` and `apple`, and what an operator has
+  stored as Secrets comes before them.
+
+*Rejected:* a Kubernetes Secret that the page writes. Even with the right to change one Secret and
+to read none, a process that the public reaches would have a token of the cluster. `identity-svc`
+or the console (`admin`): they do not use the keys, so they would need a way to hand them on.
+
 ## Signing in with a code
 
 Where the platform has a notification service that mails sign-in codes, `/account` asks
