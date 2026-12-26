@@ -493,6 +493,9 @@ func TestTheListShowsAPhoneOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if on, err := l.EarningBuilds(t.Context(), p.owner, Which{Limit: 1}); err != nil || on[0].InPayout != owners(15) || on[0].Paid != 0 {
+		t.Errorf("two parts are on their way: %+v, %v", on, err)
+	}
 	l.around(t, `UPDATE owner_payout SET paid_at = now(), signature = 'the transfer' WHERE id = $1`, id)
 
 	mac := uuid.New()
@@ -530,7 +533,17 @@ func TestTheListShowsAPhoneOnce(t *testing.T) {
 	if all[3].Signature == nil || *all[3].Signature != "the transfer" || all[3].PaidAt == nil {
 		t.Errorf("its transfer: %+v", all[3])
 	}
+	if e := all[3]; e.Charged != 55*minutePrice || e.InPayout != 0 || e.Payable != owners(20) || e.Waiting != owners(20) ||
+		e.WaitsUntil == nil || e.WaitsUntil.Sub(e.To).Round(time.Second) != limits.EarningAge || !e.To.Equal(e.ClosedAt) {
+		t.Errorf("what of the phone is where: %+v", e)
+	}
+	if e := all[0]; e.Charged != 10*minutePrice || e.Waiting != e.Amount || e.From.After(e.To) || e.To.Sub(e.From) > 10*time.Minute {
+		t.Errorf("a whole build: %+v", e)
+	}
 	is(list(Which{State: Paid})[0], Paid, 15, 15)
+	if e := list(Which{State: Paid})[0]; e.Charged != 15*minutePrice || e.WaitsUntil != nil || !e.To.Before(e.ClosedAt) {
+		t.Errorf("only its parts that are paid: %+v", e)
+	}
 	is(list(Which{State: Payable})[0], Payable, 20, 0)
 	is(list(Which{Payout: &id})[0], Paid, 15, 15)
 	if waiting := list(Which{State: Waiting}); len(waiting) != 4 {

@@ -13,7 +13,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Copy, Check } from "lucide-react";
-import { truncateAddress } from "@/lib/solana/balances";
+import { truncateAddress } from "@/lib/solana/address";
 import { cn } from "@/lib/utils";
 
 export interface WalletAddressProps {
@@ -52,7 +52,7 @@ export function WalletAddress({
       type="button"
       onClick={onCopy}
       title={address}
-      aria-label={`Copy wallet address ${address}`}
+      aria-label={`Copy wallet address ${display}`}
       data-testid="wallet-address"
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 font-mono text-xs text-foreground transition-colors hover:bg-muted dark:border-border dark:bg-card dark:text-muted-foreground dark:hover:bg-muted",

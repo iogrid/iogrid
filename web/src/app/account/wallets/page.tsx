@@ -16,7 +16,7 @@ export default function WalletsPage() {
     <PortalShell
       badge="Account"
       title="Wallets"
-      subtitle="Bind one or more Solana wallets to your iogrid identity. The wallet for your earnings is connected on your earnings page."
+      subtitle="Bind one or more Solana wallets to your iogrid identity."
       nav={ACCOUNT_NAV}
       activeHref="/account/wallets"
     >

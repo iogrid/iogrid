@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ProvideOverview } from "@/app/provider/overview";
 import { buildsSince, earnedSince } from "@/lib/earnings";
@@ -78,7 +78,17 @@ describe("ProvideOverview", () => {
     expect(page.indexOf("Earned today")).toBeLessThan(page.indexOf("Your Mac"));
     // Neither the words of the program nor a figure for traffic that this Mac does not lend.
     expect(page).not.toMatch(/scheduler|daemon|bandwidth|paused|schedule|\$GRID/i);
-    expect(screen.getByTestId("paired-machine-status")).toHaveTextContent("Takes orders");
+    expect(screen.getByTestId("paired-machine-status")).toHaveTextContent("Online");
+  });
+
+  it("asks for the money again when somebody comes back to the page", async () => {
+    render(<ProvideOverview />);
+    await screen.findByText("15.3 GRID");
+    earnings.earned = sum(10, 17);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+    fireEvent.focus(window);
+    expect(await screen.findByText("17 GRID")).toBeVisible();
+    vi.restoreAllMocks();
   });
 
   it("follows the switch of paying out, and says when payouts are stopped", async () => {
@@ -118,7 +128,7 @@ describe("ProvideOverview", () => {
     const rows = await screen.findAllByTestId("latest-build");
     expect(rows).toHaveLength(4);
     expect(rows[0]).toHaveTextContent(/^Build or phone, 4 minutes.*\+1\.7 GRID$/);
-    expect(rows[1]).toHaveTextContent(/^Build or phone, 1 minute\D.*Your own build, earns nothing$/);
+    expect(rows[1]).toHaveTextContent(/^Build or phone, 1 minute\D.*Your own order, earns nothing$/);
     expect(rows[2]).toHaveTextContent(/Refunded to the customer$/);
     cleanup();
     answers[BUILDS] = { builds: [build("phone", { running: true, minutes: 90 })], more: false };
@@ -135,13 +145,13 @@ describe("ProvideOverview", () => {
     answers[`${DASHBOARD}?provider_id=m2`] = { state: { usage: {} } };
     render(<ProvideOverview />);
     const now = await screen.findAllByTestId("paired-machine-status");
-    expect(now.map((n) => n.textContent)).toEqual(["Takes orders", "Paused", "Online"]);
+    expect(now.map((n) => n.textContent)).toEqual(["Online", "Paused", "Online"]);
   });
 
   it("shows dashes and not zeros when the ledger does not answer", async () => {
     answers = { [DASHBOARD]: answers[DASHBOARD] };
     const { container } = render(<ProvideOverview />);
-    expect(await screen.findByText("The server did not answer.")).toBeInTheDocument();
+    expect(await screen.findByText(/^The server did not answer\./)).toBeInTheDocument();
     expect(screen.getAllByText("—")).toHaveLength(4);
     expect(container).not.toHaveTextContent(/\d GRID/);
   });

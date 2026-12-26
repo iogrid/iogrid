@@ -21,6 +21,10 @@ export type Product = {
   | { state: "planned"; issue: number }
 );
 
+/** What a customer pays for a started minute, in GRID, and how much of it is the owner's (billing-svc has both). */
+const MINUTE_GRID = 0.5;
+const OWNER_PERCENT = 85;
+
 export const PRODUCTS = {
   proxy: {
     name: "Residential proxy",
@@ -36,7 +40,7 @@ export const PRODUCTS = {
     summary:
       "Your Xcode project is built on a real Mac with an Apple chip, in a virtual machine of its own, and you download the finished app.",
     state: "by invitation",
-    price: "0.5 GRID per started minute",
+    price: `${MINUTE_GRID} GRID per started minute`,
   },
   containers: {
     name: "Containers",
@@ -56,9 +60,11 @@ export const PRODUCTS = {
 
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
-/** What 1 GRID costs, and what the owner of a Mac gets of each paid build (billing-svc has both). */
+/** What 1 GRID costs (billing-svc has it). */
 export const GRID_PRICE = "0.08 US dollars";
-export const OWNER_SHARE = "85%";
+/** What the owner of a Mac gets of each paid minute, as a share and in GRID. */
+export const OWNER_SHARE = `${OWNER_PERCENT}%`;
+export const OWNER_MINUTE = `${(MINUTE_GRID * OWNER_PERCENT) / 100} GRID`;
 
 /** Stands wherever a page speaks of $GRID that is paid or bought. */
 export const TEST_NETWORK = "ioGrid runs on a test network, and its $GRID has no value.";
@@ -66,6 +72,27 @@ export const TEST_NETWORK = "ioGrid runs on a test network, and its $GRID has no
 export const OWNERS_ARE_PAID = `The owner of a Mac gets ${OWNER_SHARE} of what a customer pays for a build on it, in $GRID on a test network, without value.`;
 /** Who can use it today. */
 export const CLOSED = "ioGrid is closed: who is invited signs in.";
+/** Where somebody without an invitation asks for one. */
+export const ASK_FOR_INVITATION = "https://manassa.om/#contact";
+
+/**
+ * What a Mac needs to build apps and to run phones for customers, in GB. The program has
+ * the same limits (daemon/crates/workload-ios), and so has the question of the installer,
+ * which src/test/mac-needs.test.ts holds against these.
+ */
+export const MAC_NEEDS = {
+  macos: 15,
+  memory: 16,
+  /** Of the memory, while a build or a phone runs. */
+  memoryInUse: 8,
+  /** Free space at the start, and what stays taken: with an Xcode of its own, and without. */
+  withXcode: { free: 90, taken: 50 },
+  withoutXcode: { free: 125, taken: 85 },
+} as const;
+
+/** The one sentence on limits: none of the program's settings holds customers' traffic back. */
+export const NO_LIMIT =
+  "The machine passes on customers' internet traffic as long as the program runs, also while you use the machine. There is no limit on the amount or the hours yet.";
 
 /** The name, with the state behind it as long as not everybody can order the work. */
 export function label(product: Product): string {
