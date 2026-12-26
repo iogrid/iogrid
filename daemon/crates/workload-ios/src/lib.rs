@@ -42,6 +42,7 @@ pub mod build_poller;
 pub mod image;
 mod images;
 mod logs;
+mod looks;
 mod mac;
 mod make;
 mod measured;
@@ -53,6 +54,7 @@ mod statement;
 mod tart;
 #[cfg(all(test, unix))]
 mod tests;
+mod tools_job;
 mod vm_host;
 
 use std::collections::BTreeMap;
@@ -72,6 +74,7 @@ use api::{Assignment, Attempt};
 use build::{End, Who};
 use images::{no_space, Image, NoSpace};
 use logs::Logs;
+pub use looks::Looks;
 pub use mac::TOOLS;
 use measured::Measured;
 use native::Native;
@@ -80,6 +83,7 @@ use platform::{Platform, IPHONE_MIB};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
+pub use tools_job::Order as ToolsOrder;
 use vm_host::Starter;
 
 /// A build or the making of an image is stopped when it leaves less free space on the
@@ -468,6 +472,13 @@ fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
 #[cfg(unix)]
 pub fn vm_host(state_dir: &Path) -> String {
     vm_host::serve(&mac::Tools::default(), &images::home(state_dir))
+}
+
+/// `iogridd tools-host`, which launchd starts as root when this program wants the tools for
+/// virtual machines: it takes one order from the standard input and does it.
+#[cfg(unix)]
+pub fn tools_host() {
+    tools_job::serve(&mut std::process::Command::new("/bin/sh"));
 }
 
 /// Says why the owner wants no builds now, if he does.

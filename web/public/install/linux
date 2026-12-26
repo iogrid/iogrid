@@ -68,10 +68,12 @@ UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
 SERVICE_USER=iogrid
 # macOS: the service, and a second one that starts virtual machines for it. macOS gives
-# those the keys of their hardware only if launchd itself has started them. The same
+# those the keys of their hardware only if launchd itself has started them. The third one is
+# root: it fetches the tools for them when the owner says yes later, in his browser. The same
 # names are in daemon/crates/platform-mac/src/service.rs.
 LABEL=org.iogrid.daemon
 VM_HOST=org.iogrid.vm-host
+TOOLS_HOST=org.iogrid.tools
 DAEMONS=/Library/LaunchDaemons
 # Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
 # installed this and may use them.
@@ -1018,7 +1020,7 @@ choose_softnet() {
 wants_vms() {
     [ "$OS-$ARCH" = darwin-arm64 ] || return 1
     read_config "$STATE"
-    [ "$(ios_runner_in "$said")" = tart ]
+    [ "$(ios_runner_in "$said")" = tart ] || printf '%s\n' "$said" | grep -qx 'android_builds = true'
 }
 
 # What $TOOLS/made-of has to say. The group is in it, because Softnet starts for it only.
@@ -1069,25 +1071,50 @@ mv "$new" "$folder"'
 
 # Before the old program stops: a download may need minutes, and sudo a new password.
 get_vm_tools() {
-    VMS=0
     wants_vms || return 0
-    VMS=1
+    fetch_vm_tools || warn "So iOS builds stay off. iogridd tries it again by itself."
+}
+
+# It says why when it does not work.
+fetch_vm_tools() {
     choose_softnet
     ! has_vm_tools || return 0
     say "Getting the tools for iOS builds: Tart $TART and Softnet $SOFTNET"
     if ! { download "$TOOLS_FROM/tart/releases/download/$TART/tart.tar.gz" "$WORK/tart.tar.gz" \
         && download "$TOOLS_FROM/softnet/releases/download/$SOFTNET/softnet.tar.gz" "$WORK/softnet.tar.gz"; }; then
-        warn "The download failed, so iOS builds stay off. Run this again later."
-        return 0
+        warn "The download of Tart and Softnet failed."
+        return 1
     fi
     say "They go into $TOOLS, and Softnet gets administrator rights: it keeps iOS builds away from this Mac and your home network"
     root=sudo
     if [ "$(id -u)" = 0 ]; then root=; fi
     if ! $root /bin/sh -c "$PUT_TOOLS" - "$TOOLS" "$(id -g "$SERVICE_USER")" "$WORK/tart.tar.gz" "$TART_SUM" \
         "$WORK/softnet.tar.gz" "$SOFTNET_SUM" "$(made_of)"; then
-        warn "That failed, so iOS builds stay off."
+        warn "Tart and Softnet could not be put into $TOOLS."
+        return 1
     elif ! as_user "$SERVICE_USER" "$TOOLS/softnet" --version >/dev/null 2>&1; then
-        warn "Softnet does not start in the account $SERVICE_USER, so iOS builds stay off."
+        warn "Softnet does not start in the account $SERVICE_USER."
+        return 1
+    fi
+}
+
+# vm-tools put|put-with-rosetta: all that the third service does. iogridd carries this script
+# with it (daemon/crates/workload-ios/src/tools_job.rs) and starts it here as root.
+vm_tools() {
+    case "$1" in put | put-with-rosetta) ;; *) die 1 "There is no '$1'." ;; esac
+    [ "$(id -u)" = 0 ] || die 1 "This is for root."
+    # launchd gives it none.
+    HOME=/private/var/root
+    look_around
+    [ "$OS-$ARCH" = darwin-arm64 ] || die 1 "This needs a Mac with an Apple chip."
+    id -u "$SERVICE_USER" >/dev/null 2>&1 || die 1 "There is no account $SERVICE_USER here."
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    fetch_vm_tools || exit 1
+    if [ "$1" = put-with-rosetta ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+        say "Getting Apple's Rosetta, which runs the tools for Android apps"
+        softwareupdate --install-rosetta --agree-to-license >"$WORK/rosetta" 2>&1 \
+            || die 1 "Apple's Rosetta could not be installed: $(tail -n 1 "$WORK/rosetta")"
     fi
 }
 
@@ -1575,6 +1602,15 @@ launchd_file() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$1</string>
+$2
+</dict>
+</plist>
+EOF
+}
+
+# The lines for what runs in the account of the service.
+in_its_account() {
+    cat <<EOF
   <key>UserName</key><string>$SERVICE_USER</string>
   <key>GroupName</key><string>$SERVICE_USER</string>
   <key>EnvironmentVariables</key>
@@ -1584,19 +1620,18 @@ launchd_file() {
     <key>PATH</key><string>$MAC_PATH</string>
   </dict>
   <key>WorkingDirectory</key><string>$STATE</string>
-$2
-</dict>
-</plist>
 EOF
 }
 
 # When it is stopped, the program first deletes the virtual machines of its
 # running builds; launchd would kill it after 20 seconds.
 launch_daemon() {
-    # macOS slows down what is in the background, also the reading of an image.
+    # macOS slows down what is in the background, also the reading of an image. The owner of a
+    # Mac that can build may say yes to that later.
     kind=Background
-    [ "$VMS" = 0 ] || kind=Standard
-    launchd_file "$LABEL" "  <key>ProgramArguments</key>
+    [ -n "$(why_no_builds)" ] || kind=Standard
+    launchd_file "$LABEL" "$(in_its_account)
+  <key>ProgramArguments</key>
   <array>
     <string>$PROGRAM</string>
     <string>run</string>
@@ -1615,25 +1650,43 @@ launch_daemon() {
 # then. Only the account of the service may connect, and the socket lies in a folder of
 # root. The same path is in daemon/crates/workload-ios/src/vm_host.rs.
 vm_host() {
-    number=$(id -u "$SERVICE_USER")
-    launchd_file "$VM_HOST" "  <key>ProgramArguments</key>
+    launchd_file "$VM_HOST" "$(in_its_account)
+  <key>ProgramArguments</key>
   <array>
     <string>$PROGRAM</string>
     <string>vm-host</string>
   </array>
   <key>ProcessType</key><string>Interactive</string>
+$(for_each_connection vm.sock)"
+}
+
+# In the same way, and as root: launchd starts it only while iogridd wants the tools, and it
+# takes one of two words, see vm_tools. The folder of the program is one that only root can
+# change (check_folder).
+tools_host() {
+    launchd_file "$TOOLS_HOST" "  <key>ProgramArguments</key>
+  <array>
+    <string>$PROGRAM</string>
+    <string>tools-host</string>
+  </array>
+$(for_each_connection tools.sock)"
+}
+
+for_each_connection() {
+    cat <<EOF
   <key>inetdCompatibility</key>
   <dict><key>Wait</key><false/></dict>
   <key>Sockets</key>
   <dict>
     <key>Listeners</key>
     <dict>
-      <key>SockPathName</key><string>$PUBLIC/vm.sock</string>
+      <key>SockPathName</key><string>$PUBLIC/$1</string>
       <key>SockPathMode</key><integer>384</integer>
-      <key>SockPathOwner</key><integer>$number</integer>
+      <key>SockPathOwner</key><integer>$(id -u "$SERVICE_USER")</integer>
       <key>SockPathGroup</key><integer>$(id -g "$SERVICE_USER")</integer>
     </dict>
-  </dict>"
+  </dict>
+EOF
 }
 
 # The service files that may be here: first the ones of this installer, then the ones of
@@ -1642,6 +1695,7 @@ service_files() {
     if [ "$OS" = darwin ]; then
         echo "$DAEMONS/$LABEL.plist"
         echo "$DAEMONS/$VM_HOST.plist"
+        echo "$DAEMONS/$TOOLS_HOST.plist"
         old_service_files
     elif [ "$SYSTEM" = 1 ]; then
         echo "$SYSTEM_UNIT"
@@ -1872,8 +1926,10 @@ start_new() {
         make_public
         launch_daemon | write_file "$service"
         vm_host | write_file "$DAEMONS/$VM_HOST.plist"
+        tools_host | write_file "$DAEMONS/$TOOLS_HOST.plist"
         old_service_files | while read -r file; do remove_file "$file" </dev/null; done
         launch "$DAEMONS/$VM_HOST.plist"
+        launch "$DAEMONS/$TOOLS_HOST.plist"
         launch "$service"
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
@@ -2008,6 +2064,7 @@ put_back() {
     if [ "$OS" = darwin ]; then
         launch_out "$DAEMONS/$LABEL.plist"
         launch_out "$DAEMONS/$VM_HOST.plist"
+        launch_out "$DAEMONS/$TOOLS_HOST.plist"
     else
         ctl disable --now "$UNIT" 2>/dev/null
     fi
@@ -2136,6 +2193,12 @@ main() {
         PROGRAM=/usr/local/bin/iogridd
         STATE=%h/.iogrid
         user_unit
+        exit 0
+    fi
+    if [ "${1:-}" = vm-tools ]; then
+        cd /
+        umask 022
+        vm_tools "${2:-}"
         exit 0
     fi
 

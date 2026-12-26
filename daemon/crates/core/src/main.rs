@@ -15,6 +15,8 @@
 //!    builds.
 //!  * `iogridd pause`, `resume`   — take no work until told to go on.
 //!  * `iogridd stop`              — end the running daemon.
+//!  * `iogridd connect`           — open the page that connects this Mac with an account, or
+//!    where the owner of a connected one chooses what it does.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 //!
@@ -29,6 +31,7 @@ use anyhow::{Context, Result};
 use clap::builder::BoolishValueParser;
 use clap::{Parser, Subcommand};
 use iogrid_core::ios_image::{self, ImageCmd};
+use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::status::{self, Health};
 use iogrid_core::{
     default_install_layout, init_tracing, target_triple, updater, DaemonConfig, Supervisor,
@@ -101,6 +104,10 @@ struct Cli {
     /// only if the host already has an interface with that name.
     #[arg(long = "tun-ifname", env = "IOGRID_TUN_IFNAME")]
     tun_ifname: Option<String>,
+
+    /// The website of another iogrid server, for `iogridd connect`.
+    #[arg(long, env = "IOGRID_WEB_URL")]
+    web_url: Option<String>,
 
     /// Whether this Mac builds iOS apps for others: `off` = no, `tart` = yes, each
     /// build in a virtual machine of its own, `native` = yes, straight on this Mac,
@@ -201,10 +208,23 @@ enum Cmd {
     Resume,
     /// Stop the running daemon. It starts again with the machine.
     Stop,
+    /// Open the page in your browser that connects this Mac with your account. The owner of a
+    /// Mac that is connected chooses there what it does for others. Only on a Mac.
+    Connect {
+        /// Print the address and open nothing. It counts once, for 30 minutes, and only in a
+        /// browser on this Mac.
+        #[arg(long)]
+        print: bool,
+    },
     /// What launchd starts for each virtual machine.
     #[cfg(unix)]
     #[command(hide = true)]
     VmHost,
+    /// What launchd starts as root when the owner lets virtual machines run here: it fetches
+    /// Tart and Softnet, and knows nothing else.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    ToolsHost,
     /// Remove the service, the identity and the settings. The state folder is
     /// the one that the service was installed with.
     Uninstall,
@@ -253,6 +273,11 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Cmd::VmHost)) {
         iogrid_workload_ios::vm_host(&cli.state_dir.unwrap_or_else(default_state_dir));
         std::process::exit(1);
+    }
+    #[cfg(unix)]
+    if matches!(cli.command, Some(Cmd::ToolsHost)) {
+        iogrid_workload_ios::tools_host();
+        return Ok(());
     }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
@@ -320,7 +345,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost) => unreachable!("main does it"),
+        Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::CleanUp) => {
@@ -389,22 +415,36 @@ enum Question {
     Pause,
     Resume,
     Quit,
+    Connect,
     Images(ImageCmd),
 }
 
 /// Ask the macOS service, and end with the exit code that it says.
-#[cfg_attr(not(unix), allow(unused_variables))]
 async fn ask_service(socket: &Path, what: Question) -> Result<()> {
+    let long = matches!(&what, Question::Images(what) if what.takes_long());
+    let hear = |line: &str| {
+        if long {
+            say(line);
+        } else {
+            println!("{line}");
+        }
+    };
+    hear_service(socket, what, hear).await
+}
+
+/// The same, and `hear` gets what it says.
+#[cfg_attr(not(unix), allow(unused_variables))]
+async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> Result<()> {
     #[cfg(unix)]
     {
         use iogrid_core::control::{ask, Answer, Ask};
-        let long = matches!(&what, Question::Images(what) if what.takes_long());
         let what = match what {
             Question::Status => Ask::Status,
             Question::SigningKey => Ask::SigningKey,
             Question::Pause => Ask::Pause,
             Question::Resume => Ask::Resume,
             Question::Quit => Ask::Quit,
+            Question::Connect => Ask::Connect,
             // The service has another working folder.
             Question::Images(ImageCmd::Make {
                 xcode: Some(app),
@@ -416,13 +456,6 @@ async fn ask_service(socket: &Path, what: Question) -> Result<()> {
                 },
             },
             Question::Images(what) => Ask::IosImage { what },
-        };
-        let hear = |line: &str| {
-            if long {
-                say(line);
-            } else {
-                println!("{line}");
-            }
         };
         match ask(socket, &what, hear).await {
             Answer::Done(0) => Ok(()),
@@ -510,6 +543,9 @@ fn my_uid() -> Result<u32> {
 /// `cli.*` (via `#[arg(env = ...)]`), so this is a straightforward
 /// "if Some, overwrite the loaded config" pass.
 fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
+    if let Some(url) = &cli.web_url {
+        config.web_url.clone_from(url);
+    }
     if let Some(url) = cli.vpn_svc.as_deref() {
         config.vpn.vpn_svc_url = url.to_string();
     }
@@ -597,70 +633,42 @@ async fn run_daemon(state_dir: &Path, cli: &Cli, stop: Option<Arc<Notify>>) -> R
             shutdown.notify_one();
         });
     }
-    supervisor.run().await
+    let renewal = supervisor.renewal();
+    supervisor.run().await?;
+    if renewal.is_due() {
+        std::process::exit(iogrid_core::renewal::EXIT_CODE);
+    }
+    Ok(())
 }
 
-/// CSR + keypair the daemon presents at pairing time.
-///
-/// The PEM-encoded private key stays on disk (`key.pem` in the state folder); only
-/// the CSR PEM travels over the wire to providers-svc. Without this the
-/// daemon used to ship a placeholder string as the private key — see
-/// #235.
-struct LocalPairingKey {
-    csr_pem: String,
-    key_pem: String,
-    /// It was made just now and is not on the disk yet.
-    new: bool,
-}
+/// The one of macOS itself.
+const OSASCRIPT: &str = "/usr/bin/osascript";
 
-/// Reuse the daemon's persisted ECDSA-P256 keypair if `state_dir/key.pem`
-/// exists + is non-empty; otherwise mint a fresh one.
-///
-/// The CSR's subject CommonName is intentionally a placeholder
-/// ("daemon-pair-pending"): providers-svc rewrites the issued
-/// certificate's CN to the real provider id (it does not echo the CSR's
-/// subject back).
-///
-/// Why reuse — refs #502. providers-svc dedupes pair calls by the
-/// daemon's SubjectPublicKey: re-pairing from the same host MUST present
-/// the same SPKI so the coordinator recognises the row and refreshes it
-/// in-place (preserving `provider_id`) instead of minting a fresh UUID
-/// row that orphans every existing workload assignment / earnings entry.
-/// macOS hostnames drift (Bonjour `-2`/`-3` suffixes, cold-boot
-/// `localhost`, user-driven renames), so the OS-hostname-based
-/// `display_name` dedupe alone is not enough — the SPKI is the stable
-/// identity anchor. Wiping the state folder (uninstall + reinstall) is the
-/// only path that mints a genuinely new identity, which is the desired
-/// contract.
-fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
-    let key_path = state_dir.join("key.pem");
-    let pem = match std::fs::read_to_string(&key_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        // Somebody else's key, say root's: a new one would take its place.
-        read => read.with_context(|| format!("read the key {}", key_path.display()))?,
-    };
-    let new = pem.trim().is_empty();
-    let key_pair = if new {
-        rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
-            .context("rcgen: generate ECDSA P-256 keypair")?
-    } else {
-        rcgen::KeyPair::from_pem(&pem)
-            .with_context(|| format!("rcgen: load existing key.pem at {}", key_path.display()))?
-    };
-    let mut params = rcgen::CertificateParams::new(Vec::<String>::new())
-        .context("rcgen: create CertificateParams")?;
-    params.distinguished_name = rcgen::DistinguishedName::new();
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, "daemon-pair-pending");
-    let csr = params
-        .serialize_request(&key_pair)
-        .context("rcgen: serialize CSR")?;
-    Ok(LocalPairingKey {
-        csr_pem: csr.pem().context("rcgen: encode CSR PEM")?,
-        key_pem: key_pair.serialize_pem(),
-        new,
-    })
+/// Open the page for this Mac in the browser of the person who runs this.
+async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
+    use std::io::Write;
+    let socket = service_socket(state_dir)
+        .context("this is for the service of a Mac. Get the command for this machine at https://iogrid.org/onboard")?;
+    let mut address = String::new();
+    hear_service(&socket, Question::Connect, |line| address = line.into()).await?;
+    if print {
+        println!("{address}");
+        return Ok(());
+    }
+    // Everybody on this Mac can read a command line, and the secret is in the address. So it
+    // goes over the standard input. It holds no quote and no backslash.
+    anyhow::ensure!(!address.contains(['"', '\\']), "the address is no address");
+    let mut child = std::process::Command::new(OSASCRIPT)
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .context("start osascript")?;
+    let mut to = child.stdin.take().context("speak to osascript")?;
+    writeln!(to, "open location \"{address}\"")?;
+    drop(to);
+    anyhow::ensure!(child.wait()?.success(), "the browser did not open");
+    println!("Your browser opens. Go on there.");
+    Ok(())
 }
 
 /// The code that was given, or else the one that `ask` gets, for whoever does
@@ -688,135 +696,12 @@ fn ask_for_code() -> std::io::Result<String> {
     Ok(line)
 }
 
-/// Pair this machine and return the line for the person. With `check` only ask
-/// if the server would accept.
-async fn run_pair(
-    state_dir: &Path,
-    code: &str,
-    coordinator_url: Option<&str>,
-    change_account: bool,
-    check: bool,
-) -> Result<String> {
-    use iogrid_transport::identity::{
-        local_display_name, write_private, IdentityBundle, IdentityError, PairingClient,
-        PairingRequest,
-    };
-    let mut cfg = DaemonConfig::read(state_dir)?;
-    if let Some(u) = coordinator_url {
-        cfg.coordinator_url = u.trim_end_matches('/').to_string();
-    }
-    let local = load_or_mint_pairing_key(state_dir).context("load or mint local keypair")?;
-    let client = PairingClient {
-        pair_endpoint: format!("{}/api/v1/providers/pair", cfg.coordinator_url),
-    };
-    let request = PairingRequest {
-        pairing_token: code.to_string(),
-        csr_pem: local.csr_pem,
-        // The label of the machine on the website; the key says which one it
-        // is. Empty: the server makes a label.
-        display_name: local_display_name(),
-        provider_id: cfg.provider_id.clone(),
-        change_account,
-    };
-    if check {
-        client.check(&request).await?;
-        return Ok("the server accepts this code".into());
-    }
-
-    // The key is on the disk before the server learns of it. If the answer gets
-    // lost, the same command finds the same key and gets the same machine.
-    let key_path = state_dir.join("key.pem");
-    let new_folder = !state_dir.exists();
-    if local.new {
-        write_private(&key_path, local.key_pem.as_bytes()).context("store the new key")?;
-    }
-    let answer = match client.pair(&request).await {
-        Ok(answer) => answer,
-        Err(e) => {
-            // Refused at once: no machine has this key, so it leaves nothing behind.
-            let at_once = matches!(
-                e,
-                IdentityError::Refused {
-                    after_silence: false,
-                    ..
-                }
-            );
-            if local.new && at_once {
-                let _ = std::fs::remove_file(&key_path);
-                if new_folder {
-                    let _ = std::fs::remove_dir(state_dir);
-                }
-            }
-            return Err(e.into());
-        }
-    };
-    // In another account it is another machine, and what the customers of the old owner
-    // trust must not sign for the new one. Without the old id nobody knows whose it was.
-    if change_account && cfg.provider_id != answer.provider_id {
-        match std::fs::remove_file(state_dir.join(iogrid_workload_ios::KEY_FILE)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).context("delete the key for the results of iOS builds");
-            }
-            _ => {}
-        }
-    }
-    cfg.provider_id = answer.provider_id.clone();
-    cfg.save()?;
-    IdentityBundle {
-        cert_pem: answer.cert_pem.into_bytes(),
-        key_pem: local.key_pem.into_bytes(),
-    }
-    .save(state_dir)
-    .context("persist identity bundle")?;
-    Ok(format!("paired: provider_id={}", answer.provider_id))
-}
-
-/// `iogridd pair` ends with this when the machine is in another account.
-const EXIT_OTHER_ACCOUNT: i32 = 5;
 /// The one of macOS itself: a name alone could be another program.
 const PGREP: &str = if cfg!(target_os = "macos") {
     "/usr/bin/pgrep"
 } else {
     "pgrep"
 };
-
-/// What a person reads when the pairing fails, and the exit code for the
-/// installers.
-fn refusal(e: &anyhow::Error) -> (String, i32) {
-    use iogrid_transport::identity::IdentityError::{NoAnswer, Refused};
-    match e.downcast_ref() {
-        Some(Refused {
-            status: 403,
-            reason,
-            ..
-        }) => (
-            format!("The server refused: {reason}. A code works for one machine and for some minutes. Get a new command at https://iogrid.org/onboard"),
-            1,
-        ),
-        Some(Refused {
-            status: 409,
-            reason,
-            ..
-        }) => (
-            format!("The server refused: {reason}. With --change-account it moves to the account that the code comes from."),
-            EXIT_OTHER_ACCOUNT,
-        ),
-        Some(Refused {
-            status: 412,
-            reason,
-            ..
-        }) => (
-            format!("The server refused: {reason}. A new code does not change that."),
-            1,
-        ),
-        Some(Refused { reason, .. }) => (format!("The server refused: {reason}"), 1),
-        Some(NoAnswer(_)) => (
-            format!("Pairing failed, {e}. Run the same command again, with the same code: nothing gets lost by that."),
-            1,
-        ),
-        _ => (format!("Pairing failed: {e:#}"), 1),
-    }
-}
 
 async fn run_status(state_dir: &Path) -> Result<()> {
     if let Some(socket) = service_socket(state_dir) {
@@ -1570,6 +1455,7 @@ mod cli_tests {
 #[cfg(test)]
 mod pairing_tests {
     use super::*;
+    use iogrid_core::pair::load_or_mint_pairing_key;
     use iogrid_transport::identity::IdentityBundle;
 
     /// CSR carries the daemon's public key + a self-signature; key.pem

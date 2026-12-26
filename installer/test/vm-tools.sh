@@ -249,28 +249,28 @@ echo "passed: each macOS gets the Softnet that it can run"
 # failure <label> <what it says>
 failure() {
     run darwin-arm64 26 16 tart - ""
-    case "$said" in *"$2"*"iOS builds stay off"*) ;; *) fail "$1: it says $said" ;; esac
+    case "$said" in *"$2"*"iOS builds stay off"*"tries it again"*) ;; *) fail "$1: it says $said" ;; esac
     [ ! -e "$tools.new/softnet" ] || [ ! -u "$tools.new/softnet" ] || fail "$1: rights for something unknown"
 }
 rm -rf "${work:?}/usr"
 touch "$work/offline"
-failure "no network" "The download failed, so"
+failure "no network" "The download of Tart and Softnet failed."
 rm "$work/offline"
 touch "$work/no-sudo"
-failure "sudo refuses" "That failed, so"
+failure "sudo refuses" "could not be put into $tools"
 rm "$work/no-sudo"
 export SUM_IS_WRONG=0000
-failure "another file" "That failed, so"
+failure "another file" "could not be put into $tools"
 unset SUM_IS_WRONG
 no_tools "failures"
 # The folder above is the person's own: he could put another program there.
 mkdir -p "$work/usr/local/libexec"
 chmod 775 "$work/usr/local"
-failure "a folder that others can change" "That failed, so"
+failure "a folder that others can change" "could not be put into $tools"
 no_tools "a folder that others can change"
 chmod 755 "$work/usr/local"
 chmod 775 "$work/usr/local/libexec"
-failure "a folder that others can change, right above" "That failed, so"
+failure "a folder that others can change, right above" "could not be put into $tools"
 no_tools "a folder that others can change, right above"
 chmod 755 "$work/usr/local/libexec"
 echo "passed: without the right files, or a safe place, builds stay off"

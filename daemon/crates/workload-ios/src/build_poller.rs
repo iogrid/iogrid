@@ -47,14 +47,23 @@ pub struct BuildPollerConfig {
     pub coordinator_base_url: String,
 }
 
-/// Start asking for builds. `on_state` gets a short text for the owner each time
-/// the state changes. When `shutdown` turns true, running builds are stopped and
-/// cleaned up, and then the task ends.
+/// How it is with the builds of this Mac.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Now {
+    /// A short text for the owner.
+    pub state: String,
+    /// The last build has ended, and the service knows that this Mac takes none: its owner
+    /// has paused it, or the program wants to start again.
+    pub at_rest: bool,
+}
+
+/// Start asking for builds. `on_state` hears each change. When `shutdown` turns true, running
+/// builds are stopped and cleaned up, and then the task ends.
 pub fn spawn_build_poller(
     config: BuildPollerConfig,
     http: reqwest::Client,
     runner: Runner,
-    on_state: impl Fn(String) + Send + Sync + 'static,
+    on_state: impl Fn(Now) + Send + Sync + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     let base = config.coordinator_base_url.trim_end_matches('/');
@@ -197,7 +206,7 @@ impl Poller {
         }
     }
 
-    async fn run(mut self, on_state: impl Fn(String), mut shutdown: watch::Receiver<bool>) {
+    async fn run(mut self, on_state: impl Fn(Now), mut shutdown: watch::Receiver<bool>) {
         let types = self.runner.workload_types();
         tracing::info!(url = %self.url, ?types, "asking for builds");
         tokio::select! {
@@ -208,7 +217,7 @@ impl Poller {
         self.runner.tart.images.program_starts();
         let mut ticker = tokio::time::interval(self.runner.poll_interval());
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut state = String::new();
+        let mut last = Now::default();
         loop {
             let answer = tokio::select! {
                 biased;
@@ -223,11 +232,15 @@ impl Poller {
                 Ok(answer) => self.take(answer),
                 Err(e) => tracing::warn!(error = %e, "no answer to the poll, trying again"),
             }
-            let now = self.state();
-            if now != state {
-                tracing::info!(state = %now, "builds");
+            let now = Now {
+                state: self.state(),
+                // The poll above has said the same to the service.
+                at_rest: self.paused.is_some() && self.running.is_empty(),
+            };
+            if now != last {
+                tracing::info!(state = %now.state, "builds");
                 on_state(now.clone());
-                state = now;
+                last = now;
             }
         }
         for stop in self.running.values().chain(&self.trial).chain(&self.job) {

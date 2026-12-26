@@ -72,10 +72,10 @@ nothing_installed() {
     if id _iogrid >/dev/null 2>&1; then fail "$1: the account is there"; fi
     if dscl . -read /Groups/_iogrid >/dev/null 2>&1; then fail "$1: the group is there"; fi
     for path in "$public" "$tools" /private/var/log/iogrid "/Library/LaunchDaemons/$label.plist" \
-        /Library/LaunchDaemons/org.iogrid.vm-host.plist; do
+        /Library/LaunchDaemons/org.iogrid.vm-host.plist /Library/LaunchDaemons/org.iogrid.tools.plist; do
         [ ! -e "$path" ] || fail "$1: $path is there"
     done
-    for name in "$label" org.iogrid.vm-host; do
+    for name in "$label" org.iogrid.vm-host org.iogrid.tools; do
         if launchctl print "system/$name" >/dev/null 2>&1; then fail "$1: $name is loaded"; fi
     done
 }
@@ -345,6 +345,8 @@ if [ "$os" = darwin ]; then
     if sudo -u nobody "$program" pause >/dev/null 2>&1; then fail "every account can pause it"; fi
     # launchd starts the program for a connection. This one brings no order, so it ends.
     launchctl print system/org.iogrid.vm-host >/dev/null || fail "the service that starts virtual machines is not loaded"
+    launchctl print system/org.iogrid.tools >/dev/null || fail "the service that gets the tools is not loaded"
+    same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/tools.sock")" _iogrid:600 "owner and rights of the socket for the tools"
     same "$(sudo stat -f %Su:%Lp "/Library/Application Support/iogrid/vm.sock")" _iogrid:600 "owner and rights of its socket"
     # The real ones, from the releases of their maker.
     same "$(stat -f %u:%Sg:%Mp%Lp "$tools/softnet")" 0:_iogrid:4750 "owner and rights of Softnet"

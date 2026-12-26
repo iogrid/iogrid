@@ -336,7 +336,7 @@ impl Mac {
             },
             reqwest::Client::new(),
             runner,
-            move |s| *seen.lock().unwrap() = s,
+            move |now| *seen.lock().unwrap() = now.state,
             end,
         );
         Program {

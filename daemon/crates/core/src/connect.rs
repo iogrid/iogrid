@@ -1,0 +1,442 @@
+//! Connecting this Mac with its owner's account through his browser, without the Terminal
+//! (docs/adr/0011-a-mac-joins-without-the-terminal.md).
+//!
+//! The installer, or the icon at the top of the screen, asks for an [`Connector::address`]
+//! over the control socket and opens it: a page of the website, and behind the `#` a secret
+//! and what this Mac is. The owner signs in, chooses, and presses Connect. Then his browser
+//! comes back to `127.0.0.1` with that secret and a pairing token of his account, see
+//! [`iogrid_ui_bridge::door`]. So the token gets to the Mac at which he sits, and a link that
+//! somebody else has sent him leads nowhere.
+//!
+//! The same way changes what a connected Mac does for others. Only what comes through here
+//! can switch something on: no server of ours can.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use iogrid_ui_bridge::door::{Answer, Door, Order};
+use iogrid_ui_bridge::{constant_time_eq, BridgeState};
+use iogrid_workload_ios::{Looks, RunnerChoice};
+use parking_lot::Mutex;
+use tokio::time::Instant;
+
+use crate::pair::run_pair;
+use crate::renewal::Renewal;
+use crate::{status, DaemonConfig};
+
+/// So long the secret of an address counts. A Mac that is not connected gets a new one with
+/// every click on the icon, so nobody has to hurry.
+const COUNTS_FOR: Duration = Duration::from_secs(30 * 60);
+/// The browser gets its answer before this program ends.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// What the page of this Mac says to a browser that it does not wait for.
+const NOT_ASKED: &str = "This Mac does not wait for that. If the page was open for more than \
+    30 minutes, or was used before, click the ioGrid icon at the top of the screen and choose \
+    “Connect this Mac”. If you came from a link that somebody has sent you: nothing was \
+    connected, and he has got nothing.";
+
+/// Waits for the browser of the owner.
+#[derive(Debug)]
+pub struct Connector {
+    state_dir: PathBuf,
+    renewal: Arc<Renewal>,
+    waiting: Mutex<Option<Waiting>>,
+    /// One after the other: a pairing takes some seconds.
+    one: tokio::sync::Mutex<()>,
+}
+
+struct Waiting {
+    secret: String,
+    until: Instant,
+}
+
+impl std::fmt::Debug for Waiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Waiting").finish_non_exhaustive()
+    }
+}
+
+impl Connector {
+    /// `renewal` starts the program again once there is something new.
+    pub fn new(config: &DaemonConfig, renewal: Arc<Renewal>) -> Self {
+        Self {
+            state_dir: config.state_dir.clone(),
+            renewal,
+            waiting: Mutex::new(None),
+            one: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// The page on the website for this Mac, with a new secret. The one before counts no more.
+    pub async fn address(&self) -> anyhow::Result<String> {
+        let config = DaemonConfig::read(&self.state_dir)?;
+        let looks = config.ios_settings().looks().await;
+        let secret = BridgeState::generate_bearer();
+        let address = address(&config, &looks, &secret)?;
+        *self.waiting.lock() = Some(Waiting {
+            secret,
+            until: Instant::now() + COUNTS_FOR,
+        });
+        Ok(address)
+    }
+
+    /// Whether this Mac waits for that secret. It counts once.
+    fn take(&self, secret: &str) -> bool {
+        let mut waiting = self.waiting.lock();
+        let is_it = waiting
+            .as_ref()
+            .is_some_and(|w| Instant::now() < w.until && constant_time_eq(&w.secret, secret));
+        if is_it {
+            *waiting = None;
+        }
+        is_it
+    }
+
+    /// Do it, and say whether the program has to start again for that.
+    async fn go(&self, order: &Order) -> Result<bool, String> {
+        let words =
+            |e: anyhow::Error| format!("The settings of this Mac are not to be read: {e:#}");
+        let mut config = DaemonConfig::read(&self.state_dir).map_err(words)?;
+        // Before the token is used up.
+        let mut chosen = config.clone();
+        choose(&mut chosen, order)?;
+        if order.wants_something() {
+            if let Some(why) = config.ios_settings().why_never() {
+                return Err(format!("{why}. Switch it off and try again."));
+            }
+        }
+        let connects = !order.token.is_empty();
+        if connects {
+            run_pair(&self.state_dir, &order.token, None, false, false)
+                .await
+                .map_err(|e| refusal(&e))?;
+            // It has written the identity into the file.
+            config = DaemonConfig::read(&self.state_dir).map_err(words)?;
+        } else if !status::is_paired(&config) {
+            return Err("Your browser has brought no permission of your account.".into());
+        }
+        let changes = choose(&mut config, order)?;
+        if changes {
+            config
+                .save()
+                .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        }
+        Ok(connects || changes)
+    }
+}
+
+/// Put the switches of the page into the settings, and say whether something is new. What the
+/// owner has set himself in another way stays as it is.
+fn choose(config: &mut DaemonConfig, order: &Order) -> Result<bool, String> {
+    let before = (config.ios_runner, config.android_builds);
+    let own = config.ios_runner == RunnerChoice::Native;
+    match order.iphone {
+        Some(_) if own => {}
+        Some(true) => config.ios_runner = RunnerChoice::Tart,
+        Some(false) => config.ios_runner = RunnerChoice::Off,
+        None => {}
+    }
+    match order.android {
+        Some(true) if own => {
+            return Err(
+                "This Mac builds iPhone apps straight on macOS (IOGRID_IOS_RUNNER=native), and \
+                 Android needs the other way. Switch Android off and try again."
+                    .into(),
+            );
+        }
+        Some(yes) => config.android_builds = yes,
+        None => {}
+    }
+    Ok(before != (config.ios_runner, config.android_builds))
+}
+
+/// Why the server did not connect this Mac, for somebody who sees no Terminal.
+fn refusal(e: &anyhow::Error) -> String {
+    use iogrid_transport::identity::IdentityError::{NoAnswer, Refused};
+    match e.downcast_ref() {
+        Some(Refused {
+            status: 409,
+            reason,
+            ..
+        }) => format!(
+            "ioGrid refused: {reason}. Nothing was changed. The command on the page “Add a \
+             machine”, with IOGRID_CHANGE_ACCOUNT=1 in front, moves it to your account."
+        ),
+        Some(Refused { reason, .. }) => format!("ioGrid refused: {reason}."),
+        Some(NoAnswer(_)) => "ioGrid did not answer. Look whether this Mac has internet, and try \
+                              again: nothing gets lost by that."
+            .into(),
+        _ => format!("It did not work: {e:#}"),
+    }
+}
+
+#[async_trait]
+impl Door for Connector {
+    async fn connect(&self, order: Order) -> Answer {
+        if !self.take(&order.secret) {
+            return Answer {
+                ok: false,
+                words: NOT_ASKED.into(),
+                next: String::new(),
+            };
+        }
+        let _one = self.one.lock().await;
+        match self.go(&order).await {
+            Ok(again) => {
+                tracing::info!(?order, "the owner has chosen in his browser");
+                if again {
+                    let renewal = self.renewal.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(LAST_WORDS).await;
+                        renewal.ask();
+                    });
+                }
+                Answer {
+                    ok: true,
+                    words: "Your browser goes back to ioGrid now.".into(),
+                    next: website(&self.state_dir).unwrap_or_default() + "/connect#connected",
+                }
+            }
+            Err(why) => {
+                tracing::warn!(why, "the browser did not connect this Mac");
+                Answer {
+                    ok: false,
+                    words: why,
+                    next: self.address().await.unwrap_or_default(),
+                }
+            }
+        }
+    }
+}
+
+fn website(state_dir: &std::path::Path) -> anyhow::Result<String> {
+    let config = DaemonConfig::read(state_dir)?;
+    Ok(config.web_url.trim_end_matches('/').to_string())
+}
+
+/// `v` changes when a page of today could not read it any more. There are numbers and fixed
+/// words in it, and the name of this Mac, so that a link of somebody else can tell nothing.
+fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result<String> {
+    let yes_no = |yes: bool| if yes { "1" } else { "0" };
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let mut page =
+        reqwest::Url::parse(&format!("{}/connect", config.web_url.trim_end_matches('/')))?;
+    let mut part = page.clone();
+    {
+        let mut part = part.query_pairs_mut();
+        part.append_pair("v", "1")
+            .append_pair("s", secret)
+            .append_pair("name", &iogrid_transport::identity::local_display_name())
+            .append_pair("apple", yes_no(looks.apple_chip))
+            .append_pair("macos", &looks.macos.to_string())
+            .append_pair("memory", &looks.memory_gb.to_string())
+            .append_pair("cpus", &looks.cpus.to_string())
+            .append_pair("xcode", yes_no(looks.xcode))
+            .append_pair(
+                "iphone",
+                match config.ios_runner {
+                    RunnerChoice::Native => "own",
+                    choice => on_off(choice == RunnerChoice::Tart),
+                },
+            )
+            .append_pair("android", on_off(config.android_builds));
+        if let Some(free) = looks.free_gb {
+            part.append_pair("free", &free.to_string());
+        }
+        if status::is_paired(config) {
+            part.append_pair("machine", &config.provider_id);
+        }
+    }
+    page.set_fragment(part.query());
+    Ok(page.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iogrid_transport::identity::IdentityError;
+
+    fn looks() -> Looks {
+        Looks {
+            apple_chip: true,
+            macos: 26,
+            memory_gb: 16,
+            cpus: 10,
+            free_gb: Some(212),
+            xcode: false,
+        }
+    }
+
+    fn order(secret: &str, token: &str) -> Order {
+        Order {
+            secret: secret.into(),
+            token: token.into(),
+            iphone: None,
+            android: None,
+        }
+    }
+
+    fn connector(config: &DaemonConfig) -> (Connector, Arc<Renewal>) {
+        config.save().unwrap();
+        let renewal = Arc::new(Renewal::new(Arc::default()));
+        (Connector::new(config, renewal.clone()), renewal)
+    }
+
+    fn config(dir: &tempfile::TempDir) -> DaemonConfig {
+        DaemonConfig {
+            state_dir: dir.path().into(),
+            web_url: "https://web.example/".into(),
+            // Nobody listens there.
+            coordinator_url: "http://127.0.0.1:9".into(),
+            ..DaemonConfig::default()
+        }
+    }
+
+    fn secret_in(address: &str) -> String {
+        let part = address.split_once('#').unwrap().1;
+        let its = part.split('&').find_map(|p| p.strip_prefix("s="));
+        its.unwrap().to_string()
+    }
+
+    #[test]
+    fn the_address_tells_the_page_what_this_mac_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config(&dir);
+        let text = address(&config, &looks(), "abc").unwrap();
+        let (page, part) = text.split_once('#').unwrap();
+        // Before the # it is the same for everybody, because a server and its log see that.
+        assert_eq!(page, "https://web.example/connect");
+        assert!(part.starts_with("v=1&s=abc&name="), "{part}");
+        assert!(
+            part.ends_with(
+                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212"
+            ),
+            "{part}"
+        );
+        // Whatever this machine is called, the address stays one word for the shell and for
+        // AppleScript.
+        assert!(!text.contains(|c: char| c.is_whitespace() || "\"'\\`$".contains(c)));
+
+        config.ios_runner = RunnerChoice::Native;
+        config.android_builds = true;
+        let text = address(&config, &looks(), "abc").unwrap();
+        assert!(text.contains("&iphone=own&android=on&"), "{text}");
+        assert!(!text.contains("machine="));
+    }
+
+    #[test]
+    fn the_page_changes_only_what_it_was_asked_for() {
+        use RunnerChoice::{Native, Off, Tart};
+        let of = |ios_runner, android_builds| DaemonConfig {
+            ios_runner,
+            android_builds,
+            ..DaemonConfig::default()
+        };
+        for (before, iphone, android, after, new) in [
+            ((Off, false), None, None, (Off, false), false),
+            ((Off, false), Some(true), Some(false), (Tart, false), true),
+            ((Off, false), Some(false), Some(true), (Off, true), true),
+            ((Tart, true), Some(true), Some(true), (Tart, true), false),
+            ((Tart, true), Some(false), None, (Off, true), true),
+            // His own way stays, whatever the page says.
+            (
+                (Native, false),
+                Some(true),
+                Some(false),
+                (Native, false),
+                false,
+            ),
+            ((Native, false), Some(false), None, (Native, false), false),
+        ] {
+            let mut config = of(before.0, before.1);
+            let mut order = order("s", "");
+            (order.iphone, order.android) = (iphone, android);
+            assert_eq!(choose(&mut config, &order), Ok(new), "{before:?} {order:?}");
+            assert_eq!((config.ios_runner, config.android_builds), after);
+        }
+        let mut config = of(Native, false);
+        let mut order = order("s", "");
+        order.android = Some(true);
+        let why = choose(&mut config, &order).unwrap_err();
+        assert!(why.contains("native") && !config.android_builds, "{why}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_secret_counts_once_and_for_half_an_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, _) = connector(&config(&dir));
+        assert!(!connector.take(""), "nobody has asked yet");
+        let secret = secret_in(&connector.address().await.unwrap());
+        assert_eq!(secret.len(), 64);
+        assert!(!connector.take(&secret[1..]) && !connector.take(""));
+        // Somebody who guesses takes the place of nobody.
+        assert!(connector.take(&secret));
+        assert!(!connector.take(&secret));
+
+        let old = secret_in(&connector.address().await.unwrap());
+        let new = secret_in(&connector.address().await.unwrap());
+        assert!(!connector.take(&old), "a newer page is open");
+        tokio::time::advance(COUNTS_FOR - Duration::from_secs(1)).await;
+        assert!(connector.take(&new));
+        let late = secret_in(&connector.address().await.unwrap());
+        tokio::time::advance(COUNTS_FOR).await;
+        assert!(!connector.take(&late));
+        // Next week there is a new one.
+        let next = secret_in(&connector.address().await.unwrap());
+        assert!(connector.take(&next));
+    }
+
+    #[tokio::test]
+    async fn somebody_elses_link_connects_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&config(&dir));
+        connector.address().await.unwrap();
+        let answer = connector.connect(order(&"0".repeat(64), "token")).await;
+        assert!(!answer.ok && answer.next.is_empty());
+        assert!(answer.words.contains("nothing was connected"));
+        assert!(!dir.path().join("key.pem").exists() && !renewal.is_due());
+    }
+
+    #[tokio::test]
+    async fn after_a_failure_the_person_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&config(&dir));
+        let first = secret_in(&connector.address().await.unwrap());
+        // Without a permission of an account it stays as it is.
+        let answer = connector.connect(order(&first, "")).await;
+        assert!(!answer.ok && answer.words.contains("no permission"));
+        let second = secret_in(&answer.next);
+        assert_ne!(first, second);
+        // This program asks nobody whether an iPhone runs on the machine of this test.
+        let mut impossible = order(&second, "token");
+        impossible.iphone = Some(true);
+        let answer = connector.connect(impossible).await;
+        assert!(
+            !answer.ok && answer.words.contains("Switch it off"),
+            "{answer:?}"
+        );
+        assert!(!dir.path().join("key.pem").exists(), "the token is unused");
+        let third = secret_in(&answer.next);
+        assert!(connector.take(&third) && !renewal.is_due());
+    }
+
+    #[test]
+    fn a_refusal_names_no_option_of_the_command() {
+        let refused = |status, reason: &str| {
+            anyhow::Error::new(IdentityError::Refused {
+                status,
+                reason: reason.into(),
+                after_silence: false,
+            })
+        };
+        let words = refusal(&refused(409, "this machine is in another account"));
+        assert!(words.contains("IOGRID_CHANGE_ACCOUNT=1") && !words.contains("--change"));
+        let words = refusal(&refused(412, "this machine was suspended"));
+        assert_eq!(words, "ioGrid refused: this machine was suspended.");
+        let words = refusal(&IdentityError::NoAnswer("x".into()).into());
+        assert!(words.contains("try again"));
+    }
+}

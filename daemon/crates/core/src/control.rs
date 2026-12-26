@@ -1,5 +1,5 @@
 //! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
-//! `resume`, `stop` and `ios-image`, and the menu bar app.
+//! `resume`, `stop`, `connect` and `ios-image`, and the menu bar app.
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
@@ -25,6 +25,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
+use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
@@ -50,6 +51,9 @@ pub enum Ask {
     Resume,
     /// End. launchd starts it again with the Mac.
     Quit,
+    /// Where does the browser of this person connect this Mac, or change what it does? The
+    /// address holds a secret that counts once, see [`crate::connect`].
+    Connect,
     /// See [`ImageCmd`].
     IosImage {
         /// What to do.
@@ -107,6 +111,8 @@ pub struct Control {
     pub scheduler: SchedulerHandle,
     /// Ends the program.
     pub shutdown: Arc<Notify>,
+    /// Waits for the browser.
+    pub connector: Arc<Connector>,
     /// Who may do more than look.
     pub people: People,
 }
@@ -205,6 +211,11 @@ impl Control {
                 say(&mut to, status::RESUMED).await?;
             }
             Ask::Quit => self.shutdown.notify_one(),
+            // It gets into no log: `ask` is all that is written above.
+            Ask::Connect => match self.connector.address().await {
+                Ok(address) => say(&mut to, &address).await?,
+                Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+            },
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
                     Ok(config) => config,
@@ -335,10 +346,12 @@ mod tests {
                 shutdown: Arc::new(Notify::new()),
                 dir,
             };
+            let renewal = crate::renewal::Renewal::new(service.shutdown.clone());
             let control = Control {
                 state_dir: service.dir.path().into(),
                 scheduler: service.scheduler.clone(),
                 shutdown: Arc::clone(&service.shutdown),
+                connector: Arc::new(Connector::new(&config, Arc::new(renewal))),
                 people: People {
                     installed_by: service.dir.path().join("installed-by"),
                     // Nobody is in it.
@@ -388,6 +401,21 @@ mod tests {
             .unwrap();
     }
 
+    // The icon at the top of the screen opens it, as often as somebody clicks.
+    #[tokio::test]
+    async fn the_person_who_installed_it_gets_the_page_that_connects_it() {
+        let service = Service::new(true);
+        let (answer, first) = service.ask(Ask::Connect).await;
+        assert_eq!(answer, Answer::Done(0));
+        assert_eq!(first.len(), 1);
+        assert!(
+            first[0].starts_with("https://iogrid.org/connect#v=1&s="),
+            "{first:?}"
+        );
+        let (_, second) = service.ask(Ask::Connect).await;
+        assert_ne!(first, second, "each click has a secret of its own");
+    }
+
     #[tokio::test]
     async fn everybody_else_can_only_look() {
         let service = Service::new(false);
@@ -399,6 +427,7 @@ mod tests {
             Ask::Pause,
             Ask::Resume,
             Ask::Quit,
+            Ask::Connect,
             Ask::IosImage { what: image },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {

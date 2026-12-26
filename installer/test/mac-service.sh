@@ -2,7 +2,7 @@
 # The whole of install.sh as it goes on a Mac, but on Linux: the commands of macOS, sudo,
 # the download server and the program are stand-ins, and the folders of the system lie in
 # a folder of this test. It looks at what a person cannot see in the output: the account,
-# the owners, the two services, what moves from an older version, and what is left when
+# the owners, the three services, what moves from an older version, and what is left when
 # something fails. e2e.sh goes the same way on a real Mac.
 # Usage: mac-service.sh [part]
 # Without a part all of them run, four at a time: that is what the machines of the checks have
@@ -635,6 +635,7 @@ if grep -q '^sudo [^ ]*iogridd.new version' "$MAC/calls"; then fail "root starts
 same "$(account)" "$closed" "the account and its group"
 job system_org.iogrid.daemon || fail "the service is not loaded"
 job system_org.iogrid.vm-host || fail "the service that starts virtual machines is not loaded"
+job system_org.iogrid.tools || fail "the service that gets the tools is not loaded"
 same "$(owner "$state")" _iogrid:_iogrid "owner of the state folder"
 same "$(/usr/bin/stat -c %a "$state")" 700 "rights of the state folder"
 same "$(owner "$public/run")" _iogrid:_iogrid "owner of the folder with the socket"
@@ -653,10 +654,12 @@ folder, mac = sys.argv[1:]
 state = mac + "/private/var/iogrid"
 program = mac + "/usr/local/iogrid/iogridd"
 jobs = {}
-for label in "org.iogrid.daemon", "org.iogrid.vm-host":
+for label in "org.iogrid.daemon", "org.iogrid.vm-host", "org.iogrid.tools":
     with open(f"{folder}/{label}.plist", "rb") as file:
         jobs[label] = job = plistlib.load(file)
     assert job.pop("Label") == label
+    if label == "org.iogrid.tools":
+        continue
     assert job.pop("UserName") == job.pop("GroupName") == "_iogrid"
     variables = job.pop("EnvironmentVariables")
     # Nothing in it that a person or Homebrew can write.
@@ -669,16 +672,20 @@ assert jobs["org.iogrid.daemon"] == {
     "ProgramArguments": [program, "run"], "RunAtLoad": True, "ThrottleInterval": 30,
     "KeepAlive": {"SuccessfulExit": False}, "ExitTimeOut": 45, "ProcessType": "Standard",
     "StandardOutPath": log, "StandardErrorPath": log}, jobs["org.iogrid.daemon"]
+def for_the_service(name):
+    # In a folder of root: launchd makes the socket with the rights of root.
+    return {"inetdCompatibility": {"Wait": False},
+            "Sockets": {"Listeners": {"SockPathName": mac + "/Library/Application Support/iogrid/" + name,
+                                      "SockPathMode": 0o600,
+                                      "SockPathOwner": 451, "SockPathGroup": 451}}}
 assert jobs["org.iogrid.vm-host"] == {
     "ProgramArguments": [program, "vm-host"], "ProcessType": "Interactive",
-    "inetdCompatibility": {"Wait": False},
-    # In a folder of root: launchd makes the socket with the rights of root.
-    "Sockets": {"Listeners": {"SockPathName": mac + "/Library/Application Support/iogrid/vm.sock",
-                              "SockPathMode": 0o600,
-                              "SockPathOwner": 451, "SockPathGroup": 451}},
-}, jobs["org.iogrid.vm-host"]
+    **for_the_service("vm.sock")}, jobs["org.iogrid.vm-host"]
+# Root: no account, and nothing that could come from another one.
+assert jobs["org.iogrid.tools"] == {
+    "ProgramArguments": [program, "tools-host"], **for_the_service("tools.sock")}, jobs["org.iogrid.tools"]
 EOF
-echo "passed: a new Mac gets the account, the two services and the tools"
+echo "passed: a new Mac gets the account, the three services and the tools"
 if grep -q "FileVault\|look into" "$work/out"; then fail "it warns of what is not so"; fi
 
 touch "$MAC/encrypted"
@@ -725,9 +732,69 @@ go me IOGRID_IOS_RUNNER=off
 same "$rc" 0 "a Mac that is too small"
 grep -q "it has 8 GB of memory, and 16 are needed. So it earns nothing today" "$work/out" || fail "it does not say that the Mac is too small"
 if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
+grep -q "<string>Background</string>" "$daemons/org.iogrid.daemon.plist" || fail "a Mac that cannot build has no need for speed"
 rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
+}
+
+# The owner says yes later, in his browser. Then the third service gets the tools: iogridd
+# starts this script as root, with one of two words.
+part_tools() {
+stand_in arch <<'EOF'
+#!/bin/sh
+[ "$*" = "-x86_64 /usr/bin/true" ] && [ -e "$MAC/rosetta" ]
+EOF
+stand_in softwareupdate <<'EOF'
+#!/bin/sh
+echo "softwareupdate $*" >>"$MAC/calls"
+[ ! -e "$MAC/no-rosetta" ] || { echo "Installing"; echo "no connection to Apple"; exit 1; }
+touch "$MAC/rosetta"
+EOF
+tools=$MAC/usr/local/libexec/iogrid
+by_root() { # <words for the script>
+    rc=0
+    : >"$MAC/calls"
+    # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
+    env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
+        timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+    same "$(ls "$work/tmp")" "" "$*: what is left"
+}
+new_mac
+offer 0.1.4
+by_root vm-tools put
+same "$rc" 1 "the tools on a Mac without iogrid"
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a new Mac without builds"
+[ ! -e "$tools" ] || fail "nobody has asked for the tools"
+who=me by_root vm-tools put
+same "$rc" 1 "the tools, and it is not root"
+for words in vm-tools "vm-tools remove" "vm-tools /etc"; do
+    # shellcheck disable=SC2086 # two words
+    by_root $words
+    same "$rc" 1 "$words"
+done
+if [ -e "$tools" ] || [ -s "$MAC/calls" ]; then fail "it does something without a word that it knows"; fi
+the_service >"$work/service"
+by_root vm-tools put
+same "$rc" 0 "the tools after a yes in the browser"
+same "$(/usr/bin/stat -c %a "$tools/softnet")" 4750 "rights of Softnet"
+same "$(owner "$tools.new/softnet")" root:451 "owner of Softnet"
+[ ! -e "$MAC/rosetta" ] || fail "nobody has asked for Rosetta"
+by_root vm-tools put
+same "$rc $(cat "$work/out")" "0 " "the tools are here already"
+touch "$MAC/no-rosetta"
+by_root vm-tools put-with-rosetta
+same "$rc $(tail -n 1 "$work/out")" "1 [iogrid] Apple's Rosetta could not be installed: no connection to Apple" "no Rosetta"
+rm "$MAC/no-rosetta"
+by_root vm-tools put-with-rosetta
+same "$rc" 0 "the tools for Android"
+[ -e "$MAC/rosetta" ] || fail "no Rosetta"
+by_root vm-tools put-with-rosetta
+if grep -q softwareupdate "$MAC/calls"; then fail "it gets Rosetta again"; fi
+the_service | cmp -s - "$work/service" || fail "the tools change the services"
+job system_org.iogrid.daemon || fail "the service has ended"
+echo "passed: after a yes in the browser root gets the tools, and does nothing else"
 }
 
 # An update that fails: all is as it was.

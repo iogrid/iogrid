@@ -19,12 +19,15 @@
 #![deny(missing_docs)]
 
 pub mod capability_report;
+pub mod connect;
 #[cfg(unix)]
 pub mod control;
 pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
+pub mod pair;
+pub mod renewal;
 pub mod status;
 pub mod tunnel;
 pub mod vpn_wiring;
@@ -98,6 +101,9 @@ pub struct DaemonConfig {
     pub ui_listen: std::net::SocketAddr,
     /// SOCKS5 acceptor address (bound to the WireGuard interface in prod).
     pub socks_listen: std::net::SocketAddr,
+    /// The website, where the owner connects this machine with his account.
+    #[serde(default = "default_web_url")]
+    pub web_url: String,
     /// Bandwidth cap, gigabytes per billing window.
     pub bandwidth_cap_gb: u64,
     /// CPU cap, percent of total system CPU.
@@ -151,6 +157,9 @@ pub struct DaemonConfig {
     pub vpn: VpnConfig,
 }
 
+fn default_web_url() -> String {
+    "https://iogrid.org".into()
+}
 fn default_ios_max_builds() -> usize {
     1
 }
@@ -232,6 +241,7 @@ impl Default for DaemonConfig {
             state_dir: home.join(".iogrid"),
             ui_listen: "127.0.0.1:7777".parse().expect("static loopback"),
             socks_listen: "127.0.0.1:7878".parse().expect("static loopback"),
+            web_url: default_web_url(),
             bandwidth_cap_gb: 50,
             cpu_cap_pct: 30,
             memory_cap_pct: 25,
@@ -447,6 +457,7 @@ pub struct Supervisor {
     /// What it builds, as workload types.
     builds: Vec<&'static str>,
     shutdown: Arc<tokio::sync::Notify>,
+    renewal: Arc<renewal::Renewal>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
     // doesn't see a closed channel and spin-loop. See #482.
@@ -490,8 +501,11 @@ impl Supervisor {
         let runners = WorkloadRouterRunners::scaffold();
         let scheduler = SchedulerHandle::new(config.scheduler());
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
-        let paused = scheduler.clone();
-        let ios = ios.ok().map(|r| r.pause_when(move || why_paused(&paused)));
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let renewal = Arc::new(renewal::Renewal::new(shutdown.clone()));
+        let (paused, renewed) = (scheduler.clone(), renewal.clone());
+        let why = move || why_paused(&paused).or_else(|| renewed.why_none());
+        let ios = ios.ok().map(|r| r.pause_when(why));
         let builds = ios.as_ref().map(|r| r.workload_types());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -544,7 +558,8 @@ impl Supervisor {
             runners,
             ios,
             builds: builds.unwrap_or_default(),
-            shutdown: Arc::new(tokio::sync::Notify::new()),
+            shutdown,
+            renewal,
             dispatch_cancel: None,
             build_poller: None,
         }
@@ -581,12 +596,20 @@ impl Supervisor {
         self.shutdown.clone()
     }
 
+    /// Says after [`Self::run`] whether the system has to start this program again.
+    pub fn renewal(&self) -> Arc<renewal::Renewal> {
+        self.renewal.clone()
+    }
+
     /// Everybody on the machine reaches the local web interface, and it cannot see who
     /// asks. Where the control socket does, only a program that may read the state folder
-    /// gets in there.
+    /// gets in there, and a browser with the secret that the control socket has given out.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn close_the_local_port(&mut self) -> anyhow::Result<()> {
+    fn close_the_local_port(&mut self) -> anyhow::Result<Arc<connect::Connector>> {
         self.bridge.pair_handler = None;
+        let connector = connect::Connector::new(&self.config, self.renewal.clone());
+        let connector = Arc::new(connector);
+        self.bridge.door = Some(connector.clone());
         if self.bridge.bearer_snapshot().is_none() {
             let bearer = BridgeState::generate_bearer();
             iogrid_transport::identity::IdentityBundle::save_bearer(
@@ -595,7 +618,7 @@ impl Supervisor {
             )?;
             self.bridge.set_bearer_token(Some(bearer));
         }
-        Ok(())
+        Ok(connector)
     }
 
     /// Drive the supervisor to completion. Returns when shutdown is
@@ -631,11 +654,12 @@ impl Supervisor {
             use iogrid_platform_mac::service;
             match control::listen(&service::socket()) {
                 Ok(listener) => {
-                    self.close_the_local_port()?;
+                    let connector = self.close_the_local_port()?;
                     let control = control::Control {
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
+                        connector,
                         people: control::People {
                             installed_by: service::installed_by(),
                             admins: service::ADMINS,
@@ -918,7 +942,8 @@ impl Supervisor {
                 // iOS (advertises the type); this branch has a provider id.
                 if let Some(runner) = self.ios.take() {
                     let (tx, rx) = tokio::sync::watch::channel(false);
-                    let view = self.bridge.view.clone();
+                    let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
+                    renewal.set_at_rest(false);
                     let task = iogrid_workload_ios::build_poller::spawn_build_poller(
                         iogrid_workload_ios::build_poller::BuildPollerConfig {
                             provider_id: self.config.provider_id.clone(),
@@ -926,7 +951,10 @@ impl Supervisor {
                         },
                         coordinator_http(&self.config),
                         runner,
-                        move |state| view.lock().ios_builds = state,
+                        move |now| {
+                            view.lock().ios_builds = now.state;
+                            renewal.set_at_rest(now.at_rest);
+                        },
                         rx,
                     );
                     self.build_poller = Some((tx, task));
@@ -958,6 +986,21 @@ impl Supervisor {
                 daemon_side
             }
         };
+        // The owner has said yes in his browser, and what a virtual machine needs belongs to
+        // root.
+        if host_macos_major() > 0 {
+            let choice = self.config.ios_runner;
+            let settings = self.config.ios_settings();
+            let waits = self
+                .build_poller
+                .is_none()
+                .then(|| self.bridge.view.clone());
+            let renewal = self.renewal.clone();
+            tasks.spawn(async move {
+                get_tools(choice, &settings, waits, &renewal).await;
+                Ok(())
+            });
+        }
         // The poller clears up after interrupted builds before it asks for new
         // ones. A Mac that builds no more has to do it too.
         if self.build_poller.is_none() && host_macos_major() > 0 {
@@ -1375,6 +1418,37 @@ fn why_paused(scheduler: &SchedulerHandle) -> Option<String> {
             Some("iogrid has paused this machine".into())
         }
         _ => None,
+    }
+}
+
+/// Let root get what the owner's choice needs. `waits`: without it there is no runner, so the
+/// program starts again when it is here, and until then the owner reads how it is.
+async fn get_tools(
+    choice: iogrid_workload_ios::RunnerChoice,
+    settings: &iogrid_workload_ios::Settings,
+    waits: Option<Arc<parking_lot::Mutex<DaemonStateView>>>,
+    renewal: &renewal::Renewal,
+) {
+    let tell = |words: String| {
+        if let Some(view) = &waits {
+            view.lock().ios_builds = words;
+        }
+    };
+    let mut pause = Duration::from_secs(60);
+    while let Some(order) = settings.missing(choice).await {
+        tracing::info!(?order, "getting the tools for virtual machines");
+        tell("none yet: this Mac gets the tools for virtual machines".into());
+        let Err(why) = settings.get_tools(order).await else {
+            if waits.is_some() {
+                renewal.ask();
+            }
+            return;
+        };
+        tracing::warn!(why, "no tools for virtual machines");
+        let minutes = pause.as_secs() / 60;
+        tell(format!("none: {why}; it tries again in {minutes} minutes"));
+        tokio::time::sleep(pause).await;
+        pause = (2 * pause).min(Duration::from_secs(3600));
     }
 }
 
