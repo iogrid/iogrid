@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { PingWallet, WALLET } from "@/components/wallet/ping-wallet";
+import { isConnecting, PingWallet, WALLET } from "@/components/wallet/ping-wallet";
 import { atMost, Button, ButtonLink, Decide, Details, Fit, Foot, Input } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
@@ -117,6 +117,8 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
   const read = useWallet();
   const wallet = mine?.wallet;
   const without = !!mine && !wallet;
+  // As it was when the page came: it does not close under him when he has said yes.
+  const [connecting] = React.useState(isConnecting);
   React.useEffect(() => {
     if (without) setTitle("First you need a wallet.");
     return () => setTitle("");
@@ -169,11 +171,9 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
         setTitle={setTitle}
       />
       {read.own && read.earnings ? <Always earnings={read.earnings} wallet={wallet} again={read.again} /> : null}
-      {mine.connects_ping ? (
-        <Details title="Another wallet, or none">
-          <PingWallet mine={mine} onChange={set} here="/balance/send" />
-        </Details>
-      ) : null}
+      <Details title={mine.connects_ping ? "Another wallet, or none" : "Disconnect this wallet"} open={connecting}>
+        <PingWallet mine={mine} onChange={set} here="/balance/send" />
+      </Details>
     </div>
   );
 }
@@ -209,6 +209,8 @@ export function SendToWallet({
 }) {
   const [now, setNow] = React.useState<Sending | null>(null);
   const [silent, setSilent] = React.useState(false);
+  // The answer was a no, and stays one: why.
+  const [barred, setBarred] = React.useState("");
   // What was on its way while he looked: he hears how it ended. The rest is in the history.
   const [watched, setWatched] = React.useState("");
   // He has read how the last one ended, and goes on.
@@ -236,6 +238,7 @@ export function SendToWallet({
           const next = await browserApi().get<Sending>(`${PATH}?workspace_id=${workspace}`);
           if (gone) return;
           setSilent(false);
+          setBarred("");
           setNow(next);
           more = next.last?.state === "on_its_way";
           const lost = presses.of(next.last?.id);
@@ -251,8 +254,10 @@ export function SendToWallet({
           }
         } catch (e) {
           if (gone) return;
-          more = !(e instanceof ApiError && e.status < 500);
+          const no = e instanceof ApiError && e.status < 500 ? e : undefined;
+          more = !no;
           setSilent(more);
+          setBarred(no ? no.code || "no" : "");
         }
         wait = Math.min(wait * 1.2, SELDOM);
       }
@@ -287,7 +292,7 @@ export function SendToWallet({
     return () => setTitle("");
   }, [title, setTitle]);
 
-  if (now?.owner_only) {
+  if (now?.owner_only || (!now && barred === "owner_only")) {
     return (
       <p data-testid="send-owner-only" className="lead" style={{ marginTop: 14 }}>
         Only the owner can send GRID from here to a wallet.
@@ -302,6 +307,7 @@ export function SendToWallet({
       </p>
     );
   }
+  if (!now && barred) return <Nothing />;
   if (!now || !pressed.current) {
     return (
       <p role="status" className="soft" style={{ marginTop: 14 }}>
@@ -309,13 +315,7 @@ export function SendToWallet({
       </p>
     );
   }
-  if (!now.offered && !seen) {
-    return (
-      <p className="lead" style={{ marginTop: 14 }}>
-        Nothing can be sent from here right now. Your GRID stay here, and pay for phones.
-      </p>
-    );
-  }
+  if (!now.offered && !seen) return <Nothing />;
   const amount = ended ? 0n : (gridUnits(text) ?? 0n);
   const stay =
     all === null ? null : ended && stays?.id === seen.id && seen.state !== "came_back" ? stays.nano : all > amount ? all - amount : 0n;
@@ -563,9 +563,9 @@ function Form({
             mistake={says}
           />
           <p className="row between" style={{ margin: "2px 0 16px" }}>
-            <span className="soft small">You can send up to {atMost(BigInt(now.most))}.</span>
+            <span className="soft small">You can send up to {atMost(BigInt(now.most))} GRID.</span>
             <Button look="word" small onClick={() => write(plain(now.most))}>
-              All {atMost(BigInt(now.most))}
+              All {atMost(BigInt(now.most))} GRID
             </Button>
           </p>
           {why ? (
@@ -641,6 +641,12 @@ function Always({ earnings, wallet, again }: { earnings: OwnerEarnings; wallet: 
 const plain = (units: string) => formatGrid(units).replace(/[^\d.]/g, "");
 
 const STOPPED = "Nothing can be sent right now. Write to us, and we tell you why.";
+const Nothing = () => (
+  <p className="lead" style={{ marginTop: 14 }}>
+    Nothing can be sent from here right now. Your GRID stay here, and pay for phones.
+  </p>
+);
+
 /** What the ledger refuses after it has looked for the id: that press is over, and nothing went out for it. */
 const REFUSED = new Map([
   ["send_open", "Something is on its way to your wallet already. Send the next one when it has arrived."],

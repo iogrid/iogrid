@@ -19,7 +19,7 @@ vi.mock("@/lib/api", async (original) => ({
   browserApi: () => ({ get, post, del }),
 }));
 
-import { Wallet } from "@/app/customer/billing/wallet";
+import { PingWallet } from "@/components/wallet/ping-wallet";
 
 const none: OwnerWallet = { network: "devnet", wallet: null, connects_ping: true };
 const has = (address = HIS, more: object = {}): OwnerWallet => ({
@@ -39,10 +39,10 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(button(name));
   await later(0);
 };
-/** As the page Wallet has it. What can be sent is in send.test.tsx. */
+/** As "Send to my wallet" has it. The page itself is in send.test.tsx. */
 function Card() {
   const { value, set } = useFresh<OwnerWallet>(PATH);
-  return <Wallet mine={value} set={set} workspace="w-1" moved={() => {}} />;
+  return value ? <PingWallet mine={value} onChange={set} here="/balance/send" /> : null;
 }
 const show = async () => {
   const page = render(<Card />);
@@ -74,16 +74,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a Ping wallet on the page Wallet", () => {
+describe("a Ping wallet", () => {
   it("is not spoken of without the setting", async () => {
     mine = { network: "devnet", wallet: null };
-    const { container } = await show();
-    expect(container).toBeEmptyDOMElement();
+    await show();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Ping/)).toBeNull();
   });
 
   it("is a choice, then a code to scan, then a question, and only the yes connects", async () => {
     await show();
-    expect(screen.getByText("Your tokens are kept for you here. If you have Ping, you can connect its wallet too.")).toBeVisible();
     await press("Connect my Ping wallet");
     expect(post.mock.calls).toEqual([[`${PATH}/connect`, {}]]);
     expect(screen.getByRole("img", { name: "QR code that opens Ping" })).toBeVisible();
@@ -102,7 +102,6 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Yes");
     expect(post).toHaveBeenLastCalledWith(`${PATH}/connect/a-1`, {});
     expect(screen.getByText("The wallet that ends in hcpb is connected.")).toHaveFocus();
-    expect(screen.getByText("Your Ping wallet that ends in hcpb is connected. Nothing can be taken from it.")).toBeVisible();
     expect(sessionStorage.getItem(KEY)).toBeNull();
 
     await press(/^Disconnect/);
@@ -223,7 +222,6 @@ describe("a Ping wallet on the page Wallet", () => {
   it("says that the wallet is another account's, and which one it would replace", async () => {
     mine = has(OTHER, { ping: false });
     await show();
-    expect(screen.getByText(/^Your wallet that ends in AWWM is connected\./)).toBeVisible();
     expect(button(/^Disconnect.*the wallet that ends in AWWM$/)).toBeVisible(); // any wallet
     await press("Connect my Ping wallet");
     asked = proven;
@@ -250,7 +248,7 @@ describe("a Ping wallet on the page Wallet", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fbalance" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fbalance%2Fsend" });
   });
 
   it("says when there is no answer, and goes on", async () => {
@@ -293,10 +291,10 @@ describe("a Ping wallet on the page Wallet", () => {
     }
   });
 
-  it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
+  it("lets go of a wallet without the setting, also of one that is still new", async () => {
     mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
     await show();
-    expect(screen.getByText(/is connected\. For your safety a new wallet waits until \d.* before it is used\. Nothing can be taken from it\.$/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Connect/ })).toBeNull();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });

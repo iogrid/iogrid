@@ -355,6 +355,9 @@ function remember(id?: string) {
   } catch {}
 }
 
+/** He was in the middle of it when this tab was loaded again. */
+export const isConnecting = () => remembered() !== null;
+
 function remembered(): string | null {
   try {
     return sessionStorage.getItem(ASKED);

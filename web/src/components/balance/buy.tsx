@@ -11,7 +11,7 @@ import { howLong } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, useWallet } from "@/lib/wallet";
-import { PATH, useShop, type Shop, type TopUp } from "./shop";
+import { isOpen, onItsWay, PATH, useShop, type Shop, type TopUp } from "./shop";
 import { dollars } from "./words";
 
 /** After so long without a key we say what is wrong with a number. */
@@ -58,13 +58,18 @@ function Shelf({ workspace, units }: { workspace: string; units?: number }) {
   const link = useWorkspaceLink();
   const open = shop?.topups.find((t) => t.state === "waiting");
   const checking = shop?.topups.find((t) => t.state === "checking");
+  // What is still open and neither of both is looked at by one of us, also when the answer to the press said so.
+  const looked = shop?.topups.find((t) => isOpen(t) && !onItsWay(t));
+  const order = open ?? checking ?? looked;
   return (
     <div data-testid="buy-tokens" style={{ marginTop: "1.75rem" }}>
-      {open || checking ? (
-        <p className="key" data-testid="open-order" style={{ marginBottom: 20 }}>
+      {order ? (
+        <p role="status" className="key" data-testid="open-order" style={{ marginBottom: 20 }}>
           {open
-            ? `You have an order of ${short(BigInt(open.amount))} GRID that is not paid yet.`
-            : `Your payment for ${short(BigInt(checking!.amount))} GRID is on its way.`}{" "}
+            ? `You have an order of ${short(BigInt(order.amount))} GRID that is not paid yet.`
+            : checking
+              ? `Your payment for ${short(BigInt(order.amount))} GRID is on its way.`
+              : `One of us looks at your order of ${short(BigInt(order.amount))} GRID. Do not pay for it again.`}{" "}
           <Link href={link("/balance") as Route}>See it</Link>
         </p>
       ) : null}

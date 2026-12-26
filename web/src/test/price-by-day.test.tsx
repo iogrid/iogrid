@@ -5,12 +5,12 @@ import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { History } from "@/app/customer/billing/history";
-import { enoughFor } from "@/app/customer/billing/words";
 import { MyPhones } from "@/app/customer/phones/my-phones";
+import { history } from "@/components/balance/lines";
 import { KEEPING_PRICE, KEPT_DAYS, LINK_PRICE, OWNER_PHONE, PHONE_EXAMPLES, PHONE_IS_CHEAPER, PRODUCTS } from "@/content/products";
+import { Ledger } from "@/design";
 import { enough, howLong, keepingCosts, lasts, minutePrice, newPrice, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
-import type { BalanceLine, CustomerCredit } from "@/lib/types";
+import type { BalanceLine } from "@/lib/types";
 
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null }), NOT_YOURS: "" }));
 
@@ -192,30 +192,16 @@ describe("the page with all phones", () => {
   });
 });
 
-describe("the page with the tokens", () => {
-  const now = (minutes: CustomerCredit["minutes"], open = 0) =>
-    ({ balance: "0", available: "0", frozen: false, minutes, runs: Array.from({ length: open }, () => ({ phone: true })) }) as unknown as CustomerCredit;
-  const [has, price] = [BigInt(grid(20)), BigInt(grid(0.5))];
-
-  it("says it for a phone and for a build, which has the one price", () => {
-    expect(enoughFor(has, price, now({ phone: 1_020 }))).toBe("Enough for 17 hours of a phone of “My phones”, or for 40 minutes of an iPhone build.");
-    expect(enoughFor(has, price, now({ open: 1_900, phone: 1_020 }, 1))).toBe("Enough for 31 hours of your open phone, or for 40 minutes of an iPhone build.");
-    expect(enoughFor(has, price, now({ open: 40, phone: 20 }, 2))).toBe("Enough for 40 minutes of your 2 open phones, or for 40 minutes of an iPhone build.");
-  });
-  it("says it as before while nobody knows better", () => {
-    expect(enoughFor(has, price, null)).toMatch(/^Enough for 40 minutes of an iPhone in your browser or of an iPhone build\.$/);
-    expect(enoughFor(has, 0n, null)).toBeNull();
-  });
-
+describe("the history of the balance", () => {
   const line = (id: number, part: Partial<BalanceLine>): BalanceLine => ({ id, at: at(3), kind: "storage", amount: `-${grid(0.1)}`, phone: true, gb: 1, ...part });
   const lines = (all: BalanceLine[]) => {
-    render(<History workspace="w" topups={[]} lines={all} runs={undefined} changed={() => {}} />);
-    return screen.getAllByTestId("line");
+    render(<Ledger lines={history({ lines: all, has: BigInt(grid(1000)), topups: [], names: { receipt: String }, network: "devnet" })} />);
+    return screen.getAllByRole("listitem");
   };
   it("has one line for the kept data of one day", () => {
     const [one] = lines([line(1, { gb: 2, amount: `-${grid(0.2)}` })]);
-    expect(one).toHaveTextContent("What is saved in a phone, kept for a day, 2 GB");
-    expect(one).toHaveTextContent("−0.2 GRID");
+    expect(one).toHaveTextContent("A phoneKept for a day, 2 GB.");
+    expect(one).toHaveTextContent("−0.2");
   });
   it("puts days with nothing between them into one line, with their sum", () => {
     const day = (n: number) => new Date(2026, 11, n, 12).toISOString();
@@ -228,11 +214,11 @@ describe("the page with the tokens", () => {
       line(1, { at: day(23) }),
     ]);
     expect(all).toHaveLength(3);
-    expect(all[0]).toHaveTextContent("What is saved in your phones, kept for 3 days");
-    expect(all[0]).toHaveTextContent("−0.6 GRID");
-    expect(all[1]).toHaveTextContent("Phone in the browser, 60 minutes");
-    expect(all[1]).toHaveTextContent("−10.4 GRID");
-    expect(all[2]).toHaveTextContent("What is saved in a phone, kept for a day, 1 GB");
+    expect(all[0]).toHaveTextContent("A phoneKept for 3 days.");
+    expect(all[0]).toHaveTextContent("−0.6");
+    expect(all[1]).toHaveTextContent("A phoneOpen for 60 minutes.");
+    expect(all[1]).toHaveTextContent("−10.4");
+    expect(all[2]).toHaveTextContent("A phoneKept for a day, 1 GB.");
   });
 });
 

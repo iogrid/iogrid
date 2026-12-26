@@ -34,6 +34,8 @@ export function Balance() {
   const router = useRouter();
   const link = useWorkspaceLink();
   React.useEffect(() => {
+    // Whoever comes back from paying sees here what became of it.
+    if (new URLSearchParams(window.location.search).has("topup")) return;
     // Both were parts of this page, and links to them are about.
     const to = { "#buy": "/balance/buy", "#wallet": "/balance/send" }[window.location.hash];
     if (to) router.replace(link(to) as Route);
@@ -96,6 +98,9 @@ function Mine({ workspace, team }: { workspace: string; team?: string }) {
         <div className="in1">
           <p ref={notice} tabIndex={-1} role="status" className={gone ? "key outline-none" : "vh"}>
             {gone ? "The order is cancelled. Nothing was charged." : ""}
+          </p>
+          <p role="status" className={failed ? "key" : "vh"}>
+            {failed ? "Your purchases cannot be read right now. Nothing is lost, and this page keeps trying." : ""}
           </p>
           {current ? (
             <Current
@@ -362,15 +367,20 @@ function Coming({ read, sum, from }: { read: Wallet; sum: Sum; from: string }) {
   const payable = BigInt(earnings.payable.amount);
   const leaves = BigInt(earnings.in_payout.amount);
   const held = BigInt(earnings.held.amount);
-  const comes = waiting + payable;
   const here = earnings.goes_to !== "wallet" && earnings.in_balance != null;
-  if (comes + leaves + held <= 0n) return null;
+  if (waiting + payable + leaves + held <= 0n) return null;
   return (
     <div style={{ marginTop: 18, display: "grid", gap: 6 }}>
-      {comes > 0n ? (
+      {waiting > 0n ? (
         <p className="key" data-testid="coming">
-          <b className="num">+{short(comes)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}.{" "}
-          {waiting > 0n ? "It waits a little first, in case somebody gets his money back." : here ? "It comes by itself." : null}
+          <b className="num">+{short(waiting)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}. It waits a
+          little first, in case somebody gets his money back.
+        </p>
+      ) : null}
+      {payable > 0n ? (
+        <p className="key" data-testid="late">
+          <b className="num">+{short(payable)}</b> {here ? "not in your balance yet" : "not in your wallet yet"}. It comes by itself
+          {here ? "; if that takes more than an hour, we are looking at the Mac it comes from." : "."}
         </p>
       ) : null}
       {leaves > 0n ? (

@@ -64,18 +64,20 @@ export function Current({ workspace, top, sure, has, changed }: OrderProps & { /
   return (
     <section className="card payc" aria-labelledby="returned" data-testid="returned" data-state={top.state}>
       <div>
-        <h2 id="returned" role="status">
-          {checking
-            ? `${amount} are on their way.`
-            : done
-              ? `${grid(top.added)} are here.`
-              : top.state === "waiting"
-                ? "Not paid yet"
-                : `${amount}: ${nameOf(top)}`}
-        </h2>
-        <p className="soft" style={{ marginTop: 8 }}>
-          {about}
-        </p>
+        <div role="status">
+          <h2 id="returned">
+            {checking
+              ? `${amount} are on their way.`
+              : done
+                ? `${grid(top.added)} are here.`
+                : top.state === "waiting"
+                  ? "Not paid yet"
+                  : `${amount}: ${nameOf(top)}`}
+          </h2>
+          <p className="soft" style={{ marginTop: 8 }}>
+            {about}
+          </p>
+        </div>
         {top.state === "waiting" ? <NotPaid workspace={workspace} top={top} sure={sure} changed={changed} /> : null}
       </div>
       {checking || done ? <Steps steps={WAY} now={done ? WAY.length : 1} /> : null}
@@ -231,7 +233,7 @@ export function OpenOrders({
         <h2 className="h3">
           {grid(top.amount)}, {dollars(top.price, top.currency)}: {nameOf(top)}
         </h2>
-        <p className="soft" style={{ marginTop: 6 }}>
+        <p role="status" className="soft" style={{ marginTop: 6 }}>
           Ordered {whenOf(top.created_at)}.{" "}
           {top.state !== "waiting" ? (
             <About top={top} />
