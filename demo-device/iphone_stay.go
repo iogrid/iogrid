@@ -181,7 +181,8 @@ func instead(of, folder, work string) error {
 		if err := move(of, was); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		_ = os.Chmod(was, 0o700) // else it stays when work is deleted
+		// Else it stays when work is deleted.
+		_ = os.Chmod(was, 0o700)
 		if err = move(folder, of); !errors.Is(err, fs.ErrExist) || time.Now().After(end) { // that is a folder with something in it, too
 			return err
 		}
