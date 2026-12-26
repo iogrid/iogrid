@@ -84,14 +84,14 @@ expect fail "another folder" "Deployment admin: the token for gateway-bff is in 
 expect fail "a subPath" "is a subPath, which is never replaced" \
   "$(change Deployment admin 'c["volumeMounts"][-1]["subPath"] = "gateway-bff"')"
 
-expect fail "a token that a workload is not to have" "Deployment updates has a token for billing-svc, which it is not to have" \
-  "$(change Deployment updates "p.setdefault('volumes', []).append($(volume "$(token billing-svc)"))")"
+expect fail "a token that a workload is not to have" "Deployment antiabuse-svc has a token for billing-svc, which it is not to have" \
+  "$(change Deployment antiabuse-svc "p.setdefault('volumes', []).append($(volume "$(token billing-svc)"))")"
 expect fail "a receiver too many" "Deployment admin has a token for billing-svc, which it is not to have" \
   "$(change Deployment admin "v.append($(token billing-svc))")"
 expect fail "the account of another service" "Deployment admin runs under the service account web, which is not its own" \
   "$(change Deployment admin 'p["serviceAccountName"] = "web"')"
 expect fail "another service under this account" "Deployment web runs under the service account web, which is not its own" \
-  "$(change Deployment updates 'p["serviceAccountName"] = "web"')"
+  "$(change Deployment antiabuse-svc 'p["serviceAccountName"] = "web"')"
 expect fail "the account of the whole namespace" "Deployment web runs under the service account default" \
   "$(change Deployment web 'p.pop("serviceAccountName")')"
 expect fail "an account that does not exist" "there is no service account $job" \

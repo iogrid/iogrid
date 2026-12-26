@@ -662,7 +662,6 @@ All records point at the mothership LB IP `45.151.123.50`. TTL 300 s so we can f
 | `proxy.iogrid.org`     | A    | 45.151.123.50   | proxy-gateway :443 (TLS passthrough)             |
 | `build.iogrid.org`     | A    | 45.151.123.50   | build-gateway :8080; the sockets of demos: demo-gateway :8080 |
 | `releases.iogrid.org`  | A    | 45.151.123.50   | redirects to the provider's GitHub releases      |
-| `updates.iogrid.org`   | A    | 45.151.123.50   | daemon auto-update feed                          |
 | `status.iogrid.org`    | A    | 45.151.123.50   | gateway-bff :8080 (URLRewrite to `/status`)      |
 
 Source of truth: [`infra/dynadot/iogrid-org-records.json`](../infra/dynadot/iogrid-org-records.json).
