@@ -6,7 +6,7 @@
 
 > **Plain-language summary** *(non-binding, courtesy section — the binding terms are below).*
 >
-> By installing the iogrid daemon, you agree to let your computer act as a relay for other people's network traffic and, optionally, run their Docker containers, GPU workloads, or macOS-native iOS builds. Your share of each job is recorded; paying out is not open yet. You can stop at any time. iogrid runs real-time filters to block illegal traffic; we keep 90 days of audit logs so that if anyone complains about something that went through your IP, we can point the finger at the actual customer instead of you. We also promise to defend you legally if you get sued or contacted by law enforcement over traffic you relayed — **as long as you did not knowingly violate this Agreement.**
+> By installing the iogrid daemon, you agree to let your computer act as a relay for other people's network traffic and, optionally, run their Docker containers, GPU workloads, or macOS-native iOS builds. For a build on your Mac we pay you 85 % of its price in $GRID on a test network, without value. Shared bandwidth is recorded and not paid yet. You can stop at any time. iogrid runs real-time filters to block illegal traffic; we keep 90 days of audit logs so that if anyone complains about something that went through your IP, we can point the finger at the actual customer instead of you. We also promise to defend you legally if you get sued or contacted by law enforcement over traffic you relayed — **as long as you did not knowingly violate this Agreement.**
 
 ---
 
@@ -161,7 +161,7 @@ We do not promise, and you should not rely on, any guarantee that this framing w
 
 8.2 **Earnings calculation.** Your earnings are calculated per the formula in [`docs/BUSINESS-STRATEGY.md` §3 Unit economics and provider incentives](../docs/BUSINESS-STRATEGY.md#3-unit-economics--provider-incentives), which considers volume relayed, uptime, and geographic supply/demand. We may modify the earnings formula prospectively with 30 days' notice (Section 21).
 
-8.3 **Paying out is not open yet.** Nothing is paid out today, and no date is set. Payouts in $GRID, in cash, as a free VPN or as a donation to a charity are planned. We will publish their terms, with 30 days' prior notice, before the first payout. Sections 8.4, 8.5 and 8.7 apply from then on.
+8.3 **What is paid out.** For an iOS build that a Customer pays for, you receive 85 % of its price in $GRID, on a test network, without value. It is sent to the Solana wallet that you connect on your earnings page. Builds of your own earn nothing. Shared bandwidth is recorded and not paid yet. Payouts in cash, as a free VPN or as a donation to a charity are planned. We will publish their terms, with 30 days' prior notice, before the first of them. Sections 8.4 and 8.5 apply to payouts that have a value.
 
 8.4 **Tax compliance — US.** If you are a US person and your aggregate cash earnings from iogrid in a calendar year are $600 or more, we will issue you a Form 1099-NEC (or its then-current equivalent) and submit a copy to the IRS. You are responsible for collecting your W-9 at onboarding. *[COUNSEL: confirm $600 threshold — the IRS has periodically proposed changes; verify current threshold at finalization.]* If you receive $GRID, you will receive a Form 1099-MISC equivalent (or other appropriate form) reflecting the fair-market USD value of $GRID at time of receipt. You are responsible for your own ordinary-income tax on receipt and for any subsequent capital-gains tax on disposal.
 

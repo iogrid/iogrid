@@ -4,15 +4,15 @@ import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import robots from "@/app/robots";
-import { PRODUCTS, type Product } from "@/content/products";
+import { GRID_PRICE, PRODUCTS, type Product } from "@/content/products";
 
 /**
  * Nobody may be sold work that cannot be ordered. What can be ordered stands in
  * content/products.ts. This file renders every public page, found from the
  * folders, together with its menu, footer and metadata, llms.txt and the root
- * layout, and holds them against it. For work that is not available:
+ * layout, and holds them against it. For work that not everybody can order:
  *
- *  - no price in any notation, except the planned price, called planned;
+ *  - no price in any notation, except its own where we hand it out by invitation;
  *  - no link to a place where one orders or signs up, and no button;
  *  - its name never without its state, in the same sentence, in the heading
  *    above it or as a badge in the same card.
@@ -20,10 +20,13 @@ import { PRODUCTS, type Product } from "@/content/products";
  * And the proxy has one price everywhere.
  *
  * Nor may a provider be promised what does not exist yet: a cap on the traffic,
- * blocking a customer, a category or a destination, being paid in any form or at
- * any time, or more for locking tokens up. Whoever names one of these says in the
- * same place that it is planned. And a page that speaks of earning says that
- * paying out is not open yet.
+ * blocking a customer, a category or a destination, cash, a day on which we pay,
+ * or more for locking tokens up. Whoever names one of these says in the same place
+ * that it is planned. Being paid in $GRID is there, on a test network: the sentence
+ * says so, and a page that speaks of earning or of a price in GRID says that it
+ * has no value.
+ *
+ * And no page says of what is there that it is still to come.
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
@@ -55,8 +58,11 @@ const NO_OFFER =
   /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)/gi;
 
 const STATE =
-  /\b(?:planned|we plan|in preparation|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
-const ONLY_STATE = /^(?:planned|in preparation|not (?:available )?yet)\.?$/i;
+  /\b(?:planned|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
+const ONLY_STATE = /^(?:planned|not (?:available )?yet)\.?$/i;
+const INVITED = /\bby invitation\b|\binvited\b/i;
+const ONLY_INVITED = /^by invitation\.?$/i;
+const byInvitation = (k: Key) => product(k).state === "by invitation";
 
 const MONEY =
   /[$€£]\s?\d|\d\s?[$€£]|\d\s?(?:USDC?|EUR|GBP|OMR|dollars?|euros?|\$?GRID)\b|\b(?:USDC?|EUR|GBP|OMR)\s?\d|\bcents?\b|¢/i;
@@ -84,18 +90,33 @@ const NOT_YET_FOR_PROVIDERS = [
   /\bcharity\b|\bStripe Connect\b|\b(?:default|daily|current) cap\b/i,
   /\bopted into\b[^.]*\bcategor(?:y|ies)\b/i,
   /^(?!Customers can).*\b(?:block|refuse|revoke)\b[^.]*\b(?:categor(?:y|ies)|customers?(?!-)|destinations?)\b/i,
-  // being paid
-  /\b(?:get|getting|be(?<!can be)|being|is|are|was|were|you[’']re|well)[\s-]paid\b/i,
-  /\bpays? (?:you|providers?)\b|\bpay(?:s|ing)?[\s-]?outs?\b|\b(?:is|are|remains?) payable\b/i,
-  /(?:\bgoes?\b|\bflows?\b|\bsent\b|%)[^.]*\bto providers\b|\bworth \$|\$\d\S* (?:a|per|\/) month in \$GRID/i,
   // more for locking tokens up
   /\block(?:ed)?[\s-]?ups?\b|\bvest(?:s|ed|ing)?\b|\bmultipliers?\b|\bstak(?:es?|ed|ing|ers?)\b/i,
 ];
 const NOT_YET = /\b(?:cannot|not)\b.*\byet\b/i;
 
-/** Earning is recorded today. Whoever speaks of it says so. */
+const BEING_PAID = [
+  /\b(?:get|getting|be(?<!can be)|being|is|are|was|were|you[’']re|well)[\s-]paid\b/i,
+  /\bpays? (?:you|providers?)\b|\bpay(?:s|ing)?[\s-]?outs?\b|\b(?:is|are|remains?) payable\b/i,
+  /(?:\bgoes?\b|\bflows?\b|\bsent\b|%)[^.]*\bto providers\b|\bworth \$|\$\d\S* (?:a|per|\/) month in \$GRID/i,
+];
+const ON_A_TEST_NETWORK = /\btest network\b/i;
+/** Real money, or a day on which it comes. */
+const MORE_THAN_THAT =
+  /[$€£]\s?\d|\b(?:cash|bank|dollars?|euros?|USDC?|EUR|daily|weekly|monthly|every)\b/i;
+
+/** Whoever speaks of earning, or names a number of GRID, says where, and what it is worth. */
+const SO_MUCH_GRID = /\d \$?GRID\b/i;
 const EARNING = /\bearnings\b|\bearn(?:s|ed|ing)?\b(?! (?:the trust|trust|a per-destination ban))/i;
-const NOT_PAID_OUT = /\bpaying out (?:\S+ ){0,3}not open yet\b/i;
+const NO_VALUE = /\b(?:no|without) value\b/i;
+
+/** What was true until builds, buying $GRID and paying the owners were there. */
+const OUTDATED = [
+  /\bpaying out (?:\S+ ){0,3}not open yet\b/i,
+  /\bnothing (?:pays|is paid) out\b/i,
+  /\bGRID (?:\S+ ){0,3}cannot be bought\b/i,
+];
+const STILL_TO_COME = /\bin preparation\b|\bcannot be ordered\b/i;
 
 // ------------------------------------------------------- a page as its reader
 
@@ -144,21 +165,22 @@ function cardOf(el: Element): Element {
   return card;
 }
 
-/** Whether the state stands in the heading or as a badge around an element. */
-function stateIsAround(el: Element): boolean {
+/** Whether the state of some work stands in the heading or as a badge around an element. */
+function stateIsAround(el: Element, k: Key): boolean {
+  const [state, onlyState] = byInvitation(k) ? [INVITED, ONLY_INVITED] : [STATE, ONLY_STATE];
   if (el.matches("thead th")) {
     // A comparison: the state stands in our own row.
     const column = [...el.parentElement!.children].indexOf(el);
     return [...el.closest("table")!.querySelectorAll("tbody tr")].some(
       (row) =>
         /^iogrid$/i.test(row.children[0].textContent!.trim()) &&
-        ONLY_STATE.test(row.children[column].textContent!.trim()),
+        onlyState.test(row.children[column].textContent!.trim()),
     );
   }
   return blocks(el.closest("tr") ?? cardOf(el)).some(
     (b) =>
-      (b.el.matches(HEADING) && STATE.test(b.text)) ||
-      sentences(b.text).some((s) => ONLY_STATE.test(s)),
+      (b.el.closest(HEADING) && state.test(b.text)) ||
+      sentences(b.text).some((s) => onlyState.test(s)),
   );
 }
 
@@ -178,10 +200,11 @@ function findings(body: Element, route = ""): Finding[] {
       const report = (why: string) => out.push({ text: sentence, why });
 
       const named = clauses(sentence)
-        .filter((c) => !STATE.test(c))
-        .flatMap(mentions)
-        .filter(notOnSale);
-      if (named.length && !stateIsAround(el)) {
+        .flatMap((c) =>
+          mentions(c).filter((k) => !(byInvitation(k) ? INVITED : STATE).test(c)),
+        )
+        .filter((k) => notOnSale(k) && !stateIsAround(el, k));
+      if (named.length) {
         report(`names ${named.join(" and ")} without the state`);
       }
 
@@ -193,7 +216,7 @@ function findings(body: Element, route = ""): Finding[] {
       if (
         isPrice(sentence) &&
         (about.some(notOnSale) || WORK_RATE.test(sentence)) &&
-        !isPlannedPrice(sentence, about)
+        !isOurPrice(sentence, about)
       ) {
         report(`has a price for ${about.join(" and ") || "work by the hour"}`);
       }
@@ -238,7 +261,11 @@ function emptyPromises(body: Element): Finding[] {
     sentences(text)
       .filter(
         (s) =>
-          NOT_YET_FOR_PROVIDERS.some((r) => r.test(s)) && !STATE.test(s) && !NOT_YET.test(s),
+          (NOT_YET_FOR_PROVIDERS.some((r) => r.test(s)) ||
+            (BEING_PAID.some((r) => r.test(s)) &&
+              (!ON_A_TEST_NETWORK.test(s) || MORE_THAN_THAT.test(s)))) &&
+          !STATE.test(s) &&
+          !NOT_YET.test(s),
       )
       .filter(
         () =>
@@ -249,24 +276,33 @@ function emptyPromises(body: Element): Finding[] {
   );
 }
 
-/** A page that speaks of earning without saying that nothing is paid out. */
-function silentEarnings(bodies: Element[]): Finding[] {
+/** A page that speaks of earning or of a price in GRID without saying that GRID has no value today. */
+function silentAboutGrid(bodies: Element[]): Finding[] {
   const page = bodies.map(textOf).join(" ");
-  const said = EARNING.exec(page);
-  return said && !NOT_PAID_OUT.test(page)
-    ? [{ text: said[0], why: "does not say that paying out is not open yet" }]
+  const said = EARNING.exec(page) ?? SO_MUCH_GRID.exec(page);
+  return said && !(ON_A_TEST_NETWORK.test(page) && NO_VALUE.test(page))
+    ? [{ text: said[0], why: "does not say that $GRID is on a test network, without value" }]
     : [];
 }
 
-function isPlannedPrice(sentence: string, about: Key[]): boolean {
+/** Sentences that say of what is there that it is still to come. */
+function outdated(body: Element): Finding[] {
+  return blocks(body)
+    .flatMap(({ text }) => sentences(text))
+    .filter(
+      (s) =>
+        OUTDATED.some((r) => r.test(s)) ||
+        (STILL_TO_COME.test(s) && mentions(s).some(byInvitation)),
+    )
+    .map((s) => ({ text: s, why: "says of what is there that it is still to come" }));
+}
+
+/** The price of work by invitation, or what a customer pays for the $GRID. */
+function isOurPrice(sentence: string, about: Key[]): boolean {
   const [p, ...others] = about.map(product);
-  return (
-    p?.state === "in preparation" &&
-    others.length === 0 &&
-    /\bplanned\b/i.test(sentence) &&
-    sentence.includes(p.plannedPrice) &&
-    !isPrice(sentence.replace(p.plannedPrice, ""))
-  );
+  if (p?.state !== "by invitation" || others.length > 0) return false;
+  const rest = sentence.replace(p.price, "").replace(`1 GRID costs ${GRID_PRICE}`, "");
+  return rest !== sentence && !isPrice(rest);
 }
 
 // --------------------------------------------------------- where links may go
@@ -373,8 +409,11 @@ async function render(file: string, route: string): Promise<Element[]> {
 function expectHonest(where: string, bodies: Element[]) {
   // The privacy policy names all that we may store, also for what is planned.
   const promises =
-    where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentEarnings(bodies)];
-  expect([...bodies.flatMap((b) => findings(b, where)), ...promises], where).toEqual([]);
+    where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentAboutGrid(bodies)];
+  expect(
+    [...bodies.flatMap((b) => findings(b, where)), ...promises, ...bodies.flatMap(outdated)],
+    where,
+  ).toEqual([]);
 }
 
 // ----------------------------------------------------------------- the tests
@@ -404,10 +443,15 @@ describe("work that cannot be ordered is not sold", () => {
     expectHonest(`/${name}`, markdown(fs.readFileSync(file, "utf8")));
   });
 
-  it("nor promised to a provider in the README", () => {
+  it("nor promised to a provider in the README, which has our price", () => {
     const readme = fs.readFileSync(path.resolve(SRC, "../../README.md"), "utf8");
     const lines = markdown(readme);
-    expect([...lines.flatMap(emptyPromises), ...silentEarnings(lines)]).toEqual([]);
+    expect(readme).toContain(`by invitation, ${PRODUCTS.iosBuild.price}`);
+    expect([
+      ...lines.flatMap(emptyPromises),
+      ...silentAboutGrid(lines),
+      ...lines.flatMap(outdated),
+    ]).toEqual([]);
   });
 
   it.each(SIGNED_IN)("nor promised to a provider on $route", async ({ file, route }) => {
@@ -446,10 +490,15 @@ describe("the rules themselves", () => {
     "<h3>Containers (planned)</h3><a href='https://iogrid.org/account'>Start</a>",
     "<h3>Containers (planned)</h3><a href='https://buy.stripe.com/x'>Start</a>",
     "<h3>Containers (planned)</h3><button>Start</button>",
-    "<a href='/customer'>iOS builds (in preparation)</a>",
-    "<p>iOS builds are in preparation at $0.04 per minute.</p>",
-    "<p>The planned price of iOS builds is $0.03 per minute.</p>",
-    "<p>Half the price of any other Mac CI (planned).</p>",
+    "<a href='/customer'>iOS builds (by invitation)</a>",
+    "<h3>iOS builds (by invitation)</h3><button>Start</button>",
+    "<p>iOS builds cost 0.5 GRID per started minute.</p>",
+    "<p>iOS builds (planned) cost 0.5 GRID per started minute.</p>",
+    "<p>iOS builds, by invitation, cost 0.4 GRID per started minute.</p>",
+    "<p>iOS builds, by invitation, cost 0.5 GRID per started minute, or $0.04.</p>",
+    "<table><tr><td>iOS builds</td><td>Planned</td></tr></table>",
+    "<h3>Containers</h3><p>By invitation</p>",
+    "<p>Half the price of any other Mac CI, by invitation.</p>",
     "<p>The proxy costs $0.30 per GB.</p>",
   ])("find %s", (html) => {
     expect(found(html)).not.toEqual([]);
@@ -463,7 +512,8 @@ describe("the rules themselves", () => {
 
   it.each([
     "<h3>Residential proxy</h3><p>$0.40 per GB</p><a href='/customer'>Get an API key</a>",
-    "<h3>iOS builds</h3><p>In preparation</p><p>The planned price is $0.04 per minute.</p>",
+    "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
+    "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",
     "<h3>What we plan</h3><p>A container runs on an idle PC.</p>",
     "<h3>Containers</h3><p>Planned</p><a href='/compute'>Containers: our plan</a>",
     "<p>Bright Data asks for $5–20/GB.</p>",
@@ -482,6 +532,8 @@ describe("the rules themselves", () => {
     "<p>You are paid in $GRID.</p>",
     "<p>See what your hardware does. Get paid in $GRID.</p>",
     "<p>Providers are paid every Monday.</p>",
+    "<p>On our test network you are paid every Monday.</p>",
+    "<p>On our test network you are paid in cash.</p>",
     "<p>iogrid pays you for your bandwidth.</p>",
     "<p>Payouts are processed weekly.</p>",
     "<p>Your earnings remain payable.</p>",
@@ -498,7 +550,7 @@ describe("the rules themselves", () => {
     "<p>Cash and a donation to a charity are planned.</p>",
     "<p>You cannot block a category or a customer yet.</p>",
     "<div><h3>Charity</h3><p>Not available yet: a donation of your earnings.</p></div>",
-    "<p>Paying out is not open yet.</p>",
+    "<p>You are paid in $GRID on a test network, without value.</p>",
     "<section><h2>What we plan</h2><div><h3>Step 2</h3><p>98% goes to providers.</p></div></section>",
     "<p>Customers who pay in $GRID get a 20% discount.</p>",
     "<p>The Plus plan can be paid in $GRID.</p>",
@@ -507,10 +559,36 @@ describe("the rules themselves", () => {
     expect(emptyPromises(parse(html))).toEqual([]);
   });
 
-  it("find a page that speaks of earning only", () => {
-    const earn = "<p>It shares bandwidth and earns $GRID.</p>";
-    expect(silentEarnings([parse(earn)])).not.toEqual([]);
-    expect(silentEarnings([parse(`${earn}<p>Paying out is not open yet.</p>`)])).toEqual([]);
-    expect(silentEarnings([parse("<p>How we earn the trust.</p>")])).toEqual([]);
+  it.each([
+    "<p>It shares bandwidth and earns $GRID.</p>",
+    "<p>A build costs 0.5 GRID per started minute.</p>",
+  ])("find %s without the test network and its value", (earn) => {
+    expect(silentAboutGrid([parse(earn)])).not.toEqual([]);
+    expect(silentAboutGrid([parse(`${earn}<p>It is on a test network.</p>`)])).not.toEqual([]);
+    expect(
+      silentAboutGrid([parse(`${earn}<p>It is on a test network and has no value.</p>`)]),
+    ).toEqual([]);
+  });
+
+  it("leave a page alone that speaks of trust only", () => {
+    expect(silentAboutGrid([parse("<p>How we earn the trust.</p>")])).toEqual([]);
+  });
+
+  it.each([
+    "<p>Paying out is not open yet.</p>",
+    "<p>Paying out $GRID is not open yet.</p>",
+    "<p>Nothing pays out today.</p>",
+    "<p>$GRID cannot be bought.</p>",
+    "<p>iOS builds are in preparation.</p>",
+    "<p>iPhone builds cannot be ordered yet: we build your iPhone app later.</p>",
+  ])("find the outdated %s", (html) => {
+    expect(outdated(parse(html))).not.toEqual([]);
+  });
+
+  it.each([
+    "<p>Containers cannot be ordered yet.</p>",
+    "<p>Shared bandwidth is recorded and not paid out yet.</p>",
+  ])("leave %s, which still holds, alone", (html) => {
+    expect(outdated(parse(html))).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OWNERS_ARE_PAID, PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 // runs on. Source content seeded from legal/{provider,customer}-tos.md
 // + the abuse policy from antiabuse-svc operational docs.
 
-const LAST_UPDATED = "2026-12-24";
+const LAST_UPDATED = "2026-12-26";
 
 const PROVIDER_TOS = [
   {
@@ -21,11 +22,11 @@ const PROVIDER_TOS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, which are in preparation. These terms apply to such work from its first job on, trials included. We never bill you.",
+    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. These terms apply to such work from its first job on, trials included. We never bill you.",
   },
   {
     h: "P3. Your share",
-    body: "Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet. In $GRID, cash, a free VPN or a donation to a charity: all four are planned.",
+    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
   },
   {
     h: "P4. Abuse",
@@ -55,7 +56,11 @@ const CUSTOMER_TOS = [
     body: "We do NOT cache, sample, or copy your traffic except as needed for the policy-block check (URL hashed against the abuse blocklist before relay; URL itself discarded on miss). Audit logs record only: destination hostname (no path/query), bytes shipped, providers used, decision outcome.",
   },
   {
-    h: "C5. Termination",
+    h: "C5. iOS builds, by invitation",
+    body: `A build costs ${PRODUCTS.iosBuild.price}, and so does a phone in the browser. We take it from a balance that you fill in advance. The $GRID is on a test network and has no value.`,
+  },
+  {
+    h: "C6. Termination",
     body: "Cancel any time from /customer/billing. Outstanding workloads complete or refund. Account closure: 30-day retention for tax purposes (per /privacy §6), then full deletion including audit + payment-processor records.",
   },
 ];

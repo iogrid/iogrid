@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { GRID_PRICE, OWNERS_ARE_PAID, PRODUCTS } from "@/content/products";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "$GRID — what it is today and what we plan",
   description:
-    "$GRID runs on a Solana test network today: it has no value, and paying out is not open yet. This page says what is planned.",
+    "$GRID runs on a Solana test network today and has no value. This page says what it does today and what is planned.",
 };
 
 const STEPS = [
@@ -17,8 +18,8 @@ const STEPS = [
   },
   {
     n: "2",
-    title: "98% to providers, 2% buyback-burn",
-    body: "Of every dollar of revenue, 2% is to be converted to $GRID and burned. The remaining 98% is to go to providers in proportion to their contribution.",
+    title: "2% buyback-burn",
+    body: "Of every dollar of revenue, 2% is to be converted to $GRID and burned.",
   },
 ];
 
@@ -66,7 +67,11 @@ const USE_CASES = [
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
     q: "Can I get my $GRID paid out?",
-    a: "Not yet. Your share of each job is recorded and shown in your account, in $GRID on a test network, without value. Paying out is not open yet.",
+    a: `Yes, for builds on your Mac. ${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. Shared bandwidth is recorded but not paid yet.`,
+  },
+  {
+    q: "Can I buy $GRID?",
+    a: `Yes, to pay for iOS builds, by invitation: ${PRODUCTS.iosBuild.price}. You buy it through Ping on your billing page, on a test network: 1 GRID costs ${GRID_PRICE}.`,
   },
   {
     q: "Where can I trade $GRID?",
@@ -88,7 +93,7 @@ export default function TokenPage() {
       <PageHero
         eyebrow="Token"
         title="$GRID: on a test network, without value."
-        subtitle="iogrid counts in $GRID: a provider's share of each job is recorded in it. Paying out is not open yet, and $GRID cannot be bought or sold. Below is what we plan."
+        subtitle={`Customers pay for iOS builds with it, by invitation. ${OWNERS_ARE_PAID} Everything else below is planned.`}
       />
 
       <section className="border-b border-border">
