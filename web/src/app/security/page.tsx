@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 const WHAT_WE_DO = [
   {
     h: "Builds and phones",
-    body: "Each iOS build of a customer, by invitation, and each phone in the browser runs in a virtual machine of its own on a Mac. It cannot reach that Mac or the home network around it, and it is deleted afterwards.",
+    body: "By invitation, customers have iOS builds made and use phones in the browser. Each of them runs in a virtual machine of its own on a Mac. It cannot reach that Mac or the home network around it, and it is deleted afterwards.",
   },
   {
     h: "The home behind a machine",
@@ -31,7 +31,7 @@ const WHAT_WE_DO = [
   },
   {
     h: "Your account",
-    body: "You sign in with a link that we send to your mail address. You see where you are signed in and can end each of these sessions. The wallet that gets your $GRID can be changed only in the first five minutes after a sign-in.",
+    body: "You sign in through your mail address, so there is no password to steal. You see where you are signed in and can end each of these sessions. The wallet that gets your $GRID can be changed only in the first five minutes after a sign-in.",
   },
   {
     h: "Our services",

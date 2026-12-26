@@ -63,9 +63,9 @@ const OFF = KEYS.filter(isOff);
 /** How the site speaks of each kind of work. */
 const WORDS: Record<Key, RegExp> = {
   phones:
-    /\b(?:phones?|iPhones?)(?: that you use)? in (?:your|the|a|any) browser\b|\bMy phones\b|\bapp on a phone\b/i,
+    /\b(?:phones?|iPhones?)(?: that you use)? in (?:your|the|a|any) browser\b|\bapp on a phone\b/i,
   // Bandwidth is what owners share: it is an offer to customers only by the gigabyte (PER_GB).
-  proxy: /\bprox(?:y|ies)\b|\bSOCKS5|\bHTTP CONNECT\b|\bresidential IPs?\b/i,
+  proxy: /\bprox(?:y|ies)\b|\bSOCKS5|\bHTTP CONNECT\b/i,
   iosBuild:
     /\biOS\b[\s/-]*(?:(?:macOS|apps?)\s+)?(?:builds?|built|CI)\b|\bbuil[dt]\w*\s+(?:\S+\s+){0,3}(?:iOS|iPhone|iPad)\b|\bxcode|\bmac(?:OS)?[\s-]+(?:CI|builds?|minutes?|hours?|time|runners?)\b|\bbuild CI\b/i,
   containers: /\bdocker\b|\bcontainers?\b|\bkubernetes\b|\bOCI\b|\bv?CPUs?\b|\bgVisor\b|\bcompute\b/i,

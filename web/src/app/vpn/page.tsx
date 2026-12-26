@@ -19,7 +19,7 @@ const steps = (site: string) => [
   {
     n: "2",
     title: "Mint a VPN key + connect",
-    body: `Sign in at ${site}/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider — no central proxy hop, no latency tax.`,
+    body: `Sign in at ${site}/customer/vpn and click 'Mint VPN key'. Paste it: iogrid login --api-key=KEY --customer-id=ID. Then: iogrid vpn connect --region us-east-1. WireGuard handshake happens over an automatically-discovered direct path to a residential provider — no server of ours in between.`,
   },
   {
     n: "3",
