@@ -1392,7 +1392,7 @@ kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
 
-**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says that the payment is being confirmed and changes by itself to "10 GRID are in your balance". `/credit` of `admin` shows the same balance.
+**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 

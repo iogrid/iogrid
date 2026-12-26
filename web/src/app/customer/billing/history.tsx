@@ -1,0 +1,118 @@
+"use client";
+
+import * as React from "react";
+
+import { Button } from "@/components/ui/button";
+import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
+import type { BalanceLine } from "@/lib/types";
+import { About, isOpen, nameOf, NotPaid, Notes } from "./orders";
+import type { TopUp } from "./shop";
+import { day, minutes } from "./words";
+
+/** So many rows are there at first. */
+const FIRST = 10;
+
+function name(line: BalanceLine): string {
+  switch (line.kind) {
+    case "grant":
+      return "Credit from ioGrid";
+    case "topup":
+      return line.test ? "Tokens bought with a test payment" : "Tokens bought";
+    case "takeback":
+      return "Payment given back to you";
+    case "refund":
+      return line.phone ? "Given back for a phone in the browser" : "Given back for a build";
+    case "close":
+      return `${line.phone ? "Phone in the browser" : "Build"}, ${minutes(line.minutes ?? 0)}`;
+    default:
+      return "Changed";
+  }
+}
+
+/**
+ * Everything that came in and went out, once: first the orders that somebody still has to do
+ * something about, then the rest by its date. `shown` is the order that stands above already.
+ */
+export function History({
+  workspace,
+  topups,
+  lines,
+  shown,
+  changed,
+}: {
+  workspace: string;
+  topups: TopUp[];
+  lines: BalanceLine[];
+  shown?: string;
+  changed: (id: string, canceled: boolean) => void;
+}) {
+  const [all, setAll] = React.useState(false);
+  const open = topups.filter((t) => isOpen(t) && t.id !== shown);
+  const booked = new Set(lines.map((l) => l.topup));
+  const rows = [
+    ...lines.map((line) => ({ at: line.at, line, top: topups.find((t) => t.id === line.topup) })),
+    // One that has a line stands there already, and one that was cancelled was nothing.
+    ...topups
+      .filter((t) => !isOpen(t) && t.state !== "given_up" && t.id !== shown && !booked.has(t.id))
+      .map((top) => ({ at: top.created_at, line: undefined, top })),
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  if (!open.length && !rows.length) return null;
+  return (
+    <section aria-labelledby="lines" data-testid="history" className="space-y-4 rounded-md border border-border bg-card p-4">
+      <h2 id="lines" className="text-sm font-medium">
+        What came in and went out
+      </h2>
+      <ul aria-labelledby="lines" className="divide-y divide-border rounded-md border border-border">
+        {open.map((t) => (
+          <Order key={t.id} top={t}>
+            {t.state === "waiting" ? <NotPaid workspace={workspace} top={t} changed={(yes) => changed(t.id, yes)} /> : null}
+          </Order>
+        ))}
+        {(all ? rows : rows.slice(0, FIRST)).map(({ line, top }) =>
+          line ? (
+            <li key={line.id} data-testid="line" className="flex items-baseline justify-between gap-4 p-3 text-sm">
+              <span>
+                {name(line)}
+                {line.kind === "topup" && top?.amount === line.amount ? ` for ${formatPrice(top.price, top.currency)}` : ""}
+                <span className="block text-xs text-muted-foreground">
+                  <time dateTime={line.at}>{day(line.at)}</time>
+                  {line.kind === "topup" && top && (top.late || top.twice) ? (
+                    <>
+                      .<Notes top={{ ...top, taken_back: "0", test: false }} />
+                    </>
+                  ) : null}
+                </span>
+              </span>
+              <span className="shrink-0 font-medium tabular-nums">{formatChange(line.amount)}</span>
+            </li>
+          ) : top ? (
+            <Order key={top.id} top={top} />
+          ) : null,
+        )}
+      </ul>
+      {!all && rows.length > FIRST ? (
+        <Button type="button" variant="outline" onClick={() => setAll(true)}>
+          Show older ones
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+/** An order that is not in the balance, or not yet. */
+function Order({ top, children }: { top: TopUp; children?: React.ReactNode }) {
+  return (
+    <li data-testid="top-up" data-state={top.state} className="space-y-2 p-3 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <span>
+          <span className="font-medium">{formatGrid(top.amount)}</span> for {formatPrice(top.price, top.currency)}
+        </span>
+        <strong className="font-medium">{nameOf(top)}</strong>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        <time dateTime={top.created_at}>{day(top.created_at)}</time>. <About top={top} />
+      </p>
+      {children}
+    </li>
+  );
+}
