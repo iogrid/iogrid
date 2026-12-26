@@ -8,7 +8,9 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -116,6 +118,37 @@ func (w *Workload) BuildImage() string {
 		return w.AndroidBuild.Image
 	case w.IOSBuild != nil:
 		return w.IOSBuild.TartImage
+	}
+	return ""
+}
+
+// AnyOf is one of the images with which a build may run, and the version that it has.
+type AnyOf struct {
+	Version string `json:"version"`
+	Image   string `json:"image"`
+}
+
+// LabelAnyOf holds, as JSON, the images of a build whose customer names no version. The first
+// one is taken where a Mac has more than one of them. Its image is also the one that the build
+// names, so a pod that does not know the label sees a build that waits for that one alone.
+const LabelAnyOf = "any_of"
+
+// AnyOf returns the images with which the build may run. A build that names its version has one.
+func (w *Workload) AnyOf() []AnyOf {
+	var out []AnyOf
+	if w.Type == TypeIOSBuild && json.Unmarshal([]byte(w.Labels[LabelAnyOf]), &out) == nil && len(out) > 0 {
+		return out
+	}
+	return []AnyOf{{Image: w.BuildImage()}}
+}
+
+// VersionOf is the version in the image with which a Mac got the build. It is empty when the
+// build names one itself.
+func (w *Workload) VersionOf(image string) string {
+	for _, one := range w.AnyOf() {
+		if one.Image == image {
+			return one.Version
+		}
 	}
 	return ""
 }
@@ -336,12 +369,14 @@ type Assignment struct {
 	// LastSeenAt is the provider's last sign of life (poll or status report)
 	// while this attempt was live.
 	LastSeenAt time.Time
+	// Image is the one with which the Mac runs the build. Empty: the one that the build
+	// names. LastBuildAttempts always fills it in.
+	Image string
 }
 
-// BuildAttempt is an attempt at a build, with the image that the build needs.
+// BuildAttempt is an attempt at a build.
 type BuildAttempt struct {
 	*Assignment
-	Image string
 	// Started: the build has a start now. Only its newest attempt can have made it.
 	Started bool
 }
@@ -691,7 +726,8 @@ func (m *memStore) LastBuildAttempts(_ context.Context, providerID string, n int
 	for _, a := range m.assignments {
 		if w := m.workloads[a.WorkloadID]; a.ProviderID == providerID && w != nil && w.IsBuild() {
 			cp := *a
-			out = append(out, BuildAttempt{Assignment: &cp, Image: w.BuildImage(), Started: !w.StartedAt.IsZero()})
+			cp.Image = cmp.Or(cp.Image, w.BuildImage())
+			out = append(out, BuildAttempt{Assignment: &cp, Started: !w.StartedAt.IsZero()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })

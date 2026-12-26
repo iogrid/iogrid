@@ -83,7 +83,10 @@ func onePoll(t *testing.T, w *store.Workload, job map[string]json.RawMessage, tr
 	t.Helper()
 	st := store.NewInMemory()
 	w.ID, w.Status, w.SubmittedAt = uuid.NewString(), store.StatusQueued, time.Now()
-	w.Labels = map[string]string{"build_id": "bld_1"}
+	if w.Labels == nil {
+		w.Labels = map[string]string{}
+	}
+	w.Labels["build_id"] = "bld_1"
 	if err := st.CreateWorkload(context.Background(), w); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +104,26 @@ func onePoll(t *testing.T, w *store.Workload, job map[string]json.RawMessage, tr
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	return got.Assignments
+}
+
+// A build that names no version, on a Mac that has another image than the first one: all that its program reads belongs to the image that it
+// has. A program that finds a version beside an image with another one ends the build.
+func TestAssignment_IsForTheImageThatTheMacHas(t *testing.T) {
+	const newer, older = "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:5", "ghcr.io/cirruslabs/macos-sequoia-xcode@sha256:6"
+	for _, c := range []struct{ has, image, version string }{{older, older, "26.6"}, {newer, newer, "26.5"}, {older + "," + newer, newer, "26.5"}} {
+		w := &store.Workload{
+			Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{RepoURL: "https://example.com/shop.git", BuildCommand: "make", TartImage: newer},
+			Labels: map[string]string{store.LabelAnyOf: `[{"version":"26.5","image":"` + newer + `"},{"version":"26.6","image":"` + older + `"}]`},
+		}
+		job := map[string]json.RawMessage{"xcode_version": json.RawMessage(`"26.5"`), "source": json.RawMessage(`"git"`)}
+		got := onePoll(t, w, job, false, url.Values{"protocol": {"2"}, "runner": {"tart"}, "max_builds": {"1"}, "images": {c.has}, "cannot_fetch": {"no space"}}.Encode())
+		if len(got) != 1 {
+			t.Fatalf("a Mac with %s gets %v", c.has, got)
+		}
+		if one := got[0]; one["tart_image"] != c.image || one["image"] != c.image || one["xcode_version"] != c.version || one["source"] != "git" {
+			t.Errorf("a Mac with %s reads %v", c.has, one)
+		}
+	}
 }
 
 func TestChoicesOfTheContract(t *testing.T) {

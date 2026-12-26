@@ -70,9 +70,10 @@ that ioGrid refused. And 123 says that the results are not signed as you
 
   React Native's public `android/app/debug.keystore` does not stop the tool.
 - **Which Xcode:** `--xcode 26.5`, in the GitHub action `xcode-version`. Without it you get
-  the version that `resolves_to` names in the list at
-  <https://build.iogrid.org/v1/xcode-versions>. A build waits until a Mac has its version;
-  the tool says so while it does.
+  one of those that `any_of` names in the list at
+  <https://build.iogrid.org/v1/xcode-versions>: the first Mac that is free decides, and the
+  build says in `xcode_version` which one it was. A build that names its version waits until a
+  Mac has that one; the tool says so while it does.
 - **What comes back** when your command ends with 0: without `--result` every `.ipa`,
   `.xcarchive` and simulator `.app` under `build/`. `--result 'out/**/*.ipa'` names
   others, for example an unsigned app for a device: `--result 'build/**/*-iphoneos/*.app'`.
@@ -502,7 +503,7 @@ Fields of `POST /v1/builds`:
 | `platform` | `ios` (default) or [`android`](./build-an-android-app.md) |
 | `source` | `git` (default) or `upload` |
 | `git_url`, `git_ref` | with `git`: a public `https://` address without a login, and a branch, tag or commit |
-| `xcode_version` | one of the list; without it the one that `resolves_to` names there |
+| `xcode_version` | one of the list; without it one of `any_of` there: the one that the Mac has. The answer says which |
 | `env_vars`, `secrets` | maps. Names may not begin with `IOGRID_`, and those in `env_vars` not with `DEMO_`; a secret has at least 4 characters, and there are at most 100. `secrets` never appears in an answer |
 | `artifact_paths` | patterns of the results: `*` matches in one folder, `**` any number of folders; at most 50 patterns with 16 `*` each. `[]`: none. Left out: the three under `build/` |
 | `artifact_paths_on_failure` | patterns of the same kind for the case that the command ends with something else than 0 or the time is over, for example `["build/*.xcresult", "logs/**"]`. Left out: none, for Android too; the reports of its tests are `["**/build/reports/**", "**/build/test-results/**/*.xml"]` |

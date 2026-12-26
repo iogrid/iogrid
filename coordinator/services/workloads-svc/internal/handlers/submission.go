@@ -168,6 +168,18 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		}
 		out.Workload.Labels["queue_position"], out.Workload.Labels["waiting_reason"] = strconv.Itoa(place), reason
 	}
+	var attempts []*store.Assignment
+	if w.Status != store.StatusQueued {
+		var err error
+		if attempts, err = h.Store.AssignmentsForWorkload(ctx, w.ID); err != nil {
+			return nil, err
+		}
+	}
+	if n := len(attempts); n > 0 {
+		if version := w.VersionOf(attempts[n-1].Image); version != "" {
+			out.Workload.Labels["xcode_version"] = version
+		}
+	}
 	if !w.Status.Terminal() {
 		// Also while its Mac has it: the next visitor in the line reads what waits then.
 		if w.Demo() && h.Dispatcher != nil {
@@ -178,10 +190,6 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 			out.Workload.Labels["builds_before"], out.Workload.Labels["builds_before_next"] = strconv.Itoa(before), strconv.Itoa(next)
 		}
 		return out, nil
-	}
-	attempts, err := h.Store.AssignmentsForWorkload(ctx, w.ID)
-	if err != nil {
-		return nil, err
 	}
 	if n := len(attempts); n > 0 {
 		out.Workload.Labels["dispatched_provider_id"] = attempts[n-1].ProviderID

@@ -360,6 +360,8 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
+	// The machine of a phone is tried with the image of xcode.Latest alone.
+	b.AnyXcode = platform == PlatformIOS && b.DemoID == "" && !xcode.Named(req.XcodeVersion)
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]
@@ -445,13 +447,25 @@ func (s *Service) submit(ctx context.Context, b *Build) (workloadclient.SubmitRe
 			req.Android.MemoryMiB = androidDemoMemoryMiB
 		}
 	} else {
-		_, req.TartImage, _ = xcode.Resolve(b.XcodeVersion)
+		_, req.TartImage, _ = xcode.Resolve(b.ordered())
+		if b.AnyXcode {
+			req.AnyOf = xcode.ForNone()
+		}
 	}
 	resp, err := s.dispatcher.Submit(ctx, req)
 	if err == nil && !resp.Understood {
 		err = errOldDispatcher
 	}
 	return resp, err
+}
+
+// ordered is the version that workloads-svc and the Mac are told. For a build that named none
+// workloads-svc puts another one in its place where the Mac runs it with another image.
+func (b *Build) ordered() string {
+	if b.AnyXcode {
+		return xcode.DefaultVersion
+	}
+	return b.XcodeVersion
 }
 
 // dispatch submits a queued build to workloads-svc. If that does not want it, the
@@ -698,6 +712,8 @@ type statusUpdate struct {
 	// it (see failureOf). measured is what the Mac says about itself.
 	failure  Failure
 	measured *Measured
+	// xcode is the version that it runs with, if it did not name one itself.
+	xcode string
 	// withdraw: the gateway ended the build on its own, so workloads-svc has to
 	// be told.
 	withdraw bool
@@ -752,7 +768,7 @@ func (s *Service) UpdateStatus(ctx context.Context, id string, next Status, note
 				return nil, err
 			}
 		}
-		u.startedAt = st.StartedAt
+		u.startedAt, u.xcode = st.StartedAt, st.XcodeVersion
 		u.providerID = cmp.Or(u.providerID, st.ProviderID) // no charge without the one who earned it
 		if err != nil && next == StatusRunning {
 			u.startedAt = s.now() // not known there: then this report is all there is
@@ -805,6 +821,9 @@ func (s *Service) applyStatus(ctx context.Context, id string, u statusUpdate) (*
 		// an empty one if a later callback omits it (#744).
 		if u.providerID != "" {
 			curr.ProviderID = u.providerID
+		}
+		if curr.AnyXcode && u.xcode != "" {
+			curr.XcodeVersion = u.xcode
 		}
 		now := s.now()
 		if started := u.startedAt; curr.StartedAt == nil && !started.IsZero() {
@@ -1174,7 +1193,7 @@ func (s *Service) adopt(ctx context.Context, b *Build, st workloadclient.State) 
 	updated, err := s.applyStatus(ctx, b.ID, statusUpdate{
 		next: next, note: s.maskNote(ctx, b, st.Note), providerID: st.ProviderID, exitCode: st.ExitCode,
 		startedAt: st.StartedAt, finishedAt: st.FinishedAt, abandoned: st.Abandoned,
-		failure: Failure(st.Failure), measured: readMeasured(st.Measured),
+		failure: Failure(st.Failure), measured: readMeasured(st.Measured), xcode: st.XcodeVersion,
 	})
 	if err != nil {
 		s.logger.Warn("reconcile: status from workloads-svc not applied",

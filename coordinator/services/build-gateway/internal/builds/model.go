@@ -331,6 +331,9 @@ type Job struct {
 	// NeedsVM: a signing certificate or a profile is among them, or it is a demo. A Mac
 	// puts those into a virtual machine only.
 	NeedsVM bool `json:"-"`
+	// AnyXcode: its customer named no version, so it runs with the one that its Mac has of
+	// xcode.ForNone. XcodeVersion is xcode.Latest until that is known.
+	AnyXcode bool `json:"-"`
 	// DemoID is set if the build is the machine of a demo in the browser (ADR 0006). It is
 	// metered like any other build of the workspace; whoever prices demos differently
 	// finds them by this.

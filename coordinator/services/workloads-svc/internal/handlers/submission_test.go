@@ -272,6 +272,42 @@ func TestGetWorkload_BuildCarriesOnlyItsOutcome(t *testing.T) {
 	}
 }
 
+// A build that names no version: with which one it runs is known as soon as a Mac has it.
+func TestGetWorkload_TellsTheVersionThatWasTaken(t *testing.T) {
+	h, s := newTestSubmission()
+	ctx := context.Background()
+	const anyOf = `[{"version":"26.5","image":"new"},{"version":"26.6","image":"old"}]`
+	for _, c := range []struct {
+		status             store.Status
+		label, image, want string
+	}{
+		{store.StatusRunning, anyOf, "old", "26.6"},
+		{store.StatusSucceeded, anyOf, "old", "26.6"},
+		{store.StatusRunning, anyOf, "new", "26.5"},
+		{store.StatusRunning, anyOf, "", ""},      // from a pod of the release before
+		{store.StatusQueued, anyOf, "old", ""},    // given back: the next Mac may have another one
+		{store.StatusRunning, "", "whatever", ""}, // it names its version itself
+	} {
+		w := &store.Workload{
+			Type: store.TypeIOSBuild, Status: c.status, Labels: map[string]string{store.LabelAnyOf: c.label},
+			IOSBuild: &store.IOSBuildSpec{TartImage: "new"},
+		}
+		if err := s.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateAssignment(ctx, &store.Assignment{WorkloadID: w.ID, ProviderID: "11111111-1111-1111-1111-111111111111", LatestStatus: c.status, Image: c.image}); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Msg.GetWorkload().GetLabels()["xcode_version"]; got != c.want {
+			t.Errorf("%s with %q: %q, want %q", c.status, c.image, got, c.want)
+		}
+	}
+}
+
 // The build-gateway must know of every Mac that had the build, also of one that did not
 // begin: it may have sent a file.
 func TestGetWorkload_TellsHowManyMacsHadTheBuild(t *testing.T) {
