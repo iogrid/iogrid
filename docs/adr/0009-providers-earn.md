@@ -107,6 +107,9 @@ one account, and the payer reads its signature again. Nobody needs one: tokens a
 5. **Disconnect** ends a wallet, any wallet, at once and also while it waits. None comes back in its place. A payout that is not signed yet comes back to the owner; one that is signed runs to its end.
 6. The signed message is kept beside the wallet (`payout_wallet_message`), because its two times cannot be made again. The payer checks a wallet with a message by that text and every other one by the text of point 2 above.
 
+To the same wallet a customer can send GRID from his balance: a payout without builds ([ADR 0004, section 9](./0004-paying-for-builds.md#9-sending-to-a-wallet)).
+The limits per person and day count both together, one payout of a person is on its way at a time, and a send does not move the rhythm of the earnings.
+
 The part of the link before its `?` is the setting `IOGRID_PING_CONNECT`. Without it the pages do not speak of Ping; what is connected stays, and can be disconnected.
 
 *Patterns:* challenge and response; confirmation in the browser that began it, against a wallet that somebody else puts in its place; the first writer wins under a row lock; a public route that is limited by caller and by ask.
@@ -241,7 +244,7 @@ a wallet app may receive the test token and neither list it nor send it on, and 
 ## Before real money
 
 None of this is built, and the service refuses the main network until a new record answers it: bought and given credit apart · a proof build before a Mac's first paid one, and the question whether the owner belongs to the customer's workspace · `payout-svc` asks `build-gateway` for the builds, so that the ledger alone cannot invent one ·
-a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money.
+a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money · the whole address of a Ping wallet, on both sides, where a person says that it is his, and a web address as the link to Ping · a way for an operator to free a wallet from the account that it belongs to.
 
 ## Work
 

@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Everything at the same moment: approvals, refunds, repeated closes, stops, other wallets,
-// signatures and their ends. Each may be refused; afterwards the books have to be right.
+// Everything at the same moment: approvals, sends, refunds, repeated closes, stops, freezes, other
+// wallets, signatures and their ends. Each may be refused; afterwards the books have to be right.
 func TestEverythingAtOnce(t *testing.T) {
 	limits := wide
 	limits.Payouts, limits.PayoutEvery = true, time.Microsecond
@@ -61,7 +61,7 @@ func TestEverythingAtOnce(t *testing.T) {
 			for range 120 {
 				p := people[r.IntN(len(people))]
 				b := p.builds[r.IntN(len(p.builds))]
-				switch r.IntN(8) {
+				switch r.IntN(10) {
 				case 0, 1:
 					see("approve", l.approve(ctx, p.id))
 				case 2:
@@ -72,6 +72,13 @@ func TestEverythingAtOnce(t *testing.T) {
 				case 3:
 					_, err := l.Close(ctx, b, p.ws, ranFor(10*time.Minute, mac, p.id, p.orderer))
 					see("close", err)
+				case 8:
+					w, err := l.WalletOf(ctx, p.id)
+					see("wallet", err)
+					_, err = l.Send(ctx, uuid.New(), p.ws, p.id, Grid*int64(1+r.IntN(50)), w.ID)
+					see("send", err)
+				case 9:
+					see("freeze", l.Freeze(ctx, p.ws, r.IntN(3) == 0, who, "a test"))
 				case 4:
 					see("stop", l.StopPayouts(ctx, p.id, r.IntN(2) == 0, who, "a test"))
 				case 5:
@@ -115,6 +122,8 @@ func TestEverythingAtOnce(t *testing.T) {
 		"returned with an attempt that counts": `owner_payout p JOIN payout_attempt a ON a.payout_id = p.id AND a.outcome IN ('', 'paid') WHERE p.returned_at IS NOT NULL`,
 		"paid without an attempt":              `owner_payout p WHERE p.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.outcome = 'paid' AND a.signature = p.signature)`,
 		"two attempts that count":              `(SELECT payout_id FROM payout_attempt WHERE outcome IN ('', 'paid') GROUP BY payout_id HAVING count(*) > 1) x`,
+		"sent and never off the balance":       `wallet_send s WHERE NOT EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'send' AND e.reference = s.id::text AND e.available = -s.amount)`,
+		"back in the balance and paid":         `wallet_send s JOIN owner_payout p ON p.id = s.payout_id JOIN credit_entry e ON e.kind = 'send_back' AND e.reference = s.id::text WHERE p.returned_at IS NULL`,
 		"to the wallet of another owner":       `payout_attempt a JOIN owner_payout p ON p.id = a.payout_id JOIN payout_wallet_of w ON w.wallet = a.wallet WHERE w.owner_user_id <> p.owner_user_id`,
 	} {
 		if n := l.count(t, wrong); n != 0 {
@@ -123,7 +132,9 @@ func TestEverythingAtOnce(t *testing.T) {
 	}
 	paid, returned, refunds := l.count(t, `owner_payout WHERE paid_at IS NOT NULL`), l.count(t, `owner_payout WHERE returned_at IS NOT NULL`), l.count(t, `credit_entry WHERE kind = 'refund'`)
 	t.Logf("%d payouts, %d paid, %d came back, %d refunds, %d times a guard said no", l.count(t, `owner_payout`), paid, returned, refunds, refused.Load())
-	if paid == 0 || returned == 0 || refunds == 0 {
+	sent, came := l.count(t, `wallet_send`), l.count(t, `credit_entry WHERE kind = 'send_back'`)
+	t.Logf("%d sends, %d came back", sent, came)
+	if paid == 0 || returned == 0 || refunds == 0 || sent == 0 || came == 0 {
 		t.Error("the test has not tried what it is there for")
 	}
 }

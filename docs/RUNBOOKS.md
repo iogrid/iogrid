@@ -1664,6 +1664,10 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
 
 **A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, Earnings and Billing offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
 
+**A customer sends GRID to his wallet** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)). It is offered wherever `IOGRID_PAYOUTS` is `devnet` and the person has a wallet that has stood its wait, and it goes out through `payout-svc` like the payout of an owner: the same limits, alarms and stops hold. All sends together take at most half of the limit for all and half of the fees of a day, so there is always something left for the owners. Tokens bought in the last `IOGRID_SEND_AGE` wait. To stop it for one workspace, freeze it ([section 8](#8-credit-for-ios-builds-and-alarms)); for one person, stop his payouts (10.3): what is not signed yet comes back to the balance at once. What he sent: `sql "SELECT s.id, s.amount, p.created_at, p.paid_at, p.returned_at, p.return_reason, p.signature FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE s.workspace_id = '<workspace>'"`.
+
+**The way back** to releases that know no sends goes in this order, else nobody is paid, the owners neither: the website; `gateway-bff`, and nobody can send any more; then wait until nothing is on its way, `sql "SELECT count(*) FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE p.paid_at IS NULL AND p.returned_at IS NULL"` answers `0`; `payout-svc`; `billing-svc` last. At its start `billing-svc` gives `payout-svc` its rights in the database, and one from before gives it none for `wallet_send`: a `payout-svc` that knows sends then fails at every payout with `permission denied`, until `billing-svc` is the newer one again or `payout-svc` the older one. A `payout-svc` from before lets a send that is still open wait, with an alarm. The older `billing-svc` raises an alarm about the books for each send that it finds. Migration 0021 stays.
+
 ### 10.2 Alarms
 
 They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-and-alarms)). `payout-svc` raises each one again on the next day while the reason lasts. While it raises one that begins with "Nothing goes out", no payout is lost: they wait.
@@ -1681,6 +1685,7 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | No round of the payouts has gone well for … | The alarm holds the last error: mostly the node or the database does not answer |
 | The paying wallet runs low on SOL, or on GRID · … has too little for a payout | Fill it. The payouts wait and go on by themselves |
 | The fees of today are used up · payout-svc has sent as much today as it may | The rest goes tomorrow. Look first whether so many payouts are right |
+| What customers send has used up its half of the fees of today | Mostly many wallets that got GRID for the first time. What else customers send goes tomorrow, the owners are still paid. Look whether so many are right |
 | A payout is larger than payout-svc may send in a day | `IOGRID_PAYOUT_OWNER_PER_DAY` of `billing-svc` is higher than the one of `payout-svc`. Both are set on purpose: the lower one counts |
 | A payout was approved that is not right, and it is not sent | The alarm says what is wrong. "Its owner did not sign for the wallet": is `WEB_BASE_URL` the same in `billing-svc-config` and in the manifest of `payout-svc`, and what it was when he signed? Anything else is a row of `owner_payout` that `billing-svc` does not write. Take it for a break-in until you know better |
 | The chain would refuse a payout, and it came back to its owner | His wallet cannot take the token now, for example because he closed or froze its account. His page says so, and the amount is payable again |
@@ -1717,6 +1722,25 @@ The books went back and the chain did not. Payouts of the lost time look unpaid,
      SELECT '<owner>', '<day>', '<wallet>', sum(amount), 'devnet' FROM builds RETURNING id
    )
    INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT p.id, build_id, part, builds.amount FROM p, builds;
+   SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
+    WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
+   COMMIT;
+   ```
+   **What a customer sent from his balance** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)) looks the same on the chain, and after the restore he has it in his balance a second time. It is a send when the owner of the wallet has no earnings, or when too little was payable for the amount; when it can be both, ask him. `<workspace>` is the one that he sent from. **First enter what was bought in the lost time** ([8.1](#81-money-that-came-to-our-wallet), [8.2](#82-buying-credit-through-ping)): then the balance mostly has what he sent. Has it less, because he has spent it since, the balance goes below zero by what is missing, as when a payment is given back, and the workspace gets no new build until it is filled again. The lines count that in `taken_back`, for the database allows no other balance below zero.
+   ```sql
+   BEGIN;
+   WITH p AS (
+     INSERT INTO owner_payout (owner_user_id, wallet, amount, network)
+     VALUES ('<owner>', '<wallet>', <amount>, 'devnet') RETURNING id
+   ), a AS (
+     UPDATE credit_account SET available = available - <amount>, taken_back = greatest(taken_back, <amount> - available), updated_at = now()
+      WHERE workspace_id = '<workspace>' RETURNING workspace_id
+   ), s AS (
+     INSERT INTO wallet_send (id, workspace_id, payout_id, amount)
+     SELECT gen_random_uuid(), workspace_id, p.id, <amount> FROM p, a RETURNING id, workspace_id
+   )
+   INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
+   SELECT workspace_id, 'send', id::text, -<amount>, 0, '<your name>', 'lost in a restore' FROM s;
    SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
     WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
    COMMIT;

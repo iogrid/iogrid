@@ -67,6 +67,8 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/credit/grants", d.grant)
 		operators.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
 		operators.Get("/v1/credit/accounts/{workspaceID}/balance", d.balance)
+		operators.Get("/v1/credit/accounts/{workspaceID}/sends", d.sends)
+		operators.Post("/v1/credit/sends", d.send)
 		operators.Get("/v1/credit", d.overview)
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
@@ -92,7 +94,9 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 	})
 }
 
-// balance is what a customer sees of the credit of his workspace.
+// balance is what a customer sees of the credit of his workspace. With ?wallets=true the lines of
+// what was sent say where it went, how and why not: a wallet is one person's own, and everything
+// that it does can be looked up with these.
 func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
 	if err != nil {
@@ -108,6 +112,10 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Phone   bool       `json:"phone,omitempty"`
 		Test    bool       `json:"test,omitempty"`
 		TopUp   *uuid.UUID `json:"topup,omitempty"`
+		EndsIn  string     `json:"ends_in,omitempty"`
+		State   string     `json:"state,omitempty"`
+		Sent    *string    `json:"signature,omitempty"`
+		Reason  string     `json:"reason,omitempty"`
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -118,7 +126,11 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		Low       bool   `json:"low"`
 		Lines     []line `json:"lines"`
 	}{b.Available, b.Reserved, b.Frozen, b.Price, b.Low, make([]line, len(b.Lines))}
+	wallets := r.URL.Query().Get("wallets") == "true"
 	for i, one := range b.Lines {
+		if !wallets {
+			one.EndsIn, one.Sent, one.Reason = "", nil, ""
+		}
 		out.Lines[i] = line(one)
 	}
 	d.answer(w, r, out, err)
@@ -177,6 +189,12 @@ var statusOf = map[string]int{
 	ledger.AskAnswered:        http.StatusConflict,
 	ledger.BadProof:           http.StatusBadRequest,
 	ledger.NotProven:          http.StatusConflict,
+	ledger.TooLittle:          http.StatusBadRequest,
+	ledger.PayoutsStopped:     http.StatusForbidden,
+	ledger.WalletChanged:      http.StatusConflict,
+	ledger.WalletWaits:        http.StatusConflict,
+	ledger.SendOpen:           http.StatusConflict,
+	ledger.TokensTooNew:       http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 	ledger.TooManyTopUps:      http.StatusConflict,

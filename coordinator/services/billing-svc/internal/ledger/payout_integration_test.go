@@ -837,7 +837,12 @@ func TestWhatPayoutSvcMayDo(t *testing.T) {
 		`UPDATE alarm SET closed_at = now()`,
 		`SELECT text FROM alarm`,
 		`SELECT * FROM credit_entry`,
+		`SELECT who FROM credit_entry`,
+		`INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who) VALUES (gen_random_uuid(), 'send_back', 'x', 1, 0, 'x')`,
+		`UPDATE wallet_send SET amount = 1`,
+		`DELETE FROM wallet_send`,
 		`SELECT * FROM credit_account`,
+		`UPDATE credit_account SET available = 1`,
 		`SELECT workspace_id FROM credit_hold`,
 		`SELECT signed_by FROM payout_wallet_mail`,
 		`CREATE TABLE mine (id INT)`,
@@ -857,6 +862,8 @@ func TestWhatPayoutSvcMayDo(t *testing.T) {
 		`SELECT p.id, p.wallet, i.amount, e.share, h.price * h.charged_minutes FROM owner_payout p
 		   JOIN owner_payout_item i ON i.payout_id = p.id JOIN earning e USING (build_id) JOIN credit_hold h USING (build_id)`,
 		`SELECT wallet, network, number, signature, usable FROM payout_wallet_now`,
+		`SELECT s.id, s.amount, s.workspace_id, e.kind, e.available, a.frozen_at FROM wallet_send s
+		   JOIN credit_entry e ON e.reference = s.id::text JOIN credit_account a ON a.workspace_id = s.workspace_id`,
 		`INSERT INTO payout_look (slot, at) VALUES (1, now())`,
 		`SELECT max(at) FROM payout_look`,
 		`SELECT stopped FROM owner_payout_stop`,
@@ -886,6 +893,14 @@ func TestWhatPayoutSvcMayDo(t *testing.T) {
 	if err := do(`SELECT payout_return($1, 'your wallet cannot take it')`, other.ID); err != nil {
 		t.Error(err)
 	}
+	// What a customer sent comes back to a balance that payout-svc itself cannot touch.
+	from, by, w := l.someone(t, 100)
+	l.limits.SendAge = time.Minute
+	l.sends(t, from, by, 40, w)
+	if err := do(`SELECT payout_return($1, 'you changed your wallet')`, l.one(t, by).ID); err != nil {
+		t.Error(err)
+	}
+	l.left(t, from, 100)
 	if err := do(`SELECT payout_return($1, 'once more')`, p.ID); err == nil {
 		t.Error("a paid payout came back")
 	}

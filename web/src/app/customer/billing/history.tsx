@@ -5,6 +5,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
 import type { BalanceLine, BalanceRun } from "@/lib/types";
+import { Transfer } from "./send";
 import { About, isOpen, nameOf, NotPaid, Notes } from "./orders";
 import type { TopUp } from "./shop";
 import { day, minutes } from "./words";
@@ -24,10 +25,17 @@ function name(line: BalanceLine): string {
       return line.phone ? "Given back for a phone in the browser" : "Given back for a build";
     case "close":
       return `${line.phone ? "Phone in the browser" : "Build"}, ${minutes(line.minutes ?? 0)}`;
+    case "send":
+      return `Sent to ${whose(line)}`;
+    case "send_back":
+      return `Came back, not sent to ${whose(line)}`;
     default:
       return "Changed";
   }
 }
+
+/** Only an owner or admin of the workspace hears which wallet it was. */
+const whose = (line: BalanceLine) => (line.ends_in ? `the wallet that ends in ${line.ends_in}` : "a member's wallet");
 
 /** Today the time alone. */
 function since(at: string): string {
@@ -45,6 +53,7 @@ export function History({
   workspace,
   topups,
   lines,
+  network,
   runs = [],
   shown,
   changed,
@@ -52,6 +61,8 @@ export function History({
   workspace: string;
   topups: TopUp[];
   lines: BalanceLine[];
+  /** Where a transfer to a wallet can be seen. */
+  network?: string;
   runs?: BalanceRun[];
   shown?: string;
   changed: (id: string, canceled: boolean) => void;
@@ -95,6 +106,13 @@ export function History({
                 {line.kind === "topup" && top?.amount === line.amount ? ` for ${formatPrice(top.price, top.currency)}` : ""}
                 <span className="block text-xs text-muted-foreground">
                   <time dateTime={line.at}>{day(line.at)}</time>
+                  {line.state === "on_its_way" ? ". On its way" : ""}
+                  {line.reason ? `. ${line.reason[0]!.toUpperCase()}${line.reason.slice(1)}` : ""}
+                  {line.signature && network ? (
+                    <>
+                      . <Transfer signature={line.signature} network={network} />
+                    </>
+                  ) : null}
                   {line.kind === "topup" && top && (top.late || top.twice) ? (
                     <>
                       .<Notes top={{ ...top, taken_back: "0", test: false }} />
