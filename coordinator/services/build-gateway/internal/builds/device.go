@@ -40,7 +40,7 @@ func (s *Service) TakeApp(ctx context.Context, a Sent) (*Build, error) {
 	}
 	key := objectPrefix(a.ID) + asResult.folder + randomHexID() + "/" + a.Name
 	f := incoming{
-		key: key, place: asResult.folder + a.Name, contentType: "application/zip", buildID: a.ID, workspaceID: a.WorkspaceID,
+		key: key, place: PlaceDevice + a.Name, contentType: "application/zip", buildID: a.ID, workspaceID: a.WorkspaceID,
 		size: a.Size, limit: min(a.Limit, s.limits.Result), what: "an app", body: a.Body, sumOf: new(string),
 		check: func(ctx context.Context, key string) error {
 			if err := s.checkArchive(ctx, key); err != nil {
@@ -79,7 +79,7 @@ func (s *Service) TakeApp(ctx context.Context, a Sent) (*Build, error) {
 	return b, nil
 }
 
-// Room says whether so many bytes more can be kept for a workspace.
+// Room says whether an app of so many bytes from a device can be kept for a workspace.
 func (s *Service) Room(ctx context.Context, workspaceID string, bytes int64) error {
 	if s.storage == nil {
 		return ErrNoObjectStore
@@ -88,7 +88,8 @@ func (s *Service) Room(ctx context.Context, workspaceID string, bytes int64) err
 	if err != nil {
 		return err
 	}
-	return s.room(Usage{Customer: u.Customer + bytes, All: u.All + bytes})
+	u.Add(StoredFile{Place: PlaceDevice, Bytes: bytes})
+	return s.roomForApp(u)
 }
 
 // ResultName makes the name of a file on somebody's device one that a result can have.

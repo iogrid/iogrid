@@ -53,6 +53,7 @@ type env struct {
 	credit    *credittest.Ledger
 	off       bool // demos are switched off
 	noAndroid bool
+	places    int // for phones at a time; 0 is the default, one
 }
 
 func newEnv(t *testing.T) *env {
@@ -89,7 +90,7 @@ func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
 		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler),
+		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places},
 	}
 	if e.noAndroid {
 		o.KitAndroid = nil
@@ -793,10 +794,13 @@ func TestIPhone_TheSettingChanges(t *testing.T) {
 func TestHiddenLink(t *testing.T) {
 	e := newEnv(t)
 	build := e.built(builds.PlatformAndroid, ours)
+	e.places = 4
 	var p *Phone
-	for range 6 { // a build has 5 links at the most
+	for i := range 6 { // a build has 5 links at the most
 		p = e.make(ours, build, NewPhone{})
-		e.open(p) // and 2 demos of a workspace run at a time
+		if i >= 3 {
+			e.open(p) // and 2 demos of a workspace run at a time
+		}
 	}
 	d := e.demos()
 	links, err := d.Links(bg, ours, build)

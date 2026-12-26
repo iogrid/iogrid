@@ -357,8 +357,7 @@ func (s *InMemory) Reserve(_ context.Context, f builds.StoredFile, may func(buil
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	with := s.usage(f.WorkspaceID, f)
-	with.Customer += f.Bytes
-	with.All += f.Bytes
+	with.Add(f)
 	if err := may(with); err != nil {
 		return err
 	}
@@ -376,10 +375,13 @@ func (s *InMemory) usage(workspaceID string, except builds.StoredFile) (u builds
 	}
 	delete(largest, file{except.BuildID, except.Place})
 	for _, f := range largest {
-		u.All += f.Bytes
 		if f.WorkspaceID == workspaceID {
-			u.Customer += f.Bytes
+			u.Add(f)
+			continue
 		}
+		var others builds.Usage
+		others.Add(f)
+		u.All, u.AllApps = u.All+others.All, u.AllApps+others.AllApps
 	}
 	return u
 }

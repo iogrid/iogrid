@@ -61,15 +61,16 @@ func TestBuildLimits(t *testing.T) {
 	for name, value := range map[string]string{
 		"SOURCE_MB": "1", "RESULT_MB": "2", "BUILD_MB": "3", "BUILD_FILES": "4", "CUSTOMER_MB": "5",
 		"STORED_MB": "6", "OPEN_BUILDS": "7", "LOG_READERS": "8", "LIST": "9",
+		"CUSTOMER_APPS_MB": "3", "STORED_APPS_MB": "4",
 	} {
 		t.Setenv("BUILD_GATEWAY_MAX_"+name, value)
 	}
 	want := builds.Limits{Source: 1 << 20, Result: 2 << 20, BuildBytes: 3 << 20, BuildFiles: 4, CustomerBytes: 5 << 20,
-		StoredBytes: 6 << 20, OpenBuilds: 7, LogReaders: 8, List: 9}
+		StoredBytes: 6 << 20, OpenBuilds: 7, LogReaders: 8, List: 9, CustomerApps: 3 << 20, StoredApps: 4 << 20}
 	if l := buildLimits(slog.Default()); l != want {
 		t.Errorf("%+v, want %+v", l, want)
 	}
-	for _, l := range []builds.Limits{{Result: 3000 << 20}, {StoredBytes: 100 << 20}} {
+	for _, l := range []builds.Limits{{Result: 3000 << 20}, {StoredBytes: 100 << 20}, {CustomerApps: 2001 << 20}, {StoredApps: 4501 << 20}} {
 		if l.Check() == nil {
 			t.Errorf("%+v fits", l)
 		}

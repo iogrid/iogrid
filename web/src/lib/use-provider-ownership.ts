@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { browserApi } from "@/lib/api";
-import type { ProviderDashboard } from "@/lib/types";
+import type { AuditEvent, ProviderDashboard } from "@/lib/types";
 
 /**
  * useProviderOwnership — single source of truth for the "does the
@@ -30,6 +30,8 @@ export interface ProviderOwnershipState {
   hasProvider: boolean | null;
   loading: boolean;
   error: string | null;
+  /** The newest events of the machine; the stream has only those from now on. */
+  recentEvents?: AuditEvent[];
 }
 
 export function useProviderOwnership(): ProviderOwnershipState {
@@ -54,6 +56,7 @@ export function useProviderOwnership(): ProviderOwnershipState {
           hasProvider: res.has_provider === false ? false : true,
           loading: false,
           error: null,
+          recentEvents: res.recent_events ?? [],
         });
       } catch (e) {
         if (cancelled) return;

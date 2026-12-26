@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/config"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
@@ -56,18 +57,31 @@ func TestPhonesForASignedInCustomer(t *testing.T) {
 		"an id as path":        {"POST " + path + "/%2e%2e/open" + in, "", 400, ""},
 		"no body":              {"PATCH " + path + one + in, "", 400, ""},
 		"a step nobody has":    {"POST " + path + one + "/wipe" + in, "", 404, ""},
+		"a viewer looks":       {"viewer GET " + path + in, "", 409, "GET " + at},
+		"a viewer sees one":    {"viewer GET " + path + one + in, "", 409, "GET " + at + one},
+		"a viewer opens":       {"viewer POST " + path + one + "/open" + in, "", 403, ""},
+		"a viewer pauses":      {"viewer POST " + path + one + "/pause" + in, "", 403, ""},
+		"a viewer deletes":     {"viewer DELETE " + path + one + in, "", 403, ""},
+		"a viewer renames":     {"viewer PATCH " + path + one + in, `{"name":"x"}`, 403, ""},
+		"a viewer makes":       {"viewer POST " + path, `{"workspace_id":"` + mine + `","build_id":"b"}`, 403, ""},
+		"a viewer sends":       {"viewer POST " + path + "/apps", `{"workspace_id":"` + mine + `","file_name":"a.apk","bytes":7}`, 403, ""},
 		"nobody is signed in":  {"!GET " + path + in, "", 401, ""},
 		"nobody opens a phone": {"!POST " + path + one + "/open" + in, "", 401, ""},
 	} {
 		got = ""
+		call, viewer := strings.CutPrefix(c.call, "viewer ")
+		role := identityv1.Role_ROLE_ADMIN
+		if viewer {
+			role = identityv1.Role_ROLE_READ_ONLY
+		}
 		jwt := anyJWT{}
 		jwt.claims.Subject = me
 		r := chi.NewRouter()
 		r.Use(sharedserver.BodySize(LargerBodies))
-		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Workspaces: membership{of: mine}, Clients: &clients.Set{
+		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Workspaces: membership{of: mine, role: role}, Clients: &clients.Set{
 			BuildsRaw: clients.IdentityRawForwarder{BaseURL: builds.URL, ServiceToken: "s3cret", HTTPClient: builds.Client()},
 		}})(r)
-		call, nobody := strings.CutPrefix(c.call, "!")
+		call, nobody := strings.CutPrefix(call, "!")
 		method, target, _ := strings.Cut(call, " ")
 		req := httptest.NewRequest(method, target, strings.NewReader(c.body))
 		if !nobody {

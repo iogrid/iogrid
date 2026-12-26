@@ -181,6 +181,7 @@ describe("the page of a phone", () => {
     ["no_credit", "Your tokens are used up.", true],
     ["device_lost", "The Mac stopped responding.", false],
     ["start_failed", "The app did not start.", false],
+    ["no_room", "There is no room to open it.", false],
     ["no_machine", "No Mac was free.", false],
     ["a_new_word", "Your phone has stopped.", false],
   ])("says why it has stopped: %s", async (reason, title, buys) => {

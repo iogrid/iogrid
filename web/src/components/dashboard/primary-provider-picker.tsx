@@ -107,7 +107,7 @@ export function PrimaryProviderPicker({
       </h3>
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <label className="sr-only" htmlFor="primary-provider-select">
-          Choose a daemon
+          Choose a machine
         </label>
         <select
           id="primary-provider-select"
@@ -181,5 +181,5 @@ function displayName(p?: ProviderRef): string {
   const name = p?.displayName?.trim();
   if (name) return name;
   const id = p?.id?.value ?? "";
-  return id ? `daemon ${id.slice(0, 8)}` : "Unnamed daemon";
+  return id ? `Machine ${id.slice(0, 8)}` : "Your machine";
 }

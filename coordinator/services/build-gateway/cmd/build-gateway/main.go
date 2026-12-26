@@ -62,6 +62,9 @@
 //	                                keys of one workspace), default 2500.
 //	BUILD_GATEWAY_MAX_STORED_MB     limit of all files of builds, default 5000. It
 //	                                has to be below the quota of the bucket.
+//	BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB, BUILD_GATEWAY_MAX_STORED_APPS_MB
+//	                                the part of these two that apps from people's
+//	                                own devices may take, default two fifths.
 //	BUILD_GATEWAY_MAX_OPEN_BUILDS   how many builds of a customer may be under way
 //	                                or in the queue, default 20.
 //	BUILD_GATEWAY_MAX_LOG_READERS   how many connections of a customer may follow

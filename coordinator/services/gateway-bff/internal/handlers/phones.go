@@ -48,7 +48,7 @@ func (a *API) MakePhone(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := json.Marshal(map[string]any{
 		"build_id": in.BuildID, "artifact": in.Artifact, "name": in.Name, "temporary": in.Temporary, "user": signedIn(r)})
-	a.toBuilds(w, r, in.WorkspaceID, "/phones", body)
+	a.asSpender(w, r, in.WorkspaceID, "/phones", body)
 }
 
 // SendPhoneApp gives the browser of a person a permit to send one file with an app straight to build-gateway.
@@ -62,7 +62,7 @@ func (a *API) SendPhoneApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"file_name": in.FileName, "bytes": in.Bytes, "user": signedIn(r)})
-	a.toBuilds(w, r, in.WorkspaceID, "/phones/apps", body)
+	a.asSpender(w, r, in.WorkspaceID, "/phones/apps", body)
 }
 
 // Phone is one phone: its state, or its deletion.
@@ -91,7 +91,29 @@ func (a *API) onePhone(w http.ResponseWriter, r *http.Request, rest string, body
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
-	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
+	send := a.asSpender
+	if r.Method == http.MethodGet {
+		send = a.toBuilds
+	}
+	send(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
+}
+
+// asSpender passes the call on for an owner or admin only: a phone spends the tokens of the workspace, and the same
+// people buy them. Every member may look.
+func (a *API) asSpender(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
+	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	role, ok := a.workspaceRole(w, r, workspace)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace uses its phones")
+		return
+	}
+	a.toBuilds(w, r, workspaceID, path, body)
 }
 
 func signedIn(r *http.Request) string {
