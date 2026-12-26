@@ -4,8 +4,8 @@ import * as React from "react";
 
 import {
   AppSign, Bar, Button, ButtonLink, Choice, Choices, CodeInput, CodeLine, Details, Face, Field, Flow, Foot, GRID, Head,
-  HomeDrawing, Input, Ledger, LinkBox, MacDrawing, Name, Phone, PhoneCard, Plate, Progress, Rate, Receipt, Row, Rows, Said,
-  Section, Sheet, Shelf, Stage, Steps, Stepper, Switch, Tag, TopLine, UseBar, useSay,
+  HomeDrawing, Input, Ledger, LinkBox, MacDrawing, Name, News, Phone, PhoneCard, Plate, Progress, Rate, Receipt, Row, Rows, Said,
+  Section, Sheet, Shelf, Skip, Stage, Steps, Stepper, Switch, Tag, TopLine, UseBar, useSay,
 } from "@/design";
 
 const g = (n: number) => BigInt(Math.round(n * 100)) * (GRID / 100n);
@@ -26,9 +26,10 @@ function Shown() {
   const [code, setCode] = React.useState("204");
   return (
     <div className="io">
+      <Skip />
       <TopLine me="Sam" left="#0E1A1E" right="#fff" />
       <Bar macs={{ name: "Mac mini", says: "earns", on: true }} phones={{ name: "My iPhone", says: "is open", on: true }} balance={g(178)} here="balance" />
-      <main className="has-bar">
+      <main id="page" className="has-bar">
         <h1 className="vh">The parts</h1>
         <Stage
           in={{
@@ -36,9 +37,9 @@ function Shown() {
             on: true,
             children: (
               <>
-                <h2>
+                <News href="/parts">
                   <Name>Mac mini</Name> is earning.
-                </h2>
+                </News>
                 <div className="lane">
                   <span className="macl">
                     <MacDrawing width={214} lit />
@@ -62,9 +63,9 @@ function Shown() {
             on: true,
             children: (
               <>
-                <h2>
+                <News href="/parts">
                   <Name>My iPhone</Name> is open.
-                </h2>
+                </News>
                 <div className="lane">
                   <Flow kind="o" on />
                   <Shelf label="My phones">
@@ -110,6 +111,16 @@ function Shown() {
             }
           />
         </Stage>
+
+        <Section title="Long numbers">
+          <div className="row" style={{ marginTop: 20, alignItems: "flex-start" }}>
+            {[24.36, 1240, 12523.67, 1234745.89].map((n) => (
+              <div key={n} className="card" style={{ width: 320, maxWidth: "100%" }}>
+                <Plate balance={g(n)} testMoney dollars="as an example" />
+              </div>
+            ))}
+          </div>
+        </Section>
 
         <Section title="Fields">
           <div style={{ display: "grid", gap: 12, marginTop: 20 }}>

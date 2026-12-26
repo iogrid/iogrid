@@ -19,12 +19,19 @@ export interface TopLineProps {
   right?: string;
 }
 
+/** The first stop on every page for whoever moves with the keys. `to`: the id of its `main`. */
+export const Skip = ({ to = "page" }: { to?: string }) => (
+  <a className="btn skip" href={`#${to}`}>
+    Skip to the page
+  </a>
+);
+
 /** The line at the top of every page: the logo leads home, and at the right is help and what is mine. */
 export function TopLine({ me, bare, left, right }: TopLineProps) {
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
-      <Link className="logo l" href={(me ? PLACES.home : "/") as Route} aria-label="ioGrid, home">
+      <Link className="logo l" href={(me ? PLACES.home : "/") as Route} aria-label="io Grid, home">
         <Logo />
         Grid
       </Link>
@@ -84,8 +91,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
     <>
       {side.on ? running : still}
       <span>
-        {side.name}
-        <small>{side.says}</small>
+        {side.name} <small>{side.says}</small>
       </span>
     </>
   );
@@ -102,7 +108,7 @@ export function Bar({ here, macs, phones, balance, under = "GRID", away, links =
       >
         <span className="num" data-testid="bar-balance">
           {balance === null ? "–" : <Big nano={balance} />}
-        </span>
+        </span>{" "}
         <small>{under}</small>
       </Link>
       <Link href={links.phones as Route} className={cn("seg n", tone("night", phones.on))} aria-current={at("phones")}>

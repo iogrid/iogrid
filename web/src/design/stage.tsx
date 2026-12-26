@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { cn } from "@/lib/utils";
-import { Big, figures, short } from "./amount";
+import { Big, short, width } from "./amount";
 import { type Tone, tone } from "./field";
 import { In } from "./marks";
 
@@ -45,8 +45,13 @@ export function Stage({ in: comes, out: goes, children, busy }: StageProps) {
   );
 }
 
-/** A name in the headline of a side: on a computer it has a line of its own and is cut where it is too long. */
+/** A name in the headline of a side: on a computer it has lines of its own, two at most. */
 export const Name = ({ children }: { children: React.ReactNode }) => <span className="nm">{children}</span>;
+
+/** The headline of a side: it says what is so, and leads to what it speaks of. */
+export const News = ({ href, children }: { href?: string; children: React.ReactNode }) => (
+  <h2>{href ? <Link href={href as Route}>{children}</Link> : children}</h2>
+);
 
 export interface PlateProps {
   /** Null: a part of it is not known, and then no sum is shown. `state` or `parts` says why. */
@@ -81,7 +86,7 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
   ref,
 ) {
   const shown = balance ?? last ?? null;
-  const size = shown === null ? "" : figures(shown) > 4 ? "l5" : figures(shown) > 3 ? "l4" : "";
+  const size = { "--len": shown === null ? 1 : width(shown).toFixed(2) } as React.CSSProperties;
   const parts =
     loading || balance === null || !earned || earned <= 0n || bought == null ? null : bought > 0n ? (
       <p className="eq">
@@ -94,10 +99,10 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
     <section className="plate" aria-label="Balance" aria-busy={loading || undefined} ref={ref}>
       {whose ? <div className="whose">{whose}</div> : null}
       <div className="pl">
-        <div>
+        <div className="sum">
           {loading ? (
             <>
-              <span className={cn("num bal", size)} style={{ color: "var(--edge)" }} aria-hidden="true">
+              <span className="num bal" style={{ ...size, color: "var(--edge)" }} aria-hidden="true">
                 {shown === null ? "–" : <Big nano={shown} />}
               </span>
               <p className="unit" role="status">
@@ -107,7 +112,8 @@ export const Plate = React.forwardRef<HTMLElement, PlateProps>(function Plate(
           ) : balance === null ? null : (
             <>
               <Link
-                className={cn("num bal", size)}
+                className="num bal"
+                style={size}
                 href={href as Route}
                 aria-label={`${short(balance)} GRID, see what came in and went out`}
                 data-testid="balance"

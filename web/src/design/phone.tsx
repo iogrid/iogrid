@@ -91,7 +91,7 @@ export interface PhoneCardProps {
   name: string;
   /** "Open", "Paused", "Mert uses it". */
   says: string;
-  /** Where the picture leads. The button below leads there too, so the picture is only for the finger. */
+  /** Where the picture leads, for the finger. Never to something that costs: only the button starts a phone. */
   href?: string;
   picture: React.ReactNode;
   /** One button. */
