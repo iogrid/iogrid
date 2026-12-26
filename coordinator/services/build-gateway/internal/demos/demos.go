@@ -138,7 +138,7 @@ type Limits struct {
 	LinksPerBuild   int
 	OpenPerSpace    int           // of a workspace, and also of a person, see person
 	Open            int           // in all, those that wait included
-	OwnedPerSpace   int           // phones of a workspace that are open, see owned.go
+	OwnedPerSpace   int           // open phones of a workspace, and also of a person: one place fewer than Orders, see owned.go
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
@@ -154,7 +154,7 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
-		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, 50), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
+		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, max(1, l.Orders-1)), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
