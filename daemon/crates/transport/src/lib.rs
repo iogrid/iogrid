@@ -1143,6 +1143,14 @@ impl HeartbeatSink for MemSink {
     }
 }
 
+/// The word for a state in a [`Heartbeat`]. `convert` makes the value of the proto of it.
+fn state_slug(state: &iogrid_scheduler::State) -> String {
+    match state {
+        iogrid_scheduler::State::Active => "active".to_string(),
+        iogrid_scheduler::State::Paused(reason) => format!("paused_{}", reason.slug()),
+    }
+}
+
 /// Spawn the heartbeat publisher. Polls the scheduler handle every `interval`
 /// and pushes a [`Heartbeat`] into the sink. Returns the task handle.
 pub fn spawn_heartbeat_pump<S: HeartbeatSink + 'static>(
@@ -1159,13 +1167,9 @@ pub fn spawn_heartbeat_pump<S: HeartbeatSink + 'static>(
             seq = seq.wrapping_add(1);
             let st = scheduler.refresh();
             let sensors = scheduler.sensors();
-            let state_slug = match &st {
-                iogrid_scheduler::State::Active => "active".to_string(),
-                iogrid_scheduler::State::Paused(r) => format!("paused_{}", r.slug()),
-            };
             let hb = Heartbeat {
                 provider_id: provider_id.clone(),
-                state: state_slug,
+                state: state_slug(&st),
                 cpu_pct: sensors.cpu_used_pct,
                 memory_pct: sensors.memory_used_pct,
                 idle_secs: sensors.idle_secs,
