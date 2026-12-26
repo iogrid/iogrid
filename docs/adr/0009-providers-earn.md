@@ -64,7 +64,7 @@ part makes an earning that can be paid.
 An earning is **earned** at the close and **payable** 7 days later (`IOGRID_EARNING_AGE`). On the test network it is 10 minutes: a token without value needs no week, and who tries the whole way wants to see its end. The time is written into the row at the close: a
 changed setting never moves an earning that exists. It is there for a refund and for finding a false Mac. The pages say the moment that stands in the row, never a number of hours.
 
-| What happens | Before the payout | In a payout or paid |
+| What happens | Before the payout | In a payout, paid, or in the balance ([section 11](#11-earnings-go-into-the-balance)) |
 |---|---|---|
 | **Refund** of the build | the exact reverse: the customer gets his credit, the earning is taken back whole, both in one transaction. The database takes it back as part of the entry of the refund, so a version of `billing-svc` that knows no earnings, during a roll-out or after a return to it, does the same | **refused** (`already_paid_out`), by the database for every version. An operator who still wants to help the customer gives him credit; that costs us, not the owner. A phone of which only some parts are in a payout: the other parts are taken back ([section 10](#10-a-phone-that-runs-for-days-an-earning-for-every-slice)) |
 | **Freeze** of the customer's workspace | its earnings stay earned but are not payable until the freeze ends | nothing is taken back |
@@ -212,6 +212,33 @@ that this record says of a build holds for a part: its own minutes and charge, 8
 
 A Mac with two phones that never stop writes about 105,000 rows in a year. They are added up for the page; nothing is thrown away.
 
+### 11. Earnings go into the balance
+
+Whoever lends a Mac and also uses phones has one sum, not two: what his Mac earned pays for his phones and builds. So an earning that is payable goes by itself into the balance of the first workspace that he owns, usually within a minute. From there he spends it, or sends it to a wallet of his own ([ADR 0004, section 7](./0004-paying-for-builds.md#7-filling-the-balance)). There is no smallest amount and no transaction on the chain.
+
+| Question | Answer |
+|---|---|
+| Whose earnings | those of everybody who has no wallet for them. Whoever had one when migration 0023 ran keeps the payout of section 6 until he chooses the balance (`PUT /api/v1/provide/earnings/choice`: `balance` or `wallet`). `earning_choice` keeps every choice; the newest one counts |
+| Which part | the one that a payout would take: `payable`. What is held back, waits, or belongs to a frozen customer or a stopped owner stays where it is |
+| Which Mac | one that ioGrid trusts with builds. The earnings of a stopped Mac, or of one whose trust was taken away or is not given again yet, stay payable, with an alarm for the operators. **The payout to a wallet does not ask this:** it is as it was, with its two alarms and the wait after a change of the wallet |
+| Into which workspace | the oldest one that he owns and that is not deleted. `identity-svc` says which. When it is frozen, nothing goes in |
+| How much | everything that is payable, without a limit for a day: nothing leaves our books. The limits of ADR 0004 hold when he sends it away |
+| A refund after that | as after a payout: refused (`already_paid_out`), and a phone gives back only the parts that are not credited |
+
+**How it is written.** *Pattern:* one local transaction with a key against doubles; no saga and no outbox, because every row lies in the database `billing`. A credit is a payout to the wallet `balance` that is paid from its first moment:
+
+- a row in `owner_payout` with `paid_at` and without a signature, with its parts in `owner_payout_item`;
+- a row in `earning_credit`: this payout, this workspace, this amount;
+- one entry `earned` in the ledger, with the payout as its reference.
+
+All of them or none. At the end of the transaction the database compares the three (`earning_credit_fits`) and refuses one without the others, or with another sum.
+
+**Never twice.** One part can be held by one payout only: the unique index of section 6 over the parts that are held. It is the same for a credit and for a transfer, so the two can never both have a part, whichever version of `billing-svc` runs. Beside it, both take the lock of the owner's wallet first, then the row of the account, and the earnings last; what was read before the lock is read again behind it. Two pods, a crash in the middle and a repeated round therefore end in one credit. `payout-svc` takes only what is not paid yet, so it never sees a credit, also not in its older version.
+
+**Who is asked, and when.** `billing-svc` asks `identity-svc` for the workspace and `providers-svc` for each Mac, before any lock, three seconds a call and twenty a round. Without an answer nothing is credited and the next round asks again; no answer about one Mac does not hold up the others. After a day an alarm says who did not answer.
+
+*Rejected:* **a transfer to our own wallet and back** (a fee, and two ways to fail, for a sum that never leaves the house). **Credit at the end of a build, without the wait** (a refund on the same day would always be our loss). **Two sums on the page and a button** (that is what he asked us to end). **The same rule for everybody, also with a wallet** (his transfers would end without a word from him).
+
 ## STRIDE for what is new
 
 | | Threat | Answer |
@@ -243,7 +270,7 @@ a wallet app may receive the test token and neither list it nor send it on, and 
 
 ## Books, checked every day
 
-`billing-svc` compares and raises an alarm: the earnings of every charged and not refunded hold, one for a build and one for every slice of a phone, make its charge and its minutes, and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout.
+`billing-svc` compares and raises an alarm: the earnings of every charged and not refunded hold, one for a build and one for every slice of a phone, make its charge and its minutes, and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout; what went into a balance is the sum of its parts and came in once, in the ledger as in the payouts.
 
 ## Before real money
 
@@ -261,6 +288,7 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
 | f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on Earnings and Billing, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
+| g | Earnings into the balance: migration 0023, the round in the ledger, the two questions to others, the choice | a credit repeated, cut after every step, against a payout, a refund and a freeze; **F** two rounds at once, the round beside the payouts of the version before; no answer, a Mac that is not good, an owner without a workspace |
 | e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
 
 ## Consequences
@@ -270,6 +298,7 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 - With the strict settings of real money a provider with little work waits long for his first 10 GRID. On the test network the GRID arrives within about half an hour.
 - A refund after the payout costs us. For a phone that is the greater part of it, because its owner is paid while it runs.
 - `billing-svc` with migration 0019 goes in first, then `payout-svc`, then `build-gateway` with the new fields. Until the last one a phone earns at its end, as before.
+- With section 11 `identity-svc` and `providers-svc` go in first, then `billing-svc` with migration 0023, then `gateway-bff` and the website. Until the first two are there the earnings wait. The version of `billing-svc` before knows no choice: while it runs, it sends what is payable to everybody who has a wallet.
 - `billing-svc` with migration 0020 goes in first, then `payout-svc`, then `gateway-bff` and the website. A `payout-svc` from before does not know the text of Ping: it raises "its owner did not sign for the wallet" and lets that payout wait.
 
 **Status:** Accepted

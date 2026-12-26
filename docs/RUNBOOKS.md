@@ -1826,6 +1826,8 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | The payouts of … have reached the limit … for all owners | The rest is paid on the next day. If so much is right, raise the limit in both services; if not, stop the owners |
 | The share of build … is more than an owner gets in a day | More was charged at once than one Mac can do in four days with two machines: a phone is charged every 10 minutes, so it is never the reason while `build-gateway` renews it. The other builds of the owner are paid. Look at the build. If it is right, raise `IOGRID_PAYOUT_OWNER_PER_DAY` in both services; if not, refund it |
 | Build … runs on Mac … by its first slices. Slice … named Mac … · The slices of build … ran on Mac …, but its close named Mac … | `build-gateway` says that a running phone is on another Mac than before. Nothing more was charged and nobody earned it. A phone does not move, so look for the reason in the log of `build-gateway` |
+| Mac … is stopped or not trusted. What it has earned does not go into the balance … | Is it the owner's own Mac and in order, trust it on the page of the Macs, and the amount goes in within a minute. If not, refund the builds: that is possible as long as nothing was credited |
+| What owner … has earned with his Macs has been payable for more than a day and is not in his balance: … | The alarm says why. A service that does not answer: look at `identity-svc` or `providers-svc`, and at the policies between them and `billing-svc`. He owns no workspace: the amount waits until he does. A frozen workspace makes no alarm |
 | Payout … was approved more than a day ago and is not paid | `payout-svc` is off, or waits for one of the reasons above |
 | … owner(s) of Macs have earned enough for a payout for more than a day and got none | Nothing was approved for them. Is the limit of the day for all used up every day, raise it in both services. If not, the log of `billing-svc` says why its run fails |
 
@@ -1889,10 +1891,34 @@ The books went back and the chain did not. Payouts of the lost time look unpaid,
 
 ### 10.6 The way back
 
-`replicas: 0`, `IOGRID_PAYOUTS: "off"`, and the images before. The tables stay. Never run the migrations `0013` to `0015` backwards on a system with earnings: they are the only record of what the owners are owed and of what was paid. `0019` refuses to go back: two parts of a phone cannot become one row again.
+`replicas: 0`, `IOGRID_PAYOUTS: "off"`, and the images before. The tables stay. Never run the migrations `0013` to `0015` backwards on a system with earnings: they are the only record of what the owners are owed and of what was paid. `0019` refuses to go back: two parts of a phone cannot become one row again. `0023` refuses too: what was earned is in the balances ([10.8](#108-earnings-go-into-the-balance)).
 The image of `billing-svc` from before `0019` cannot close a charged build on the tables after it: `build-gateway` tries again until the newer one is back, and nothing is lost. So go back with `build-gateway` first, and with `billing-svc` only when it must be.
 
 ### 10.7 A refund of a phone
 
 A phone earns while it runs, a part for every 10 minutes, and its owner is paid for them long before it ends. A refund ([section 8](#8-credit-for-ios-builds-and-alarms)) gives the customer the charge of the parts that are in no payout yet. What is in a payout stays with the owner and stays charged. The answer says how much came back (`refunded_amount`).
 If the customer should have the rest as well, give him credit by hand: that costs us, not the owner. Is the phone still running, the refund ends its hold first; the phone gets no more time and ends within about a quarter of an hour, and these last minutes are free. A second refund of the same phone is refused.
+
+### 10.8 Earnings go into the balance
+
+From migration 0023 on, what a Mac earned goes into the balance of its owner ([ADR 0009, section 11](./adr/0009-providers-earn.md#11-earnings-go-into-the-balance)). It needs no payouts and no `payout-svc`.
+
+**The order:** `identity-svc` and `providers-svc`; the network policies and `billing-svc-config` with its two new addresses; `billing-svc`, which brings the migration; `gateway-bff`; the website and the admin site. With an older `identity-svc` or `providers-svc` nothing goes in and nothing is lost.
+
+**What changes, and for whom.** Whoever has no wallet for his earnings gets everything that is payable in the first minutes, also what was earned in the weeks before. Whoever has one keeps the payouts and can change that himself. While an older pod of `billing-svc` still runs, it sends what is payable to those with a wallet, also to one who chose the balance a minute before: to his own wallet, and never a second time.
+
+**Does it work?**
+
+```bash
+sql "SELECT count(*), sum(available) / 1e9 AS grid, max(created_at) FROM credit_entry WHERE kind = 'earned'"
+# Payable for more than an hour, and not on its way to a wallet: nobody, or his workspace is frozen, or an alarm of 10.2 says why.
+sql "SELECT e.owner_user_id, sum(e.amount) / 1e9 AS grid FROM earning_now e
+      WHERE e.state = 'payable' AND e.payable_from < now() - interval '1 hour'
+        AND NOT EXISTS (SELECT 1 FROM payout_wallet_now w WHERE w.owner_user_id = e.owner_user_id) GROUP BY 1"
+```
+
+On the page **Credit** of the admin site the column "Came in as earned" shows it for each workspace.
+
+**Back:** the older website and `gateway-bff`, then the older `billing-svc`. The migration stays: it refuses to go back, because the credits are in the balances. The older `billing-svc` works on it: what is in a balance stays there and can be spent, and it lists each credit as a payout to `balance` that is paid. It puts nothing more in: what is payable then waits, or goes to a wallet where there is one. When the newer one comes back, it goes on where it stopped.
+
+**An earning that was wrong and is in a balance** cannot be taken back, as one that was paid out cannot: the refund of the build is refused, and "Take credit back" takes at most what the workspace was granted or has bought. Stop the owner and the Mac, so that no more comes in, and freeze the workspace ([section 8](#8-credit-for-ios-builds-and-alarms)), so that nothing leaves it.
