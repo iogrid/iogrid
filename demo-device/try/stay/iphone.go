@@ -210,6 +210,24 @@ func (p *iPhone) says() string {
 	return string(said)
 }
 
+// settles looks for it beside the trial. Nothing is ended for it, so this is what iOS does by itself, or at the end of the phone.
+func (p *iPhone) settles(touch int) {
+	from, file := time.Now(), filepath.Join(p.home, "Library/Preferences", keeperID+".plist")
+	go func() {
+		for ; time.Since(from) < 90*time.Second; time.Sleep(300 * time.Millisecond) {
+			said, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-extract", "touches", "raw", "-o", "-", file)
+			if _, gone := os.Stat(filepath.Dir(file)); gone != nil {
+				return // the phone before
+			}
+			if n, _ := strconv.Atoi(strings.TrimSpace(said)); err == nil && n >= touch {
+				p.t.say("the setting of touch %d is on the disk, %.1f s after it", touch, time.Since(from).Seconds())
+				return
+			}
+		}
+		p.t.say("the setting of touch %d is not on the disk after 90 s", touch)
+	}()
+}
+
 func (p *iPhone) wants(touches string) map[string]string {
 	want := map[string]string{"file": "SAME", "moment": "ok"}
 	if touches != "" {

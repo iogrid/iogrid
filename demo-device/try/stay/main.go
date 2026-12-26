@@ -76,6 +76,7 @@ type phone interface {
 	off() bool                              // no phone runs here
 	both() (was, is []keep.Part, err error) // the data of the phone that has just ended, and what comes out of its last package
 	wants(touches string) map[string]string // what this app has to find beside what both kinds have
+	settles(touch int)                      // says when the setting that the app has made at this touch is on the disk
 }
 
 // phones has what is there for a machine with this system.
@@ -282,6 +283,7 @@ func (v *visit) tap(n int) {
 	if long := time.Since(from).Seconds(); long > 0.5 {
 		v.say("the app had the touch only %.1f s after that", long)
 	}
+	v.settles(v.has)
 }
 
 // gap is the longest time between two pictures since then.
@@ -345,7 +347,7 @@ func (v *visit) saves(most time.Duration) bool {
 // used waits for a save while somebody looks at the phone. before is how long he waited for a new picture without one.
 func (v *visit) used(before time.Duration) {
 	from := time.Now()
-	saved := v.saves(time.Minute)
+	saved := v.saves(2 * time.Minute) // an iPhone rests before it, for up to a minute
 	v.verdict(saved, "it is saved while it is used, %.0f s after the last touch", time.Since(from).Seconds())
 	time.Sleep(2 * time.Second)
 	during := v.gap(from)

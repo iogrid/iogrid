@@ -199,11 +199,12 @@ their phone.
   goes on, then the phone stands still and only what has changed is copied again, then it goes on and the copy is packed. That save goes out with
   at most 4 Mbit/s, so the picture keeps the line. A save in use is what a phone holds whose battery is taken out in that moment: files and
   databases are whole, but what an app had only in its memory is not in it. iOS has the newest settings of an app (`UserDefaults`) in the memory of
-  one program for some seconds: that is told to end first, so it writes them down, and iOS starts it again when the app asks. An iPhone stands still
+  one program and writes them down up to 14 s later. So such a save waits until nobody has touched the iPhone for 30 s, for a minute at most; when he
+  touches it without a pause, the save after it is made in any case. An iPhone stands still
   for a second at most: a copy that needs longer is given up, the next one may take 2 s, and one after that 4 s. After that there is only the save at the end.
 - **At `SIGTERM`** at once as in use, without waiting for anything, because nobody says how much time there is; and then in order, as at the end of
   each visit, which needs 5 to 19 s on an iPhone. When the time was only enough for the first, the service hears no `done`, and that one counts.
-- **When the machine vanishes** the last save counts, so up to 5 minutes are lost.
+- **When the machine vanishes** the last save counts, so up to 5 minutes are lost, on an iPhone one more.
 
 **What is in it for Android** (recipe `android-1`): all of `/data` with owners, rights, security labels and times, but caches and what Android makes again
 (`recipes.go`); beside it the key of an app that nobody has signed, else the next opening could not install it over the data. The app itself comes with
