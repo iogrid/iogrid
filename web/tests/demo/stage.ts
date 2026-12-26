@@ -28,11 +28,13 @@ const services = path.join(root, "coordinator/services");
 
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 
-/** What is there already: a website, and what build-gateway has to know of the ledger. */
+/** What is there already: a website, and what build-gateway has to know of the ledger and of the owners of Macs. */
 interface Around {
   site: string;
   ledger: Record<string, string>;
 }
+/** The Mac of these tests. It has no owner. */
+const MAC = "00000000-0000-4000-8000-00000000000a";
 
 /** `inner`: the direct way takes the addresses of this machine. Without it, it needs real STUN servers. */
 export const startStage = (settings: Record<string, string> = {}, inner = true) => onFreePorts(() => begin(settings, inner));
@@ -159,7 +161,7 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
     return r;
   };
   const status = (id: string, state: string, code = 0) =>
-    call("POST", `/internal/v1/builds/${id}/status`, JSON.stringify({ status: state, provider_id: "a-mac", exit_code: code }));
+    call("POST", `/internal/v1/builds/${id}/status`, JSON.stringify({ status: state, provider_id: MAC, exit_code: code }));
 
   const stop = async () => {
     front.close();

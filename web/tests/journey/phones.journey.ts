@@ -80,7 +80,15 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
 
   // Only now is it known for whom the Mac of this test works. His workspace may not have iPhones.
   phones = await startPhones(
-    { site: grid.webUrl, ledger: { BILLING_SVC_URL: grid.billing.url, IOGRID_SERVICE_TOKEN: grid.token, BUILD_GATEWAY_STATIC_WORKSPACE: workspace } },
+    {
+      site: grid.webUrl,
+      ledger: {
+        BILLING_SVC_URL: grid.billing.url,
+        PROVIDERS_SVC_URL: grid.providers.url,
+        IOGRID_SERVICE_TOKEN: grid.token,
+        BUILD_GATEWAY_STATIC_WORKSPACE: workspace,
+      },
+    },
     {
       BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: randomUUID(),
       BUILD_GATEWAY_PHONES_KEY: randomBytes(32).toString("hex"),
