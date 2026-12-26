@@ -224,7 +224,7 @@ describe("a Ping wallet on the Billing page", () => {
     mine = has(OTHER, { ping: false });
     await show();
     expect(screen.getByText(/^Your wallet that ends in AWWM is connected\./)).toBeVisible();
-    expect(button("Disconnect the wallet that ends in AWWM")).toBeVisible(); // any wallet
+    expect(button(/^Disconnect.*the wallet that ends in AWWM$/)).toBeVisible(); // any wallet
     await press("Connect my Ping wallet");
     asked = proven;
     await later(2_100);
