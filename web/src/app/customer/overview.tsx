@@ -149,7 +149,7 @@ export function CustomerOverview() {
         <QuickLink
           href="/customer/billing"
           label="Billing"
-          description="Stripe portal"
+          description="Your tokens, what you used, and buying more"
         />
       </section>
     </div>

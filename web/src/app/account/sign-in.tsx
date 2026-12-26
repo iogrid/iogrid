@@ -64,7 +64,7 @@ export function SignInPanel({
       </p>
       {invitedOnly ? (
         <p className="mt-2 text-sm">
-          ioGrid is in private beta: a sign-in {code ? "code" : "link"} is sent only to an invited address.{" "}
+          ioGrid is in private beta: only an invited address can sign in.{" "}
           <Link href="/beta" className="font-medium underline">
             Ask for an invitation
           </Link>

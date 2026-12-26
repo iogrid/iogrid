@@ -61,5 +61,6 @@ describe("what a customer used", () => {
     expect(screen.getByText("iOS build").parentElement).toHaveTextContent("10 min");
     expect(screen.queryByText(/^spend/i)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
+    expect(screen.getByRole("link", { name: /^Billing/ })).toHaveTextContent("Your tokens");
   });
 });

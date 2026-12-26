@@ -93,13 +93,12 @@ it("shows only what the last step has said", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("takes the place of the link, and says so while the website is closed", () => {
+it("takes the place of the link", () => {
   const noop = async () => {};
   const panel = { signInWithGoogle: noop, signInWithEmail: noop, googleEnabled: false };
-  const { rerender } = render(<SignInPanel {...panel} invitedOnly code={<CodeForm {...steps} />} />);
+  const { rerender } = render(<SignInPanel {...panel} code={<CodeForm {...steps} />} />);
   expect(screen.queryByText("Send magic link")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Send me a code" })).toBeInTheDocument();
-  expect(screen.getByText(/a sign-in code is sent only to an invited address/)).toBeInTheDocument();
   expect(screen.getByText(/Sign in with email — your role/)).toBeInTheDocument();
 
   rerender(<SignInPanel {...panel} emailEnabled={false} />);
