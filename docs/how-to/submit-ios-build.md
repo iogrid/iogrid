@@ -424,7 +424,7 @@ simply waits on.
 ## What it costs
 
 A started minute costs 0.5 GRID, from a balance that you fill in advance. An owner or admin of
-the workspace buys GRID through Ping on the page **Billing**. It is a token on a test network,
+the workspace buys GRID through Ping on the page **Wallet**. It is a token on a test network,
 without value.
 
 You pay for the time from `started_at` to `finished_at`: fetching the source, your command

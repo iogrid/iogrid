@@ -93,7 +93,7 @@ changed setting never moves an earning that exists. It is there for a refund and
 
 #### 5.1 A wallet that is connected with Ping
 
-Whoever has Ping connects its wallet without an extension of a browser, an owner on Earnings and a customer on Billing. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
+Whoever has Ping connects its wallet without an extension of a browser, an owner on the page Earnings and a customer on the page Wallet. It is **the same wallet in the same table**: the same wait, mail and undo, one wallet for
 one account, and the payer reads its signature again. Nobody needs one: tokens are kept here without it.
 
 1. **The ask.** The page gets 32 random characters, tied to the login, good for 10 minutes and for one wallet. They stand in a link that opens Ping: a button on a phone, a code to scan on a computer. The page also gets an **id** that
@@ -237,6 +237,17 @@ A Mac with two phones that never stop writes about 105,000 rows in a year. They 
 His page says earned, payable (with the moment), on its way and paid, and the builds of each. Every payout stands there with its day, amount, wallet, builds and, once it is sent for good, **its transaction with a link to the public explorer of the test network**. A phone that still runs is one line that grows, not one for every slice. For the page is the only place where he can be sure to see it:
 a wallet app may receive the test token and neither list it nor send it on, and the page says so in one sentence.
 
+### One wallet with what he has bought
+
+An owner is often a customer too, and asks where all of his tokens are. So **one sum** stands at the top of every signed-in page and on the page Wallet (`/customer/billing`): the balance of the workspace, and in his own workspace also what he has earned and what has not left yet, `waiting` and `payable`. Under it stand the two parts.
+
+- What is held back, on its way to his wallet or paid is in no sum, and is said beside it.
+- What he earned is his alone. It is added in the first workspace that he owns (`own` in the website's list of workspaces) and in no other one.
+- When one of the two answers does not come there is no sum: the page says which part is missing.
+- Earned tokens do not pay for phones and builds yet, and the page says so. It asks no setting for that: as soon as `GET /v1/earnings/{owner}` has the field **`in_balance`**, the part of that workspace's balance that he has earned, the words change. What is in it is then in none of the other sums, so nothing is counted twice.
+
+The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`.
+
 ## Books, checked every day
 
 `billing-svc` compares and raises an alarm: the earnings of every charged and not refunded hold, one for a build and one for every slice of a phone, make its charge and its minutes, and the other way round; amount and our part make the charge; every payout is the sum of its builds; no build of a taken-back earning is in a payout.
@@ -256,7 +267,7 @@ Each piece goes in alone. **F** = a test that breaks something and must see the 
 | b | `payout_wallet`: number, signature, wait, undo, mail; the page | signature of the sign-in text, of another account, used twice, too late; **F** two changes at the same time |
 | c | The run in the ledger that makes the payouts, `payout-svc` with its table, against a stand-in for the chain; its deployment, off | **F** lost answer, crash after every step, two workers, a node without past, another chain, a refused transfer, a restored database, an account closed after a payout, too little SOL |
 | d | An earning for every slice of a phone: migration 0019, the parts in `payout-svc`, the line that grows on the page | a slice repeated, late, too large; **F** a slice against a refund, a payout against a refund of parts; the move of the table while builds are closed |
-| f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on Earnings and Billing, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
+| f | The same wallet through Ping: migration 0020, `POST /api/v1/wallet-proofs`, the choice on the pages Earnings and Wallet, Disconnect | every wrong proof; **F** twenty wallets for one ask at once, the yes in two tabs, the yes of another login or browser, the answer lost, a payout to a wallet that was disconnected |
 | e | From others: `build-gateway` sends owner and orderer with `close`, and with each renewal these two, the Mac and the minutes used so far | |
 
 ## Consequences

@@ -2,9 +2,12 @@
 
 import * as React from "react";
 
+import Link from "next/link";
+
 import { Button } from "@/components/ui/button";
+import { stateOf } from "@/lib/earnings";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
-import type { BalanceLine, BalanceRun } from "@/lib/types";
+import type { BalanceLine, BalanceRun, EarningBuild, EarningBuildsPage, OwnerPayout } from "@/lib/types";
 import { Transfer } from "./send";
 import { About, isOpen, nameOf, NotPaid, Notes } from "./orders";
 import type { TopUp } from "./shop";
@@ -29,6 +32,8 @@ function name(line: BalanceLine): string {
       return `Sent to ${whose(line)}`;
     case "send_back":
       return `Came back, not sent to ${whose(line)}`;
+    case "earned":
+      return "Earned with a Mac";
     default:
       return "Changed";
   }
@@ -47,7 +52,8 @@ function since(at: string): string {
 /**
  * Everything that came in and went out, once: first the orders that somebody still has to do
  * something about, then what runs now, which the ledger has no line for yet but the balance has taken off,
- * then the rest by its date. `shown` is the order that stands above already.
+ * then the rest by its date. `shown` is the order that stands above already. For whoever has earned
+ * something his builds and phones stand between them, and what was paid out of it.
  */
 export function History({
   workspace,
@@ -57,6 +63,9 @@ export function History({
   runs = [],
   shown,
   sure = false,
+  earned,
+  payouts = [],
+  silent = false,
   changed,
 }: {
   workspace: string;
@@ -68,19 +77,30 @@ export function History({
   shown?: string;
   /** Nobody has paid what waits for its money. */
   sure?: boolean;
+  /** The newest builds and phones that he has earned with. */
+  earned?: EarningBuildsPage;
+  payouts?: OwnerPayout[];
+  /** They cannot be read. */
+  silent?: boolean;
   changed: (id: string, canceled: boolean) => void;
 }) {
   const [all, setAll] = React.useState(false);
   const open = topups.filter((t) => isOpen(t) && t.id !== shown);
   const booked = new Set(lines.map((l) => l.topup));
-  const rows = [
-    ...lines.map((line) => ({ at: line.at, line, top: topups.find((t) => t.id === line.topup) })),
+  const rows: { at: string; line?: BalanceLine; top?: TopUp; build?: EarningBuild; payout?: OwnerPayout }[] = [
+    // What went from his builds into the balance is no second income: the builds stand here themselves.
+    ...lines
+      .filter((line) => !(earned && line.kind === "earned"))
+      .map((line) => ({ at: line.at, line, top: topups.find((t) => t.id === line.topup) })),
+    ...(earned?.builds ?? []).filter((b) => !NOTHING.has(b.state)).map((build) => ({ at: build.closed_at, build })),
+    // One that came back is still his, and stands with his builds.
+    ...payouts.filter((p) => !p.returned_at).map((payout) => ({ at: payout.paid_at ?? payout.created_at, payout })),
     // One that has a line stands there already, and one that was cancelled was nothing.
     ...topups
       .filter((t) => !isOpen(t) && t.state !== "given_up" && t.id !== shown && !booked.has(t.id))
-      .map((top) => ({ at: top.created_at, line: undefined, top })),
+      .map((top) => ({ at: top.created_at, top })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  if (!open.length && !runs.length && !rows.length) return null;
+  if (!open.length && !runs.length && !rows.length && !silent) return null;
   return (
     <section aria-labelledby="lines" data-testid="history" className="space-y-4 rounded-md border border-border bg-card p-4">
       <h2 id="lines" className="text-sm font-medium">
@@ -101,7 +121,7 @@ export function History({
             <span className="shrink-0 font-medium tabular-nums">{formatChange(`-${r.amount}`)}</span>
           </li>
         ))}
-        {(all ? rows : rows.slice(0, FIRST)).map(({ line, top }) =>
+        {(all ? rows : rows.slice(0, FIRST)).map(({ line, top, build, payout }) =>
           line ? (
             <li key={line.id} data-testid="line" className="flex items-baseline justify-between gap-4 p-3 text-sm">
               <span>
@@ -140,15 +160,72 @@ export function History({
             </li>
           ) : top ? (
             <Order key={top.id} top={top} />
+          ) : build ? (
+            <Income key={build.build_id} build={build} />
+          ) : payout ? (
+            <PaidOut key={payout.id} payout={payout} network={network} />
           ) : null,
         )}
       </ul>
+      {silent ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          What you earned with your Mac is missing here: it cannot be read right now. This page keeps trying.
+        </p>
+      ) : null}
       {!all && rows.length > FIRST ? (
         <Button type="button" variant="outline" onClick={() => setAll(true)}>
           Show older ones
         </Button>
+      ) : earned?.more ? (
+        <p className="text-sm text-muted-foreground">
+          What you earned before that stands on{" "}
+          <Link href="/provider/earnings" className="font-medium text-foreground underline underline-offset-4">
+            Earnings
+          </Link>
+          .
+        </p>
       ) : null}
     </section>
+  );
+}
+
+/** Builds and phones that earned him nothing. */
+const NOTHING = new Set<EarningBuild["state"]>(["own", "refunded", "unknown"]);
+
+/** A build or a phone of a customer on one of his Macs. */
+function Income({ build }: { build: EarningBuild }) {
+  return (
+    <li data-testid="earned" className="flex items-baseline justify-between gap-4 p-3 text-sm">
+      <span>
+        Earned with your Mac, {minutes(build.minutes)}
+        <span className="block text-xs text-muted-foreground">
+          <time dateTime={build.closed_at}>{day(build.closed_at)}</time>. {build.running ? "Still running. " : ""}
+          {stateOf(build)}
+        </span>
+      </span>
+      <span className="shrink-0 font-medium tabular-nums">{formatChange(build.amount)}</span>
+    </li>
+  );
+}
+
+function PaidOut({ payout, network }: { payout: OwnerPayout; network?: string }) {
+  const at = payout.paid_at ?? payout.created_at;
+  return (
+    <li data-testid="paid-out" className="flex items-baseline justify-between gap-4 p-3 text-sm">
+      <span>
+        Paid out to your own wallet that ends in {payout.wallet.slice(-4)}
+        <span className="block text-xs text-muted-foreground">
+          <time dateTime={at}>{day(at)}</time>
+          {payout.paid_at ? "" : ". On its way"}
+          {payout.signature && network ? (
+            <>
+              . <Transfer signature={payout.signature} network={network} />
+            </>
+          ) : null}
+        </span>
+      </span>
+      <span className="shrink-0 font-medium tabular-nums">{formatChange(`-${payout.amount}`)}</span>
+    </li>
   );
 }
 

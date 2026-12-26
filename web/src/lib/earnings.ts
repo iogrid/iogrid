@@ -2,7 +2,7 @@ import { browserApi } from "@/lib/api";
 import { formatLedgerGrid, formatWhen } from "@/lib/format";
 import type { EarningBuild, EarningBuildsPage, EarningState } from "@/lib/types";
 
-const BUILDS = "/api/v1/provide/earnings/builds";
+export const BUILDS = "/api/v1/provide/earnings/builds";
 
 /** Which builds and phones of the owner: all of them, those of one state, or of one payout. */
 export interface Which {

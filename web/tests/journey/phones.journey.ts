@@ -134,7 +134,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
-  await expect(card).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 1.5 GRID, enough for 3 minutes.");
+  await expect(card).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 1.5 GRID for phones, enough for 3 minutes.");
   await keep(page, "3-tokens");
 
   const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);

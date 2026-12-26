@@ -84,7 +84,7 @@ export function UsageView() {
         <StatsCard
           label="Minutes (last 30 days)"
           value={formatMinutes(totalMinutes)}
-          hint="Phones in the browser and builds. What they cost stands on the Billing page."
+          hint="Phones in the browser and builds. What they cost stands in your wallet."
         />
         {totalCost > 0 ? (
           <StatsCard

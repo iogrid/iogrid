@@ -180,20 +180,20 @@ describe("the page of a phone", () => {
     await picture();
     await press("Menu");
     const menu = within(screen.getByRole("dialog", { name: "For Ada" }));
-    expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID, enough for 46 minutes.");
+    expect(menu.getByTestId("used")).toHaveTextContent("12 minutes so far: 6 GRID. You have 23 GRID for phones, enough for 46 minutes.");
     const buy = menu.getByRole("link", { name: "Buy tokens" });
     expect(buy).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
     expect(buy, "the phone stays").toHaveAttribute("target", "_blank");
     // He has bought some in the other tab.
     credit.balance = String(33 * GRID);
     await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID, enough for 66 minutes.");
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID for phones, enough for 66 minutes.");
     // The menu opens again: a second look, but not when the focus only goes from one entry to the next.
     credit.balance = String(13 * GRID);
     await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: buy.parentElement })));
     expect(menu.getByTestId("used")).toHaveTextContent("You have 33 GRID");
     await act(async () => void buy.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: document.body })));
-    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID, enough for 26 minutes.");
+    expect(menu.getByTestId("used")).toHaveTextContent("You have 13 GRID for phones, enough for 26 minutes.");
     // No answer: the last numbers stay.
     refused["GET /api/v1/customer/phones"] = [503, "busy"];
     await act(async () => void window.dispatchEvent(new Event("focus")));

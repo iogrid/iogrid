@@ -30,6 +30,7 @@ const AT_THE_API = `from.the.api.${run}@example.org`;
 const OTHER_ADDRESS = `first.elsewhere.${run}@example.org`;
 const WITH_PING = `with.ping.${run}@example.org`;
 const SENDS = `sends.${run}@example.org`;
+const HAS_A_MAC = `has.a.mac.${run}@example.org`;
 const ADMINISTRATOR = `administrator.${run}@example.org`;
 const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
@@ -1077,6 +1078,85 @@ test("a customer sends GRID from his balance to his wallet, and the balance is r
   }
   await forCustomers(page, ["[data-testid=wallet]", "[data-testid=history]"]);
   expect(await credit(ws)).toBe(0);
+  await context.close();
+});
+
+test("whoever earns with his Mac and buys tokens too has one wallet, the same on every page", async () => {
+  const context = await browser.newContext();
+  const page = await signIn(context, HAS_A_MAC);
+  const [id, ws] = [await userId(page), await workspace(page)];
+  const top = page.getByTestId("wallet-link");
+  await expect(top).toHaveAccessibleName("Wallet 0 GRID");
+
+  // Somebody else has a build of 40 minutes on his Mac: he earns 85 % of 20 GRID.
+  const theirs = crypto.randomUUID();
+  const granted = await fetch(`${grid.billing.url}/v1/credit/grants`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${grid.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ id: crypto.randomUUID(), workspace_id: theirs, amount: "100000000000", by: "a test", reason: "to build" }),
+  });
+  expect(granted.status, await granted.text()).toBe(200);
+  const its = crypto.randomUUID().replaceAll("-", "");
+  await build(its, "", { workspace_id: theirs, api_key: "their key", timeout_secs: 3600, platform: "ios" });
+  const end = Date.now();
+  await build(its, "/close", {
+    workspace_id: theirs,
+    started_at: new Date(end - 2_400_000).toISOString(),
+    finished_at: new Date(end).toISOString(),
+    provider_id: crypto.randomUUID(),
+    owner_user_id: id,
+    ordered_by: first.id,
+  });
+
+  // It stands at the top of the pages of his Mac, and leads to the wallet. Nothing is bought yet.
+  await page.goto(`${grid.webUrl}/provider`);
+  await expect(top).toHaveAccessibleName("Wallet 17 GRID");
+  await top.click();
+  await expect(page).toHaveURL(billingPage());
+  await expect(page.getByRole("heading", { name: "Wallet", level: 1 })).toBeVisible();
+  const parts = page.getByTestId("part");
+  await expect(parts).toHaveCount(1);
+  await expect(parts).toContainText(/Earned with your Mac\s*17 GRID/);
+  await expect(parts).toContainText("They do not pay for phones and builds yet.");
+  await expect(page.getByTestId("available")).toHaveText("17 GRID");
+
+  // He buys. The page and its top say the new sum, and what of it pays for phones.
+  await order(page, 100);
+  await page.getByRole("button", { name: "Pay", exact: true }).click();
+  await expect(page.getByTestId("returned")).toContainText("100 GRID were added. You have 117 GRID.");
+  await expect(page.getByTestId("returned")).toContainText("100 GRID of them pay for phones and builds: enough for 200 minutes");
+  await expect(top).toHaveAccessibleName("Wallet 117 GRID");
+  await expect(page.getByTestId("available")).toHaveText("117 GRID");
+  await expect(parts).toHaveCount(2);
+  await expect(parts.first()).toContainText(/Bought\s*100 GRID/);
+  const history = page.getByTestId("history").getByRole("listitem");
+  await expect(history).toHaveCount(2);
+  await expect(history.first()).toContainText("Tokens bought");
+  await expect(history.last()).toContainText(/Earned with your Mac, 40 minutes.*Can be paid out from .*\+17 GRID/s);
+  await forCustomers(page, ["header", ...MONEY]);
+  expect(await credit(ws)).toBe(100);
+
+  for (const path of ["/customer", "/customer/phones", "/provider/earnings", "/account"]) {
+    await page.goto(`${grid.webUrl}${path}`);
+    await expect(top, path).toHaveAccessibleName("Wallet 117 GRID");
+    await fitsAPhone(page);
+  }
+  await page.goto(grid.webUrl);
+  const mine = page.getByRole("region", { name: "Your account" });
+  await expect(mine).toContainText(HAS_A_MAC);
+  await expect(mine.getByRole("link", { name: "Your wallet: 117 GRID" })).toBeVisible();
+  await mine.getByRole("link", { name: "Buy tokens" }).click();
+  await expect(page.getByTestId("buy-tokens")).toBeVisible();
+
+  // In the workspace of somebody else there is what that has, and no word of what he earned but where it is.
+  await inside("identity", (sql) => sql`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (${first.workspace}, ${id}, 'MEMBER')`);
+  await page.goto(`${billingPage()}?workspace=${first.workspace}`);
+  await expect(page.getByTestId("available")).toHaveText(`${await credit(first.workspace)} GRID`);
+  await expect(page.getByTestId("part").filter({ hasText: "Earned" })).toHaveCount(0);
+  await expect(page.getByTestId("line").first()).toBeVisible();
+  await expect(page.getByTestId("earned")).toHaveCount(0);
+  await page.getByRole("link", { name: "See your own wallet" }).click();
+  await expect(page.getByTestId("available")).toHaveText("117 GRID");
   await context.close();
 });
 

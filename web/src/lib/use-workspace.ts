@@ -3,7 +3,13 @@
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 
-export type Workspace = { id: string; name: string; created_at?: string };
+export type Workspace = {
+  id: string;
+  name: string;
+  created_at?: string;
+  /** The one that is the person's own: what he earns belongs there. At most one. */
+  own?: boolean;
+};
 type Mine = { first: string; all: Workspace[] };
 
 /** What the hook says when the address names a workspace of somebody else. */

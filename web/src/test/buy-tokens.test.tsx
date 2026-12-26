@@ -6,9 +6,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Billing } from "@/app/customer/billing/billing";
+import { Billing as Page } from "@/app/customer/billing/billing";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+import { WalletProvider } from "@/lib/wallet";
 
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 const OWN = "44444444-4444-4444-8444-444444444444";
@@ -20,6 +21,11 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/customer/billing",
 }));
 
+const Billing = () => (
+  <WalletProvider>
+    <Page />
+  </WalletProvider>
+);
 const topups = vi.fn();
 const balance = vi.fn();
 const post = vi.fn();
@@ -71,6 +77,7 @@ beforeEach(() => {
   });
   const get = (path: string) => {
     if (path.includes("/customer/credit")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
+    if (path.endsWith("/provide/earnings")) return Promise.reject(new ApiError(503, "unavailable", "no answer"));
     if (path.endsWith("/earnings/wallet")) return Promise.resolve({ network: "devnet", wallet: null });
     return path.includes("/billing/balance") ? balance(path) : topups(path);
   };

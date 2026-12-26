@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { ApiError, browserApi } from "@/lib/api";
 import type { BalanceLine } from "@/lib/types";
 import { UUID } from "@/lib/uuid";
-import type { Shown } from "./balance";
+import type { Shown } from "@/lib/wallet";
 
 export type State =
   | "waiting"

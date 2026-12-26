@@ -205,7 +205,7 @@ function Cost({ tokens, credit, platform, workspace, runs, others }: CostProps) 
   // How long the tokens last stands once for all open phones: on the card of the only one, or above the list.
   const elsewhere = others && (runs || !tokens.none);
   const have = held
-    ? `You have ${formatGrid(credit.balance)}, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
+    ? `You have ${formatGrid(credit.balance)} for phones, and they are reserved for what runs now or has just ended. What is not used comes back when that is counted. Then you can open it.`
     : enough(credit, platform);
   return (
     <>

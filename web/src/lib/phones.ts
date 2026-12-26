@@ -383,7 +383,7 @@ export function lasts(credit: PhoneCredit | undefined, platform: Platform): { pr
 }
 
 const has = (balance: string, minutes: bigint) =>
-  minutes > 0n ? `You have ${formatGrid(balance)}, enough for ${inMinutes(minutes)}.` : "You have no tokens left.";
+  minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${inMinutes(minutes)}.` : "You have no tokens for phones left.";
 
 /** What is there for a phone alone. */
 export function enough(credit: PhoneCredit | undefined, platform: Platform): string | undefined {

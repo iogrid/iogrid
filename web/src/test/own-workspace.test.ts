@@ -1,0 +1,51 @@
+// @vitest-environment node
+/** What somebody earns is added in one workspace, the first one that is his own. The website says which. */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: () => {} }));
+
+import { POST as init } from "@/app/api/customer/workspaces/init/route";
+import { auth } from "@/lib/auth";
+
+const HIM = "11111111-1111-4111-8111-111111111111";
+const HER = "22222222-2222-4222-8222-222222222222";
+/** As identity-svc has them: the newest first. */
+let list: { id: string; name: string; owner_user_id: string }[];
+
+beforeEach(() => {
+  vi.stubEnv("IOGRID_SERVICE_TOKEN", "service");
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) =>
+    Response.json(init.method === "GET" ? { workspaces: list } : { id: "new", name: "a", owner_user_id: HIM }),
+  );
+  vi.mocked(auth as unknown as () => Promise<unknown>).mockResolvedValue({ user: { id: HIM, email: "a@example.org" } });
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+const answer = async () => {
+  const { workspace_id, workspaces } = await (await init()).json();
+  return [workspace_id, workspaces.map((w: { id: string; own?: boolean }) => `${w.id}${w.own ? " own" : ""}`)];
+};
+
+it("is the first of his own, and only that one", async () => {
+  list = [
+    { id: "of a company", name: "c", owner_user_id: HER },
+    { id: "his second", name: "b", owner_user_id: HIM },
+    { id: "his first", name: "a", owner_user_id: HIM },
+  ];
+  expect(await answer()).toEqual(["his first", ["his first own", "his second", "of a company"]]);
+});
+
+it("is never one of somebody else", async () => {
+  list = [{ id: "of a company", name: "c", owner_user_id: HER }];
+  expect(await answer()).toEqual(["of a company", ["of a company"]]);
+});
+
+it("is the one that is made for him, and nobody hears who owns what", async () => {
+  list = [];
+  expect(await answer()).toEqual(["new", ["new own"]]);
+  expect(await (await init()).text()).not.toContain("owner_user_id");
+});

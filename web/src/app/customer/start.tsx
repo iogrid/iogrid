@@ -6,14 +6,16 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatGrid } from "@/lib/grid";
 import { billingOf, listPhones, phonesOf, type Phone } from "@/lib/phones";
-import { opens, pricePerMinute, total, useBalance } from "./billing/balance";
+import { missing, opens, pricePerMinute, sumOf, total, useWallet } from "@/lib/wallet";
 import { minutes, USES } from "./billing/words";
 
 const count = (n: number) => `${n} ${n === 1 ? "phone" : "phones"}`;
 
 /** What somebody comes for: his phones, and the tokens he has for them. */
 export function Start({ workspace }: { workspace: string }) {
-  const { balance, failed } = useBalance(workspace, "");
+  const read = useWallet();
+  const { balance, loading } = read;
+  const sum = sumOf(read);
   const [phones, setPhones] = React.useState<Phone[] | null | undefined>(undefined);
   React.useEffect(() => {
     listPhones(workspace)
@@ -44,15 +46,15 @@ export function Start({ workspace }: { workspace: string }) {
         <div>
           <h2 className="text-sm font-medium">Your tokens</h2>
           <p data-testid="tokens" className="mt-1 text-2xl font-semibold tabular-nums">
-            {balance ? formatGrid(String(has)) : "…"}
+            {sum.all === null ? "…" : formatGrid(String(sum.all))}
           </p>
-          <p role={failed && !balance ? "status" : undefined} className="mt-1 text-sm text-muted-foreground">
-            {!balance
-              ? failed
-                ? "Your balance cannot be read right now. Your tokens are not lost."
-                : null
+          <p role={sum.all === null && !loading ? "status" : undefined} className="mt-1 text-sm text-muted-foreground">
+            {sum.all === null
+              ? loading
+                ? null
+                : missing(sum)
               : has > 0n && price > 0n
-                ? `Enough for ${minutes(has / price)} of ${USES}.`
+                ? `${has === sum.all || sum.usable ? "Enough" : `${formatGrid(String(has))} of them pay for phones and builds: enough`} for ${minutes(has / price)} of ${USES}.`
                 : "You pay for phones and builds with tokens."}
           </p>
         </div>

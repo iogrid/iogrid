@@ -39,7 +39,7 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(button(name));
   await later(0);
 };
-/** As the Billing page has it. What can be sent is in send.test.tsx. */
+/** As the page Wallet has it. What can be sent is in send.test.tsx. */
 function Card() {
   const { value, set } = useFresh<OwnerWallet>(PATH);
   return <Wallet mine={value} set={set} workspace="w-1" moved={() => {}} />;
@@ -74,7 +74,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a Ping wallet on the Billing page", () => {
+describe("a Ping wallet on the page Wallet", () => {
   it("is not spoken of without the setting", async () => {
     mine = { network: "devnet", wallet: null };
     const { container } = await show();
