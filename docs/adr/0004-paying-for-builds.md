@@ -98,8 +98,11 @@ the slice is never visible as a limit.
   from the order on, so a start without credit is still refused, and the first slice is asked for 5 minutes after the picture. A build works from its first second,
   so for builds nothing changes.
   *A free start is no way to a free Mac:* the place, the held credit and the 15 minutes for a start limit one phone, and nothing limited how often. So in
-  24 hours the starts of a workspace, and of a person, may take an hour longer than they had phones (`429 too_many_starts`). Starts that failed before our program
-  was there are our own fault and do not count. Visitors of links have such an hour of their own: a stranger with a link must not shut its maker out of his phones.
+  24 hours the starts of a workspace, and of a person, may take an hour longer than they had phones (`429 too_many_starts`). A start that failed before our program
+  was there is our own fault and does not count. One that failed after it counts for five minutes at most, so twelve a day: behind it is mostly a slow Mac, and who only
+  waited must not be locked out for a day. Its price is an app that keeps its picture away: that has a Mac for up to three hours a day instead of one. Visitors of links
+  have such an hour of their own: a stranger with a link must not shut its maker out of his phones. He can shut the links of that maker for a day, by opening one
+  about 32 times and ending it before it is there. That costs the maker no tokens, and is accepted: before, the same stranger could spend his tokens.
   *Rejected:* the hello of our program (it costs him the start); a price for a start (nobody asks for one, and the owner of the Mac would earn with slow starts);
   a number of starts a day (it hits who uses many phones for real); a free minute or two (a guess, and wrong for each platform).
 - **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
@@ -348,7 +351,8 @@ changes them every week makes wrong; a service that hands them out, which all ot
 - **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
   started minute of what runs. Website: the same number, which goes down while a build or a phone runs, and history, with the
   id, minutes and charge of each build; the tool shows the rest. The ledger has an entry for a phone or a build only at its end, so the
-  history begins with a line for each that runs (`runs` of `GET /v1/builds/credit`): its lines come to the balance at every moment.
+  history begins with a line for each that runs (`runs` of `GET /v1/builds/credit`): with them the entries come to the balance at every moment. The
+  page has the 50 newest entries, so on a long account the older ones are missing from that sum.
   Operator: balances, old holds, grant, takeback, money from our wallet, refund, freeze.
 - **Every day** `billing-svc` compares entries with balances, and `reserved` with the open holds; a difference is an alarm.
 - **An alarm** is a row at the top of the operator's page until somebody closes it, and a mail to the operators' address

@@ -140,6 +140,30 @@ func TestBalance_BookedInBetween(t *testing.T) {
 	}
 }
 
+// A pod of the release before has charged a slice while a phone started for more than five minutes. Then its Mac gave it back, and it
+// waits for another one. What is charged is shown, although there is no begin of a machine.
+func TestBalance_AnOldSliceAndNoMac(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id, _ := e.opened(t, 20*time.Minute)
+	knows, begun := e.shown, e.stored(t, id).StartedAt
+	e.shown = func() (from, until *time.Time) { return begun, nil } // as that pod counts
+	e.passes(t, id, 5*time.Minute+10*time.Second)
+	e.shown = knows
+	if _, err := e.store.Update(bg, id, func(b *builds.Build) error { // as takeBack does it
+		b.StartedAt, b.ProviderID, b.Status = nil, "", builds.StatusDispatched
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := e.balance(t)
+	want := []builds.Run{{BuildID: id, Phone: true, Since: e.stored(t, id).SubmittedAt, Minutes: 5, Amount: 5 * credittest.Price}}
+	if !reflect.DeepEqual(got.Runs, want) || got.Balance != have-5*credittest.Price {
+		t.Errorf("%+v, want the runs %+v", got, want)
+	}
+}
+
 // A build that waits has used nothing, and one that nobody pays for neither.
 func TestBalance_WhatIsNotUsed(t *testing.T) {
 	e := newRestartEnv(t)

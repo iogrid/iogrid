@@ -68,7 +68,8 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 			return Balance{}, err
 		}
 		if minutes := b.used(c); minutes > 0 {
-			r := Run{BuildID: b.ID, Phone: b.endless(), Since: *b.StartedAt, Minutes: minutes, Amount: b.Hold.Price * credit.Amount(minutes)}
+			// Without a time that counts it is what slices of the release before have charged, and it may have no Mac any more.
+			r := Run{BuildID: b.ID, Phone: b.endless(), Since: b.SubmittedAt, Minutes: minutes, Amount: b.Hold.Price * credit.Amount(minutes)}
 			if c != nil {
 				r.Since = c.from
 			}

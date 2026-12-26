@@ -143,12 +143,14 @@ SELECT count(*), GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) 
 // freeStarts refuses whoever lets machines start phones again and again and hardly has one. A phone costs from its first
 // picture on (builds.Phones), so without this he would have those machines for nothing. In 24 hours his starts may take
 // FreeStarts longer than he had phones. A start that failed before our program was there is our own fault, and does
-// not count. The visitors of his links and he himself, with the phones that he owns, have such a time each.
+// not count. One that failed after it is mostly a slow Mac, but the app may have kept the picture away: five minutes of
+// it count. The visitors of his links and he himself, with the phones that he owns, have such a time each.
 func (s *Service) freeStarts(ctx context.Context, tx pgx.Tx, workspace, who string, owned bool) error {
 	var much bool
 	if err := tx.QueryRow(ctx, `
 SELECT COALESCE(GREATEST(sum(free) FILTER (WHERE workspace_id = $1), sum(free) FILTER (WHERE person = $2)) >= $4::interval, FALSE)
   FROM (SELECT d.workspace_id, d.person, CASE
+                 WHEN d.picture_at IS NULL AND d.reason = ANY($6) THEN LEAST(d.ended_at - d.begun_at, interval '5 minutes')
                  WHEN d.picture_at IS NULL THEN COALESCE(d.ended_at, now()) - d.begun_at
                  ELSE d.picture_at - d.begun_at - (COALESCE(d.ended_at, now()) - d.picture_at)
                END AS free

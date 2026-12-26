@@ -38,7 +38,7 @@ function since(at: string): string {
 
 /**
  * Everything that came in and went out, once: first the orders that somebody still has to do
- * something about, then what runs now, so that the lines come to the balance at every moment,
+ * something about, then what runs now, which the ledger has no line for yet but the balance has taken off,
  * then the rest by its date. `shown` is the order that stands above already.
  */
 export function History({

@@ -197,6 +197,48 @@ func TestStart_OpenedAndEndedAgainAndAgain(t *testing.T) {
 	}
 }
 
+// A Mac is slow or breaks: our program says hello, and no picture comes for fifteen minutes. Who has only waited may try again, twelve
+// times a day. Not without an end, for it can also be the app that keeps the picture away and works on a Mac for nothing.
+func TestStart_OnASlowMac(t *testing.T) {
+	for _, why := range []Reason{StartFailed, DeviceLost} {
+		t.Run(string(why), func(t *testing.T) {
+			e := newEnv(t)
+			e.credit.Grant(maker, 1000*credittest.Price)
+			link := e.ownPhone("somebody", maker)
+			n := 0
+			for ; n < 20; n++ {
+				d, err := e.open(link)
+				if errors.Is(err, ErrManyStarts) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.round() // it is ordered
+				e.sql(`
+UPDATE build_gateway_demos
+   SET begun_at = now() - interval '15 minutes 5 seconds', device_at = now() - interval '14 minutes', lease_until = now() + interval '1 minute'
+ WHERE id = $1`, d.ID)
+				if why == StartFailed {
+					err = e.pod().expire(bg)
+				} else {
+					err = e.pod().end(bg, d.ID, DeviceLost)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := one[string](e, `SELECT reason FROM build_gateway_demos WHERE id = $1`, d.ID); got != string(why) {
+					t.Fatalf("it ended as %q", got)
+				}
+				e.stops(e.order(d.ID))
+			}
+			if n != 12 {
+				t.Errorf("he could try it %d times", n)
+			}
+		})
+	}
+}
+
 // Which starts count, and what takes them back.
 func TestStart_WhatCountsAsFree(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -207,7 +249,7 @@ func TestStart_WhatCountsAsFree(t *testing.T) {
 	}{
 		"ended before our program came":        {61 * time.Minute, 0, false, EndedByMaker, true},
 		"not that long":                        {59 * time.Minute, 0, true, EndedByMaker, false},
-		"the app keeps the picture away":       {61 * time.Minute, 0, true, StartFailed, true},
+		"the app keeps the picture away":       {61 * time.Minute, 0, true, StartFailed, false}, // five minutes of it, see OnASlowMac
 		"our program never came":               {61 * time.Minute, 0, false, StartFailed, false},
 		"the Mac was lost before it":           {61 * time.Minute, 0, false, DeviceLost, false},
 		"a fault of our service":               {61 * time.Minute, 0, true, Interrupted, false},
