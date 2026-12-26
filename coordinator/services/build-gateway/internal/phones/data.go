@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -132,7 +133,8 @@ CREATE INDEX IF NOT EXISTS idx_build_gateway_phone_files_phone ON build_gateway_
 `
 
 // Fits says whether the settings are those that the last phones were saved with. If not, nothing may be kept with them: some
-// phones would need these then, and some the old ones. And with another store every phone would look damaged.
+// phones would need these then, and some the old ones. And with another store every phone would look damaged. A store that has
+// the mark of this key is the right one, also when it has nothing of what the database names: then that was set back.
 func (s *Service) Fits(ctx context.Context) error {
 	if s.files == nil {
 		return nil
@@ -157,19 +159,39 @@ SELECT p.id, p.data_key, f.place FROM build_gateway_phones p JOIN build_gateway_
 			return err
 		}
 	}
+	marked, err := s.has(ctx, s.wrap.mark)
+	some := len(last) == 0
 	for _, p := range last {
-		f, _, err := s.files.Open(ctx, p.Place)
-		if err == nil {
-			return f.Close()
+		if some || err != nil {
+			break
 		}
-		if !errors.Is(err, s3artifact.ErrNotFound) {
-			return nil // it is away at the moment, and says nothing about what it has
-		}
+		some, err = s.has(ctx, p.Place)
 	}
-	if len(last) > 0 {
+	switch {
+	case err != nil:
+		return nil // it is away at the moment, and says nothing about what it has
+	case !some && !marked:
 		return errors.New("phones: the store has nothing of what was saved last; is it another one than before?")
+	case !some:
+		s.log.ErrorContext(ctx, "the store of the phones has nothing of what the database names as saved last; was the database set back?")
+	case !marked:
+		if err := s.files.Put(ctx, s.wrap.mark, "text/plain", strings.NewReader("Here lies the data of phones.\n")); err != nil {
+			s.log.WarnContext(ctx, "the store of the phones has no mark yet, the next start tries again", "err", err)
+		}
 	}
 	return nil
+}
+
+// has says whether the store has a file at this place.
+func (s *Service) has(ctx context.Context, place string) (bool, error) {
+	f, _, err := s.files.Open(ctx, place)
+	if errors.Is(err, s3artifact.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, f.Close()
 }
 
 // keeps says whether a phone of this platform that stays has its data kept.
@@ -330,6 +352,17 @@ SELECT COALESCE(sum(f.bytes), 0) FROM build_gateway_phone_files f JOIN build_gat
 	if kept > s.most/2 {
 		return "", ErrMuchKept
 	}
+	// When there is no room for one more save like the last one, whatever he does in it would be lost, whoever has filled the store.
+	var all, last int64
+	if err := tx.QueryRow(ctx, `
+SELECT COALESCE(sum(bytes), 0), COALESCE(sum(bytes) FILTER (WHERE phone_id = $1 AND version = (SELECT version FROM build_gateway_phones WHERE id = $1)), 0)
+  FROM build_gateway_phone_files`, id).Scan(&all, &last); err != nil {
+		return "", err
+	}
+	if all+max(last, sealedSize(1)) > s.most {
+		s.log.ErrorContext(ctx, "the store for the data of phones is full, so a phone is not opened", "phone_id", id, "used_mb", all>>20, "limit_mb", s.most>>20)
+		return "", ErrStoreFull
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO build_gateway_phone_openings (phone_id, number, demo_id) VALUES ($1, $2, $3)`, id, number, demo)
 	return s.dataURL + "/v1/phones/" + id + "/openings/" + strconv.FormatInt(number, 10), err
 }
@@ -472,9 +505,12 @@ func (s *Service) away(ctx context.Context, phone string, why error) error {
 	return ErrStoreAway
 }
 
-// has says whether this save is there already. The same number with something else in it, or an older one, is refused.
+// has says whether this save is there already. The same number with something else in it, or an older one, is refused. So is
+// every save of a machine that could not get the data: it would come over it before its owner has chosen.
 func (o *opening) has(number int64, sum []byte) (bool, error) {
 	switch {
+	case o.why == unreadable:
+		return false, ErrUnreadable
 	case number > o.lastSave:
 		return false, nil
 	case number == o.lastSave && subtle.ConstantTimeCompare(sum, o.lastSum) == 1:

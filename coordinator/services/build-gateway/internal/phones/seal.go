@@ -8,9 +8,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // How the data of a phone lies in the store: envelope encryption (ADR 0008, 5). Each phone has a key of its own, which
@@ -47,18 +49,28 @@ func gcm(key []byte) (cipher.AEAD, error) {
 }
 
 // wrapping is the key of the service, which the keys of the phones are wrapped with.
-type wrapping struct{ aead cipher.AEAD }
+type wrapping struct {
+	aead cipher.AEAD
+	// mark is the place of a file that says that a store is the one of this key. Another environment has another one.
+	mark string
+}
 
+// newWrapping takes the setting without the white space around it: a file ends with a line feed, its copy in a password store
+// does not, and the copy has to open what was saved.
 func newWrapping(secret string) (*wrapping, error) {
-	if len(secret) < 32 {
+	if secret = strings.TrimSpace(secret); len(secret) < 32 {
 		return nil, errors.New("phones: the key for the data needs at least 32 characters")
 	}
 	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "iogrid phones: wraps the key of a phone's data", sha256.Size)
 	if err != nil {
 		return nil, err
 	}
+	mark, err := hkdf.Key(sha256.New, []byte(secret), nil, "iogrid phones: the name of their store", 16)
+	if err != nil {
+		return nil, err
+	}
 	aead, err := gcm(key)
-	return &wrapping{aead}, err
+	return &wrapping{aead, "phones/store-" + hex.EncodeToString(mark)}, err
 }
 
 // newKey makes the key of a phone. Only wrapped does it leave the memory.

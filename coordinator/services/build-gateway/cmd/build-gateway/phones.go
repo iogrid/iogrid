@@ -90,7 +90,7 @@ func phoneData(logger *slog.Logger, storage s3artifact.Storage, base string) (*p
 	if err != nil {
 		return nil, fmt.Errorf("BUILD_GATEWAY_PHONES_DATA: %w", err)
 	}
-	key := os.Getenv("BUILD_GATEWAY_PHONES_KEY")
+	key := strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PHONES_KEY")) // the end of a line does not count, see newWrapping
 	missing := ""
 	switch {
 	case len(platforms) == 0:

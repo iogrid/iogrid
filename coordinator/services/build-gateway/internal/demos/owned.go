@@ -134,12 +134,13 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 		}
 		d, fresh = &Started{ID: newID()}, true
 		d.ViewerKey = o.Key(d.ID)
-		data, err := o.Also(tx, d.ID)
-		if err != nil {
+		// Nobody waits for the machines before any more. This comes before Also, which locks the phone: WithMachine locks a demo
+		// first too, and the other way round the two would stop each other.
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
 			return err
 		}
-		// Nobody waits for the machines before any more.
-		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
+		data, err := o.Also(tx, d.ID)
+		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
@@ -167,10 +168,14 @@ func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx)
 	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return s.pause(ctx, tx, link, also) })
 }
 
-// EndOwned is PauseOwned for good: the link is over, and nothing keeps the app for it any more.
+// EndOwned is PauseOwned for good: the link is over, nobody waits for a last save, and nothing keeps the app for it any more.
 func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
 	var build string
 	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		// Before pause, which locks the phone: see StartOwned.
+		if _, err := tx.Exec(ctx, `UPDATE build_gateway_demos SET saves = FALSE WHERE link_id = $1 AND saves`, link); err != nil {
+			return err
+		}
 		if err := s.pause(ctx, tx, link, also); err != nil {
 			return err
 		}
