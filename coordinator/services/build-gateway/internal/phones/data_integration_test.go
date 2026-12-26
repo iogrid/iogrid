@@ -782,7 +782,8 @@ func TestData_OverBeforeItBegan(t *testing.T) {
 	m.fetch().must(t, "fetch", 401, "bad_key")
 }
 
-// Whatever ends the visit, the data is saved: the credit is used up, an operator switches all phones off.
+// Whatever ends the visit, the data is saved: an operator switches all phones off, the relay is lost, the credit is used up,
+// billing-svc is away for longer than we wait.
 func TestData_EveryEndSaves(t *testing.T) {
 	e := newEnv(t)
 	base := e.serve(e.pod())
@@ -812,6 +813,37 @@ func TestData_EveryEndSaves(t *testing.T) {
 		t.Fatalf("%+v", now)
 	}
 	m.save(1, "the relay was gone").must(t, "save", 200, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+
+	for i, c := range []struct {
+		why  demos.Reason
+		away bool
+	}{{demos.NoCredit, false}, {demos.Interrupted, true}} {
+		m = e.opened(p, base, Choice{})
+		// Two days have passed, and since then billing-svc says no, or nothing at all.
+		e.sql(`
+UPDATE build_gateway_builds SET record = jsonb_set(record, '{started_at}', to_jsonb(now() - interval '2 days')),
+       credit = credit || jsonb_build_object('asked_at', now() - interval '2 days', 'no_answer_since', now() - interval '2 days')
+ WHERE id = $1`, m.order)
+		e.credit.Freeze(ours, !c.away)
+		e.credit.Away(c.away)
+		if m.cancelled() {
+			t.Errorf("%s: the machine is taken away before it has saved", c.why)
+		}
+		if now := e.get(p); now.State != Saving || now.Last.Reason != c.why {
+			t.Fatalf("%s: %+v, last %+v", c.why, now, now.Last)
+		}
+		// Nobody pays for a save ahead, and none is refused for that.
+		m.save(1, "the end "+itoa(i)).must(t, "save", 200, "")
+		m.done(1, "").must(t, "done", 204, "")
+		if !m.cancelled() {
+			t.Errorf("%s: the machine goes on", c.why)
+		}
+		e.credit.Freeze(ours, false)
+		e.credit.Away(false)
+		m.gone()
+	}
 }
 
 // Against a real object store (scripts/with-s3.sh): its client reads on after some errors, and has its own word for the end.
