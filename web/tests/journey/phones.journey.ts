@@ -1,0 +1,162 @@
+/**
+ * Somebody who comes for the first time and has nothing but an app on his device: he signs in, makes a
+ * phone with that app, gets tokens, uses it, and his balance goes down until nothing is left. With the
+ * real services and a real browser. The Mac is this test (tests/demo/stage.ts), and an administrator's
+ * grant stands for the purchase.
+ *
+ * It needs what services.ts needs, and scripts/with-s3.sh around it.
+ */
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
+
+import { startPhones, type Stage } from "../demo/stage";
+import { type Installation, openLink, startInstallation } from "./services";
+
+const EMAIL = `phone.owner.${Date.now().toString(36)}@example.org`;
+const LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
+
+let grid: Installation;
+let phones: Stage;
+let browser: Browser;
+let tmp: string;
+test.beforeAll(async () => {
+  test.setTimeout(400_000);
+  tmp = mkdtempSync(path.join(tmpdir(), "phones-"));
+  // The whole browser: the small one that Playwright takes by itself has no decoder for the picture.
+  browser = await chromium.launch({ channel: "chromium" });
+  grid = await startInstallation([]);
+});
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(({}, info) => {
+  if (info.status !== info.expectedStatus) console.log(grid?.log(), phones?.log());
+});
+test.afterAll(async () => {
+  await browser?.close();
+  await phones?.stop();
+  await grid?.stop();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const keep = (page: Page, name: string) =>
+  process.env.DEMO_PICTURES ? page.screenshot({ path: path.join(process.env.DEMO_PICTURES, `real-${name}.png`) }) : undefined;
+
+/** An app as a developer hands it to a real iPhone. */
+function forRealIPhone(): string {
+  const app = path.join(tmp, "Payload/Shop.app");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(path.join(app, "Info.plist"), "<plist><array><string>iPhoneOS</string></array></plist>");
+  writeFileSync(path.join(app, "Shop"), "a program");
+  execFileSync("python3", ["-m", "zipfile", "-c", "Shop.ipa", "Payload"], { cwd: tmp });
+  return path.join(tmp, "Shop.ipa");
+}
+
+test("a new customer uses his own app on a phone until his tokens are used up", async () => {
+  test.setTimeout(600_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const wrong: string[] = [];
+  context.on("weberror", (e) => wrong.push(e.error().message));
+  const page = await context.newPage();
+  const phonesPage = `${grid.webUrl}/customer/phones`;
+
+  // He is asked who he is, and comes back to where he was going.
+  await page.goto(phonesPage);
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByRole("button", { name: "Send magic link" }).click();
+  await page.waitForURL(/verify-request/);
+  const link = await grid.link(EMAIL, LINK);
+  await openLink(page, link);
+  await expect(page).toHaveURL(phonesPage);
+  const workspace = await page.evaluate(async () => {
+    const r = await fetch("/api/customer/workspaces/init", { method: "POST" });
+    return ((await r.json()) as { workspace_id: string }).workspace_id;
+  });
+  await expect(page.getByRole("alert").filter({ hasText: "Your phones cannot be shown right now." }), "there is no service for them yet").toBeVisible();
+
+  // Only now is it known for whom the Mac of this test works. His workspace may not have iPhones.
+  phones = await startPhones(
+    { site: grid.webUrl, ledger: { BILLING_SVC_URL: grid.billing.url, IOGRID_SERVICE_TOKEN: grid.token, BUILD_GATEWAY_STATIC_WORKSPACE: workspace } },
+    { BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: randomUUID(), BUILD_GATEWAY_DEMO_DIRECT: "off" },
+  );
+  await Promise.all([grid.web.stop(), grid.gateway.stop()]);
+  await Promise.all([grid.web.start({ IOGRID_BUILD_URL: phones.outside }), grid.gateway.start({ BUILD_GATEWAY_URL: phones.builds.url })]);
+
+  await page.goto(phonesPage);
+  await expect(page.getByText("For now your phones are Android phones.")).toBeVisible();
+  const file = page.getByLabel("File with the app");
+  const make = page.getByRole("button", { name: "Make the phone" });
+  const says = page.locator("form").getByRole("alert");
+  await file.setInputFiles(forRealIPhone());
+  await make.click();
+  await expect(says).toHaveText("This package is for real iPhones. A phone in the browser needs the simulator version.");
+  await file.setInputFiles({ name: "Shop.app.zip", mimeType: "application/zip", buffer: phones.apps.ios });
+  await make.click();
+  await expect(says).toHaveText("iPhones are not open for your workspace yet. Android phones are.");
+  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: Buffer.from("this is no app at all") });
+  await make.click();
+  await expect(says).toHaveText(/We found no app in this file|This file is damaged/);
+  await keep(page, "1-refused");
+
+  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: phones.apps.android });
+  await make.click();
+  const card = page.getByRole("article", { name: "Shop" });
+  await expect(card).toBeVisible();
+  expect(phones.asked.filter((a) => a.startsWith("PUT ")).at(-1)).toMatch(/^PUT \/v1\/phones\/apps\/[0-9a-f-]+$/);
+  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${workspace}`);
+  await keep(page, "2-no-tokens");
+
+  // Enough for two minutes. The page sees it by itself.
+  const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${grid.token}` },
+    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1000000000", by: "a test", reason: "instead of a purchase" }),
+  });
+  expect(grant.ok, await grant.text()).toBe(true);
+  const open = card.getByRole("button", { name: "Open", exact: true });
+  await expect(open).toBeVisible({ timeout: 40_000 });
+  await expect(card).toContainText("0.5 GRID a minute while it is open. You have 1 GRID, enough for 2 minutes.");
+  await keep(page, "3-tokens");
+
+  const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);
+  await expect(phone.getByRole("progressbar", { name: "Start of the phone" })).toBeVisible();
+  await keep(phone, "4-waits");
+  const mac = await phones.mac();
+  const screen = phone.getByRole("application", { name: "Screen of Shop" });
+  await expect(screen).toBeVisible({ timeout: 60_000 });
+  const bar = () =>
+    screen.evaluate((c: HTMLCanvasElement) => [...c.getContext("2d", { willReadFrequently: true })!.getImageData(8, 8, 1, 1).data].slice(0, 3));
+  const before = await bar();
+  await screen.click();
+  await expect.poll(async () => String(await bar()), "a tap changes the picture").not.toBe(String(before));
+  await keep(phone, "5-open");
+
+  // The balance goes down while he looks at it.
+  await expect(card.getByRole("status")).toHaveText(/^Open/);
+  await expect(card).toContainText("You have 0.5 GRID", { timeout: 90_000 });
+  await keep(page, "6-goes-down");
+
+  // Nothing left: the phone is paused, and the way goes on to buying.
+  await expect(card.getByRole("status")).toHaveText("Paused. Your tokens are used up.", { timeout: 150_000 });
+  if (!phone.isClosed()) {
+    await expect(phone.getByRole("heading", { name: "Your tokens are used up." })).toBeVisible();
+    await keep(phone, "7-used-up");
+  }
+  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toBeVisible();
+  await keep(page, "8-used-up");
+  expect(await mac.ended, "the Mac is free again").toBe(0);
+
+  // The app stays with him, for the next phone too.
+  await page.getByRole("button", { name: "New phone" }).click();
+  await page.getByLabel("An app that is here already").check();
+  await expect(page.getByLabel("App", { exact: true })).toContainText("Shop.apk, from your device on");
+  await page.getByLabel(/^Name/).fill("The second");
+  await page.getByRole("button", { name: "Make the phone" }).click();
+  await expect(page.getByRole("article", { name: "The second" })).toBeVisible();
+
+  expect(wrong).toEqual([]);
+  await context.close();
+});

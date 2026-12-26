@@ -27,6 +27,11 @@ spec:
             type: RegularExpression
             value: "^/v1/demos(/[^/]+(/state)?)?$"
         - path:
+            # An app that somebody sends from his own device, with a permit for this one file. It may have
+            # hundreds of megabytes, so nothing on the way may keep it or give it a time limit of its own.
+            type: RegularExpression
+            value: "^/v1/phones/apps/[0-9a-f]{32}$"
+        - path:
             type: Exact
             value: /v1/xcode-versions
         - path:

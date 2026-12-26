@@ -9,6 +9,7 @@ export const metadata: Metadata = {
 
 const ITEMS = [
   { href: "/customer",           label: "Overview" },
+  { href: "/customer/phones",    label: "My phones" },
   { href: "/customer/workloads", label: "Workloads" },
   { href: "/customer/api-keys",  label: "API keys" },
   { href: "/customer/billing",   label: "Billing" },

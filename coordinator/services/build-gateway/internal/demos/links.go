@@ -118,26 +118,7 @@ func (s *Service) CreateLink(ctx context.Context, maker auth.Identity, buildID, 
 	if own.wrong(time.Now()) {
 		return nil, errOwnLimits
 	}
-	b, err := s.builds.Get(ctx, workspaceID, buildID)
-	if err != nil {
-		return nil, err
-	}
-	if s.kits[b.Platform] == nil {
-		return nil, ErrOff
-	}
-	if b.Status != builds.StatusSucceeded {
-		return nil, ErrBuildOpen
-	}
-	// Reading an archive takes seconds, and one is read at a time. So nobody waits for it twice
-	// at the same moment, or for a link that he may not have: he would hold up the others.
-	if _, waits := s.making.LoadOrStore(workspaceID, true); waits {
-		return nil, ErrOneLink
-	}
-	defer s.making.Delete(workspaceID)
-	if err := s.mayLink(ctx, s.pool, b.ID); err != nil {
-		return nil, err
-	}
-	found, app, err := s.findApp(ctx, b, artifact)
+	b, found, app, err := s.appOf(ctx, workspaceID, buildID, artifact, func(b *builds.Build) error { return s.mayLink(ctx, s.pool, b.ID) })
 	if err != nil {
 		return nil, err
 	}
@@ -173,11 +154,37 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING create
 	return l, nil
 }
 
+// appOf finds the app that a phone is to show: a result of a finished build. may is asked before the
+// file is read.
+func (s *Service) appOf(ctx context.Context, workspaceID, buildID, artifact string, may func(*builds.Build) error) (*builds.Build, *builds.Artifact, string, error) {
+	b, err := s.builds.Get(ctx, workspaceID, buildID)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if s.kits[b.Platform] == nil {
+		return nil, nil, "", ErrOff
+	}
+	if b.Status != builds.StatusSucceeded {
+		return nil, nil, "", ErrBuildOpen
+	}
+	// Reading an archive takes seconds, and one is read at a time. So nobody waits for it twice
+	// at the same moment, or for a link that he may not have: he would hold up the others.
+	if _, waits := s.making.LoadOrStore(workspaceID, true); waits {
+		return nil, nil, "", ErrOneLink
+	}
+	defer s.making.Delete(workspaceID)
+	if err := may(b); err != nil {
+		return nil, nil, "", err
+	}
+	found, app, err := s.findApp(ctx, b, artifact)
+	return b, found, app, err
+}
+
 // mayLink refuses a link to a build that has enough of them.
 func (s *Service) mayLink(ctx context.Context, q querier, buildID string) error {
 	var live int
 	if err := q.QueryRow(ctx, `
-SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&live); err != nil {
+SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND NOT owned AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&live); err != nil {
 		return err
 	}
 	if live >= s.limits.LinksPerBuild {
@@ -224,7 +231,7 @@ func (s *Service) Links(ctx context.Context, workspaceID, buildID string) ([]Lin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT `+linkColumns+` FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
+SELECT `+linkColumns+` FROM build_gateway_demo_links WHERE build_id = $1 AND workspace_id = $2 AND NOT owned ORDER BY created_at DESC LIMIT 100`, buildID, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +262,7 @@ func (s *Service) SetLimits(ctx context.Context, workspaceID, buildID, id string
 	expires, starts, idle, minutes := own.stored()
 	rows, err := s.pool.Query(ctx, `
 UPDATE build_gateway_demo_links SET expires_at = $4, starts_left = $5, idle_seconds = $6, max_minutes = $7
- WHERE id = $1 AND workspace_id = $2 AND build_id = $3 AND ended_at IS NULL AND expires_at > now()
+ WHERE id = $1 AND workspace_id = $2 AND build_id = $3 AND NOT owned AND ended_at IS NULL AND expires_at > now()
 RETURNING `+linkColumns, id, workspaceID, buildID, expires, starts, idle, minutes)
 	if err != nil {
 		return nil, err
@@ -280,8 +287,9 @@ RETURNING `+linkColumns, id, workspaceID, buildID, expires, starts, idle, minute
 
 // Phone is a demo as the one who pays for it sees it.
 type Phone struct {
-	ID       string `json:"id"`
-	LinkID   string `json:"link_id"`
+	ID string `json:"id"`
+	// LinkID is not there for the phone of an owner, which no link has started.
+	LinkID   string `json:"link_id,omitempty"`
 	BuildID  string `json:"build_id"`
 	App      string `json:"app"`
 	Platform string `json:"platform"`
@@ -295,7 +303,7 @@ type Phone struct {
 // Phones returns the demos of a workspace that have not ended, the newest first.
 func (s *Service) Phones(ctx context.Context, workspaceID string) ([]Phone, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT d.id, l.id, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
+SELECT d.id, CASE WHEN l.owned THEN '' ELSE l.id END, l.build_id, l.app, l.platform, d.status, d.created_at, d.picture_at
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
  WHERE d.workspace_id = $1 AND d.status <> 'ended' ORDER BY d.created_at DESC LIMIT 100`, workspaceID)
 	if err != nil {
@@ -330,7 +338,7 @@ func (s *Service) EndLink(ctx context.Context, workspaceID, buildID, id string) 
 	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 SELECT d.id FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
- WHERE l.id = $1 AND l.workspace_id = $2 AND l.build_id = $3 AND d.status <> 'ended' FOR UPDATE OF d`, id, workspaceID, buildID)
+ WHERE l.id = $1 AND l.workspace_id = $2 AND l.build_id = $3 AND NOT l.owned AND d.status <> 'ended' FOR UPDATE OF d`, id, workspaceID, buildID)
 		if err != nil {
 			return err
 		}
@@ -339,7 +347,7 @@ SELECT d.id FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id =
 			return err
 		}
 		tag, err := tx.Exec(ctx, `
-UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_why = '' WHERE id = $1 AND workspace_id = $2 AND build_id = $3`, id, workspaceID, buildID)
+UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()), ended_why = '' WHERE id = $1 AND workspace_id = $2 AND build_id = $3 AND NOT owned`, id, workspaceID, buildID)
 		if err != nil {
 			return err
 		}

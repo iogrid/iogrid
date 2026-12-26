@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 
 import { STEPS, secondsLeft, type Progress } from "@/lib/demo/progress";
+import { useVoice } from "@/lib/demo/voice";
 import { STEP_NAMES, TAKES_LONGER, TELLS_YOU, timeLeft } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
  * aloud, once; nothing here is live.
  */
 export function StartBar({ progress, late }: { progress?: Progress; late: boolean }) {
+  const { start } = useVoice();
   const at = progress ? STEPS.indexOf(progress.step) : -1;
   const left = progress && secondsLeft(progress);
   const time = late ? TAKES_LONGER : at < 1 ? "The bar starts when a Mac is working for you" : timeLeft(left ?? 0);
@@ -19,7 +21,7 @@ export function StartBar({ progress, late }: { progress?: Progress; late: boolea
     <div className="mt-4">
       <div
         role="progressbar"
-        aria-label="Start of the demo"
+        aria-label={start}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={known ? Math.floor(share * 100) : undefined}

@@ -46,13 +46,13 @@ import (
 // allows beyond that is up to its maker, see demos.OwnLimits.
 //
 // Demos need the database, the object store and the key for secrets.
-func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, validator auth.Validator) func(chi.Router) {
+func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, validator auth.Validator) (func(chi.Router), *demos.Service) {
 	on := onOff(logger, "BUILD_GATEWAY_DEMOS")
 	if pool == nil {
 		if on {
 			refuse(logger, "BUILD_GATEWAY_DEMOS needs DATABASE_URL")
 		}
-		return func(chi.Router) {}
+		return func(chi.Router) {}, nil
 	}
 	page := os.Getenv("BUILD_GATEWAY_DEMO_PAGE_URL")
 	o := demos.Options{
@@ -98,7 +98,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 	if u, err := url.Parse(page); err == nil && u.Host != "" {
 		h.Origins = []string{u.Scheme + "://" + u.Host}
 	}
-	return h.Mount
+	return h.Mount, d
 }
 
 // onOff reads a switch that is off without a word.

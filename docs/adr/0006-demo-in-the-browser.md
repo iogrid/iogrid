@@ -124,10 +124,12 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 |---|---|
 | `ended_by_visitor` | he pressed "End" |
 | `ended_by_maker` | the one who pays has ended it from the list of his phones |
+| `paused` | its owner has paused or deleted it on "My phones" ([ADR 0008](./0008-phones-that-stay.md)). Never for the phone of a link |
 | `left` | he was away for more than 5 minutes while he waited in the line, or half a minute after he had closed the page there. With a Mac: only when he has not come once within 5 minutes of "Start" |
 | `idle` | only when the maker has set it for this link: so long without a touch or a key. The warning, 30 s before, has a button "I am still here" (WCAG 2.2.1) |
 | `device_lost` | the device's socket or its order ended |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
+| `no_room` | the files of the one who pays take up all the room that his workspace has, so his order was not taken |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |
