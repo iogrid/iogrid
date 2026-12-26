@@ -226,7 +226,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
 
   // What is saved in it was charged for this day, once, however often the phone was saved. (Around midnight by UTC: for two days.)
   const paid = await page.context().newPage();
-  const stored = paid.getByTestId("line").filter({ hasText: /What is saved in your phones, kept for (a day|2 days)/ });
+  const stored = paid.getByTestId("line").filter({ hasText: /What is saved in (a phone, kept for a day, 1 GB|your phones, kept for 2 days)/ });
   await expect(async () => {
     await paid.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
     await expect(stored).toContainText(/−0\.[12] GRID/, { timeout: 5_000 });
