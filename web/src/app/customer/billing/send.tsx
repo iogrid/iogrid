@@ -163,6 +163,13 @@ export function SendToWallet({
     did.current = "";
   }, [open]);
 
+  if (now?.owner_only) {
+    return (
+      <p data-testid="send-owner-only" className="mt-4 border-t border-border pt-4 text-muted-foreground">
+        Only the owner of this workspace can send its GRID to a wallet.
+      </p>
+    );
+  }
   if (!now?.offered || !wallet.usable) return null;
   const underway = state === "on_its_way";
   return (
@@ -423,7 +430,7 @@ const REFUSED = new Map([
 
 /** Why there is no answer of the ledger. An earlier press may have arrived: so nothing is said about that. */
 function inPlainWords(err: ApiError): string {
-  return err.code === "owner_or_admin_only"
-    ? "Only an owner or admin of this workspace can send its tokens."
+  return err.code === "owner_only"
+    ? "Only the owner of this workspace can send its GRID to a wallet."
     : "That did not work. Please try again in a moment.";
 }

@@ -251,13 +251,15 @@ export interface OwnerEarnings {
   network: string;
   /** Percent of what the customer paid. */
   share: number;
-  /** The sum of the five states below. */
+  /** The sum of the states below. */
   earned: EarningSum;
   held: EarningSum;
   waiting: EarningSum;
   payable: EarningSum;
   in_payout: EarningSum;
   paid: EarningSum;
+  /** All that ever went into the balance of his own workspace, also what he has used since. */
+  credited?: EarningSum;
   /**
    * How much of the balance of his own workspace, the first one that is his, he has earned. It is there as soon as
    * earned tokens go into that balance and pay for phones and builds, also as "0"; what is in it is in none of the sums above.
@@ -658,6 +660,8 @@ export interface Send {
 /** What he can send to his wallet now (GET /api/v1/customer/billing/sends). */
 export interface Sending {
   offered: boolean;
+  /** It is an admin who asks: only the owner of the workspace sends. */
+  owner_only?: boolean;
   least: string;
   most: string;
   /** Of the balance: bought too lately. */

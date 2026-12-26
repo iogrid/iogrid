@@ -462,6 +462,32 @@ describe("one wallet", () => {
   });
 });
 
+it("never more is earned than the balance has, so nothing bought is below zero while a phone runs", () => {
+  const at = (available: string) =>
+    sumOf({
+      balance: { books: bought({ available }) as never, now: null, moved: "" },
+      earnings: earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(102), goes_to: "balance" }),
+      own: true,
+    });
+  expect(at(grid(89.2))).toMatchObject({ all: BigInt(grid(97.2)), bought: 0n, earned: BigInt(grid(97.2)) });
+  expect(at(grid(102))).toMatchObject({ all: BigInt(grid(110)), bought: 0n, earned: BigInt(grid(110)) });
+  expect(at(grid(110))).toMatchObject({ all: BigInt(grid(118)), bought: BigInt(grid(8)), earned: BigInt(grid(110)) });
+  expect(at("0")).toMatchObject({ all: BigInt(grid(8)), bought: 0n, earned: BigInt(grid(8)) });
+  expect(at(`-${grid(5)}`)).toMatchObject({ all: BigInt(grid(3)), bought: -BigInt(grid(5)), earned: BigInt(grid(8)) });
+});
+
+it("says of earned tokens that are stuck that they are not in the balance yet", async () => {
+  answers[BALANCE] = bought({ available: grid(70) });
+  answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(8), in_balance: grid(70), goes_to: "balance" });
+  answers[CREDIT] = counted(70, 0, { phone: 6_020 });
+  await open();
+  expect(parts()[1]).toContain("8 GRID of them are not in your balance yet.");
+  cleanup();
+  answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
+  await open();
+  expect(parts()[1]).not.toContain("not in your balance yet");
+});
+
 it("a balance below nothing is part of the sum as it is", () => {
   const balance = { books: bought({ available: `-${grid(5)}` }) as never, now: null, moved: "" };
   expect(sumOf({ balance, earnings: earnings(), own: true })).toEqual({

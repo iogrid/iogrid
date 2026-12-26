@@ -131,6 +131,25 @@ describe("EarningsView", () => {
     expect(screen.getByText(below)).toBeVisible();
   });
 
+  it("shows what went into his balance, and says that the rest goes there too", async () => {
+    earnings.goes_to = "balance";
+    earnings.credited = sum(4, 104);
+    earnings.paying_out = { from: "1000000000", every_seconds: 600 };
+    answers[WALLET] = { network: "devnet", wallet: null };
+    const { container } = render(<EarningsView />);
+    expect(await screen.findByText("104 GRID")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "In your balance" })).toBeVisible();
+    expect(container).toHaveTextContent("What you earn goes into your balance by itself, after a while.");
+    expect(container).toHaveTextContent("If it stays here for more than an hour, we are looking at the Mac it comes from.");
+    expect(container).not.toHaveTextContent(/Connect a wallet below|As soon as you have a wallet|kept for you here/);
+  });
+
+  it("shows no balance of earnings while the server knows none", async () => {
+    render(<EarningsView />);
+    await screen.findByText("15.3 GRID");
+    expect(screen.queryByRole("heading", { name: "In your balance" })).toBeNull();
+  });
+
   it("says nothing about paying out while it does not know", async () => {
     delete answers[EARNINGS];
     const { container } = render(<EarningsView />);

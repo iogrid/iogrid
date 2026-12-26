@@ -204,7 +204,7 @@ function Earned({
   const { waiting, in_payout: leaves, paid, held } = earnings;
   return (
     <Part name="Earned with your Mac" amount={sum}>
-      {sum > 0n ? <p>{usable ? forPhones(waiting.amount) : `${whereTo(earnings, mine)} They do not pay for phones and builds${earnings.goes_to ? "" : " yet"}.`}</p> : null}
+      {sum > 0n ? <p>{usable ? forPhones(waiting.amount, earnings.payable.amount) : `${whereTo(earnings, mine)} They do not pay for phones and builds${earnings.goes_to ? "" : " yet"}.`}</p> : null}
       {leaves.amount !== "0" ? <p>{formatGrid(leaves.amount)} more are on their way to your own wallet.</p> : null}
       {paid.amount !== "0" ? <p>{formatGrid(paid.amount)} more have arrived in your own wallet, so they are not in the sum.</p> : null}
       {held.amount !== "0" ? (
@@ -243,9 +243,13 @@ function Choice({ now, again }: { now: "balance" | "wallet"; again: () => void }
   );
 }
 
-const forPhones = (waits: string) =>
+const forPhones = (waits: string, next: string) =>
   `They pay for phones and builds, like bought ones.${
     waits === "0" ? "" : ` ${formatGrid(waits)} of them wait a little first, in case a customer gets his money back.`
+  }${
+    next === "0"
+      ? ""
+      : ` ${formatGrid(next)} of them are not in your balance yet. They come by themselves; if that takes more than an hour, we are looking at the Mac they come from.`
   }`;
 
 /** What becomes of earned tokens, as his wallet is now. */
