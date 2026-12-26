@@ -1,0 +1,135 @@
+{
+  "about": "Conversations for README.md beside this file. Each story begins with a phone that was never saved, and its steps come one after the other. A test that finds no stories, or a step that it cannot play, has to fail. open: the owner opens the phone, which makes the opening with this number; one before it has to be over. forced: he does so although the one before never said that it is done, as when its time is over; with_version: he has chosen this one, because the newest cannot be read. A step without open is a call of the machine of the opening `of` (default 1). key: which key it shows: order = PHONE_KEY of that opening; own = the program's own one, the 43 letters in `keys`; other = one that nobody knows. body is JSON. package is the text that is sent as the package; its size and checksum are right unless a header says otherwise; times: this text so often, one behind the other. cut: the connection ends after so many bytes of the package, and there is no answer. status, answer and got (the package that comes back) are what the service has to say. In an answer `any` stands for a value that is not compared; a field that is not named here may be there. most_bytes of the service is 1000 in these stories.",
+  "keys": {
+    "own": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "own_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a",
+    "second": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+    "second_sha256": "6aefcc5c8b4a5f9c3f82d77f9ca8009e238880dea2a27f6eef19db13f4c417ca"
+  },
+  "stories": [
+    {
+      "name": "a phone is saved twice, and the next opening gets the last state",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null, "save_every_seconds": "any", "end_within_seconds": "any", "most_bytes": 1000}},
+        {"call": "GET /data", "key": "own", "status": 404, "answer": {"error": "no_data", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the second state of the phone", "status": 200, "answer": {"version": 2}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 2}, "status": 204},
+        {"open": 2},
+        {"of": 2, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 2, "data": {"version": 2, "recipe": "android-1", "platform_version": "34", "size": 29, "sha256": "947b9ebceab4d14d0a02360c3e9b6a19f09b9e080368347d30c9f74fcdc1cace", "saved_at": "any"}}},
+        {"of": 2, "call": "GET /data", "key": "own", "status": 200, "got": "the second state of the phone"},
+        {"of": 2, "call": "GET /data", "key": "own", "status": 200, "got": "the second state of the phone"},
+        {"of": 2, "call": "POST /done", "key": "own", "body": {"last_save": 0}, "status": 204},
+        {"open": 3},
+        {"of": 3, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 3, "data": {"version": 2, "recipe": "android-1", "platform_version": "34", "size": 29, "sha256": "947b9ebceab4d14d0a02360c3e9b6a19f09b9e080368347d30c9f74fcdc1cace", "saved_at": "any"}}}
+      ]
+    },
+    {
+      "name": "answers that were lost",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 1}, "status": 204},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 1}, "status": 204}
+      ]
+    },
+    {
+      "name": "a save that is cut in the middle, and one that arrives as something else",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "iphone-1", "X-Iogrid-Platform-Version": "26.5"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "iphone-1", "X-Iogrid-Platform-Version": "26.5"}, "package": "the second state of the phone", "cut": 10},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "iphone-1", "X-Iogrid-Platform-Version": "26.5", "X-Iogrid-Sha256": "947b9ebceab4d14d0a02360c3e9b6a19f09b9e080368347d30c9f74fcdc1cace"}, "package": "something else", "status": 400, "answer": {"error": "checksum_mismatch", "message": "any"}},
+        {"open": 2, "forced": true},
+        {"of": 2, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 2, "data": {"version": 1, "recipe": "iphone-1", "platform_version": "26.5", "size": 28, "sha256": "05055e049bb7eaae576c57f0db0914228a678195014acb9eb4c832a099159aec", "saved_at": "any"}}},
+        {"of": 2, "call": "GET /data", "key": "own", "status": 200, "got": "the first state of the phone"}
+      ]
+    },
+    {
+      "name": "after the cut the same number comes again, whole",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "cut": 10},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 1}, "status": 204}
+      ]
+    },
+    {
+      "name": "an old opening saves late",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"open": 2, "forced": true},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 409, "answer": {"error": "not_newest", "message": "any"}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 1}, "status": 409, "answer": {"error": "not_newest", "message": "any"}},
+        {"of": 2, "call": "POST /begin", "key": "order", "body": {"key_sha256": "6aefcc5c8b4a5f9c3f82d77f9ca8009e238880dea2a27f6eef19db13f4c417ca"}, "status": 200, "answer": {"opening": 2, "data": {"version": 1, "recipe": "android-1", "platform_version": "34", "size": 28, "sha256": "05055e049bb7eaae576c57f0db0914228a678195014acb9eb4c832a099159aec", "saved_at": "any"}}},
+        {"of": 2, "call": "GET /data", "key": "second", "status": 200, "got": "the first state of the phone"}
+      ]
+    },
+    {
+      "name": "numbers that go back, and a fetch after a save",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the second state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 409, "answer": {"error": "old_save", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 409, "answer": {"error": "old_save", "message": "any"}},
+        {"call": "GET /data", "key": "own", "status": 409, "answer": {"error": "saved_already", "message": "any"}}
+      ]
+    },
+    {
+      "name": "keys",
+      "steps": [
+        {"open": 1},
+        {"call": "GET /data", "key": "own", "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "POST /begin", "key": "other", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "not a checksum"}, "status": 400, "answer": {"error": "invalid_body", "message": "any"}},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "6aefcc5c8b4a5f9c3f82d77f9ca8009e238880dea2a27f6eef19db13f4c417ca"}, "status": 409, "answer": {"error": "key_spent", "message": "any"}},
+        {"call": "GET /data", "key": "order", "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "PUT /data", "key": "order", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "PUT /data", "key": "other", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "POST /done", "key": "order", "body": {"last_save": 0}, "status": 401, "answer": {"error": "bad_key", "message": "any"}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 0}, "status": 204},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 401, "answer": {"error": "bad_key", "message": "any"}}
+      ]
+    },
+    {
+      "name": "headers and sizes",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "0", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 400, "answer": {"error": "invalid_header", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "../android", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 400, "answer": {"error": "invalid_header", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "fourteen"}, "package": "something else", "status": 400, "answer": {"error": "invalid_header", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34", "X-Iogrid-Sha256": "abc"}, "package": "something else", "status": 400, "answer": {"error": "invalid_header", "message": "any"}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789", "times": 11, "status": 413, "answer": {"error": "too_large", "message": "any"}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 0, "why": "a word of its own"}, "status": 400, "answer": {"error": "invalid_body", "message": "any"}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 0, "why": "too_large"}, "status": 204}
+      ]
+    },
+    {
+      "name": "data that cannot be read is not overwritten",
+      "steps": [
+        {"open": 1},
+        {"call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 1, "data": null}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the first state of the phone", "status": 200, "answer": {"version": 1}},
+        {"call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "2", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "the second state of the phone", "status": 200, "answer": {"version": 2}},
+        {"call": "POST /done", "key": "own", "body": {"last_save": 2}, "status": 204},
+        {"open": 2},
+        {"of": 2, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 2, "data": {"version": 2, "recipe": "android-1", "platform_version": "34", "size": 29, "sha256": "947b9ebceab4d14d0a02360c3e9b6a19f09b9e080368347d30c9f74fcdc1cace", "saved_at": "any"}}},
+        {"of": 2, "call": "POST /done", "key": "own", "body": {"last_save": 0, "why": "unreadable"}, "status": 204},
+        {"open": 3, "with_version": 1},
+        {"of": 3, "call": "POST /begin", "key": "order", "body": {"key_sha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"}, "status": 200, "answer": {"opening": 3, "data": {"version": 1, "recipe": "android-1", "platform_version": "34", "size": 28, "sha256": "05055e049bb7eaae576c57f0db0914228a678195014acb9eb4c832a099159aec", "saved_at": "any"}}},
+        {"of": 3, "call": "PUT /data", "key": "own", "headers": {"X-Iogrid-Save": "1", "X-Iogrid-Recipe": "android-1", "X-Iogrid-Platform-Version": "34"}, "package": "something else", "status": 200, "answer": {"version": 3}}
+      ]
+    }
+  ]
+}
