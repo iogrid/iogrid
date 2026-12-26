@@ -157,6 +157,11 @@ func main() {
 	}
 	go alerter.New(st, logger, alerter.Config{CarrierNAT: carrierNAT}).Run(ctx)
 
+	releases := os.Getenv("PROGRAM_RELEASES")
+	if releases == "" {
+		releases = "https://github.com/iogrid/iogrid/releases/download/provider-v"
+	}
+
 	hr.MarkReady()
 
 	if err := sharedserver.Run(ctx, sharedserver.Options{
@@ -168,6 +173,7 @@ func main() {
 			CA:         internalCA,
 			GeoIP:      geoLookuper,
 			CarrierNAT: carrierNAT,
+			Released:   server.ReleasedAt(releases),
 			Log:        logger,
 		}, svcauth.FromEnv(logger)),
 		LongLivedStreams: true,

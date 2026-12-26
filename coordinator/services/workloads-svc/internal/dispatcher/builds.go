@@ -92,6 +92,10 @@ type Trust struct {
 	Trusted     bool   `json:"trusted"`
 	OwnerUserID string `json:"owner_user_id"`
 	Removed     bool   `json:"removed"` // by its owner
+	// MustHave is a version of iogridd without which it gets nothing new, and Cut: it also loses
+	// what it has (docs/adr/0012).
+	MustHave string `json:"must_have"`
+	Cut      bool   `json:"cut"`
 }
 
 // Handover is an attempt in the answer to a poll.
@@ -301,7 +305,14 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
 	}
 	if t.Removed {
-		return nil, nil, d.release(ctx, m.ProviderID)
+		return nil, nil, d.release(ctx, m.ProviderID, "the owner of the %s has taken it out of ioGrid")
+	}
+	if t.Cut {
+		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
+	}
+	if t.MustHave != "" {
+		// Whatever its program says of itself.
+		m.CannotBuild = preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()
@@ -332,6 +343,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			active = append(active, a.ID)
 			has(w)
 			begun += w.BuildMemoryMiB()
+			continue
+		}
+		if t.MustHave != "" {
+			d.takeAway(ctx, a, waitingFor(w, preparing))
 			continue
 		}
 		if f := entrusted(m, w); f != fits && trustErr == nil {

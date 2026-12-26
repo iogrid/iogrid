@@ -1,0 +1,407 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// Which version of iogridd a machine should have (docs/adr/0012, docs/RUNBOOKS.md 11). We name a
+// version; the machine gets it itself, and takes only what Apple has signed for us.
+
+// cutAfter: a program that hears that a version comes at once saves its phones and ends within
+// three minutes. One that has not after this time does not obey, and loses its orders.
+const cutAfter = 10 * time.Minute
+
+// silentAfter: a machine speaks once a minute.
+const silentAfter = 5 * time.Minute
+
+// ours is the version that a machine says it has. A trial version counts as the one it is for,
+// and one that says nothing as older than any.
+func ours(p store.Program) store.Version {
+	version, _, _ := strings.Cut(p.Word.Version, "-")
+	v, _ := store.ParseVersion(version)
+	return v
+}
+
+// place of a machine among 100. It depends on nothing else, so a larger share holds the smaller one.
+func place(id string) int {
+	sum := sha256.Sum256([]byte(id))
+	return int(binary.BigEndian.Uint64(sum[:8]) % 100)
+}
+
+// inForce takes the newest order of each version and way. orders begin with the newest.
+func inForce(orders []store.ProgramOrder) []store.ProgramOrder {
+	var out []store.ProgramOrder
+	for _, o := range orders {
+		if !slices.ContainsFunc(out, func(p store.ProgramOrder) bool { return p.Version == o.Version && p.Way == o.Way }) {
+			out = append(out, o)
+		}
+	}
+	return slices.DeleteFunc(out, func(o store.ProgramOrder) bool { return o.Share == 0 && len(o.Machines) == 0 })
+}
+
+// orderFor is what holds for a machine that has an older version: the strongest way, and in it the
+// highest version. nil: it has what it should have.
+func orderFor(orders []store.ProgramOrder, p store.Program) *store.ProgramOrder {
+	var out *store.ProgramOrder
+	rank := func(o *store.ProgramOrder) (int, store.Version) {
+		v, _ := store.ParseVersion(o.Version)
+		return slices.Index([]string{store.WayOffer, store.WaySelf, store.WayMust}, o.Way), v
+	}
+	for _, o := range inForce(orders) {
+		_, v := rank(&o)
+		named := slices.Contains(o.Machines, p.ProviderID)
+		if v.Compare(ours(p)) <= 0 || !named && place(p.ProviderID) >= o.Share ||
+			!named && !o.EverySystem && p.Platform != store.PlatformMacOS {
+			continue
+		}
+		if out != nil {
+			way, _ := rank(&o)
+			before, w := rank(out)
+			if way < before || way == before && v.Compare(w) <= 0 {
+				continue
+			}
+		}
+		out = &o
+	}
+	return out
+}
+
+// refused says whether a machine gets orders: must is the version that it has to have first, and
+// now, that it also loses those it has.
+func refused(o *store.ProgramOrder, now time.Time) (must string, cut bool) {
+	if o == nil || o.Way != store.WayMust || o.Due == nil || now.Before(*o.Due) {
+		return "", false
+	}
+	return o.Version, o.Now && now.After(o.Due.Add(cutAfter))
+}
+
+// programAnswer is for the program, which reads version, go, now, by and what.
+type programAnswer struct {
+	Version string     `json:"version"`
+	Way     string     `json:"way,omitempty"`
+	Go      bool       `json:"go"`
+	Now     bool       `json:"now"`
+	By      *time.Time `json:"by,omitempty"`
+	What    string     `json:"what,omitempty"`
+}
+
+func answerFor(orders []store.ProgramOrder, p store.Program, now time.Time) programAnswer {
+	o := orderFor(orders, p)
+	if o == nil {
+		return programAnswer{}
+	}
+	return programAnswer{
+		Version: o.Version, Way: o.Way, What: o.What, By: o.Due,
+		Go:  o.Way != store.WayOffer || p.Always || p.Pressed == o.Version,
+		Now: o.Now && o.Due != nil && !now.Before(*o.Due),
+	}
+}
+
+// programStates are the words of a program for how far it is.
+var programStates = []string{"current", "offered", "fetching", "waiting", "installing", "failed"}
+
+// tellVersion answers the program of a machine:
+//
+//	POST /api/v1/providers/{id}/program {"version": "0.1.7", "can": true, "state": "current", ...}
+//	-> {"version": "0.1.8", "way": "offer", "go": false, "now": false, "what": "..."}
+//
+// An empty version: it has what it should have.
+func tellVersion(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in store.ProgramWord
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil || in.Version == "" ||
+			len(in.Version) > 40 || !slices.Contains(programStates, in.State) || !versionOrNothing(in.Wanted) || !versionOrNothing(in.Asked) {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"version" and a known "state" are needed`)
+			return
+		}
+		in.Customers = min(max(in.Customers, 0), 1_000_000)
+		in.Why = short(in.Why, 300)
+		p, err := st.ProgramSays(r.Context(), chi.URLParam(r, "id"), in)
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		orders, err := st.ProgramOrders(r.Context())
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		answerJSON(w, answerFor(orders, p, time.Now()))
+	}
+}
+
+func versionOrNothing(s string) bool {
+	_, ok := store.ParseVersion(s)
+	return ok || s == ""
+}
+
+// short keeps the words of a machine to one line of so many characters.
+func short(s string, most int) string {
+	words := []rune(strings.Join(strings.Fields(s), " "))
+	return string(words[:min(len(words), most)])
+}
+
+func answerJSON(w http.ResponseWriter, out any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// machineProgram is a machine as its owner and the administrators read it.
+type machineProgram struct {
+	ProviderID string `json:"provider_id"`
+	Name       string `json:"name"`
+	OwnerID    string `json:"owner_user_id"`
+	Platform   string `json:"platform"`
+	Version    string `json:"version"`
+	// State is the last word of the program; "old" for one from before this question.
+	State     string     `json:"state"`
+	Since     *time.Time `json:"since,omitempty"`
+	Customers int        `json:"customers"`
+	Why       string     `json:"why,omitempty"`
+	Can       bool       `json:"can"`
+	SeenAt    time.Time  `json:"seen_at"`
+	Silent    bool       `json:"silent"`
+	Always    bool       `json:"always"`
+	Pressed   bool       `json:"pressed"`
+	// Wanted is what we want there now, and Refused: until then it gets no orders.
+	Wanted  *programAnswer `json:"wanted,omitempty"`
+	Refused bool           `json:"refused"`
+}
+
+func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) machineProgram {
+	out := machineProgram{
+		ProviderID: p.ProviderID, Name: p.Name, OwnerID: p.OwnerUserID, Platform: string(p.Platform), Version: p.Word.Version,
+		State: p.Word.State, Customers: p.Word.Customers, Why: p.Word.Why, Can: p.Word.Can, SeenAt: p.SeenAt, Always: p.Always,
+	}
+	if p.SaidAt.After(p.SeenAt) {
+		out.SeenAt = p.SaidAt
+	}
+	out.Silent = now.Sub(out.SeenAt) > silentAfter
+	if p.SaidAt.IsZero() {
+		out.State = "old"
+	} else {
+		out.Since = &p.ChangedAt
+	}
+	order := orderFor(orders, p)
+	if order != nil {
+		answer := answerFor(orders, p, now)
+		out.Wanted, out.Pressed = &answer, p.Pressed == order.Version
+	}
+	must, _ := refused(order, now)
+	out.Refused = must != ""
+	return out
+}
+
+// programs is the view of all machines, or of those of one owner:
+//
+//	GET /internal/v1/programs[?owner=<user id>]
+//	-> {"machines": [...], "orders": [in force], "log": [each change, the newest first], "versions": {"0.1.7": 3}}
+//
+// An owner reads his machines only.
+func programs(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		owner := r.URL.Query().Get("owner")
+		if _, err := uuid.Parse(owner); owner != "" && err != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"owner" is no user id`)
+			return
+		}
+		orders, err := st.ProgramOrders(r.Context())
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		all, err := st.Programs(r.Context(), owner)
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		out := struct {
+			Machines []machineProgram     `json:"machines"`
+			Orders   []store.ProgramOrder `json:"orders,omitempty"`
+			Log      []store.ProgramOrder `json:"log,omitempty"`
+			Versions map[string]int       `json:"versions,omitempty"`
+		}{Machines: []machineProgram{}}
+		versions := map[string]int{}
+		for _, p := range all {
+			out.Machines = append(out.Machines, viewOf(orders, p, time.Now()))
+			versions[p.Word.Version]++
+		}
+		if owner == "" {
+			out.Orders, out.Log, out.Versions = inForce(orders), orders[:min(len(orders), 100)], versions
+		}
+		answerJSON(w, out)
+	}
+}
+
+// Released reports whether we have given out a version: whether its package for Macs is there,
+// which the release makes only when Apple has signed it.
+type Released func(ctx context.Context, version string) (bool, error)
+
+// ReleasedAt asks the releases of the provider program, for example
+// https://github.com/iogrid/iogrid/releases/download/provider-v
+func ReleasedAt(base string) Released {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		// A redirect to the file is the yes.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return func(ctx context.Context, version string) (bool, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, base+version+"/iogrid.pkg", nil)
+		if err != nil {
+			return false, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return false, err
+		}
+		_ = resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusOK, http.StatusFound:
+			return true, nil
+		case http.StatusNotFound:
+			return false, nil
+		}
+		return false, fmt.Errorf("the releases answered %s", resp.Status)
+	}
+}
+
+// orderProgram says which machines should have a version, and how. gateway-bff calls it for an
+// administrator:
+//
+//	POST /internal/v1/programs/orders {"by": "<user id>", "reason": "...", "version": "0.1.8", "way": "self", "share": 10, ...}
+//	-> {"machines": 12}    so many get it with this order
+//
+// It takes the place of the order before for this version and way.
+func orderProgram(st store.Store, released Released, log *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in store.ProgramOrder
+		no := func(why string) { svcauth.Error(w, http.StatusBadRequest, "invalid_argument", why) }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			no("this is no order: " + err.Error())
+			return
+		}
+		in.Reason, in.What = strings.TrimSpace(in.Reason), strings.TrimSpace(in.What)
+		by, err := uuid.Parse(in.By)
+		_, known := store.ParseVersion(in.Version)
+		off := in.Share == 0 && len(in.Machines) == 0
+		switch {
+		case err != nil || in.Reason == "" || len(in.Reason) > 1000:
+			no(`"by" and a "reason" of up to 1000 bytes are needed`)
+			return
+		case !known:
+			no(`"version" is three numbers, like 0.1.8`)
+			return
+		case in.Way != store.WayOffer && in.Way != store.WaySelf && in.Way != store.WayMust:
+			no(`"way" is offer, self or must`)
+			return
+		case in.Share < 0 || in.Share > 100:
+			no(`"share" is a number from 0 to 100`)
+			return
+		case in.Way != store.WayMust && (in.Due != nil || in.Now):
+			no(`"due" and "now" are for the way "must"`)
+			return
+		case in.Way == store.WayMust && in.Due == nil && !off:
+			no(`"must" needs the time from which on a machine gets no orders without it, in "due"`)
+			return
+		case in.What == "" && !off || len(in.What) > 300 || strings.ContainsAny(in.What, "\r\n"):
+			no(`"what" says to the owner what is new, in one line of up to 300 bytes`)
+			return
+		}
+		for i, id := range in.Machines {
+			machine, err := uuid.Parse(id)
+			if err == nil {
+				_, err = st.Program(r.Context(), machine.String())
+			}
+			if err != nil {
+				no(fmt.Sprintf("there is no machine %q", id))
+				return
+			}
+			in.Machines[i] = machine.String()
+		}
+		if !off {
+			switch there, err := released(r.Context(), in.Version); {
+			case err != nil:
+				svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "not known whether this version is released: "+err.Error())
+				return
+			case !there:
+				svcauth.Error(w, http.StatusConflict, "not_released", "there is no signed package of "+in.Version+" for Macs, so no machine could take it")
+				return
+			}
+		}
+		in.By = by.String()
+		if err := st.AddProgramOrder(r.Context(), in); err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		log.InfoContext(r.Context(), "a version was ordered", slog.String("version", in.Version), slog.String("way", in.Way),
+			slog.Int("share", in.Share), slog.Int("named", len(in.Machines)), slog.Bool("now", in.Now),
+			slog.String("by", in.By), slog.String("reason", in.Reason))
+		all, err := st.Programs(r.Context(), "")
+		if err != nil {
+			answerOwner(w, r, err)
+			return
+		}
+		reached := 0
+		for _, p := range all {
+			if o := orderFor([]store.ProgramOrder{in}, p); o != nil {
+				reached++
+			}
+		}
+		answerJSON(w, map[string]int{"machines": reached})
+	}
+}
+
+// ownerProgram keeps what an owner wants of a new version:
+//
+//	POST /internal/v1/providers/{id}/program {"by": "<user id>", "version": "0.1.8"}    get this one now
+//	POST /internal/v1/providers/{id}/program {"by": "<user id>", "always": true}        get each one by itself
+func ownerProgram(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			By      string  `json:"by"`
+			Version *string `json:"version"`
+			Always  *bool   `json:"always"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		by, idErr := uuid.Parse(in.By)
+		known := in.Version != nil && *in.Version != "" && versionOrNothing(*in.Version)
+		if err != nil || idErr != nil || in.Version == nil && in.Always == nil || in.Version != nil && !known {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" and "version" or "always" are needed`)
+			return
+		}
+		answerOwner(w, r, st.ProgramWanted(r.Context(), chi.URLParam(r, "id"), by.String(), in.Version, in.Always))
+	}
+}
+
+// mustHave is for getBuildTrust, which workloads-svc asks before it gives a machine anything.
+func mustHave(ctx context.Context, st store.Store, id string) (must string, cut bool, err error) {
+	orders, err := st.ProgramOrders(ctx)
+	if err != nil || len(orders) == 0 {
+		return "", false, err
+	}
+	p, err := st.Program(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	must, cut = refused(orderFor(orders, p), time.Now())
+	return must, cut, nil
+}
