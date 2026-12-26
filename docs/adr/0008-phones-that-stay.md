@@ -305,6 +305,10 @@ All about one phone stands at `/phones/<id>`: its apps, what it keeps and what t
 | **In the phone** | its home screen first, and no app by itself. "All its apps", and "Back" on an Android phone, stand in the menu, or beside the phone on a wide page |
 | **Without GRID** | one button pays with Ping, and then the phone opens by itself. The browser keeps the number of the order, and our service says whether it is paid |
 
+**The phone shows the time of whoever has it open** (27 December), also a demo behind a link: his browser says its time zone behind the key, `demo-gateway` keeps
+the last one for the device (**last value wins**, no store), and the device takes it when the zone files know it. *Rejected:* a setting of the phone (one more
+question, and wrong as soon as he travels) and a field of the order (it would be in the database, and too early: the visitor comes after it).
+
 After the first start nobody is asked anything. The phone is called "My iPhone" or "My Android phone" until he calls it something else, and stays. Whoever opens a link without an account has a temporary
 phone, as today.
 

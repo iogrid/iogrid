@@ -137,6 +137,11 @@ ends. Only when it had no connection at all for 24 hours it ends itself: then it
 - **The keyboard of glass** comes with a tap on a field and stays while letters are typed. The phone also has a
   keyboard at a cable, and with its enter or delete iOS takes the one of glass away, as an iPhone does. The next letter
   brings it back.
+- **The time** (`zone.go`; [the contract](../docs/contracts/demo-v1/README.md#the-time-of-the-visitor)) is that of the visitor: his page says its
+  time zone, mostly before the phone starts. A simulated iPhone follows the zone of its Mac within seconds, the clock at the top and the apps, also
+  while it runs (measured with iOS 26.5). So this machine gets it, with `sudo ln` on `/etc/localtime`. Android gets it as from its settings
+  (`cmd alarm set-timezone`). Only a name from the zone files is taken, for it comes from a stranger and ends in a command. What the page says again
+  changes nothing: a zone that the owner has chosen on his Android phone stays until the next opening.
 - **The phone's own work:** the service that looks for faces in the sample photos is switched off before the phone starts
   (`services.go`): it took three of the four processors. So are the two that ask the net for the phone's search. All others stay on.
 - **Keychain:** an app that was built with `CODE_SIGNING_ALLOWED=NO` lacks the rights that the keychain asks for

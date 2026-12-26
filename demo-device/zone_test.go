@@ -22,6 +22,7 @@ func waitsFor(t *testing.T, what string, ok func() bool) {
 // The iPhone has his time zone when it starts, and a new one while it runs.
 func TestZone(t *testing.T) {
 	w := newWorld(t)
+	w.connected()
 	w.send(`{"t":"zone","name":"Asia/Tokyo"}`, `{"t":"zone","name":"Asia/Muscat"}`)
 	w.has("xcrun simctl boot")
 	w.send(`{"t":"zone","name":"../../../../etc/passwd"}`, `{"t":"zone","name":"Europe/Berlin"}`)

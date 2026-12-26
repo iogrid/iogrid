@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
-const LAST_UPDATED = "2026-12-26";
+const LAST_UPDATED = "2026-12-27";
 
 const SECTIONS = [
   {
@@ -28,7 +28,7 @@ const SECTIONS = [
   },
   {
     h: "4. What we collect — visitors",
-    body: "On this website we count visits, without cookies and with a program that runs on our own servers. If you type your mail address at iogrid.org/in or iogrid.org/ask while only invited people can sign in, or ask us to tell you when something opens, we keep the address, what you asked for and when. We use it to decide whom to invite, and to write to you. Whoever opens a link to a demo needs no account. We keep that the demo was started, when, how long it ran and why it ended. The pictures, your touches and what you type pass through our service and are not stored there. The app itself can send what you type to its maker, like any app. Where your network allows it, your browser connects straight to the machine that runs the app. That machine, and with it the app and its maker, can then see your IP address. Our own programs use the address for this connection only and do not store it. If you do not want that, choose \"Send everything through iogrid instead\" before you press Start.",
+    body: "On this website we count visits, without cookies and with a program that runs on our own servers. If you type your mail address at iogrid.org/in or iogrid.org/ask while only invited people can sign in, or ask us to tell you when something opens, we keep the address, what you asked for and when. We use it to decide whom to invite, and to write to you. Whoever opens a link to a demo needs no account. We keep that the demo was started, when, how long it ran and why it ended. The pictures, your touches and what you type pass through our service and are not stored there. The app itself can send what you type to its maker, like any app. Your browser tells the phone your time zone, so that it shows your time, and the app sees it too. We do not store it. Where your network allows it, your browser connects straight to the machine that runs the app. That machine, and with it the app and its maker, can then see your IP address. Our own programs use the address for this connection only and do not store it. If you do not want that, choose \"Send everything through iogrid instead\" before you press Start.",
   },
   {
     h: "5. What we do NOT do",
