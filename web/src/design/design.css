@@ -1299,9 +1299,6 @@
   .led .z {
     padding-left: 28px;
   }
-  .w .dt::before {
-    content: "· ";
-  }
   .led .mid {
     display: block;
     text-align: center;
@@ -1919,9 +1916,6 @@
     }
     .w .dt {
       display: block;
-    }
-    .w .dt::before {
-      content: none;
     }
     .led > div,
     .led .a,
