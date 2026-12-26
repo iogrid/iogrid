@@ -276,7 +276,8 @@ The website is a single Next.js app on the **apex `iogrid.org`**. There are no s
 | `/macs/new/get`, `/mac` | The line or the file that connects the Mac |
 | `/phones` | One's phones in the browser |
 | `/balance`, `/balance/earned`, `/balance/used`, `/balance/wallets` | The balance, buying and sending, what was earned and used, one's wallets |
-| `/builds`, `/builds/addresses` | Keys for tools that build apps, requests through a home |
+| `/show`, `/show/<build>` | Make a link that shows an app to others. Its address stands there once |
+| `/builds`, `/builds/addresses` | What the tools of a workspace have ordered, its keys, requests through a home |
 | `/you` | How one signs in, where one is signed in |
 
 The numbers on all of them come from one answer, `GET /api/home`, which the website's server puts together from the calls to `gateway-bff` (*a view composed at the edge*). Each part may fail alone: its name is then in `missing`, and no sum is shown. The addresses of before (`/provide/*`, `/provider/*`, `/customer/*`, `/onboard`, `/account/*`) lead there.

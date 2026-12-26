@@ -10,6 +10,7 @@ import { AppSign, Button, ButtonLink, Phone as Drawn, PLACES, Row, Rows, Section
 import { phoneWindow } from "@/lib/demo/own-window";
 import { count } from "@/lib/home/macs";
 import { inOrder, isOpen } from "@/lib/home/words";
+import { linksAt, showOf, type ShownLinks } from "@/lib/links";
 import {
   aboutOf,
   billingOf,
@@ -31,11 +32,14 @@ import {
   type Phone,
   type PhoneCredit,
   type Phones,
+  type Sent,
 } from "@/lib/phones";
 import { useSettled } from "@/lib/use-settled";
+import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { Place, Whose } from "./place";
+import { Shown } from "./shown";
 import { usePause } from "./use-pause";
 import { usePhones } from "./use-phones";
 
@@ -143,9 +147,9 @@ const Looking = () => (
   </section>
 );
 
-/** "Three phones, one is open." */
-function news(there: Phone[], open: number): string {
-  if (there.length === 0) return "No phone any more";
+/** "Three phones, one is open." `gone`: he has just closed one that was for one time. */
+function news(there: Phone[], open: number, gone: boolean): string {
+  if (there.length === 0) return gone ? "No phone any more" : "My phones";
   if (open === 0) return there.length === 1 ? "My phone" : "My phones";
   if (there.length === 1) return "My phone is open.";
   if (open === there.length) return open === 2 ? "Both phones are open." : `All ${count(open).toLowerCase()} phones are open.`;
@@ -161,12 +165,14 @@ function List({ workspace }: { workspace: string }) {
   const router = useRouter();
   // After a pause the phones change their places, and after a question the page lies under his finger again.
   const ready = useSettled(all && `${pause.asks} ${all.phones.filter(isOpen).map((p) => p.id)}`);
-  const none = all?.phones.length === 0;
+  const shown = useFresh<ShownLinks>(linksAt(workspace), LIVE_MS);
+  // Whoever shows an app and has no phone himself still has something here.
+  const none = all?.phones.length === 0 && (shown.value ? shown.value.links.length === 0 : shown.failed);
   React.useEffect(() => {
     if (none && !gone) router.replace(`${PLACES.phones}/new?${new URLSearchParams({ workspace })}` as Route);
   }, [none, gone, router, workspace]);
 
-  if (!all) {
+  if (!all || (all.phones.length === 0 && !gone && !shown.value)) {
     return (
       <Place>
         {failed ? (
@@ -241,7 +247,7 @@ function List({ workspace }: { workspace: string }) {
         <div className="in1">
           <Whose workspace={workspace} />
           <div className="row between">
-            <h1 tabIndex={-1}>{news(there, open.length)}</h1>
+            <h1 tabIndex={-1}>{news(there, open.length, !!gone)}</h1>
             {all.platforms.length ? (
               <ButtonLink look="line" href={make}>
                 New phone
@@ -293,6 +299,7 @@ function List({ workspace }: { workspace: string }) {
         </div>
       </section>
       {few || there.length === 0 ? null : <Section title="Apps">{apps}</Section>}
+      <Shown workspace={workspace} shown={shown.value} failed={shown.failed} onChanged={shown.ask} />
       {deleted.length > 0 ? (
         <Section title="Deleted">
           <Deleted workspace={workspace} phones={deleted} onChanged={again} />
@@ -325,16 +332,26 @@ function Money({ all, open, workspace }: { all: Phones; open: Phone[]; workspace
 /** All apps that are on the phones, once each. */
 function Apps({ phones, all, workspace, make }: { phones: Phone[]; all: Phones; workspace: string; make: string }) {
   const [asks, setAsks] = React.useState(false);
-  const on = new Map<string, string[]>();
-  for (const p of phones) for (const a of p.apps?.length ? p.apps : [{ app: p.app }]) on.set(a.app, [...new Set([...(on.get(a.app) ?? []), p.name])]);
+  const on = new Map<string, { names: string[]; file?: Sent }>();
+  for (const p of phones)
+    for (const a of p.apps?.length ? p.apps : [{ app: p.app }]) {
+      const { names = [], file } = on.get(a.app) ?? {};
+      on.set(a.app, { names: [...new Set([...names, p.name])], file: file ?? ("build_id" in a && all.platforms.includes(p.platform) ? a : undefined) });
+    }
   const where = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names[0]} and ${names.length - 1} more`);
   // A phone for one time, and one without a home screen, take no other app.
   const takes = phones.filter((p) => p.stays && all.whole?.includes(p.platform));
   return (
     <>
       <Rows label="Apps">
-        {[...on].map(([app, names]) => (
-          <Row key={app} picture={<AppSign name={app} />} title={app} more={`On ${where(names)}`} />
+        {[...on].map(([app, { names, file }]) => (
+          <Row key={app} picture={<AppSign name={app} />} title={app} more={`On ${where(names)}`}>
+            {file ? (
+              <ButtonLink look="line" small about={app} href={showOf(workspace, file)}>
+                Show it to others
+              </ButtonLink>
+            ) : null}
+          </Row>
         ))}
       </Rows>
       <div className="row" style={{ marginTop: 10 }}>

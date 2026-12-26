@@ -104,7 +104,7 @@ Where we do not keep the data of phones, the page says so, and the app starts fr
 | `404 not_found` | the build is not one of yours |
 | `400 wrong_limit` | a limit of yours is outside of the numbers above, or the last day is over |
 | `409 build_not_ready` | it has not succeeded |
-| `409 too_many_links` | it has five links; end one |
+| `409 too_many_links` | it has five links that work; end one |
 | `429 one_at_a_time` | another link of yours is being made; try again when it is there |
 | `410 app_gone` | its results are deleted already (3 days after the end) |
 | `422 no_app` | no result is an app for the simulator, or there is more than one |
@@ -203,7 +203,8 @@ counts for five minutes at most. Your own phones and your links have such an hou
 by opening it again and again: it costs you nothing, and your own phones go on.
 When you have set a number of starts, one is given back when no Mac was free or our service was interrupted before the first picture. Any
 other start counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it
-works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more.
+works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more. One that was
+opened as often as you allowed ends by itself a week after its last visitor.
 
 A phone whose visitor has never been there, because the answer to his start was lost, ends by itself 5 minutes after the start.
 

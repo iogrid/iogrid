@@ -29,7 +29,7 @@ spec:
       annotations:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to main, like the digest
         # of the image. Do not edit it by hand unless you mean to restart the pod. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T22:18:47Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T22:54:52Z"
     spec:
       serviceAccountName: payout-svc
       automountServiceAccountToken: false
@@ -44,7 +44,7 @@ spec:
       containers:
         - name: payout-svc
           # The first build of main puts its digest here.
-          image: harbor.openova.io/iogrid/payout-svc@sha256:a46caecb397e431267b2395be44ea88db152761dfacd65ad150668da0676a4d5
+          image: harbor.openova.io/iogrid/payout-svc@sha256:ffb85f6e65ca37ed38e7724fbf08248233fc09a36733f75d958ca6919ef52174
           imagePullPolicy: Always
           ports:
             - name: http

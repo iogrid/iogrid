@@ -24,7 +24,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	inside := 0
 	_ = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		call := func() *http.Request {
-			return httptest.NewRequest(method, strings.NewReplacer("{workspace}", "ws", "{id}", id).Replace(strings.TrimSuffix(route, "/")), nil)
+			return httptest.NewRequest(method, strings.NewReplacer("{workspace}", "ws", "{id}", id, "{visit}", id).Replace(strings.TrimSuffix(route, "/")), nil)
 		}
 		if !strings.HasPrefix(route, "/internal/") {
 			cluster.NoDoor(t, workload.BuildGateway, r, call)
@@ -38,7 +38,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		}, "Authorization", workload.GatewayBFF)
 		return nil
 	})
-	if inside != 12 {
-		t.Errorf("%d routes for gateway-bff, and the list at Mount has 12", inside)
+	if inside != 16 {
+		t.Errorf("%d routes for gateway-bff, and the lists at Mount and mountLinks have 16", inside)
 	}
 }

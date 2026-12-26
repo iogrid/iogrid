@@ -12,7 +12,7 @@ export default async function AddressesPage() {
     <Page
       title="Open an address through a home"
       lead="For developers: open an address through a home connection, and see what became of it."
-      back={{ href: "/builds", word: "Keys for your tools" }}
+      back={{ href: "/builds", word: "Builds and keys" }}
       choice
     >
       <WorkloadsPanel />
