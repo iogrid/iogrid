@@ -157,7 +157,7 @@ func (d *demo) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		if lost := d.kept.end(ctx, p.off, p.take); lost != nil {
+		if lost := d.kept.end(ctx, p.takeAtOnce, p.off, p.take); lost != nil {
 			err = lost
 		}
 	}()

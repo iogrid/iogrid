@@ -90,9 +90,9 @@ func (t *trial) run() error {
 	before = v.gap(time.Now().Add(-4 * time.Second))
 	v.tap(2)
 	v.used(before)
-	saves := 2 // in this opening, the last one with it
+	saves := 3 // in this opening, the last two with it
 	if !short {
-		saves = 1
+		saves = 2
 		v.tap(1)
 		fmt.Println("--- 3. the Mac vanishes, one touch after that save")
 		v.vanish()
@@ -111,7 +111,7 @@ func (t *trial) run() error {
 	from := time.Now()
 	n := len(t.service.Versions())
 	_ = v.term()
-	t.verdict(len(t.service.Versions()) == n+1 && t.service.Done() == fmt.Sprintf(`{"last_save":%d}`, saves), "it saves first: %.1f s, %s", time.Since(from).Seconds(), t.service.Done())
+	t.verdict(len(t.service.Versions()) == n+2 && t.service.Done() == fmt.Sprintf(`{"last_save":%d}`, saves), "it saves at once, and then in order: %.1f s, %s", time.Since(from).Seconds(), t.service.Done())
 
 	fmt.Println("--- 5. the next version of the app")
 	t.anew()
@@ -121,7 +121,7 @@ func (t *trial) run() error {
 	if err := v.ready(); err != nil {
 		return err
 	}
-	v.finds("it finds what the one before has left", same("touches", "8", "version", "2", "phone", first["phone"]))
+	v.finds("it finds what the one before has left", same("touches", "8", "left", "8", "version", "2", "phone", first["phone"]))
 	t.verdict(v.close() == nil, "it is saved")
 	if short {
 		return nil

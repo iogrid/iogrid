@@ -33,9 +33,9 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	leave, short, long, down, soon := toLeave, shortStand, longStand, toWriteDown, soonDown
+	leave, short, long, down := toLeave, shortStand, longStand, toWriteDown
 	toLeave = 0
-	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown, soonDown = leave, short, long, down, soon })
+	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown = leave, short, long, down })
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	return newPhones(t)
 }
@@ -220,7 +220,8 @@ func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
 	return all
 }
 
-// While he uses it the phone stands still for a moment, with all its programs, and goes on. Then the Mac is ended: what there is, is saved.
+// While he uses it the phone stands still for a moment, with all its programs, and goes on. Then somebody ends the program: what there is, is
+// saved at once, and then all of it, in order.
 func TestIPhoneInUse(t *testing.T) {
 	t.Setenv("STAND_IN_BUSY", "yes")
 	service := newIPhones(t)
@@ -281,31 +282,49 @@ func TestIPhoneInUse(t *testing.T) {
 	if err := o.wait(); err != nil && !errors.Is(err, context.Canceled) {
 		t.Errorf("it ends with %v", err)
 	}
-	o.last(`{"last_save":4}`)
-	if o.times("xcrun simctl shutdown") != 0 || o.times("xcrun simctl launch SEVENTEEN "+safari) != 1 {
-		t.Error("it takes its time")
+	o.last(`{"last_save":5}`)
+	all := inside(t, service.Versions()[3].Package, "group.shop")
+	if a, b := number(all, "home/Documents/count"), number(all, "group-1/count"); a != b && a != b+1 {
+		t.Errorf("the save at once is not of one moment: %d in the app's folder and %d in the shared one", a, b)
 	}
-	its, others = o.ofPhone()
-	for _, one := range its {
-		if s := stateOf(one.pid); s != "T" {
-			t.Errorf("it is %s and not at a standstill: %s", s, one.command)
-		}
+	if slices.ContainsFunc(all, func(one string) bool { return strings.HasPrefix(one, "home/Documents/left") }) {
+		t.Error("the save at once has waited for the app")
 	}
-	for _, one := range others {
-		if s := stateOf(one.pid); s == "T" {
-			t.Errorf("a program of another phone stands still: %s", one.command)
-		}
-	}
-	o.kills()
 	t.Setenv("STAND_IN_BUSY", "")
 	next := opensIPhone(t, service).opened()
-	if is := next.same(was); is.setting != "made-at-last" || is.left != "NOTHING" {
-		t.Errorf("a phone that was cut off: %s", is.all)
+	if is := next.same(was); is.setting != "made-at-last" || is.left != "it has left" {
+		t.Errorf("after the stop signal: %s", is.all)
 	}
 	next.end()
 }
 
-// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing. After a stop signal, too.
+// The program has only time for the save at once: that one counts, and the service hears that the end is not in it.
+func TestIPhoneStopSignal(t *testing.T) {
+	service := newIPhones(t)
+	service.Fails("PUT /data", depot.Fault{}, depot.Fault{Status: 413})
+	o := opensIPhone(t, service).opened()
+	was := o.app()
+	o.stop()
+	if err := o.wait(); err == nil || !strings.Contains(err.Error(), "is not as it was at the end the next time") {
+		t.Errorf("it ends with %v", err)
+	}
+	o.last(`{"last_save":1,"why":"too_large"}`)
+	if n := len(service.Versions()); n != 1 {
+		t.Errorf("%d versions", n)
+	}
+	next := opensIPhone(t, service).opened()
+	next.same(was)
+	// The other way round: the save at once fails, and the one in order counts.
+	service.Fails("PUT /data", depot.Fault{Status: 413})
+	next.stop()
+	_ = next.wait()
+	next.last(`{"last_save":2}`)
+	if n := len(service.Versions()); n != 2 || !strings.Contains(next.log.String(), "the save at once does not count") {
+		t.Errorf("%d versions", n)
+	}
+}
+
+// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
 func TestIPhoneSlowSettings(t *testing.T) {
 	service := newIPhones(t)
 	service.Every = 1
@@ -319,14 +338,7 @@ func TestIPhoneSlowSettings(t *testing.T) {
 	if len(service.Versions()) != 1 || strings.Count(o.log.String(), said) != 1 {
 		t.Errorf("%d versions", len(service.Versions()))
 	}
-	soonDown = 50 * time.Millisecond
-	from := time.Now()
-	o.stop()
-	_ = o.wait()
-	if took := time.Since(from); took > 2*time.Second || strings.Count(o.log.String(), said) != 2 {
-		t.Errorf("after the stop signal it takes %v", took)
-	}
-	o.last(`{"last_save":2}`)
+	o.ends(`{"last_save":2}`)
 }
 
 // Whoever plays does not wait for a copy that needs too long. The next one gets more time, and at last there is only the save at the end.

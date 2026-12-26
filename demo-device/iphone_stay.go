@@ -210,25 +210,22 @@ func move(from, to string) error {
 // toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
 var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
 
-// For its keeper of settings to write them down: while the phone is used, where nobody notices, and after a stop signal. On a real Mac 0.4 s
-// were enough once, and 1 s was not two times. Others in tests.
-var toWriteDown, soonDown = 5 * time.Second, 2 * time.Second
+// toWriteDown is for its keeper of settings while the phone is used: nobody notices. On a real Mac it needed 0.4 s at most, but one that iOS
+// had started only 5 s before was still there after 2 s. Another one in tests.
+var toWriteDown = 5 * time.Second
 
 // off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
-// ends in order. Without the time for that all of it stands still for good, as that of a phone whose battery has died.
-func (p *phone) off(ctx context.Context, quick bool) error {
-	if !quick {
-		if _, err := p.open(ctx, 10*time.Second, p.udid, safari); err != nil {
-			p.keeps.log("the app does not leave the glass: %v", err)
-		}
-		wait(ctx, toLeave)
-		_, err := simctl(ctx, toGoOff, "shutdown", p.udid)
-		if err == nil {
-			return nil
-		}
-		p.keeps.log("the phone does not end by itself: %v", err)
+// ends in order. If it does not, all of it stands still for good, as that of a phone whose battery has died.
+func (p *phone) off(ctx context.Context) error {
+	if _, err := p.open(ctx, 10*time.Second, p.udid, safari); err != nil {
+		p.keeps.log("the app does not leave the glass: %v", err)
 	}
-	p.writesDown(ctx, soonDown)
+	wait(ctx, toLeave)
+	_, err := simctl(ctx, toGoOff, "shutdown", p.udid)
+	if err == nil {
+		return nil
+	}
+	p.keeps.log("the phone does not end by itself: %v", err)
 	if _, err := p.stop(ctx); !errors.Is(err, errIsOff) {
 		return err
 	}
@@ -252,6 +249,19 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 	if stands > longStand {
 		return keep.Head{}, errStandsLong
 	}
+	head, err := p.takeRunning(ctx, file, most, p.writesDown, stands)
+	if errors.Is(err, errStandsLong) {
+		p.keeps.stands = 2 * stands
+	}
+	return head, err
+}
+
+// takeAtOnce is for a stop signal. Nobody looks at the phone any more, and nobody says how much time there is: so it waits for nothing.
+func (p *phone) takeAtOnce(ctx context.Context, file string, most int64) (keep.Head, error) {
+	return p.takeRunning(ctx, file, most, func(context.Context) {}, time.Minute)
+}
+
+func (p *phone) takeRunning(ctx context.Context, file string, most int64, before func(context.Context), stands time.Duration) (keep.Head, error) {
 	to, err := os.MkdirTemp(p.keeps.work, "phone.copy-")
 	if err != nil {
 		return keep.Head{}, err
@@ -263,7 +273,7 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 	}()
 	var stood time.Duration
 	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func(context.Context) error) error {
-		p.writesDown(ctx, toWriteDown)
+		before(ctx)
 		still, err := p.stop(ctx)
 		if err != nil {
 			return err
@@ -273,9 +283,6 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 		defer cancel()
 		return do(ctx)
 	})
-	if errors.Is(err, errStandsLong) {
-		p.keeps.stands = 2 * stands
-	}
 	if err != nil {
 		return keep.Head{}, err
 	}
@@ -371,9 +378,9 @@ func ends(all []process, which func(command string) bool) (n int) {
 func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
 
 // writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.
-func (p *phone) writesDown(ctx context.Context, most time.Duration) {
+func (p *phone) writesDown(ctx context.Context) {
 	from, n := time.Now(), 0
-	ctx, cancel := context.WithTimeout(ctx, most)
+	ctx, cancel := context.WithTimeout(ctx, toWriteDown)
 	defer cancel()
 	all, err := processes(ctx)
 	if err != nil {
@@ -386,7 +393,7 @@ func (p *phone) writesDown(ctx context.Context, most time.Duration) {
 		}
 		for err := syscall.Kill(one.pid, syscall.SIGTERM); err == nil; err = syscall.Kill(one.pid, 0) {
 			if ctx.Err() != nil {
-				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", most)
+				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", toWriteDown)
 				return
 			}
 			wait(ctx, 2*time.Millisecond)
