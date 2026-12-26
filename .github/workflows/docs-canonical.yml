@@ -6,7 +6,7 @@ name: docs-canonical
 # keeper, or commits a date-stamped file to flat docs/.
 #
 # Also keeps mail addresses, home folders and public addresses of people out of
-# every file. No path filter: any file can bring one in. Both take seconds.
+# every file, and reads every workflow and action as GitHub does. No path filter: any file can bring one in. All take seconds.
 
 on:
   push:
@@ -40,3 +40,13 @@ jobs:
 
       - name: No personal details
         run: ./scripts/check-no-personal-details.py
+
+  workflow-files:
+    name: GitHub can read every workflow and action
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every workflow and action
+        run: ./scripts/check-workflow-files.py
