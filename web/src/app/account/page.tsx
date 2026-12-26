@@ -64,7 +64,6 @@ export default async function AccountPage({
       <SignInPanel
         signInWithGoogle={signInWithGoogle}
         signInWithEmail={signInWithEmail}
-        callbackUrl={callbackUrl}
         message={
           (invitedOnly ? closedMessage(error) : undefined) ?? signInMessage(error)
         }

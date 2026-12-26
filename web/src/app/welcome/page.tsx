@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Cpu, Boxes, ShieldCheck } from "lucide-react";
-import { OWNERS_ARE_PAID } from "@/content/products";
+import { MY_PHONES, OWNERS_ARE_PAID } from "@/content/products";
 
 export const metadata: Metadata = {
   title: "Welcome to iogrid",
@@ -43,13 +43,13 @@ const OPTIONS: PersonaOption[] = [
     cta: "Add a machine",
   },
   {
-    href: "/customer",
+    href: MY_PHONES,
     icon: Boxes,
-    badge: "Customer",
-    title: "Build with iogrid services.",
+    badge: "Customer, by invitation",
+    title: "Use my app on a phone in the browser.",
     blurb:
-      "Residential proxy. SDKs in TS / Python / Go / Java. Pay by usage.",
-    cta: "Start building",
+      "Choose your app, open the phone, and pay by the minute from a balance.",
+    cta: "Open My phones",
   },
   {
     href: "/vpn",

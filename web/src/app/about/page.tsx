@@ -45,9 +45,7 @@ export default function AboutPage() {
               </strong>{" "}
               Every byte that transits a provider&rsquo;s IP is labeled by
               category, customer, and destination. Blocking any of those three
-              is planned; today a provider can stop altogether at any time. The
-              audit log is cryptographically signed and replicated to customer
-              invoices.
+              is planned; today a provider can stop altogether at any time.
             </li>
             <li>
               <strong className="text-foreground">
@@ -69,10 +67,9 @@ export default function AboutPage() {
               <strong className="text-foreground">
                 4. Anti-abuse is upstream.
               </strong>{" "}
-              CSAM, phishing, fraud, sanctions-list traffic &mdash; blocked
-              before bytes leave the gateway. The same filter rules run on the
-              provider&rsquo;s daemon for auditability. We&rsquo;d rather lose a
-              customer than route their abuse.
+              The provider&rsquo;s own program decides which addresses a
+              customer may reach: the public internet, never the home behind it.
+              We&rsquo;d rather lose a customer than route their abuse.
             </li>
             <li>
               <strong className="text-foreground">
@@ -85,12 +82,11 @@ export default function AboutPage() {
             </li>
             <li>
               <strong className="text-foreground">
-                6. Open source where it matters.
+                6. Everybody can read the code.
               </strong>{" "}
-              The provider daemon is AGPL-licensed in Phase 1, so anyone can
-              verify what their hardware is doing. The audit verifier and
-              category classifier are open-source too. The coordinator
-              microservices stay source-available for operational reasons.
+              The source code is public: the provider&rsquo;s program, our
+              services and this website. So anyone can check what the program
+              does on their machine.
             </li>
           </ol>
         </div>

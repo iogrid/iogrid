@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
-import { PRODUCTS, label, type Product } from "@/content/products";
+import { PRODUCTS, TEST_NETWORK, label, type Product } from "@/content/products";
 
 /**
- * Page of a kind of work that customers cannot order yet: what is planned, what
+ * Page of a kind of work that customers cannot use yet: what it will be, what
  * is missing, what works today. No code sample and no order button, so that
  * nobody signs up for something that refuses every job (Refs #861, #864).
  */
@@ -15,7 +15,7 @@ export function NotAvailableYet({
   missing,
   children,
 }: {
-  product: Extract<Product, { state: "planned" }>;
+  product: Extract<Product, { follow: string }>;
   title: string;
   plan: string;
   missing: string[];
@@ -52,7 +52,7 @@ export function NotAvailableYet({
           </ul>
           <p className="mt-6">
             <Link
-              href={`https://github.com/iogrid/iogrid/issues/${product.issue}`}
+              href={`https://github.com/iogrid/iogrid/${product.follow}`}
               className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
               Follow the work
@@ -69,15 +69,16 @@ export function NotAvailableYet({
             What you can use today
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
-            The residential proxy: traffic through home connections, paid by the
-            gigabyte.
+            By invitation: your app on a phone in your browser and iOS builds
+            on real Macs. Each costs {PRODUCTS.phones.price}.{" "}
+            {TEST_NETWORK}
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href={PRODUCTS.proxy.page}
+              href={PRODUCTS.phones.page}
               className="inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
             >
-              See the proxy
+              See what you can use
             </Link>
           </div>
         </div>

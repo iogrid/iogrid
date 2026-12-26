@@ -14,7 +14,6 @@ import { Input } from "@/components/ui/input";
 export function SignInPanel({
   signInWithGoogle,
   signInWithEmail,
-  callbackUrl,
   message,
   googleEnabled = true,
   organization,
@@ -25,7 +24,6 @@ export function SignInPanel({
 }: {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (data: FormData) => Promise<void>;
-  callbackUrl?: string;
   /** Why the last attempt did not work. */
   message?: string;
   /**
@@ -62,14 +60,6 @@ export function SignInPanel({
           ? `Sign in with ${ways.join(" or ")} — your role (provider / customer / both) is chosen after first login.`
           : "Nobody can sign in here just now."}
       </p>
-      {invitedOnly ? (
-        <p className="mt-2 text-sm">
-          ioGrid is in private beta: only an invited address can sign in.{" "}
-          <Link href="/beta" className="font-medium underline">
-            Ask for an invitation
-          </Link>
-        </p>
-      ) : null}
 
       {message ? (
         <p
@@ -114,10 +104,13 @@ export function SignInPanel({
         ) : null}
       </div>
 
-      {callbackUrl ? (
-        <p className="mt-4 text-xs text-muted-foreground">
-          You&apos;ll return to <code className="font-mono">{callbackUrl}</code>{" "}
-          after sign-in.
+      {/* Below the form: most who come here have an account, and some have just paid. */}
+      {invitedOnly ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          New here? ioGrid is open by invitation.{" "}
+          <Link href="/beta" className="font-medium text-foreground underline">
+            Ask for an invitation
+          </Link>
         </p>
       ) : null}
 
