@@ -47,7 +47,8 @@ export function AppShell({
             aria-label="iogrid home"
             className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-500 text-sm font-bold text-white transition hover:bg-primary-600"
           >
-            ig
+            {/* The mark, not a word: the name of the link says where it leads. */}
+            <span aria-hidden>ig</span>
           </Link>
           <PersonaSwitcher active={persona} />
         </div>

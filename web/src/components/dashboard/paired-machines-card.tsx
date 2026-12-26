@@ -62,7 +62,7 @@ function Machine({
 }) {
   const { name, technical } = machineName(provider);
   const now = machineNow(provider, state, nowMs);
-  const what = lends(provider, state);
+  const what = now.why ? [] : lends(provider, state);
   const usage = now.tone === "bad" ? null : state?.usage;
   const small = [
     ...hostInfoLines(provider.hostInfo),

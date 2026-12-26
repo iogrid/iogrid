@@ -177,7 +177,8 @@ function Money({ children }: { children: React.ReactNode }) {
               className="flex flex-wrap items-baseline justify-between gap-x-4 p-3"
             >
               <span>
-                Build or phone, {b.minutes} minute{b.minutes === 1 ? "" : "s"}
+                {b.running ? "Phone, running for" : "Build or phone,"} {b.minutes} minute
+                {b.minutes === 1 ? "" : "s"}
                 <span className="block text-xs text-muted-foreground">
                   {formatMoment(b.closed_at)}
                 </span>

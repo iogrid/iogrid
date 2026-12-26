@@ -69,7 +69,7 @@ export function AuditEventCard({ event, nowMs }: AuditEventCardProps) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="font-medium">{eventKindLabel(event.kind)}</span>
-          {isCustomerKind ? (
+          {isCustomerKind && event.category && !/unspecified$/i.test(event.category) ? (
             <span
               className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground dark:bg-muted dark:text-muted-foreground"
               data-testid="audit-category"
@@ -162,7 +162,7 @@ function CustomerEventBody({ event }: { event: AuditEvent }) {
 
 /** What the program says when a limit of its owner is reached. None of them stops a build. */
 const LIMITS: Record<string, string> = {
-  PAUSED_BANDWIDTH_CAP: "Its limit for internet traffic in a month is reached",
+  PAUSED_BANDWIDTH_CAP: "Its monthly limit for internet traffic is reached, or set to 0",
   PAUSED_CPU_CAP: "Its processors are busy",
   PAUSED_MEMORY_CAP: "Much of its memory is in use",
   PAUSED_OUTSIDE_CALENDAR: "It is outside the hours that are set on it",

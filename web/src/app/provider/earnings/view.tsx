@@ -156,7 +156,7 @@ function Payouts({
             <span className="text-muted-foreground">
               to <span className="font-mono">{truncateMiddle(p.wallet, 4, 4)}</span>
             </span>
-            <span className="ml-auto">
+            <span className="sm:ml-auto">
               {p.returned_at ? (
                 `Not sent${p.return_reason ? `: ${p.return_reason}` : ""}. It can be paid out again.`
               ) : p.signature ? (
@@ -260,7 +260,7 @@ function Builds({
             <span className="font-mono text-muted-foreground" title={b.build_id}>
               {truncateMiddle(b.build_id, 8, 4)}
             </span>
-            <span className="ml-auto">
+            <span className="sm:ml-auto">
               {b.running ? "Still running. " : null}
               {b.state === "paid" && b.signature && network ? (
                 <Transaction signature={b.signature} network={network} />

@@ -68,7 +68,9 @@ describe("AuditEventCard", () => {
    */
   describe("#319 — no phantom Customer-X placeholder", () => {
     it("says 'A customer' for a customer event without a name", () => {
-      render(<AuditEventCard event={{ ...baseEvent, kind: 5, customerDisplayName: "" }} />);
+      const category = "WORKLOAD_CATEGORY_UNSPECIFIED";
+      render(<AuditEventCard event={{ ...baseEvent, kind: 5, customerDisplayName: "", category }} />);
+      expect(screen.queryByTestId("audit-category")).toBeNull();
       expect(screen.getByText("Suspicious request")).toBeInTheDocument();
       expect(screen.getByTestId("audit-event-body")).toHaveTextContent(
         /^A customer→api\.example\.com$/,
@@ -83,7 +85,7 @@ describe("AuditEventCard", () => {
       ["iogrid does not let it build private apps any more.", { transition: "build_trust", trusted: "false" }],
       ["None of its limits is reached.", { from: `${states}UNSPECIFIED`, to: `${states}ACTIVE` }],
       [
-        "Its limit for internet traffic in a month is reached. That does not hold back builds and phones.",
+        "Its monthly limit for internet traffic is reached, or set to 0. That does not hold back builds and phones.",
         { to: `${states}PAUSED_BANDWIDTH_CAP` },
       ],
       ["Somebody uses it. That does not hold back builds and phones.", { to: `${states}PAUSED_USER_ACTIVE` }],

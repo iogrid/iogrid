@@ -102,7 +102,7 @@ describe("PairedMachinesCard", () => {
     const page = show(provider, state);
     expect(badge()).toHaveTextContent(label);
     expect(page).toHaveTextContent(why);
-    expect(page).not.toHaveTextContent("Takes orders");
+    expect(page).not.toHaveTextContent(/Takes orders|Customers use it/);
   });
 
   it("does not claim that it takes orders when its state did not arrive", () => {

@@ -148,11 +148,11 @@ describe("EarningsView", () => {
     render(<EarningsView />);
     const line = async (id: string) => (await screen.findByText(id)).parentElement;
     expect(await line("p1")).toHaveTextContent(
-      /612 \$GRID1440 minutesp1Still running\. 595 \$GRID paid so far$/,
+      /612 GRID1440 minutesp1Still running\. 595 GRID paid so far$/,
     );
     expect(await line("p2")).toHaveTextContent(/p2Still running\. Can be paid out from /);
     expect(await line("p3")).toHaveTextContent(/p3Still running\. Nothing paid yet$/);
-    expect(await line("p4")).toHaveTextContent(/p4595 \$GRID paid so far$/);
+    expect(await line("p4")).toHaveTextContent(/p4595 GRID paid so far$/);
     expect(await line("p5")).toHaveTextContent(/p5Still running\. Paid, transaction 5sig$/);
     // Several transfers paid it: each stands under Payouts.
     expect(await line("p6")).toHaveTextContent(/p6Paid$/);

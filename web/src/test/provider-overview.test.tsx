@@ -120,6 +120,10 @@ describe("ProvideOverview", () => {
     expect(rows[0]).toHaveTextContent(/^Build or phone, 4 minutes.*\+1\.7 GRID$/);
     expect(rows[1]).toHaveTextContent(/^Build or phone, 1 minute\D.*Your own build, earns nothing$/);
     expect(rows[2]).toHaveTextContent(/Refunded to the customer$/);
+    cleanup();
+    answers[BUILDS] = { builds: [build("phone", { running: true, minutes: 90 })], more: false };
+    render(<ProvideOverview />);
+    expect(await screen.findByTestId("latest-build")).toHaveTextContent(/^Phone, running for 90 minutes/);
   });
 
   it("asks for the state of each other machine", async () => {
