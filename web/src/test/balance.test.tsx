@@ -116,7 +116,7 @@ describe("the balance", () => {
     await passes(0);
     expect(screen.getByTestId("available")).toHaveTextContent("49.5 GRID");
     expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 99 minutes");
-    expect(screen.getByTestId("held")).toHaveTextContent("29.5 GRID of them are held for what runs now.");
+    expect(screen.getByTestId("held")).toHaveTextContent("29.5 GRID of them are set aside for a phone or a build. They are still yours");
     expect(screen.getByTestId("held")).not.toHaveTextContent("cannot be read");
     await passes(20_000);
     expect(screen.getByTestId("available")).toHaveTextContent("49 GRID");
@@ -124,6 +124,26 @@ describe("the balance", () => {
     await passes(20_000);
     expect(screen.getByTestId("available")).toHaveTextContent("20 GRID");
     expect(screen.queryByTestId("held")).toBeNull();
+  });
+
+  it("is read again at once when the page is seen again", async () => {
+    vi.useFakeTimers();
+    books.mockResolvedValue(balance({ available: "20000000000", reserved: "30000000000" }));
+    now.mockResolvedValue(running(20n * GRID, 1));
+    render(show());
+    await passes(0);
+    expect(screen.getByTestId("held")).toHaveTextContent("29.5 GRID");
+    // His phone has ended, and both services say so.
+    const rest = String((99n * GRID) / 2n);
+    books.mockResolvedValue(balance({ available: rest }));
+    now.mockResolvedValue({ balance: rest, available: rest, reserved: "0", used: "0", frozen: false });
+    fireEvent(document, new Event("visibilitychange"));
+    await passes(0);
+    expect(screen.queryByTestId("held")).toBeNull();
+    // And from here on once every 20 seconds, not twice.
+    const asked = now.mock.calls.length;
+    await passes(20_000);
+    expect(now.mock.calls.length).toBe(asked + 1);
   });
 
   it("has a line for each that runs, so that the lines come to the balance", async () => {
@@ -184,8 +204,8 @@ describe("the balance", () => {
       now.mockResolvedValue(no);
       const { unmount } = render(show());
       expect(await screen.findByTestId("available")).toHaveTextContent("79.5 GRID");
-      expect(screen.getByTestId("held")).toHaveTextContent("30 GRID of them are held for what runs now.");
-      expect(screen.getByTestId("held")).toHaveTextContent("Those minutes are not taken off yet");
+      expect(screen.getByTestId("held")).toHaveTextContent("30 GRID of them are set aside for a phone or a build.");
+      expect(screen.getByTestId("held")).toHaveTextContent("Its minutes are not taken off yet");
       unmount();
     }
   });

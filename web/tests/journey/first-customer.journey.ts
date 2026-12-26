@@ -721,7 +721,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await grid.builds.stop();
   await page.reload();
   await expect(balance).toHaveText("212.5 GRID");
-  await expect(page.getByTestId("held")).toContainText("Those minutes are not taken off yet");
+  await expect(page.getByTestId("held")).toContainText("Its minutes are not taken off yet");
   await grid.builds.start();
 
   // It pays for the minutes it took.
