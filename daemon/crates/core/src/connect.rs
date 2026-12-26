@@ -171,11 +171,12 @@ impl Connector {
     pub async fn give_space_back(&self) {
         let kept = async {
             let is = |c: &DaemonConfig| (c.ios_runner, c.android_builds);
+            // A yes that comes now waits, else its tools could go with those of before.
+            let _one = self.one.lock().await;
             let config = DaemonConfig::read(&self.state_dir)?;
             iogrid_workload_ios::give_space_back(config.ios_runner, &config.ios_settings())
                 .await
                 .map_err(anyhow::Error::msg)?;
-            let _one = self.one.lock().await;
             let mut now = DaemonConfig::read(&self.state_dir)?;
             // Else there is more to do, after the next start.
             if is(&now) == is(&config) {
