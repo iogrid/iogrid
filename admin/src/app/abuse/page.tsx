@@ -1,8 +1,8 @@
-import { AdminShell } from "@/components/layout/admin-shell";
-import { ADMIN_NAV } from "@/app/nav";
+import { Shell } from "@/components/layout/shell";
+import { Head } from "@/design";
 import { AbusePanel } from "./panel";
 
-export const metadata = { title: "Abuse rules — iogrid admin" };
+export const metadata = { title: "Abuse rules" };
 
 /**
  * /abuse — the filter rules of antiabuse-svc, so on-call can verify what is
@@ -12,14 +12,14 @@ export const metadata = { title: "Abuse rules — iogrid admin" };
  */
 export default function AdminAbusePage() {
   return (
-    <AdminShell
-      badge="Admin"
-      title="Abuse rules"
-      subtitle="What antiabuse-svc blocks now. There is no queue of flagged events yet."
-      nav={ADMIN_NAV}
-      activeHref="/abuse"
-    >
-      <AbusePanel />
-    </AdminShell>
+    <Shell>
+      <Head
+        title="Abuse rules"
+        lead="What antiabuse-svc blocks now. There is no queue of flagged events yet."
+      />
+      <div className="sec end">
+        <AbusePanel />
+      </div>
+    </Shell>
   );
 }

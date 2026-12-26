@@ -164,7 +164,7 @@ export function ProviderAuditLookup() {
 
       {streamFor && status === "unavailable" ? (
         <div
-          className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive-foreground dark:border-destructive-foreground dark:bg-destructive/15 dark:text-destructive/20"
+          className="rounded-md border border-bad bg-bad-pale p-4 text-sm text-ink"
           data-testid="audit-unavailable-banner"
           role="alert"
         >
@@ -204,12 +204,12 @@ function HelpBlock({
   onToggle: () => void;
 }) {
   return (
-    <div className="rounded-md border border-border bg-background text-sm dark:border-foreground dark:bg-foreground/40">
+    <div className="rounded-md border border-border bg-background text-sm">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex w-full items-center justify-between px-3 py-2 text-left font-medium text-foreground dark:text-muted"
+        className="flex w-full items-center justify-between px-3 py-2 text-left font-medium text-foreground"
       >
         <span>What is an audit event?</span>
         <span aria-hidden className="text-xs text-muted-foreground">
@@ -217,7 +217,7 @@ function HelpBlock({
         </span>
       </button>
       {open ? (
-        <div className="space-y-2 border-t border-border px-3 py-2 text-xs leading-relaxed text-foreground dark:border-foreground dark:text-border">
+        <div className="space-y-2 border-t border-border px-3 py-2 text-xs leading-relaxed text-foreground">
           <p>
             Every workload assignment, completion, failure, or abuse flag a
             provider&apos;s daemon receives is recorded here in real time.
@@ -299,7 +299,7 @@ function EmptyState({
   if (status === "connecting" && !slowConnect) {
     return (
       <div
-        className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground dark:border-foreground"
+        className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground"
         data-testid="audit-empty-state"
         data-variant="connecting"
       >
@@ -310,14 +310,14 @@ function EmptyState({
 
   return (
     <div
-      className="space-y-2 rounded-md border border-dashed border-border p-4 text-sm dark:border-foreground"
+      className="space-y-2 rounded-md border border-dashed border-border p-4 text-sm"
       data-testid="audit-empty-state"
       data-variant={status === "open" ? "live" : "stalled"}
     >
-      <p className="font-medium text-foreground dark:text-muted">
+      <p className="font-medium text-foreground">
         No transparency events recorded yet.
       </p>
-      <p className="text-foreground dark:text-muted-foreground">
+      <p className="text-foreground">
         Once this provider accepts a workload, dispatch, completion, failure,
         and abuse-flag events will appear here in real time.
       </p>

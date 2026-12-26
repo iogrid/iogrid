@@ -45,7 +45,7 @@ const SECRET = randomBytes(12).toString("hex");
 const BUTTON = "Sign in with Example & Sons";
 const inside = app === "web" ? "/home" : "/providers";
 /** Where one signs in, and the button for a link by mail there. */
-const [DOOR, LINK] = app === "web" ? ["/in", "Send me the link"] : ["/account", "Send magic link"];
+const [DOOR, LINK] = app === "web" ? ["/in", "Send me the link"] : ["/account", "Send me the link"];
 
 // ── The issuer ───────────────────────────────────────────────────────────────
 async function startIssuer() {

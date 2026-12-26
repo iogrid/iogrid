@@ -63,10 +63,10 @@ export function AuditEventCard({
   const isCustomerKind = kindName !== undefined && CUSTOMER_KINDS.has(kindName);
   const accent =
     isBlocked || isAbuse
-      ? "border-destructive/20 bg-destructive/10 dark:border-destructive-foreground dark:bg-destructive/15"
+      ? "border-bad bg-bad-pale"
       : kindName === "EVENT_KIND_EARNINGS_CREDITED"
-        ? "border-success/20 bg-success/10 dark:border-success/30 dark:bg-success/15"
-        : "border-border bg-white dark:border-foreground dark:bg-foreground";
+        ? "border-success/20 bg-success/10"
+        : "border-border bg-card";
 
   return (
     <article
@@ -76,7 +76,7 @@ export function AuditEventCard({
     >
       <div
         aria-hidden
-        className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted font-mono text-base dark:bg-foreground"
+        className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted font-mono text-base"
       >
         {glyph}
       </div>
@@ -85,7 +85,7 @@ export function AuditEventCard({
           <span className="font-medium">{eventKindLabel(event.kind)}</span>
           {isCustomerKind ? (
             <span
-              className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground dark:bg-foreground dark:text-border"
+              className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
               data-testid="audit-category"
             >
               {categoryLabel(event.category)}
@@ -190,14 +190,14 @@ function CustomerEventBody({ event }: { event: AuditEvent }) {
   return (
     <>
       <p
-        className="mt-1 truncate text-foreground dark:text-border"
+        className="mt-1 truncate text-foreground"
         data-testid="audit-event-body"
       >
         {hasCustomer ? (
           <span className="font-medium">{event.customerDisplayName}</span>
         ) : (
           <span
-            className="inline-flex items-center gap-1 text-warning-foreground dark:text-warning/30"
+            className="inline-flex items-center gap-1 text-warning-foreground"
             data-testid="audit-unknown-customer"
             title="Upstream event arrived without a customer display name"
           >
@@ -234,7 +234,7 @@ function SchedulerTransitionBody({ event }: { event: AuditEvent }) {
   const reason = md["reason"];
   return (
     <p
-      className="mt-1 truncate text-foreground dark:text-border"
+      className="mt-1 truncate text-foreground"
       data-testid="audit-event-body"
     >
       {from && to ? (
@@ -275,7 +275,7 @@ function GenericEventBody({ event }: { event: AuditEvent }) {
   }
   return (
     <p
-      className="mt-1 truncate font-mono text-xs text-foreground dark:text-muted-foreground"
+      className="mt-1 truncate font-mono text-xs text-foreground"
       data-testid="audit-event-body"
     >
       {entries.map(([k, v]) => `${k}=${v}`).join(" ")}

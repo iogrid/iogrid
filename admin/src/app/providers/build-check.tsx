@@ -143,7 +143,7 @@ function Decide({
         }}
       />
       {missing ? (
-        <p id={`${id}-missing`} role="alert" className="text-red-700 dark:text-red-300">
+        <p id={`${id}-missing`} role="alert" className="text-bad">
           Write a reason first.
         </p>
       ) : null}

@@ -74,7 +74,7 @@ export function CreditPanel() {
       {error ? (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-700 dark:bg-red-950 dark:text-red-200"
+          className="rounded-md border border-bad bg-bad-pale p-3 text-sm text-ink"
         >
           Could not load the balances: {error}
         </p>
@@ -94,7 +94,7 @@ export function CreditPanel() {
                 <>
                   <span className="font-mono">{a.workspace_id}</span>
                   {a.frozen_at ? (
-                    <span className="block text-red-700 dark:text-red-300">
+                    <span className="block text-bad">
                       Frozen {formatRelativeTime(a.frozen_at)}: {a.frozen_why}
                     </span>
                   ) : null}

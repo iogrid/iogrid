@@ -47,7 +47,7 @@ export function Alarms() {
       {error ? (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-700 dark:bg-red-950 dark:text-red-200"
+          className="rounded-md border border-bad bg-bad-pale p-3 text-sm text-ink"
         >
           Could not load the alarms, so there may be some: {error}
         </p>
@@ -57,7 +57,7 @@ export function Alarms() {
       ) : alarms.length === 0 ? (
         error ? null : <p className="text-sm text-muted-foreground">No open alarms.</p>
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-red-300 dark:border-red-700">
+        <ul className="divide-y divide-border rounded-md border border-bad">
           {alarms.map((alarm) => (
             <li key={alarm.id} className="flex items-center justify-between gap-4 p-3 text-sm">
               <div className="min-w-0">

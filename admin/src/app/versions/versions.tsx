@@ -116,7 +116,7 @@ export function Versions() {
   };
 
   const trouble = failed ? (
-    <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+    <p role="alert" className="text-sm text-bad">
       Not loaded: {failed}. It tries again by itself.
     </p>
   ) : null;

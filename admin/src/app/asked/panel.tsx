@@ -109,7 +109,7 @@ export function AskedPanel() {
       {error ? (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-700 dark:bg-red-950 dark:text-red-200"
+          className="rounded-md border border-bad bg-bad-pale p-3 text-sm text-ink"
         >
           Could not load who has asked: {error}
         </p>

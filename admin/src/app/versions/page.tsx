@@ -1,20 +1,20 @@
-import { AdminShell } from "@/components/layout/admin-shell";
-import { ADMIN_NAV } from "@/app/nav";
+import { Shell } from "@/components/layout/shell";
+import { Head } from "@/design";
 import { Versions } from "./versions";
 
-export const metadata = { title: "Versions — iogrid admin" };
+export const metadata = { title: "Versions" };
 
 /** /versions — which version of the program each machine has, and which one it should have. */
 export default function AdminVersionsPage() {
   return (
-    <AdminShell
-      badge="Admin"
-      title="Versions"
-      subtitle="Which version of the program each machine has, and which one it should have."
-      nav={ADMIN_NAV}
-      activeHref="/versions"
-    >
-      <Versions />
-    </AdminShell>
+    <Shell>
+      <Head
+        title="Versions"
+        lead="Which version of the program each machine has, and which one it should have."
+      />
+      <div className="sec end">
+        <Versions />
+      </div>
+    </Shell>
   );
 }

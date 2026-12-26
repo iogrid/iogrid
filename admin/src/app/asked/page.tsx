@@ -1,20 +1,21 @@
-import { AdminShell } from "@/components/layout/admin-shell";
-import { ADMIN_NAV } from "@/app/nav";
+import { Shell } from "@/components/layout/shell";
+import { Head } from "@/design";
 import { AskedPanel } from "./panel";
 
-export const metadata = { title: "Who asked — iogrid admin" };
+export const metadata = { title: "Who asked" };
 
 /** /asked: who wants an invitation, or to hear when something opens, and the button that invites. */
 export default function AskedPage() {
   return (
-    <AdminShell
-      badge="Admin"
-      title="Who asked"
-      subtitle="People who left their address at the website. Inviting one lets the address sign in and mails nothing: write to them."
-      nav={ADMIN_NAV}
-      activeHref="/asked"
-    >
-      <AskedPanel />
-    </AdminShell>
+    <Shell here="people">
+      <Head
+        title="Who asked"
+        lead="People who left their address at the website. Inviting one lets the address sign in and mails nothing: write to them."
+        back={{ href: "/people", word: "People" }}
+      />
+      <div className="sec end">
+        <AskedPanel />
+      </div>
+    </Shell>
   );
 }
