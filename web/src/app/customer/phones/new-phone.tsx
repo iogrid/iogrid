@@ -14,6 +14,8 @@ interface Props {
   workspace: string;
   /** For which phones there is a machine for this workspace. */
   platforms: Platform[];
+  /** What he does in a phone that stays is saved. */
+  keeps: boolean;
   onMade(phone: Phone): void;
   /** Not there while it is all that the page has. */
   onClose?(): void;
@@ -36,7 +38,11 @@ const KINDS: Record<Platform | "both", { takes: string; says?: string }> = {
   ios: { takes: "An iPhone app for the simulator (.zip).", says: "For now your phones are iPhones." },
 };
 
-export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
+/** What "trusted" means (docs/adr/0003-ios-build-delivery.md, "What the owner of a Mac could still see"). */
+const WHERE =
+  "Your phone runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your app and at what you do in it, so use no real passwords there.";
+
+export function NewPhone({ workspace, platforms, keeps, onMade, onClose }: Props) {
   const [apps, setApps] = React.useState<PhoneApp[]>();
   const [most, setMost] = React.useState(Infinity);
   const [from, setFrom] = React.useState<"device" | "build">("device");
@@ -149,6 +155,7 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
             </select>
           )}
           {kinds.says && <p className="text-sm text-muted-foreground">{kinds.says}</p>}
+          <p className="text-sm text-muted-foreground">{WHERE}</p>
         </fieldset>
 
         <div>
@@ -174,14 +181,14 @@ export function NewPhone({ workspace, platforms, onMade, onClose }: Props) {
               <input type="radio" name={`${id}-stays`} className="mt-0.5 h-4 w-4 accent-primary" checked={!temporary} onChange={() => setTemporary(false)} />
               <span>
                 <span className="font-medium">It stays</span>
-                <span className="block text-muted-foreground">Until you delete it.</span>
+                <span className="block text-muted-foreground">Until you delete it{keeps && ", with all that you do in it"}.</span>
               </span>
             </label>
             <label className={choice}>
               <input type="radio" name={`${id}-stays`} className="mt-0.5 h-4 w-4 accent-primary" checked={temporary} onChange={() => setTemporary(true)} />
               <span>
                 <span className="font-medium">Temporary</span>
-                <span className="block text-muted-foreground">It is gone when you pause it.</span>
+                <span className="block text-muted-foreground">It is gone when you pause it{keeps && ", with all that is in it"}.</span>
               </span>
             </label>
           </div>

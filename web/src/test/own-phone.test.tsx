@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
+import { clock, when, type Phone } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -29,7 +30,8 @@ class Socket {
   close() {}
 }
 
-let state: "paused" | "running";
+let state: Phone["state"];
+let more: Partial<Phone>;
 let refused: Record<string, [number, string]>;
 const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const { pathname, searchParams } = new URL(url, "http://localhost");
@@ -38,8 +40,11 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const no = refused[call];
   if (no) return Response.json({ error: no[1] }, { status: no[0] });
   if (call === "POST /open") return Response.json({ id: "d1", viewer_key: "k".repeat(43), ...demo }, { status: state === "running" ? 200 : 201 });
-  return Response.json({ id: ID, name: "For Ada", app: "Shop", platform: "android", stays: true, state });
+  return Response.json({ id: ID, name: "For Ada", app: "Shop", platform: "android", stays: true, state, ...more });
 });
+/** What the page has said when it opened the phone. */
+const chosen = () => fetched.mock.calls.filter(([url, init]) => init?.method === "POST" && url.includes("/open")).map(([, init]) => (init!.body ? (JSON.parse(String(init!.body)) as object) : undefined));
+const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const opened = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
 
 const say = (m: object) => act(async () => Socket.all.at(-1)!.onmessage!({ data: JSON.stringify(m) }));
@@ -69,6 +74,7 @@ beforeEach(() => {
   localStorage.clear();
   window.name = "";
   state = "paused";
+  more = {};
   refused = {};
   Socket.all = [];
   fetched.mockClear();
@@ -95,6 +101,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -210,6 +217,109 @@ describe("the page of a phone", () => {
     expect(screen.getByRole("heading", { name: "The phone does not open." })).toHaveFocus();
     expect(screen.getByText(text)).toBeVisible();
     expect(screen.queryAllByRole("button", { name: "Open again" })).toHaveLength(again ? 1 : 0);
+  });
+
+  const data = { version: 7, saved_at: new Date(Date.now() - 1_000).toISOString() };
+  const before = { version: 6, saved_at: new Date(Date.now() - 86_400_000).toISOString() };
+
+  it("waits until all is saved, and then opens by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    refused["POST /open"] = [409, "saving"];
+    state = "saving";
+    begins();
+    await show();
+    expect(screen.getByText("What you did last is being saved. Then your phone opens by itself.")).toBeVisible();
+    expect(screen.getByRole("progressbar")).toBeVisible();
+    await later(9_000);
+    expect(opened(), "it only looks").toBe(1);
+    expect(screen.queryByRole("button", { name: /Open|Start/ }), "a save takes some seconds").toBeNull();
+    refused = {};
+    state = "paused";
+    await later(3_000);
+    expect(chosen()).toEqual([undefined, undefined]);
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it.each([
+    ["the save takes long", { data }, 20_000, `Open as it was ${when(data.saved_at)}`],
+    ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, `Open as it was ${when(data.saved_at)}`],
+    ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, "Start it fresh"],
+  ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, button) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    refused["POST /open"] = [409, "saving"];
+    state = "saving";
+    const until = new Date(Date.now() + 1_000).toISOString();
+    more = { ...part, saves_until: until };
+    begins();
+    await show();
+    await later(ms);
+    expect(screen.getByRole("button", { name: button })).toHaveAccessibleDescription(
+      `We wait for the Mac at the longest until ${clock(until)}. If you open the phone now, everything that the Mac has not saved yet is lost.`,
+    );
+    refused = {};
+    await press(button);
+    expect(chosen()).toEqual([undefined, { now: true }]);
+    expect(Socket.all).toHaveLength(1);
+    await later(9_000);
+    expect(opened(), "it is open, and nothing asks any more").toBe(2);
+  });
+
+  it("asks what to do when the phone does not start with what was saved last", async () => {
+    refused["POST /open"] = [409, "data_unreadable"];
+    more = { data, before, trouble: "unreadable" };
+    begins();
+    await show();
+    expect(screen.getByRole("heading", { name: "For Ada does not start with what was saved last." })).toHaveFocus();
+    expect(screen.getByText(/Anything you did after that is lost then/)).toBeVisible();
+    await press("Try once more");
+    expect(chosen().at(-1)).toEqual({ version: 7 });
+    refused = {};
+    await press(`Open as it was ${when(before.saved_at)}`);
+    expect(chosen().at(-1)).toEqual({ version: 6 });
+    expect(Socket.all).toHaveLength(1);
+  });
+
+  it("does not offer an older one that is not there", async () => {
+    refused["POST /open"] = [409, "data_unreadable"];
+    more = { data, trouble: "unreadable" };
+    begins();
+    await show();
+    expect(screen.getByText(/there is nothing older/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Open as it was/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try once more" })).toBeEnabled();
+  });
+
+  it("says after the end what is saved, as soon as that is known", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    more = { keeps_data: true, data: before };
+    begins();
+    await show();
+    await picture();
+    state = "saving";
+    await say({ t: "demo", ...demo, state: "ended", reason: "moving" });
+    expect(screen.getByRole("heading", { name: "The Mac of your phone gets an update." })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("What you did in it is being saved.");
+    state = "paused";
+    more = { keeps_data: true, data };
+    await later(3_000);
+    expect(screen.getByRole("status")).toHaveTextContent(`Saved ${when(data.saved_at)}. It opens as you left it.`);
+    const asked = fetched.mock.calls.length;
+    await later(9_000);
+    expect(fetched.mock.calls.length, "then it asks no more").toBe(asked);
+  });
+
+  it.each<[Partial<Phone>, string]>([
+    [{ keeps_data: true }, "It uses no tokens then. What you did in it is saved."],
+    [{ keeps_data: false }, "It uses no tokens then. What you do in it is not saved: each time you open it, its app starts fresh."],
+    [{ stays: false }, "It uses no tokens then. It is temporary, so it is gone then."],
+  ])("says before the pause what becomes of it: %j", async (part, words) => {
+    more = part;
+    begins();
+    await show();
+    await picture();
+    await press("Menu");
+    await press("Pause the phone");
+    expect(screen.getByText(words)).toBeInTheDocument();
   });
 
   it("says when somebody else's window has taken it, and takes it back", async () => {

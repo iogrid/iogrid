@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
-import { bringBack, listPhones, NOT_KEPT, why, type Phone, type Phones } from "@/lib/phones";
+import { bringBack, listPhones, why, type Phone, type Phones } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { NewPhone } from "./new-phone";
@@ -86,6 +86,7 @@ function List({ workspace }: { workspace: string }) {
         <NewPhone
           workspace={workspace}
           platforms={all.platforms}
+          keeps={all.platforms.every((p) => all.keeps_data?.includes(p))}
           onMade={(phone) => {
             setMaking(false);
             setMade(phone.id);
@@ -99,16 +100,13 @@ function List({ workspace }: { workspace: string }) {
         </Button>
       )}
       {there.length > 0 && (
-        <>
-          <p className="text-sm text-muted-foreground">{NOT_KEPT}</p>
-          <ul aria-label="Phones" className="space-y-4">
-            {there.map((p) => (
-              <li key={p.id}>
-                <PhoneCard workspace={workspace} phone={p} credit={all.credit} isNew={p.id === made} onChanged={again} />
-              </li>
-            ))}
-          </ul>
-        </>
+        <ul aria-label="Phones" className="space-y-4">
+          {there.map((p) => (
+            <li key={p.id}>
+              <PhoneCard workspace={workspace} phone={p} credit={all.credit} isNew={p.id === made} onChanged={again} />
+            </li>
+          ))}
+        </ul>
       )}
       <p role="status" className={failed ? "text-sm text-muted-foreground" : "sr-only"}>
         {failed ? "This is not the newest state: there is no answer right now. The page keeps trying." : ""}

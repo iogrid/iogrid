@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MyPhones } from "@/app/customer/phones/my-phones";
 import { ApiError } from "@/lib/api";
-import { stopped, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+import { saved, stopped, when, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -263,6 +263,16 @@ describe("a new phone", () => {
     expect(calls("POST")).toEqual([]);
   });
 
+  it.each([
+    [["android"], "Until you delete it, with all that you do in it."],
+    [[], "Until you delete it."],
+  ] as [Phones["keeps_data"], string][])("says what stays, and on whose Mac it is: %j", async (keeps_data, words) => {
+    Object.assign(all, { platforms: ["android"], keeps_data });
+    await show();
+    expect(screen.getByText(words)).toBeVisible();
+    expect(screen.getByText(/runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your app/)).toBeVisible();
+  });
+
   it("asks for an app before all else", async () => {
     await show();
     await press("Make the phone");
@@ -377,9 +387,45 @@ describe("the tokens on a card", () => {
 describe("a phone", () => {
   const status = () => within(card()).getByRole("status").textContent;
 
-  it("says plainly that its data is not kept yet", async () => {
+  const [today, before] = [new Date(Date.now() - 1_000), new Date(Date.now() - 400 * 86_400_000)];
+  const at = `at ${today.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  const data = { version: 7, saved_at: today.toISOString() };
+  it.each<[string, Partial<Phone>, string | undefined]>([
+    ["never opened", {}, "What you do in it is saved."],
+    ["closed", { data }, `Saved ${at}. It opens as you left it.`],
+    ["open", { state: "running" }, "What you do in it is saved every five minutes, and when you pause it."],
+    ["open, and saved", { state: "running", data }, `What you do in it is saved every five minutes, and when you pause it. Saved last ${at}.`],
+    ["just closed", { state: "saving", data }, "What you did in it is being saved."],
+    ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the Mac stopped before it could save it.`],
+    ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the Mac stopped before it could save it."],
+    ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
+    ["the store was away", { trouble: "not_sent", data }, `It opens as it was ${at}. Anything you did after that is lost: it could not be saved. That was our fault.`],
+    ["does not start with it", { trouble: "unreadable", data }, `It did not start with what was saved ${at}. Open it, and choose how it goes on.`],
+    ["a Mac with an older system", { trouble: "other_system", data }, "The Mac did not fit what is saved in it. Nothing is lost. Please try again later."],
+    ["not kept", { keeps_data: false }, "What you do in it is not saved: each time you open it, its app starts fresh."],
+    ["not kept any more", { keeps_data: false, data }, "What is saved in it is safe, but we cannot reach it at the moment."],
+    ["temporary", { stays: false, keeps_data: false }, undefined],
+  ])("says what becomes of the things that he does in it: %s", async (_, part, words) => {
+    all.phones = [phone({ keeps_data: true, ...part })];
     await show();
-    expect(screen.getByText("What you do in a phone is not kept yet: each time you open it, its app starts fresh.")).toBeVisible();
+    expect(saved(all.phones[0]!)).toBe(words);
+    if (words) expect(within(card()).getByText(words)).toBeVisible();
+  });
+
+  it("names the day when that was not today", () => {
+    expect(when(before.toISOString())).toBe(
+      `on ${before.toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${before.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`,
+    );
+  });
+
+  it("can be opened while it is being saved, and says before a deletion what is gone with it", async () => {
+    all.phones = [phone({ state: "saving", keeps_data: true, data })];
+    await show();
+    expect(status()).toBe("Paused, and being saved");
+    expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
+    await press("Delete");
+    expect(screen.getByText(/After that it is gone, with its app and all that is saved in it\./)).toBeInTheDocument();
   });
 
   it.each<[Partial<Phone>, string]>([
@@ -499,13 +545,16 @@ describe("words", () => {
     const codes = [
       ...all("phones/phones.go", /Refusal\{Code: "([a-z_]+)"/g),
       ...all("phones/apps.go", /Refusal\{Code: "([a-z_]+)"/g),
+      // The others there are for a machine.
+      ...[...read("phones/data.go").split("// Refusals for the owner.")[1]!.matchAll(/Refusal\{Code: "([a-z_]+)"/g)].map((m) => m[1]!),
+      ...all("demos/demos.go", /ErrSaving += &Refusal\{"([a-z_]+)"/g),
       ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace"].filter((c) =>
         read("demos/demos.go").includes(`"${c}"`),
       ),
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(28);
+    expect(new Set(codes).size).toBe(33);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

@@ -15,6 +15,7 @@ import {
   lasts,
   pausePhone,
   renamePhone,
+  saved,
   stopped,
   why,
   type Phone,
@@ -28,6 +29,7 @@ const minutes = (n: number | bigint) => `${n.toLocaleString("en-US")} ${String(n
 
 /** What the phone does now, in one line. */
 function doesNow({ opening, last, state }: Phone): string {
+  if (state === "saving") return "Paused, and being saved";
   if (state !== "running") {
     const words = last && stopped(last.reason);
     return words && !isPause(words) ? `Paused. ${words.title}` : "Paused";
@@ -107,6 +109,7 @@ export function PhoneCard({ workspace, phone, credit, isNew, onChanged }: Props)
           <p role="status" className="mt-1 text-sm font-medium">
             {doesNow(phone)}
           </p>
+          <p className="mt-1 text-sm text-muted-foreground">{saved(phone)}</p>
         </div>
       </div>
 
@@ -156,7 +159,7 @@ export function PhoneCard({ workspace, phone, credit, isNew, onChanged }: Props)
         </h3>
         <p className="mt-2 text-muted-foreground">
           {runs && "It is open, and is closed by that. "}
-          {phone.stays ? "You can bring it back for 7 days. After that it is gone, with its app." : "It is temporary, so you cannot bring it back."}
+          {phone.stays ? `You can bring it back for 7 days. After that it is gone, with its app${phone.data ? " and all that is saved in it" : ""}.` : "It is temporary, so you cannot bring it back."}
         </p>
         <div className="mt-6 flex gap-2">
           <Button

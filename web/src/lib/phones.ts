@@ -15,13 +15,28 @@ export interface Phone {
   platform: Platform;
   /** False: it is gone after it was open once. */
   stays: boolean;
-  state: "paused" | "running" | "deleted";
+  /** saving: it is closed, and the Mac still saves what was done in it. */
+  state: "paused" | "running" | "saving" | "deleted";
   /** While it runs. */
   opening?: DemoState & { number: number; picture_at?: string };
   /** How it was closed the last time. */
   last?: { at: string; reason: string };
+  /** What is done in it is there again the next time. */
+  keeps_data?: boolean;
+  /** What is saved now, and what was saved before that. */
+  data?: Kept;
+  before?: Kept;
+  /** Why the end of the last opening is in no save, or why it did not start with what is saved. */
+  trouble?: string;
+  /** While it is saving: until then at the latest. */
+  saves_until?: string;
   /** A deleted one can be brought back until then. */
   gone_at?: string;
+}
+
+export interface Kept {
+  version: number;
+  saved_at: string;
 }
 
 /** What a phone can be made with. */
@@ -47,6 +62,8 @@ export interface PhoneCredit {
 export interface Phones {
   phones: Phone[];
   platforms: Platform[];
+  /** For these it is kept what somebody does in a phone. */
+  keeps_data?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
 }
@@ -64,9 +81,15 @@ export const renamePhone = (workspace: string, id: string, name: string) => api(
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
 export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
 export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
+export interface Choice {
+  /** Open it with this version of what is saved. */
+  version?: number;
+  /** Do not wait for the Mac that may still save. */
+  now?: boolean;
+}
 /** Opens the phone, or says how to get to the one that is open. */
-export const openPhone = (workspace: string, id: string) =>
-  api().post<DemoState & { id: string; viewer_key: string }>(of(workspace, `/${id}/open`));
+export const openPhone = (workspace: string, id: string, choice?: Choice) =>
+  api().post<DemoState & { id: string; viewer_key: string }>(of(workspace, `/${id}/open`), choice);
 
 // ---- an app from this device ----------------------------------------------
 
@@ -141,6 +164,11 @@ const REFUSED: Record<string, string> = {
   app_gone: "The app of this phone is not there any more. Make a new phone with it.",
   phone_deleted: "This phone is deleted. Bring it back first.",
   not_found: "This phone does not exist any more.",
+  saving: "What you did in this phone is still being saved. Try again in a minute.",
+  data_unavailable: "We cannot reach what is saved in this phone at the moment. It is safe. Please try again later.",
+  data_unreadable: "The phone does not start with what was saved last.",
+  no_such_version: "That is not there any more. Load this page again.",
+  too_much_kept: "There is too much saved in your phones. Delete a phone that you do not need, then try again.",
   unauthenticated: "You are signed out. Load this page again to sign in.",
 };
 
@@ -155,10 +183,7 @@ export const wasStopped = (e: unknown) => e instanceof ApiError && e.code === "s
 
 const say = (title: string, text: string, again = true): Words => ({ title, text, again });
 
-/** Said wherever somebody could think that his work is safe. It goes when a phone keeps its data. */
-export const NOT_KEPT = "What you do in a phone is not kept yet: each time you open it, its app starts fresh.";
-
-export const PAUSED = say("Your phone is paused.", `It uses no tokens now, and it is there when you want it again. ${NOT_KEPT}`);
+export const PAUSED = say("Your phone is paused.", "It uses no tokens now, and it is there when you want it again.");
 export const NO_TOKENS = say("Your tokens are used up.", "So your phone is paused. It is there again as soon as you have tokens.", false);
 
 /** For each reason with which a phone stops. */
@@ -173,17 +198,53 @@ const STOPPED: Record<string, Words> = {
   no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
   no_machine: say("No Mac was free.", "All our Macs were busy for a long time. It cost you nothing. Please try again later."),
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
+  moving: say("The Mac of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another Mac."),
 };
 export const stopped = (reason = ""): Words =>
   STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again.");
 /** He knows it, or has done it himself. */
 export const isPause = (words: Words) => words === PAUSED;
 
+// ---- what is saved ----------------------------------------------------------
+
+/** Said wherever somebody could think that his work is safe. */
+const NOT_KEPT = "What you do in it is not saved: each time you open it, its app starts fresh.";
+
+/** "14:32" */
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** "at 14:32", and with the day when that was not today. */
+export function when(iso: string): string {
+  const at = new Date(iso);
+  if (at.toDateString() === new Date().toDateString()) return `at ${clock(iso)}`;
+  return `on ${at.toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${clock(iso)}`;
+}
+
+/** What becomes of the things that somebody does in his phone, in one or two sentences. */
+export function saved({ stays, state, keeps_data, data, trouble }: Phone): string | undefined {
+  if (!stays) return undefined;
+  if (!keeps_data) return data ? "What is saved in it is safe, but we cannot reach it at the moment." : NOT_KEPT;
+  const at = data && when(data.saved_at);
+  if (state === "running") return `What you do in it is saved every five minutes, and when you pause it.${at ? ` Saved last ${at}.` : ""}`;
+  if (state === "saving") return "What you did in it is being saved.";
+  if (trouble === "unreadable" && at) return `It did not start with what was saved ${at}. Open it, and choose how it goes on.`;
+  if (trouble === "other_system") return "The Mac did not fit what is saved in it. Nothing is lost. Please try again later.";
+  if (trouble) {
+    const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did in it is lost";
+    return `${lost}: ${NOT_SAVED[trouble] ?? "it could not be saved. That was our fault."}`;
+  }
+  return at ? `Saved ${at}. It opens as you left it.` : "What you do in it is saved.";
+}
+const NOT_SAVED: Record<string, string> = {
+  cut_off: "the Mac stopped before it could save it.",
+  too_large: "there is more in it than we can save. Delete large files in it, such as downloads.",
+};
+
 /** To the owner of a phone. */
 export const OWNER: Voice = {
   ...VISITOR,
   end: "Pause the phone",
-  question: { title: "Pause the phone?", text: `It uses no tokens then. ${NOT_KEPT}`, yes: "Pause it" },
+  question: { title: "Pause the phone?", text: "It uses no tokens then.", yes: "Pause it" },
   untilWhen: (_, page) => `If you only close this ${page}, the phone goes on, and goes on using tokens.`,
   start: "Start of the phone",
   starts: "Your phone is starting",
@@ -193,6 +254,13 @@ export const OWNER: Voice = {
   ended: ({ reason }) => stopped(reason),
   unknown: PAUSED,
 };
+
+/** The same, and what pausing does to this phone. */
+export function ownerOf(phone?: Phone): Voice {
+  if (!phone) return OWNER;
+  const and = !phone.stays ? "It is temporary, so it is gone then." : phone.keeps_data ? "What you did in it is saved." : NOT_KEPT;
+  return { ...OWNER, question: { ...OWNER.question, text: `${OWNER.question.text} ${and}` } };
+}
 
 // ---- tokens ---------------------------------------------------------------
 
