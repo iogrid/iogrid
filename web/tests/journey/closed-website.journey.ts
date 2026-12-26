@@ -255,7 +255,7 @@ test("he signs out at once, and the page says so", async () => {
   const page = await (await browser.newContext({ storageState: await agent.context().storageState() })).newPage();
   await page.goto(`${grid.webUrl}/balance`);
   await page.getByRole("link", { name: /^You, / }).click();
-  await expect(page.getByText(AGENT)).toBeVisible();
+  await expect(page.getByRole("region", { name: "How you sign in" })).toContainText(AGENT);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You are signed out." })).toBeVisible();
   await expect(page).toHaveURL(/\/signed-out$/);

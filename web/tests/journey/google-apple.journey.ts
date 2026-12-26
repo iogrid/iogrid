@@ -394,7 +394,8 @@ test.describe("the page for the keys", () => {
 
     await grid.web.stop();
     await grid.web.start({ ...issuers.env, ...CLOSED, IOGRID_SIGN_IN_SETUP_BY: his });
-    expect(await sees(zoe), "somebody else").toEqual(none);
+    // At the top stands the first letter of whoever is in: compared is with what she sees of a page that is not there.
+    expect(await sees(zoe), "somebody else").toEqual(await sees(zoe, "/account/there-is-no-such-page"));
     const nobody = await newPage();
     await nobody.goto(`${grid.webUrl}${KEYS}`);
     await expect(nobody).toHaveURL(/\/beta\?callbackUrl=/); // as every page of an account, there or not
