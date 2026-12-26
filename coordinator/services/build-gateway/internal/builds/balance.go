@@ -19,6 +19,8 @@ type Balance struct {
 	// Used is what they have used of Reserved so far. It is charged when they end.
 	Used   credit.Amount `json:"used,string"`
 	Frozen bool          `json:"frozen"`
+	// Prices are for a started minute of a build, or of a phone in the browser.
+	Prices credit.Prices `json:"prices_per_minute,omitzero"`
 }
 
 // Balance returns the credit of a workspace. It goes down with each minute that a build or a
@@ -54,7 +56,7 @@ func (s *Service) Balance(ctx context.Context, workspaceID string) (Balance, err
 	used = min(used, account.Reserved) // a charge that was booked in between
 	return Balance{
 		Balance: account.Available + account.Reserved - used, Available: account.Available,
-		Reserved: account.Reserved, Used: used, Frozen: account.Frozen,
+		Reserved: account.Reserved, Used: used, Frozen: account.Frozen, Prices: account.Prices,
 	}, nil
 }
 

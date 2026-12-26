@@ -262,7 +262,7 @@ export function Demo({ buildUrl, own = false }: { buildUrl: string; own?: boolea
 }
 
 /** What the page has to say, also in the window of its own: that has nothing of the website. */
-function Room({ children }: { children: React.ReactNode }) {
+export function Room({ children }: { children: React.ReactNode }) {
   if (!isOwnWindow()) return children;
   return (
     <div data-full="wait" className="h-dvh overflow-y-auto">

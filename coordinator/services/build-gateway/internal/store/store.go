@@ -237,6 +237,10 @@ func neverOrdered(before, after builds.Status) bool {
 
 // List implements Store.
 func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, status, limit, func(b *builds.Build) bool { return b.Source != builds.SourceDevice }), nil
+}
+
+func (s *InMemory) list(workspaceID string, status builds.Status, limit int, want func(*builds.Build) bool) []*builds.Build {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]*builds.Build, 0)
@@ -244,7 +248,7 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 		if workspaceID != "" && b.WorkspaceID != workspaceID {
 			continue
 		}
-		if status != "" && b.Status != status {
+		if status != "" && b.Status != status || !want(b) {
 			continue
 		}
 		out = append(out, forList(b))
@@ -255,7 +259,14 @@ func (s *InMemory) List(_ context.Context, workspaceID string, status builds.Sta
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out
+}
+
+// ListReturned implements Store.
+func (s *InMemory) ListReturned(_ context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.list(workspaceID, builds.StatusSucceeded, limit, func(b *builds.Build) bool {
+		return b.DemoID == "" && len(b.Artifacts) > 0 && !b.Purging && b.PurgedAt == nil
+	}), nil
 }
 
 // ListOpen implements Store — every build across all workspaces the reaper has

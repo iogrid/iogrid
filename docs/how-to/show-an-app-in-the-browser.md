@@ -8,7 +8,21 @@ works and why: [ADR 0006](../adr/0006-demo-in-the-browser.md).
 An app for Android runs on an Android phone there. This page holds for it too, but for step 1 and
 [what is different](./build-an-android-app.md#show-it-in-the-browser).
 
-An answer `503 switched_off` means that demos are switched off for the moment. The website has no button for it: there is no page of a build yet (#868).
+An answer `503 switched_off` means that demos are switched off for the moment. The website has no button for a link: there is no page of a build yet (#868).
+
+## A phone of your own, without a link
+
+For yourself you need neither a build nor an API key. Sign in on the website, open **My phones**, and press **New phone**. Choose a file
+from your device: an Android app (`.apk`, for `arm64-v8a`), or, where iPhones are open for your workspace, an iPhone app for the simulator (a `.zip` that
+holds `Name.app`). An app that one of your builds has made is there to choose too. It may have 250 MB, and a file that does not fit is refused with a
+sentence that says why.
+
+**Open** shows it in a window of its own, on a mobile on the whole screen. It costs 0.5 GRID for each minute that has begun, from the moment a Mac
+works for you, and goes on until you press **Pause**, also when you close the page. The card says what you have and for how long it lasts. With nothing left
+the phone is paused by itself, and the button leads to the page where you buy tokens. A paused phone costs nothing and stays until you delete it;
+after that you can bring it back for 7 days.
+
+What you do in the phone is not kept yet: each time its app starts fresh. The rest of this page is about links for others.
 
 ## Make the link
 

@@ -1,0 +1,266 @@
+package demos
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+)
+
+// A phone that stays (package phones, ADR 0008) has a link that nobody ever sees. It says which app
+// the phone has, who pays, and that the app is kept. So each opening of such a phone is a demo like
+// every other, with the same order, lease, relay and ends, and Round needs to know nothing about
+// it. An owned link is left out wherever the maker of links counts, lists or changes his own, and it
+// never ends because of an app that does not start: its owner sees that himself, and decides.
+//
+// The phone is a row of package phones in the same database. What concerns both is done in one
+// transaction: that is what the functions called also are for.
+
+// CreateOwned makes such a link to the app that a build returned, and does also with it. KeepApp comes
+// next: until then the app is deleted with its build.
+func (s *Service) CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *Link) error) (*Link, error) {
+	if !s.on {
+		return nil, ErrOff
+	}
+	b, found, app, err := s.appOf(ctx, owner.WorkspaceID, buildID, artifact, func(*builds.Build) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	_, nobodys := newKey() // the reference is forgotten here, so nobody can start it as a visitor
+	l := &Link{ID: newID(), BuildID: b.ID, Artifact: found.Name, App: app, Platform: b.Platform}
+	expires, starts, _, _ := OwnLimits{}.stored()
+	return l, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+INSERT INTO build_gateway_demo_links (id, reference_sha256, build_id, workspace_id, made_by, artifact, app, platform, expires_at, starts_left, made_with, owned)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE) RETURNING created_at`,
+			l.ID, nobodys, b.ID, owner.WorkspaceID, owner.UserID, l.Artifact, l.App, l.Platform, expires, starts, owner.KeyName).Scan(&l.CreatedAt); err != nil {
+			return err
+		}
+		return also(tx, l)
+	})
+}
+
+// KeepApp keeps the results of a build for as long as a link needs them, and no longer. It may be
+// repeated. ErrAppGone: they are deleted already.
+func (s *Service) KeepApp(ctx context.Context, buildID string) error {
+	if err := s.keep(ctx, buildID); errors.Is(err, builds.ErrNoSuchFile) {
+		return ErrAppGone
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// StartOwned opens the phone of an owned link, and does also with the new demo. A phone that is open
+// already stays as it is: then the answer is that demo, and fresh is false. key says what the
+// viewer's key of a demo is, so that its owner gets the same one again in another browser.
+func (s *Service) StartOwned(ctx context.Context, link string, key func(demo string) string, also func(tx pgx.Tx, demo string) error) (d *Started, fresh bool, err error) {
+	if !s.on {
+		return nil, false, ErrOff
+	}
+	err = s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		// The demo is locked before the link, as everywhere (EndLink says why).
+		var id string
+		var viewer []byte
+		err := tx.QueryRow(ctx, `
+SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id, &viewer)
+		if err == nil {
+			d = &Started{ID: id, ViewerKey: key(id)}
+			if bytes.Equal(viewer, hashOf(d.ViewerKey)) {
+				return nil
+			}
+			// The setting that the keys are made from is another one now.
+			_, err = tx.Exec(ctx, `UPDATE build_gateway_demos SET viewer_key_sha256 = $2 WHERE id = $1`, id, hashOf(d.ViewerKey))
+			return err
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var workspace, who, platform string
+		var open int
+		err = tx.QueryRow(ctx, `
+SELECT workspace_id, `+person+`, platform,
+       (SELECT count(*) FROM build_gateway_demos d JOIN build_gateway_demo_links o ON o.id = d.link_id
+         WHERE d.status <> 'ended' AND o.owned AND o.workspace_id = l.workspace_id)
+  FROM build_gateway_demo_links l WHERE id = $1 AND owned AND ended_at IS NULL FOR UPDATE`, link).Scan(&workspace, &who, &platform, &open)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNoLink
+		case err != nil:
+			return err
+		case s.kits[platform] == nil:
+			return ErrOff
+		case open >= s.limits.OwnedPerSpace:
+			return ErrWorkspace
+		}
+		d, fresh = &Started{ID: newID()}, true
+		d.ViewerKey = key(d.ID)
+		if _, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256) VALUES ($1, $2, $3, $4, $5)`,
+			d.ID, link, workspace, who, hashOf(d.ViewerKey)); err != nil {
+			return err
+		}
+		return also(tx, d.ID)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if fresh {
+		s.log.Info("demo started", slog.String("demo_id", d.ID))
+	}
+	st, err := s.state(ctx, d.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	d.State = *st
+	return d, fresh, nil
+}
+
+// PauseOwned ends the demo of an owned link, if there is one, and does also in the same step. No start
+// goes on meanwhile. It works while demos are switched off, too.
+func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
+	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return s.pause(ctx, tx, link, also) })
+}
+
+// EndOwned is PauseOwned for good: the link is over, and nothing keeps the app for it any more.
+func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
+	var build string
+	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
+		if err := s.pause(ctx, tx, link, also); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND owned RETURNING build_id`, link).Scan(&build)
+	})
+	if err != nil {
+		return err
+	}
+	// The link has ended, whatever happens to the files.
+	if err := s.keep(ctx, build); err != nil && !errors.Is(err, builds.ErrNoSuchFile) {
+		s.log.Warn("the results of a build are kept too long", slog.String("build_id", build), slog.String("error", err.Error()))
+	}
+	return nil
+}
+
+func (s *Service) pause(ctx context.Context, tx pgx.Tx, link string, also func(pgx.Tx) error) error {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id)
+	if err == nil {
+		if err = s.away(ctx, tx, id); err == nil {
+			err = end(ctx, tx, id, Paused)
+		}
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return also(tx)
+}
+
+// Stand is a demo as the list of its owner shows it.
+type Stand struct {
+	State
+	// PictureAt is when it showed its first picture.
+	PictureAt *time.Time `json:"picture_at,omitempty"`
+	EndedAt   *time.Time `json:"-"`
+}
+
+// StandOf says where these demos stand, for whoever has made sure that he may know it. One that nobody
+// knows any more is left out.
+func (s *Service) StandOf(ctx context.Context, ids []string) (map[string]Stand, error) {
+	all := map[string]Stand{}
+	if len(ids) == 0 {
+		return all, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT id, status, reason, picture_at, ended_at FROM build_gateway_demos WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var d Stand
+	if _, err := pgx.ForEachRow(rows, []any{&id, &d.State.State, &d.Reason, &d.PictureAt, &d.EndedAt}, func() error {
+		all[id] = d
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for id, d := range all {
+		if d.State.State == Ended {
+			continue // how it ended is all that is to be known
+		}
+		st, err := s.state(ctx, id)
+		if errors.Is(err, ErrNoDemo) {
+			delete(all, id)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.State = *st
+		all[id] = d
+	}
+	return all, nil
+}
+
+// MostBytes is what an app may have.
+func (s *Service) MostBytes() int64 { return s.limits.App }
+
+// Shows says whether there are phones for the apps of this platform.
+func (s *Service) Shows(platform string) bool { return s.kits[platform] != nil }
+
+// Look says which app is in a file that somebody has sent from his own device, by the same rules as for a result of a
+// build, or why no phone can show it. The archive itself was checked before.
+func (s *Service) Look(ctx context.Context, platform string, f io.ReadSeeker, size int64) (string, error) {
+	if !s.Shows(platform) {
+		return "", ErrOff
+	}
+	select {
+	case s.reads <- struct{}{}:
+		defer func() { <-s.reads }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if platform == builds.PlatformAndroid {
+		return androidApp(f, size)
+	}
+	app, err := simulatorApp(f, size)
+	if errors.Is(err, errNotAnApp) {
+		return "", whyNoSimulatorApp(f, size)
+	}
+	return app, err
+}
+
+// whyNoSimulatorApp tells the app for real iPhones, which people take most often by mistake, from all other files.
+func whyNoSimulatorApp(f io.ReadSeeker, size int64) error {
+	z, err := zip.NewReader(&readerAt{r: f}, size)
+	if err != nil {
+		return ErrNoApp
+	}
+	for _, e := range z.File {
+		if strings.HasPrefix(e.Name, "Payload/") {
+			return ErrRealIPhone // the inside of an .ipa
+		}
+		if top, rest, _ := strings.Cut(e.Name, "/"); !strings.HasSuffix(top, ".app") || rest != "Info.plist" {
+			continue
+		}
+		r, err := e.Open()
+		if err != nil {
+			return ErrNoApp
+		}
+		plist, err := io.ReadAll(io.LimitReader(r, 1<<20))
+		_ = r.Close()
+		if err == nil && bytes.Contains(plist, []byte("iPhoneOS")) {
+			return ErrRealIPhone
+		}
+	}
+	return ErrNoApp
+}

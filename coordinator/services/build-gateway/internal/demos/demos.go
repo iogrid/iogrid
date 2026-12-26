@@ -67,6 +67,7 @@ const (
 	Left           Reason = "left"           // the visitor went while he was in the line, or never came
 	Idle           Reason = "idle"           // no touch and no key for as long as the maker of the link says
 	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
+	Paused         Reason = "paused"         // by the owner of a phone that stays, see owned.go
 	TimeOver       Reason = "time_over"      // it ran as long as the maker of the link lets one run
 	DeviceLost     Reason = "device_lost"    // the machine is gone, or its Mac
 	StartFailed    Reason = "start_failed"   // no picture came
@@ -119,6 +120,9 @@ var (
 	ErrLost        = &Refusal{"lost", "another pod has the demo by now"}
 	ErrSpent       = &Refusal{"key_spent", "the demo has its device already"}
 
+	// ErrRealIPhone is for a file that somebody has sent from his own device, see Look.
+	ErrRealIPhone = &Refusal{"app_for_real_iphone", "the app was built for real iPhones; a phone in the browser needs the version for the simulator"}
+
 	// For Android.
 	ErrWrongProcessor = &Refusal{"app_wrong_processor", "the app has native code, but none for arm64-v8a, the processor of the phone"}
 	ErrNeedsNewer     = &Refusal{"app_needs_newer_android", "the app needs a newer Android than 14, the one of the phone"}
@@ -133,6 +137,7 @@ type Limits struct {
 	LinksPerBuild   int
 	OpenPerSpace    int           // of a workspace, and also of a person, see person
 	Open            int           // in all, those that wait included
+	OwnedPerSpace   int           // phones of a workspace that are open, see owned.go
 	Orders          int           // at a time
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
@@ -149,7 +154,7 @@ type Limits struct {
 func (l Limits) orDefaults() Limits {
 	return Limits{
 		LinksPerBuild: cmp.Or(l.LinksPerBuild, 5), OpenPerSpace: cmp.Or(l.OpenPerSpace, 2),
-		Open: cmp.Or(l.Open, 20), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
+		Open: cmp.Or(l.Open, 20), OwnedPerSpace: cmp.Or(l.OwnedPerSpace, 50), Orders: cmp.Or(l.Orders, 1), Calls: cmp.Or(l.Calls, 4), App: cmp.Or(l.App, 250<<20),
 		WaitFor: cmp.Or(l.WaitFor, 30*time.Minute), StartWithin: cmp.Or(l.StartWithin, 15*time.Minute),
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
@@ -274,7 +279,7 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	// in hand it and a request on another pod could wait for each other.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios',
   ADD COLUMN IF NOT EXISTS idle_seconds INT, ADD COLUMN IF NOT EXISTS made_with TEXT NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS max_minutes INT`)
+  ADD COLUMN IF NOT EXISTS max_minutes INT, ADD COLUMN IF NOT EXISTS owned BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -302,7 +307,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     ended_at          TIMESTAMPTZ,
     ended_why         TEXT NOT NULL DEFAULT '', -- '': by its maker
     idle_seconds      INT,          -- NULL: a phone may stand untouched
-    max_minutes       INT           -- NULL: a phone runs as long as its owner can pay for it
+    max_minutes       INT,          -- NULL: a phone runs as long as its owner can pay for it
+    owned             BOOLEAN NOT NULL DEFAULT FALSE -- it belongs to a phone that stays: see owned.go
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 
@@ -454,7 +460,7 @@ UPDATE build_gateway_demo_links
    SET failed_starts = failed_starts + 1,
        ended_why = CASE WHEN ended_at IS NULL AND failed_starts + 1 >= $2 THEN $3 ELSE ended_why END,
        ended_at = CASE WHEN failed_starts + 1 >= $2 THEN COALESCE(ended_at, now()) ELSE ended_at END
- WHERE id = $1`, link, failedStarts, ErrNoStart.Code)
+ WHERE id = $1 AND NOT owned`, link, failedStarts, ErrNoStart.Code)
 	}
 	return err
 }

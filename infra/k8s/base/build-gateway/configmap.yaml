@@ -21,6 +21,11 @@
 # in its image (BUILD_GATEWAY_DEMO_KIT, set in the Dockerfile). A visitor and his machine look
 # for a direct way to each other, unless BUILD_GATEWAY_DEMO_DIRECT is off.
 #
+# "My phones" (docs/adr/0008-phones-that-stay.md) is on and off with the demos. Only the
+# workspaces in BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES may have an iPhone there, without it
+# the one of BUILD_GATEWAY_STATIC_WORKSPACE. BUILD_GATEWAY_DEMO_ORDERS, 1 without a value,
+# is how many phones run at once for all customers together.
+#
 # Builds for Android (docs/RUNBOOKS.md, 7.7) are off: an order for one is refused with
 # platform_off, and so is a link to a demo of such an app. `on` only when every pod of
 # build-gateway and workloads-svc is new: an older one sends such an order to a Mac as one for

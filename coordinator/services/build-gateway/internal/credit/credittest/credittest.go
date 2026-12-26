@@ -412,7 +412,7 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 // Account is builds.Credit.
 func (l *Ledger) Account(ctx context.Context, workspace string) (out credit.Account, err error) {
 	err = l.step(ctx, Account, workspace, func() error {
-		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace]}
+		out = credit.Account{Available: l.credit[workspace], Frozen: l.frozen[workspace], Prices: credit.Prices{IOS: Price, Android: Price}}
 		for _, h := range l.holds {
 			if h.Open && h.WorkspaceID == workspace {
 				out.Reserved += h.Reserved

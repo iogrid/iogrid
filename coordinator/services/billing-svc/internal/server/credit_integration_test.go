@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -90,7 +91,8 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 			map[string]any{"code": "insufficient_credit", "needed": "5000000000", "available": "0"}},
 		{"grant", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
 		{"grant, again", "POST", "/v1/credit/grants", give("20000000000"), 200, nil},
-		{"the balance", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"available": "20000000000", "reserved": "0", "frozen": false}},
+		{"the balance", "GET", "/v1/credit/accounts/" + ws, "", 200, map[string]any{"available": "20000000000", "reserved": "0", "frozen": false,
+			"prices_per_minute": map[string]any{"ios": "500000000", "android": "500000000"}}},
 		{"grant, other content", "POST", "/v1/credit/grants", give("30000000000"), 409, map[string]any{"code": "other_content"}},
 		{"grant, too large", "POST", "/v1/credit/grants", `{"id":"` + mac + `","workspace_id":"` + ws + `","amount":"100000000001","by":"op","reason":"x"}`, 403,
 			map[string]any{"code": "grant_too_large"}},
@@ -174,7 +176,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 			continue
 		}
 		for field, value := range c.says {
-			if got[field] != value {
+			if fmt.Sprintf("%#v", got[field]) != fmt.Sprintf("%#v", value) {
 				t.Errorf("%s: %s is %v, want %v", c.name, field, got[field], value)
 			}
 		}

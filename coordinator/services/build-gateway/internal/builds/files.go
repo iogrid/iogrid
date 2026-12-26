@@ -120,6 +120,7 @@ type checkedReader struct {
 	now   func() time.Time
 	hash  hash.Hash
 	want  []byte
+	size  int64 // if there is no want
 	limit int64
 	n     int64
 	// waited is how long the sender let us wait. The time that the store takes is not
@@ -142,7 +143,9 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 	switch {
 	case c.n > c.limit:
 		c.end = ErrTooLarge
-	case errors.Is(err, io.EOF) && !bytes.Equal(c.hash.Sum(nil), c.want):
+	case errors.Is(err, io.EOF) && c.want == nil && c.n != c.size:
+		c.end = ErrBrokenOff
+	case errors.Is(err, io.EOF) && c.want != nil && !bytes.Equal(c.hash.Sum(nil), c.want):
 		c.end = ErrChecksum
 	case errors.Is(err, io.EOF):
 		c.end = io.EOF
@@ -168,6 +171,9 @@ type incoming struct {
 	// sum is its SHA-256 in hex, and size what the sender says, below 0 for nothing.
 	sum  string
 	size int64
+	// sumOf takes the sum of a file whose sender says none: a browser would have to hold all of the file for that.
+	// Then size is what counts: less than that has broken off.
+	sumOf *string
 	// limit is the most that such a file may have; what is its name in a refusal.
 	limit int64
 	what  string
@@ -181,7 +187,9 @@ type incoming struct {
 // of others waiting, nor the sources.
 func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64, error) {
 	want, err := hex.DecodeString(f.sum)
-	if err != nil || len(want) != sha256.Size {
+	if f.sumOf != nil {
+		want = nil
+	} else if err != nil || len(want) != sha256.Size {
 		return 0, &ErrValidation{Field: "X-Iogrid-Sha256", Message: "must be the SHA-256 of the file in 64 hexadecimal digits"}
 	}
 	tooLarge := fmt.Errorf("%w: %s may have %s", ErrTooLarge, f.what, megabytes(f.limit))
@@ -204,6 +212,9 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 		return 0, err
 	}
 	r := &checkedReader{r: f.body, now: s.now, hash: sha256.New(), want: want, limit: f.limit}
+	if f.sumOf != nil {
+		r.size = f.size
+	}
 	err = s.storage.Put(ctx, f.key, f.contentType, r)
 	switch {
 	case errors.Is(r.end, ErrTooLarge):
@@ -236,6 +247,9 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 		if err := s.reserve(ctx, counted); err != nil {
 			s.logger.Warn("a file is counted too large", slog.String("key", f.key), slog.String("error", err.Error()))
 		}
+	}
+	if f.sumOf != nil {
+		*f.sumOf = hex.EncodeToString(r.hash.Sum(nil))
 	}
 	return r.n, nil
 }

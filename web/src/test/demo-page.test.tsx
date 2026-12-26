@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Demo } from "@/app/demo/demo";
 import type { ToServer } from "@/lib/demo/protocol";
-import { ENDING, NOT_ENDED, STILL_ENDING } from "@/lib/demo/words";
+import { VISITOR } from "@/lib/demo/voice";
 
 const REFERENCE = "r".repeat(43);
 const demo = { state: "waiting", app: "Shop", place: 2, waited_seconds: 5 };
@@ -1231,7 +1231,7 @@ describe("a demo", () => {
       expect(Socket.all[n]!.sent).toEqual([{ t: "end" }]);
       await wait(5_000); // the service hears it, and reaches neither the machine nor whoever keeps the demos
       expect(screen.queryByRole("heading", { name: "You have ended the demo." })).toBeNull();
-      expect(screen.getAllByText(STILL_ENDING)).toHaveLength(2);
+      expect(screen.getAllByText(VISITOR.ending.noMac)).toHaveLength(2);
       if (n === 1) act(() => Socket.all[1]!.onclose!({ code: 1012 })); // another pod has it now
     }
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
@@ -1245,7 +1245,7 @@ describe("a demo", () => {
     open("");
     await press("Stop waiting");
     await press("End it");
-    expect(screen.getAllByText(ENDING)).toHaveLength(2);
+    expect(screen.getAllByText(VISITOR.ending.now)).toHaveLength(2);
     expect(document.title).toMatch(/^Ending the demo/);
     for (const reload of [() => {}, () => sessionStorage.clear()]) {
       cleanup();
@@ -1253,7 +1253,7 @@ describe("a demo", () => {
       open("");
       say({ t: "demo", ...demo, state: "running" });
       expect(Socket.all.at(-1)!.sent).toEqual([{ t: "end" }]);
-      expect(screen.getAllByText(ENDING)).toHaveLength(2);
+      expect(screen.getAllByText(VISITOR.ending.now)).toHaveLength(2);
     }
     say({ t: "demo", ...demo, state: "ended", reason: "ended_by_visitor" });
     expect(localStorage.getItem("iogrid-demo")).toBeNull();
@@ -1265,9 +1265,9 @@ describe("a demo", () => {
     await press("Stop waiting");
     await press("End it");
     await act(async () => void (await vi.advanceTimersByTimeAsync(2900)));
-    expect(screen.getAllByText(ENDING), "that is no long time yet").toHaveLength(2);
+    expect(screen.getAllByText(VISITOR.ending.now), "that is no long time yet").toHaveLength(2);
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
-    expect(screen.getAllByText(NOT_ENDED)).toHaveLength(2);
+    expect(screen.getAllByText(VISITOR.ending.noService)).toHaveLength(2);
     for (let i = 0; i < 6; i++) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_000);

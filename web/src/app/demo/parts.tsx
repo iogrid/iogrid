@@ -8,8 +8,9 @@ import { Input } from "@/components/ui/input";
 import type { Progress } from "@/lib/demo/progress";
 import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
+import { useVoice } from "@/lib/demo/voice";
 import type { Route } from "@/lib/demo/ways";
-import { ENDS_BECAUSE, LEAVE_IT_OPEN, LOCKED, clock, soon, stayHere } from "@/lib/demo/words";
+import { LEAVE_IT_OPEN, LOCKED, clock, soon, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -90,7 +91,7 @@ export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) 
   // A new connection says the same again. Only an end that is much later is another one: there was credit meanwhile.
   const known = closed !== undefined && end < closed.end + 60_000 && (closed.last || !last);
   const shown = told && !known;
-  const why = ENDS_BECAUSE[reason];
+  const why = useVoice().because[reason];
   return (
     <div className={shown ? "mt-3 flex items-start gap-2 rounded-lg border border-border bg-background py-1 pl-4 pr-1 text-sm" : "sr-only"}>
       {/* It is there before it says something: only then a screen reader reads that out. Not each minute, because of the "timer". */}
@@ -205,19 +206,21 @@ export function TypeField({ tell, wanted, locked }: { tell(m: ToServer): void; w
   );
 }
 
-export function End({ text = "End the demo", className, onEnd }: { text?: string; className?: string; onEnd(): void }) {
+export function End({ text, className, onEnd }: { text?: string; className?: string; onEnd(): void }) {
+  const { end } = useVoice();
   return (
     <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
-      <Power aria-hidden="true" className="h-4 w-4" /> {text}
+      <Power aria-hidden="true" className="h-4 w-4" /> {text ?? end}
     </Button>
   );
 }
 
 /** In the notice that the phone may be away for long: whoever does not want to wait for it. */
 export function EndIt({ onClick }: { onClick(): void }) {
+  const { question } = useVoice();
   return (
     <Button variant="secondary" size="lg" className="mt-3 flex" onClick={onClick}>
-      End it
+      {question.yes}
     </Button>
   );
 }
@@ -234,6 +237,7 @@ export const Question = React.forwardRef<HTMLDialogElement, QuestionProps>(funct
   const dialog = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => dialog.current!, []);
   const title = React.useId();
+  const { question } = useVoice();
   return (
     <dialog
       ref={dialog}
@@ -242,9 +246,9 @@ export const Question = React.forwardRef<HTMLDialogElement, QuestionProps>(funct
       className="m-auto max-w-sm rounded-lg border border-border bg-background p-6 text-foreground backdrop:bg-neutral-900/60"
     >
       <h2 id={title} className="text-lg font-semibold">
-        End the demo?
+        {question.title}
       </h2>
-      <p className="mt-2 text-muted-foreground">The machine will be deleted, with everything in it. Starting again will take time.</p>
+      <p className="mt-2 text-muted-foreground">{question.text}</p>
       <div className="mt-6 flex gap-2">
         <Button
           onClick={() => {
@@ -252,7 +256,7 @@ export const Question = React.forwardRef<HTMLDialogElement, QuestionProps>(funct
             onEnd();
           }}
         >
-          End it
+          {question.yes}
         </Button>
         <Button
           variant="secondary"

@@ -460,12 +460,23 @@ func (d *CreditDeps) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := d.Ledger.Account(r.Context(), workspace)
+	var prices pricesJSON
+	if err == nil {
+		prices.IOS, prices.Android, err = d.Ledger.MinutePrices(r.Context())
+	}
 	d.answer(w, r, struct {
-		WorkspaceID uuid.UUID `json:"workspace_id"`
-		Available   int64     `json:"available,string"`
-		Reserved    int64     `json:"reserved,string"`
-		Frozen      bool      `json:"frozen"`
-	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil}, err)
+		WorkspaceID uuid.UUID  `json:"workspace_id"`
+		Available   int64      `json:"available,string"`
+		Reserved    int64      `json:"reserved,string"`
+		Frozen      bool       `json:"frozen"`
+		Prices      pricesJSON `json:"prices_per_minute"`
+	}{a.WorkspaceID, a.Available, a.Reserved, a.FrozenAt != nil, prices}, err)
+}
+
+// pricesJSON is what a minute of a build or of a phone in the browser costs now. One without a price has none.
+type pricesJSON struct {
+	IOS     int64 `json:"ios,omitempty,string"`
+	Android int64 `json:"android,omitempty,string"`
 }
 
 type accountJSON struct {

@@ -114,6 +114,7 @@ PUBLISHED = {
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",
         "/v1/builds/{id}/demo-links", "/v1/builds/{id}/demo-links/{id}", "/v1/demos", "/v1/demos/{id}", "/v1/demos/{id}/state",
+        "/v1/phones/apps/{link}", # an app from somebody's own device, with a permit for this one file (ADR 0008)
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
 }

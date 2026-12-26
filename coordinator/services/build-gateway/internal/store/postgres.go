@@ -507,7 +507,8 @@ UPDATE build_gateway_builds
 
 // List implements Store — newest-first, optionally filtered by status.
 func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.Status, limit int) ([]*builds.Build, error) {
-	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds WHERE ($1 = '' OR workspace_id = $1)`
+	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE ($1 = '' OR workspace_id = $1) AND job->>'source' IS DISTINCT FROM 'device'`
 	args := []any{workspaceID}
 	if status != "" {
 		q += ` AND status = $2`
@@ -518,6 +519,15 @@ func (s *Postgres) List(ctx context.Context, workspaceID string, status builds.S
 		q += fmt.Sprintf(` LIMIT %d`, limit)
 	}
 	return s.query(ctx, q, args...)
+}
+
+// ListReturned implements Store.
+func (s *Postgres) ListReturned(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
+	return s.query(ctx, `
+SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+ WHERE workspace_id = $1 AND status = 'succeeded' AND job ? 'artifacts'
+   AND NOT job ?| ARRAY['demo_id', 'purging', 'purged_at']
+ ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
 
 func (s *Postgres) query(ctx context.Context, q string, args ...any) ([]*builds.Build, error) {

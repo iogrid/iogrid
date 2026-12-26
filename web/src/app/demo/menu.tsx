@@ -6,8 +6,9 @@ import { ArrowLeft, Hand, Keyboard, Maximize, Move, Pointer, RefreshCw, RotateCw
 import { isPhone } from "@/lib/demo/calls";
 import { isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
+import { useVoice } from "@/lib/demo/voice";
 import type { Route } from "@/lib/demo/ways";
-import { NOT_IN_THE_ANDROID_PHONE, untilWhen } from "@/lib/demo/words";
+import { NOT_IN_THE_ANDROID_PHONE } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { End, Status } from "./parts";
@@ -37,6 +38,7 @@ export interface MenuProps {
 /** All that one can do with the phone beside touching it. A sheet from below, over the picture. */
 export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu(props, ref) {
   const { app, state, route, android, locked, two, keys } = props;
+  const { untilWhen } = useVoice();
   const own = React.useRef<HTMLDialogElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   /** The sheet goes first: what is chosen may put the focus somewhere. */

@@ -297,6 +297,8 @@ export async function startInstallation(administrators: string[]) {
     pingFiles,
     mail,
     db,
+    /** With it one service calls another. */
+    token,
     stop: async () => {
       await stopAll();
       end();

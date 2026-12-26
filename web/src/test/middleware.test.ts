@@ -70,7 +70,7 @@ describe("the middleware of a closed website", () => {
   beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["/customer", "/provider/earnings", "/onboard", "/account/wallets", "/welcome", "/vpn/upgrade"])(
+  it.each(["/customer", "/provider/earnings", "/onboard", "/account/wallets", "/welcome", "/vpn/upgrade", `/phone/${"a".repeat(32)}`])(
     "sends a person without a session from %s to the page about the beta, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(
@@ -126,6 +126,39 @@ describe("the page of a demo", () => {
     // What the layout and Next.js get, whatever the browser has sent.
     expect(a!.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
     expect(a!.headers.get("x-middleware-request-content-security-policy")).toBe(policy);
+  });
+});
+
+describe("the page of a customer's phone", () => {
+  const PHONE = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;
+  const get = async (cookie: string) =>
+    (await middleware(
+      new NextRequest(`http://localhost:3000${PHONE}`, {
+        headers: { host: "localhost:3000", "x-forwarded-proto": "http", cookie: `${COOKIE}=${cookie}` },
+      }),
+      {} as NextFetchEvent,
+    ))!;
+
+  it("is for whoever is signed in only, and he comes back to it", async () => {
+    expect(await ask(PHONE)).toEqual({
+      passes: false,
+      leadsTo: `http://localhost:3000/account?callbackUrl=${encodeURIComponent(PHONE)}`,
+      cookies: [],
+    });
+  });
+
+  it("has the policy of a demo, and asks this website too", async () => {
+    vi.stubEnv("IOGRID_BUILD_URL", "https://build.example/");
+    const { headers } = await get(await session("identity-svc"));
+    vi.unstubAllEnvs();
+    const policy = headers.get("content-security-policy")!.split("; ");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("connect-src 'self' https://build.example wss://build.example");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(headers.get("x-middleware-request-x-nonce")).toHaveLength(24);
+    expect(headers.getSetCookie()).toEqual([]);
+    // With it the page with all phones could not find this window again.
+    expect(headers.get("cross-origin-opener-policy")).toBeNull();
   });
 });
 

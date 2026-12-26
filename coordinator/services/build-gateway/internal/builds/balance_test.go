@@ -19,13 +19,16 @@ func (e *restartEnv) balance(t *testing.T) builds.Balance {
 	return b
 }
 
+// prices are what the stand-in of billing-svc says with each balance.
+var prices = credit.Prices{IOS: credittest.Price, Android: credittest.Price}
+
 // The balance goes down by the price of a minute with every minute that a phone runs, not in the
 // steps of the slices, and it does not jump when the phone ends.
 func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e := newRestartEnv(t)
 	const have = 100 * credit.Grid
 	e.credit.Grant("ws-1", have)
-	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices}); got != want {
 		t.Fatalf("before: %+v, want %+v", got, want)
 	}
 	id := e.phone(t)
@@ -55,7 +58,7 @@ func TestBalance_GoesDownWhileAPhoneRuns(t *testing.T) {
 	e.credit.Lose(nil)
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
-	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left}); got != want {
+	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices}); got != want {
 		t.Errorf("booked: %+v, want %+v", got, want)
 	}
 }
@@ -65,7 +68,7 @@ func TestBalance_OfTheWorkspaceOnly(t *testing.T) {
 	e.credit.Grant("ws-1", 100*credit.Grid)
 	e.phone(t)
 	e.credit.Freeze("ws-2", true)
-	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || got != (builds.Balance{Frozen: true}) {
+	if got, err := e.gateway().Balance(bg, "ws-2"); err != nil || got != (builds.Balance{Frozen: true, Prices: prices}) {
 		t.Errorf("another workspace: %+v, %v", got, err)
 	}
 	e.credit.Away(true)

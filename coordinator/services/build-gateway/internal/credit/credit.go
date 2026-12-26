@@ -238,6 +238,13 @@ type Account struct {
 	// Reserved is kept back for the builds that wait or run.
 	Reserved Amount `json:"reserved,string"`
 	Frozen   bool   `json:"frozen"`
+	Prices   Prices `json:"prices_per_minute"`
+}
+
+// Prices are what a started minute costs, by the platform. 0: billing-svc does not say it.
+type Prices struct {
+	IOS     Amount `json:"ios,omitempty,string"`
+	Android Amount `json:"android,omitempty,string"`
 }
 
 // Account returns the credit of a workspace, zero for one that never had any.
