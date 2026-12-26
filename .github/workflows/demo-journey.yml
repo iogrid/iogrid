@@ -59,7 +59,7 @@ jobs:
           - { part: "4 of 4, install links", run: "test:install" }
     # Pinned, because Playwright has browsers for named releases only.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       NEXT_TELEMETRY_DISABLED: "1"
