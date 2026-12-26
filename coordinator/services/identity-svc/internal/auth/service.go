@@ -59,6 +59,9 @@ type Service struct {
 	unknown server.UnknownCallers
 	mails   sync.WaitGroup // those that leave after the answer
 
+	// Notices mails the sign-in codes. Without it nobody signs in with one.
+	Notices Notices
+
 	// SiwsChallenges persists outstanding SIWS challenges with a 5-minute
 	// TTL. Production wires the Redis-backed implementation; dev / tests
 	// fall back to an in-memory store on first use.
@@ -87,6 +90,7 @@ type Options struct {
 	BaseURL            string
 	AllowedReturnHosts []string
 	InvitedOnly        bool
+	Notices            Notices
 
 	MagicLinkTTL              time.Duration
 	RefreshTokenTTL           time.Duration
@@ -140,6 +144,7 @@ func New(o Options) *Service {
 		BaseURL:                   o.BaseURL,
 		AllowedReturnHosts:        hosts,
 		InvitedOnly:               o.InvitedOnly,
+		Notices:                   o.Notices,
 		MagicLinkTTL:              o.MagicLinkTTL,
 		RefreshTokenTTL:           o.RefreshTokenTTL,
 		StepUpTTL:                 o.StepUpTTL,

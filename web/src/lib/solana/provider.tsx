@@ -20,10 +20,12 @@
 import * as React from "react";
 import {
   ConnectionProvider,
+  WalletContext,
   WalletProvider,
+  useWallet,
 } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
-import type { Adapter } from "@solana/wallet-adapter-base";
+import { WalletReadyState, type Adapter } from "@solana/wallet-adapter-base";
 // Adapters are imported from their individual packages rather than
 // from the `@solana/wallet-adapter-wallets` umbrella because the
 // umbrella pulls every adapter — including Ledger's `usb@2.x` native
@@ -77,8 +79,26 @@ export function SolanaWalletProvider({
   return (
     <ConnectionProvider endpoint={resolvedEndpoint}>
       <WalletProvider wallets={wallets} autoConnect={autoConnect}>
-        <WalletModalProvider>{children}</WalletModalProvider>
+        <OnlyWhatOpens>
+          <WalletModalProvider>{children}</WalletModalProvider>
+        </OnlyWhatOpens>
       </WalletProvider>
     </ConnectionProvider>
   );
+}
+
+/**
+ * The adapter's list also names wallets that are not installed, and to press one of those
+ * does nothing at all. Here it has only what opens; `GetWallet` says how to get one.
+ */
+function OnlyWhatOpens({ children }: { children: React.ReactNode }) {
+  const all = useWallet();
+  const opens = {
+    ...all,
+    wallets: all.wallets.filter(
+      ({ readyState }) =>
+        readyState === WalletReadyState.Installed || readyState === WalletReadyState.Loadable,
+    ),
+  };
+  return <WalletContext.Provider value={opens}>{children}</WalletContext.Provider>;
 }

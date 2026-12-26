@@ -217,7 +217,7 @@ async function main() {
   }
 
   // ── Without the settings ──────────────────────────────────────────────────
-  const none = await serve({});
+  const none = await serve({ EMAIL_SERVER_HOST: "127.0.0.1" });
   const before = await (await fetch(`${none.base}/account`)).text();
   check("without the settings the page has the link by email and no other button", before.includes("Send magic link") && !/organization|Continue with/.test(before.replace(/<script\b.*?<\/script>/gs, "")));
   none.stop();

@@ -54,13 +54,20 @@ type payoutJSON struct {
 type earningJSON struct {
 	BuildID     string     `json:"build_id"`
 	ProviderID  uuid.UUID  `json:"provider_id"`
+	From        time.Time  `json:"from"`
+	To          time.Time  `json:"to"`
 	Minutes     int        `json:"minutes"`
+	Charged     int64      `json:"charged,string"`
 	Amount      int64      `json:"amount,string"`
 	Paid        int64      `json:"paid,string"`
+	InPayout    int64      `json:"in_payout,string"`
+	Payable     int64      `json:"payable,string"`
+	Waiting     int64      `json:"waiting,string"`
 	State       string     `json:"state"`
 	Running     bool       `json:"running"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	PayableFrom time.Time  `json:"payable_from"`
+	WaitsUntil  *time.Time `json:"waits_until,omitempty"`
 	PaidAt      *time.Time `json:"paid_at,omitempty"`
 	Signature   *string    `json:"signature,omitempty"`
 }

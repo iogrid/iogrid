@@ -62,14 +62,13 @@ The app mounts `@solana/wallet-adapter-react` once at the root layout
 Solflare, Trust, and any wallet that auto-registers via the Solana
 Wallet Standard (Backpack, Glow, etc.).
 
-Configuration:
+The list of wallets shows only those that open. For who has none,
+`src/components/wallet/get-wallet.tsx` says what a wallet is and how to get one, on a
+computer and on a phone.
 
-- `NEXT_PUBLIC_SOLANA_RPC_URL` — RPC endpoint (default mainnet-beta).
-- `NEXT_PUBLIC_GRID_MINT_ADDRESS` — SPL Token-2022 mint for $GRID
-  (**9 decimals**). The **mainnet mint is not yet deployed**; the default
-  is a pre-TGE placeholder so the build compiles and the balance widget
-  reports zero until a real mint is configured. The devnet mint is
-  `BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR`.
+Configuration: `NEXT_PUBLIC_SOLANA_RPC_URL`, the RPC endpoint that the adapter is given
+(default mainnet-beta). The pages show no balance from the chain: what an owner earned and
+was paid comes from the ledger.
 
 See `docs/BUSINESS-STRATEGY.md` §4 (Currency model — $GRID + fiat hybrid) for the planned token model.
 

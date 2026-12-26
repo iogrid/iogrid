@@ -24,6 +24,7 @@ var noSecret = map[string]string{
 	"BUILD_GATEWAY_STATIC_USER":     "the id of a user",
 	"DEMO_DEVICE_KEY":               "no setting: the name under which an order carries it, sealed",
 	"GRID_TOKEN_PROGRAM_ID":         "a public address",
+	"IOGRID_NOTICE_TOKEN_PATH":      "a file already",
 	"IOGRID_PAYOUT_KEY_PATH":        "a file already",
 	"IOGRID_PRIVATE_BETA":           "a switch",
 	"JWT_KEYPAIR_AUTOGEN":           "a switch",
