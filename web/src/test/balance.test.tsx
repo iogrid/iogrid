@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Balance } from "@/app/customer/billing/balance";
+import { Balance, useBalance } from "@/app/customer/billing/balance";
+import { History } from "@/app/customer/billing/history";
 import * as api from "@/lib/api";
 import { type ApiClient } from "@/lib/api";
 import { formatChange, formatGrid, formatPrice } from "@/lib/grid";
@@ -33,7 +34,16 @@ const running = (available: bigint, used: number) => ({
   used: String((BigInt(used) * GRID) / 2n),
   frozen: false,
 });
-const show = (sells = true, moved = "") => <Balance workspace={WORKSPACE} moved={moved} sells={sells} />;
+function Page({ sells, moved }: { sells: boolean; moved: string }) {
+  const read = useBalance(WORKSPACE, moved);
+  return (
+    <>
+      <Balance workspace={WORKSPACE} read={read} sells={sells} label="ioGrid balance 2222-2222" />
+      <History workspace={WORKSPACE} topups={[]} lines={read.balance?.books.lines ?? []} changed={() => {}} />
+    </>
+  );
+}
+const show = (sells = true, moved = "") => <Page moved={moved} sells={sells} />;
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
@@ -68,7 +78,10 @@ describe("the balance", () => {
     );
     render(show());
     expect(await screen.findByTestId("available")).toHaveTextContent("49.5 GRID");
-    expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 99 minutes of an iPhone build or an iPhone in the browser.");
+    expect(screen.getByTestId("balance")).toHaveTextContent(
+      "Enough for 99 minutes of an iPhone in your browser or of an iPhone build.",
+    );
+    expect(screen.getByTestId("sign")).toHaveTextContent("ioGrid balance 2222-2222");
     expect(screen.queryByTestId("held")).toBeNull();
     const lines = screen.getAllByTestId("line");
     for (const [i, name, amount] of [
@@ -88,7 +101,8 @@ describe("the balance", () => {
     expect(lines[7]).not.toHaveTextContent("test");
     expect(screen.queryByTestId("low")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "#buy");
+    expect(screen.getByRole("link", { name: "Open a phone" })).toHaveAttribute("href", `/customer/phones?workspace=${WORKSPACE}`);
+    expect(screen.queryByRole("link", { name: "Buy tokens" })).toBeNull();
   });
 
   it("goes down by itself while a phone runs", async () => {
@@ -124,23 +138,49 @@ describe("the balance", () => {
     }
   });
 
-  it("warns when little is left, and says when nothing can be used", async () => {
-    books.mockResolvedValue(balance({ available: "1000000000", low: true }));
-    const first = render(show(false));
-    expect(await screen.findByTestId("low")).toHaveTextContent("Only a little is left.");
-    expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 2 minutes");
-    expect(screen.queryByRole("link")).toBeNull(); // nothing is sold here
+  it("warns only while something runs that soon has no tokens left", async () => {
+    // A small first purchase, nothing runs: what he has and for how long, and no warning.
+    books.mockResolvedValue(balance({ available: "10000000000", low: true }));
+    const first = render(show());
+    expect(await screen.findByTestId("available")).toHaveTextContent("10 GRID");
+    expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 20 minutes");
+    expect(screen.queryByTestId("low")).toBeNull();
     first.unmount();
 
-    books.mockResolvedValue(balance({ available: "1000000000", reserved: "30000000000", low: true }));
-    const second = render(show());
-    expect(await screen.findByTestId("low")).toHaveTextContent("Little of it is free for something new.");
-    second.unmount();
+    // A phone runs with everything he has. Then it is nearly over.
+    for (const [has, says] of [
+      ["15000000000", null],
+      ["14500000000", "Your tokens are enough for 29 minutes more."],
+      ["500000000", "Your tokens are enough for 1 minute more."],
+      ["400000000", "Your tokens are nearly used up."],
+    ] as const) {
+      books.mockResolvedValue(balance({ available: "0", reserved: has, low: true }));
+      const { unmount } = render(show());
+      await screen.findByTestId("available");
+      if (says) {
+        expect(screen.getByTestId("low")).toHaveTextContent(`${says} A phone is paused when they are used up`);
+        expect(screen.getByTestId("low").querySelector("a")).toHaveAttribute("href", "#buy");
+      } else {
+        expect(screen.queryByTestId("low")).toBeNull();
+      }
+      unmount();
+    }
+
+    // Too little for one minute, and nothing is sold here: no way that leads nowhere.
+    books.mockResolvedValue(balance({ available: "400000000", low: true }));
+    const nothing = render(show(false));
+    expect(await screen.findByTestId("available")).toHaveTextContent("0.4 GRID");
+    expect(screen.queryByRole("link")).toBeNull();
+    nothing.unmount();
+  });
+
+  it("says when nothing can be used", async () => {
 
     books.mockResolvedValue(balance({ frozen: true, low: true }));
     render(show());
     expect(await screen.findByRole("alert")).toHaveTextContent("These tokens cannot be used right now");
     expect(screen.queryByTestId("low")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("shows less than nothing after a payment was given back", async () => {
@@ -156,6 +196,7 @@ describe("the balance", () => {
     render(show());
     expect(await screen.findByTestId("available")).toHaveTextContent("0 GRID");
     expect(screen.getByTestId("balance")).toHaveTextContent("There are no tokens here yet.");
+    expect(screen.getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "#buy");
     expect(screen.queryByTestId("low")).toBeNull();
     expect(screen.queryByRole("list")).toBeNull();
   });

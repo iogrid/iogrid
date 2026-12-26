@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 export interface SectionNavItem {
   href: string;
   label: string;
+  /** Stands under this heading, together with the ones beside it that have the same. */
+  group?: string;
 }
 
 export function PersonaSidebar({
@@ -41,13 +43,16 @@ export function PersonaSidebar({
         </p>
       </div>
       <ul className="flex flex-1 flex-wrap gap-1 p-2 md:flex-col md:flex-nowrap md:p-3">
-        {items.map((it) => {
+        {items.map((it, i) => {
           const isActive =
             pathname === it.href ||
             (it.href !== "/" + title.toLowerCase() &&
               pathname.startsWith(it.href + "/"));
           return (
             <li key={it.href}>
+              {it.group && it.group !== items[i - 1]?.group ? (
+                <p className="hidden px-3 pb-1 pt-4 text-xs text-muted-foreground md:block">{it.group}</p>
+              ) : null}
               <Link
                 href={link(it.href)}
                 aria-current={isActive ? "page" : undefined}

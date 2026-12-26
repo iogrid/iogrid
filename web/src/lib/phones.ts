@@ -274,7 +274,7 @@ export function ownerOf(phone?: Phone): Voice {
 const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0n);
 
 /** Fewer minutes than this are little. */
-const LITTLE = 30n;
+export const LITTLE = 30n;
 
 /** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
 export function lasts(credit: PhoneCredit | undefined, platform: Platform): { price: string; minutes: bigint; none: boolean; little: boolean } | undefined {

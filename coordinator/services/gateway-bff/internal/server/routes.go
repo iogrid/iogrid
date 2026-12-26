@@ -273,6 +273,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// owner or admin of the workspace.
 				r.Get("/billing/topups", api.TopUps)
 				r.Post("/billing/topups", api.BuyTopUp)
+				r.Post("/billing/topups/{id}/cancel", api.CancelTopUp)
 				// The prepaid credit that builds and phones draw on (ADR 0004).
 				r.Get("/credit", api.CustomerCredit)
 				// The links that install the app of a build on an iPhone (ADR 0005).
