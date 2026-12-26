@@ -94,8 +94,7 @@ func TestChoicesInSaveBetween(t *testing.T) {
 	}
 	taps(o)
 	o.phone.Has(writes, "sudo -n "+self(t)+" keep copy", "docker pause iogrid-phone")
-	for end := time.Now().Add(5 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	o.versions(1)
 	address, phoneKey := service.Open() // from here on nothing of the old machine counts
 	o.stop()
