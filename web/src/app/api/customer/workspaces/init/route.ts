@@ -9,7 +9,7 @@ import { workloadHeader } from "@/lib/workload";
  * (#232), and the one to begin with. identity-svc makes one at the first
  * sign-in; a person who has none any more gets a new one here.
  *
- *   200 {workspace_id, name, created, workspaces: [{id, name, created_at}]}
+ *   200 {person, workspace_id, name, created, workspaces: [{id, name, created_at, own?}]}
  *   503 when web has no service token, 502 when identity-svc does not answer
  */
 export async function POST() {
@@ -87,13 +87,14 @@ export async function POST() {
   if (existing.length > 0) {
     // The list starts with the newest. An invitation to somebody else's
     // workspace must not move a person out of their own.
-    const w =
-      existing.findLast((w) => w.owner_user_id === userId) ?? existing[0]!;
+    const own = existing.findLast((w) => w.owner_user_id === userId);
+    const w = own ?? existing[0]!;
     return NextResponse.json({
+      person: userId,
       workspace_id: w.id,
       name: w.name,
       created: false,
-      workspaces: existing.map(shown).reverse(),
+      workspaces: existing.map((w) => shown(w, w === own)).reverse(),
     });
   }
 
@@ -127,19 +128,22 @@ export async function POST() {
   }
   const created = (await createRes.json()) as Workspace;
   return NextResponse.json({
+    person: userId,
     workspace_id: created.id,
     name: created.name,
     created: true,
-    workspaces: [shown(created)],
+    workspaces: [shown(created, true)],
   });
 }
 
 type Workspace = { id: string; name: string; created_at?: string };
 
-const shown = ({ id, name, created_at }: Workspace): Workspace => ({
+/** `own`: it is the first one that belongs to the person, and what he earns is added there. */
+const shown = ({ id, name, created_at }: Workspace, own: boolean) => ({
   id,
   name,
   created_at,
+  ...(own && { own }),
 });
 
 async function safeText(res: Response): Promise<string> {

@@ -9,6 +9,7 @@ export const metadata: Metadata = {
 // Not /provider/schedule: what is saved there reaches no machine yet.
 const ITEMS = [
   { href: "/provider",          label: "Overview" },
+  { href: "/customer/billing",  label: "Wallet" },
   { href: "/provider/earnings", label: "Earnings" },
   { href: "/provider/audit",    label: "Transparency" },
 ];

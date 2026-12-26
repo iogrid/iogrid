@@ -99,7 +99,7 @@ describe("how long the tokens last", () => {
   ])("%d minutes are %s", (minutes, words) => expect(howLong(minutes)).toBe(words));
 
   it("is what the service counts with both prices, never the balance through one of them", () => {
-    expect(enough(credit(100), "android", fresh)).toBe("You have 100 GRID, enough for 6 days without a pause.");
+    expect(enough(credit(100), "android", fresh)).toBe("You have 100 GRID for phones, enough for 6 days without a pause.");
     expect(lasts(credit(100), "android", fresh)).toMatchObject({ price: grid(0.5), minutes: 9_020n, none: false, little: false });
   });
   it("has the price of the next minute, so that a little is enough for a phone whose first minutes are over", () => {
@@ -114,7 +114,7 @@ describe("how long the tokens last", () => {
     const two = [phone({ state: "running" }), phone({ id: "b".repeat(32), state: "running" })];
     const sum = { phones: 2, price_per_minute: grid(0.51), minutes: 45 };
     expect(together(two, credit(10), sum)).toEqual({
-      text: "Two phones are open: together 0.51 GRID a minute now. You have 10 GRID, enough for 45 minutes.",
+      text: "Two phones are open: together 0.51 GRID a minute now. You have 10 GRID for phones, enough for 45 minutes.",
       little: false,
     });
     expect(together(two, credit(10), { ...sum, minutes: 12 })?.little).toBe(true);
@@ -176,19 +176,19 @@ describe("the page with all phones", () => {
   it("says the price before a phone is opened, and what keeping it costs", async () => {
     const card = await show({ phones: [phone({ keeps_data: true, cost: { ...fresh, storage_per_day: grid(0.1), storage_gb: 1 } })], together: null });
     expect(card).toHaveTextContent(
-      "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 100 GRID, enough for 6 days without a pause.",
+      "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 6 days without a pause.",
     );
     expect(card).toHaveTextContent("Keeping what is saved in it costs 0.1 GRID a day for 1 GB, also while it is paused.");
     expect(screen.getByRole("button", { name: "Open" })).toHaveAccessibleDescription(/^0\.5 GRID a minute for the first 20 minutes/);
   });
   it("lets him open a phone on its low price with less than a first minute costs", async () => {
     const card = await show({ phones: [phone({ cost: { ...begun(0), minutes: 40 } })], credit: credit(0.4) });
-    expect(card).toHaveTextContent("You have 0.4 GRID, enough for 40 minutes.");
+    expect(card).toHaveTextContent("You have 0.4 GRID for phones, enough for 40 minutes.");
     expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
   });
   it("still says the one price of an older service", async () => {
     const card = await show({ phones: [phone()] });
-    expect(card).toHaveTextContent("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
+    expect(card).toHaveTextContent("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
   });
 });
 
