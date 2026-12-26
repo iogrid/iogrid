@@ -1,15 +1,12 @@
-/**
- * Where the parts lead. The outside is being rebuilt: until `/help`, `/prices`, `/today` and `/in`
- * are there, these four name the pages of today, which lead on afterwards.
- */
+/** Where the parts lead. */
 export const PLACES = {
   home: "/home",
   macs: "/macs",
   phones: "/phones",
   balance: "/balance",
   you: "/you",
-  help: "/status",
-  prices: "/pricing",
-  today: "/docs",
-  signIn: "/account",
+  help: "/help",
+  prices: "/prices",
+  today: "/today",
+  signIn: "/in",
 } as const;

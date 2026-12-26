@@ -167,7 +167,7 @@ and so does the one that the installer took the identity from.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -181,7 +181,9 @@ already it opens nothing and asks nothing.
 
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
-   from that version.
+   from that version. All that needs a Mac is one order to ioGrid
+   (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`; a commit that is not on `main` is not ordered. To see
+   before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
    names by its checksum), a
@@ -191,7 +193,7 @@ already it opens nothing and asks nothing.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
    `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
-   `mac-release.yml` with the version and the step `package`: it adds `iogrid-unsigned.pkg` and,
+   `mac-release.yml` with the version and the step `package`: a Mac of ioGrid makes the package, and the step adds `iogrid-unsigned.pkg` and,
    beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
    signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
@@ -204,6 +206,10 @@ already it opens nothing and asks nothing.
    has accepted is not sent twice.
    The step `try` does the same and stops before the package is installed and published. The
    package with its ticket is then the result `mac-package` of the run, for a week.
+
+   `try` and `publish` need a Mac of GitHub. When it has none ("The job was not acquired by Runner
+   of type hosted"), press "Re-run failed jobs" at that run: what is done stays done, and a package that
+   Apple has accepted is not sent again.
 
    All steps are red without the variable `APPLE_TEAM_ID` of the repository, the team at Apple
    that has to have signed it. They run from `main` only, with the scripts on `main`, so a fault in
@@ -222,7 +228,8 @@ the website does not run into that. No key that signs for a Mac is in GitHub, an
 
 ## Tests
 
-`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS and `test/e2e.ps1` on Windows,
+`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub for a pull request and
+for `main`, of ioGrid for a release) and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments

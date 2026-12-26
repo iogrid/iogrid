@@ -6,15 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { programHasSwitches } from "@/lib/hosts";
 import ProvidersPage from "@/app/providers/page";
 import MacsPage from "@/app/(mine)/macs/page";
+import GetsPage from "@/app/(mine)/macs/new/gets/page";
+import SmallPage from "@/app/(mine)/macs/new/small/page";
 import TermsPage from "@/app/terms/page";
 
 type Shell = { children: ReactNode };
 vi.mock("@/components/layout/frame", () => ({ Page: ({ children }: Shell) => <>{children}</> }));
 vi.mock("@/lib/signed-in", () => ({ signedIn: async () => ({ email: "person@example.com" }) }));
-vi.mock("@/components/marketing/marketing-shell", () => ({ MarketingShell: ({ children }: Shell) => <>{children}</> }));
-vi.mock("@/app/provider/overview", () => ({
-  ProvideOverview: ({ switches }: { switches: boolean }) => <p>the overview: {String(switches)}</p>,
-}));
+vi.mock("@/components/macs/macs", () => ({ Macs: ({ switches }: { switches: boolean }) => <p>my Macs: {String(switches)}</p> }));
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 
 const SETTING = "IOGRID_PROGRAM_HAS_SWITCHES";
 
@@ -47,7 +47,9 @@ it.each([["", "2026-12-26"], ["true", "2026-12-27"]])("the terms have one date w
 describe.each<[string, () => ReactNode | Promise<ReactNode>, string, string]>([
   ["/providers", ProvidersPage, "passes on customers' internet traffic as long as the program runs", "unless you switch that on"],
   ["/terms", TermsPage, "passes on customer traffic as long as the iogrid program on it runs", "Only what you have switched on yourself"],
-  ["/macs", MacsPage, "the overview: false", "the overview: true"],
+  ["/macs", MacsPage, "my Macs: false", "my Macs: true"],
+  ["/macs/new/gets", GetsPage, "passes on customers' internet traffic as long as the program runs", "What you do not switch on never runs"],
+  ["/macs/new/small", SmallPage, "passes on customers' internet traffic as long as the program runs", "Its turn comes with the VPN"],
 ])("%s", (_, page, before, now) => {
   const text = async (value: string) => {
     vi.stubEnv(SETTING, value);

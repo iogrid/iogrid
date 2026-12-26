@@ -6,6 +6,7 @@ import { type ComponentProps, type FormEvent, type ReactNode, useId, useState } 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LARGEST_FILE, NOT_THE_FILE } from "@/lib/apple-file";
+import { door } from "@/lib/door";
 import { formatWhen } from "@/lib/format";
 
 /** When it was stored; without a time an operator has done it. */
@@ -28,7 +29,7 @@ const HERE = "/account/sign-in-keys";
 
 export function SignInAgain() {
   return (
-    <Button type="button" onClick={() => signOut({ callbackUrl: `/account?callbackUrl=${encodeURIComponent(HERE)}` })}>
+    <Button type="button" onClick={() => signOut({ callbackUrl: door(HERE) })}>
       Sign in again
     </Button>
   );

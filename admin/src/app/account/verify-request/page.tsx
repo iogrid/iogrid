@@ -5,7 +5,7 @@ export const metadata = { title: "Check your mail" };
 /**
  * After somebody has asked for a sign-in link: the same for every address. A mail
  * may not leave, and nobody may see here for which address that is, so the page
- * promises none. web/ and admin/ have the same copy.
+ * promises none. The website says the same at /in.
  */
 export default function VerifyRequestPage() {
   return (

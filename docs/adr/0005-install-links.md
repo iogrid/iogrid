@@ -357,7 +357,7 @@ larger one the wait gets longer, up to the 45 seconds. Only the entry could end 
 
 `/install/b` and `/install/i` on the website are one page with two headings. What stands before the
 answer is the same for everybody, with the status `200` and without a redirect: also while the rest of the
-website leads to `/beta`, and for a messenger that fetches a preview.
+website leads to `/in`, and for a messenger that fetches a preview.
 
 - **It only looks.** It asks `POST /v1/install-links/lookup` and never `POST /v1/installs`. So neither a
   reload nor a curious person uses the link up.

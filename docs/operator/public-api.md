@@ -91,7 +91,13 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+
+`POST /api/v1/ask` and `/tell-me` take a mail address and what its owner wants: an invitation, or one
+mail on the day something opens. Anybody can type any address, so the answer is the same for all, a
+row proves nothing, and nothing is mailed. identity-svc counts: 30 an hour for a caller (the limit
+of the sign-in links), 20 for a mailbox, 500 new ones in all. The operators read the list
+([Closed website](../RUNBOOKS.md#closed-website)).
 
 `POST /api/v1/wallet-proofs` takes the proof that a Ping wallet has signed an ask of ours: at most
 4 KB, 60 for a caller in 10 minutes and 10 for an ask in a minute, on each replica. billing-svc
@@ -166,6 +172,7 @@ else. Handlers are in
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
 | `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
+| `POST /provide/machines/{id}/pause` | provider id, `on` true or false | providers-svc keeps it only for the owner of the machine (`SetPaused`), anybody else gets 404. The machine gets nothing new until he takes it back; what runs goes to its end. It ends no pause that somebody has made at the machine itself, and no stop by ioGrid |
 | `POST /provide/machines/{id}/program` | provider id, a version or `always` | providers-svc keeps it only for the owner of the machine (`ProgramWanted`), anybody else gets 404. The machine takes only a version that ioGrid wants there, signed and newer than its own |
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |

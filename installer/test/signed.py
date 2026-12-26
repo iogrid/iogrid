@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The way of a signed package to everybody: installer/macos/signed.sh, and mac-release.yml in
-.github/workflows around it. No Mac, no network, no key of anybody: gh and Apple's tools are
-stand-ins, and the certificates are made here. git, openssl and jq are real.
+.github/workflows around it, and before that who builds for a Mac in installer-ci.yml. No Mac,
+no network, no key of anybody: gh and Apple's tools are stand-ins, and the certificates are made
+here. git, openssl and jq are real.
 Usage: signed.py. Needs PyYAML."""
 
 import base64
@@ -16,6 +17,7 @@ import tarfile
 import tempfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -227,7 +229,7 @@ class Release:
         scripts.mkdir()
         for file in ("scripts/postinstall", "../install.sh", "launchagents/io.iogrid.statusbar.plist"):
             shutil.copy(macos / file, scripts)
-        words = [self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
+        words = [self.commit, self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
         order = subprocess.run([sys.executable, macos / "order.py", *words], cwd=macos, capture_output=True, text=True)
         assert order.returncode == 0, order.stderr
         lines = [line.split() for line in order.stdout.splitlines()]
@@ -249,7 +251,7 @@ class Release:
         given = self.stage / "given"  # what "notarize" gives to the workflow
         env = {"PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "STAGE": self.stage, "RUNNER_TEMP": self.temp, "RUNS": "4",
                "GITHUB_REPOSITORY": "o/r", "TEAM": TEAM, "OUT": self.out}  # fmt: skip
-        if step in ("package", "check"):
+        if step in ("order", "check"):
             env["SOURCE"] = self.source
         if step == "check":
             env["SHA256"] = self.sum
@@ -259,8 +261,9 @@ class Release:
             given.write_text("")
             env["GITHUB_OUTPUT"] = given
             env.update(APP_STORE_CONNECT_KEY_ID="KEYID", APP_STORE_CONNECT_ISSUER_ID="issuer", APP_STORE_CONNECT_PRIVATE_KEY=SECRET)
-        words = ["installer/macos/signed.sh", step, "0.1.7"]
-        done = subprocess.run(words, cwd=self.main, env={**env, **other}, capture_output=True, text=True)
+        # The Mac that makes the package has nothing but its order.
+        where, script = (self.out, "macos/signed.sh") if step == "package" else (self.main, "installer/macos/signed.sh")
+        done = subprocess.run([where / script, step, "0.1.7"], cwd=where, env={**env, **other}, capture_output=True, text=True)
         said = done.stdout + done.stderr
         calls = (self.stage / "calls").read_text()
         for secret in (SECRET, KEY, KEY.splitlines()[1]):
@@ -274,7 +277,7 @@ class Release:
 def refused(release, step, why, **env):
     code, said, calls = release.run(step, **env)
     assert code != 0 and why in said, f"expected {why!r}, got {code}: {said}"
-    kept = {"package": "", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
+    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
     assert not kept or not (release.out / kept).exists(), f"{why}: and yet {kept} goes on"
     assert step != "notarize" or not (release.stage / "given").read_text()
     assert not (release.stage / "published").exists()
@@ -282,7 +285,7 @@ def refused(release, step, why, **env):
 
 
 def makes(new):
-    """The unsigned package: the script is of main, and what it builds is the release."""
+    """The unsigned package: the script is of main, and what it builds is the release, on a Mac that has no more than the order."""
 
     def ready(built_for=TEAM):
         one = new()
@@ -297,24 +300,35 @@ def makes(new):
                     archive.add(folder / part, part)
         return one
 
-    one = ready()
+    def ordered(**other):
+        one = ready(**other)
+        code, said, _ = one.run("order")
+        assert code == 0, said
+        return one
+
+    one = ordered()
+    for file in ("install.sh", "macos/distribution.xml"):
+        assert (one.out / "release/installer" / file).read_bytes() == (one.source / "installer" / file).read_bytes(), file
+    assert (one.out / "macos/signed.sh").read_bytes() == (one.main / "installer/macos/signed.sh").read_bytes()
     code, said, calls = one.run("package")
     assert code == 0, said
-    assert f"make -C {one.source}/installer/macos package VERSION=0.1.7" in calls, calls
+    assert f"make -C {one.out}/release/installer/macos package VERSION=0.1.7 COMMIT={one.commit}" in calls, calls
+    assert "gh " not in calls and not (one.release / "iogrid-unsigned.pkg").exists()
+    code, said, _ = one.run("add")
+    assert code == 0, said
     size = (one.release / "Mac-signed.tar.gz").stat().st_size
     for name in ("iogrid.pkg", "iogrid.pkg.order"):
         assert one.get(name.replace("iogrid", "iogrid-unsigned", 1)).decode() == f"{name} around {size}"
 
     one = ready()
     git(one.source, "checkout", "-q", "-f", "origin/other")
-    calls = refused(one, "package", "is not on main")
-    assert "make" not in calls and "gh" not in calls
-    one = ready()
+    assert "gh" not in refused(one, "order", "is not on main")
+    one = ordered()
     one.tale(team="Z9Z9Z9Z9Z9")
     assert "make" not in refused(one, "package", "and not of ours")
     one.tale(entitlements="<plist/>")
     assert "make" not in refused(one, "package", "has entitlements")
-    assert "make" not in refused(ready(built_for=""), "package", "built without our number at Apple")
+    assert "make" not in refused(ordered(built_for=""), "package", "built without our number at Apple")
     print("passed: the package is made of a release that is on main")
 
 
@@ -480,19 +494,65 @@ def workflow():
             assert "release" not in step.get("run", "") and "working-directory" not in step
             assert step.get("env", {}).get("SOURCE", "${{ github.workspace }}/release") == "${{ github.workspace }}/release"
     with_key = [(name, step) for name, job in jobs.items() for step in job["steps"] if "secrets." in json.dumps(step)]
-    assert [name for name, _ in with_key] == ["notarize"], "the key is in one step alone"
-    ((_, step),) = with_key
+    assert [name for name, _ in with_key] == ["package", "notarize"], "each key is in one step alone"
+    (_, order), (_, step) = with_key
+    assert order["uses"] == "./.github/actions/ios-build" and "env" not in order
+    assert "secrets.IOGRID_API_KEY" in order["with"]["api-key"] and order["with"]["signed-by"] == ".github/our-macs.pub"
     assert set(step) == {"name", "id", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
     assert "GH_TOKEN" not in step["env"]
-    assert text.count("secrets.") == len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3
-    for step in (step for job in jobs.values() for step in job["steps"]):
+    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 4
+    for step in (step for job in jobs.values() for step in job["steps"] if step != order):
         assert re.fullmatch("actions/[a-z-]+@[0-9a-f]{40}", step.get("uses", f"actions/none@{0:040}")), step
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
     assert last["needs"] == "notarize" and last["if"] == "inputs.step == 'publish'", "a trial ends before that"
-    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[0][1]["id"] == "apple"
+    assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[1][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
+
+
+def builders():
+    """installer-ci.yml: the Macs of GitHub for a pull request and for main, one order to ioGrid for a release."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/installer-ci.yml").read_text())["jobs"]
+
+    def runs(name, event, ref):
+        says = jobs[name]["if"].removeprefix("${{").removesuffix("}}").strip()
+        says = says.replace("||", "or").replace("&&", "and").replace("!(", "not (")
+        kind = "tag" if ref.startswith("refs/tags/") else "branch"
+        return eval(says, {"github": SimpleNamespace(event_name=event, ref=ref, ref_type=kind)})
+
+    for event, ref, release in (
+        ("push", "refs/tags/provider-v0.1.7", True),
+        ("workflow_dispatch", "refs/heads/main", True),
+        ("workflow_dispatch", "refs/heads/other", False),
+        ("push", "refs/heads/main", False),
+        ("pull_request", "refs/pull/1/merge", False),
+    ):
+        assert runs("mac", event, ref) == release, f"{event} of {ref} and the key"
+        assert runs("build-mac", event, ref) != release
+        assert runs("publish", event, ref) == ref.startswith("refs/tags/")
+    assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
+    # With a job that did not run, nothing would be published; and what is red stops it.
+    assert "mac" in jobs["publish"]["needs"] and not {"build-mac", "e2e-mac", "macos-package"} & set(jobs["publish"]["needs"])
+    steps = jobs["mac"]["steps"]
+    order = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/ios-build")
+    assert any("--is-ancestor" in step.get("run", "") for step in steps[:order]), "what is not on main gets the key"
+    assert steps[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert steps[order]["with"]["signed-by"] == ".github/our-macs.pub", "whoever has built it"
+    keys = [line for line in (ROOT / ".github/our-macs.pub").read_text().splitlines() if not line.startswith("#")]
+    assert keys and all(len(base64.b64decode(key, validate=True)) == 44 for key in keys)
+
+    def gives(steps):
+        kept = [step["with"] for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
+        return {one["name"]: {Path(line).name for line in one["path"].split()} for one in kept}
+
+    # The jobs after it, and the signing service, find the same files.
+    given = gives(steps)
+    programs = {name: {name} for name in ("iogridd-darwin-arm64", "iogridd-darwin-amd64")}
+    assert given == programs | gives(jobs["macos-package"]["steps"])
+    back = {Path(line).name for line in steps[order]["with"]["results"].split()}
+    assert back == set().union(*given.values())
+    print("passed: installer-ci.yml orders the files of a release, and none for a pull request")
 
 
 def main():
@@ -513,6 +573,7 @@ def main():
         notarizes(new)
         publishes(new)
     workflow()
+    builders()
 
 
 main()

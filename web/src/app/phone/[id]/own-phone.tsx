@@ -15,6 +15,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import { usualSeconds } from "@/lib/demo/progress";
 import type { DemoState } from "@/lib/demo/protocol";
 import { Speaks, type Voice } from "@/lib/demo/voice";
+import { door } from "@/lib/door";
 import { forgetPaid, makeWish, paidFor, useArrival, useOffer, type Paid } from "@/lib/pay-and-open";
 import {
   billingOf,
@@ -111,7 +112,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
   const no = React.useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) {
       const { pathname, search } = window.location;
-      window.location.assign(`/account?${new URLSearchParams({ callbackUrl: pathname + search })}`);
+      window.location.assign(door(pathname + search));
       return;
     }
     setStage({ at: "message", words: refusedToOpen(e, known.current) });

@@ -14,7 +14,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// What an owner does with one of his machines. gateway-bff calls these two for the person who is
+// What an owner does with one of his machines. gateway-bff calls these for the person who is
 // signed in, and names him in "by". The store holds that against the owner of the machine, and a
 // machine of somebody else is one that does not exist.
 
@@ -54,6 +54,28 @@ func removeProvider(st store.Store) http.HandlerFunc {
 			return
 		}
 		answerOwner(w, r, st.RemoveProvider(r.Context(), by.String(), chi.URLParam(r, "id")))
+	}
+}
+
+// pauseProvider lets a machine take nothing new, or takes that back:
+//
+//	{"by": "<user id>", "on": true}
+//
+// What runs there goes to its end. {"on": false} ends only what {"on": true} has begun: a pause that
+// somebody has made at the machine itself goes on until he ends it there.
+func pauseProvider(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			By string `json:"by"`
+			On *bool  `json:"on"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		by, idErr := uuid.Parse(in.By)
+		if err != nil || idErr != nil || in.On == nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" and "on" (true or false) are needed`)
+			return
+		}
+		answerOwner(w, r, st.SetPaused(r.Context(), chi.URLParam(r, "id"), by.String(), *in.On))
 	}
 }
 

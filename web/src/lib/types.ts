@@ -330,6 +330,8 @@ export type EarningState =
 export interface EarningBuild {
   build_id: string;
   provider_id: string;
+  /** It was a phone, and no app that was built. Not from a billing-svc before December 27. */
+  phone?: boolean;
   /** When its minutes ran. This and what is optional below: not from a billing-svc before December 26. */
   from?: string;
   to?: string;
@@ -570,6 +572,8 @@ export interface MachineProgram {
   };
   /** That time is over. */
   refused: boolean;
+  /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
+  paused_at?: string;
 }
 
 export interface MacSays {

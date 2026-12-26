@@ -178,7 +178,7 @@ func settingsKeeper([]string) error {
 				return nil
 			}
 			info, err := os.Stat(d.beside("settings in memory"))
-			if err == nil && time.Since(info.ModTime()) > 900*time.Millisecond && os.Getenv("STAND_IN_SETTINGS") != "slow" {
+			if err == nil && time.Since(info.ModTime()) > 900*time.Millisecond && os.Getenv("STAND_IN_SETTINGS") == "" {
 				_ = d.writesSettings()
 			}
 		}
@@ -187,7 +187,102 @@ func settingsKeeper([]string) error {
 	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
 		time.Sleep(time.Minute)
 	}
+	if os.Getenv("STAND_IN_SETTINGS") == "forgets" {
+		return nil
+	}
 	return d.writesSettings()
+}
+
+// leftover is the keeper of settings of a phone whose launchd was killed: it writes the old ones, and makes their folder when it is not there.
+func leftover(args []string) error {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(200 * time.Microsecond) {
+		_ = errors.Join(os.MkdirAll(args[0], 0o700), os.WriteFile(filepath.Join(args[0], "look.plist"), []byte("of the phone before"), 0o600))
+	}
+	return nil
+}
+
+// hasLeft starts it, and lists it for ps.
+func (d device) hasLeft() (pid int, err error) {
+	self, err := os.Executable()
+	if err != nil {
+		return 0, err
+	}
+	left := exec.Command(self, filepath.Join(d.data, "Library/Preferences"))
+	left.Args[0] = "leftover"
+	if err := left.Start(); err != nil {
+		return 0, err
+	}
+	go func() { _ = left.Wait() }()
+	return left.Process.Pid, d.lists(left.Process.Pid, 1, runtimeRoot(os.Getenv(standInFolder))+"/usr/sbin/cfprefsd agent")
+}
+
+// saysSettings is what iOS answers for a file without its ending: what it has in its memory, for the app or a shared folder.
+func (d device) saysSettings(file string) error {
+	if has, err := os.ReadFile(d.hasRead(filepath.Base(file))); err == nil {
+		fmt.Print(string(has))
+		return nil
+	}
+	home, groups := d.containers()
+	folder, memory, answer := home, "settings in memory", os.Getenv("STAND_IN_ANSWER")
+	if name := filepath.Base(file); name != "com.example.shop" {
+		i := slices.IndexFunc(groups, func(one [2]string) bool { return one[0] == name })
+		if i < 0 {
+			return errors.New("Domain " + file + " does not exist")
+		}
+		folder, memory = groups[i][1], "settings of "+name
+		if answer != "late" {
+			answer = ""
+		}
+	}
+	if filepath.Dir(file) != filepath.Join(folder, "Library/Preferences") {
+		return errors.New("Domain " + file + " does not exist")
+	}
+	if d.settingsProgram() == 0 {
+		return errors.New("nobody has them in his memory any more")
+	}
+	switch answer {
+	case "":
+		has, err := os.ReadFile(d.beside(memory))
+		fmt.Print(string(has))
+		return err
+	case "late":
+		time.Sleep(time.Minute)
+		return nil
+	default:
+		fmt.Print(answer)
+		return nil
+	}
+}
+
+// settingsProgram is the one that has them in its memory.
+func (d device) settingsProgram() int {
+	its, _ := d.ofPhone()
+	for _, one := range its {
+		if keepsSettings(one.command) && alive(one.pid) {
+			return one.pid
+		}
+	}
+	return 0
+}
+
+// hasRead is what this program has in its memory of an app or a shared folder because somebody has asked it. The next one knows nothing of it.
+func (d device) hasRead(name string) string {
+	return d.beside(fmt.Sprintf("settings of %s in the memory of %d", name, d.settingsProgram()))
+}
+
+// isAsked: STAND_IN_ASKED are apps and shared folders whose settings somebody wants as soon as an app is in, before the data comes. They are
+// the ones of a new phone.
+func (d device) isAsked() (all error) {
+	for _, name := range strings.Fields(os.Getenv("STAND_IN_ASKED")) {
+		all = errors.Join(all, os.WriteFile(d.hasRead(name), []byte(`<plist version="1.0"><dict><key>new</key><true/></dict></plist>`), 0o600))
+	}
+	return all
+}
+
+// takesSetting is somebody who gives one to iOS, as the only one of this app or shared folder. The program that has it in its memory writes it, too.
+func (d device) takesSetting(file, key, value string) error {
+	all := fmt.Appendf(nil, `<plist version="1.0"><dict><key>%s</key><integer>%s</integer></dict></plist>`, key, value)
+	return errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(d.hasRead(filepath.Base(file)), all, 0o600), os.WriteFile(file+".plist", all, 0o600))
 }
 
 func (d device) writesSettings() error {

@@ -179,7 +179,7 @@ describe("the wallet an owner is paid to", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
     expect(signOut).toHaveBeenCalledWith({
-      callbackUrl: "/account?callbackUrl=%2Fbalance%2Fearned",
+      callbackUrl: "/in?to=%2Fbalance%2Fearned",
     });
     expect(sign).not.toHaveBeenCalled();
     expect(screen.getByText("Your earnings go to this wallet.")).toBeVisible();

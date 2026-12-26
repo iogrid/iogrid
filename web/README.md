@@ -10,18 +10,21 @@ app** at `admin.iogrid.org` and is no longer part of this codebase.
 
 | Path                 | Purpose                                              | Auth |
 | -------------------- | ---------------------------------------------------- | ---- |
-| `/`                  | Landing — brand + nav                                | no   |
-| `/account`           | Account hub (sign-in, profile, sessions)             | no   |
-| `/account/wallets`   | Solana wallet bindings (SIWS handshake)              | yes  |
-| `/provider`          | Provider dashboard (earnings, schedule, audit)       | yes  |
-| `/customer`          | Customer dashboard (workloads, billing)              | yes  |
-| `/onboard`           | Add a machine: one command, then the machine appears | yes  |
+| `/`                  | The public page                                      | no   |
+| `/prices`, `/today`  | What it costs, what works and what is not open yet   | no   |
+| `/soon/[what]`       | One thing that is not open yet, and "Tell me when"   | no   |
+| `/help`              | Questions, and how things are protected              | no   |
+| `/in`, `/ask`        | Sign in, or ask for an invitation: one door          | no   |
+| `/home`              | What somebody has here, on one page                  | yes  |
+| `/macs`, `/phones`   | His Macs, and `/macs/new` to connect one; his phones | yes  |
+| `/balance`           | What came in and went out, his wallets               | yes  |
+| `/builds`            | Keys for his tools                                   | yes  |
+| `/you`               | Who he is, where he is signed in, what we write      | yes  |
 | `/install`           | What the command does, updates, packages             | no   |
-| `/vpn`               | VPN landing                                          | no   |
-| `/token`             | $GRID token                                          | no   |
 
-`/provider`, `/customer` and `/onboard` are gated by `src/middleware.ts`
-(`PROTECTED_PREFIXES`); unauthenticated hits redirect to `/account`. The
+What needs a sign-in is gated by `src/middleware.ts` (`PROTECTED_PREFIXES`);
+unauthenticated hits redirect to `/in?to=…`. Old addresses lead on
+(`next.config.ts`). The
 merged-identity contract — single user = both provider and customer —
 lives in the coordinator; the JWT only carries the user id.
 

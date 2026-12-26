@@ -54,6 +54,8 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 		"POST /api/v1/webhooks/offramp/{providerName}": true, // billing-svc checks the partner's signature
 		"POST /api/v1/webhooks/ping":                   true, // billing-svc checks Ping's signature, then asks Ping
 		"GET /api/v1/payments/{id}":                    true, // the two ids of an order, which nobody can guess, are the credential
+		"POST /api/v1/ask":                             true, // somebody without an invitation asks for one
+		"POST /api/v1/tell-me":                         true, // or wants to hear when something opens
 		"POST /api/v1/wallet-proofs":                   true, // billing-svc checks the proof, and it becomes nobody's wallet before a login says yes
 	}
 	bff, n := startBFF("s3cret"), 0

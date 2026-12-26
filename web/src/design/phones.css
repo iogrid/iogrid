@@ -383,16 +383,16 @@
   .ph1 .cbox {
     margin-bottom: auto;
   }
-  .cost {
+  .cbox .cost {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0 0.5rem;
   }
-  .cost .num {
+  .cbox .cost .num {
     font-size: clamp(4rem, 9vw, 7.75rem);
   }
-  .ph1.turned .cost .num {
+  .ph1.turned .cbox .cost .num {
     font-size: 3.875rem;
   }
   .ctl {

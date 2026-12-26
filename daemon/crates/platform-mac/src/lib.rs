@@ -72,6 +72,11 @@ pub const fn is_supported() -> bool {
 /// Used by the iOS-build workload runner (Tart requires Sequoia or newer)
 /// and by the supervisor's eligible-workload-types advertisement.
 pub fn macos_major_version() -> Option<u32> {
+    macos_version()?.split('.').next()?.parse().ok()
+}
+
+/// The same as people know it, for example `15.6.1`.
+pub fn macos_version() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("/usr/bin/sw_vers")
@@ -81,9 +86,7 @@ pub fn macos_major_version() -> Option<u32> {
         if !out.status.success() {
             return None;
         }
-        let s = String::from_utf8_lossy(&out.stdout);
-        let first = s.trim().split('.').next()?;
-        first.parse::<u32>().ok()
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
     #[cfg(not(target_os = "macos"))]
     {

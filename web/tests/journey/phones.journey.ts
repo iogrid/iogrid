@@ -70,9 +70,9 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
 
   // He is asked who he is, and comes back to where he was going.
   await page.goto(phonesPage);
-  await page.getByLabel("Email").fill(EMAIL);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
+  await page.getByLabel("Your mail address").fill(EMAIL);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
   const link = await grid.link(EMAIL, LINK);
   await openLink(page, link);
   await expect(page).toHaveURL(phonesPage);

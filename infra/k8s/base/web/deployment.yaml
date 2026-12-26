@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T17:25:51Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T19:12:51Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) imagePullPolicy: Always belt-and-braces guarantees the
           #       node pulls the digest even when the tag string is unchanged
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:51e93c4c7b5374a851ca625693b0fd73124ec26c2ef0517839e89acb07669f20
+          image: harbor.openova.io/iogrid/web@sha256:83f96a3a7b4654fab21ff557b2ea0316add50a4c625af71e8eccfd2e3689125c
           imagePullPolicy: Always
           ports:
             - name: http
@@ -92,7 +92,7 @@ spec:
             - name: SERVICE_NAME
               value: web
             # Closed: only an address on the list can sign in, and the pages of the app
-            # lead to /beta (docs/adr/0010-invited-only.md). The same value as in
+            # lead to /in (docs/adr/0010-invited-only.md). The same value as in
             # identity-svc, which is the lock.
             - name: IOGRID_PRIVATE_BETA
               value: "true"

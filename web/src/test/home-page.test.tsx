@@ -20,7 +20,7 @@ vi.mock("@/lib/use-workspace", () => ({
   useWorkspaceLink: () => (href: string) => href,
 }));
 let at = "/home";
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => at }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => at, useRouter: () => ({}) }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 
 const grid = (n: number) => String(BigInt(Math.round(n * 1000)) * 1_000_000n);
@@ -112,7 +112,7 @@ describe("home", () => {
     expect(plate()).toHaveTextContent("100 bought + 78 earned");
     expect(plate()).toHaveTextContent("test money");
     expect(plate()).not.toHaveTextContent("on its way");
-    expect(within(comes()).getByRole("link", { name: /Mac mini is earning\./ })).toHaveAttribute("href", "/macs");
+    expect(within(comes()).getByRole("link", { name: /Mac mini is earning\./ })).toHaveAttribute("href", `/macs/${MAC}`);
     expect(comes()).toHaveTextContent("+5.95 so far");
     expect(comes()).toHaveTextContent("Somebody’s phone, 14 minutes so far.");
     expect(within(goes()).getByRole("link", { name: /My iPhone is open\./ })).toHaveAttribute("href", "/phones");
@@ -254,7 +254,7 @@ describe("home", () => {
     vi.stubGlobal("location", { ...window.location, pathname: "/home", search: "?workspace=w", assign: go });
     vi.spyOn(api, "browserApi").mockReturnValue({ get: async () => Promise.reject(new ApiError(401, "unauthenticated", "")) } as unknown as ApiClient);
     await passes(20_000);
-    expect(go).toHaveBeenCalledWith("/account?callbackUrl=%2Fhome%3Fworkspace%3Dw&error=SignedOut");
+    expect(go).toHaveBeenCalledWith("/in?to=%2Fhome%3Fworkspace%3Dw&error=SignedOut");
     expect(document.body).not.toHaveTextContent(/178|\b0 GRID/);
     vi.unstubAllGlobals();
   });
@@ -265,11 +265,13 @@ describe("what a Mac says", () => {
   it.each([
     ["ready", mac(), { cannot_build: "" }, "Mac mini is ready. Nobody needs it right now.", "Mac is ready"],
     ["silent", mac(LATE), { cannot_build: "" }, "Mac mini is silent. No sign since", "Mac is silent"],
-    ["paused by its owner", mac(), { cannot_build: "you have paused this machine" }, "Mac mini is paused. You paused it.", "Mac is paused"],
+    ["paused at the Mac itself", mac(), { cannot_build: "you have paused this machine" }, "Mac mini is paused. It was paused at the Mac itself.", "Mac is paused"],
+    ["paused on the website", mac(), { cannot_build: "you have paused this machine on the website" }, "Mac mini is paused. You paused it. It takes no work until you say so.", "Mac is paused"],
     ["getting ready", mac(), { cannot_build: "preparing: 40 of 80 GB" }, "Mac mini is getting ready. That takes an hour or more.", "Mac gets ready"],
-    ["not checked yet", mac({ buildCheck: { checked: false } }), { cannot_build: "" }, "Mac mini is being looked at.", "Mac we look at it"],
-    ["without a place for it", mac(), { cannot_build: "Xcode is missing" }, "Mac mini cannot earn yet. What it says: Xcode is missing", "Mac not yet"],
-    ["switched off for orders", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } }), undefined, "Mac mini takes no work.", "Mac is off"],
+    ["not looked at yet", mac({ buildCheck: { checked: false } }), { cannot_build: "" }, "Mac mini waits for our look.", "Mac ask us to look"],
+    ["being looked at", mac({ buildCheck: { checked: false, askedAt: "2026-12-26T08:00:00Z" } }), { cannot_build: "" }, "We look at Mac mini. You asked", "Mac we look at it"],
+    ["without a place for it", mac(), { cannot_build: "Xcode is missing" }, "Mac mini cannot work right now. It says: Xcode is missing.", "Mac not now"],
+    ["switched off for orders", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } }), undefined, "Mac mini is switched off.", "Mac is off"],
     ["too small", mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] }, hostInfo: { ...mac().hostInfo, totalMemoryMib: "8192" } }), undefined, "Mac mini is connected.", "Mac is connected"],
   ])("%s", async (_, one, said, headline, short) => {
     answers[DASHBOARD] = dashboard([one], [], said);
@@ -282,7 +284,7 @@ describe("what a Mac says", () => {
   it("earns nothing with a phone of its own owner", async () => {
     answers[DASHBOARD] = dashboard([mac()], [order({ own: true })]);
     await open();
-    expect(says(comes())).toContain("Mac mini works for you. What you order yourself earns nothing");
+    expect(says(comes())).toContain("Mac mini runs your phone. Your own phone on your own Mac: it costs you nothing, and brings nothing.");
     expect(comes()).not.toHaveTextContent("so far");
   });
 
@@ -293,6 +295,25 @@ describe("what a Mac says", () => {
     expect(within(comes()).getByRole("link", { name: "One of two Macs earns." })).toHaveAttribute("href", "/macs");
     expect(comes()).toHaveTextContent("Studio is silent.");
     expect(text(bar()[0]!)).toBe("Macs 1 of 2 earn");
+  });
+});
+
+describe("Pause", () => {
+  it("is there for the one thing that is on, and stands for both in the middle", async () => {
+    answers[PHONES] = phones(phone({ state: "paused", opening: undefined }));
+    await open();
+    fireEvent.click(within(comes()).getByRole("button", { name: "Pause Mac mini" }));
+    expect(post).toHaveBeenCalledWith(`/api/v1/provide/machines/${MAC}/pause`, { on: true });
+    expect(comes()).toHaveTextContent("Mac mini is paused.");
+    expect(within(comes()).getByRole("button", { name: "Go on Mac mini" })).toBeInTheDocument();
+    cleanup();
+    post.mockReset();
+    answers[PHONES] = phones(phone());
+    await open();
+    expect(within(comes()).queryByRole("button", { name: /Pause/ })).toBeNull();
+    fireEvent.click(within(plate()).getByRole("button", { name: "Pause all" }));
+    await passes(0);
+    expect(post.mock.calls.map(([path]) => path)).toEqual([`${PHONES}/${"a".repeat(32)}/pause?workspace_id=${OWN}`, `/api/v1/provide/machines/${MAC}/pause`]);
   });
 });
 

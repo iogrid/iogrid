@@ -8,7 +8,8 @@ import { useRouter } from "next/navigation";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { AppSign, Button, ButtonLink, Phone as Drawn, PLACES, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { phoneWindow } from "@/lib/demo/own-window";
-import { count, inOrder, isOpen } from "@/lib/home/words";
+import { count } from "@/lib/home/macs";
+import { inOrder, isOpen } from "@/lib/home/words";
 import {
   aboutOf,
   billingOf,

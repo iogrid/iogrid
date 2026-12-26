@@ -685,9 +685,9 @@ test("a link that cannot work", async ({ browser }) => {
   }
   // The answer of 404 is written into the console by the browser itself.
   expect(wrong.filter((w) => !w.includes("404"))).toEqual([]);
-  // The other pages have nothing of this one, and nothing leads to it yet.
+  // The other pages have nothing of this one, and nothing leads to it yet: the public page only draws such a link.
   const home = await page.goto(`${stage.site}/`);
   expect(home!.headers()["content-security-policy"]).toBeUndefined();
-  expect(await page.content()).not.toContain("/demo");
+  await expect(page.locator('[href*="/demo"]')).toHaveCount(0);
   await context.close();
 });

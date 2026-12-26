@@ -105,6 +105,9 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 			if strings.Contains(fmt.Sprint(build), ws) {
 				t.Errorf("a build names the customer: %v", build)
 			}
+			if build["phone"] != false {
+				t.Errorf("a build of an app is no phone: %v", build)
+			}
 		}
 		if strings.Join(ids, " ") != want || page["more"] != false {
 			t.Errorf("builds%s: %v, want %q", query, page, want)
@@ -160,6 +163,9 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 		var lines []string
 		for _, b := range page["builds"].([]any) {
 			b := b.(map[string]any)
+			if b["phone"] != true {
+				t.Errorf("a hold that grows is a phone: %v", b)
+			}
 			lines = append(lines, fmt.Sprintf("%v %v %v %v %v %v", b["build_id"] == phone, b["minutes"], b["amount"], b["paid"], b["state"], b["running"]))
 			if fmt.Sprintf("%.0f", b["minutes"].(float64)*500_000_000) != b["charged"] || b["from"] == nil || b["to"] == nil {
 				t.Errorf("half a GRID for each minute, from when to when: %v", b)
