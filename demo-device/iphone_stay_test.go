@@ -33,9 +33,9 @@ type visitOnMac struct {
 // newIPhones is the service, with short times for iPhones, too.
 func newIPhones(t *testing.T) *depot.Service {
 	quickly(t)
-	leave, short, long, down := toLeave, shortStand, longStand, toWriteDown
+	leave, short, long, down, soon := toLeave, shortStand, longStand, toWriteDown, soonDown
 	toLeave = 0
-	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown = leave, short, long, down })
+	t.Cleanup(func() { toLeave, shortStand, longStand, toWriteDown, soonDown = leave, short, long, down, soon })
 	t.Setenv("STAND_IN_GROUPS", "group.shop")
 	return newPhones(t)
 }
@@ -305,7 +305,7 @@ func TestIPhoneInUse(t *testing.T) {
 	next.end()
 }
 
-// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.
+// iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing. After a stop signal, too.
 func TestIPhoneSlowSettings(t *testing.T) {
 	service := newIPhones(t)
 	service.Every = 1
@@ -315,10 +315,18 @@ func TestIPhoneSlowSettings(t *testing.T) {
 	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 	for end := time.Now().Add(10 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 	}
-	if len(service.Versions()) != 1 || !strings.Contains(o.log.String(), "the settings of the last seconds may not be in this save") {
+	const said = "the settings of the last seconds may not be in this save"
+	if len(service.Versions()) != 1 || strings.Count(o.log.String(), said) != 1 {
 		t.Errorf("%d versions", len(service.Versions()))
 	}
-	o.ends(`{"last_save":2}`)
+	soonDown = 50 * time.Millisecond
+	from := time.Now()
+	o.stop()
+	_ = o.wait()
+	if took := time.Since(from); took > 2*time.Second || strings.Count(o.log.String(), said) != 2 {
+		t.Errorf("after the stop signal it takes %v", took)
+	}
+	o.last(`{"last_save":2}`)
 }
 
 // Whoever plays does not wait for a copy that needs too long. The next one gets more time, and at last there is only the save at the end.

@@ -207,9 +207,12 @@ func move(from, to string) error {
 
 // The end of a visit, and a save in it.
 
-// toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. toWriteDown is for its
-// keeper of settings. Others in tests.
-var toLeave, toGoOff, toWriteDown = 1500 * time.Millisecond, 20 * time.Second, time.Second
+// toLeave is for an app that has left the glass to write down what it has, and toGoOff for iOS to end. It needs 4 s. Others in tests.
+var toLeave, toGoOff = 1500 * time.Millisecond, 20 * time.Second
+
+// For its keeper of settings to write them down: while the phone is used, where nobody notices, and after a stop signal. On a real Mac 0.4 s
+// were enough once, and 1 s was not two times. Others in tests.
+var toWriteDown, soonDown = 5 * time.Second, 2 * time.Second
 
 // off ends the phone so that its data can be taken: first the app leaves the glass, as when somebody lays his phone away, and then iOS
 // ends in order. Without the time for that all of it stands still for good, as that of a phone whose battery has died.
@@ -225,7 +228,7 @@ func (p *phone) off(ctx context.Context, quick bool) error {
 		}
 		p.keeps.log("the phone does not end by itself: %v", err)
 	}
-	p.writesDown(ctx)
+	p.writesDown(ctx, soonDown)
 	if _, err := p.stop(ctx); !errors.Is(err, errIsOff) {
 		return err
 	}
@@ -260,7 +263,7 @@ func (p *phone) takeInUse(ctx context.Context, file string, most int64) (keep.He
 	}()
 	var stood time.Duration
 	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func(context.Context) error) error {
-		p.writesDown(ctx)
+		p.writesDown(ctx, toWriteDown)
 		still, err := p.stop(ctx)
 		if err != nil {
 			return err
@@ -368,9 +371,9 @@ func ends(all []process, which func(command string) bool) (n int) {
 func keepsSettings(command string) bool { return strings.Contains(command, "/usr/sbin/cfprefsd") }
 
 // writesDown has it write them to the disk. It does that before it ends, and iOS starts it again as soon as an app asks for a setting.
-func (p *phone) writesDown(ctx context.Context) {
+func (p *phone) writesDown(ctx context.Context, most time.Duration) {
 	from, n := time.Now(), 0
-	ctx, cancel := context.WithTimeout(ctx, toWriteDown)
+	ctx, cancel := context.WithTimeout(ctx, most)
 	defer cancel()
 	all, err := processes(ctx)
 	if err != nil {
@@ -383,7 +386,7 @@ func (p *phone) writesDown(ctx context.Context) {
 		}
 		for err := syscall.Kill(one.pid, syscall.SIGTERM); err == nil; err = syscall.Kill(one.pid, 0) {
 			if ctx.Err() != nil {
-				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", toWriteDown)
+				p.keeps.log("the settings of the last seconds may not be in this save: iOS needs more than %v to write them down", most)
 				return
 			}
 			wait(ctx, 2*time.Millisecond)
