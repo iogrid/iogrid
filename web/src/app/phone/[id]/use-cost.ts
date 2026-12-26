@@ -84,6 +84,6 @@ function costOf(all: Phones | undefined, id: string): Cost | undefined {
     enough:
       credit?.frozen || minutes === undefined || (free && !several)
         ? undefined
-        : `enough for ${forHowLong(minutes)}${several ? `, for all ${several.phones} phones that are open` : ""}`,
+        : `enough for ${forHowLong(minutes)}${several ? `, for ${several.phones === 2 ? "both" : `all ${several.phones}`} phones that are open` : ""}`,
   };
 }

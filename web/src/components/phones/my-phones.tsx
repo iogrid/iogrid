@@ -198,7 +198,7 @@ function List({ workspace }: { workspace: string }) {
           </Button>
         ) : null}
         <Link className="txt" href={aboutOf(workspace, p.id) as Route}>
-          About it<span className="vh">: {p.name}</span>
+          About it <span className="vh">{p.name}</span>
         </Link>
       </article>
     </li>

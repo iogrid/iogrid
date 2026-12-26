@@ -54,7 +54,7 @@ async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean;
       return { network: "devnet", share: 85, earned: sum, held: none, waiting: none, payable: sum, in_payout: none, paid: none, stopped: false, payouts: [] };
     },
     "/api/v1/provide/dashboard": () => ({ has_provider: false, providers: [], macs: {}, running: [] }),
-    "/api/v1/customer/phones": () => ({ phones: [], platforms: ["ios"] }),
+    "/api/v1/customer/phones": () => ({ phones: [{ id: "a".repeat(32), name: "My iPhone", app: "Shop", platform: "ios", stays: true, state: "paused" }], platforms: ["ios"] }),
   };
   await context.route(`${web.site}/api/**`, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());

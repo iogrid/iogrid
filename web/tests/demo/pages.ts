@@ -16,8 +16,8 @@ export async function openPhone(page: Page, open = starts(page)): Promise<Page> 
   return phone;
 }
 
-/** Nothing but the app is on the screen: all else lies behind this one button. */
-export const dot = (phone: Page) => phone.getByRole("button", { name: "Menu", exact: true });
+/** All else lies behind this one button. Below a picture that leaves room for a line it is called "More". */
+export const dot = (phone: Page) => phone.getByRole("button", { name: /^(Menu|More)$/ }).filter({ visible: true });
 
 /** The lines of the open menu. */
 export const lines = (phone: Page) => phone.getByRole("dialog").locator("button[aria-describedby]").filter({ visible: true });

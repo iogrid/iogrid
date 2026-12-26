@@ -62,6 +62,7 @@ function forRealIPhone(): string {
 test("a new customer uses his own app on a phone until his GRID are used up, and pays for more", async () => {
   test.setTimeout(600_000);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  context.setDefaultTimeout(60_000);
   const wrong: string[] = [];
   context.on("weberror", (e) => wrong.push(e.error().message));
   const page = await context.newPage();
@@ -167,7 +168,7 @@ test("a new customer uses his own app on a phone until his GRID are used up, and
   await expect(card).toContainText("Open, 1 minute so far");
   const about = await context.newPage();
   await about.goto(phonesPage);
-  await about.getByRole("link", { name: "About it: My Android phone" }).click();
+  await about.getByRole("link", { name: "About it My Android phone" }).click();
   await expect(about.getByText(/^It is saved every five minutes, and when you pause it\. Last at /)).toBeVisible({ timeout: 40_000 });
   // A minute, and what is saved on it for today as soon as that is charged.
   await expect(about.getByText(/You have (1\.1|1) GRID/)).toBeVisible({ timeout: 40_000 });

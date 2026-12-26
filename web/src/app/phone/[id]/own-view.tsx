@@ -84,9 +84,7 @@ function OwnView(props: ViewProps) {
                 <Entry key={b} name={BUTTON[b].name} off={locked} onClick={chosen(() => push(b))} />
               ))}
               {whole && phone?.stays ? (
-                <li>
-                  <BringAnApp />
-                </li>
+                <BringAnApp />
               ) : null}
               <Entry name="Turn it" off={locked} onClick={chosen(turn)} />
               <li>

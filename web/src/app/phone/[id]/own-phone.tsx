@@ -377,6 +377,7 @@ function Door({ note, onOpen }: { note?: string; onOpen(): void }) {
   const { phone } = useMine();
   const name = phone?.name ?? "Your phone";
   const words = phone?.last && stopped(phone.last.reason, phone);
+  const poor = !!phone?.cost && !phone.cost.free && phone.cost.minutes === 0;
   return (
     <Told
       title={!phone ? "Your phone" : phone.last ? `${name} is paused.` : `${name} is ready to open.`}
@@ -394,9 +395,13 @@ function Door({ note, onOpen }: { note?: string; onOpen(): void }) {
         </p>
       }
     >
-      <Button aria-describedby="cost" onClick={onOpen}>
-        Open it
-      </Button>
+      {poor ? (
+        <Buys />
+      ) : (
+        <Button aria-describedby="cost" onClick={onOpen}>
+          Open it
+        </Button>
+      )}
       <AllPhones />
     </Told>
   );
@@ -465,7 +470,7 @@ function Message({ words, now, onOpen }: { words: Over; now?: Phone; onOpen(): v
   const own = useOwnWindow();
   return (
     <Told title={words.title} text={words.text} now={now && saved(now)}>
-      {none ? <Buys /> : wentWithThem(words) ? <ToBalance>Buy GRID</ToBalance> : null}
+      {none ? <Buys goesOn /> : wentWithThem(words) ? <ToBalance>Buy GRID</ToBalance> : null}
       {words.why === "payment" ? <ToBalance>Look at my balance</ToBalance> : null}
       {lacksApp(words) ? (
         <a className="btn" href={aboutIt(mine, true)} target={own ? "_blank" : undefined} rel="noopener">
@@ -483,11 +488,11 @@ function Message({ words, now, onOpen }: { words: Over; now?: Phone; onOpen(): v
   );
 }
 
-/** He pays, and it goes on. Who may not buy, and where nothing is sold, is led to the balance, which says why. */
-function Buys() {
+/** He pays, and it opens or goes on. Who may not buy, and where nothing is sold, is led to the balance, which says why. */
+function Buys({ goesOn }: { goesOn?: boolean }) {
   const { workspace, id } = useMine();
   const offer = useOffer(workspace);
-  return offer ? <BuyAndOpen workspace={workspace} id={id} offer={offer} goesOn /> : <ToBalance>Buy GRID</ToBalance>;
+  return offer ? <BuyAndOpen workspace={workspace} id={id} offer={offer} goesOn={goesOn} /> : <ToBalance>Buy GRID</ToBalance>;
 }
 
 /** Beside a phone that has a window of its own. */

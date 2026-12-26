@@ -78,6 +78,8 @@ const keep = async (page: Page, name: string) => {
 
 async function accessible(page: Page, what: string) {
   await page.mouse.move(1, 1); // a main button under the pointer is too pale, on every page of the website
+  // The colours of a page go over into one another when a phone opens or is paused.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page })
     .include("main") // the frame around it is that of the website
     .setLegacyMode()
@@ -152,7 +154,9 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       return route.fulfill({ status: 201, json: { url: `${store.url}/v1/phones/apps/${id(900)}`, permit: "a.permit" } });
     }
     if (!which) {
-      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: [kind], credit } });
+      const open = phones.filter((p) => p.state === "running").length;
+      const together = open ? { phones: open, price_per_minute: grid(open / 2), minutes: Math.floor(Number(credit.balance) / Number(grid(open / 2))) } : null;
+      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: [kind], credit, together } });
       const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, keeps_data: !body.temporary, state: "paused" };
       phones.push(made);
       return route.fulfill({ status: 201, json: made });
@@ -257,14 +261,15 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     store.slow(6 << 20);
     store.got.length = 0;
     await field(page).setInputFiles(app(24));
+    // With a slow line the click is some seconds old when all is there. Then a browser gives no second window, and it opens here.
+    await page.evaluate(() => void (window.open = () => null));
     await opens.click();
     const bar = page.getByRole("progressbar", { name: "Your app goes to ioGrid" });
     await expect.poll(async () => Number(await bar.getAttribute("aria-valuenow"))).toBeGreaterThan(30);
     expect(Number(await bar.getAttribute("aria-valuenow"))).toBeLessThan(100);
     await expect(bar, "where the button was").toBeInViewport({ ratio: 1 });
     await keep(page, `${on}-3-sending`);
-    // From there straight into the phone, without a second "Open". On a computer that may be a window of its own: not here, the
-    // click is some seconds old, and then the browser gives none.
+    // From there straight into the phone, without a second "Open".
     await expect(glass(page)).toBeVisible({ timeout: 30_000 });
     expect(store.got).toEqual([{ url: `/v1/phones/apps/${id(900)}`, permit: "Bearer a.permit", bytes: 24 << 20 }]);
     expect(new URL(page.url()).pathname).toBe(`/phone/${his.phones[0]!.id}`);
@@ -310,7 +315,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
       await dot(page).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await expect(page.getByTestId("used")).toContainText("1.5 GRID so far");
-      await expect(page.getByTestId("used")).toContainText("100 GRID left, enough for 200 minutes");
+      await expect(page.getByTestId("used")).toContainText("100 GRID left, enough for 3 hours");
       await accessible(page, "the menu");
       await keep(page, `${on}-6-menu`);
       await page.keyboard.press("Escape");
@@ -413,7 +418,7 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(glass(its)).toBeVisible();
 
     await dot(its).click();
-    await expect(its.getByTestId("used")).toContainText("6.5 GRID left, enough for 6 minutes with both open");
+    await expect(its.getByTestId("used")).toContainText("6.5 GRID left, enough for 6 minutes, for both phones that are open");
     await accessible(its, "the menu with two phones");
     await keep(its, `${on}-16-menu-of-two`);
     await its.keyboard.press("Escape");
@@ -421,7 +426,7 @@ for (const on of ["computer", "mobile"] as const) {
     const list = on === "computer" ? page : await his.context.newPage();
     await list.goto(`${web.site}/phones`);
     await expect(list.getByRole("heading", { level: 1, name: "Both phones are open." })).toBeVisible();
-    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute now. You have 6.5 GRID for phones, enough for 6 minutes.");
     await expect(list.getByText(/enough for/)).toHaveCount(1);
     await accessible(list, "two open phones");
     await keep(list, `${on}-17-two-phones`);

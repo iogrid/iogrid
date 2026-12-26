@@ -53,12 +53,16 @@ export const BUTTON: Record<PhoneButton, { name: string; line: string }> = {
 };
 
 /** Brings one more app, on the page about this phone: that opens beside it. */
-export function BringAnApp({ children }: { children?: React.ReactNode }) {
+export function BringAnApp({ line }: { line?: string }) {
   const mine = useMine();
+  const id = React.useId();
   return (
-    <a href={aboutIt(mine, true)} target="_blank" rel="noopener">
-      <span>Bring an app{children}</span>
-    </a>
+    <li className={line ? "ent" : undefined}>
+      <a href={aboutIt(mine, true)} target="_blank" rel="noopener" aria-describedby={line ? id : undefined}>
+        Bring an app
+      </a>
+      {line ? <small id={id}>{line}</small> : null}
+    </li>
   );
 }
 
@@ -135,11 +139,7 @@ export const OwnMenu = React.forwardRef<HTMLDialogElement, OwnMenuProps>(functio
               <Entry key={b} {...BUTTON[b]} off={locked} onClick={then(() => props.onButton(b))} />
             ))}
             {whole && mine?.stays ? (
-              <li>
-                <BringAnApp>
-                  <small>It is on the phone the next time you open it.</small>
-                </BringAnApp>
-              </li>
+              <BringAnApp line="It is on the phone the next time you open it." />
             ) : null}
             <Entry name="Turn it" line="Some apps stay as they are." off={locked} onClick={then(props.onTurn)} />
           </>

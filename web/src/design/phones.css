@@ -437,18 +437,18 @@
     position: relative;
     padding: 0.625rem 0;
   }
-  .quiet .ent button {
+  .quiet .ent :is(a, button) {
     min-height: 0;
   }
-  .quiet .ent button::after {
+  .quiet .ent :is(a, button)::after {
     content: "";
     position: absolute;
     inset: 0;
   }
-  .quiet .ent button:focus-visible {
+  .quiet .ent :is(a, button):focus-visible {
     outline: 0;
   }
-  .quiet .ent button:focus-visible::after {
+  .quiet .ent :is(a, button):focus-visible::after {
     outline: 3px solid var(--focus, var(--o));
     border-radius: 10px;
   }
@@ -607,6 +607,9 @@
     justify-content: space-between;
     gap: 12px;
     margin-top: 0.25rem;
+  }
+  .sheet .have1 .txt {
+    flex: none;
   }
   .sheet.menu {
     padding: 1.375rem 1.5rem calc(1.25rem + env(safe-area-inset-bottom));
