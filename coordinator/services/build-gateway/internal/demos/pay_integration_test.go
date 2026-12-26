@@ -461,6 +461,18 @@ func TestPay_BothAway(t *testing.T) {
 	}
 }
 
+// build-gateway has just started, and the phone has its pod all the time: its slices go on at once.
+func TestPay_APodHasIt(t *testing.T) {
+	e := newEnv(t)
+	_, _, order := e.payable(100, 0)
+	e.since(order, 8*time.Minute)
+	e.limits.settle = time.Hour
+	e.round()
+	if h := e.credit.Hold(order); h.ReservedMinutes <= 10 {
+		t.Errorf("after 8 minutes of 10: %+v", h)
+	}
+}
+
 // No pod of demo-gateway runs. Nobody can use the phone, and nobody says so: its end comes no nearer by that.
 func TestPay_NoPod(t *testing.T) {
 	for name, c := range map[string]struct{ credit, most int }{"the maker's limit": {100, 10}, "the credit": {12, 0}} {
