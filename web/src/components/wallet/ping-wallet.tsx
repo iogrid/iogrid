@@ -239,7 +239,7 @@ function Asked({
           <Button type="button" disabled={busy} onClick={onAgain}>
             Get a new one
           </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("")}>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
             Cancel
           </Button>
         </div>
