@@ -150,7 +150,10 @@ final status again.
 
 **The source** `GET …/assigned-workloads/{attempt}/source`: the archive, with
 `Content-Length` and `X-Iogrid-Sha256`. `Range` works, so a broken download can go
-on.
+on. A Mac may ask for it before it reports `running`: it fetches the source while the VM starts,
+which takes half a minute in which the line has nothing else to do. Up to 64 MB wait in the memory
+of the program, never in a file on the Mac; the rest of a larger one comes when the VM is there.
+The customer pays from `running` on, as before.
 
 **A result** `PUT …/assigned-workloads/{attempt}/artifacts/{name}`, with
 `X-Iogrid-Sha256`. The limit is 500 MB (setting). `201` when it is stored; sending

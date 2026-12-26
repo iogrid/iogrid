@@ -313,6 +313,7 @@ impl Mac {
             statement: Duration::from_secs(30),
             files: Duration::from_secs(60),
             measure: Duration::from_secs(20),
+            ahead: 1 << 20,
         };
         settings
     }
@@ -392,6 +393,8 @@ struct Seen {
     source: Vec<u8>,
     /// Break the first download off after so many bytes.
     source_breaks_at: Option<usize>,
+    /// The first download has nothing in it and goes on for ever.
+    source_never_ends: Option<tokio::sync::mpsc::Receiver<io::Result<Bytes>>>,
     source_answer: u16,
     source_ranges: Vec<String>,
     results: BTreeMap<String, Vec<u8>>,
@@ -606,6 +609,10 @@ async fn give_source(State(s): State<Service>, headers: HeaderMap) -> Response {
         .header("Retry-After", "0")
         .header("X-Iogrid-Sha256", sha256(&seen.source))
         .header("Content-Length", rest.len());
+    if let Some(rx) = seen.source_never_ends.take() {
+        let body = Body::new(api::Content(rx, api::Through::default()));
+        return Response::new(body);
+    }
     let body = match seen.source_breaks_at.take() {
         None => Body::from(rest),
         Some(n) => {
@@ -1590,6 +1597,85 @@ async fn a_broken_download_goes_on_where_it_stopped() {
     let _program = mac.start(RunnerKind::Tart, &service);
     assert_eq!(service.end_of(ONE).await["status"], "succeeded");
     assert_eq!(service.seen().source_ranges, ["", "bytes=100000-"]);
+}
+
+/// The machine of this Mac for a build answers from now on.
+fn answers(mac: &Mac) {
+    let vms = mac.folders("state/tart/vms");
+    let vm = vms.iter().find(|n| n.starts_with("iogridd-ios-")).unwrap();
+    mac.write(&format!("state/tart/vms/{vm}/ready"), "");
+}
+
+#[tokio::test]
+async fn the_source_comes_while_the_machine_starts() {
+    // Something that does not get small in the archive.
+    let noise = |size| {
+        let mut noise = vec![0; size];
+        getrandom::getrandom(&mut noise).unwrap();
+        noise
+    };
+    let (small, large) = (noise(600_000), noise(40 << 20));
+    // All of it, one that goes into the machine in two parts, a part of it, one that broke
+    // off before the machine was there, and none.
+    for (noise, most, breaks_at, answer, after) in [
+        (&small, 1 << 20, None, 200, None),
+        (&large, 64 << 20, None, 200, None),
+        (&small, 1, None, 200, Some("bytes=")),
+        (&small, 1 << 20, Some(100_000), 200, Some("bytes=100000-")),
+        (&small, 1 << 20, None, 503, Some("")),
+    ] {
+        let mac = Mac::new();
+        mac.write("hang-boot", "");
+        let command = format!("[ \"$(shasum < noise)\" = '{}  -' ]", sha256(noise));
+        let service = Service::new(vec![upload(ONE, &command)]).await;
+        {
+            let mut seen = service.seen();
+            seen.source = archive(&[("noise", noise)]);
+            seen.source_breaks_at = breaks_at;
+            seen.source_answer = answer;
+        }
+        let mut settings = mac.settings();
+        settings.limits.ahead = most;
+        let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+        let runs = || mac.path("calls").exists() && mac.read("calls").contains("run ");
+        wait_for("the start of the machine", runs).await;
+        wait_for("the question", || !service.seen().source_ranges.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(600)).await; // longer than the one that breaks off
+        assert_eq!(service.seen().source_ranges, [""]);
+        assert!(service.seen().statuses.is_empty(), "nobody pays for this");
+        service.seen().source_answer = 200;
+        answers(&mac);
+
+        assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+        let asked = service.seen().source_ranges.get(1).cloned();
+        assert_eq!(service.seen().source_ranges.len(), 1 + after.iter().len());
+        assert!(
+            asked.iter().zip(after).all(|(a, b)| a.starts_with(b)),
+            "{asked:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_nobody_wants_any_more_fetches_nothing_more() {
+    let mac = Mac::new();
+    mac.write("hang-boot", "");
+    let service = Service::new(vec![upload(ONE, "true")]).await;
+    let gone = {
+        let mut seen = service.seen();
+        seen.source = archive(&[("hello.txt", b"hi\n")]);
+        let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(1);
+        seen.source_never_ends = Some(rx);
+        tx
+    };
+    let _program = mac.start(RunnerKind::Tart, &service);
+    wait_for("the question", || !service.seen().source_ranges.is_empty()).await;
+    let runs = || mac.path("calls").exists() && mac.read("calls").contains("run ");
+    wait_for("the start of the machine", runs).await;
+    assert!(!gone.is_closed());
+    service.seen().active = Some(vec![]);
+    wait_for("the end of the download", || gone.is_closed()).await;
+    wait_for("the clean-up", || mac.left().is_empty()).await;
 }
 
 #[tokio::test]

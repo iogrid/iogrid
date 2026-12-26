@@ -833,13 +833,14 @@ impl Runner {
                 let mut place = None;
                 let mut end = {
                     let work = async {
+                        let ahead = build::Ahead::of(a, attempt, self.limits.ahead);
+                        let job = build::Job { a, attempt, ahead };
                         let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = &*place.insert(start.await.map_err(End::NotBegun)?);
                         let patience = self.limits.measure;
                         let steps = async {
                             self.fetch_kit(place, a, logs).await?;
-                            build::steps(place, a, attempt, logs, &mut made, measured, patience)
-                                .await
+                            build::steps(place, job, logs, &mut made, measured, patience).await
                         };
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
@@ -883,8 +884,9 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let patience = self.limits.measure;
-                        let steps =
-                            build::steps(&place, a, attempt, logs, &mut made, measured, patience);
+                        let ahead = build::Ahead::default();
+                        let job = build::Job { a, attempt, ahead };
+                        let steps = build::steps(&place, job, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };
                     until_stopped(stop, work).await

@@ -120,7 +120,8 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 [ADR 0001](../docs/adr/0001-ios-build-isolation.md).
 
 - The source, settings and secrets go into the VM over standard input, the results come
-  out as a stream. On the Mac they are in no file and in no command line.
+  out as a stream. On the Mac they are in no file and in no command line. The source is
+  fetched while the VM starts: up to 64 MB of it wait in the memory of the program.
 - The VM is deleted after success, failure, time limit and cancellation, and when the
   program ends. After a crash or a restart of the Mac, the next start does it. Only VMs
   and folders named `iogridd-ios-<attempt id>` or `iogridd-android-<attempt id>` are ever
