@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ type visitOnMac struct {
 	device
 	service *depot.Service
 	stop    func() // somebody ends the program
+	hello   map[string]any
 }
 
 // newIPhones is the service, with short times for iPhones, too.
@@ -64,7 +66,11 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 		does(o)
 	}
 	s := settings{url: "ws" + strings.TrimPrefix(o.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second}
+		work: t.TempDir(), reports: filepath.Join(o.folder, "build"), first: 2 * time.Second, whole: ofOwner}
+	ofOwner = nil
+	if s.whole != nil {
+		s.app = s.whole.apps[0].File
+	}
 	stopped, stop := context.WithCancel(context.Background())
 	var err error
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
@@ -79,7 +85,11 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 func (o *visitOnMac) opened() *visitOnMac {
 	o.t.Helper()
 	o.connected()
-	o.until("the app", isState(running))
+	for _, g := range o.until("the app", isState(running)) {
+		if g.message["t"] == "hello" {
+			o.hello = g.message
+		}
+	}
 	return o
 }
 
@@ -225,8 +235,11 @@ func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
 	if !slices.Equal(p.Groups, groups) {
 		t.Errorf("the shared folders are %q", p.Groups)
 	}
-	b := belongings{groups: groups}
-	must(t, p.Unpack(t.Context(), b.parts(filepath.Join(folder))))
+	folders := make([]string, len(groups))
+	for i := range folders {
+		folders[i] = filepath.Join(folder, fmt.Sprintf("group-%d", i+1))
+	}
+	must(t, p.Unpack(t.Context(), keep.IPhone(filepath.Join(folder, "keychain"), filepath.Join(folder, "home"), folders)))
 	must(t, filepath.WalkDir(folder, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && path != file {
 			raw, _ := os.ReadFile(path)
@@ -524,6 +537,35 @@ func TestIPhoneNeverRests(t *testing.T) {
 		t.Errorf("the setting is missing: %q", all)
 	}
 	o.ends(`{"last_save":3}`)
+}
+
+// He plays without a pause and lets go when the save begins: nothing is touched after it, and the next one has what this one may lack.
+func TestLetsGoWhenSaved(t *testing.T) {
+	service := newIPhones(t)
+	service.Every = 1
+	address, phoneKey := service.Open()
+	k, err := newStay(address, phoneKey, t.TempDir(), nil)
+	must(t, err)
+	k.log, k.rest = t.Logf, 300*time.Millisecond
+	must(t, k.Begin(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	var saves atomic.Int32
+	plays := make(chan struct{})
+	go func() {
+		defer close(plays)
+		for ; saves.Load() == 0 && ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
+			k.touched()
+		}
+	}()
+	k.inUse(ctx, func(_ context.Context, file string, _ int64) (keep.Head, error) {
+		saves.Add(1)
+		return keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, os.WriteFile(file, []byte("a package"), 0o600)
+	})
+	<-plays
+	if n := saves.Load(); n != 2 {
+		t.Errorf("%d saves", n)
+	}
 }
 
 // iOS does not write the settings down in time: the save has all the rest, and the log says what may be missing.

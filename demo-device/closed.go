@@ -358,13 +358,8 @@ func (p *phone) names(ctx context.Context, most time.Duration) (said string, err
 // nothing would tell the visitor why. The list stays for each start that follows. A prepared machine has done that already.
 func (p *phone) learn(ctx context.Context, log func(format string, args ...any)) error {
 	from := time.Now()
-	for _, o := range p.others {
-		if o.info[signFile] == nil && o.there == nil {
-			continue // else a demo with another phone has covered it, or this one just now
-		}
-		if _, err := run(ctx, time.Minute, "", "sudo", "-n", "/sbin/umount", "-f", o.folder); err != nil {
-			return fmt.Errorf("%w: %w", errOpen, err)
-		}
+	if err := p.uncover(ctx); err != nil { // a demo with another phone may have covered them, or this one just now
+		return fmt.Errorf("%w: %w", errOpen, err)
 	}
 	if err := p.begin(ctx); err != nil {
 		return err
@@ -401,6 +396,7 @@ func (d *demo) anew(ctx context.Context, p *phone, signProgram string, installed
 	if _, err := simctl(ctx, 2*time.Minute, "erase", p.udid); err != nil {
 		return "", err
 	}
+	p.apps = nil
 	if err := p.learn(ctx, d.log); err != nil {
 		return "", err
 	}
