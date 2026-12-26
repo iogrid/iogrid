@@ -76,6 +76,7 @@ const (
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // the pod with the session is gone
+	Moving         Reason = "moving"         // by an operator, before he updates or switches off its Mac (docs/RUNBOOKS.md, 7.6)
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -85,7 +86,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
 // StartFailed, and so does a maker without room, or as NoCredit one who cannot pay, within seconds.
-var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
+var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true, Moving: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
 // know that the next start will fail too.

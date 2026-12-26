@@ -172,7 +172,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	storage, limits, android := buildStorage(ctx, logger, "BUILD_GATEWAY_S3_"), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
+	storage, limits, android := buildStorage(ctx, logger), buildLimits(logger), onOff(logger, "BUILD_GATEWAY_ANDROID")
 	logger.Info("builds for Android", slog.Bool("on", android))
 	svc := builds.NewService(builds.Options{
 		Store:      st,

@@ -135,6 +135,7 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `no_credit` | the one who pays has no credit for more: his balance is used up, his workspace is frozen or his key revoked ([ADR 0004](./0004-paying-for-builds.md), section 4). The page is told about 5 minutes ahead |
 | `time_over` | only when the maker has set it for this link: so many minutes for one phone. The page is told a minute ahead |
 | `interrupted` | the pod with the session is gone, or nobody could say for a day whether there is credit |
+| `moving` | an operator ended it before he updated or switched off its Mac ([runbook 7.6](../RUNBOOKS.md#76-demos-in-the-browser)) |
 
 `build-gateway` writes the reason once; later ones change nothing. The order is cancelled in the same round and again until
 it has ended, so a failure leaves a machine running for the lease of the demo and the round after it, not longer. The link gets its start back when

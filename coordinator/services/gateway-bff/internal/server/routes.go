@@ -287,7 +287,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/phones/{id}", api.Phone)
 				r.Patch("/phones/{id}", api.RenamePhone)
 				r.Delete("/phones/{id}", api.Phone)
-				r.Post("/phones/{id}/open", api.PhoneStep("open"))
+				r.Post("/phones/{id}/open", api.OpenPhone)
 				r.Post("/phones/{id}/pause", api.PhoneStep("pause"))
 				r.Post("/phones/{id}/bring-back", api.PhoneStep("bring-back"))
 			})

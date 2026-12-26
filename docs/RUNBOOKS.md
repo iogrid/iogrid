@@ -1213,6 +1213,28 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 
 An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* the older website and `gateway-bff`. What is open goes on, and an older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
 
+**Before a Mac is updated, restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes.
+
+1. On the Mac: `iogridd pause`. It gets nothing new, and what runs goes on.
+2. In the database of `build-gateway`, with the id of the Mac. The pages say that it was for an update, and each phone is saved:
+
+   ```sql
+   UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
+     FROM build_gateway_builds b
+    WHERE b.id = d.order_id AND b.record->>'provider_id' = '<id of the Mac>' AND d.status <> 'ended';
+   ```
+
+3. Wait until this says 0. It takes about as long as an upload of the data, ten minutes at the most:
+
+   ```sql
+   SELECT count(*) FROM build_gateway_demos d JOIN build_gateway_builds b ON b.id = d.order_id
+    WHERE b.record->>'provider_id' = '<id of the Mac>' AND NOT d.order_done;
+   ```
+
+4. Update it, then `iogridd resume`.
+
+An owner who switches off his Mac without this costs his customers those minutes. They read from when on.
+
 **After an update of `demo-gateway`** the old pod stands in `Terminating` until its last phone has ended, for seven days at most. That is right: it still has demos. A visitor who loads the page again, or comes from another network, reaches the new pod, which passes him on to the old one; the owner's `GET /v1/demos` and `DELETE /v1/demos/{id}` work as before. There are never more such pods than `BUILD_GATEWAY_DEMO_ORDERS`: a pod without a phone stops at once. The machine cannot connect a second time: a phone whose machine loses its line once ends with `device_lost`. A drain of its node waits as long: ask the owners first, or accept that their phones end. `kubectl delete pod --force` ends them with `interrupted`.
 
 **What to look at:** `/metrics` of `demo-gateway` has `demo_gateway_demos`, `demo_gateway_sockets`, `demo_gateway_strangers`, `demo_gateway_demos_ended_total` by reason and `demo_gateway_pictures_total` by result. The direct way has its own: `demo_gateway_direct_tries_total` with `begun`, `direct` (the visitor sees the picture), `failed` before that and `lost` after it, and `demo_gateway_direct_pictures_total` and `demo_gateway_direct_picture_bytes_total`. `direct` divided by `begun` says for how many visitors it works; nearly none for an hour: ask the STUN servers from another net. No address is in a metric or a log. Many `device_lost` or `start_failed`: read the log of the order, `GET /v1/builds/{id}/logs` with the id from the line `demo ordered` of `build-gateway`. Many dropped pictures: visitors with slow lines, no fault here. What the visitor did or typed is nowhere.

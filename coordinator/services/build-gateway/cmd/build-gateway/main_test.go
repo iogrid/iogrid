@@ -47,7 +47,7 @@ func TestBuildStorage_HalfOfItIsNone(t *testing.T) {
 	for _, name := range []string{"BUILD_GATEWAY_S3_ENDPOINT", "BUILD_GATEWAY_S3_BUCKET"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "http://store:8333")
-			if st := buildStorage(context.Background(), slog.Default(), "BUILD_GATEWAY_S3_"); st != nil {
+			if st := buildStorage(context.Background(), slog.Default()); st != nil {
 				t.Errorf("a store: %v", st)
 			}
 		})

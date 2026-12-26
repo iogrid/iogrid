@@ -77,8 +77,6 @@ var fileForm = map[string]kind{
 	"AUDIT_POSTGRES_DSN":                 address,
 	"BUILD_GATEWAY_DISPATCH_TOKEN":       secret,
 	"BUILD_GATEWAY_PHONES_KEY":           secret,
-	"BUILD_GATEWAY_PHONES_S3_ACCESS_KEY_ID": open,
-	"BUILD_GATEWAY_PHONES_S3_SECRET_ACCESS_KEY": secret,
 	"BUILD_GATEWAY_S3_ACCESS_KEY_ID":     open,
 	"BUILD_GATEWAY_S3_SECRET_ACCESS_KEY": secret,
 	"BUILD_GATEWAY_SECRETS_KEY":          secret,

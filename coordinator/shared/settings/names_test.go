@@ -31,6 +31,7 @@ var noSecret = map[string]string{
 	"JWT_PRIVATE_KEY_PATH":          "a file already",
 	"JWT_PUBLIC_KEY_PATH":           "a file already",
 	"JWT_VERIFIER_PUBLIC_KEY_PATHS": "public keys",
+	"PHONE_KEY":                     "no setting: the name under which an order carries it, sealed",
 	"REFRESH_TOKEN_TTL":             "a duration",
 	"SERVER_PUBLIC_KEY_B64":         "a public key",
 	"TLS_KEY_PATH":                  "a file already",

@@ -34,9 +34,8 @@ import (
 //	                                 Not set: a phone stays, but its data is not kept.
 //	BUILD_GATEWAY_PHONES_DATA        the platforms whose data is kept, default android,ios; off for none.
 //	BUILD_GATEWAY_PHONES_MAX_STORED_MB
-//	                                 what is kept of all phones together, default 1000. One phone may have a quarter of it.
-//	BUILD_GATEWAY_PHONES_S3_*        a store of their own, with the names of BUILD_GATEWAY_S3_*. Without it their data lies
-//	                                 beside the files of builds, under phones/.
+//	                                 what is kept of all phones together, default 1000. One phone may have a quarter of it. It
+//	                                 lies beside the files of builds (BUILD_GATEWAY_S3_*), under phones/.
 //	BUILD_GATEWAY_DEMO_DEVICE_URL    see demos.go: a browser sends an app to the same host, and a machine the data.
 //	BUILD_GATEWAY_DEMO_PAGE_URL      see demos.go: its website is the only one whose pages may do that.
 func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, demo *demos.Service, storage s3artifact.Storage, callers *workload.Receiver) func(chi.Router) {
@@ -55,7 +54,7 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 		refuse(logger, "BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: "+err.Error())
 	}
 	o := phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger}
-	if o.Data, err = phoneData(ctx, logger, storage, h.Base); err != nil {
+	if o.Data, err = phoneData(logger, storage, h.Base); err != nil {
 		refuse(logger, err.Error())
 	}
 	s, err := phones.New(o)
@@ -86,15 +85,12 @@ func fits(ctx context.Context, s *phones.Service) error {
 }
 
 // phoneData reads the settings for the data of the phones, nil when it is not kept.
-func phoneData(ctx context.Context, logger *slog.Logger, storage s3artifact.Storage, base string) (*phones.Data, error) {
+func phoneData(logger *slog.Logger, storage s3artifact.Storage, base string) (*phones.Data, error) {
 	platforms, err := platformsOf(os.Getenv("BUILD_GATEWAY_PHONES_DATA"))
 	if err != nil {
 		return nil, fmt.Errorf("BUILD_GATEWAY_PHONES_DATA: %w", err)
 	}
 	key := os.Getenv("BUILD_GATEWAY_PHONES_KEY")
-	if own := buildStorage(ctx, logger, "BUILD_GATEWAY_PHONES_S3_"); own != nil {
-		storage = own
-	}
 	missing := ""
 	switch {
 	case len(platforms) == 0:
@@ -107,7 +103,7 @@ func phoneData(ctx context.Context, logger *slog.Logger, storage s3artifact.Stor
 		missing = "BUILD_GATEWAY_DEMO_DEVICE_URL"
 	}
 	if missing != "" {
-		logger.WarnContext(ctx, "the data of phones is not kept", "missing", missing)
+		logger.Warn("the data of phones is not kept", "missing", missing)
 		return nil, nil
 	}
 	return &phones.Data{Storage: storage, Secret: key, URL: base, Platforms: platforms, Most: numberEnv(logger, "BUILD_GATEWAY_PHONES_MAX_STORED_MB") << 20}, nil

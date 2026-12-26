@@ -20,7 +20,7 @@ import (
 //	GET    /api/v1/customer/phones/{id}?workspace_id=...
 //	PATCH  /api/v1/customer/phones/{id}?workspace_id=... {"name": "..."}
 //	DELETE /api/v1/customer/phones/{id}?workspace_id=...
-//	POST   /api/v1/customer/phones/{id}/open?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/open?workspace_id=... {"version": 7, "now": true}, or nothing
 //	POST   /api/v1/customer/phones/{id}/pause?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/bring-back?workspace_id=...
 
@@ -80,7 +80,25 @@ func (a *API) RenamePhone(w http.ResponseWriter, r *http.Request) {
 	a.onePhone(w, r, "", body)
 }
 
-// PhoneStep is one of the things that a phone can be told: open, pause or bring-back.
+// OpenPhone opens it, with the version of its data that he has chosen, and without waiting for a Mac that may still save.
+// Most choose nothing.
+func (a *API) OpenPhone(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Version int64 `json:"version,omitempty"`
+		Now     bool  `json:"now,omitempty"`
+	}
+	if r.ContentLength == 0 {
+		a.onePhone(w, r, "/open", nil)
+		return
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(in)
+	a.onePhone(w, r, "/open", body)
+}
+
+// PhoneStep is one of the things that a phone can be told: pause or bring-back.
 func (a *API) PhoneStep(step string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { a.onePhone(w, r, "/"+step, nil) }
 }

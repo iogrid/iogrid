@@ -16,20 +16,16 @@ import (
 // buildStorage connects to the object store. Without one the service still runs,
 // and refuses the builds that need it. So it does with an address and no bucket or the
 // other way round: older installations set the address when nothing read it yet. Settings
-// that cannot be right stop it. The names of all its settings begin with prefix: the phones may have a store of their own.
-func buildStorage(ctx context.Context, logger *slog.Logger, prefix string) s3artifact.Storage {
-	env := func(name string) string { return os.Getenv(prefix + name) }
+// that cannot be right stop it.
+func buildStorage(ctx context.Context, logger *slog.Logger) s3artifact.Storage {
 	cfg := s3artifact.Config{
-		Endpoint:        env("ENDPOINT"),
-		Region:          env("REGION"),
-		Bucket:          env("BUCKET"),
-		AccessKeyID:     env("ACCESS_KEY_ID"),
-		SecretAccessKey: env("SECRET_ACCESS_KEY"),
-		CAFile:          env("CA_FILE"),
+		Endpoint:        os.Getenv("BUILD_GATEWAY_S3_ENDPOINT"),
+		Region:          os.Getenv("BUILD_GATEWAY_S3_REGION"),
+		Bucket:          os.Getenv("BUILD_GATEWAY_S3_BUCKET"),
+		AccessKeyID:     os.Getenv("BUILD_GATEWAY_S3_ACCESS_KEY_ID"),
+		SecretAccessKey: os.Getenv("BUILD_GATEWAY_S3_SECRET_ACCESS_KEY"),
+		CAFile:          os.Getenv("BUILD_GATEWAY_S3_CA_FILE"),
 		PathStyle:       true,
-	}
-	if prefix != "BUILD_GATEWAY_S3_" && cfg.Endpoint == "" && cfg.Bucket == "" {
-		return nil // it has none of its own
 	}
 	if cfg.Endpoint == "" || cfg.Bucket == "" {
 		logger.Warn("no object store set",
@@ -37,10 +33,10 @@ func buildStorage(ctx context.Context, logger *slog.Logger, prefix string) s3art
 			slog.String("impact", "builds with an uploaded source or with results to return are refused; set BUILD_GATEWAY_S3_* or OBJECT_STORAGE_BINDING_DIR"))
 		return nil
 	}
-	if v := env("PATH_STYLE"); v != "" {
+	if v := os.Getenv("BUILD_GATEWAY_S3_PATH_STYLE"); v != "" {
 		style, err := strconv.ParseBool(v)
 		if err != nil {
-			logger.Error("refusing to start: " + prefix + "PATH_STYLE must be true or false")
+			logger.Error("refusing to start: BUILD_GATEWAY_S3_PATH_STYLE must be true or false")
 			os.Exit(1)
 		}
 		cfg.PathStyle = style
