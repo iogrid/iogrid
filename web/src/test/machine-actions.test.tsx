@@ -175,6 +175,31 @@ describe("what a Mac does for others", () => {
   });
 });
 
+describe("a machine with an older program", () => {
+  const card = (hostInfo: ProviderRef["hostInfo"], says: MacSays = { cannot_build: "" }) =>
+    render(<PairedMachinesCard providers={[{ ...mac, hostInfo }]} macs={{ [ID]: says }} onChange={onChange} />).container;
+  const LINE = "Update it once: the switches for each service come with the new version.";
+
+  it.each([
+    ["0.1.6", "PLATFORM_MACOS", "Run there: curl -fsSL http://localhost:3000/install/mac | sh"],
+    ["0.1.0", "PLATFORM_LINUX", "Run there: curl -fsSL http://localhost:3000/install/linux | sh"],
+    ["0.0.9", "PLATFORM_WINDOWS", ""],
+  ])("%s on %s: he reads what to do once", (daemonVersion, platform, command) => {
+    const page = card({ daemonVersion, platform });
+    expect(page).toHaveTextContent(`${LINE}${command && ` ${command}`}`);
+    if (!command) expect(page).not.toHaveTextContent("Run there: curl");
+  });
+
+  it.each(["0.1.7", "0.1.10", "0.2.0", "1.0.0", undefined])("not with %s", (daemonVersion) => {
+    expect(card({ daemonVersion, platform: "PLATFORM_MACOS" })).not.toHaveTextContent("Update it once");
+  });
+
+  it("not beside the switches", () => {
+    const page = card({ daemonVersion: "0.1.6", platform: "PLATFORM_MACOS" }, { cannot_build: "", hears: true });
+    expect(page).not.toHaveTextContent("Update it once");
+  });
+});
+
 describe("removing a machine", () => {
   const open = () => fireEvent.click(button("Remove this machine: Studio-Mac"));
 

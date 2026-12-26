@@ -851,7 +851,8 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 ### 11.4 Settings of a machine
 
 Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine
-carries nobody's traffic unless he switches that on, and that is not open yet. The setting is `share_connection` in
+carries nobody's traffic unless he switches that on, and that is not open yet: from version 0.1.7 of the program on,
+which asks its owner to update once on "Your machines". The setting is `share_connection` in
 `config.toml`, for proxy and VPN alike, and a missing line means no. Only `iogridd configure --share-connection yes` on
 the machine itself switches it on; `no` counts at once. While it is off, the daemon
 

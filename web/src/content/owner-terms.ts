@@ -14,7 +14,7 @@ export const OWNER_TERMS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Only what you have switched on yourself, and you can stop the program at any time. Bandwidth, measured in bytes: sharing your internet connection is not open yet, and until you switch it on, it carries nobody's traffic but that of the builds and phones below. There is no cap yet. Idle computing time: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. These terms apply to such work from its first job on, trials included. We never bill you.",
+    body: "Only what you have switched on yourself, and you can stop the program at any time. Bandwidth, measured in bytes: sharing your internet connection is not open yet. From version 0.1.7 of the program on, it carries nobody's traffic but that of the builds and phones below until you switch it on. There is no cap yet. Idle computing time: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. These terms apply to such work from its first job on, trials included. We never bill you.",
   },
   {
     h: "P3. The check of your Mac",
