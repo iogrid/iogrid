@@ -1,8 +1,9 @@
 /**
  * Somebody who comes for the first time and has nothing but an app on his device: he signs in, makes a
- * phone with that app, gets tokens, uses it, closes it, puts another app on it, finds it as he left it on
- * another machine, and his balance goes down until nothing is left. With the real services and a real browser. The Mac is this test (tests/demo/stage.ts), and an administrator's
- * grant stands for the purchase.
+ * phone with that app, gets GRID, uses it, closes it, puts another app on it, finds it as he left it on
+ * another Mac, and his balance goes down until nothing is left. Then he pays, and the phone opens by itself.
+ * With the real services and a real browser. The Mac is this test (tests/demo/stage.ts), an administrator's grant stands
+ * for the first purchase, and tests/journey/services.ts for the page of Ping.
  *
  * It needs what services.ts needs, and scripts/with-s3.sh around it.
  */
@@ -58,7 +59,7 @@ function forRealIPhone(): string {
   return path.join(tmp, "Shop.ipa");
 }
 
-test("a new customer uses his own app on a phone until his tokens are used up", async () => {
+test("a new customer uses his own app on a phone until his GRID are used up, and pays for more", async () => {
   test.setTimeout(600_000);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const wrong: string[] = [];
@@ -78,7 +79,7 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
     const r = await fetch("/api/customer/workspaces/init", { method: "POST" });
     return ((await r.json()) as { workspace_id: string }).workspace_id;
   });
-  await expect(page.getByRole("alert").filter({ hasText: "Your phones cannot be shown right now." }), "there is no service for them yet").toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "They cannot be shown right now. They are not lost." }), "there is no service for them yet").toBeVisible();
 
   // Only now is it known for whom the Mac of this test works. His workspace may not have iPhones.
   phones = await startPhones(
@@ -101,47 +102,43 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await Promise.all([grid.web.stop(), grid.gateway.stop()]);
   await Promise.all([grid.web.start({ IOGRID_BUILD_URL: phones.outside }), grid.gateway.start({ BUILD_GATEWAY_URL: phones.builds.url })]);
 
+  // Whoever has no phone comes to the page that makes one.
   await page.goto(phonesPage);
-  await expect(page.getByText("For now your phones are Android phones.")).toBeVisible();
+  await expect(page).toHaveURL(`${phonesPage}/new?workspace=${workspace}`);
+  await expect(page.getByText("iPhones are not open for your account yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Buy for 2 dollars and open it" })).toBeVisible();
   const file = page.getByLabel("File with the app");
-  const make = page.getByRole("button", { name: "Make the phone" });
   const says = page.locator("form").getByRole("alert");
   await file.setInputFiles(forRealIPhone());
-  await make.click();
-  await expect(says).toHaveText("This package is for real iPhones. A phone in the browser needs the simulator version.");
+  await expect(says).toContainText("Ask your tool to build it “for ioGrid”");
   await file.setInputFiles({ name: "Shop.app.zip", mimeType: "application/zip", buffer: phones.apps.ios });
-  await make.click();
-  await expect(says).toHaveText("iPhones are not open for your workspace yet. Android phones are.");
-  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: Buffer.from("this is no app at all") });
-  await make.click();
-  await expect(says).toHaveText(/We found no app in this file|This file is damaged/);
+  await expect(says).toContainText("“Shop.app.zip” is no app for an Android.");
   await keep(page, "1-refused");
 
-  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: phones.apps.android });
-  await make.click();
-  const card = page.getByRole("article", { name: "My Android phone" });
-  await expect(card).toBeVisible();
-  expect(phones.asked.filter((a) => a.startsWith("PUT ")).at(-1)).toMatch(/^PUT \/v1\/phones\/apps\/[0-9a-f-]+$/);
-  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/balance?workspace=${workspace}`);
-  await keep(page, "2-no-tokens");
-
-  // Enough for three minutes, and for a day of what is saved in it. The page sees it by itself.
+  // Enough for three minutes, and for a day of what is saved on it. The page sees it by itself.
   const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
     method: "POST",
     headers: { Authorization: `Bearer ${grid.token}` },
     body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1600000000", by: "a test", reason: "instead of a purchase" }),
   });
   expect(grant.ok, await grant.text()).toBe(true);
-  const open = card.getByRole("button", { name: "Open", exact: true });
-  await expect(open).toBeVisible({ timeout: 40_000 });
-  // 1.6 GRID are three whole minutes at 0.5 GRID, with or without the 0.1 GRID for what is saved.
-  await expect(card).toContainText(
-    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID for phones, enough for 3 minutes.",
-  );
-  await keep(page, "3-tokens");
+  const opens = page.getByRole("button", { name: "Open it", exact: true });
+  await expect(opens).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText("You have 1.6 GRID")).toBeVisible();
+  await expect(page.getByText(/^0\.5 GRID \(4 cents\) a minute for the first 20 minutes of a day, then 0\.01\./)).toBeVisible();
+  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: Buffer.from("this is no app at all") });
+  await opens.click();
+  await expect(says).toContainText(/There is no app for this phone in “Shop\.apk”|“Shop\.apk” does not go on it/);
 
-  const [phone] = await Promise.all([page.waitForEvent("popup"), open.click()]);
-  await expect(phone.getByRole("progressbar", { name: "Start of the phone" })).toBeVisible();
+  // It goes on its way, and the phone opens with it. This browser gives no window of its own, so it opens in the tab.
+  await file.setInputFiles({ name: "Shop.apk", mimeType: "application/octet-stream", buffer: phones.apps.android });
+  await keep(page, "2-his-app");
+  await page.evaluate(() => void (window.open = () => null));
+  await opens.click();
+  await expect(page).toHaveURL(new RegExp(`/phone/[0-9a-f]{32}\\?workspace=${workspace}$`));
+  expect(phones.asked.filter((a) => a.startsWith("PUT ")).at(-1)).toMatch(/^PUT \/v1\/phones\/apps\/[0-9a-f-]+$/);
+  const phone = page;
+  await expect(phone.getByRole("progressbar", { name: "How far it is" })).toBeAttached();
   await keep(phone, "4-waits");
   const mac = await phones.mac();
   const screenOf = (of: Page) => of.getByRole("application", { name: "Screen of My Android phone" });
@@ -160,13 +157,21 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await screen.click();
   await shows(phone, "tapped", "he does something in it");
   await keep(phone, "5-open");
+  const used = phone.getByTestId("used");
+  await expect(used).toContainText("0.5 GRID so far", { timeout: 40_000 });
 
   // It is saved while he uses it, and once more when he pauses it. The balance has gone down.
-  await expect(card.getByRole("status")).toHaveText(/^Running/);
-  await expect(card).toContainText("What you do in it is saved every five minutes, and when you pause it. Saved last at ", { timeout: 40_000 });
-  // A minute, and what is saved in it for today as soon as that is charged.
-  await expect(card).toContainText(/You have (1\.1|1) GRID/, { timeout: 40_000 });
-  await keep(page, "6-goes-down");
+  const list = await context.newPage();
+  await list.goto(phonesPage);
+  const card = list.getByRole("article", { name: "My Android phone" });
+  await expect(card).toContainText("Open, 1 minute so far");
+  const about = await context.newPage();
+  await about.goto(phonesPage);
+  await about.getByRole("link", { name: "About it: My Android phone" }).click();
+  await expect(about.getByText(/^It is saved every five minutes, and when you pause it\. Last at /)).toBeVisible({ timeout: 40_000 });
+  // A minute, and what is saved on it for today as soon as that is charged.
+  await expect(about.getByText(/You have (1\.1|1) GRID/)).toBeVisible({ timeout: 40_000 });
+  await keep(about, "6-goes-down");
   // And the statement says why: what was given, less the line of the phone that runs.
   const billing = await page.context().newPage();
   await billing.goto(`${new URL(page.url()).origin}/balance?workspace=${workspace}`);
@@ -176,34 +181,35 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(billing.getByTestId("line").filter({ hasText: "+1.6 GRID" })).toBeVisible();
   await keep(billing, "6-statement");
   await billing.close();
-  await card.getByRole("button", { name: "Pause", exact: true }).click();
-  await expect(card).toContainText("It opens as you left it.", { timeout: 40_000 });
+  await phone.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(phone.getByRole("heading", { name: "My Android phone is paused." })).toBeVisible();
+  await expect(phone.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
   expect(await mac.ended, "it has saved, and the Mac is free again").toBe(0);
   expect(mac.said()).toContain("a new phone");
-  await expect(card).toContainText(/You have (1\.1|1|0\.6|0\.5) GRID/, { timeout: 40_000 });
-  await keep(page, "6-saved");
+  await expect(about.getByText(/^Paused at .*\. Everything is kept, it opens as you left it\.$/)).toBeVisible({ timeout: 40_000 });
+  await expect(about.getByText(/You have (1\.1|1|0\.6|0\.5) GRID/)).toBeVisible({ timeout: 40_000 });
+  await keep(about, "6-saved");
 
   // One more app. A newer version of the first one takes its place, and what is saved in it stays.
-  const apps = card.getByRole("list", { name: "Apps of My Android phone" }).getByRole("listitem");
+  const apps = about.getByRole("list", { name: "Apps on it" }).getByRole("listitem");
+  const another = about.getByLabel("File with the app");
   const adds = async (name: string, buffer: Buffer) => {
-    await card.getByRole("button", { name: "Add an app" }).click();
-    await file.setInputFiles({ name, mimeType: "application/octet-stream", buffer });
-    await card.getByRole("button", { name: "Add it" }).click();
+    await about.getByRole("button", { name: "Bring an app" }).click();
+    await another.setInputFiles({ name, mimeType: "application/octet-stream", buffer });
   };
   await adds("Cinema.apk", phones.apps.another);
-  await expect(card).toContainText("“Cinema” is added. It is there the next time you open the phone.");
+  await expect(about.getByText("“Cinema” is there the next time you open the phone.")).toBeVisible();
   await adds("Shop-2.apk", phones.apps.android);
-  await expect(card).toContainText("“Shop” is added.");
-  await expect(apps).toHaveText([/^Shop/, /^Cinema/]);
-  await card.getByRole("button", { name: "Add an app" }).click();
-  await file.setInputFiles({ name: "Shop.app.zip", mimeType: "application/zip", buffer: phones.apps.ios });
-  await card.getByRole("button", { name: "Add it" }).click();
-  await expect(card.getByRole("alert")).toHaveText("iPhones are not open for your workspace yet. Android phones are.");
-  await card.getByRole("button", { name: "Cancel" }).click();
-  await keep(page, "6-two-apps");
+  await expect(about.getByText("“Shop” is there the next time you open the phone.")).toBeVisible();
+  await expect(apps.locator("b")).toHaveText(["Shop", "Cinema"]);
+  await adds("Shop.app.zip", phones.apps.ios);
+  await expect(about.getByRole("alert").filter({ hasText: "no app for an Android" })).toBeVisible();
+  await about.getByRole("button", { name: "Not now" }).click();
+  await keep(about, "6-two-apps");
+  await about.close();
 
-  // Another machine, and nobody has touched anything: he sees what he left.
-  const [again] = await Promise.all([page.waitForEvent("popup"), open.click()]);
+  // Another Mac, and nobody has touched anything: he sees what he left.
+  const [again] = await Promise.all([list.waitForEvent("popup"), card.getByRole("button", { name: "Open My Android phone" }).click()]);
   const next = await phones.mac();
   await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
   await expect(again.getByRole("status").first()).toHaveText("My Android phone is running.");
@@ -213,17 +219,25 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   expect(next.said()).toMatch(/goes on after [1-9][0-9]* events/);
   await keep(again, "6-as-he-left-it");
 
-  // Nothing left: the phone is paused, and the way goes on to buying.
-  await expect(card.getByRole("status")).toHaveText("Paused. Your tokens are used up.", { timeout: 200_000 });
-  if (!again.isClosed()) {
-    await expect(again.getByRole("heading", { name: "Your tokens are used up." })).toBeVisible();
-    await expect(again.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 20_000 });
-    await keep(again, "7-used-up");
-  }
-  await expect(card, "also what he did last").toContainText("It opens as you left it.");
-  await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toBeVisible();
-  await keep(page, "8-used-up");
+  // Nothing left: the phone is paused, all is saved, and one press pays and goes on.
+  await expect(again.getByRole("heading", { name: "Your GRID are used up." })).toBeVisible({ timeout: 200_000 });
+  await expect(again.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible({ timeout: 20_000 });
+  await expect(card).toContainText("Paused, your GRID are used up", { timeout: 20_000 });
+  await expect(card.getByRole("link", { name: "Buy to open My Android phone" })).toBeVisible();
   expect(await next.ended, "the Mac is free again").toBe(0);
+  await keep(again, "7-used-up");
+  await keep(list, "8-used-up");
+  await again.getByRole("button", { name: "Buy 25 GRID, and it goes on" }).click();
+  await again.waitForURL(`${grid.ping.url}/pay/*`);
+  await again.getByRole("button", { name: "Pay", exact: true }).click();
+  await again.waitForURL(/\/phone\/[0-9a-f]{32}\?/);
+  const third = await phones.mac();
+  await expect(screenOf(again)).toBeVisible({ timeout: 60_000 });
+  await keep(again, "7-paid-and-open");
+  await expect(card).toContainText(/^.*Open, /, { timeout: 20_000 });
+  await card.getByRole("button", { name: "Pause My Android phone" }).click();
+  await expect(card).toContainText(/Paused \d/, { timeout: 40_000 });
+  expect(await third.ended, "the Mac is free again").toBe(0);
 
   // What is saved in it was charged for this day, once, however often the phone was saved. (Around midnight by UTC: for two days.)
   const paid = await page.context().newPage();
@@ -236,12 +250,20 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await paid.close();
 
   // The app stays with him, for the next phone too.
-  await page.getByRole("button", { name: "New phone" }).click();
-  await page.getByLabel("An app that is here already").check();
-  await expect(page.getByLabel("App", { exact: true })).toContainText("Shop.apk, from your device on");
-  await page.getByLabel(/^Name/).fill("The second");
-  await page.getByRole("button", { name: "Make the phone" }).click();
-  await expect(page.getByRole("article", { name: "The second" })).toBeVisible();
+  await list.getByRole("link", { name: "New phone" }).click();
+  await list.getByRole("button", { name: "Take one that is here already" }).click();
+  await list.getByRole("list", { name: "Apps that are here" }).getByRole("button", { name: "Take it Shop.apk" }).click();
+  await list.getByText("Its name, and how long it stays").click();
+  await list.getByLabel("Its name").fill("The second");
+  await expect(list.getByRole("button", { name: "Open it", exact: true })).toBeEnabled();
+  await list.evaluate(() => void (window.open = () => null));
+  await list.getByRole("button", { name: "Open it", exact: true }).click();
+  await expect(list.getByRole("heading", { level: 1 })).toContainText("The second");
+  const fourth = await phones.mac();
+  await expect(list.getByRole("application", { name: "Screen of The second" })).toBeVisible({ timeout: 60_000 });
+  await list.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(list.getByRole("heading", { name: "The second is paused." })).toBeVisible();
+  expect(await fourth.ended, "the Mac is free again").toBe(0);
 
   expect(wrong).toEqual([]);
   await context.close();
