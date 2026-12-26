@@ -28,7 +28,7 @@ func (p *Phone) Whole(ctx context.Context) error {
 		return err
 	}
 	// Only a phone that was locked has our sign, and in no other we know better than its owner what shall be off.
-	if locked := slices.Contains(apps, ours); locked {
+	if p.WasLocked = slices.Contains(apps, ours); p.WasLocked {
 		if err := p.unlock(ctx); err != nil {
 			return err
 		}

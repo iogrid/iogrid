@@ -11,6 +11,7 @@ mkdir -p out build
   ./stay . out bash demo/run.sh
   echo "stay: exit $?"
 } 2>&1 | tee out/log.txt
+[ ! -d out/pictures ] || (cd out && tar -czf pictures.tar.gz pictures && mv pictures ../build/) # an order returns 50 files at most
 echo "=== the cases"
 grep -E '^(GOOD|BAD )' out/log.txt
 tail -2 out/log.txt

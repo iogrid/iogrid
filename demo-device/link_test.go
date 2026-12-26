@@ -44,7 +44,7 @@ func TestLink(t *testing.T) {
 	w := newWorld(t)
 	w.connected()
 	w.until("running", isState(running))
-	long := "shop-app:" + strings.Repeat("a", 2048-len("shop-app:"))
+	long := "shop-app:" + strings.Repeat("a", mostOpened-len("shop-app:"))
 	for i, link := range []string{badLink, long, "SHOP-APP:x"} {
 		w.send(linkMessage(i+1, link))
 		w.until("it is opened", isLinked(i+1, wire.Opened))
@@ -53,6 +53,8 @@ func TestLink(t *testing.T) {
 		w.send(linkMessage(i+11, link))
 		w.until("it is not of this app", isLinked(i+11, wire.NotOfThisApp))
 	}
+	w.send(linkMessage(21, long+"a"))
+	w.until("iOS would cut it", isLinked(21, wire.Failed))
 	if got := opened(w.calls()); !slices.Equal(got, []string{badLink, long, "SHOP-APP:x"}) {
 		t.Errorf("iOS got %q", got)
 	}

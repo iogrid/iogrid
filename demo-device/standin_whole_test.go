@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -32,13 +33,58 @@ func lockedApp() string {
 	return oneOfThem
 }
 
-// pages is the home screen: ours come behind what iOS has there itself.
-func (d device) pages() [][]any {
+// iconsBy is plutil for iOS's list of icons. It lies there as JSON, but for a new one that is not converted yet.
+func iconsBy(args []string) error {
+	file := args[len(args)-1]
+	if err := note("plutil " + strings.Join(args, " ")); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var list map[string]any
+	switch {
+	case slices.Equal(args[:2], []string{"-convert", "binary1"}):
+		if list, err = readPlist(string(raw)); err != nil {
+			return err
+		}
+	case slices.Equal(args[:4], []string{"-convert", "json", "-o", "-"}):
+		if !json.Valid(raw) {
+			return errors.New("invalid object in plist for destination format")
+		}
+		if d, _ := theDevice(); isTrial() {
+			return json.NewEncoder(os.Stdout).Encode(d.icons(raw))
+		}
+		_, err = os.Stdout.Write(raw)
+		return err
+	case len(args) == 6 && slices.Equal(args[:3], []string{"-insert", "iconLists.0", "-string"}) && args[4] == "-append":
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return err
+		}
+		pages := list["iconLists"].([]any)
+		pages[0] = append(pages[0].([]any), args[3])
+	default:
+		return fmt.Errorf("plutil %q", args)
+	}
+	if raw, err = json.Marshal(list); err != nil {
+		return err
+	}
+	return os.WriteFile(file, raw, 0o600)
+}
+
+// icons is the home screen: what has no place in the list comes onto the second page, behind what iOS has there itself.
+func (d device) icons(raw []byte) map[string]any {
+	var list map[string]any
+	_ = json.Unmarshal(raw, &list)
 	second := []any{"com.apple.Fitness", map[string]any{"displayName": "Utilities"}, "com.apple.Preview"}
 	for _, id := range d.installed() {
-		second = append(second, id)
+		if !strings.Contains(string(raw), `"`+id+`"`) {
+			second = append(second, id)
+		}
 	}
-	return [][]any{{"com.apple.mobilecal", "com.apple.Maps"}, second}
+	list["iconLists"] = append(list["iconLists"].([]any), second)
+	return list
 }
 
 // idOf is the app in a folder.
@@ -81,12 +127,13 @@ func (d device) programOf(id string) string {
 
 // begins is what iOS makes at its first start.
 func (d device) begins() error {
-	icons := filepath.Join(d.data, "Library/SpringBoard/IconState.plist")
-	if _, err := os.Stat(icons); err == nil {
-		return d.gives("Data/Application", safari)
+	icons := filepath.Join(d.data, iconList)
+	if _, err := os.Stat(icons); err != nil {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(icons), 0o755), os.WriteFile(icons, []byte("the order of iOS"), 0o600)); err != nil {
+			return err
+		}
 	}
-	return errors.Join(os.MkdirAll(filepath.Dir(icons), 0o755), os.WriteFile(icons, []byte("the order of iOS"), 0o600),
-		os.MkdirAll(filepath.Join(d.data, "Library/Preferences"), 0o755), os.MkdirAll(filepath.Join(d.data, "Media/DCIM"), 0o755),
+	return errors.Join(os.MkdirAll(filepath.Join(d.data, "Library/Preferences"), 0o755), os.MkdirAll(filepath.Join(d.data, "Media/DCIM"), 0o755),
 		d.gives("Data/Application", safari))
 }
 
@@ -99,7 +146,12 @@ func (d device) installed() (all []string) {
 }
 
 func (d device) removes(id string) error {
-	return errors.Join(os.RemoveAll(filepath.Dir(d.programOf(id))), os.RemoveAll(d.folderOf("Data/Application", id)))
+	list := filepath.Join(d.data, iconList)
+	raw, err := os.ReadFile(list)
+	if err == nil { // its icon goes with it
+		err = os.WriteFile(list, []byte(strings.NewReplacer(`,"`+id+`"`, "", `"`+id+`",`, "").Replace(string(raw))), 0o600)
+	}
+	return errors.Join(err, os.RemoveAll(filepath.Dir(d.programOf(id))), os.RemoveAll(d.folderOf("Data/Application", id)))
 }
 
 // ofOwner is what simctl does in place of asked. others: this one is the same for both.
@@ -250,7 +302,7 @@ func rests(args []string) error {
 	time.Sleep(max(long, 50*time.Millisecond))
 	pid, _ := strconv.Atoi(args[1])
 	if os.Getenv("STAND_IN_SAFARI") == "app ends" {
-		return syscall.Kill(pid, syscall.SIGKILL)
+		return kills(pid)
 	}
 	what, documents := []byte("in-order"), filepath.Join(d.folderOf("Data/Application", args[0]), "Documents")
 	var all error
@@ -319,15 +371,26 @@ func (d device) touched(order string) error {
 		return nil
 	case fromX-x > 0.5:
 		return turns("1")
-	case string(page) != "1":
-		return nil
 	}
 	column, row := (x-0.155)/0.2298, (y-0.14)/0.1143
 	at := int(math.Round(row))*4 + int(math.Round(column))
-	if all := d.pages()[1]; at >= 0 && at < len(all) {
+	raw, err := os.ReadFile(filepath.Join(d.data, iconList))
+	if err != nil {
+		return err
+	}
+	turned, _ := strconv.Atoi(string(page))
+	if all := d.icons(raw)["iconLists"].([]any)[turned].([]any); at >= 0 && at < len(all) {
 		if app, ok := all[at].(string); ok && slices.Contains(d.installed(), app) {
 			return d.comes(app)
 		}
 	}
 	return nil
+}
+
+// kills ends one program, and refuses the numbers that mean many: 0 is the whole group of the tests, 1 the first program.
+func kills(pid int) error {
+	if pid <= 1 {
+		return fmt.Errorf("%d is no program to end", pid)
+	}
+	return syscall.Kill(pid, syscall.SIGKILL)
 }

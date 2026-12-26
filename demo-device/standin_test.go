@@ -102,11 +102,15 @@ func xcrun(args []string) error {
 	}
 	switch args[1] {
 	case "boot":
+		_ = os.Remove(isOffNow())
 		return learnt()
 	case "shutdown":
 		if os.Getenv("STAND_IN_SHUTDOWN") == "no" {
 			return errors.New("it does not go off")
 		}
+		err := os.WriteFile(isOffNow(), nil, 0o600)
+		time.Sleep(50 * time.Millisecond) // its log ends before that command does
+		return err
 	case "location":
 		if os.Getenv("STAND_IN_PLACE") == "no" {
 			return errors.New("no location today")
@@ -370,9 +374,8 @@ func tiny(processor uint32) []byte {
 }
 
 func plutil(args []string) error {
-	if args[0] == "-convert" && isTrial() && filepath.Base(args[len(args)-1]) == "IconState.plist" {
-		d, _ := theDevice()
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"iconLists": d.pages()})
+	if filepath.Base(args[len(args)-1]) == "IconState.plist" {
+		return iconsBy(args)
 	}
 	if args[0] == "-convert" {
 		if args[len(args)-1] == "-" {
@@ -494,8 +497,13 @@ func fakeLog(rest bool) error {
 		if bytes.HasSuffix(said, []byte("the end\n")) {
 			return nil
 		}
+		if _, err := os.Stat(isOffNow()); err == nil && rest {
+			return errors.New("iOS is off")
+		}
 	}
 }
+
+func isOffNow() string { return filepath.Join(os.Getenv(standInFolder), "iOS is off") }
 
 // fakeLetters is the program inside the phone.
 func fakeLetters() error {
