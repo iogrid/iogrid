@@ -122,17 +122,17 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toHaveAttribute("href", `/customer/billing?workspace=${workspace}`);
   await keep(page, "2-no-tokens");
 
-  // Enough for three minutes. The page sees it by itself.
+  // Enough for three minutes, and for a day of what is saved in it. The page sees it by itself.
   const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
     method: "POST",
     headers: { Authorization: `Bearer ${grid.token}` },
-    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1500000000", by: "a test", reason: "instead of a purchase" }),
+    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "1600000000", by: "a test", reason: "instead of a purchase" }),
   });
   expect(grant.ok, await grant.text()).toBe(true);
   const open = card.getByRole("button", { name: "Open", exact: true });
   await expect(open).toBeVisible({ timeout: 40_000 });
   await expect(card).toContainText(
-    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.5 GRID, enough for 3 minutes.",
+    "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 1.6 GRID, enough for 3 minutes.",
   );
   await keep(page, "3-tokens");
 
@@ -160,22 +160,23 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   const left = String(await bar());
   await expect(card.getByRole("status")).toHaveText(/^Running/);
   await expect(card).toContainText("What you do in it is saved every five minutes, and when you pause it. Saved last at ", { timeout: 40_000 });
-  await expect(card).toContainText("You have 1 GRID", { timeout: 40_000 });
+  // A minute, and what is saved in it for today as soon as that is charged.
+  await expect(card).toContainText(/You have (1\.1|1) GRID/, { timeout: 40_000 });
   await keep(page, "6-goes-down");
   // And the statement says why: what was given, less the line of the phone that runs.
   const billing = await page.context().newPage();
   await billing.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
-  await expect(billing.getByTestId("available")).toHaveText("1 GRID");
+  await expect(billing.getByTestId("available")).toHaveText(/^(1\.1|1) GRID$/);
   await expect(billing.getByTestId("runs")).toContainText(/Phone in the browser, runs since .*1 minute so far/);
   await expect(billing.getByTestId("runs")).toContainText("−0.5 GRID");
-  await expect(billing.getByTestId("line")).toContainText("+1.5 GRID");
+  await expect(billing.getByTestId("line").filter({ hasText: "+1.6 GRID" })).toBeVisible();
   await keep(billing, "6-statement");
   await billing.close();
   await card.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(card).toContainText("It opens as you left it.", { timeout: 40_000 });
   expect(await mac.ended, "it has saved, and the Mac is free again").toBe(0);
   expect(mac.said()).toContain("a new phone");
-  await expect(card).toContainText(/You have (1|0\.5) GRID/, { timeout: 40_000 });
+  await expect(card).toContainText(/You have (1\.1|1|0\.6|0\.5) GRID/, { timeout: 40_000 });
   await keep(page, "6-saved");
 
   // One more app. A newer version of the first one takes its place, and what is saved in it stays.
@@ -219,6 +220,16 @@ test("a new customer uses his own app on a phone until his tokens are used up", 
   await expect(card.getByRole("link", { name: "Buy tokens to open it" })).toBeVisible();
   await keep(page, "8-used-up");
   expect(await next.ended, "the Mac is free again").toBe(0);
+
+  // What is saved in it was charged for this day, once, however often the phone was saved. (Around midnight by UTC: for two days.)
+  const paid = await page.context().newPage();
+  const stored = paid.getByTestId("line").filter({ hasText: /What is saved in your phones, kept for (a day|2 days)/ });
+  await expect(async () => {
+    await paid.goto(`${new URL(page.url()).origin}/customer/billing?workspace=${workspace}`);
+    await expect(stored).toContainText(/−0\.[12] GRID/, { timeout: 5_000 });
+  }).toPass({ timeout: 90_000 });
+  await keep(paid, "9-saved-data");
+  await paid.close();
 
   // The app stays with him, for the next phone too.
   await page.getByRole("button", { name: "New phone" }).click();
