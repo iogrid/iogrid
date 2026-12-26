@@ -244,6 +244,24 @@ export function formatMoment(iso: string): string {
   });
 }
 
+/** Only the time when it is today ("10:30 AM"), else with its day. */
+export function formatWhen(iso: string): string {
+  return isSameDay(iso, new Date()) ? timeOf(iso) : formatMoment(iso);
+}
+
+/** From when to when: "Dec 21, 10:21 AM to 10:30 AM". */
+export function formatSpan(from: string, to: string): string {
+  return `${formatMoment(from)} to ${isSameDay(from, new Date(to)) ? timeOf(to) : formatMoment(to)}`;
+}
+
+function isSameDay(iso: string, other: Date): boolean {
+  return new Date(iso).toDateString() === other.toDateString();
+}
+
+function timeOf(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
 /** An amount of the ledger of ADR 0004: a whole number of 0.000000001 GRID. */
 export function formatLedgerGrid(amount: string): string {
   return formatMoney(Number(amount) / 1_000_000_000, "GRID");

@@ -94,13 +94,14 @@ func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type line struct {
-		ID      int64     `json:"id"`
-		At      time.Time `json:"at"`
-		Kind    string    `json:"kind"`
-		Amount  int64     `json:"amount,string"`
-		Minutes int       `json:"minutes,omitempty"`
-		Phone   bool      `json:"phone,omitempty"`
-		Test    bool      `json:"test,omitempty"`
+		ID      int64      `json:"id"`
+		At      time.Time  `json:"at"`
+		Kind    string     `json:"kind"`
+		Amount  int64      `json:"amount,string"`
+		Minutes int        `json:"minutes,omitempty"`
+		Phone   bool       `json:"phone,omitempty"`
+		Test    bool       `json:"test,omitempty"`
+		TopUp   *uuid.UUID `json:"topup,omitempty"`
 	}
 	b, err := d.Ledger.Balance(r.Context(), workspace)
 	out := struct {
@@ -348,6 +349,7 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID uuid.UUID  `json:"workspace_id"`
 		StartedAt   *time.Time `json:"started_at"`
 		FinishedAt  *time.Time `json:"finished_at"`
+		IdleSeconds int64      `json:"idle_seconds"` // of the time from the start to the end: is not charged
 		ProviderID  *uuid.UUID `json:"provider_id"`
 		OwnerID     *uuid.UUID `json:"owner_user_id"` // of the Mac: it earns only when this
 		OrderedBy   *uuid.UUID `json:"ordered_by"`    // and who ordered the build are known
@@ -360,17 +362,20 @@ func (d *CreditDeps) closeHold(w http.ResponseWriter, r *http.Request) {
 	case in.WorkspaceID == uuid.Nil:
 		badRequest(w, "workspace_id is needed")
 		return
-	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil && in.OwnerID == nil && in.OrderedBy == nil:
+	case in.StartedAt == nil && in.FinishedAt == nil && in.ProviderID == nil && in.OwnerID == nil && in.OrderedBy == nil && in.IdleSeconds == 0:
 	case in.StartedAt == nil || in.FinishedAt == nil || in.ProviderID == nil || in.StartedAt.IsZero() ||
 		in.FinishedAt.Before(*in.StartedAt) || in.FinishedAt.Sub(*in.StartedAt) > longestRun:
 		badRequest(w, "a charge needs started_at, a finished_at that is not earlier and at most two years later, and provider_id")
+		return
+	case in.IdleSeconds < 0 || in.IdleSeconds > int64(in.FinishedAt.Sub(*in.StartedAt)/time.Second):
+		badRequest(w, "idle_seconds lie between started_at and finished_at")
 		return
 	case in.OwnerID != nil && *in.OwnerID == uuid.Nil || in.OrderedBy != nil && *in.OrderedBy == uuid.Nil:
 		badRequest(w, "owner_user_id and ordered_by are users: leave out who is not known")
 		return
 	default:
-		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, ProviderID: *in.ProviderID,
-			OwnerID: in.OwnerID, OrderedBy: in.OrderedBy}
+		run = &ledger.Run{Started: *in.StartedAt, Finished: *in.FinishedAt, Idle: time.Duration(in.IdleSeconds) * time.Second,
+			ProviderID: *in.ProviderID, OwnerID: in.OwnerID, OrderedBy: in.OrderedBy}
 	}
 	h, err := d.Ledger.Close(r.Context(), id, in.WorkspaceID, run)
 	d.answer(w, r, toJSON(h), err)

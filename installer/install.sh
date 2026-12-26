@@ -667,10 +667,15 @@ ask_about_vpn() {
 }
 
 # The code of strangers runs on a Mac only after its owner has said yes. This asks once,
-# where somebody can answer. Everybody else gets a line that says how to switch it on.
+# where somebody can answer. Everybody else gets a line that says how to switch it on, or
+# why this Mac cannot build and so earns nothing.
 ask_about_ios() {
     IOS_HINT=
-    [ "$OS-$ARCH" = darwin-arm64 ] || return 0
+    CANNOT=
+    [ "$OS" = darwin ] || return 0
+    CANNOT=$(why_no_builds)
+    [ -z "$CANNOT" ] || IOS_HINT="This Mac cannot build apps for others: $CANNOT. So it earns nothing today: shared internet traffic is not paid yet."
+    [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
     if [ -z "$runner" ]; then
         read_config "${ADOPT:-$STATE}"
@@ -681,31 +686,48 @@ ask_about_ios() {
             IOS_HINT="This Mac builds your own iPhone apps without a virtual machine (ios_runner is native). The program runs in the account $SERVICE_USER, which has none of the certificates in your keychain: a build that signs with them fails there. To build in virtual machines: IOGRID_IOS_RUNNER=tart in front of 'sh'."
             return 0
             ;;
-        off | tart) return 0 ;;
+        off) return 0 ;;
+        # 'iogridd status' says why it cannot.
+        tart)
+            IOS_HINT=
+            CANNOT=
+            return 0
+            ;;
         *) [ -z "${IOGRID_IOS_RUNNER:-}" ] || return 0 ;;
     esac
     # Older programs built straight on this Mac when it had Xcode and no Tart, and told
     # nobody. The new one does that for nobody who has not chosen it.
     IOGRID_IOS_RUNNER=off
-    can_carry_builds || return 0
-    IOS_HINT="This Mac builds no iPhone apps for others. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
+    [ -z "$CANNOT" ] || return 0
+    IOS_HINT="This Mac builds no iPhone apps for others, so it earns nothing today. To switch that on: IOGRID_IOS_RUNNER=tart in front of 'sh'."
     can_answer || return 0
     if has_own_xcode; then
+        needed=90
         room="It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
     are downloaded once."
     else
+        needed=125
         room="It takes up to 85 GB of the disk for good, 125 GB have to be free now, and up to
     69 GB are downloaded once."
     fi
+    free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
+    if [ -n "$free" ] && [ "$free" -lt "$needed" ]; then
+        room="$room
+    This Mac has $free GB free. Until you make room it builds nothing and earns nothing."
+    fi
     question="
-This Mac can also build iPhone apps for other people. Nobody can order that yet. When
-people can, you are paid for it. Before you say yes:
+This Mac can build iPhone apps for other people, and run phones that they use in their
+browser. You get 85 % of what a customer pays for it, in GRID. GRID is on a test network
+and has no value today. Before you say yes:
 
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
   - $room
-  - While a build runs, it takes 8 GB of memory and most of the processors.
+  - While a build or a phone runs, it takes 8 GB of memory and most of the processors.
+  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
+    awake.
+  - Private apps and phones come only after ioGrid has checked this Mac.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
     builds away from your home network, gets administrator rights.
 
@@ -723,9 +745,18 @@ Build iPhone apps for others on this Mac? [y/N] "
 # ios_runner_in <text of config.toml>
 ios_runner_in() { printf '%s\n' "$1" | sed -n 's/^ios_runner = "\(.*\)"$/\1/p'; }
 
-# The same limits as in the program (daemon/crates/workload-ios/src/lib.rs).
-can_carry_builds() {
-    [ "$(macos_major)" -ge 15 ] && [ "$(sysctl -n hw.memsize)" -ge 17179869184 ]
+# Nothing if this Mac can build. The same limits as in the program
+# (daemon/crates/workload-ios/src/lib.rs) and on the website (MAC_NEEDS).
+why_no_builds() {
+    memory=$(($(sysctl -n hw.memsize) / 1073741824))
+    major=$(macos_major)
+    if [ "$ARCH" != arm64 ]; then
+        echo "that needs a Mac with an Apple chip"
+    elif [ "$memory" -lt 16 ]; then
+        echo "it has $memory GB of memory, and 16 are needed"
+    elif [ "$major" -lt 15 ]; then
+        echo "it has macOS $major, and 15 or newer is needed"
+    fi
 }
 
 # The versions of Xcode for which iogrid has builds. The program has the same ones
@@ -2168,6 +2199,8 @@ main() {
     fi
     [ -z "$CODE" ] || pair
 
+    # The program says how to switch builds on, also on a Mac that cannot build.
+    [ -z "${CANNOT:-}" ] || STATUS=$(printf '%s\n' "$STATUS" | sed '/^iOS builds: off/d')
     say "$STATUS"
     if [ "$PAIRED" = 0 ]; then
         say "Last step: sign in at $ONBOARD_URL and run the command it shows."
@@ -2182,7 +2215,7 @@ main() {
             *"iOS builds: none"*) ;; # and why
             *)
                 say "iOS builds: this Mac now gets the system in which it builds, and that takes an hour or more."
-                say "'iogridd status' shows how far it is. Nobody has to be signed in for it."
+                say "'iogridd status' shows how far it is. Nobody has to be signed in for it, but the Mac has to stay awake."
                 ;;
         esac
     fi

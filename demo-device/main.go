@@ -64,7 +64,7 @@ func until(seconds int) time.Duration { return time.Duration(seconds)*time.Secon
 
 func fromEnvironment() (settings, int, error) {
 	s := settings{url: os.Getenv("DEMO_URL"), key: os.Getenv("DEMO_DEVICE_KEY"), app: os.Getenv("DEMO_APP"),
-		again: 20 * time.Second}
+		first: 20 * time.Second}
 	// No program that is started from here gets the key.
 	if err := os.Unsetenv("DEMO_DEVICE_KEY"); err != nil {
 		return s, 0, err

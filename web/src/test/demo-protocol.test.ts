@@ -355,6 +355,7 @@ describe("words", () => {
     expect(waitingFor(starting, "installing")).toBe("The app is being installed.");
     expect(waitingFor(starting, "launching")).toBe("The app is opening.");
     for (const its of ["running", "app_stopped"]) expect(waitingFor(starting, its)).toBe("The first picture is on its way.");
+    expect(waitingFor(starting, "reconnecting")).toMatch(/^The connection to the phone was lost for a moment\./);
     expect([-1, 7, 750, 3593, 3599.6, 3725, 36_000].map(clock)).toEqual(["0:00", "0:07", "12:30", "59:53", "1:00:00", "1:02:05", "10:00:00"]);
   });
 });

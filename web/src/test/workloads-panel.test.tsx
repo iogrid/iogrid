@@ -40,9 +40,16 @@ describe("WorkloadsPanel", () => {
   it("sends nothing but a request through the proxy", async () => {
     render(<WorkloadsPanel />);
     expect(screen.queryByLabelText("Type")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Submit workload" }));
+    const address = screen.getByLabelText("Address to open");
+    fireEvent.click(screen.getByRole("button", { name: "Send the request" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Write the address that you want to open, like api.example.com.");
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(apiPost).not.toHaveBeenCalled();
+
+    fireEvent.change(address, { target: { value: "example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send the request" }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(apiPost.mock.calls[0][1].workload).toMatchObject({
       type: "WORKLOAD_TYPE_BANDWIDTH",
       bandwidth: { targetUrl: "https://example.com" },

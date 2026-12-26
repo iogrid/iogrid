@@ -48,6 +48,11 @@ export type Shop = {
   unit_minutes: number;
   min_units: number;
   max_units: number;
+  /** What the page of Ping calls this balance, so that a buyer can compare the two. */
+  label: string;
+  /** These payments are only a test: nobody is charged. */
+  test: boolean;
+  /** The newest first. */
   topups: TopUp[];
 };
 
@@ -56,7 +61,16 @@ export const PATH = "/api/v1/customer/billing/topups";
 /** Whether something can still happen to a purchase by itself. */
 export const onItsWay = (t: TopUp) => t.state === "waiting" || t.state === "checking";
 
-export const something = (shop: Shop) => shop.sells || shop.broken || shop.topups.length > 0;
+const something = (shop: Shop) => shop.sells || shop.broken || shop.topups.length > 0;
+
+/**
+ * Gives up an order, so that nobody pays it by mistake. False: that is no longer possible, for
+ * somebody is just paying it or has paid it. Money that comes in after all still counts.
+ */
+export async function giveUp(workspace: string, id: string): Promise<boolean> {
+  const answer = await browserApi().post<{ canceled: boolean }>(`${PATH}/${id}/cancel`, { workspace_id: workspace });
+  return answer.canceled;
+}
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -92,18 +106,16 @@ const seen = {
  *
  * The address of the page only says which purchase its buyer has come back from
  * (`topup=<id>`). It says nothing about the result, and nothing here believes that it does:
- * our service reads that payment itself, and `returned` is what it then tells about a
- * purchase of this workspace. An id of somebody else, or an invented one, finds nothing.
+ * our service reads that payment itself, and tells it only about a purchase of this
+ * workspace. An id of somebody else, or an invented one, finds nothing.
  */
-export function useShop(workspace: string | null) {
+export function useShop(workspace: string) {
   const named = useSearchParams()?.get("topup") ?? "";
   const back = UUID.test(named) ? named.toLowerCase() : "";
   const [shop, setShop] = React.useState<Shop | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
-  React.useEffect(() => setShop(null), [workspace]);
   React.useEffect(() => {
-    if (!workspace) return;
     let gone = false;
     let looks = 0;
     let wait = SOON;
@@ -140,6 +152,5 @@ export function useShop(workspace: string | null) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [workspace, back, asked]);
-  const returned = shop?.topups.find((t) => t.id === back) ?? null;
-  return { shop, returned, failed, again };
+  return { shop, back, failed, again };
 }

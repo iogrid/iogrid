@@ -161,6 +161,9 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 		for _, b := range page["builds"].([]any) {
 			b := b.(map[string]any)
 			lines = append(lines, fmt.Sprintf("%v %v %v %v %v %v", b["build_id"] == phone, b["minutes"], b["amount"], b["paid"], b["state"], b["running"]))
+			if fmt.Sprintf("%.0f", b["minutes"].(float64)*500_000_000) != b["charged"] || b["from"] == nil || b["to"] == nil {
+				t.Errorf("half a GRID for each minute, from when to when: %v", b)
+			}
 		}
 		if fmt.Sprint(lines) != "["+want+"]" {
 			t.Errorf("the phone is %v, want %s", lines, want)
@@ -181,6 +184,10 @@ func TestWhatAnOwnerIsTold(t *testing.T) {
 	line("true 10 4250000000 4250000000 paid true")
 	uses("2", "30", "20")
 	line("true 20 8500000000 4250000000 several true")
+	if b := call(200, "GET", "/v1/earnings/"+his+"/builds", "")["builds"].([]any)[0].(map[string]any); b["payable"] != "4250000000" ||
+		b["waiting"] != "0" || b["in_payout"] != "0" || b["waits_until"] != nil {
+		t.Errorf("the second slice goes into the next payout: %v", b)
+	}
 	call(200, "POST", hold(phone)+"/close", `{"workspace_id":"`+ws+`","started_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:25:00Z","provider_id":"`+
 		its+`","owner_user_id":"`+his+`","ordered_by":"`+customer+`"}`)
 	line("true 25 10625000000 4250000000 several false")

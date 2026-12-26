@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,7 +174,7 @@ func TestTheAnswersAboutTopUps(t *testing.T) {
 	}
 	line := newest(call("GET", balance, "", 200, map[string]any{"available": "25000000000", "reserved": "0", "price_per_minute": "500000000", "low": true}), "lines")
 	if at, err := time.Parse(time.RFC3339, line["at"].(string)); err != nil || time.Since(at) > time.Minute ||
-		line["kind"] != "topup" || line["amount"] != "25000000000" || line["test"] != nil || line["minutes"] != nil || line["phone"] != nil {
+		line["kind"] != "topup" || line["topup"] != id || line["amount"] != "25000000000" || line["test"] != nil || line["minutes"] != nil || line["phone"] != nil {
 		t.Errorf("the line of the payment: %v", line)
 	}
 	tell(gateway.Change(gateway.IDs()[0], func(p *pingtest.Payment) { p.Receipts[0].RefundedQuantity = new(15) }))
@@ -367,6 +368,55 @@ func TestTheBuyerIsBack(t *testing.T) {
 	}
 	if w := asService(d, "GET", "/v1/credit/accounts/"+ws+"/topups?returned=paid", ""); w.Code != http.StatusBadRequest {
 		t.Errorf("no id: %d %s", w.Code, w.Body)
+	}
+}
+
+// The page says before the press what Ping's page will say: the words are the same, and it
+// knows whether money moves.
+func TestBothPagesNameTheSameBalance(t *testing.T) {
+	l, _ := testDatabase(t)
+	gateway, shop := shopWith(t, l)
+	d := &CreditDeps{ServiceToken: "token", Ledger: l, Ping: shop}
+	ws, id := uuid.NewString(), uuid.NewString()
+	see := func() (got struct {
+		Label  string
+		Test   *bool
+		TopUps []struct{ State string } `json:"topups"`
+	}) {
+		t.Helper()
+		if w := asService(d, "GET", "/v1/credit/accounts/"+ws+"/topups", ""); json.Unmarshal(w.Body.Bytes(), &got) != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return got
+	}
+	before := see()
+	if w := asService(d, "POST", "/v1/credit/topups", `{"id":"`+id+`","workspace_id":"`+ws+`","units":10,"by":"somebody"}`); w.Code != 200 {
+		t.Fatalf("the order: %d %s", w.Code, w.Body)
+	}
+	if told := gateway.Asked(gateway.IDs()[0]).BuyerLabel; told != before.Label || len(told) > 60 || strings.Contains(strings.ToLower(told), "your") {
+		t.Errorf("our page says %q, and Ping's page %q", before.Label, told)
+	}
+	if before.Test == nil || *before.Test != shop.Test() {
+		t.Errorf("a test: %v, want %v", before.Test, shop.Test())
+	}
+
+	for _, c := range []struct {
+		id, body string
+		code     int
+		answer   string
+	}{
+		{"x", `{"workspace_id":"` + ws + `"}`, 400, ""},
+		{id, `{}`, 400, ""},
+		{id, `{"workspace_id":"` + uuid.NewString() + `"}`, 200, `{"canceled":false}`},
+		{id, `{"workspace_id":"` + ws + `"}`, 200, `{"canceled":true}`},
+	} {
+		w := asService(d, "POST", "/v1/credit/topups/"+c.id+"/cancel", c.body)
+		if w.Code != c.code || c.answer != "" && strings.TrimSpace(w.Body.String()) != c.answer {
+			t.Errorf("cancel %s %s: %d %s", c.id, c.body, w.Code, w.Body)
+		}
+	}
+	if got := see(); len(got.TopUps) != 1 || got.TopUps[0].State != "given_up" {
+		t.Errorf("after that: %+v", got)
 	}
 }
 

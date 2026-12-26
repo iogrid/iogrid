@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { ReactNode } from "react";
+
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +20,7 @@ export function SignInPanel({
   organization,
   signInWithOrganization,
   emailEnabled = true,
+  code,
   invitedOnly = false,
 }: {
   signInWithGoogle: () => Promise<void>;
@@ -35,15 +38,17 @@ export function SignInPanel({
   /** The text on the button of the organization's issuer, when there is one. */
   organization?: string;
   signInWithOrganization?: () => Promise<void>;
-  /** False where there is an issuer and no mail server for the links. */
+  /** False where there is no mail server for the links. */
   emailEnabled?: boolean;
+  /** The form for a code by mail, where there are codes. It takes the place of the link. */
+  code?: ReactNode;
   /** True while the website is closed. */
   invitedOnly?: boolean;
 }) {
   const ways = [
     organization && "your organization",
     googleEnabled && "Google",
-    emailEnabled && "email",
+    (code || emailEnabled) && "email",
   ].filter(Boolean);
   return (
     <main className="mx-auto max-w-md px-6 py-16">
@@ -52,9 +57,10 @@ export function SignInPanel({
       </Link>
       <h1 className="mt-6 text-3xl font-bold">Sign in to iogrid</h1>
       <p className="mt-2 text-sm text-muted-foreground dark:text-muted-foreground">
-        One account for both providing and consuming compute. Sign in with
-        {` ${ways.join(" or ")}`} — your role (provider / customer / both) is chosen
-        after first login.
+        One account for both providing and consuming compute.{" "}
+        {ways.length
+          ? `Sign in with ${ways.join(" or ")} — your role (provider / customer / both) is chosen after first login.`
+          : "Nobody can sign in here just now."}
       </p>
       {invitedOnly ? (
         <p className="mt-2 text-sm">
@@ -90,7 +96,9 @@ export function SignInPanel({
             </Button>
           </form>
         ) : null}
-        {emailEnabled ? (
+        {code ? (
+          code
+        ) : emailEnabled ? (
           <form action={signInWithEmail} className="space-y-2">
             <Input
               type="email"

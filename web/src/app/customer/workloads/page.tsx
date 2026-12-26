@@ -15,7 +15,7 @@ export default function CustomerWorkloadsPage() {
     <PortalShell
       badge="Customer"
       title="Workloads"
-      subtitle="Submit jobs to the mesh and watch them dispatch in real time."
+      subtitle="For developers: open an address through a home connection, and see what became of it."
       nav={CUSTOMER_NAV}
       activeHref="/customer/workloads"
     >

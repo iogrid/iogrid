@@ -42,19 +42,39 @@ const event = (n: number, minutes: number, metadata: object, more: object = {}) 
   ...more,
 });
 const to = (name: string) => ({ from: "SCHEDULER_STATE_ACTIVE", to: `SCHEDULER_STATE_${name}` });
-const build = (n: number, minutes: number, grid: number, ended: number, more: object = {}) => ({
-  build_id: id(n),
-  provider_id: id(1),
-  minutes,
-  amount: String(grid * GB),
-  state: "waiting",
-  closed_at: ago(ended),
-  payable_from: ago(ended - 24 * 60),
-  ...more,
-});
+/** An order of so many minutes that ended so long ago, and what of the owner's share is where. */
+export const order = (n: number, minutes: number, ended: number, state: string, more: object = {}) => {
+  const charged = (minutes * GB) / 2;
+  const amount = state === "own" ? 0 : charged * 0.85;
+  return {
+    build_id: id(n),
+    provider_id: id(1),
+    from: ago(ended + minutes),
+    to: ago(ended),
+    minutes,
+    charged: String(charged),
+    amount: String(amount),
+    paid: "0",
+    in_payout: "0",
+    payable: "0",
+    waiting: "0",
+    [state]: String(amount),
+    state,
+    running: false,
+    closed_at: ago(ended),
+    payable_from: ago(ended - 10),
+    waits_until: state === "waiting" ? ago(ended - 10) : undefined,
+    ...more,
+  };
+};
 
 /** Signs in an owner of two Macs, one of them switched off, whose answers are made up. */
-export async function asOwner(page: Page, context: BrowserContext, macs = [mac, silent]) {
+export async function asOwner(
+  page: Page,
+  context: BrowserContext,
+  macs = [mac, silent],
+  more: Record<string, unknown> = {},
+) {
   await signIn(context, {
     id: "00000000-0000-4000-8000-0000000000aa",
     email: "alice@example.com",
@@ -80,26 +100,28 @@ export async function asOwner(page: Page, context: BrowserContext, macs = [mac, 
     earnings: {
       share: 85,
       network: "devnet",
-      earned: sum(7, 41.65),
-      waiting: sum(4, 20.4),
-      payable: sum(3, 21.25),
+      earned: sum(3, 22.1),
+      waiting: sum(2, 6.8),
+      payable: sum(2, 15.3),
       held: sum(0, 0),
       in_payout: sum(0, 0),
       paid: sum(0, 0),
-      next_payable_at: ago(-300),
+      next_payable_at: ago(-4),
       stopped: false,
+      paying_out: { from: String(GB), every_seconds: 600 },
       payouts: [],
     },
     "earnings/wallet": { network: "devnet", wallet: null },
     "earnings/builds": {
       builds: [
-        build(1, 12, 5.1, 3),
-        build(2, 4, 1.7, 25),
-        build(3, 1, 0, 40, { state: "own" }),
-        build(4, 31, 13.175, 1500, { state: "payable" }),
+        order(1, 12, 3, "waiting"),
+        order(2, 9, 6, "several", { payable: String(2.125 * GB), waiting: String(1.7 * GB), waits_until: ago(-4) }),
+        order(3, 1, 40, "own"),
+        order(4, 31, 1500, "payable"),
       ],
       more: false,
     },
+    ...more,
   };
   await page.route("**/api/v1/provide/**", (route) => {
     const what = new URL(route.request().url()).pathname.split("/provide/")[1];
@@ -107,6 +129,43 @@ export async function asOwner(page: Page, context: BrowserContext, macs = [mac, 
       ? route.fulfill({ json: answers[what] })
       : route.fulfill({ contentType: "text/event-stream", body: ":open\n\n" });
   });
+  await page.route("**/api/v1/account/wallets", (route) =>
+    route.fulfill({
+      json: {
+        wallets: [
+          {
+            walletAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+            chain: "solana",
+            boundAt: ago(5000),
+          },
+        ],
+      },
+    }),
+  );
 }
 
 export const oneMac = [mac];
+
+/** Phantom as its extension puts it into a page. It signs, or refuses while `window.refuses`. */
+export function withPhantom(page: Page) {
+  return page.addInitScript(() => {
+    const bytes = new Uint8Array(32).fill(7);
+    const solana = {
+      isPhantom: true,
+      isConnected: false,
+      publicKey: null as null | { toBytes: () => Uint8Array },
+      connect: async () => {
+        solana.publicKey = { toBytes: () => bytes };
+        solana.isConnected = true;
+      },
+      disconnect: async () => {},
+      on: () => {},
+      off: () => {},
+      signMessage: async () => {
+        if ((window as { refuses?: boolean }).refuses) throw new Error("User rejected the request.");
+        return { signature: new Uint8Array(64).fill(1) };
+      },
+    };
+    Object.assign(window, { isPhantomInstalled: true, phantom: { solana } });
+  });
+}

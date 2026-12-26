@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Check, Copy, Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { CommandBox } from "@/components/ui/command-box";
 import { ApiError, browserApi } from "@/lib/api";
 import {
   installCommand,
@@ -21,7 +21,8 @@ import {
   type MachineWatch,
 } from "@/lib/use-machine-watch";
 import { cn } from "@/lib/utils";
-import { OWNERS_ARE_PAID } from "@/content/products";
+import { NO_LIMIT } from "@/content/products";
+import { Conditions } from "./conditions";
 
 /** The sign-in page, which leads back here. */
 const SIGN_IN = "/account?callbackUrl=%2Fonboard";
@@ -97,6 +98,8 @@ export function AddMachine({
         </div>
       </fieldset>
 
+      <Conditions system={system} folded={issued !== null} />
+
       {!issued ? (
         <Button onClick={getCommand} disabled={busy} size="lg">
           {busy ? "One moment" : "Get the command"}
@@ -117,7 +120,7 @@ export function AddMachine({
           <p className="text-sm text-muted-foreground">
             Paste it into {chosen.shell}. {chosen.rights}
           </p>
-          <Command text={installCommand(system, installation, issued.token)} />
+          <CommandBox text={installCommand(system, installation, issued.token)} />
           <p className="text-sm text-muted-foreground">
             The command contains a secret that adds one machine to your account.
             Start it before {clock(issued.deadline)}. Do not share it.
@@ -201,34 +204,6 @@ function CommandSection({
   );
 }
 
-function Command({ text }: { text: string }) {
-  const [copied, setCopied] = React.useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Copying failed. Select the command and copy it yourself.");
-    }
-  };
-  return (
-    <div className="rounded-md border border-border bg-muted p-3">
-      <pre className="whitespace-pre-wrap break-all font-mono text-sm text-foreground">
-        <code data-testid="install-command">{text}</code>
-      </pre>
-      <Button size="sm" className="mt-3" onClick={copy}>
-        {copied ? (
-          <Check className="h-4 w-4" aria-hidden />
-        ) : (
-          <Copy className="h-4 w-4" aria-hidden />
-        )}
-        <span aria-live="polite">{copied ? "Copied" : "Copy the command"}</span>
-      </Button>
-    </div>
-  );
-}
-
 function Status({
   watch: { machine, end, expired, failing },
 }: {
@@ -306,21 +281,14 @@ function NextSteps({ system }: { system: SystemId }) {
   return (
     <div className="rounded-md border border-border bg-card p-4 text-sm">
       <h3 className="font-semibold">What happens now</h3>
-      <p className="mt-2 text-muted-foreground">
-        The machine passes on internet traffic of iogrid customers as long as the
-        program runs, also while you use the machine. There is no limit on the
-        amount or the hours yet.
-      </p>
       {system === "mac" ? (
         <p className="mt-2 text-muted-foreground">
-          The command also asks whether this Mac may build iPhone apps for
-          others. {OWNERS_ARE_PAID} Only a yes switches that on. Then programs
-          of people whom you do not know run on it, each in a closed virtual
-          machine that is deleted afterwards. That needs macOS 15 or newer, 16 GB
-          of memory and 90 GB of free space, of which it keeps 50 GB. A Mac
-          without Xcode needs 125 GB.
+          If you said yes to builds, the Mac now prepares itself. That takes an
+          hour or more, and it has to stay awake. “Your machines” says what it can
+          do now and what is missing.
         </p>
       ) : null}
+      <p className="mt-2 text-muted-foreground">{NO_LIMIT}</p>
       <p className="mt-2 text-muted-foreground">
         To stop it until the machine starts again, or to remove it for good, run
         one of these on the machine

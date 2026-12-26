@@ -64,8 +64,8 @@ func TestTheLedgerAnswersOnlyServices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n != 31 {
-		t.Errorf("%d routes were tried, want 31", n)
+	if n != 32 {
+		t.Errorf("%d routes were tried, want 32", n)
 	}
 }
 
@@ -156,6 +156,10 @@ func TestTheLedgerRefusesHalfARequest(t *testing.T) {
 		{"/v1/earnings/x/stop", `{"stopped":true,"by":"x","reason":"x"}`},
 		{"/v1/earnings/00000000-0000-0000-0000-000000000000/stop", `{"stopped":true,"by":"x","reason":"x"}`},
 		{aHold + "/close", `{` + ws + `,` + run + `,"owner_user_id":"x"}`},
+		// More than it ran, less than nothing, and nothing that it could belong to.
+		{aHold + "/close", `{` + ws + `,` + run + `,"idle_seconds":301}`},
+		{aHold + "/close", `{` + ws + `,` + run + `,"idle_seconds":-1}`},
+		{aHold + "/close", `{` + ws + `,"idle_seconds":60}`},
 		{"/v1/alarms", `{"kind":"x","reference":"x"}`},
 		{"/v1/alarms/x/close", `{"by":"x"}`},
 		{"/v1/alarms/7/close", `{}`},

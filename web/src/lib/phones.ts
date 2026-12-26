@@ -2,7 +2,7 @@ import { ApiError, browserApi } from "@/lib/api";
 import { isPhone } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
 import type { Voice } from "@/lib/demo/voice";
-import { VISITOR } from "@/lib/demo/voice";
+import { VISITOR, away, notYet } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
 import type { Platform } from "@/lib/platform";
 
@@ -257,7 +257,13 @@ export const OWNER: Voice = {
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
   because: { no_credit: "your tokens are nearly used up" },
-  unheard: "Your phone is not paused yet: we do not reach our service. We are trying again. Leave this open until you read that it is paused.",
+  ending: {
+    title: "Pausing the phone",
+    now: "We are pausing your phone.",
+    noMac: notYet("Your phone is not paused", "its Mac", "it is paused"),
+    noService: notYet("Your phone is not paused", "our service", "it is paused"),
+  },
+  away: away("pause it"),
   ended: ({ reason }) => stopped(reason),
   unknown: PAUSED,
 };
@@ -274,7 +280,7 @@ export function ownerOf(phone?: Phone): Voice {
 const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0n);
 
 /** Fewer minutes than this are little. */
-const LITTLE = 30n;
+export const LITTLE = 30n;
 
 /** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
 export function lasts(credit: PhoneCredit | undefined, platform: Platform): { price: string; minutes: bigint; none: boolean; little: boolean } | undefined {

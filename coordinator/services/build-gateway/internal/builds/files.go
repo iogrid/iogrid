@@ -910,6 +910,13 @@ func (s *Service) Job(ctx context.Context, id string) (*JobDetails, error) {
 	if b.Status.Terminal() {
 		return nil, ErrInvalidTransition
 	}
+	if s.notAnew != nil {
+		if used, err := s.notAnew(ctx, id); err != nil {
+			return nil, err
+		} else if used {
+			return nil, ErrInvalidTransition
+		}
+	}
 	if err := s.mayStart(ctx, b); err != nil {
 		return nil, err
 	}

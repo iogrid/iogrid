@@ -1,3 +1,4 @@
+import { MAC_NEEDS } from "@/content/products";
 import { formatMoment, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import type { GetCurrentStateResponse, ProviderRef } from "@/lib/types";
@@ -27,23 +28,47 @@ export function machineName(p: ProviderRef): { name: string; technical?: string 
   return { name: chip ? `${kind} with ${chip}` : kind, technical: reported || undefined };
 }
 
+/** The work that is paid and that the owner has switched on. */
+export const paidWork = ({ capabilities: can }: ProviderRef): string[] => [
+  ...(can?.iosBuildEnabled ? ["builds of iPhone apps", "phones in the browser"] : []),
+  ...(can?.androidBuildEnabled ? ["builds of Android apps"] : []),
+];
+
 /**
- * What customers use the machine for. Its program always reports BANDWIDTH; an owner who lends none
- * has set the monthly limit to 0, and then it says from the first byte on that the limit
- * is reached. The program counts in whole GB.
+ * Whether customers use its internet line. Its program always reports BANDWIDTH; an owner who
+ * lends none has set the monthly limit to 0, and then it says from the first byte on that the
+ * limit is reached. The program counts in whole GB.
  */
-export function lends(p: ProviderRef, state?: GetCurrentStateResponse | null): string[] {
-  const can = p.capabilities;
+export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | null): boolean {
   const limitIsZero =
     schedulerStateShortName(state?.state) === "PAUSED_BANDWIDTH_CAP" && traffic(state) < 1e9;
-  return [
-    can?.iosBuildEnabled && "builds of iPhone apps",
-    can?.iosBuildEnabled && "phones in the browser",
-    can?.androidBuildEnabled && "builds of Android apps",
-    can?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH") &&
-      !limitIsZero &&
-      "internet traffic",
-  ].filter((what) => typeof what === "string");
+  return !limitIsZero && !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
+}
+
+/** Why this Mac cannot build apps, or nothing. The installer says the same. */
+function cannotBuild({
+  hostInfo: host,
+}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn"> | undefined {
+  const { memory, macos } = MAC_NEEDS;
+  const other = `Only another Mac can earn, with an Apple chip and ${memory} GB of memory or more.`;
+  if (host?.architecture === "ARCHITECTURE_AMD64") {
+    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other };
+  }
+  const mib = Number(host?.totalMemoryMib ?? 0);
+  if (mib > 0 && mib < memory * 1024) {
+    return {
+      why: `It cannot build apps: it has ${Math.floor(mib / 1024)} GB of memory, and ${memory} are needed.`,
+      next: other,
+    };
+  }
+  const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
+  if (version < macos) {
+    return {
+      why: `It cannot build apps: it has macOS ${version}, and ${macos} or newer is needed.`,
+      next: "Update macOS, then run this on the Mac to switch building on:",
+      switchOn: true,
+    };
+  }
 }
 
 /** Bytes that the program has counted this month. */
@@ -53,12 +78,20 @@ export const traffic = (state?: GetCurrentStateResponse | null) =>
 export interface MachineNow {
   label: string;
   tone: "good" | "waits" | "bad" | "neutral";
-  /** Why it takes nothing, and what its owner can do. */
+  /** What customers can use it for now. */
+  can?: string;
+  /** What is missing: why it takes nothing, or earns nothing. */
   why?: string;
+  /** What its owner does next. */
+  next?: string;
+  /** The next step is to run the installer with a yes to builds. */
+  switchOn?: boolean;
 }
 
+const NOT_PAID = "internet traffic, which is not paid yet";
+
 /**
- * Whether the machine takes orders now. The limits of the program (traffic, processors,
+ * What the machine can do now, what is missing and what comes next. The limits of the program (traffic, processors,
  * memory, hours, somebody at the machine) hold back no build and no phone, so they are no
  * pause here (why_paused in daemon/crates/core/src/lib.rs). Only a pause that somebody has
  * set is one, and it arrives as UNSPECIFIED: the enum has no value for it.
@@ -82,7 +115,10 @@ export function machineNow(
         ? "Not reachable"
         : `Not reachable since ${formatMoment(new Date(heard).toISOString())}`,
       tone: "bad",
-      why: "It gets no orders. Is it switched on, awake and online? The program on it starts by itself with the machine.",
+      why: "It gets no orders. Is it switched on, awake and online?",
+      next: isMac(p)
+        ? "The program starts by itself with the Mac. If FileVault is on, somebody has to type the password first. If you have removed the program, there is nothing to do."
+        : "The program starts by itself with the machine. If you have removed it, there is nothing to do.",
     };
   }
   if (state && (schedulerStateShortName(state.state) ?? "UNSPECIFIED") === "UNSPECIFIED") {
@@ -99,12 +135,40 @@ export function machineNow(
       why: "The program on it has not said yet what it can do. That takes about a minute.",
     };
   }
-  if (lends(p, state).length === 0) {
+  const paid = paidWork(p);
+  const lends = lendsTraffic(p, state);
+  if (paid.length > 0) {
     return {
-      label: "Takes no orders",
-      tone: "waits",
-      why: "It lends nothing now: builds are switched off on it, and its limit for internet traffic is 0.",
+      label: "Online",
+      tone: "good",
+      can: `Customers can use it for ${listed(paid)}${lends ? `, and for ${NOT_PAID}` : ""}.`,
+      // The server does not say here how far it is, nor whether it has been checked.
+      why: "After your yes it prepares itself for an hour or more, and gets no order before that. Private apps and phones come only after ioGrid has checked it.",
+      next: "To see how far it is, run there: iogridd status",
     };
   }
-  return state ? { label: "Takes orders", tone: "good" } : { label: "Online", tone: "good" };
+  const nothing = lends
+    ? { label: "Online, earns nothing", can: `Customers can use it for ${NOT_PAID}.` }
+    : { label: "Takes no orders", can: "Its limit for internet traffic is 0." };
+  if (!isMac(p)) {
+    return {
+      ...nothing,
+      tone: "waits",
+      why: `Today only a Mac earns, with an Apple chip and ${MAC_NEEDS.memory} GB of memory or more.`,
+    };
+  }
+  return {
+    ...nothing,
+    tone: "waits",
+    ...(cannotBuild(p) ?? {
+      why: "Building apps for customers is switched off on it. That is the work that is paid.",
+      next: "To switch it on, run this on the Mac:",
+      switchOn: true,
+    }),
+  };
+}
+
+/** "a", "a and b", "a, b and c". */
+function listed(all: string[]): string {
+  return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 }

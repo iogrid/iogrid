@@ -155,6 +155,53 @@ describe("the page of a phone", () => {
     expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted/i);
   });
 
+  it("also while the phone cannot be reached, and until his pause is heard", async () => {
+    begins();
+    await show();
+    await act(async () => Socket.all[0]!.onopen!());
+    await say({ t: "demo", ...demo, state: "running" });
+    await say({ t: "state", state: "away" });
+    const all = [document.body.textContent];
+    expect(screen.getByRole("status")).toHaveTextContent(/lost its connection\. The phone goes on by itself, .* You can wait, or pause it\.$/);
+    await picture();
+    await say({ t: "state", state: "away" });
+    expect(screen.getAllByText(/ You can wait, or pause it\.$/), "over the picture, and for a screen reader").toHaveLength(2);
+    vi.useFakeTimers();
+    await press("Pause it");
+    all.push(document.body.textContent);
+    await act(async () => screen.getAllByRole("button", { name: "Pause it" }).at(-1)!.click());
+    expect(Socket.all[0]!.sent.at(-1)).toEqual({ t: "end" });
+    expect(document.title).toMatch(/^Pausing the phone/);
+    expect(screen.getAllByText("We are pausing your phone.")).toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3100)));
+    expect(screen.getAllByText(/^Your phone is not paused yet: we do not reach its Mac\. .* until you read that it is paused\.$/)).toHaveLength(2);
+    all.push(document.body.textContent, document.title);
+    await act(async () => Socket.all.at(-1)!.onclose!({ code: 1006 }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3100)));
+    all.push(document.body.textContent);
+    expect(all.join(" ")).not.toMatch(/demo|maker|visitor|deleted|end it/i);
+    vi.useRealTimers();
+  });
+
+  it("goes on with a pause that nobody has heard, after a reload, and not after a new Open", async () => {
+    begins();
+    await show();
+    await press("Stop waiting");
+    await press("Pause it");
+    cleanup();
+    state = "running";
+    await show();
+    await waitFor(() => expect(Socket.all).toHaveLength(2));
+    await say({ t: "demo", ...demo, state: "running" });
+    expect(Socket.all.at(-1)!.sent).toContainEqual({ t: "end" });
+    cleanup();
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "running" });
+    expect(Socket.all).toHaveLength(3);
+    expect(Socket.all.at(-1)!.sent).not.toContainEqual({ t: "end" });
+  });
+
   it("is paused only after a question, and says that it is", async () => {
     begins();
     await show();

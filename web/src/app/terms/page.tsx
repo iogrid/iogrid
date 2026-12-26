@@ -22,7 +22,7 @@ const PROVIDER_TOS = [
   },
   {
     h: "P2. What you're providing",
-    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. These terms apply to such work from its first job on, trials included. We never bill you.",
+    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. Private apps and phones come only to a Mac that ioGrid has checked. These terms apply to such work from its first job on, trials included. We never bill you.",
   },
   {
     h: "P3. Your share",
@@ -88,10 +88,10 @@ export default function TermsPage() {
         title="Terms of Service + Acceptable Use Policy"
         subtitle={`Provider TOS, Customer TOS, and AUP. Plain English where possible. Last updated ${LAST_UPDATED}.`}
       />
-      <section className="border-b border-border">
+      <section id="owners" className="scroll-mt-20 border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Provider Terms of Service
+            Terms for owners of machines
           </h2>
           <dl className="mt-8 space-y-8">
             {PROVIDER_TOS.map((row) => (

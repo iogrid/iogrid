@@ -53,12 +53,50 @@ in. That holds for every link by e-mail of `web`, also when it is open.
 that NextAuth writes, for a time and a page that the operator names. NextAuth checks it,
 and the lock is asked, as for any other link. There is no second kind of token.
 
+## Signing in with a code
+
+Where the platform has a notification service that mails sign-in codes, `/account` asks
+for the address and then for the six digits of the mail. The code can be read on another
+device; the link of a mail signs in where it is opened. An installation without that service
+mails the link over SMTP as before, and one without either shows no field.
+
+**`identity-svc` makes, keeps and checks the codes and has them mailed. `web` shows the two
+steps.** `identity-svc` has the list, the limits and the mails that leave after the answer
+already. So a code is known to it and to the mail, and nobody else needs the right to send
+one. `web` has no setting for it: it asks `identity-svc` whether there are codes.
+
+A code is a one-time password that is bound to the browser that asked for it:
+
+| Rule | Where |
+|---|---|
+| Six digits from the random source of the system, good for 10 minutes, once | `internal/auth/sign_in_code.go` |
+| Good only together with a random secret in a cookie (`__Host-`, `HttpOnly`) of the browser that asked. Stored is a hash with that secret as its key, over the address and the code, and the secret nowhere: who reads the table cannot try the million codes | the same, `web/src/lib/sign-in-code.ts` |
+| Five wrong tries, then a new code is needed. The newest code of a browser counts. A question from another browser ends nobody's code | `internal/store/sign_in_codes.go` |
+| Five questions an hour for one mailbox, a hundred codes an hour in all, and the limit of the links for one caller | the same; the callers as for the links |
+| No answer takes longer than ten seconds | `internal/notice` |
+
+- **The end is the same as with a link:** a provider of NextAuth in `web`, `SignInUser`, and
+  so `mayEnter`, the workspace and the session. The list is asked before a code is made and
+  again when somebody signs in with it.
+- **Everybody reads the same.** Before the answer nothing is looked up that depends on the
+  address: the limits count every question, and the mail service is only asked whether it is
+  there. Who is not invited has a row without a code, at which wrong tries count as at every
+  other one.
+- **The limits are counted in PostgreSQL**, under one lock for all replicas, together with
+  the row that they are about. That is consistency before availability: without the database
+  nobody gets a code. The limiter in Valkey lets everybody pass when it is away, which is
+  right for a mail, and wrong for the tries at six digits.
+- **One mail for each code.** The call to the mail service is made again when it got no
+  answer, with the same idempotency key.
+
 ## Considered
 
 - **A list in `web`** (the `signIn` callback of NextAuth): smaller, but `identity-svc` has
   ways to sign in of its own, so there would have to be two locks.
 - **A login in front of the website, at the edge**: everybody shares one, it does not say
   who came in, and the phones and Macs would need it too.
+- **The codes in `web`**, which would also call the mail service: `web` would need a table,
+  the limits, and the list before and after each code, all of which `identity-svc` has.
 - **Sessions in a table of `web`** instead of a cookie, to delete them: a change of every
   session for one question that a call answers.
 

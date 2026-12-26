@@ -49,6 +49,9 @@ const APP_PREFIXES = [
   "/vpn/upgrade",
 ];
 
+/** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
+const BILLING = "/customer/billing";
+
 /** Where somebody signs in, also while the website is closed. */
 const SIGN_IN_PAGES = ["/account", "/account/verify-request"];
 
@@ -58,6 +61,16 @@ const matches = (pathname: string, prefixes: string[]) =>
 // The type of the second argument tells `auth` that this is a middleware.
 const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
+
+  // He has paid on a device where he is not signed in. That page speaks of the payment, and the
+  // same words come for every order, for we do not know who asks.
+  if (!req.auth?.user && pathname === BILLING && req.nextUrl.searchParams.has("topup")) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/payment";
+    url.search = "";
+    url.searchParams.set("callbackUrl", pathname + search);
+    return NextResponse.redirect(url);
+  }
 
   if (
     isClosed() &&

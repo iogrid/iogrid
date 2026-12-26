@@ -11,7 +11,6 @@ import type { AddressInfo } from "node:net";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchWalletBalances } from "@/lib/solana/balances";
 import { encodeSignature } from "@/lib/solana/siws";
 
 const owner = new PublicKey(new Uint8Array(32).fill(7));
@@ -64,10 +63,10 @@ describe("jayson under @solana/web3.js: questions to a Solana node", () => {
     node.close();
   });
 
-  it("reads the balances that the wallet page shows", async () => {
-    const { sol, usdc } = await fetchWalletBalances(connection, owner);
-    expect(sol).toEqual({ uiAmount: 2.5, rawAmount: "2500000000", decimals: 9 });
-    expect(usdc).toEqual({ uiAmount: 12.5, rawAmount: "12500000", decimals: 6 });
+  it("reads what a wallet holds", async () => {
+    expect(await connection.getBalance(owner)).toBe(2_500_000_000);
+    const { value } = await connection.getParsedTokenAccountsByOwner(owner, { mint: owner });
+    expect(value.map((v) => v.account.data.parsed.info.tokenAmount.amount)).toEqual(["12500000"]);
     expect(asked[0]).toMatchObject({ jsonrpc: "2.0", method: "getBalance", params: [owner.toBase58(), { commitment: "confirmed" }] });
   });
 

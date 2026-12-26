@@ -173,6 +173,18 @@ func (s *InMemory) ForgetOrders(context.Context) error {
 	return nil
 }
 
+// AwayBefore implements Store.
+func (s *InMemory) AwayBefore(_ context.Context, workspaceID string, from, to time.Time) (sum time.Duration, _ error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, b := range s.items {
+		if b.WorkspaceID == workspaceID && b.FinishedAt != nil && b.FinishedAt.After(from) && !b.FinishedAt.After(to) && b.Hold != nil && b.Hold.AwaySeconds != nil {
+			sum += time.Duration(*b.Hold.AwaySeconds) * time.Second
+		}
+	}
+	return sum, nil
+}
+
 // CountOpen implements Store.
 func (s *InMemory) CountOpen(_ context.Context, workspaceID string) (n int, _ error) {
 	s.mu.RLock()

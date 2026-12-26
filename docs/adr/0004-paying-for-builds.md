@@ -100,7 +100,26 @@ the slice is never visible as a limit.
 - **On the customer's own Mac** a phone costs nothing ([ADR 0009](./0009-providers-earn.md)), so it holds nothing either: its first slice,
   about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
-- *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
+- **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
+  nobody can use it then. That time costs nothing, **up to 20 minutes and a twentieth of the time that the phone runs, all its gaps
+  together.** What is longer is charged like any other time, and the phone goes on: it ends only when nobody pays, or by the limit of its
+  maker. Why a limit: the app runs in the same machine as our program and may silence it. Its Mac is well then, so nothing else ends that
+  phone, and without a limit it had a Mac for nothing, for good. **All phones of a workspace together have an hour of those 20 minutes in
+  24 hours,** or whoever opens a phone again and again had 20 free minutes each time: 220 minutes in ten openings, 10 of them paid. A phone
+  counts what the others had that ended in the 24 hours before its own order. So nothing that happens later takes free time from a phone
+  that runs, and its end never comes nearer without a warning. Phones that run beside each other do not see each other, and somebody with
+  several workspaces has the hour in each: both can have no more Macs than the limits on open phones allow. A Mac that has really lost its line gives the order back after 15 to 20
+  minutes, so the limit takes nothing from an honest phone. After a longer fault of ours, or more than an hour of them in a day, an
+  operator gives the credit back.
+  **After an outage nothing is counted that nobody knows yet:** a new `build-gateway` takes no slice for a phone without a pod of
+  `demo-gateway`, and ends none, until it has been awake for two minutes. Until then the relay says since when the phone was away; what a
+  slice has charged by then would stay charged.
+  `build-gateway` takes the free time off in one place: no slice is asked for it, `no_credit` and
+  `max_minutes` come so much later, and the balance does not show it as used. At the end its seconds are counted once and stored, and
+  `close` says them as `idle_seconds`. `billing-svc` takes them off before it counts the started minutes, at least one. So a repeated
+  `close` says the same, also when more is known about the lines by then.
+- *Rejected:* a limit for each single gap (five minutes away, ten seconds there, and so on: 1,000 minutes cost 41); to end a phone that is
+  away for long (only its owner or an empty balance does); an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
 | What goes wrong | What happens |
 |---|---|
@@ -112,7 +131,8 @@ the slice is never visible as a limit.
 
 ### 5. What is charged
 
-The started minutes from `running` to the final status, at least one, never more than reserved. **`timeout_secs` limits
+The started minutes from `running` to the final status, for a phone without its free time without a line, at least one, never
+more than reserved. **`timeout_secs` limits
 exactly this time**, source and results included (#887).
 
 | How the build ends | The customer pays |
@@ -195,8 +215,9 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    *Rejected:* packs of 100 GRID, which make the smallest purchase 200 minutes; an invitation, which lets nobody in by himself.
 2. **The order is stored first, with the exact body of the call** (a reservation), then the payment is made. The order's id makes
    the call repeatable, so one without an answer is repeated and stays one payment; workspace and order together are the reference
-   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters, and never its name, which is often an
-   address. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
+   that Ping gives back to us. Ping gets the workspace's id and shows its first 8 characters as a sign, "ioGrid balance 2EC2-26E6",
+   and never its name, which is often an address and which its owner writes himself. Our page shows the same sign beside the balance
+   and at the press, so a buyer can compare. It never says "your": a way to a payment can be passed on. When Ping refuses, the buyer reads that he cannot buy right now and that nothing was charged, an alarm has the reason,
    and no order stays that would hang: the next press is a new one. When an answer names a wallet that is not ours, nobody gets
    its address, we call it off, and an alarm says so. Ten orders of a workspace can wait for their money at once, each for 16
    minutes: this protects what all share at Ping, and is no limit on buying.
@@ -208,6 +229,10 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    is open, the server reads its payment, at most every four seconds for all who look, so the page changes by itself also when the
    event is late. Each end has a sentence and a next step: added, being checked, not paid in time, given up, late, paid twice,
    another amount, taken back. A payment that did not work is still open and can be paid: one order, one payment, one credit.
+   "Being confirmed" stands there only when Ping says that the money is on its way; before that it is "not paid yet", with the way
+   to the payment. An owner or admin cancels an order that nobody has paid: Ping ends the payment first, and only then the page
+   stops showing it. Money that comes after all is credit like any late one. **On a device without a session** the way back leads to
+   `/payment`: it thanks, offers the sign-in, and is the same for every address, so it tells nobody whether an order exists.
 5. **A receipt, also a late or double one, is credit once**, and only if its payer is clear or it was not paid from a wallet, the payment is one
    of the test environment and names no wallet but ours, and its number of units is the one of the order. **How much it adds comes
    from the order and never from the message.** Once means: per id of the receipt. Its mark at the outside, for example a
@@ -263,7 +288,8 @@ unique key of the entry. In CAP terms consistency: without the ledger nothing is
 `B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping.
 
 **The balance** on the customer's page: tokens now, what is held for what runs, and the 50 newest lines of what came in and went
-out, in plain words. It warns when less is left than a build of an hour holds. Every member may look, an owner or admin buys.
+out, in plain words, each purchase once and orders that are open first. It warns when a phone or build that runs has little time left,
+or when nothing more can be started. Every member may look, an owner or admin buys.
 
 **A Ping wallet of his own**, to keep the tokens there and pay from there, comes later and in a record of its own. Its place is here, in
 the ledger: money that comes from such a wallet is a line like the others, once per transaction, and reserve, close and refund stay

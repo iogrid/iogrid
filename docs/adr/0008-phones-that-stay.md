@@ -286,7 +286,7 @@ Each piece can be used alone. "Macs" = needs a new version of the program on the
 | 2, **built** | **An Android phone stays.** Data, sign-ins and settings are there again after a pause, on whichever Mac | `G:internal/phones` (versions, data key, the two calls), `G:internal/s3artifact`, `G:internal/demos/round.go` (wait for the save before cancelling), `G:cmd/build-gateway/files.go`; `V:main.go`, `V:demo.go`, `V:internal/android`, new `V:internal/keep`; `scripts/check-public-routes.py`, the rule of the edge; `docs/contracts/phones-v1`, `docs/RUNBOOKS.md` | no |
 | 3, **built** | **An iPhone stays**, recipe `iphone-1`, for our own projects | `V:phone.go`, `V:closed.go` (leave the owner's apps alone), `V:internal/rights`, `V:internal/keep`; the setting for whom, in `G:internal/phones` | no |
 | 4 | **Let somebody in**, with an end or without | `G:internal/phones`, `G:internal/demos/links.go` (shared), `web/src/app/demo`, `web/src/app/customer/phones` | no |
-| 5 | **Nothing is lost when a Mac goes, and it goes on elsewhere:** saving while it runs (**built**), `moving` by itself, a key to resume when the relay is renewed | `V:internal/keep`, `V:main.go`, `G:internal/phones`, `G:internal/demos/hold.go`, `R:internal/relay`, `R:internal/control` | no |
+| 5 | **Nothing is lost when a Mac goes, and it goes on elsewhere:** saving while it runs (**built**), `moving` by itself. That a phone goes on when its line breaks or the relay is renewed is built (ADR 0006) | `V:internal/keep`, `V:main.go`, `G:internal/phones`, `G:internal/demos/hold.go`, `R:internal/relay`, `R:internal/control` | no |
 | 6 | **Own limits, warnings, mails**, the steps to deletion, "erase now" | `G:internal/phones`, `web/src/app/customer/phones` | no |
 | 7 | **Paying by kept day.** By minute is there | `coordinator/services/billing-svc/internal/{ledger,store}` (one price, one kind of entry), `G:internal/phones`, `web/src/app/customer/billing` | no |
 | 8 | **The whole phone** for its owner: Home, settings, browser, several apps | `V:closed.go`, `V:screen.go`, `web/src/app/demo/player.tsx`; recipe `iphone-2` when its size allows | no |
@@ -306,7 +306,7 @@ code: the settings of the store name another one (`docs/RUNBOOKS.md`, 7.6).
 | saved data cannot be read, or its checksum is wrong | the version before is offered with its time; nothing is overwritten until the owner has chosen |
 | no Mac with a fitting image | the phone waits, it does not start with an older system |
 | the opening is not the newest | its save is refused |
-| `billing-svc` away | no new opening; an open one goes on for 24 hours beyond what is reserved (ADR 0004); nothing is deleted for it. The page shows the phones without a balance |
+| `billing-svc` away | no new opening; an open one goes on for a day beyond what is reserved (ADR 0004); nothing is deleted for it. The page shows the phones without a balance |
 | the program does not know the recipe | no start, a clear text, an alarm |
 | the switch for phones is off | nothing opens, nothing is deleted, open ones are saved and paused |
 
