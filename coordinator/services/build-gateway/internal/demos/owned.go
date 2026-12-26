@@ -102,14 +102,11 @@ SELECT id, viewer_key_sha256 FROM build_gateway_demos WHERE link_id = $1 AND sta
 			return err
 		}
 		var workspace, who, platform string
-		var open int
 		var saves bool
 		err = tx.QueryRow(ctx, `
-SELECT workspace_id, `+person+`, platform,
-       EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND `+saving+`),
-       (SELECT count(*) FROM build_gateway_demos d JOIN build_gateway_demo_links o ON o.id = d.link_id
-         WHERE d.status <> 'ended' AND o.owned AND o.workspace_id = l.workspace_id)
-  FROM build_gateway_demo_links l WHERE id = $2 AND owned AND ended_at IS NULL FOR UPDATE`, s.limits.SaveWithin, link).Scan(&workspace, &who, &platform, &saves, &open)
+SELECT workspace_id, `+person+`, platform, EXISTS (SELECT 1 FROM build_gateway_demos d WHERE d.link_id = l.id AND `+saving+`)
+  FROM build_gateway_demo_links l WHERE id = $2 AND owned AND ended_at IS NULL FOR UPDATE`, s.limits.SaveWithin, link).
+			Scan(&workspace, &who, &platform, &saves)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoLink
@@ -119,7 +116,15 @@ SELECT workspace_id, `+person+`, platform,
 			return ErrOff
 		case saves && !o.Now:
 			return ErrSaving
-		case open >= s.limits.OwnedPerSpace:
+		}
+		// Such a phone keeps its place for as long as it is paid. So his phones leave one for others.
+		var open int
+		if err := tx.QueryRow(ctx, `
+SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WHERE d.person = $2))
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id WHERE d.status <> 'ended' AND l.owned`, workspace, who).Scan(&open); err != nil {
+			return err
+		}
+		if open >= s.limits.OwnedPerSpace {
 			return ErrWorkspace
 		}
 		d, fresh = &Started{ID: newID()}, true

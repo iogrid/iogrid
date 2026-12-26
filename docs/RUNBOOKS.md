@@ -1125,6 +1125,8 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_BUILD_FILES` | 50 | their number; the program on the Mac returns no more than 50 | `413 too_large` |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB` | 2500 | all sources and results that are kept for one customer | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_MB` | 5000 | the same for all customers together | `507 store_full` |
+| `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB` | two fifths of `_CUSTOMER_MB`: 1000 | of that, the apps that people of one workspace have sent from their own devices for "My phones". They stay as long as their phones | `413 too_much_stored` |
+| `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths of `_STORED_MB`: 2000 | the same for all customers together. The rest stays free for builds, links and the orders of the phones | `507 store_full` |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
@@ -1208,10 +1210,15 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 
 1. The edge leads `PUT https://build.iogrid.org/v1/phones/apps/<32 characters>` to `build-gateway`: a customer's browser sends its app there, past the website. The rule is in `infra/k8s/traefik/ingressroutes.yaml` and `infra/k8s/gateways/httproute-build.yaml`. Proof: `curl -sS -X PUT https://build.iogrid.org/v1/phones/apps/00000000000000000000000000000000` answers `bad_permit`, not `404 page not found`. The time limit of 7.2 holds for it: with Traefik's 60 seconds an app from a slow line never arrives, and the page says that the connection broke.
 2. `gateway-bff` and the website of the same release, after `build-gateway`.
-3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds.
+3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds. From 2 on a workspace, and a person in all his workspaces, has at most one open phone fewer than that, 2 of 3 (`429 too_many_for_workspace`). The demos of his links come on top: they have the number of `_PER_WORKSPACE`.
 4. Android is on (7.7). An iPhone is only for the workspaces of `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, so without Android nobody else can make a phone: the page then says that new phones are switched off, and asks for no file.
 
-An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* the older website and `gateway-bff`. What is open goes on, and an older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+
+```sql
+UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
+ WHERE status <> 'ended' AND link_id IN (SELECT id FROM build_gateway_demo_links WHERE owned);
+```
 
 **Before a Mac is updated, restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes.
 

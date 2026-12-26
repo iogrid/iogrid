@@ -140,7 +140,7 @@ func TestData_IsThereAgain(t *testing.T) {
 // Its Mac vanishes. Whatever was saved until then is there, and the page can say what is lost.
 func TestData_TheMacVanishes(t *testing.T) {
 	e := newEnv(t)
-	e.orders = 5
+	e.places = 5
 	base := e.serve(e.pod())
 	p := e.android()
 	m := e.opened(p, base, Choice{})
@@ -220,7 +220,7 @@ func in(number int64, text string) Incoming {
 // While a save of the old machine is on its way, the phone is opened again: the old one must not win.
 func TestData_AnOldMachineSavesWhileTheNextOneOpens(t *testing.T) {
 	e := newEnv(t)
-	e.orders = 5
+	e.places = 5
 	base := e.serve(e.pod())
 	p := e.android()
 	e.closed(p, base, "the state")
@@ -279,7 +279,7 @@ func TestData_TheSameSaveTwiceAtATime(t *testing.T) {
 // The keys of one phone, and what the store has of it, are nothing to another one.
 func TestData_OfAnotherPhone(t *testing.T) {
 	e := newEnv(t)
-	e.orders = 5
+	e.places = 5
 	base := e.serve(e.pod())
 	mine, other := e.android(), e.make(theirs, e.built(builds.PlatformAndroid, theirs), NewPhone{})
 	e.closed(mine, base, "my notes")
@@ -443,7 +443,7 @@ func TestData_TheStoreDoesNotWork(t *testing.T) {
 // So much is kept for a workspace that it may open no phone before it has deleted one. What is saved is taken all the same.
 func TestData_TooMuchKept(t *testing.T) {
 	e := newEnv(t)
-	e.most, e.orders = 4000, 5
+	e.most, e.places = 4000, 5
 	base := e.serve(e.pod())
 	p, second := e.android(), e.android()
 	m := e.opened(p, base, Choice{})
@@ -666,7 +666,7 @@ func TestData_NoPhoneStartsWithoutItsData(t *testing.T) {
 		t.Errorf("with the right key again: opening %d", m.number)
 	}
 
-	e.dataKey, e.orders = "", 5
+	e.dataKey, e.places = "", 5
 	d := e.open(empty)
 	e.hold(d, demos.HoldRequest{As: demos.AsViewer, KeySHA256: hashOf(d.ViewerKey)})
 	e.round(d)

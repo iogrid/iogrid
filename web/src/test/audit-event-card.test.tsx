@@ -67,19 +67,32 @@ describe("AuditEventCard", () => {
    * discriminated renderer.
    */
   describe("#319 — no phantom Customer-X placeholder", () => {
-    it("does not render Customer-X on a customer event missing the display name", () => {
-      const { container } = render(
-        <AuditEventCard
-          event={{ ...baseEvent, customerDisplayName: "" }}
-        />,
+    it("says 'A customer' for a customer event without a name", () => {
+      const category = "WORKLOAD_CATEGORY_UNSPECIFIED";
+      render(<AuditEventCard event={{ ...baseEvent, kind: 5, customerDisplayName: "", category }} />);
+      expect(screen.queryByTestId("audit-category")).toBeNull();
+      expect(screen.getByText("Suspicious request")).toBeInTheDocument();
+      expect(screen.getByTestId("audit-event-body")).toHaveTextContent(
+        /^A customer→api\.example\.com$/,
       );
-      expect(container.textContent ?? "").not.toContain("Customer-X");
-      // The diagnostic affordance fires instead.
-      expect(screen.getByTestId("audit-unknown-customer")).toBeInTheDocument();
-      expect(screen.getByText(/unknown customer/i)).toBeInTheDocument();
     });
 
-    it("renders a kind-specific row for SCHEDULER_TRANSITION with from/to metadata", () => {
+    const states = "SCHEDULER_STATE_";
+    it.each<[string, Record<string, string> | undefined]>([
+      ["It was added to your account.", { transition: "paired" }],
+      ["iogrid has stopped it.", { transition: "deactivated", reason: "a note of ours" }],
+      ["iogrid lets it build private apps too.", { transition: "build_trust", trusted: "true", by: "an-id" }],
+      ["iogrid does not let it build private apps any more.", { transition: "build_trust", trusted: "false" }],
+      ["None of its limits is reached.", { from: `${states}UNSPECIFIED`, to: `${states}ACTIVE` }],
+      [
+        "Its monthly limit for internet traffic is reached, or set to 0. That does not hold back builds and phones.",
+        { to: `${states}PAUSED_BANDWIDTH_CAP` },
+      ],
+      ["Somebody uses it. That does not hold back builds and phones.", { to: `${states}PAUSED_USER_ACTIVE` }],
+      // The enum has no value for the pause of the owner.
+      ["It was paused on the machine itself.", { to: `${states}UNSPECIFIED` }],
+      ["It has reported a change.", undefined],
+    ])("says in plain words what happened to the machine: %s", (words, metadata) => {
       const { container } = render(
         <AuditEventCard
           event={{
@@ -88,38 +101,14 @@ describe("AuditEventCard", () => {
             customerDisplayName: "",
             destinationSummary: "",
             category: "",
-            metadata: {
-              from: "SCHEDULER_STATE_ACTIVE",
-              to: "SCHEDULER_STATE_PAUSED_USER_ACTIVE",
-            },
+            metadata,
           }}
         />,
       );
-      expect(container.textContent ?? "").not.toContain("Customer-X");
-      expect(screen.getByText("Scheduler change")).toBeInTheDocument();
-      expect(screen.getByText("SCHEDULER_STATE_ACTIVE")).toBeInTheDocument();
-      expect(
-        screen.getByText("SCHEDULER_STATE_PAUSED_USER_ACTIVE"),
-      ).toBeInTheDocument();
-      // Category pill must NOT render for non-customer kinds (no
-      // category attached to a scheduler transition).
-      expect(screen.queryByTestId("audit-category")).not.toBeInTheDocument();
-    });
-
-    it("renders a kind-specific row for SCHEDULER_TRANSITION without metadata", () => {
-      const { container } = render(
-        <AuditEventCard
-          event={{
-            ...baseEvent,
-            kind: "EVENT_KIND_SCHEDULER_TRANSITION",
-            customerDisplayName: "",
-            destinationSummary: "",
-            category: "",
-          }}
-        />,
-      );
-      expect(container.textContent ?? "").not.toContain("Customer-X");
-      expect(screen.getByText(/scheduler state changed/i)).toBeInTheDocument();
+      expect(screen.getByText("Your machine")).toBeInTheDocument();
+      expect(screen.getByTestId("audit-event-body").textContent).toBe(words);
+      expect(screen.queryByTestId("audit-category")).toBeNull();
+      expect(container).not.toHaveTextContent(/scheduler|state_|customer-x/i);
     });
 
     it("renders a debug row for stray KEEPALIVE events", () => {

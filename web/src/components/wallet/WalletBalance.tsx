@@ -60,7 +60,7 @@ export function WalletBalance({
         ) : (
           <ul className="space-y-2" data-testid="wallet-balance-list">
             <BalanceRow
-              symbol="$GRID"
+              symbol="GRID"
               balance={balances.grid}
               hint={isGridMintConfigured() ? undefined : "Pre-TGE — mint not yet configured"}
             />

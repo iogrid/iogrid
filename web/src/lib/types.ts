@@ -416,6 +416,13 @@ export interface ProviderRef {
   /** Such as "PROVIDER_STATUS_ACTIVE". */
   status?: string;
   hostInfo?: HostInfo | null;
+  /** What the program says it can do. Nothing before its first report. */
+  capabilities?: {
+    /** Such as "WORKLOAD_TYPE_BANDWIDTH". */
+    supportedWorkloadTypes?: string[];
+    iosBuildEnabled?: boolean;
+    androidBuildEnabled?: boolean;
+  } | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;
@@ -456,7 +463,8 @@ export interface ProviderDashboard {
    * instead of the skeleton dashboard with em-dash placeholders.
    * Backed by gateway-bff `providerDashboard.HasProvider` (issues #305
    * / #313). When true, `providers` carries the paired-machine
-   * identities for the "Paired machines" card (#318) above the KPI strip.
+   * identities for the card of the machines (#318). `state` is that of the
+   * first one; `?provider_id=` asks for another.
    */
   has_provider?: boolean;
   providers?: ProviderRef[] | null;

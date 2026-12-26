@@ -198,7 +198,7 @@ func TestContract(t *testing.T) {
 	for _, story := range all.Stories {
 		t.Run(story.Name, func(t *testing.T) {
 			e := newEnv(t)
-			e.most, e.orders = 4000, 5 // one package may have a quarter of it
+			e.most, e.places = 4000, 5 // one package may have a quarter of it
 			p := e.android()
 			base := e.serve(e.pod())
 			machines, newest := map[int64]*machine{}, int64(0)

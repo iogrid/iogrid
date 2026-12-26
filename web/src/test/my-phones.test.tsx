@@ -191,7 +191,7 @@ describe("a new phone", () => {
     [400, "app_is_bundle", /needs the \.apk/],
     [400, "wrong_file", /ends with \.apk/],
     [403, "iphone_not_open", "iPhones are not open for your workspace yet. Android phones are."],
-    [413, "too_much_stored", /no room for this file/],
+    [413, "too_much_stored", /take up all the room you have.*7 days later/],
     [500, "internal", "That did not work. Please try again in a minute."],
   ])("says why a file is not taken before it is sent: %i %s", async (status, code, sentence) => {
     refused["POST /apps"] = [status, code];

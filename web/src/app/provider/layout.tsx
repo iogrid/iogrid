@@ -6,11 +6,11 @@ export const metadata: Metadata = {
   title: { template: "%s — iogrid Provider", default: "Provider" },
 };
 
+// Not /provider/schedule: what is saved there reaches no machine yet.
 const ITEMS = [
   { href: "/provider",          label: "Overview" },
-  { href: "/provider/audit",    label: "Transparency" },
-  { href: "/provider/schedule", label: "Schedule" },
   { href: "/provider/earnings", label: "Earnings" },
+  { href: "/provider/audit",    label: "Transparency" },
 ];
 
 export default async function ProviderLayout({ children }: { children: React.ReactNode }) {

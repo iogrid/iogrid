@@ -214,6 +214,8 @@ func (s *Service) promote(ctx context.Context) error {
 		unpaid := errors.As(err, &no)
 		if unpaid && no.Code != credit.TryLater {
 			err = s.end(ctx, c.id, NoCredit)
+		} else if errors.Is(err, builds.ErrTooMuchStored) {
+			err = s.end(ctx, c.id, NoRoom)
 		} else if final(err) {
 			err = s.end(ctx, c.id, StartFailed)
 		} else {
@@ -239,7 +241,7 @@ func final(err error) bool {
 	var no *Refusal
 	var wrong *builds.ErrValidation
 	return errors.As(err, &no) || errors.As(err, &wrong) || errors.Is(err, store.ErrNotFound) || errors.Is(err, builds.ErrNoObjectStore) || errors.Is(err, builds.ErrNoSecretsKey) || errors.Is(err, builds.ErrPlatformOff) ||
-		errors.Is(err, builds.ErrTooMuchStored) || errors.Is(err, builds.ErrTooLarge)
+		errors.Is(err, builds.ErrTooLarge)
 }
 
 // tidy marks what ended before it had an order, and once an hour deletes what is old.
