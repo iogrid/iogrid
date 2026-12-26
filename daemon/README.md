@@ -148,6 +148,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 
 | Setting in `config.toml` | Option of `iogridd ... configure` | Normally |
 |---|---|---|
+| `share_connection`: customers use the internet through this machine's connection, by proxy and VPN. A missing line means no. `no` counts at once and ends what is open, `true` with the next start | `iogridd configure --share-connection yes`, behind the word `configure` | `false` |
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
 | `web_url`: the website of another iogrid server, for `iogridd connect` | `--web-url` | `https://iogrid.org` |

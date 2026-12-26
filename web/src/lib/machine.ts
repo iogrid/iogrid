@@ -39,15 +39,18 @@ export const paidWork = ({ capabilities: can }: ProviderRef): string[] => [
   ...(can?.androidBuildEnabled ? ["builds of Android apps"] : []),
 ];
 
+/** Whether its program says that customers use its internet connection. */
+export const sharesConnection = (p: ProviderRef): boolean =>
+  !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
+
 /**
- * Whether customers use its internet line. Its program always reports BANDWIDTH; an owner who
- * lends none has set the monthly limit to 0, and then it says from the first byte on that the
- * limit is reached. The program counts in whole GB.
+ * Whether customers really can. A monthly limit of 0 holds them off too: then the program says
+ * from the first byte on that the limit is reached. It counts in whole GB.
  */
 export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | null): boolean {
   const limitIsZero =
     schedulerStateShortName(state?.state) === "PAUSED_BANDWIDTH_CAP" && traffic(state) < 1e9;
-  return !limitIsZero && !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
+  return !limitIsZero && sharesConnection(p);
 }
 
 /** Why this Mac cannot build apps, or nothing. The installer says the same. */
@@ -143,7 +146,8 @@ export function machineNow(
       why: "It was paused on the machine itself. To go on, run there: iogridd resume",
     };
   }
-  if (!p.capabilities?.supportedWorkloadTypes?.length) {
+  // One that has reported in and can do nothing has nothing switched on.
+  if (!p.capabilities?.supportedWorkloadTypes?.length && !p.hostInfo?.daemonVersion) {
     return {
       label: "Connected",
       tone: "neutral",
@@ -224,7 +228,7 @@ export function machineNow(
   }
   const nothing = lends
     ? { label: "Online, earns nothing", can: `Customers can use it for ${NOT_PAID}.` }
-    : { label: "Takes no orders", can: "Its limit for internet traffic is 0." };
+    : { label: "Takes no orders", can: "Customers cannot use it: nothing is switched on." };
   if (!isMac(p)) {
     return {
       ...nothing,

@@ -152,6 +152,17 @@ describe("what a Mac does for others", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("has a line for the internet connection, which only the Mac itself changes", () => {
+    const says = { cannot_build: "", hears: true };
+    const { rerender } = render(card(says));
+    expect(section()).toHaveTextContent("Your internet connection is offNot open yet");
+    const shares = { iosBuildEnabled: true, supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] };
+    rerender(card(says, { capabilities: shares }));
+    expect(section()).toHaveTextContent(
+      "Your internet connection is shared with customersTo stop that, run on the Mac: sudo iogridd configure --share-connection no",
+    );
+  });
+
   it.each<[string, MacSays | undefined, Partial<ProviderRef>]>([
     ["an older program", { cannot_build: "" }, {}],
     ["a Mac that says nothing now", undefined, {}],

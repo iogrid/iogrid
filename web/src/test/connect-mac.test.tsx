@@ -133,6 +133,10 @@ describe("/connect", () => {
     for (const name of ["iPhone", "Android"]) {
       expect(screen.getByRole("switch", { name })).not.toBeChecked();
     }
+    const shared = screen.getByRole("switch", { name: "Your internet connection" });
+    expect(shared).toBeDisabled();
+    expect(shared).not.toBeChecked();
+    expect(shared).toHaveAccessibleDescription(/Not open yet\. .*carries nobody's traffic unless you switch that on/);
     expect(screen.queryByText("Before you say yes")).toBeNull();
 
     await press("Connect");

@@ -506,6 +506,8 @@ pub struct SwitchOff {
     pub iphone: bool,
     /// Those for Android.
     pub android: bool,
+    /// Customers on this Mac's internet connection.
+    pub connection: bool,
 }
 
 /// Nobody changes anything.

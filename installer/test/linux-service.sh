@@ -235,7 +235,9 @@ case "$1" in
         mkdir -p "$state"
         [ -e "$state/key.pem" ] || echo "a new key" >"$state/key.pem"
         echo "a certificate" >"$state/cert.pem" ;;
-    configure) mkdir -p "$state"; echo "region = \"$IOGRID_REGION\"" >"$state/config.toml" ;;
+    configure)
+        mkdir -p "$state"
+        { echo "region = \"$IOGRID_REGION\""; echo "share_connection = \"$IOGRID_SHARE_CONNECTION\""; } >"$state/config.toml" ;;
 esac
 EOF
 offer() { # <version> [broken]: what the download server has
@@ -615,3 +617,14 @@ same "$rc" 1 "an update, and the person can change a folder above the state fold
 grep -q "Others than root can change $L/opt/plain, .*Repair it: sudo chown root '$L/opt/plain'" "$work/out" || fail "it does not say what to do"
 runs_as iogrid "after that"
 echo "passed: a service of the system comes back as it was"
+
+# The connection of a machine is its owner's own word, and no command without it brings one.
+new_machine
+offer 0.1.4
+go me
+same "$rc" 0 "a machine without options"
+[ ! -e "$state/config.toml" ] || fail "it says something about the connection by itself"
+go me IOGRID_VPN=0
+same "$rc" 0 "a machine that is no VPN exit"
+grep -qx 'share_connection = "no"' "$state/config.toml" || fail "IOGRID_VPN=0 does not stop sharing the connection"
+echo "passed: only its owner shares the connection of a machine"

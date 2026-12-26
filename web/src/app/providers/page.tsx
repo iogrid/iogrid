@@ -3,8 +3,8 @@ import Link from "next/link";
 import {
   ASK_FOR_INVITATION,
   CLOSED,
+  CONNECTION_OF_A_MAC,
   MAC_NEEDS,
-  NO_LIMIT,
   OWNER_MINUTE,
   OWNER_SHARE,
   OWNERS_ARE_PAID,
@@ -22,12 +22,12 @@ const STEPS = [
   {
     n: "1",
     title: "Run one command",
-    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. ${NO_LIMIT}`,
+    body: `${CLOSED} Copy the command and run it on the machine: macOS and Linux on Intel and ARM, Windows on x64. ${CONNECTION_OF_A_MAC}`,
   },
   {
     n: "2",
     title: "Your Mac earns",
-    body: `Only with your yes, a Mac builds iOS apps, by invitation, and runs them on phones in the customer's browser. First it prepares itself for an hour or more, and private apps come only after ioGrid has checked it. Work of your own earns nothing, and shared bandwidth is recorded but not paid yet.`,
+    body: `Only with your yes, a Mac builds iOS apps, by invitation, and runs them on phones in the customer's browser. First it prepares itself for an hour or more, and private apps come only after ioGrid has checked it. Work of your own earns nothing.`,
   },
   {
     n: "3",
@@ -58,22 +58,22 @@ const PAYOUTS = [
 const HARDWARE = [
   {
     title: "Mac with an Apple chip",
-    body: `With your yes it builds iOS apps, by invitation. That needs macOS ${MAC_NEEDS.macos} or newer, ${MAC_NEEDS.memory} GB of memory and ${MAC_NEEDS.withXcode.free} GB of free space. A smaller Mac shares its bandwidth and earns nothing today.`,
+    body: `With your yes it builds iOS apps, by invitation. That needs macOS ${MAC_NEEDS.macos} or newer, ${MAC_NEEDS.memory} GB of memory and ${MAC_NEEDS.withXcode.free} GB of free space. A smaller Mac earns nothing today.`,
   },
   {
     title: "Home Linux / Windows PC",
-    body: "Shares its bandwidth, and earns nothing today. Docker and GPU work are planned.",
+    body: "Earns nothing today. Docker and GPU work are planned.",
   },
   {
     title: "Homelab / always-on box",
-    body: "An always-on Linux box shares bandwidth around the clock, and earns nothing today. Docker and GPU work are planned.",
+    body: "Earns nothing today, also when it is always on. Docker and GPU work are planned.",
   },
 ];
 
 const CONTROLS = [
   {
     title: "On or off",
-    body: "Stop the program and the machine passes on nothing. Limits on hours, amount or use of the processor are not applied to customer traffic yet.",
+    body: "Customers use your machine only for what you have switched on, and you can stop the program at any time. Limits on hours, amount or use of the processor are not applied yet.",
   },
   {
     title: "Every connection listed",
@@ -92,7 +92,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "Will this slow my computer down?",
-    a: "It can: customer traffic takes a part of your internet connection, also while you use the machine, and there is no limit on it yet. A build takes most of the processors while it runs. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
+    a: "It can, when you have switched on builds and phones: while one runs, also while you use the Mac, it takes most of the processors and a part of your internet connection. If you notice it, stop the program: iogridd stop on macOS and Linux, sc.exe stop iogridd in PowerShell as administrator on Windows. It starts again with the machine; iogridd uninstall removes it.",
   },
   {
     q: "What about my electricity bill?",

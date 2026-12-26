@@ -137,6 +137,8 @@ impl Connector {
         let is_off = |yes: bool| yes.then_some(false);
         let changes = choose(&mut config, is_off(off.iphone), is_off(off.android))
             .map_err(anyhow::Error::msg)?;
+        // It needs no new start, see `crate::unshare_when_he_says`.
+        config.share_connection &= !off.connection;
         config.last_switch_off = off.order;
         config.save()?;
         self.last_order.store(off.order, SeqCst);
@@ -516,6 +518,7 @@ mod tests {
             order,
             iphone,
             android,
+            connection: false,
         };
         assert_eq!((connector.last_order(), connector.wait()), (4, false));
         // An old one: he has switched it on again since.
@@ -537,9 +540,19 @@ mod tests {
 
         // What is off already needs no new start, and it is told that it has heard it.
         let dir = tempfile::tempdir().unwrap();
-        let (connector, renewal) = self::connector(&config(&dir));
+        let (connector, renewal) = self::connector(&DaemonConfig {
+            share_connection: true,
+            ..config(&dir)
+        });
+        let shares = || DaemonConfig::read(dir.path()).unwrap().share_connection;
         connector.switch_off(off(1, true, true));
-        assert!(connector.last_order() == 1 && !renewal.is_due());
+        assert!(connector.last_order() == 1 && !renewal.is_due() && shares());
+        // His connection too: the program sees that in the settings.
+        connector.switch_off(SwitchOff {
+            connection: true,
+            ..off(2, false, false)
+        });
+        assert!(connector.last_order() == 2 && !renewal.is_due() && !shares());
     }
 
     #[tokio::test]

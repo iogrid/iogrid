@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { AskFirst } from "@/components/dashboard/ask-first";
 import { MAC_NEEDS } from "@/content/products";
 import { browserApi } from "@/lib/api";
+import { sharesConnection } from "@/lib/machine";
 import type { MacSays, ProviderRef } from "@/lib/types";
 
 const SERVICES = [
@@ -90,6 +91,24 @@ export function MachineServices({
             </li>
           );
         })}
+        <li className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <p>
+            <span className="font-medium">Your internet connection</span>{" "}
+            <span className="text-muted-foreground">
+              {sharesConnection(provider) ? "is shared with customers" : "is off"}
+            </span>
+          </p>
+          <span className="text-muted-foreground">
+            {sharesConnection(provider) ? (
+              <>
+                To stop that, run on the Mac:{" "}
+                <code className="font-mono text-xs">sudo iogridd configure --share-connection no</code>
+              </>
+            ) : (
+              "Not open yet"
+            )}
+          </span>
+        </li>
       </ul>
       {SERVICES.every(({ on }) => on(provider)) ? null : (
         <p className="text-muted-foreground">

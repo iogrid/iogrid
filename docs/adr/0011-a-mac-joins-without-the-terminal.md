@@ -55,9 +55,15 @@ program -> browser: https://iogrid.org/connect#connected
 **Two switches, iPhone and Android, both off.** They take very different things of a Mac: 50
 to 85 GB against 8 GB. Each one says what it needs, takes and pays. What a Mac can never do is
 grey, with the reason. The words of the yes are those of the question in the Terminal; a test
-holds them against each other. A switch exists only for what works: containers and shared
-internet have a line and no switch. A choice that the owner has made in another way
+holds them against each other. A choice that the owner has made in another way
 (`ios_runner = "native"`) is shown and never changed.
+
+**A third one, "Your internet connection", is grey: not open yet.** The program has its setting,
+`share_connection`, for proxy and VPN alike. It is off, also where the line is missing, and then
+the program refuses every customer before anything leaves the machine. The same rule holds for
+it: on only at the machine (`iogridd configure --share-connection yes`), and off counts at once,
+also for what is open. The page cannot send it, so no page can switch it on. The program already
+understands `connection` in an order to switch off; no service sends that word yet.
 
 **On only at the Mac, off from everywhere.** The switches come with the secret, so whoever sits
 at the Mac has set them. No server of ours can switch anything on, and a stolen account

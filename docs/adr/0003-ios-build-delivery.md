@@ -140,7 +140,8 @@ Each assignment has these fields besides the old ones:
 An assignment comes again with every poll until the Mac has reported on it.
 
 While there is something that the owner has switched off and the Mac has not, the answer has
-`switch_off`, for example `{"order": 3, "platforms": ["ios"]}`. There is no word for the opposite.
+`switch_off`, for example `{"order": 3, "platforms": ["ios"]}`. The words are `ios`, `android` and `connection`, which
+no service sends yet ([ADR 0011](./0011-a-mac-joins-without-the-terminal.md)). There is no word for the opposite.
 
 The answer also has `active`: the ids of all attempts this Mac still has. A Mac
 that runs an attempt which is not in it stops the VM (the build was cancelled, or

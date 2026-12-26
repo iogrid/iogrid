@@ -8,7 +8,7 @@ import { signOut } from "next-auth/react";
 
 import { Button } from "@/components/ui/button";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
-import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { CONNECTION_OF_A_MAC, MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
@@ -251,11 +251,25 @@ function Choose({
           on={choice.android}
           set={(android) => setChoice((c) => ({ ...c, android }))}
         />
-        <p className="text-sm text-muted-foreground">
-          Not open yet: containers, and sharing your internet line. They earn nothing and have no
-          switch. Should internet traffic of a customer come all the same, this Mac passes it on as
-          long as the program runs.
-        </p>
+        <div className={box}>
+          <label className="flex items-center justify-between gap-4 text-muted-foreground">
+            <span className="text-base font-medium">Your internet connection</span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="h-5 w-5 shrink-0"
+              checked={false}
+              disabled
+              readOnly
+              aria-describedby="connection"
+            />
+          </label>
+          <div id="connection" className="mt-1 space-y-1 text-muted-foreground">
+            <p>Customers use the internet through it.</p>
+            <p className="font-medium text-foreground">Not open yet.</p>
+            <p>{CONNECTION_OF_A_MAC}</p>
+          </div>
+        </div>
       </section>
 
       {some ? (

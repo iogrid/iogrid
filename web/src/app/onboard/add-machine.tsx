@@ -21,7 +21,7 @@ import {
   type MachineWatch,
 } from "@/lib/use-machine-watch";
 import { cn } from "@/lib/utils";
-import { NO_LIMIT } from "@/content/products";
+import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { Conditions } from "./conditions";
 
 /** The sign-in page, which leads back here. */
@@ -321,7 +321,7 @@ function NextSteps({ system }: { system: SystemId }) {
           do now and what is missing.
         </p>
       ) : null}
-      <p className="mt-2 text-muted-foreground">{NO_LIMIT}</p>
+      <p className="mt-2 text-muted-foreground">{system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}</p>
       <p className="mt-2 text-muted-foreground">
         To stop it until the machine starts again, or to remove it for good, run
         one of these on the machine

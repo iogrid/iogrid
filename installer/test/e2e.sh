@@ -760,6 +760,7 @@ elif [ "$os" = linux ]; then
     same "$rc" 0 "exit code"
     state=/var/lib/iogrid
     same "$(sudo sed -n 's/^provider_id = "\(.*\)"/\1/p' $state/config.toml)" "$id" "provider id"
+    sudo grep -qx 'share_connection = true' $state/config.toml || fail "the owner's word is not in the settings"
     no_copy "a VPN exit"
     if systemctl --user is-active --quiet iogridd; then fail "the service of the person still runs"; fi
     pid=$(systemctl show -p MainPID --value iogridd)
@@ -782,7 +783,15 @@ elif [ "$os" = linux ]; then
     install_with
     same "$rc" 0 "exit code"
     systemctl cat iogridd | grep -q '^AmbientCapabilities=CAP_NET_ADMIN' || fail "the update made an ordinary provider of it"
-    sudo "$program" --state-dir $state status || fail "status"
+    sudo "$program" --state-dir $state status >"$work/out" || fail "status"
+    if grep "VPN exit: closed" "$work/out"; then fail "the update has closed the exit"; fi
+
+    step "A VPN exit whose settings do not say that its owner shares the connection stays closed"
+    sudo sed -i '/^share_connection/d' $state/config.toml
+    install_with
+    same "$rc" 0 "exit code"
+    grep -q "VPN exit: closed" "$work/out" || fail "it does not say so"
+    if sudo ss -lunp | grep ':51820 .*iogridd'; then fail "it listens for customers"; fi
 fi
 
 step "Uninstall: it finds the identity by itself"

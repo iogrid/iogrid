@@ -167,7 +167,7 @@ describe("AddMachine", () => {
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(screen.getByText("What happens now").parentElement).toHaveTextContent(
-      /also while you use the machine/,
+      /Your internet connection carries nobody.s traffic unless you switch that on, and that is not open yet/,
     );
     expect(screen.getByText("sc.exe stop iogridd")).toBeInTheDocument();
     expect(
@@ -175,7 +175,7 @@ describe("AddMachine", () => {
     ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/50 GB|5 minutes|config\.toml/);
     // What a Mac does is nothing for him.
-    expect(document.body).toHaveTextContent(/Nothing yet: shared internet traffic is not paid yet/);
+    expect(document.body).toHaveTextContent(/Nothing yet\. Today only a Mac earns/);
     expect(document.body).not.toHaveTextContent(/prepares itself|virtual machine/);
   });
 
@@ -195,7 +195,7 @@ describe("AddMachine", () => {
       /Private apps and phones come only after ioGrid has checked your Mac/,
       /A Mac that sleeps gets no orders.*FileVault/,
       /It keeps 50 GB of the disk for good/,
-      /no limit on the amount or the hours yet/,
+      /Apart from the builds and phones that you allow, your internet connection carries nobody's traffic unless you switch that on, and that is not open yet/,
     ]) {
       expect(box).toHaveTextContent(words);
     }

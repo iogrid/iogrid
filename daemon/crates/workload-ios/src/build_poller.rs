@@ -419,11 +419,12 @@ impl Poller {
 
     fn take(&mut self, answer: Assignments) {
         if let Some(off) = &answer.switch_off {
-            let is_off = |p: Platform| off.platforms.iter().any(|word| word == p.word());
+            let is_off = |what: &str| off.platforms.iter().any(|word| word == what);
             self.runner.changes.switch_off(SwitchOff {
                 order: off.order,
-                iphone: is_off(Platform::Ios),
-                android: is_off(Platform::Android),
+                iphone: is_off(Platform::Ios.word()),
+                android: is_off(Platform::Android.word()),
+                connection: is_off("connection"),
             });
         }
         // Everything in `running` was there before this question was asked.

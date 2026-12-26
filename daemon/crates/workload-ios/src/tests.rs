@@ -4500,7 +4500,8 @@ async fn the_owner_switches_something_off_on_the_website() {
     let last = service.last_poll();
     assert!(!last.contains("renews") && last.starts_with("off_done=0&"));
     // An older program does not know every word of a newer service.
-    service.seen().switch_off = Some(json!({ "order": 3, "platforms": ["ios", "ships"] }));
+    service.seen().switch_off =
+        Some(json!({ "order": 3, "platforms": ["ios", "connection", "ships"] }));
     let done = || service.last_poll().starts_with("off_done=3&renews=true&");
     wait_for("the answer to it", done).await;
     let first = owner.orders.lock().unwrap()[0];
@@ -4508,6 +4509,7 @@ async fn the_owner_switches_something_off_on_the_website() {
         order: 3,
         iphone: true,
         android: false,
+        connection: true,
     };
     assert_eq!(first, wanted);
 }

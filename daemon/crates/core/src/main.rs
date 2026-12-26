@@ -178,7 +178,13 @@ enum Cmd {
     Status,
     /// Store the options given before this word (or as IOGRID_* variables) in
     /// config.toml. The daemon reads them at its next start.
-    Configure,
+    Configure {
+        /// Whether customers use the internet through this machine's connection, by proxy and
+        /// VPN (true or false). Normally not. Only here, so that no start of the program and
+        /// no website can switch it on. Off counts at once, on with the next start.
+        #[arg(long, env = "IOGRID_SHARE_CONNECTION", value_parser = BoolishValueParser::new())]
+        share_connection: Option<bool>,
+    },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
     /// heartbeat recency. The operator (or an SSH-via-tunnel session)
@@ -299,14 +305,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
     if matches!(
         cli.command,
-        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure | Cmd::Diag { .. })
+        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure { .. } | Cmd::Diag { .. })
     ) {
         as_the_service(&state_dir)?;
     }
     #[cfg(target_os = "macos")]
     if matches!(
         cli.command,
-        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure | Cmd::IosImage { .. })
+        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure { .. } | Cmd::IosImage { .. })
     ) {
         not_as_root_in_a_home(&state_dir)?;
     }
@@ -334,7 +340,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
             }
         }
         Some(Cmd::Status) => run_status(&state_dir).await,
-        Some(Cmd::Configure) => run_configure(&state_dir, &cli),
+        Some(Cmd::Configure { share_connection }) => {
+            run_configure(&state_dir, &cli, share_connection)
+        }
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::IosImage { what }) => run_ios_image(&state_dir, what).await,
         Some(Cmd::SigningKey) => run_signing_key(&state_dir).await,
@@ -592,9 +600,10 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
 
 /// Keep the settings for every later start, so that an update or a restart
 /// needs no variables.
-fn run_configure(state_dir: &Path, cli: &Cli) -> Result<()> {
+fn run_configure(state_dir: &Path, cli: &Cli, share_connection: Option<bool>) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
+    config.share_connection = share_connection.unwrap_or(config.share_connection);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     Ok(())
@@ -1316,11 +1325,23 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli).unwrap();
+        run_configure(dir.path(), &cli, None).unwrap();
+        assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
+        // This one belongs to `configure`, so nothing that starts the program can bring it.
+        let share = ["--share-connection", "yes"];
+        let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
+        assert!(args(&["iogridd", "run"]).is_err() && args(&["iogridd"]).is_err());
+        let Some(Cmd::Configure { share_connection }) =
+            args(&["iogridd", "configure"]).unwrap().command
+        else {
+            panic!("another command");
+        };
+        run_configure(dir.path(), &cli, share_connection).unwrap();
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli).unwrap();
+        run_configure(dir.path(), &cli, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
+        assert!(cfg.share_connection);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);

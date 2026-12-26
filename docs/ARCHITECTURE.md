@@ -850,9 +850,17 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 
 ### 11.4 Settings of a machine
 
-The program passes on customer traffic as long as it runs. The limits in its `config.toml` (idle time, GB per month,
-processor, memory) do not apply to that traffic yet. The choices saved on `/provider/schedule` are stored by
-providers-svc, but daemons do not fetch them yet.
+Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine
+carries nobody's traffic unless he switches that on, and that is not open yet. The setting is `share_connection` in
+`config.toml`, for proxy and VPN alike, and a missing line means no. Only `iogridd configure --share-connection yes` on
+the machine itself switches it on; `no` counts at once. While it is off, the daemon
+
+- refuses each flow of a customer before it looks a name up (`target_blocked:not_shared`), and each packet of the VPN,
+- opens no VPN exit, and does not offer `BANDWIDTH` to the scheduler,
+- ends what was open when it went off (`not_shared`).
+
+The limits in `config.toml` (idle time, GB per month, processor, memory) do not apply to customers' traffic yet. The
+choices saved on `/provider/schedule` are stored by providers-svc, but daemons do not fetch them yet.
 
 ### 11.5 What gets installed where
 

@@ -1,7 +1,14 @@
 import * as React from "react";
 import Link from "next/link";
 
-import { MAC_NEEDS, NO_LIMIT, OWNER_MINUTE, OWNER_SHARE, PRODUCTS } from "@/content/products";
+import {
+  CONNECTION,
+  CONNECTION_OF_A_MAC,
+  MAC_NEEDS,
+  OWNER_MINUTE,
+  OWNER_SHARE,
+  PRODUCTS,
+} from "@/content/products";
 import type { SystemId } from "@/lib/pairing";
 
 type Row = [what: string, text: string];
@@ -36,14 +43,14 @@ const MAC_DETAILS = [
   `It keeps ${withXcode.taken} GB of the disk for good, up to ${withoutXcode.taken} GB if Xcode is not on the Mac.`,
   "The work uses your internet line, but it reaches neither your Mac nor the other devices in your home.",
   "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the work away from your home network, gets administrator rights.",
-  `${NO_LIMIT} Shared internet traffic is not paid yet.`,
+  CONNECTION_OF_A_MAC,
 ];
 
 const OTHERS: Row[] = [
-  ["What runs on it", NO_LIMIT],
+  ["What runs on it", `Nothing yet. ${CONNECTION}`],
   [
     "What you earn",
-    `Nothing yet: shared internet traffic is not paid yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`,
+    `Nothing yet. Today only a Mac earns, with an Apple chip and ${memory} GB of memory.`,
   ],
 ];
 

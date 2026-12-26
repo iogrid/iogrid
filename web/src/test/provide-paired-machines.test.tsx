@@ -148,7 +148,8 @@ describe("PairedMachinesCard", () => {
     ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not seen yet$/, /switched on/],
     ["suspended", { ...mac, status: "PROVIDER_STATUS_SUSPENDED" }, report("ACTIVE"),
       /^Stopped by iogrid$/, /support@iogrid\.org/],
-    ["new", { ...mac, capabilities: {} }, report("ACTIVE"), /^Connected$/, /has not said yet/],
+    ["new", { ...mac, capabilities: {}, hostInfo: { platform: "PLATFORM_MACOS" } }, report("ACTIVE"),
+      /^Connected$/, /has not said yet/],
   ])("says why a machine takes nothing, and what to do: %s", (_, provider, state, label, why) => {
     const page = show(provider, state);
     expect(badge()).toHaveTextContent(label);
@@ -156,7 +157,7 @@ describe("PairedMachinesCard", () => {
     expect(page).not.toHaveTextContent(/Takes orders|Customers can use it/);
   });
 
-  // Its program offers internet traffic from the first minute on, and nobody pays for that yet.
+  // An older program offers internet traffic from the first minute on, and nobody pays for that yet.
   const lent = { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] };
   const host = (more: object) => ({
     ...mac,
@@ -194,8 +195,13 @@ describe("PairedMachinesCard", () => {
   it("says so when it lends nothing at all", () => {
     const page = show({ ...mac, capabilities: lent }, report("PAUSED_BANDWIDTH_CAP"));
     expect(badge()).toHaveTextContent(/^Takes no orders$/);
-    expect(page).toHaveTextContent("Its limit for internet traffic is 0.");
+    expect(page).toHaveTextContent("Customers cannot use it: nothing is switched on.");
     expect(page).toHaveTextContent("switched off on it");
+    cleanup();
+    // One of today says that it can do nothing, once it has reported in.
+    const off = show({ ...mac, capabilities: {} }, report("ACTIVE"));
+    expect(badge()).toHaveTextContent(/^Takes no orders$/);
+    expect(off).toHaveTextContent("nothing is switched on");
   });
 
   it("shows several machines in their order, and nothing without one", () => {

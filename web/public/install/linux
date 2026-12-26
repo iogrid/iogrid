@@ -27,8 +27,10 @@
 #                               on this Mac, without isolation (native), or not
 #                               at all (off). Without it the installer asks once
 #                               where somebody can answer, and otherwise it is off
-#   IOGRID_VPN=1              * Linux: be a VPN exit. Installs a system service;
-#                               the machine needs a public address
+#   IOGRID_VPN=1              * Linux: be a VPN exit, so that customers use the
+#                               internet through this machine's connection.
+#                               Installs a system service; the machine needs a
+#                               public address
 #   IOGRID_WAN_IFACE, IOGRID_PUBLIC_IP
 #                             * VPN exit: network interface and public address,
 #                               if the installer finds the wrong ones
@@ -676,7 +678,7 @@ ask_about_ios() {
     CANNOT=
     [ "$OS" = darwin ] || return 0
     CANNOT=$(why_no_builds)
-    [ -z "$CANNOT" ] || IOS_HINT="This Mac cannot build apps for others: $CANNOT. So it earns nothing today: shared internet traffic is not paid yet."
+    [ -z "$CANNOT" ] || IOS_HINT="This Mac cannot build apps for others: $CANNOT. So it earns nothing today."
     [ "$ARCH" = arm64 ] || return 0
     runner=${IOGRID_IOS_RUNNER:-}
     if [ -z "$runner" ]; then
@@ -1424,9 +1426,9 @@ pair() {
 configure() {
     set --
     if [ "$WANT_VPN" = 1 ]; then
-        set -- "IOGRID_VPN_SVC_URL=${COORDINATOR_URL:-https://api.iogrid.org}"
+        set -- "IOGRID_VPN_SVC_URL=${COORDINATOR_URL:-https://api.iogrid.org}" IOGRID_SHARE_CONNECTION=yes
     elif [ "$WANT_VPN" = 0 ]; then
-        set -- IOGRID_VPN_SVC_URL=
+        set -- IOGRID_VPN_SVC_URL= IOGRID_SHARE_CONNECTION=no
     fi
     [ -z "${IOGRID_WAN_IFACE:-}" ] || set -- "$@" "IOGRID_WAN_IFACE=$IOGRID_WAN_IFACE"
     [ -z "${IOGRID_PUBLIC_IP:-}" ] || set -- "$@" "IOGRID_PUBLIC_IP=$IOGRID_PUBLIC_IP"
@@ -2288,7 +2290,8 @@ main() {
     fi
     [ -z "${IOS_HINT:-}" ] || say "$IOS_HINT"
     [ -z "$REFUSED" ] || warn "The code was not used. $REFUSED"
-    if [ "$VPN" = 1 ]; then
+    # Otherwise the state above says that it is closed.
+    if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then
         say "VPN exit: the internet must reach UDP port 51820 of this machine. Open it in the firewall"
         say "of the machine and of the hoster, and forward it if there is a router."
     fi

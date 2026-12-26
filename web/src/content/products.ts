@@ -112,9 +112,11 @@ export const MAC_NEEDS = {
   android: { free: 48, taken: 8 },
 } as const;
 
-/** The one sentence on limits: none of the program's settings holds customers' traffic back. */
-export const NO_LIMIT =
-  "The machine passes on customers' internet traffic as long as the program runs, also while you use the machine. There is no limit on the amount or the hours yet.";
+const UNLESS = "carries nobody's traffic unless you switch that on, and that is not open yet.";
+/** The one sentence on the internet connection of an owner. */
+export const CONNECTION = `Your internet connection ${UNLESS}`;
+/** The same where builds and phones can run: they use it too. The installer for Macs says it as well. */
+export const CONNECTION_OF_A_MAC = `Apart from the builds and phones that you allow, your internet connection ${UNLESS}`;
 
 /** The name, with the state behind it as long as not everybody can order the work. */
 export function label(product: Product): string {
