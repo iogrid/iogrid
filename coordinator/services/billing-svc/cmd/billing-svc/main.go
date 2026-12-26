@@ -3,8 +3,8 @@
 //
 // Customer subscriptions (Stripe), metering aggregation (NATS JetStream →
 // Postgres), the $GRID record of sessions and builds, the credit that a
-// workspace pays its iOS builds from, quarterly 1099 generation. Nothing in
-// it pays out.
+// workspace pays its iOS builds from and buys through Ping, quarterly 1099
+// generation. Nothing in it pays out.
 //
 // The binary boots a chi router on $LISTEN_ADDR (default :8080) with
 // /healthz, /readyz, /metrics, and the service-specific routes mounted
@@ -20,6 +20,8 @@ import (
 	netmail "net/mail"
 	"os"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/grid"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
@@ -27,6 +29,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/moonpay"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp/sociable_cash"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
@@ -137,17 +140,13 @@ func main() {
 		Meter: &grid.SessionMeter{St: gridStore, Metrics: gridMetrics},
 	}
 
-	credit := ledger.New(pool, cfg.CreditLimits)
-	operators, owners := mails(cfg, logger)
-	go credit.Watch(ctx, operators, owners, logger)
-
 	deps := server.Deps{
 		Store:   st,
 		Stripe:  stripeSvc,
 		Tax:     taxGen,
 		OffRamp: offRampSvc,
 		Grid:    gridDeps,
-		Credit:  &server.CreditDeps{Ledger: credit, ServiceToken: svcauth.FromEnv(logger)},
+		Credit:  startCredit(ctx, cfg, pool, logger),
 		Callers: workload.NewReceiver(workload.BillingSvc, logger),
 	}
 
@@ -162,6 +161,22 @@ func main() {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+}
+
+// startCredit starts the ledger and the shop at Ping, with what both do without being asked.
+func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger) *server.CreditDeps {
+	credit := ledger.New(pool, cfg.CreditLimits)
+	operators, owners := mails(cfg, logger)
+	go credit.Watch(ctx, operators, owners, logger)
+	switch {
+	case cfg.ChainError != nil:
+		logger.Error("money from our wallet is not checked against the chain", slog.String("error", cfg.ChainError.Error()))
+	case cfg.Chain == nil:
+		logger.Warn("money from our wallet is not checked against the chain: GRID_TOKEN_MINT_ADDRESS and IOGRID_GRID_WALLET are not set")
+	}
+	shop := ping.NewShop(cfg.Ping, credit, logger.With(slog.String("subsystem", "ping")))
+	go shop.Run(ctx)
+	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: svcauth.FromEnv(logger), Logger: logger}
 }
 
 // mails returns what writes to the operators and what writes to an owner of Macs. Both are

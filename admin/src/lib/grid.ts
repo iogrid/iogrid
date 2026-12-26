@@ -5,11 +5,15 @@
 const DECIMALS = 9;
 
 /** "1000500000000" → "1,000.5 GRID" */
-export function formatGrid(units: string): string {
-  const digits = units.padStart(DECIMALS + 1, "0");
-  const whole = BigInt(digits.slice(0, -DECIMALS)).toLocaleString("en-US");
-  const fraction = digits.slice(-DECIMALS).replace(/0+$/, "");
-  return `${whole}${fraction && `.${fraction}`} GRID`;
+export const formatGrid = (units: string) => formatUnits(units, DECIMALS, "GRID");
+
+/** The same for a token with other decimals. A balance can be below zero. */
+export function formatUnits(units: string, decimals: number, token: string): string {
+  if (units.startsWith("-")) return `-${formatUnits(units.slice(1), decimals, token)}`;
+  const digits = units.padStart(decimals + 1, "0");
+  const point = digits.length - decimals;
+  const fraction = digits.slice(point).replace(/0+$/, "");
+  return `${BigInt(digits.slice(0, point)).toLocaleString("en-US")}${fraction && `.${fraction}`} ${token}`;
 }
 
 /** "1000.5" → "1000500000000"; null for anything that is no amount above 0. */

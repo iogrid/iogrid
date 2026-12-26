@@ -9,7 +9,8 @@ EPIC [#581](https://github.com/iogrid/iogrid/issues/581)).
 > addresses. `payout-svc` pays the owners of Macs from a wallet of its own, which has
 > no right over the token, and it is off ([RUNBOOKS §10](./RUNBOOKS.md#10-paying-the-owners-of-macs)).
 > It reads `GRID_TOKEN_MINT_ADDRESS`; `vpn-svc` reads it too, when it is set, to check
-> a customer's balance.
+> a customer's balance, and `billing-svc` reads it with `IOGRID_GRID_WALLET` to check
+> money that came to our wallet ([RUNBOOKS §8.1](./RUNBOOKS.md#81-money-that-came-to-our-wallet)).
 
 ## Devnet (active for staging)
 

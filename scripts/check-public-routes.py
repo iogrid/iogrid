@@ -101,7 +101,7 @@ PUBLISHED = {
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
     ],
     (API, "gateway-bff"): [
-        "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}",
+        "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping",
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",

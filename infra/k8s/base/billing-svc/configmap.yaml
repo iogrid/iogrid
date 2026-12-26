@@ -28,13 +28,21 @@ data:
 
   # ---- Credit for iOS builds (docs/adr/0004-paying-for-builds.md) ----
   # Minutes, open builds and submissions per API key, open builds per workspace,
-  # and in whole GRID what operators may grant at once and in a day.
+  # and in whole GRID what operators may grant at once and in a day, and what they may
+  # book in a day of money that came to our wallet.
   IOGRID_CREDIT_MINUTES_PER_DAY: "1200"
   IOGRID_CREDIT_OPEN_BUILDS: "10"
   IOGRID_CREDIT_BUILDS_PER_HOUR: "100"
   IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS: "20"
   IOGRID_CREDIT_GRANT_MAX: "1000"
   IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
+  IOGRID_CREDIT_BOOKED_PER_DAY: "10000"
+  # FILL IN per installation: the mint of our token and our wallet, both addresses on the
+  # chain. Money that an operator writes down is then checked there. Empty: it is not, and
+  # he has to say each time that he has looked himself. SOLANA_RPC_URL names the node, the
+  # public one of the test network by default; with an API key in it, it is a secret.
+  GRID_TOKEN_MINT_ADDRESS: ""
+  IOGRID_GRID_WALLET: ""
   # The times below are short because the test network's GRID has no value
   # and who tries it wants to see it arrive (ADR 0009). With real money the
   # first two are 168h and the third 24h, which is also what the service takes when
@@ -59,6 +67,18 @@ data:
   # FILL IN per installation, in its overlay or in billing-svc-secrets: the
   # address that gets a mail about each new alarm. Empty: nobody does.
   IOGRID_ALARM_MAIL_TO: ""
+
+  # ---- Buying tokens through Ping, the payment service (the same record, section 7) ----
+  # FILL IN per installation, in its overlay: the address of Ping, and the public address of
+  # the wallet that the payments of this shop go to. With WEB_BASE_URL and the two files of
+  # the Secret iogrid-ping they are the connection. Without these two nobody can buy, the page
+  # says nothing about it, and operators grant credit as before. With them, and something else
+  # missing, the page says that tokens cannot be bought right now.
+  # IOGRID_PING_SIMULATED: "true" gives tokens for a test payment, which nobody was charged
+  # for. For the test network only; billing-svc does not start with it on a main network.
+  IOGRID_PING_URL: ""
+  IOGRID_PING_WALLET: ""
+  IOGRID_PING_SIMULATED: "false"
 
   # ---- NATS — internal mesh ----
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"

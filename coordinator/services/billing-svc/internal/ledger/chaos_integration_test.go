@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Two replicas and the watcher, every call on builds and grants that others use too, with
+// Two replicas and the watcher, every call on builds, grants and money that others use too, with
 // wrong workspaces among them, while the database cuts connections at random moments.
 func TestCutConnectionsKeepEverySum(t *testing.T) {
 	limits := wide
@@ -28,6 +28,10 @@ func TestCutConnectionsKeepEverySum(t *testing.T) {
 	}
 	for i := range grants {
 		grants[i] = uuid.New()
+	}
+	money := make([]Arrived, 30)
+	for i := range money {
+		money[i] = found(int64(1 + i%5))
 	}
 
 	ctx := context.Background()
@@ -58,7 +62,7 @@ func TestCutConnectionsKeepEverySum(t *testing.T) {
 				ws = spaces[r.IntN(3)]
 			}
 			var err error
-			switch r.IntN(12) {
+			switch r.IntN(16) {
 			case 0, 1, 2, 3:
 				_, err = l.Reserve(ctx, Order{BuildID: builds[i], WorkspaceID: ws, APIKey: "ci", Minutes: 1 + i%20})
 			case 4, 5, 6:
@@ -72,6 +76,15 @@ func TestCutConnectionsKeepEverySum(t *testing.T) {
 				err = l.Grant(ctx, grants[g], spaces[r.IntN(3)], int64(1+g)*minutePrice, who, "x")
 			case 11:
 				err = l.Freeze(ctx, ws, r.IntN(3) == 0, who, "x")
+			case 12:
+				g := r.IntN(len(grants))
+				err = l.TakeBack(ctx, grants[g], spaces[r.IntN(3)], int64(1+g)*minutePrice, who, "x")
+			case 13:
+				_, err = l.WriteDown(ctx, money[r.IntN(len(money))])
+			case 14:
+				err = l.Book(ctx, int64(1+r.IntN(len(money))), ws, who, "x")
+			case 15:
+				err = l.CloseMoney(ctx, int64(1+r.IntN(len(money))), r.IntN(2) == 0, who, "x")
 			}
 			var no *Refusal
 			if err == nil {

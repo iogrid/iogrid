@@ -75,10 +75,18 @@ const signedOut = async (page: Page) => {
   expect(await session(page)).toBeUndefined();
   const own = await page.request.post(`${grid.webUrl}/api/customer/workspaces/init`);
   expect(own.status(), await own.text()).toBe(401);
-  for (const at of ["provider", "onboard", "customer"]) {
+  for (const at of ["provider", "onboard", "customer/billing", "customer"]) {
     await page.goto(`${grid.webUrl}/${at}`);
-    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
+    await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=${encodeURIComponent(`/${at}`)}$`));
   }
+  // Nor does he buy without the page, at the website or behind it.
+  const [some] = await inside("identity", (sql) => sql`SELECT id FROM workspaces LIMIT 1`);
+  const data = { id: crypto.randomUUID(), workspace_id: some!.id, units: 10 };
+  for (const url of [grid.webUrl, grid.gateway.url]) {
+    const order = await page.request.post(`${url}/api/v1/customer/billing/topups`, { data });
+    expect(order.status(), `${url}: ${await order.text()}`).toBe(401);
+  }
+  expect(await inside("billing", (sql) => sql`SELECT 1 FROM topup WHERE id = ${data.id}`)).toHaveLength(0);
 };
 const mailsAfter = (n: number) => grid.mail.mails.slice(n).map((m) => m.to);
 
@@ -209,6 +217,19 @@ test("a ready link signs an agent in, once, with a workspace, whatever has loade
   await other.getByRole("button", { name: "Sign in" }).click();
   await expect(other.getByText("already used or is too old")).toBeVisible();
   await signedOut(other);
+});
+
+test("who is invited buys tokens, with nothing but the ready link", async () => {
+  await agent.goto(`${grid.webUrl}/customer/billing`);
+  await agent.getByLabel(/How many GRID/).fill("10");
+  await agent.keyboard.press("Enter");
+  await agent.waitForURL(`${grid.ping.url}/pay/*`);
+  await agent.getByRole("button", { name: "Pay", exact: true }).click();
+  await expect(agent.getByTestId("returned")).toContainText("10 GRID are in your balance");
+  await expect(agent.getByTestId("available")).toHaveText("10 GRID");
+  expect(await inside("billing", (sql) => sql`SELECT workspace_id FROM topup`)).toEqual(
+    (await workspacesOf(AGENT)).map(({ id }) => ({ workspace_id: id })),
+  );
 });
 
 test("two browsers at the same moment: one gets in, and there is one workspace", async () => {
