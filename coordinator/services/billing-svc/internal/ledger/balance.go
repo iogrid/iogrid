@@ -1,0 +1,67 @@
+package ledger
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Balance is what a customer sees of the credit of his workspace. One that has none yet has zeros.
+type Balance struct {
+	Available, Reserved int64 // Reserved is held for what runs now
+	Frozen              bool
+	Price               int64  // of a minute of an iOS build, 0 while there is none
+	Low                 bool   // Available is less than a build holds that names no limit of its own
+	Lines               []Line // the 50 newest
+}
+
+// Line is one thing that made the credit of a workspace more or less for good. What still runs has none.
+type Line struct {
+	ID      int64
+	At      time.Time
+	Kind    string // grant, topup, takeback, refund, or close: what a build used
+	Amount  int64  // less than nothing for what went out
+	Minutes int    // of a build
+	Phone   bool   // it was a phone in the browser and no build
+	Test    bool   // nobody paid for it
+}
+
+// usualMinutes is what a build holds that names no limit of its own (build-gateway, DefaultTimeoutSecs).
+const usualMinutes = 60
+
+// Balance reads the numbers and the lines at one moment, so that they fit together.
+func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, error) {
+	var b Balance
+	err := pgx.BeginTxFunc(ctx, l.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT available, reserved, frozen_at IS NOT NULL FROM credit_account WHERE workspace_id = $1`,
+			workspace).Scan(&b.Available, &b.Reserved, &b.Frozen)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT amount FROM price WHERE item = 'ios_build_minute'`).Scan(&b.Price)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		b.Low = b.Available < usualMinutes*b.Price
+		// A hold moves credit from one side to the other: together that is nothing, and no line.
+		// Only the hold of a phone can grow, and that one has first_minutes.
+		rows, err := tx.Query(ctx, `
+			SELECT e.id, e.created_at, e.kind, e.available + e.reserved,
+			       CASE e.kind WHEN 'close' THEN coalesce(h.charged_minutes, 0) ELSE 0 END,
+			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false)
+			  FROM credit_entry e
+			  LEFT JOIN credit_hold h ON e.kind IN ('close', 'refund') AND h.build_id = e.reference
+			  LEFT JOIN ping_money m ON e.kind = 'topup' AND m.id = e.reference
+			 WHERE e.workspace_id = $1 AND e.available + e.reserved <> 0
+			 ORDER BY e.id DESC LIMIT 50`, workspace)
+		if err != nil {
+			return err
+		}
+		b.Lines, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Line])
+		return err
+	})
+	return b, err
+}
