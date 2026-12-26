@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { authConfig, keepSession } from "@/auth.config";
 import { plainAddress } from "@/lib/address";
+import { closedMessage } from "@/lib/closed";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { apiUrl, proxyEndpoint, siteUrl } from "@/lib/hosts";
 import { SignInRefused, signInAtIdentity } from "@/lib/identity";
@@ -450,6 +451,13 @@ describe("afterMail", () => {
     }
     expect(signInMessage("MailNotSent")).toContain("could not send you a sign-in link");
     expect(signInMessage(undefined)).toBeUndefined();
+  });
+
+  it("names a way that helps while the website is closed", () => {
+    // There may be no mail at all, so waiting is no advice.
+    expect(closedMessage("MailNotSent")).toMatch(/could not send you a sign-in link.*ask us for a ready link/);
+    expect(closedMessage("MailNotSent")).not.toMatch(/minutes|later/);
+    expect(closedMessage("TooManyLinks")).toBeUndefined();
   });
 
   it("says when there were too many", async () => {
