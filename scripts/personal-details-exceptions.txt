@@ -13,7 +13,7 @@ coordinator/shared/publicnet/publicnet_test.go address 19 | borders of public ra
 daemon/crates/routing/src/egress.rs address 28 | which addresses are public is what the tests are about
 daemon/crates/workload-ios/src/android.rs address 1 | no address: the four numbers of a version of Java
 daemon/scripts/exit-rules-net.py address 2 | the public internet of a test network without a way out
-infra/dynadot/iogrid-org-records.json address 11 | the DNS records of iogrid.org, public by nature
+infra/dynadot/iogrid-org-records.json address 10 | the DNS records of iogrid.org, public by nature
 infra/k8s/gateways/gateway.yaml address 1 | the address in those records, given to the load balancer
 
 # In use: goes when the installation gets the value from elsewhere, or its owner changes the file.
@@ -22,5 +22,5 @@ infra/k8s/base/admin/deployment.yaml mail 2 | the same list
 CLAUDE.md home 1 | instructions of the agent sessions, a script of their machine
 
 # To be cleaned: an open branch changes these files (24 December 2026).
-docs/ARCHITECTURE.md address 14 | next change of the file
+docs/ARCHITECTURE.md address 13 | next change of the file
 docs/ARCHITECTURE.md mail 4 | next change of the file

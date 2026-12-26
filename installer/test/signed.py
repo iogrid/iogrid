@@ -284,12 +284,12 @@ def refused(release, step, why, **env):
 def makes(new):
     """The unsigned package: the script is of main, and what it builds is the release."""
 
-    def ready():
+    def ready(built_for=TEAM):
         one = new()
         (one.release / "iogrid-unsigned.pkg").unlink()
         folder = one.folder / "programs"
         (folder / "iogridd.app/Contents/MacOS").mkdir(parents=True)
-        one.program(folder / "iogridd", "#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n")
+        one.program(folder / "iogridd", f"#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n# {built_for}\n")
         one.program(folder / "iogridd.app/Contents/MacOS/iogridd-statusbar", "the menu bar")
         for name in ("Mac.tar.gz", "Mac-signed.tar.gz"):
             with tarfile.open(one.release / name, "w:gz") as archive:
@@ -314,6 +314,7 @@ def makes(new):
     assert "make" not in refused(one, "package", "and not of ours")
     one.tale(entitlements="<plist/>")
     assert "make" not in refused(one, "package", "has entitlements")
+    assert "make" not in refused(ready(built_for=""), "package", "built without our number at Apple")
     print("passed: the package is made of a release that is on main")
 
 

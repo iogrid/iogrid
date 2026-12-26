@@ -97,6 +97,9 @@ pub struct DaemonStateView {
     /// is no question.
     #[serde(default)]
     pub ios_builds: String,
+    /// A line about a newer version, if one is meant for this machine.
+    #[serde(default)]
+    pub update: String,
     /// Number of workloads currently running.
     pub active_workloads: u32,
     /// Earnings today (micro-USD, integer to avoid float drift).

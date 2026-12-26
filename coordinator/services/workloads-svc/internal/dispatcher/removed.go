@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
@@ -16,6 +17,30 @@ var ErrNotRemoved = errors.New("dispatcher: its owner has not removed the machin
 func (d *D) Removed(ctx context.Context, providerID string) bool {
 	t, err := d.trust(ctx, providerID)
 	return err == nil && t.Removed
+}
+
+// Allowed says whether the stream of a machine may stay, and whether it gets new traffic. It may not
+// stay when the owner has removed the machine, or when it has to get a new version of our program
+// at once (docs/adr/0012). If it has to get one before it takes new orders, what it has goes on.
+func (d *D) Allowed(ctx context.Context, providerID string) (stays, takesNew bool) {
+	t, err := d.trust(ctx, providerID)
+	return err != nil || !t.Removed && !t.Cut, err != nil || t.MustHave == ""
+}
+
+// Check is Allowed for a stream that is open. If nobody can say it now, all stays as it is.
+func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
+	t, err := d.trust(ctx, c.ProviderID)
+	if err != nil {
+		return true
+	}
+	if t.Removed || t.Cut {
+		d.Drop(c)
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c.NothingNew = t.MustHave != ""
+	return true
 }
 
 // Release takes everything from a machine that its owner has removed. gateway-bff calls it right
@@ -36,10 +61,11 @@ func (d *D) Release(ctx context.Context, providerID string) error {
 	if !t.Removed {
 		return ErrNotRemoved
 	}
-	return d.release(ctx, providerID)
+	return d.release(ctx, providerID, "the owner of the %s has taken it out of ioGrid")
 }
 
-func (d *D) release(ctx context.Context, providerID string) error {
+// release takes everything from a machine. why is for its customers: %s is "Mac" or "machine".
+func (d *D) release(ctx context.Context, providerID, why string) error {
 	if c := d.ConnectionByProviderID(providerID); c != nil {
 		d.Drop(c)
 	}
@@ -54,7 +80,7 @@ func (d *D) release(ctx context.Context, providerID string) error {
 			failed = errors.Join(failed, err)
 			continue
 		}
-		why := "the owner of the " + w.Host() + " has taken it out of ioGrid"
+		why := fmt.Sprintf(why, w.Host())
 		if !w.Demo() || a.LatestStatus != store.StatusRunning {
 			d.takeAway(ctx, a, why)
 			continue

@@ -181,6 +181,11 @@ impl TunnelManager {
         }
     }
 
+    /// So many are open.
+    pub async fn open_now(&self) -> usize {
+        self.tunnels.lock().await.map.len()
+    }
+
     /// Open a new tunnel, in a task of its own: the dispatch loop calls this
     /// and must not wait for a lookup or a dial. What the coordinator sends
     /// meanwhile stays in the tunnel's mailbox.

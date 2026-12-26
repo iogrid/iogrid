@@ -5,12 +5,17 @@
 //!    we don't need IOKit FFI / `unsafe` blocks in the static binary.
 //!  * The service that `installer/install.sh` sets up, and how it is taken away again
 //!    ([`service`]).
+//!  * How a Mac gets a new version by itself ([`update`]), and the job of root for that
+//!    (`update_host`).
 //!  * macOS version and Xcode detection for the iOS-build runner.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod service;
+pub mod update;
+#[cfg(unix)]
+pub mod update_host;
 
 /// Return the number of seconds the user has been idle (no HID activity).
 ///
