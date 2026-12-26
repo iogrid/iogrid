@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { EnterButton } from "@/components/enter-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ALL_PRODUCTS, label } from "@/content/products";
 
@@ -70,7 +71,9 @@ export function Nav() {
           >
             Become a provider
           </Link>
-          <Link href="/pricing" className="btn-primary">
+          <EnterButton className="btn-secondary" />
+          {/* Not beside it on a small phone: the page below has the same way. */}
+          <Link href="/pricing" className="hidden btn-primary sm:inline-flex">
             Get started
           </Link>
         </div>

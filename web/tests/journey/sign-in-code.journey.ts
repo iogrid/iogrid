@@ -59,7 +59,7 @@ async function askForCode(page: Page, email: string, wants = "/customer") {
   await page.getByRole("link", { name: "I have an invitation: sign in" }).click();
   await page.getByLabel("Your email address").fill(email);
   await page.getByRole("button", { name: "Send me a code" }).click();
-  await expect(page.getByRole("status")).toHaveText(`We sent a code to ${email}. It is good for 10 minutes.`);
+  await expect(page.getByRole("status")).toHaveText(`If ${email} is invited, a code is on its way there. It is good for 10 minutes.`);
   await expect(field(page)).toBeFocused();
   return read(page, email);
 }
@@ -151,6 +151,31 @@ test("who has signed out comes back in, on another replica too", async () => {
   await expect(phone).toHaveURL(`${grid.webUrl}/customer`);
   await expect(phone.getByTestId("customer-dashboard")).toBeVisible();
   expect(await workspacesOf(ANN)).toHaveLength(1);
+});
+
+test("from the home page: \"Sign in\" leads into the console, and the next time to the side used last", async () => {
+  const page = await onPhone();
+  await page.goto(grid.webUrl);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Your email address").fill(ANN);
+  const n = mails.sent.length;
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  await field(page).fill(await mails.code(ANN, n));
+  await signIn(page).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/welcome`);
+  await page.getByRole("link", { name: /My machines and earnings/ }).click();
+  await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
+  // The sign of the console leads to the console, and the public page has the way back.
+  await page.getByRole("link", { name: "ig, iogrid home" }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/provider`);
+  await page.goto(grid.webUrl);
+  await page.getByRole("banner").getByRole("link", { name: "Open ioGrid" }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/provider`);
+  await page.goto(`${grid.webUrl}/customer`);
+  await expect(page.getByTestId("customer-dashboard")).toBeVisible();
+  await page.goto(`${grid.webUrl}/start`);
+  await expect(page).toHaveURL(`${grid.webUrl}/customer`);
 });
 
 test("a stranger reads word for word what an invited person reads, and gets no mail", async () => {
