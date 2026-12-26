@@ -116,6 +116,8 @@ type Opening struct {
 type Last struct {
 	At     time.Time    `json:"at"`
 	Reason demos.Reason `json:"reason"`
+	// Away: the Mac had no line then. So nobody knows whether it still saves.
+	Away bool `json:"away,omitempty"`
 }
 
 // App is a result of a build that a phone can be made with.
@@ -344,7 +346,7 @@ func (s *Service) rows(ctx context.Context, where string, args ...any) (all []ro
 			case known && stand.State.State != demos.Ended:
 				p.State, p.Opening = Running, &Opening{Number: p.opening, Stand: stand}
 			case known && stand.EndedAt != nil:
-				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason}
+				p.Last = &Last{At: *stand.EndedAt, Reason: stand.Reason, Away: stand.Away}
 			}
 			if stand.SavesUntil != nil {
 				p.State, p.SavesUntil = Saving, stand.SavesUntil

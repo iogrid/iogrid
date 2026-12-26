@@ -20,7 +20,7 @@ export interface Phone {
   /** While it runs. */
   opening?: DemoState & { number: number; picture_at?: string };
   /** How it was closed the last time. */
-  last?: { at: string; reason: string };
+  last?: { at: string; reason: string; /** Its Mac had no line then. */ away?: boolean };
   /** What is done in it is there again the next time. */
   keeps_data?: boolean;
   /** What is saved now, and what was saved before that. */
@@ -221,7 +221,7 @@ export function when(iso: string): string {
 }
 
 /** Its Mac has gone without a word. Perhaps it comes back in time and saves, perhaps never. */
-export const isLost = (phone?: Phone) => phone?.last?.reason === "device_lost";
+export const isLost = (phone?: Phone) => phone?.last?.reason === "device_lost" || !!phone?.last?.away;
 
 /** What becomes of the things that somebody does in his phone, in one or two sentences. */
 export function saved(phone: Phone): string | undefined {
@@ -268,11 +268,15 @@ export const OWNER: Voice = {
   unknown: PAUSED,
 };
 
-/** The same, and what pausing does to this phone. */
+/** The same, and what pausing does to this phone. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
   const and = !phone.stays ? "It is temporary, so it is gone then." : phone.keeps_data ? "What you did in it is saved." : NOT_KEPT;
-  return { ...OWNER, question: { ...OWNER.question, text: `${OWNER.question.text} ${and}` } };
+  return {
+    ...OWNER,
+    question: { ...OWNER.question, text: `${OWNER.question.text} ${and}` },
+    ...(phone.keeps_data && { away: away("pause it and open it on another Mac, as it was saved last") }),
+  };
 }
 
 // ---- tokens ---------------------------------------------------------------

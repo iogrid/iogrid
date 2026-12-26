@@ -5,6 +5,7 @@ package phones
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 )
 
 // opened is a phone whose machine has begun, at the first or the next opening.
@@ -190,6 +192,95 @@ func TestData_TheMacVanishes(t *testing.T) {
 	}
 	if now := e.get(p); now.State != Running || now.Data.Version != 2 {
 		t.Errorf("%+v", now)
+	}
+}
+
+// He pauses his phone while its Mac has no line. Nobody knows whether that still saves: he hears so, waits for nothing that he
+// pays for, and may go on elsewhere. When the Mac comes back in time, what it has counts.
+func TestData_PausedWhileTheMacHasNoLine(t *testing.T) {
+	e := newEnv(t)
+	e.places = 5
+	base := e.serve(e.pod())
+	p := e.android()
+	// shut pauses the phone, minutes after its line broke. 0: it has one.
+	shut := func(minutes time.Duration) *machine {
+		t.Helper()
+		m := e.opened(p, base, Choice{})
+		job, err := e.builds.Job(bg, m.order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := e.hold(m.demo, demos.HoldRequest{As: demos.AsDevice, KeySHA256: hashOf(job.Secrets["DEMO_DEVICE_KEY"])})
+		e.hold(m.demo, demos.HoldRequest{Epoch: a.Epoch, Viewer: true, Device: true, Picture: true, AgainSHA256: hashOf("again")})
+		if minutes > 0 {
+			e.hold(m.demo, demos.HoldRequest{Epoch: a.Epoch, Viewer: true, Gaps: []demos.Gap{{From: time.Now().Add(-minutes)}}})
+		}
+		e.pause(p)
+		return m
+	}
+	free := func(m *machine) time.Duration {
+		t.Helper()
+		now := time.Now()
+		away, err := e.demos().Away(bg, m.order, now.Add(-time.Hour), now.Add(8*time.Minute)) // it ends in eight minutes
+		if err != nil {
+			t.Fatal(err)
+		}
+		return away.Round(time.Minute)
+	}
+
+	m := shut(0)
+	if now := e.get(p); now.State != Saving || now.Last.Away || free(m) != 0 {
+		t.Errorf("with a line: %+v %+v, %s cost nothing", now, now.Last, free(m))
+	}
+	m.done(0, "").must(t, "done", 204, "")
+	m.gone()
+
+	m = shut(3 * time.Minute)
+	now := e.get(p)
+	if now.State != Saving || now.Last.Reason != demos.Paused || !now.Last.Away || m.cancelled() {
+		t.Errorf("%+v %+v", now, now.Last)
+	}
+	if free(m) != 11*time.Minute {
+		t.Errorf("%s cost nothing, want the three before the end and the eight after it", free(m))
+	}
+	m.save(1, "it came back").must(t, "save", 200, "")
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	if now := e.get(p); now.State != Paused || now.Trouble != "" || now.Data.Version != 1 {
+		t.Errorf("after it came back: %+v", now)
+	}
+}
+
+// Its Mac was away for so long that workloads-svc took the order back, or says itself that it has lost the machine. Then nobody
+// saves any more, and nobody waits. As long as workloads-svc does not answer, nobody knows it.
+func TestData_NoMacHasTheOrder(t *testing.T) {
+	for _, paused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("paused before %v", paused), func(t *testing.T) {
+			e := newEnv(t)
+			base := e.serve(e.pod())
+			p := e.android()
+			m := e.opened(p, base, Choice{})
+			m.save(1, "until then").must(t, "save", 200, "")
+			e.sql(`UPDATE build_gateway_demos SET device_at = now() WHERE id = $1`, m.demo.ID)
+			why := demos.DeviceLost
+			if paused {
+				why = demos.Paused
+				e.pause(p)
+			}
+			e.macs.SetState(m.order, workloadclient.State{Status: string(builds.StatusQueued), GivenBack: 1, BuildsBefore: new(int)})
+			e.macs.FailLookups(errors.New("away"))
+			if m.cancelled() || m.cancelled() {
+				t.Error("the machine is taken away, and nobody knows whether there is one")
+			}
+			e.macs.FailLookups(nil)
+			if paused != m.cancelled() || !m.cancelled() { // the first round ends the visit, if nobody has
+				t.Error("everybody waits for a Mac that does not have the phone")
+			}
+			m.gone()
+			if now := e.get(p); now.State != Paused || now.Last.Reason != why || now.Trouble != cutOff || now.Data.Version != 1 {
+				t.Errorf("%+v %+v", now, now.Last)
+			}
+		})
 	}
 }
 

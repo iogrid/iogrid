@@ -183,6 +183,19 @@ describe("the page of a phone", () => {
     vi.useRealTimers();
   });
 
+  it.each<[Partial<Phone>, string]>([
+    [{ keeps_data: true }, "You can wait, or pause it and open it on another Mac, as it was saved last."],
+    [{ keeps_data: false }, "You can wait, or pause it."],
+  ])("says what he can do when its Mac has no line: %j", async (part, words) => {
+    more = part;
+    begins();
+    await show();
+    await say({ t: "demo", ...demo, state: "running" });
+    await say({ t: "state", state: "away" });
+    expect(screen.getByRole("status")).toHaveTextContent(words);
+    expect(screen.getByRole("status").textContent!.endsWith(words)).toBe(true);
+  });
+
   it("goes on with a pause that nobody has heard, after a reload, and not after a new Open", async () => {
     begins();
     await show();
@@ -290,6 +303,7 @@ describe("the page of a phone", () => {
   it.each([
     ["the save takes long", { data }, 20_000, `Open as it was ${when(data.saved_at)}`],
     ["its Mac has gone", { data, last: { at: data.saved_at, reason: "device_lost" } }, 0, `Open as it was ${when(data.saved_at)}`],
+    ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, `Open as it was ${when(data.saved_at)}`],
     ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, "Start it fresh"],
   ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, button) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

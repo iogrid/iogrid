@@ -456,7 +456,10 @@ RETURNING link_id, picture_at IS NOT NULL, begun_at IS NOT NULL OR device_at IS 
 		return nil
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_gaps SET back_at = GREATEST(lost_at, now()) WHERE demo_id = $1 AND back_at IS NULL`, id)
+		// While its machine may still save, the gap stays open: nobody pays for waiting for a Mac that has no line.
+		_, err = tx.Exec(ctx, `
+UPDATE build_gateway_demo_gaps g SET back_at = GREATEST(g.lost_at, now())
+  FROM build_gateway_demos d WHERE d.id = $1 AND g.demo_id = d.id AND g.back_at IS NULL AND NOT d.saves`, id)
 	}
 	if err != nil {
 		return err

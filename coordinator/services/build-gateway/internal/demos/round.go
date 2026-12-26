@@ -188,7 +188,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 					why = NoMachine
 				}
 				return errors.Join(s.end(ctx, d.ID, why), s.done(ctx, d.ID))
-			case d.Saving:
+			case d.Saving && !takenBack(s.builds.Views(ctx, b)[0]):
 				return nil
 			case d.Status == Ended:
 				_, err := s.builds.Cancel(ctx, d.Workspace, d.Order, "the demo is over")
@@ -201,7 +201,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 			}
 			v := s.builds.Views(ctx, b)[0]
 			answers := v.BuildsBefore != nil // the status alone does not say so: it is the same while workloads-svc is away
-			if d.Used && v.Status == builds.StatusQueued && answers {
+			if d.Used && takenBack(v) {
 				// Its machine was there before this question, and now no Mac has the order: that one is gone, or has lost the
 				// machine. A build begins anew on another one. A phone was in its machine, and a new one is not this phone.
 				return s.end(ctx, d.ID, DeviceLost)
@@ -218,6 +218,9 @@ UPDATE build_gateway_demos
 	}
 	return failed
 }
+
+// takenBack says that no Mac has the order, now or any more. While workloads-svc is away nobody knows it.
+func takenBack(v *builds.View) bool { return v.Status == builds.StatusQueued && v.BuildsBefore != nil }
 
 // Used says of an order whether it is one of a phone whose machine was there. No other machine can be that phone, and
 // its key is spent. So no Mac may get the order again (builds.Service.NotAnew), also not in the seconds until follow ends it.
