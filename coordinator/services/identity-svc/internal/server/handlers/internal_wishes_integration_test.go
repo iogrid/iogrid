@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 )
 
@@ -57,7 +58,11 @@ func TestWishes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, w := range got.Wishes {
-			rows = append(rows, strings.TrimSpace(fmt.Sprint(w.Address, " ", w.What, " ", w.Wants, " ", w.Invited)))
+			row := fmt.Sprint(w.Address, " ", w.What, " ", w.Wants, " ", w.Invited)
+			if w.Account {
+				row += " account"
+			}
+			rows = append(rows, row)
 		}
 		return rows, got.All
 	}
@@ -91,8 +96,8 @@ func TestWishes(t *testing.T) {
 			t.Errorf("the answers are not the same: %q, %q", first, answer)
 		}
 	}
-	is("one row for an address and a wish, and who is invited comes last",
-		"eve@example.org vpn  false", "eve@example.org invitation both false", "ann@example.org vpn  true")
+	is("one row for an address and a wish, the newest first, and who is invited comes last",
+		"eve@example.org invitation both false", "eve@example.org vpn  false", "ann@example.org vpn  true")
 
 	for range 2 {
 		step("an invitation", "POST", "/wishes/invite", `{"mail":"eve@example.org","by":"an operator"}`, 204)
@@ -100,7 +105,7 @@ func TestWishes(t *testing.T) {
 	if invited, err := svc.Store.Invited(context.Background(), nil, eve); err != nil || !invited {
 		t.Errorf("she is not on the list: %t, %v", invited, err)
 	}
-	is("now she is invited", "ann@example.org vpn  true", "eve@example.org vpn  true", "eve@example.org invitation both true")
+	is("now she is invited", "eve@example.org invitation both true", "eve@example.org vpn  true", "ann@example.org vpn  true")
 	step("no address", "POST", "/wishes/invite", `{"mail":"nobody"}`, 400)
 
 	for range 2 {
@@ -110,6 +115,16 @@ func TestWishes(t *testing.T) {
 	if invited, _ := svc.Store.Invited(context.Background(), nil, eve); !invited {
 		t.Error("with her wishes her invitation is gone")
 	}
+
+	// A guest who was taken off the list is no newcomer, and the operators see that.
+	if _, _, err := svc.SignInUser(context.Background(), auth.SignIn{Kind: store.KindMagicLink, Email: ann}); err != nil {
+		t.Fatal(err)
+	}
+	is("a guest who has signed in", "ann@example.org vpn  true account")
+	if _, was, err := svc.Uninvite(context.Background(), ann); err != nil || !was {
+		t.Fatal(was, err)
+	}
+	is("and was taken off the list", "ann@example.org vpn  false account")
 	svc.Wait()
 	if len(sender.Inbox) != 0 {
 		t.Errorf("mails have left: %+v", sender.Inbox)
@@ -135,5 +150,14 @@ func TestWishes(t *testing.T) {
 	}
 	if got, all := list(); len(got) != 500 || all != 523 {
 		t.Errorf("%d of %d are shown", len(got), all)
+	}
+
+	// Whoever asks after such an hour stands on top.
+	if _, err := svc.Store.Pool.Exec(context.Background(), `UPDATE wishes SET asked_at = asked_at - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	step("after the flood", "POST", "/wishes", wish("new@example.org", "invitation", "phone"), 202)
+	if got, all := list(); all != 524 || got[0] != "new@example.org invitation phone false" {
+		t.Errorf("of %d the first is %q", all, got[0])
 	}
 }

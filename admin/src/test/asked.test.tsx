@@ -44,6 +44,23 @@ it("shows each person once, with all that he asked for", async () => {
   expect(group("Are invited").queryByRole("button", { name: /^Invite/ })).toBeNull();
 });
 
+it("says of a guest who was taken off the list that he is no newcomer, and which wishes it shows", async () => {
+  const before = /may not sign in now: was taken off the list/;
+  wishes = [
+    { mail: "gone@example.org", what: "invitation", asked_at: at, invited: false, account: true },
+    { mail: "new@example.org", what: "invitation", asked_at: at, invited: false, account: false },
+    { mail: "guest@example.org", what: "invitation", asked_at: at, invited: true, account: true },
+  ];
+  get.mockResolvedValue({ wishes, all: 501 });
+  render(<AskedPanel />);
+  const row = (mail: string) => screen.getByText(mail).closest("li")!;
+  await screen.findByText("gone@example.org");
+  expect(row("gone@example.org")).toHaveTextContent(before);
+  expect(row("new@example.org")).not.toHaveTextContent(before);
+  expect(row("guest@example.org")).not.toHaveTextContent(before);
+  expect(screen.getByText("Only 3 of 501 wishes are shown, the newest first.")).toBeInTheDocument();
+});
+
 it("invites, and says that no mail has left", async () => {
   render(<AskedPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Invite a@example.org" }));

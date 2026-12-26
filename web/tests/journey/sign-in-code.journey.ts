@@ -152,6 +152,32 @@ test("who has signed out comes back in, on another replica too", async () => {
   expect(await workspacesOf(ANN)).toHaveLength(1);
 });
 
+test("the button sends the code without JavaScript, and once more after the line was gone", async () => {
+  const plain = await (await browser.newContext({ ...devices["iPhone 15"], javaScriptEnabled: false })).newPage();
+  let n = mails.sent.length;
+  await plain.goto(`${grid.webUrl}/home`);
+  await plain.getByLabel("Your mail address").fill(ANN);
+  await plain.getByRole("button", { name: "Send me the code" }).click();
+  await expect(plain.getByRole("heading", { name: "Look in your mail." })).toBeVisible();
+  await field(plain).fill(await mails.code(ANN, n));
+  await plain.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.poll(async () => (await session(plain))?.email).toBe(ANN);
+  await plain.goto(`${grid.webUrl}/home`);
+  await expect(plain).toHaveURL(`${grid.webUrl}/home`);
+
+  const page = await onPhone();
+  n = mails.sent.length;
+  await askForCode(page, ANN);
+  const code = await mails.code(ANN, n);
+  await page.context().setOffline(true);
+  await field(page).fill(code);
+  await expect(page.getByRole("alert").filter({ hasText: "Try it again in a minute." })).toBeVisible();
+  await expect(field(page)).toHaveValue(code);
+  await page.context().setOffline(false);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${grid.webUrl}/home`);
+});
+
 test("from the first page: \"Sign in\" leads to Home, and nobody is asked for a side", async () => {
   const page = await onPhone();
   await page.goto(grid.webUrl);

@@ -15,10 +15,13 @@ interface Wish {
   wants?: string;
   asked_at: string;
   invited: boolean;
+  /** Somebody has signed in with this address before. */
+  account?: boolean;
 }
 interface Person {
   mail: string;
   invited: boolean;
+  account: boolean;
   /** The first time that he asked for anything. */
   since: string;
   /** What he asks for, in words. */
@@ -48,7 +51,7 @@ const OPENS: Record<string, string> = {
 export function people(wishes: Wish[]): Person[] {
   const by = new Map<string, Person>();
   for (const w of wishes) {
-    const p = by.get(w.mail) ?? { mail: w.mail, invited: w.invited, since: w.asked_at, asks: [], wantsIn: false };
+    const p = by.get(w.mail) ?? { mail: w.mail, invited: w.invited, account: w.account === true, since: w.asked_at, asks: [], wantsIn: false };
     if (w.asked_at < p.since) p.since = w.asked_at;
     if (w.what === "invitation") p.wantsIn = true;
     p.asks.push((w.what === "invitation" ? WANTS[w.wants ?? ""] : OPENS[w.what]) ?? [w.what, w.wants].filter(Boolean).join(": "));
@@ -114,7 +117,7 @@ export function AskedPanel() {
       {list === null && !error ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {list && list.all > list.wishes.length ? (
         <p className="text-sm text-muted-foreground">
-          The first {list.wishes.length} of {list.all} wishes are shown.
+          Only {list.wishes.length} of {list.all} wishes are shown, the newest first.
         </p>
       ) : null}
       {list
@@ -136,6 +139,11 @@ export function AskedPanel() {
                         <p className="mt-0.5 text-xs text-muted-foreground" title={p.since}>
                           Wants {p.asks.join(", ")}. Asked {formatRelativeTime(p.since)}.
                         </p>
+                        {p.account && !p.invited ? (
+                          <p className="mt-0.5 text-xs font-medium">
+                            Has an account, but may not sign in now: was taken off the list, or was never on it.
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex gap-2">
                         {p.invited ? null : (

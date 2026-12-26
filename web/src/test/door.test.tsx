@@ -85,6 +85,17 @@ it("says after a wrong code what to do, and takes the next one", async () => {
   expect(steps.signIn).toHaveBeenCalledTimes(2);
 });
 
+it("has a button for the same figures once more, when no answer came", async () => {
+  steps.signIn.mockRejectedValueOnce(new Error("no network"));
+  render(show({ sent }));
+  await type(codeField(), "123456");
+  expect(screen.getByRole("alert")).toHaveTextContent("Try it again in a minute.");
+  expect(codeField()).toHaveValue("123456");
+  await press("Sign in");
+  expect(steps.signIn).toHaveBeenCalledTimes(2);
+  expect(steps.signIn.mock.calls[1]![0].get("code")).toBe("123456");
+});
+
 it("while ioGrid is closed says the same for every address, and what happens in both cases", () => {
   const { unmount } = render(show({ closed: true, sent: { ...sent, listed: true } }));
   const words = screen.getByRole("heading", { level: 1 }).nextElementSibling;

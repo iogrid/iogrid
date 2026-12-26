@@ -218,6 +218,10 @@ function EnterCode({
           // The last of the two steps has the word.
           mistake={again((anew.said?.at ?? 0) >= (enter.said?.at ?? 0) ? anew.said : enter.said)}
         />
+        {/* For whoever has no JavaScript, and for the same figures once more when no answer came. */}
+        <Button type="submit" wide busy={enter.busy} disabled={anew.busy}>
+          Sign in
+        </Button>
       </form>
       <Details title="No mail there?">
         <Rows>
