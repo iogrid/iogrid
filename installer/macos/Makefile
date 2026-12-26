@@ -14,6 +14,8 @@
 VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../daemon/Cargo.toml | head -n 1)
 ARM64   ?= ../../daemon/target/aarch64-apple-darwin/release/iogridd
 AMD64   ?= ../../daemon/target/x86_64-apple-darwin/release/iogridd
+# Of the source, for the order. A Mac of ioGrid gets the source without Git, and is told.
+COMMIT  ?= $(shell git rev-parse HEAD)
 
 PROGRAMS := dist/Mac.tar.gz
 PKG      := dist/iogrid.pkg
@@ -84,7 +86,7 @@ package:
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build $(PKG)
 	# No pipe: make would not notice that the first part of it has failed.
-	python3 order.py $(PKG) $(SCRIPTS) Resources build/distribution.xml > $(PKG).order
+	python3 order.py "$(COMMIT)" $(PKG) $(SCRIPTS) Resources build/distribution.xml > $(PKG).order
 	cat $(PKG).order
 
 clean:

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The way of a signed package to everybody: installer/macos/signed.sh, and mac-release.yml in
-.github/workflows around it, and before that who builds for a Mac in installer-ci.yml. No Mac, no network, no key of anybody: gh and Apple's tools are
-stand-ins, and the certificates are made here. git, openssl and jq are real.
+.github/workflows around it, and before that who builds for a Mac in installer-ci.yml. No Mac,
+no network, no key of anybody: gh and Apple's tools are stand-ins, and the certificates are made
+here. git, openssl and jq are real.
 Usage: signed.py. Needs PyYAML."""
 
 import base64
@@ -228,7 +229,7 @@ class Release:
         scripts.mkdir()
         for file in ("scripts/postinstall", "../install.sh", "launchagents/io.iogrid.statusbar.plist"):
             shutil.copy(macos / file, scripts)
-        words = [self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
+        words = [self.commit, self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
         order = subprocess.run([sys.executable, macos / "order.py", *words], cwd=macos, capture_output=True, text=True)
         assert order.returncode == 0, order.stderr
         lines = [line.split() for line in order.stdout.splitlines()]

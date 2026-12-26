@@ -6,14 +6,14 @@
 # Needs Apple silicon, Xcode and Homebrew. Leaves in build/: iogridd-darwin-arm64,
 # iogridd-darwin-amd64, Mac.tar.gz, iogrid.pkg and iogrid.pkg.order.
 #
-#   on-a-mac.sh [commit that "iogridd version" says]
+#   on-a-mac.sh <commit>       what is built here, as "iogridd version" says it
 #
 # For a release APPLE_TEAM, PHONE_SHA256 and PHONE_URL say what the program is built with. An order
 # cannot set the names that the program knows: ioGrid keeps those with IOGRID_ for itself.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 CARGO_TERM_COLOR=never
-export VERGEN_GIT_SHA=${1:-unknown}
+export VERGEN_GIT_SHA=$1
 start=$SECONDS
 part() { echo "== $1: $((SECONDS - start)) s"; start=$SECONDS; }
 # Long logs stay in files; the end of one is shown when its step fails.
@@ -48,7 +48,7 @@ installer/test/e2e.sh build/iogridd-darwin-arm64 build/providers-svc build/older
 part "install, update, go back, uninstall"
 quiet programs make -C installer/macos programs ARM64="$PWD/build/iogridd-darwin-arm64" AMD64="$PWD/build/iogridd-darwin-amd64"
 grep '^build/mac/.*or newer$' build/programs.log
-quiet package make -C installer/macos package
+quiet package make -C installer/macos package COMMIT="$VERGEN_GIT_SHA"
 installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
 cp installer/macos/dist/Mac.tar.gz installer/macos/dist/iogrid.pkg installer/macos/dist/iogrid.pkg.order build/
 part "programs and package"
