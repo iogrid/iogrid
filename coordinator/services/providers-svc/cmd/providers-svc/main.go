@@ -47,6 +47,9 @@ const (
 func main() {
 	logger := log.Setup(serviceName)
 	settings.LoadOrExit(logger)
+	if len(os.Args) > 1 {
+		os.Exit(command(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	logger.Info("starting providers-svc",
 		slog.String("version", serviceVersion),
 	)
@@ -168,6 +171,7 @@ func main() {
 			CA:         internalCA,
 			GeoIP:      geoLookuper,
 			CarrierNAT: carrierNAT,
+			Released:   released(),
 			Log:        logger,
 		}, svcauth.FromEnv(logger)),
 		LongLivedStreams: true,

@@ -82,8 +82,7 @@ pub fn load_or_generate_provider_id(state_dir: &Path) -> anyhow::Result<String> 
         return Ok(trimmed.to_owned());
     }
     let new_id = uuid::Uuid::new_v4().to_string();
-    std::fs::create_dir_all(state_dir)?;
-    std::fs::write(&path, &new_id)?;
+    iogrid_transport::identity::write_private(&path, new_id.as_bytes())?;
     tracing::info!(
         path = %path.display(),
         provider_id = %new_id,
@@ -153,15 +152,8 @@ pub fn load_or_generate_wg_private_key(
         // `BoringTun::generate_private_key` uses internally so the
         // bytes we persist match what's in the secret.
         let bytes = static_secret_bytes(&secret);
-        std::fs::create_dir_all(state_dir)?;
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        std::fs::write(&path, encoded)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = std::fs::Permissions::from_mode(0o600);
-            std::fs::set_permissions(&path, perms)?;
-        }
+        iogrid_transport::identity::write_private(&path, encoded.as_bytes())?;
         tracing::info!(
             path = %path.display(),
             "generated new WG private key for daemon identity"

@@ -1227,11 +1227,11 @@ version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "base64",
  "boringtun",
  "chrono",
  "clap",
- "ed25519-dalek",
  "futures",
  "iogrid-anti-abuse",
  "iogrid-platform-linux",
@@ -1248,7 +1248,6 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rustls",
- "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -1260,7 +1259,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
- "ureq",
  "uuid",
  "windows-service",
 ]
@@ -1281,7 +1279,9 @@ name = "iogrid-platform-mac"
 version = "0.1.7"
 dependencies = [
  "anyhow",
+ "libc",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
@@ -2261,10 +2261,6 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
-dependencies = [
- "serde",
- "serde_core",
-]
 
 [[package]]
 name = "serde"
@@ -2951,21 +2947,6 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
-
-[[package]]
-name = "ureq"
-version = "2.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
-dependencies = [
- "base64",
- "log",
- "once_cell",
- "rustls",
- "rustls-pki-types",
- "url",
- "webpki-roots 0.26.11",
-]
 
 [[package]]
 name = "url"
