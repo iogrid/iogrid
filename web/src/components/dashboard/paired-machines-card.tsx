@@ -1,70 +1,48 @@
 "use client";
 
 import * as React from "react";
-import {
-  formatProtoTimestampAbsolute,
-  formatProtoTimestampRelative,
-  truncateMiddle,
-} from "@/lib/format";
+import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
+import { isMac, lends, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
 import { cn } from "@/lib/utils";
-import type { ProviderRef } from "@/lib/types";
+import type { GetCurrentStateResponse, ProviderRef } from "@/lib/types";
 
 /**
- * PairedMachinesCard — renders the "Paired machines" panel on /provide.
- *
- * Each entry shows the paired daemon's identity (name, status,
- * truncated id), liveness ("Last seen 2m ago"), enrolment date
- * ("Registered Mar 14, 2026"), and what the machine is: system, processor,
- * memory. The program reports that when it starts, from version 0.1.4 on.
- *
- * The card is rendered above the KPI strip, so the operator sees the
- * machine before the scheduler / earnings tiles (EPIC #309).
- *
- * The caller decides when to render this card. If `providers` is
- * empty / null / undefined the component returns `null` so the page
- * layout reflows cleanly — the install-CTA empty-state lives on a
- * separate path (PR #316 / #313) and we do NOT want to double-render
- * the empty case here.
+ * The machines of the owner (#318): whether each takes orders now, what it lends, and
+ * in small print what it is. Nothing is rendered without a machine: the way to add
+ * one stands elsewhere (#313).
  */
 export interface PairedMachinesCardProps {
   providers: ProviderRef[] | null | undefined;
+  /** What each machine reports, by its id. */
+  states?: Record<string, GetCurrentStateResponse | null | undefined>;
   /** Override "now" for deterministic tests. */
   nowMs?: number;
-  className?: string;
 }
 
-export function PairedMachinesCard({
-  providers,
-  nowMs,
-  className,
-}: PairedMachinesCardProps) {
+export function PairedMachinesCard({ providers, states = {}, nowMs }: PairedMachinesCardProps) {
   if (!providers || providers.length === 0) return null;
+  const title = !providers.every(isMac)
+    ? "Your machines"
+    : providers.length === 1
+      ? "Your Mac"
+      : "Your Macs";
 
   return (
     <section
       data-testid="paired-machines-card"
-      aria-label="Paired machines"
-      className={cn(
-        "rounded-lg border border-border bg-card shadow-sm dark:border-border",
-        className,
-      )}
+      aria-label={title}
+      className="rounded-lg border border-border bg-card shadow-sm"
     >
-      <header className="flex items-center justify-between border-b border-border px-5 py-3 dark:border-border">
-        <h2 className="text-sm font-semibold text-foreground dark:text-foreground">
-          Paired machines
-        </h2>
-        <span className="text-xs text-muted-foreground dark:text-muted-foreground">
-          {providers.length === 1
-            ? "1 daemon"
-            : `${providers.length} daemons`}
-        </span>
+      <header className="border-b border-border px-5 py-3">
+        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
       </header>
-      <ul className="divide-y divide-border dark:divide-border">
+      <ul className="divide-y divide-border">
         {providers.map((p, i) => (
-          <PairedMachineRow
+          <Machine
             key={p.id?.value ?? `provider-${i}`}
             provider={p}
+            state={states[p.id?.value ?? ""]}
             nowMs={nowMs}
           />
         ))}
@@ -73,53 +51,51 @@ export function PairedMachinesCard({
   );
 }
 
-function PairedMachineRow({
+function Machine({
   provider,
+  state,
   nowMs,
 }: {
   provider: ProviderRef;
+  state?: GetCurrentStateResponse | null;
   nowMs?: number;
 }) {
-  const name = provider.displayName?.trim() || "Unnamed daemon";
-  const idValue = provider.id?.value ?? "";
+  const { name, technical } = machineName(provider);
+  const now = machineNow(provider, state, nowMs);
+  const what = now.why ? [] : lends(provider, state);
+  const usage = now.tone === "bad" ? null : state?.usage;
+  const small = [
+    ...hostInfoLines(provider.hostInfo),
+    `Added ${formatProtoTimestampAbsolute(provider.registeredAt)}`,
+    technical && `Name in its network: ${technical}`,
+  ];
 
   return (
-    <li className="flex flex-col gap-1 px-5 py-4">
-      <div className="flex items-center justify-between gap-3">
-        <p
-          className="text-base font-semibold text-foreground dark:text-foreground"
-          data-testid="paired-machine-name"
-        >
+    <li className="space-y-1 px-5 py-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p className="min-w-0 break-words text-base font-semibold" data-testid="paired-machine-name">
           {name}
         </p>
-        <ProviderStatusBadge status={provider.status} />
+        <NowBadge now={now} />
       </div>
-      {idValue ? (
-        <p
-          className="font-mono text-xs text-muted-foreground dark:text-muted-foreground"
-          data-testid="paired-machine-id"
-          title={idValue}
-        >
-          {truncateMiddle(idValue, 8, 4)}
+      {now.why ? <p>{now.why}</p> : null}
+      {what.length > 0 ? <p data-testid="paired-machine-lends">Customers use it for {listed(what)}.</p> : null}
+      {usage ? (
+        <p className="text-muted-foreground">
+          In use now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
+          its memory
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground dark:text-muted-foreground">
-        Last seen{" "}
-        <span data-testid="paired-machine-last-seen">
-          {formatProtoTimestampRelative(provider.lastSeenAt, nowMs)}
-        </span>
-      </p>
-      <p className="text-xs text-muted-foreground dark:text-muted-foreground">
-        Registered{" "}
-        <span data-testid="paired-machine-registered">
-          {formatProtoTimestampAbsolute(provider.registeredAt)}
-        </span>
-      </p>
-      {hostInfoLines(provider.hostInfo).map((line) => (
+      {traffic(state) > 0 ? (
+        <p className="text-muted-foreground">
+          Internet traffic this month: {formatBytes(traffic(state))}
+        </p>
+      ) : null}
+      {small.filter(Boolean).map((line) => (
         <p
-          key={line}
-          className="break-words text-xs text-muted-foreground dark:text-muted-foreground"
-          data-testid="paired-machine-host"
+          key={String(line)}
+          className="break-words text-xs text-muted-foreground"
+          data-testid="paired-machine-small"
         >
           {line}
         </p>
@@ -128,62 +104,27 @@ function PairedMachineRow({
   );
 }
 
-interface BadgeShape {
-  label: string;
-  tone: "active" | "idle" | "offline" | "neutral";
+/** "a", "a and b", "a, b and c". */
+function listed(all: string[]): string {
+  return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 }
 
-function ProviderStatusBadge({ status }: { status?: string }) {
-  const shape = decodeStatus(status);
-  const palette = {
-    active:
-      "bg-success/15 text-success dark:bg-success/15 dark:text-success",
-    idle: "bg-warning/15 text-warning dark:bg-warning/15 dark:text-warning",
-    offline: "bg-destructive/15 text-destructive dark:bg-destructive/15 dark:text-destructive",
-    neutral: "bg-muted text-foreground dark:bg-muted dark:text-muted-foreground",
-  } as const;
+const DOTS: Record<MachineNow["tone"], string> = {
+  good: "bg-success",
+  waits: "bg-warning",
+  bad: "bg-destructive",
+  neutral: "bg-muted-foreground",
+};
+
+function NowBadge({ now }: { now: MachineNow }) {
   return (
     <span
       data-testid="paired-machine-status"
-      data-status={shape.tone}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold",
-        palette[shape.tone],
-      )}
+      data-status={now.tone}
+      className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-foreground"
     >
-      <span
-        className={cn(
-          "h-1.5 w-1.5 rounded-full",
-          shape.tone === "active"
-            ? "bg-success"
-            : shape.tone === "idle"
-              ? "bg-warning"
-              : shape.tone === "offline"
-                ? "bg-destructive"
-                : "bg-muted-foreground",
-        )}
-        aria-hidden
-      />
-      {shape.label}
+      <span className={cn("h-2 w-2 shrink-0 rounded-full", DOTS[now.tone])} aria-hidden />
+      {now.label}
     </span>
   );
-}
-
-function decodeStatus(status: string | undefined): BadgeShape {
-  if (status === "PROVIDER_STATUS_ACTIVE") {
-    return { label: "Active", tone: "active" };
-  }
-  if (status === "PROVIDER_STATUS_OFFLINE") {
-    return { label: "Offline", tone: "offline" };
-  }
-  if (status === "PROVIDER_STATUS_SUSPENDED") {
-    return { label: "Suspended", tone: "offline" };
-  }
-  if (status === "PROVIDER_STATUS_DEACTIVATED") {
-    return { label: "Deactivated", tone: "neutral" };
-  }
-  // UNSPECIFIED / unknown — show a neutral "Pairing" pill rather
-  // than masking the row, so the operator can see the daemon exists
-  // but its status hasn't propagated yet.
-  return { label: "Pairing", tone: "neutral" };
 }

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+import { asOwner } from "../owner";
 import { signIn } from "../session";
 
 /**
@@ -17,11 +18,12 @@ import { signIn } from "../session";
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
  *   - /onboard (signed in; before and after the command is made, light
  *     and dark)
+ *   - the pages of an owner of machines (signed in; light and dark, and
+ *     on a mobile)
  *
- * The other protected routes (/provider/*, /customer/*) require an
- * authenticated session — the middleware short-circuits them to
- * /account, so scanning them without one would just rescan the sign-in
- * panel.
+ * /customer/* requires an authenticated session — the middleware
+ * short-circuits it to /account, so scanning it without one would just
+ * rescan the sign-in panel.
  */
 
 const SEVERE = new Set(["serious", "critical"]);
@@ -138,6 +140,29 @@ for (const colorScheme of ["light", "dark"] as const) {
       { timeout: 10_000 },
     );
     await scan(page, `onboard with the machine, ${colorScheme}`);
+  });
+}
+
+const OWNER_PAGES: [path: string, loaded: string][] = [
+  ["/provider", "Mac with M4"],
+  ["/provider/earnings", "Your own build, earns nothing"],
+  ["/provider/audit", "It was added to your account."],
+];
+for (const [path, loaded] of OWNER_PAGES) {
+  test(`WCAG 2.2 AA — ${path}`, async ({ page, context }) => {
+    await asOwner(page, context);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto(path);
+      await expect(page.getByText(loaded)).toBeVisible();
+      await scan(page, `${path}, ${colorScheme}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await scan(page, `${path}, on a mobile`);
+    // Nothing is wider than the screen.
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
   });
 }
 
