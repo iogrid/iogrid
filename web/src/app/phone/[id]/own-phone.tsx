@@ -64,8 +64,11 @@ const nothing = () => {};
 
 /** So often the page asks whether all is saved. */
 const AGAIN = 3_000;
-/** A save takes some seconds. After this time he may want to go on without it. */
-const LONG = 20_000;
+/**
+ * A save takes up to 15 s (an Android phone rests before it, ADR 0008), and then it has to be sent. After this time he may
+ * want to go on without it, but not before: that costs him what he did last.
+ */
+const LONG = 45_000;
 
 /**
  * A phone of a customer on the whole screen of a mobile, or in a window of its own on a computer. From

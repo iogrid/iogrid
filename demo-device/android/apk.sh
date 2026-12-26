@@ -21,7 +21,12 @@ mkdir -p "$work/classes" "$work/dex"
 # MappedByteBuffer.clear() while the program ran. All of Java 8 is in every Android that we use.
 javac -Xlint:all,-options -Werror --release 8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$here"/src/org/iogrid/*/*.java
 "$tools/d8" --release --min-api 34 --lib "$platform" --output "$work/dex" "$work"/classes/org/iogrid/*/*.class
-"$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" ${VERSION:+--version-code "$VERSION" --version-name "$VERSION" --replace-version} -o "$work/plain.apk"
+things=()
+if [ -d "$here/res" ]; then
+  "$tools/aapt2" compile --dir "$here/res" -o "$work/things.zip"
+  things=("$work/things.zip")
+fi
+"$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" ${VERSION:+--version-code "$VERSION" --version-name "$VERSION" --replace-version} -o "$work/plain.apk" "${things[@]}"
 (cd "$work/dex" && jar --update --file "$work/plain.apk" --no-manifest --date=2026-01-01T00:00:00Z classes.dex)
 "$tools/zipalign" -f 4 "$work/plain.apk" "$work/aligned.apk"
 [ -z "${UNSIGNED:-}" ] || cp "$work/aligned.apk" "$UNSIGNED"
