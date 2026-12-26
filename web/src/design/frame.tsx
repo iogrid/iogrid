@@ -173,16 +173,17 @@ export function Head({ title, tone: of, on, lead, back, picture, children }: Hea
 
 /** A part of a page. `more`: one word at the right of its heading. */
 export interface SectionProps {
+  id?: string;
   title?: React.ReactNode;
   more?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
 }
 
-export function Section({ title, more, className, children }: SectionProps) {
+export function Section({ id, title, more, className, children }: SectionProps) {
   const heading = title ? <h2>{title}</h2> : null;
   return (
-    <section className={cn("sec", className)}>
+    <section id={id} className={cn("sec", className)}>
       {more ? (
         <div className="row between">
           {heading}

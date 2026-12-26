@@ -1560,6 +1560,27 @@
     color: var(--paper);
     box-shadow: none;
   }
+  .seg3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.5fr;
+    margin-top: 1rem;
+    border-radius: 1.625rem;
+    box-shadow: inset 0 0 0 1.5px var(--edge);
+    overflow: hidden;
+  }
+  .seg3 button {
+    min-height: 3.125rem;
+    border: 0;
+    background: none;
+    font: 600 1rem/1.1 var(--fd);
+  }
+  .seg3 button:focus-visible {
+    outline-offset: -6px;
+  }
+  .seg3 button[aria-pressed=true] {
+    background: var(--ink);
+    color: var(--paper);
+  }
   .use {
     height: 12px;
     border-radius: 6px;
@@ -2263,6 +2284,8 @@
     .field {
       border: 1px solid;
     }
+    .seg3 button[aria-pressed=true],
+    .chips .btn[aria-pressed=true],
     .opt input:checked + span {
       outline: 3px solid Highlight;
     }
