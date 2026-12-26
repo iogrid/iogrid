@@ -339,6 +339,15 @@ describe("the phones", () => {
     expect(within(goes()).getAllByRole("button").map((b) => text(b))).toEqual([expect.stringMatching(/^Go in/), expect.stringMatching(/^Open/), expect.stringMatching(/^Go in/)]);
   });
 
+  it("lead with too little GRID to the page of that phone, where paying opens it", async () => {
+    const his = phones(phone({ state: "paused", opening: undefined }));
+    answers[PHONES] = { ...his, credit: { ...his.credit, balance: "0", available: "0" } };
+    await open();
+    const buys = within(goes()).getAllByRole("link", { name: "Buy to open My iPhone" });
+    for (const link of buys) expect(link).toHaveAttribute("href", `/phones/${"a".repeat(32)}?workspace=${OWN}`);
+    expect(within(goes()).queryByRole("button", { name: /^Open/ })).toBeNull();
+  });
+
   it("cost nothing by a press on a picture", async () => {
     answers[PHONES] = phones(phone({ state: "paused", opening: undefined }));
     await open();

@@ -19,7 +19,7 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
@@ -450,7 +450,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
           <Shelf label="My phones">
             {shown.map((p, i) => (
               <OnePhone key={p.id} phone={p} apart={i === 0}>
-                <GoIn phone={p} workspace={workspace} read={read} buy={link("/balance/buy")} />
+                <GoIn phone={p} workspace={workspace} read={read} />
               </OnePhone>
             ))}
           </Shelf>
@@ -458,7 +458,7 @@ function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: M
         {price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : null}
         <div className="acts row under">
           <span className="only-m">
-            <GoIn phone={first} workspace={workspace} read={read} buy={link("/balance/buy")} />
+            <GoIn phone={first} workspace={workspace} read={read} />
           </span>
           {open.length === 1 && first.stays ? (
             <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
@@ -489,13 +489,13 @@ function OnePhone({ phone, apart, children }: { phone: MyPhone; apart: boolean; 
   );
 }
 
-/** The one button that opens a phone, or leads into the one that is open. With too little for a minute it leads to more. */
-function GoIn({ phone, workspace, read, buy }: { phone: MyPhone; workspace: string; read: Wallet; buy: string }) {
+/** The one button that opens a phone, or leads into the one that is open. With too little for a minute it leads to its page, where paying opens it. */
+function GoIn({ phone, workspace, read }: { phone: MyPhone; workspace: string; read: Wallet }) {
   const { id, name } = phone;
   const open = isOpen(phone);
   if (!open && needsTokens(phone, read.phones?.credit)) {
     return (
-      <ButtonLink small href={buy} about={name}>
+      <ButtonLink small href={aboutOf(workspace, id)} about={name}>
         Buy to open
       </ButtonLink>
     );
