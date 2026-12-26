@@ -3,6 +3,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -148,6 +149,43 @@ func TestForgetOrders(t *testing.T) {
 	var left string
 	if err := s.pool.QueryRow(ctx, `SELECT string_agg(key, ' ') FROM build_gateway_orders WHERE workspace_id = $1`, name).Scan(&left); err != nil || left != "new" {
 		t.Errorf("left: %q, %v", left, err)
+	}
+}
+
+// The free time of the phones of one workspace that ended in a day. The two stores say the same.
+func TestAwayBefore(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pg := NewPostgres(testPool(t), nil)
+	if err := pg.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	name := fmt.Sprintf("away-%d", now.UnixNano())
+	ended := func(ago time.Duration) *time.Time { at := now.Add(-ago); return &at }
+	for of, s := range map[string]builds.Store{"PostgreSQL": pg, "memory": NewInMemory(nil)} {
+		for i, b := range []builds.Build{
+			{FinishedAt: ended(0), Hold: &builds.Hold{AwaySeconds: new(1)}},
+			{FinishedAt: ended(24*time.Hour - time.Second), Hold: &builds.Hold{AwaySeconds: new(20)}},
+			{FinishedAt: ended(24 * time.Hour), Hold: &builds.Hold{AwaySeconds: new(300)}},
+			{FinishedAt: ended(-time.Second), Hold: &builds.Hold{AwaySeconds: new(4000)}},
+			{FinishedAt: ended(time.Hour), Hold: &builds.Hold{AwaySeconds: new(50000)}, WorkspaceID: name + "-other"},
+			{FinishedAt: ended(time.Hour), Hold: &builds.Hold{}},
+			{FinishedAt: ended(time.Hour)},
+			{Status: builds.StatusRunning, Hold: &builds.Hold{Open: true}},
+		} {
+			b.ID, b.SubmittedAt = fmt.Sprint(name, "-", i), now.Add(-30*time.Hour)
+			b.WorkspaceID, b.Status = cmp.Or(b.WorkspaceID, name), cmp.Or(b.Status, builds.StatusSucceeded)
+			if err := s.Create(ctx, &b, 100); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if away, err := s.AwayBefore(ctx, name, now.Add(-24*time.Hour), now); err != nil || away != 21*time.Second {
+			t.Errorf("%s: %s, %v", of, away, err)
+		}
+		if away, err := s.AwayBefore(ctx, name+"-nobody", now.Add(-24*time.Hour), now); err != nil || away != 0 {
+			t.Errorf("%s, a workspace without a phone: %s, %v", of, away, err)
+		}
 	}
 }
 

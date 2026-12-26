@@ -44,6 +44,9 @@ const (
 	// then the app itself may have silenced our program in the machine, to have the Mac for nothing.
 	freeAway  = 20 * time.Minute
 	freeShare = 20
+	// freeAwayDay is how much all phones of a workspace may have free in a day: whoever opens a phone
+	// again and again would else get freeAway each time.
+	freeAwayDay = time.Hour
 )
 
 // Quota says how long a phone may go on.
@@ -80,8 +83,17 @@ func (s *Service) awayFor(ctx context.Context, b *Build, now time.Time) (time.Du
 	if err != nil {
 		return 0, fmt.Errorf("the time without a line: %w", err)
 	}
+	if away == 0 {
+		return 0, nil
+	}
+	// Only those that had ended when this one was ordered: what is free for a phone must not become less while it runs.
+	before, err := s.store.AwayBefore(ctx, b.WorkspaceID, b.SubmittedAt.Add(-24*time.Hour), b.SubmittedAt)
+	if err != nil {
+		return 0, err
+	}
+	free := min(freeAway, max(0, freeAwayDay-before)) + ran/freeShare
 	away = (away + time.Second - 1).Truncate(time.Second)
-	return min(away, (freeAway + ran/freeShare).Truncate(time.Second), ran.Truncate(time.Second)), nil
+	return min(away, free.Truncate(time.Second), ran.Truncate(time.Second)), nil
 }
 
 func startedMinutes(d time.Duration) int { return max(1, int((d+time.Minute-1)/time.Minute)) }

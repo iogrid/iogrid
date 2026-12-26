@@ -48,6 +48,8 @@ type Store interface {
 	ForgetOrders(ctx context.Context) error
 	// CountOpen says how many builds of the workspace have not ended and return something.
 	CountOpen(ctx context.Context, workspaceID string) (int, error)
+	// AwayBefore sums up Hold.AwaySeconds of the workspace's orders that ended between two moments.
+	AwayBefore(ctx context.Context, workspaceID string, from, to time.Time) (time.Duration, error)
 	Get(ctx context.Context, workspaceID, id string) (*Build, error)
 	GetByIDInternal(ctx context.Context, id string) (*Build, error)
 	// Update frees the Idempotency-Key of a build that goes from awaiting_credit to rejected:

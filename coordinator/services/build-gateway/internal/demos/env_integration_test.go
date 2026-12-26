@@ -49,6 +49,8 @@ type env struct {
 	off    bool
 	// android: there are demos of apps for Android too.
 	android bool
+	// owner is whose Mac has a phone, "" when nobody asks for him: then its slices are only reserved.
+	owner string
 }
 
 func newEnv(t *testing.T) *env {
@@ -74,7 +76,8 @@ func newEnv(t *testing.T) *env {
 	}
 	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New(),
 		limits: Limits{settle: -1}} // each pod of a test has just started, and what is over ends at once all the same
-	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
+	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler),
+		Owner: func(context.Context, string) (string, error) { return e.owner, nil }})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}

@@ -391,6 +391,76 @@ func TestPay_SilentAgainAndAgain(t *testing.T) {
 	}
 }
 
+// An app silences our program after a minute and has the Mac for 21 more. Then the phone is ended, and somebody opens the link again.
+func TestPay_OpenedAgainAndAgain(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	e.settle()
+	e.credit.Grant(maker, 1000*credittest.Price)
+	const times, ran = 10, 22 * time.Minute
+	paid := 0
+	for range times {
+		d := e.start(reference)
+		epoch, _ := e.phone(d)
+		order := e.order(d.ID)
+		e.since(order, ran)
+		e.gap(d, ran-time.Minute, 0)
+		e.round()
+		if a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true}); a.State.State == Ended {
+			t.Fatalf("%+v", a.State)
+		}
+		if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		paid += e.stops(order).ChargedMinutes
+	}
+	if want := 1 + 1 + 3 + 7*21; paid != want {
+		t.Errorf("he had a Mac for %d minutes: %d are paid, want %d", int(times*ran/time.Minute), paid, want)
+	}
+}
+
+// build-gateway and demo-gateway were both away, and build-gateway is back first: nobody has said yet since when the phone has no
+// pod. It was used for four minutes.
+func TestPay_BothAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		credit, most int
+		away         time.Duration
+	}{
+		"the limit of the maker": {100, 10, 10 * time.Minute}, "the credit": {12, 0, 20 * time.Minute}, "the slices": {100, 0, 15 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			d, _, order := e.payable(c.credit, c.most)
+			e.owner = "the owner of the Mac" // so there are slices
+			e.since(order, 4*time.Minute)
+			e.round()
+			e.since(order, 4*time.Minute+c.away)
+			e.ago(d.ID, c.away)
+			e.limits.settle = 0 // the two minutes of the real one
+			for range 3 {
+				e.round()
+			}
+			if st := e.state(d); st.State != Running {
+				t.Fatalf("before a pod could say a word: %+v", st)
+			}
+			// Now the pod is there, and the machine comes back to it.
+			a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)})
+			if !a.Mine || a.AwaySince == nil {
+				t.Fatalf("%+v", a)
+			}
+			now := time.Now()
+			e.hold(d.ID, HoldRequest{Relay: "b:1", Epoch: a.Epoch, Device: true, Picture: true, Gaps: []Gap{{From: *a.AwaySince, Until: &now}}})
+			e.round()
+			if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
+				t.Fatal(err)
+			}
+			if h := e.stops(order); h.ChargedMinutes < 4 || h.ChargedMinutes > 5 {
+				t.Errorf("%d minutes are paid", h.ChargedMinutes)
+			}
+		})
+	}
+}
+
 // No pod of demo-gateway runs. Nobody can use the phone, and nobody says so: its end comes no nearer by that.
 func TestPay_NoPod(t *testing.T) {
 	for name, c := range map[string]struct{ credit, most int }{"the maker's limit": {100, 10}, "the credit": {12, 0}} {

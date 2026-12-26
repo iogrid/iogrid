@@ -410,6 +410,19 @@ SELECT count(*) FROM build_gateway_builds
 	return n, nil
 }
 
+// AwayBefore implements Store.
+func (s *Postgres) AwayBefore(ctx context.Context, workspaceID string, from, to time.Time) (time.Duration, error) {
+	var seconds int64
+	err := s.pool.QueryRow(ctx, `
+SELECT COALESCE(sum((credit->>'away_seconds')::bigint), 0)::bigint FROM build_gateway_builds
+ WHERE workspace_id = $1 AND submitted_at < $3 AND status IN `+terminalStatuses+` AND credit ? 'away_seconds'
+   AND (record->>'finished_at')::timestamptz > $2 AND (record->>'finished_at')::timestamptz <= $3`, workspaceID, from, to).Scan(&seconds)
+	if err != nil {
+		return 0, fmt.Errorf("build: away before: %w", err)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 // persistedHold is the column credit. Its fields are those of builds.Hold, in that order.
 type persistedHold struct {
 	Open bool `json:"open,omitempty"` // asked for by its name: ListOpen, ListExpired

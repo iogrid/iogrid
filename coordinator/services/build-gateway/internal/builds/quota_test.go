@@ -554,6 +554,50 @@ func TestQuota_HowMuchIsFree(t *testing.T) {
 	}
 }
 
+// silent is a phone that runs for 22 minutes and has no line for the last 21 of them. It returns what is paid for it.
+func (e *restartEnv) silent(t *testing.T) int {
+	t.Helper()
+	id := e.phone(t)
+	e.goesOn(t, id, 22*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	if h := e.credit.Hold(id); h.Open {
+		t.Fatalf("still open: %+v", h)
+	}
+	return e.credit.Hold(id).ChargedMinutes
+}
+
+// Whoever opens a phone again and again has an hour free in a day, and not twenty minutes each time.
+func TestQuota_AnHourADay(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	e.lineAway(time.Minute, 1000*time.Hour)
+	for i, want := range []int{1, 1, 3, 21, 21} { // 21 and 21 are free, then the 18 that are left and a twentieth, then only that
+		if paid := e.silent(t); paid != want {
+			t.Errorf("phone %d: %d minutes are paid, want %d", i+1, paid, want)
+		}
+	}
+	e.clock.Advance(24 * time.Hour)
+	if paid := e.silent(t); paid != 1 {
+		t.Errorf("a day later: %d minutes are paid", paid)
+	}
+}
+
+// What was free for a phone stays free when others of the workspace end meanwhile: else its end would come nearer at
+// once, and without a warning.
+func TestQuota_OthersTakeNothingFromAPhoneThatRuns(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.lineAway(time.Minute, 21*time.Minute)
+	e.goesOn(t, id, 21*time.Minute)
+	for range 4 {
+		e.silent(t)
+	}
+	if q, err := e.gateway().Renew(bg, e.stored(t, id)); err != nil || q.Away != 20*time.Minute {
+		t.Errorf("%+v, %v", q, err)
+	}
+}
+
 // Without a line while billing-svc is away too: what is free needs no answer, and nothing ends before its day is over.
 func TestQuota_WithoutALineAndWithoutAnAnswer(t *testing.T) {
 	e := newRestartEnv(t)

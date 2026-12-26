@@ -36,16 +36,20 @@ func (s *Service) pay(ctx context.Context) error {
 	}
 	// Nobody writes down that a phone is away while no pod of demo-gateway runs, and those minutes would bring its
 	// end nearer. After a time without us or the database each pod first gets the time to say that it is there.
-	if s.awake(time.Now()) >= s.limits.settle {
+	settled := s.awake(time.Now()) >= s.limits.settle
+	if settled {
 		if err := s.allAway(ctx); err != nil {
 			s.sleeps()
 			return err
 		}
 	}
+	// Until then a phone without a pod is left out: nobody has written down how long it was away, and what a slice has
+	// charged stays charged.
 	rows, err := s.pool.Query(ctx, `
 SELECT d.id, d.workspace_id, d.order_id, d.ends_at, d.ends_why, l.max_minutes
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id
- WHERE d.order_id IS NOT NULL AND NOT d.order_done AND d.status <> 'ended'`)
+ WHERE d.order_id IS NOT NULL AND NOT d.order_done AND d.status <> 'ended'
+   AND ($1 OR d.again_key_sha256 IS NULL OR d.lease_until > now())`, settled)
 	if err != nil {
 		return err
 	}
