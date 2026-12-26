@@ -1,2 +1,3 @@
 # The ready-made programs of the phone (README.md): the SHA-256 of the file, the sum of the sources that it was made from, its address.
 # programs.sh makes the line. Without one each machine compiles them, which takes 5 to 13 s of each opening.
+1a354ef7d146c96b9502fd78c2e769c2856ba2485e0a9730b970fe8cccd1f8a9 bd5f47e22cc63e866c8b9bc5b6ba0d62930854e11c84aa3a51d753380bc43a1d https://github.com/iogrid/iogrid/releases/download/phone-programs-bd5f47e22cc6/programs.tar.gz
