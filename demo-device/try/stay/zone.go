@@ -22,7 +22,7 @@ func (v *visit) zones() (all []string) {
 
 func (v *visit) saysZone(name string) { v.send(fmt.Sprintf(`{"t":"zone","name":%q}`, name)) }
 
-// has waits for the last word of the app.
+// hasZone waits for the last word of the app.
 func (v *visit) hasZone(what string, one ...string) {
 	from := time.Now()
 	for !slices.Contains(one, v.lastZone()) && time.Since(from) < 15*time.Second {
@@ -65,6 +65,7 @@ func (t *trial) zone(app string) error {
 		v.hasZone("another one while the phone runs", "Asia/Calcutta", "Asia/Kolkata")
 		time.Sleep(3 * time.Second) // for the clock at the top
 		shot("goes-to-Calcutta")
+		v.has = i // the touch of the first opening is in its data
 		v.tap(1)
 		t.verdict(v.close() == nil, "the phone is saved")
 	}
