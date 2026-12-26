@@ -33,7 +33,7 @@ letters, and shows `PHONE_KEY` with it, once:
 ```json
 {"opening": 7,
  "data": {"version": 12, "recipe": "android-1", "platform_version": "34", "size": 3040870, "sha256": "0505…9aec", "saved_at": "2026-12-26T01:05:00Z"},
- "save_every_seconds": 300, "end_within_seconds": 600, "most_bytes": 2147483648}
+ "save_every_seconds": 300, "end_within_seconds": 600, "most_bytes": 1073741824}
 ```
 
 - **`data` is `null`: nothing was ever saved.** The phone starts empty. Only then: whatever else goes wrong with the data, no phone starts.
@@ -42,6 +42,7 @@ letters, and shows `PHONE_KEY` with it, once:
 - The answer was lost: the same call with the same sum gives the same answer. With another sum: `409 key_spent`.
 - `save_every_seconds`: how often to save while somebody uses the phone. `0`: only at the end.
 - `end_within_seconds`: how long after the end of the visit the service waits for `done` before it takes the machine away.
+- `most_bytes`: a package may not be larger. 1 GiB takes 7 minutes at 20 Mbit/s, so it fits into `end_within_seconds` from the line of a home.
 
 ### 2. `GET /data`: the package
 
@@ -67,7 +68,7 @@ program (`demo-device/internal/keep`).
 
 `{"last_save":3}` gives `204`. It says: the phone is off, the last save that counts is this one, and nothing more comes. **The service takes the machine
 away at once and the owner can open the phone again,** so it is the last thing that the program does before it ends with 0. `last_save` is 0
-when this opening has saved nothing, because nobody has touched the phone since it was fetched.
+when this opening has saved nothing. Without a `why` that means that the app was never open in it, so the data is as it was: nobody has lost anything.
 
 When the end of this opening is in no save, or the phone never came, the reason goes with it: `{"last_save":2,"why":"too_large"}`.
 
@@ -76,7 +77,7 @@ When the end of this opening is in no save, or the phone never came, the reason 
 | `too_large` | a save was refused with `413` | what came after the last save is lost; remove something |
 | `not_sent` | the service, its store or the line did not take it in time | what came after the last save is lost |
 | `not_packed` | the phone did not shut down, or the package could not be made | the same |
-| `unreadable` | the data came, and its size, its checksum or its content is wrong. No phone was started | he can open the phone with the version before. Nothing is overwritten until he has chosen |
+| `unreadable` | the data came, and its size, its checksum or its content is wrong, or the phone does not start with it | he can open the phone with the version before. Nothing is overwritten until he has chosen |
 | `other_system` | the program does not know the recipe, or the data is from a newer system than that of this machine. No phone was started | the data is safe, the phone cannot be opened at the moment. We get an alarm |
 
 The same `done` again: `204`. With the last three the save of a pause is over as well; the service waits for nothing.
@@ -87,7 +88,8 @@ The same `done` again: `204`. With the last three the save of a pause is over as
    device says `booting`, as ever; demo-v1 has no new word.
 2. Every `save_every_seconds`, when something was touched since the last package was made: pack, `PUT /data`. One at a time.
 3. The end of the visit: the relay closes with 1000, or the program gets TERM, or the relay is lost for good. No more pictures, the phone shuts
-   down in order, pack, `PUT /data` with the next number, `done`, exit. A save that is on its way when the visit ends is not waited for: a newer one follows.
+   down in order, pack, `PUT /data` with the next number, `done`, exit. This save is made whenever the app was open, touched or not: an app that starts may
+   renew its sign-in, and many servers take the old one back in that moment. A save that is on its way when the visit ends is not waited for: a newer one follows.
 4. Without `done` the service waits until the order has ended or `end_within_seconds` are over, whichever comes first. Then the last save that
    arrived is the state of the phone.
 
@@ -121,6 +123,6 @@ The same `done` again: `204`. With the last three the save of a pause is over as
 | no answer | | tries again |
 
 **Tries again** = after 1, 2, 4, 8 and then every 15 seconds, or after `Retry-After`; for `begin` and the package that is fetched for 5 minutes in
-all, for the last save as long as `end_within_seconds` last, less what `done` takes. A save in between is not tried again when the next one is due.
+all (a transfer in which bytes arrive goes on), for the last save as long as `end_within_seconds` last, less what `done` takes. A save in between is not tried again when the next one is due.
 **Stops** in `begin` or while fetching: no phone starts, and the order ends with an error. An answer that is not JSON came from something on the way;
 its status counts.
