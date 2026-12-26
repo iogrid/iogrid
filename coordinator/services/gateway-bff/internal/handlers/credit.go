@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
 
 // ledgerCall is all that an operator may send to the ledger. billing-svc refuses
@@ -105,8 +106,12 @@ func (a *API) askLedger(w http.ResponseWriter, r *http.Request, method, path str
 		writeError(w, http.StatusServiceUnavailable, "billing_unavailable", "billing-svc is not configured")
 		return
 	}
-	fwd := a.Clients.BillingRaw
-	req, err := http.NewRequestWithContext(r.Context(), method, strings.TrimRight(fwd.BaseURL, "/")+path, body)
+	passOn(w, r, a.Clients.BillingRaw, "billing-svc", method, path, header, body)
+}
+
+// passOn asks a service of ours something, with the service token, and passes its answer back.
+func passOn(w http.ResponseWriter, r *http.Request, to clients.IdentityRawForwarder, name, method, path string, header http.Header, body io.Reader) {
+	req, err := http.NewRequestWithContext(r.Context(), method, strings.TrimRight(to.BaseURL, "/")+path, body)
 	if err != nil {
 		writeFault(w, r, err)
 		return
@@ -114,16 +119,16 @@ func (a *API) askLedger(w http.ResponseWriter, r *http.Request, method, path str
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	req.Header.Set("Authorization", "Bearer "+fwd.ServiceToken)
+	req.Header.Set("Authorization", "Bearer "+to.ServiceToken)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := fwd.HTTPClient.Do(req)
+	resp, err := to.HTTPClient.Do(req)
 	if err != nil {
 		writeFault(w, r, err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 == 3 { // whoever asks us hears our answer, and is sent nowhere else
-		writeError(w, http.StatusBadGateway, "unavailable", "billing-svc gave no answer")
+		writeError(w, http.StatusBadGateway, "unavailable", name+" gave no answer")
 		return
 	}
 	if resp.StatusCode != http.StatusNoContent {

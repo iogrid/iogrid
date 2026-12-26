@@ -31,6 +31,7 @@ const (
 	DoorWebsite Door = "website"
 	DoorConsole Door = "console"
 	DoorCode    Door = "code" // at the website: only its callers are counted here, the rest in the database
+	DoorWish    Door = "wish" // no mail at all: somebody leaves his address (wishes.go)
 )
 
 // CountMail is asked before a link is made. Who asks sees when it refuses, so

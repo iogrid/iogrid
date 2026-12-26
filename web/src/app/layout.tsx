@@ -6,7 +6,7 @@ import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { hasSession } from "@/lib/has-session";
 import { siteUrl } from "@/lib/hosts";
-import { OWNERS_ARE_PAID } from "@/content/products";
+import { OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
 import "./globals.css";
 
 /**
@@ -45,12 +45,12 @@ export const dynamic = "force-dynamic";
 export const generateMetadata = (): Metadata => ({
   metadataBase: new URL(siteUrl()),
   title: {
-    default: "iogrid — Distributed compute mesh",
-    template: "%s — iogrid",
+    default: "ioGrid: a phone in your browser, and a Mac that earns",
+    template: "%s — ioGrid",
   },
   description:
-    "By invitation: your app on a phone in your browser and iOS builds on real Macs. The Macs belong to people who share them. A product of Manassa.",
-  applicationName: "iogrid",
+    `By invitation: an iPhone or Android in your browser, with the app you bring. It runs on the Mac of somebody who earns with it. ${TEST_MONEY} A product of Manassa.`,
+  applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {
     icon: [
@@ -61,9 +61,9 @@ export const generateMetadata = (): Metadata => ({
   },
   openGraph: {
     type: "website",
-    siteName: "iogrid",
+    siteName: "ioGrid",
     locale: "en_US",
-    images: [{ url: "/og.png", width: 1200, height: 630, alt: "iogrid — idle machines, turned into a shared compute fleet" }],
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "ioGrid" }],
   },
   twitter: {
     card: "summary_large_image",
@@ -86,7 +86,7 @@ const structuredData = (site: string) => ({
       url: site,
       logo: { "@type": "ImageObject", url: `${site}/logo.png`, width: 512, height: 512 },
       description:
-        "A distributed compute and bandwidth mesh that turns idle machines into a shared, schedulable fleet.",
+        `By invitation, people open an iPhone or Android in the browser, and others earn with the Mac that it runs on. ${TEST_MONEY}`,
       sameAs: ["https://github.com/iogrid"],
       parentOrganization: {
         "@type": "Organization",
@@ -100,19 +100,19 @@ const structuredData = (site: string) => ({
       "@type": "WebSite",
       "@id": `${site}/#website`,
       url: site,
-      name: "iogrid",
+      name: "ioGrid",
       inLanguage: "en",
       publisher: { "@id": `${site}/#organization` },
     },
     {
       "@type": "SoftwareApplication",
       "@id": `${site}/#app`,
-      name: "iogrid",
+      name: "ioGrid",
       applicationCategory: "UtilitiesApplication",
       operatingSystem: "macOS, Windows, Linux",
       url: `${site}/install`,
       description:
-        `Provider program: share the bandwidth of a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`,
+        `By invitation: the program that connects a Mac, Linux or Windows machine. ${OWNERS_ARE_PAID}`,
       offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
       publisher: { "@id": `${site}/#organization` },
     },

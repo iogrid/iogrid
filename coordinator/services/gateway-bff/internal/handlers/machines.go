@@ -59,6 +59,30 @@ func (a *API) SwitchOff(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// PauseMachine lets a machine take nothing new, or go on:
+//
+//	POST /api/v1/provide/machines/{id}/pause {"on": true}
+//	-> 204; the machine hears it within seconds, and what runs there goes to its end
+//
+// {"on": false} ends only a pause from here. One that its owner has made at the machine itself ends
+// only there.
+func (a *API) PauseMachine(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
+		return
+	}
+	if in.On == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", `"on" is needed: true or false`)
+		return
+	}
+	if _, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/pause", map[string]any{"on": *in.On}); ok {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // RemoveMachine takes a machine out of the account of its owner:
 //
 //	DELETE /api/v1/provide/machines/{id}

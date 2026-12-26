@@ -57,20 +57,21 @@ test("a person connects his Mac by its installer, signing in on the way", async 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in to connect Mac mini");
   expect(page.url()).toBe(`${baseURL}/connect`);
   await page.getByRole("link", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fconnect$/);
+  await expect(page).toHaveURL(/\/in\?to=%2Fconnect$/);
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
-  await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
+  await page.goto(new URL(page.url()).searchParams.get("to")!);
 
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
-  await page.getByRole("switch", { name: "Android" }).check();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac?");
+  await expect(page.getByText("to the account alice@example.com")).toBeVisible();
+  await page.getByRole("switch", { name: "Android phones and builds" }).click();
   await expect(page.getByRole("region", { name: "Before you say yes" })).toBeVisible();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: /^Connect it/ }).click();
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
   await expect(page.getByText("It is in your account alice@example.com.")).toBeVisible();
   expect(orders).toEqual([{ secret: SECRET, token: expect.any(String), iphone: false, android: true }]);
   await machine.reportIn();
-  await expect(page.getByTestId("machine-status")).toHaveText("Mac mini is online.", { timeout: 15_000 });
+  await expect(page.getByTestId("machine-status")).toHaveText("Mac mini has given its first sign.", { timeout: 15_000 });
   await expect(page.getByText("gets ready by itself")).toBeVisible();
 
   // The secret and the token have gone to the Mac alone.
@@ -80,8 +81,9 @@ test("a person connects his Mac by its installer, signing in on the way", async 
   // And nobody finds them by going back.
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(SECRET);
 
-  await page.getByRole("link", { name: "See your machines" }).click();
-  await expect(page.getByTestId("paired-machines-card")).toContainText("Mac mini");
+  await page.getByRole("link", { name: "See what it does" }).click();
+  await expect(page).toHaveURL(new RegExp(`/macs/${machine.id}$`));
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Mac mini");
 });
 
 test("the Mac says no, and the person tries again", async ({ page, context, baseURL }, info) => {
@@ -97,11 +99,11 @@ test("the Mac says no, and the person tries again", async ({ page, context, base
     return { ok: true, words: "", next: `${baseURL}/connect#connected` };
   });
   await page.goto(`/connect#${FACTS}`);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: /^Connect it/ }).click();
   await expect(page.getByRole("heading", { name: "It did not work" })).toBeVisible();
   await expect(page.getByText("ioGrid did not answer.")).toBeVisible();
   await page.getByRole("link", { name: "Try again" }).click();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: /^Connect it/ }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mac mini is connected", { timeout: 10_000 });
 });
 
@@ -114,12 +116,14 @@ test("the Mac goes only to the account that the page has shown", async ({ page, 
   });
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
   await page.goto(`/connect#${FACTS}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac?");
+  await expect(page.getByText("to the account alice@example.com")).toBeVisible();
   // In another tab.
   await signIn(context, { id: randomUUID(), email: "bob@example.com" });
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: /^Connect it/ }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Nothing was connected" })).toContainText("You are signed in as bob@example.com now");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to bob@example.com?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac?");
+  await expect(page.getByText("to the account bob@example.com")).toBeVisible();
   expect(orders).toEqual([]);
 });
 
@@ -128,20 +132,20 @@ test("a browser that does not reach the Mac finds the way", async ({ page, conte
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
   await context.route("http://127.0.0.1:7777/**", (route) => route.abort("connectionrefused"));
   await page.goto(`/connect#${FACTS}`);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: /^Connect it/ }).click();
   await expect.poll(() => page.url()).toMatch(/chrome-error/);
   await page.goBack();
   await expect(page.getByText("If this browser did not reach the Mac")).toBeVisible();
-  await page.getByRole("link", { name: "the command" }).click();
-  await expect(page).toHaveURL(/\/macs\/new#command$/);
-  await expect(page.getByRole("button", { name: "Get the command" })).toBeVisible();
+  await page.getByRole("link", { name: "the line for the Terminal" }).click();
+  await expect(page).toHaveURL(/\/macs\/new\/get\?system=mac#command$/);
+  await expect(page.getByRole("button", { name: "Get the line" })).toBeVisible();
 });
 
 test("the page fits a small screen", async ({ page, context }) => {
   await signIn(context, { id: randomUUID(), email: `${"long".repeat(12)}@example.com` });
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto(`/connect#${FACTS.replace("Mac+mini", "a-long-host-name.".repeat(4))}`);
-  await page.getByRole("switch", { name: "iPhone" }).check();
+  await page.getByRole("switch", { name: "iPhones and builds" }).click();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "the page is wider than the screen").toBeLessThanOrEqual(0);
 });

@@ -22,7 +22,7 @@ const removedByOwner = "the owner has removed the machine"
 // the machine again asks again. It returns the audit entry.
 func remove(p *Provider) AuditEvent {
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	p.RemovedAt, p.IsPrimary, p.BuildTrust = now, false, BuildTrust{}
+	p.RemovedAt, p.IsPrimary, p.BuildTrust, p.PausedAt = now, false, BuildTrust{}, time.Time{}
 	if p.Check.Open() {
 		answerCheck(p, false, removedByOwner, now)
 	}
@@ -88,7 +88,7 @@ func (p *pgStore) RemoveProvider(ctx context.Context, ownerUserID, idStr string)
 		e := remove(pr)
 		if _, err := tx.Exec(ctx, `
 			UPDATE providers
-			   SET removed_at = $2, is_primary = FALSE,
+			   SET removed_at = $2, is_primary = FALSE, paused_at = NULL,
 			       build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
 			 WHERE id = $1`, id, pr.RemovedAt); err != nil {
 			return err

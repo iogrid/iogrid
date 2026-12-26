@@ -8,12 +8,15 @@ import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { useInSight, useMe } from "@/components/layout/frame";
 import { title } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Flow, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
+  atMost, Button, ButtonLink, Flow, Foot, Ledger, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
   type LedgerLine, type StageSide,
 } from "@/design";
 import { phoneWindow } from "@/lib/demo/own-window";
+import { Headline, PauseButton, Picture } from "@/components/macs/parts";
 import type { HomeMac } from "@/lib/home/answer";
-import { count, earns, inOrder, inTrouble, isOpen, macSays, macsSay, phoneSays } from "@/lib/home/words";
+import { allMacs, count, earns, inTrouble, macSays, macsSay, shareOf } from "@/lib/home/macs";
+import { usePauses, type Pauses } from "@/lib/home/use-pauses";
+import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
 import { clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
@@ -46,12 +49,18 @@ function Mine({ workspace }: { workspace: string }) {
   useInSight(plate);
   const { all } = useWorkspace();
   const phones = usePhones(workspace, read);
+  const pauses = usePauses(read);
 
   const none = read.macs?.length === 0 && phones.list?.length === 0;
-  const left = comes(read, none);
-  const right = goes({ read, phones, workspace, none, link });
-  const on = (read.macs?.filter((m) => m.state === "works").length ?? 0) + (phones.list?.filter(isOpen).length ?? 0);
   const open = phones.list?.filter(isOpen) ?? [];
+  const working = pauses.macs?.filter((m) => m.state === "works") ?? [];
+  const on = working.length + open.length;
+  const left = comes({ ...read, macs: pauses.macs }, none, on > 1 ? null : pauses);
+  const right = goes({ read, phones, workspace, none, link });
+  const pauseAll = () => {
+    if (open.length) phones.pause(open);
+    if (working.length) pauses.press(working, true);
+  };
   return (
     <main id="page" tabIndex={-1} className="io has-bar outline-none">
       <h1 className="sr-only">Home</h1>
@@ -65,9 +74,9 @@ function Mine({ workspace }: { workspace: string }) {
             on > 1 ? (
               <>
                 <span>{count(on)} things are on.</span>
-                {open.length > 1 && open.every((p) => p.stays) ? (
-                  <Button look="word" busy={phones.busy} onClick={() => phones.pause(open)}>
-                    Pause all phones
+                {open.every((p) => p.stays) ? (
+                  <Button look="word" busy={phones.busy || pauses.busy.length > 0} onClick={pauseAll}>
+                    {working.length ? "Pause all" : "Pause all phones"}
                   </Button>
                 ) : null}
               </>
@@ -228,7 +237,8 @@ const onMobile = (short: React.ReactNode, long: React.ReactNode) => (
   </>
 );
 
-function comes(read: Wallet, none: boolean): StageSide {
+/** `pauses`: null while two things are on, for then all of them are paused at once, in the middle. */
+function comes(read: Wallet, none: boolean, pauses: Pauses | null): StageSide {
   const { macs, loading, own } = read;
   if (loading) return { tone: "sun", children: null };
   if (!own && macs?.length) return { tone: "sun", folded: true, children: <Fold href={PLACES.home} title="Macs earn for your own balance." word="See my own" /> };
@@ -260,35 +270,26 @@ function comes(read: Wallet, none: boolean): StageSide {
       ),
     };
   }
-  return macs.length === 1 ? oneMac(macs[0]!, read) : manyMacs(macs, read);
+  return macs.length === 1 ? oneMac(macs[0]!, read, pauses) : manyMacs(macs, read);
 }
 
-/** What its orders have brought so far: the owner's share of what is paid for them. */
-function soFar(macs: HomeMac[], read: Wallet): bigint {
-  const share = read.earnings?.share;
-  if (share === undefined) return 0n;
-  const paid = macs.flatMap((m) => m.now).filter((r) => !r.own);
-  return (paid.reduce((sum, r) => sum + (/^\d+$/.test(r.charged) ? BigInt(r.charged) : 0n), 0n) * BigInt(Math.round(share))) / 100n;
-}
-
-const look = (m: HomeMac) => (/book/i.test(m.name) ? "book" : "mini") as React.ComponentProps<typeof MacDrawing>["look"];
-
-function oneMac(m: HomeMac, read: Wallet): StageSide {
+function oneMac(m: HomeMac, read: Wallet, pauses: Pauses | null): StageSide {
   const says = macSays(m);
   const on = earns(m);
-  const brought = on ? soFar([m], read) : 0n;
+  const brought = shareOf(m.now, read.earnings?.share);
+  const page = `${PLACES.macs}/${m.id}`;
   return {
     tone: inTrouble(m) ? "bad" : "sun",
-    on: on && !inTrouble(m),
+    on,
     children: (
       <>
-        <News href={PLACES.macs}>
-          <Name>{m.name}</Name> {says.is}
+        <News href={page}>
+          <Headline mac={m} />
         </News>
         {m.mac ? (
           <div className="lane">
             <span className="macl">
-              <MacDrawing look={look(m)} width={214} lit={on} gone={m.state === "silent"} />
+              <Picture mac={m} width={214} />
             </span>
             <Flow kind="i" on={on} />
           </div>
@@ -300,13 +301,15 @@ function oneMac(m: HomeMac, read: Wallet): StageSide {
         ) : (
           <p className="what">{says.text}</p>
         )}
-        {says.step ? (
-          <div className="acts row">
-            <ButtonLink look="line" small href={PLACES.macs}>
+        <div className="acts row">
+          {says.step ? (
+            <ButtonLink look="line" small href={page}>
               {says.step}
             </ButtonLink>
-          </div>
-        ) : null}
+          ) : pauses ? (
+            <PauseButton mac={m} pauses={pauses} look="line" small />
+          ) : null}
+        </div>
       </>
     ),
   };
@@ -314,7 +317,7 @@ function oneMac(m: HomeMac, read: Wallet): StageSide {
 
 function manyMacs(macs: HomeMac[], read: Wallet): StageSide {
   const on = macs.some(earns);
-  const brought = soFar(macs, read);
+  const brought = shareOf(macs.flatMap((m) => m.now), read.earnings?.share);
   const trouble = macs.filter(inTrouble);
   const shown = [...macs.filter(earns), ...macs.filter((m) => !earns(m))].slice(0, 3);
   return {
@@ -326,7 +329,7 @@ function manyMacs(macs: HomeMac[], read: Wallet): StageSide {
         <div className="lane">
           <span className="macl" style={{ display: "flex", gap: 10, alignItems: "end" }}>
             {shown.map((m) => (
-              <MacDrawing key={m.id} look={look(m)} width={86} lit={earns(m)} gone={m.state === "silent"} />
+              <Picture key={m.id} mac={m} width={86} />
             ))}
           </span>
           <Flow kind="i" on={on} />
@@ -334,12 +337,14 @@ function manyMacs(macs: HomeMac[], read: Wallet): StageSide {
         {brought > 0n ? <Rate nano={brought} per="so far" /> : null}
         {trouble.slice(0, 2).map((m) => (
           <p key={m.id} className="what">
-            <b>{m.name}</b> {macSays(m).is}
+            <Link href={`${PLACES.macs}/${m.id}` as Route}>
+              <b>{m.name}</b> {macSays(m).is}
+            </Link>
           </p>
         ))}
         <div className="acts row">
           <ButtonLink look="line" small href={PLACES.macs}>
-            All {macs.length} {macs.every((m) => m.mac) ? "Macs" : "machines"}
+            All {macs.length} {allMacs(macs) ? "Macs" : "computers"}
           </ButtonLink>
         </div>
       </>

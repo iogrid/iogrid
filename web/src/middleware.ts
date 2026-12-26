@@ -36,11 +36,13 @@ const { auth } = NextAuth(authConfig);
 
 const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/phone"];
 
+/** What it takes to share a Mac, and what it brings: everybody may read that before he signs in. */
+const OPEN = ["/macs/new", "/macs/new/gets", "/macs/new/small"];
+
 /**
- * The pages of the app. While the website is closed, somebody without a session
- * gets to /beta from here, which has the way to the sign-in; the marketing pages
- * are unaffected. This only shows the way: who may sign in, and whose session goes
- * on, identity-svc decides (docs/adr/0010-invited-only.md).
+ * The pages of the app. While the website is closed, somebody without a session gets to the door
+ * from each of them; the public pages are unaffected. This only shows the way: who may sign in, and
+ * whose session goes on, identity-svc decides (docs/adr/0010-invited-only.md).
  */
 const APP_PREFIXES = [
   ...PROTECTED_PREFIXES,
@@ -50,8 +52,8 @@ const APP_PREFIXES = [
 /** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
 const BILLING = "/balance";
 
-/** Where somebody signs in, also while the website is closed. */
-const SIGN_IN_PAGES = ["/account", "/account/verify-request"];
+/** It sends somebody without a session to the door by itself, with what went wrong before. */
+const ACCOUNT = "/account";
 
 const matches = (pathname: string, prefixes: string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -59,6 +61,7 @@ const matches = (pathname: string, prefixes: string[]) =>
 // The type of the second argument tells `auth` that this is a middleware.
 const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
+  if (OPEN.includes(pathname)) return NextResponse.next();
 
   // He has paid on a device where he is not signed in. That page speaks of the payment, and the
   // same words come for every order, for we do not know who asks.
@@ -71,29 +74,13 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
   }
 
   if (
-    isClosed() &&
     !req.auth?.user &&
-    matches(pathname, APP_PREFIXES) &&
-    !SIGN_IN_PAGES.includes(pathname)
+    (matches(pathname, PROTECTED_PREFIXES) || (isClosed() && matches(pathname, APP_PREFIXES) && pathname !== ACCOUNT))
   ) {
     const url = req.nextUrl.clone();
-    url.pathname = "/beta";
+    url.pathname = "/in";
     url.search = "";
-    url.searchParams.set("callbackUrl", pathname + search);
-    return NextResponse.redirect(url);
-  }
-
-  const isProtected = matches(pathname, PROTECTED_PREFIXES);
-
-  if (!isProtected) {
-    return NextResponse.next();
-  }
-
-  if (!req.auth?.user) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/account";
-    url.search = "";
-    url.searchParams.set("callbackUrl", pathname + search);
+    url.searchParams.set("to", pathname + search);
     return NextResponse.redirect(url);
   }
 

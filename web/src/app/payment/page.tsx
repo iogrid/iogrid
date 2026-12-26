@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
+import { MY } from "@/lib/door";
+import { Outside } from "@/outside/frame";
 import { Payment } from "./payment";
 
 export const metadata: Metadata = {
@@ -19,8 +20,8 @@ export default async function PaymentPage({
 }) {
   const wanted = String((await searchParams).callbackUrl ?? "");
   return (
-    <MarketingShell>
-      <Payment back={/^\/(?![/\\])/.test(wanted) ? wanted : "/customer/billing"} />
-    </MarketingShell>
+    <Outside>
+      <Payment back={/^\/(?![/\\])/.test(wanted) ? wanted : MY.balance} />
+    </Outside>
   );
 }

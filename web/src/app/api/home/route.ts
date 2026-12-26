@@ -1,5 +1,6 @@
 /**
  * GET /api/home?workspace_id=<id>&person=<id>: all that somebody has here, in one answer (lib/home/answer.ts).
+ * Without a workspace only what belongs to the person: his Macs, and what they earned.
  *
  * `person` is whom the page is about. When somebody else has signed in since in this browser, in another
  * tab, the answer is 403 and not what he has.
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
   const person = req.nextUrl.searchParams.get("person");
   if (person && person !== me) return no(403, "other_person", "somebody else is signed in now");
   const workspace = req.nextUrl.searchParams.get("workspace_id") ?? "";
-  if (!ID.test(workspace)) return no(400, "no_workspace", "workspace_id is missing");
+  if (workspace && !ID.test(workspace)) return no(400, "no_workspace", "workspace_id is none");
 
   return NextResponse.json(await homeOf(askAs(req), workspace, me), { headers: { "cache-control": "no-store" } });
 }

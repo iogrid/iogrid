@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
 import { MOMENT } from "@/lib/use-settled";
 import { useFresh } from "@/lib/use-while-seen";
@@ -255,7 +256,7 @@ describe("a Ping wallet", () => {
     await press("Connect my Ping wallet");
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in again first.");
     await press("Sign in again");
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/account?callbackUrl=%2Fbalance%2Fsend" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/in?to=%2Fbalance%2Fsend" });
   });
 
   it("says when there is no answer, and goes on", async () => {

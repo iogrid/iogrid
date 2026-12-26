@@ -271,7 +271,9 @@ The website is a single Next.js app on the **apex `iogrid.org`**. There are no s
 | Address | What stands there |
 |---------|-------------------|
 | `/home` | What comes in, what one has, what goes out |
-| `/macs`, `/macs/new`, `/macs/reports` | One's Macs, how to connect one, what they report |
+| `/macs`, `/macs/<id>`, `/macs/reports` | One's Macs, one of them, what they report |
+| `/macs/new`, `/macs/new/gets`, `/macs/new/small` | Which Mac it is and what it would bring, open to everybody |
+| `/macs/new/get`, `/mac` | The line or the file that connects the Mac |
 | `/phones` | One's phones in the browser |
 | `/balance`, `/balance/earned`, `/balance/used`, `/balance/wallets` | The balance, buying and sending, what was earned and used, one's wallets |
 | `/builds`, `/builds/addresses` | Keys for tools that build apps, requests through a home |
@@ -804,7 +806,7 @@ There are two ways, and one token. On a Mac without the Terminal: the owner open
 opens `/connect`. There he presses Connect, and the browser brings the token to the program on `127.0.0.1:7777`
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). From step 3 on both are the same.
 
-With a command: a signed-in person opens `https://iogrid.org/macs/new`, and the page shows one command with a pairing token
+With a command: a signed-in person opens `https://iogrid.org/macs/new/get`, and the page shows one command with a pairing token
 in it:
 
 ```bash

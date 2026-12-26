@@ -147,7 +147,9 @@ func (p *iPhone) goesOff() {
 		if _, err := simctl("shutdown", p.now); err != nil {
 			p.t.say("the phone does not go off: %v", err)
 		}
+		return
 	}
+	_, _ = simctl("shutdown", p.now) // its launchd is gone, and the Mac may not know that. Mostly it is off and says so
 }
 
 func (p *iPhone) gone() error {

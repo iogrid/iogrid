@@ -101,6 +101,18 @@ type Trust struct {
 	// what it has (docs/adr/0012).
 	MustHave string `json:"must_have"`
 	Cut      bool   `json:"cut"`
+	Paused   bool   `json:"paused"` // by its owner on the website
+}
+
+// nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
+func (t Trust) nothingNew() string {
+	switch {
+	case t.MustHave != "":
+		return preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	case t.Paused:
+		return "you have paused this machine on the website"
+	}
+	return ""
 }
 
 // Handover is an attempt in the answer to a poll.
@@ -315,9 +327,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
-	if t.MustHave != "" {
-		// Whatever its program says of itself.
-		m.CannotBuild = preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	if why := t.nothingNew(); why != "" {
+		m.CannotBuild = why // whatever its program says of itself
 	}
 	m.Trusted, m.OwnerUserID = t.Trusted, t.OwnerUserID
 	now := d.now()
@@ -350,7 +361,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			begun += w.BuildMemoryMiB()
 			continue
 		}
-		if t.MustHave != "" {
+		if t.nothingNew() != "" {
 			d.takeAway(ctx, a, waitingFor(w, preparing))
 			continue
 		}
@@ -520,13 +531,25 @@ func (d *D) CheckTrust(ctx context.Context, w *store.Workload, providerID string
 	return err
 }
 
+// trust asks providers-svc about a machine. If that does not answer, there is an error, and with it
+// what held the machine back in the last answer (MustHave, Paused), and nothing else of it. That counts
+// until the next answer, however long it takes; a service that has just started has had no answer yet
+// and holds nothing back, so then only the pause that the program itself knows of counts.
 func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 	if d.Trust == nil {
 		return Trust{}, nil // then nobody is trusted
 	}
 	t, err := d.Trust(ctx, providerID)
 	if err != nil {
+		if last, ok := d.heldBack.Load(providerID); ok {
+			return last.(Trust), err
+		}
 		return Trust{}, err
+	}
+	if t.nothingNew() != "" {
+		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused})
+	} else {
+		d.heldBack.Delete(providerID)
 	}
 	return t, nil
 }
