@@ -122,8 +122,9 @@ test("whoever comes back from Ping reads what became of his payment", async () =
   const behind = `?workspace=${TEAM}&topup=${ORDER}&payment=pay_1`;
   await page.goto(`${web.site}/customer/billing${behind}`);
   await expect(page).toHaveURL(`${web.site}/balance${behind}`);
-  await expect(page.getByRole("heading", { name: "My balance", level: 1 })).toBeVisible();
-  await expect(page.getByTestId("returned")).toContainText("25 GRID were added. You have 125 GRID.");
+  await expect(page.getByRole("heading", { name: "Balance", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("returned").getByRole("heading", { name: "25 GRID are here." })).toBeVisible();
+  await expect(page.getByTestId("returned")).toContainText("You have 125 GRID.");
   await expect(page.getByTestId("bar-balance")).toHaveText("125");
   expect(await wrong(page)).toEqual([]);
   await context.close();
