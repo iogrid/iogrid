@@ -352,7 +352,7 @@ func (p *phone) keepsNow() []keep.Part {
 }
 
 func (p *phone) pack(ctx context.Context, parts []keep.Part, file string, most int64) (keep.Head, error) {
-	head := keep.Head{Recipe: keep.RecipeIPhone, System: p.system}
+	head := keep.Head{Recipe: keep.RecipeIPhone, System: p.system, App: p.bundle}
 	for _, one := range p.keeps.shared {
 		head.Groups = append(head.Groups, one.name)
 	}

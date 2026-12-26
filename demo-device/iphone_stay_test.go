@@ -219,6 +219,9 @@ func inside(t *testing.T, raw []byte, groups ...string) (all []string) {
 	p, err := keep.Open(file)
 	must(t, err)
 	defer func() { _ = p.Close() }()
+	if p.App != "com.example.shop" {
+		t.Errorf("it is the folder of %q", p.App)
+	}
 	if !slices.Equal(p.Groups, groups) {
 		t.Errorf("the shared folders are %q", p.Groups)
 	}

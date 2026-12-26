@@ -230,8 +230,8 @@ func (p *iPhone) both() (was, is []keep.Part, err error) {
 		return nil, nil, err
 	}
 	defer func() { _ = pack.Close() }()
-	if fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
-		return nil, nil, fmt.Errorf("the package has the shared folders %q", pack.Groups)
+	if pack.App != keeperID || fmt.Sprint(pack.Groups) != "["+keeperGroup+"]" {
+		return nil, nil, fmt.Errorf("the package has the folder of %q and the shared folders %q", pack.App, pack.Groups)
 	}
 	is = keep.IPhone(filepath.Join(p.at, "keychain"), filepath.Join(p.at, "home"), []string{filepath.Join(p.at, "group")})
 	return keep.IPhone(filepath.Join(p.data, "Library/Keychains"), p.home, []string{p.shared}), is, pack.Unpack(context.Background(), is)

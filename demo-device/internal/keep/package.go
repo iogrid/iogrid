@@ -62,6 +62,7 @@ type Head struct {
 	Things int64    `json:"things"`           // files, folders and links
 	Bytes  int64    `json:"bytes"`            // in the files
 	Signer []byte   `json:"signer,omitempty"` // the key for an app that its maker did not sign: Android takes the next version only with the same one
+	App    string   `json:"app,omitempty"`    // iPhone: whose folder it is, by its bundle identifier
 	Groups []string `json:"groups,omitempty"` // iPhone: the names of the folders that apps of one maker share, in the order of the parts
 }
 
