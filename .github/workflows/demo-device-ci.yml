@@ -30,7 +30,7 @@ jobs:
   check:
     name: Tests, and the kit for the order of a demo
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

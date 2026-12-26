@@ -21,6 +21,7 @@ type ofOwner interface {
 	names() (keeper, second string)          // the names of the two apps, for Android or iOS
 	atHome() bool                            // the home screen is in front, and nothing else
 	icon(v *visit) (x, y float64, err error) // where the first app is on the glass, after what a finger has to do for that
+	shot(name string)                        // a picture of the glass, for somebody to look at
 	inView() []string                        // his apps that he sees without any touch
 	lays(what string) error                  // a setting of the phone itself that the owner changes
 	lies() string                            // and what it is now
@@ -101,6 +102,7 @@ func (v *visit) entered(o ofOwner) bool {
 		}
 		v.press(x, y)
 		if soon(20*time.Second, func() bool { return len(found(v.says())) > 0 }) {
+			o.shot("the-app-in-front") // as he has it: no way back to an app that he has not opened
 			return true
 		}
 	}
