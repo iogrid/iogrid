@@ -230,6 +230,15 @@
     }
   }
 
+  /* A month is a part of the history: it stands at the edge of the page, not once more inside it. */
+  .sec > .sec {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .sec > .sec:first-child {
+    padding-top: 0;
+  }
+
   @media (min-width: 861px) {
     .decide .dl {
       display: none;

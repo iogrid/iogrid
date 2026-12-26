@@ -362,7 +362,7 @@ describe("buying GRID", () => {
     );
     render(<Billing />);
     await screen.findByTestId("unpaid"); // the history comes with the balance
-    const rows = screen.getAllByTestId("top-up");
+    const rows = [...screen.getAllByTestId("top-up"), ...screen.getAllByTestId("unpaid-order")];
     const expected: [string, string][] = [
       ["Not paid yet", "The time to pay is over. If you have paid just before, your GRID come by themselves."],
       ["On its way to you", "Do not pay for them again."],
@@ -426,7 +426,7 @@ describe("buying GRID", () => {
     await waitFor(() => expect(history.getAllByText("Bought")).toHaveLength(1));
     expect(history.getByText(/4\.00 dollars, paid with Ping\./)).toBeInTheDocument();
     expect(history.getByRole("link", { name: "receipt" })).toHaveAttribute("href", `/balance/receipt/${OWN}`);
-    const never = await screen.findAllByTestId("top-up");
+    const never = await screen.findAllByTestId("unpaid-order");
     expect(never).toHaveLength(12);
     for (const row of never) expect(row).toHaveTextContent("not paid in time");
   });
@@ -853,7 +853,7 @@ describe("an order that is not wanted any more", () => {
     const notice = screen.getByText("The order is cancelled. Nothing was charged.");
     expect(notice).toHaveFocus();
     expect(panel()).toBeNull();
-    expect(screen.getAllByTestId("top-up")).toHaveLength(1); // only among those that were never paid
+    expect(screen.getAllByTestId("unpaid-order")).toHaveLength(1); // only among those that were never paid
     expect(screen.getByTestId("unpaid")).toHaveTextContent("50 GRID, cancelled");
 
     topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID), late: true })]));

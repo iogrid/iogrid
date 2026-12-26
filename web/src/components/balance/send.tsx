@@ -119,6 +119,20 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
   const without = !!mine && !wallet;
   // As it was when the page came: it does not close under him when he has said yes.
   const [connecting] = React.useState(isConnecting);
+  // With his wallet the part that connects it goes to another place, so what became of it is said here.
+  const [news, setNews] = React.useState("");
+  const changed = (now: OwnerWallet) => {
+    if (now.wallet && !wallet) setNews(`Your wallet that ends in ${now.wallet.address.slice(-4)} is connected.`);
+    if (!now.wallet && wallet) setNews("Your wallet is disconnected. Nothing more is sent to it.");
+    set(now);
+  };
+  const step = React.useCallback(
+    (title: string) => {
+      if (title) setNews("");
+      setTitle(title);
+    },
+    [setTitle],
+  );
   React.useEffect(() => {
     if (without) setTitle("First you need a wallet.");
     return () => setTitle("");
@@ -130,36 +144,45 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
       </p>
     );
   }
+  const said = (
+    <p role="status" className={news ? "key" : "vh"}>
+      {news}
+    </p>
+  );
   if (!wallet) {
     return (
-      <div className="two" style={{ marginTop: "1rem" }} data-testid="wallet">
-        <div>
-          <p className="lead">A wallet is a purse for GRID outside of ioGrid. Only you can open it, not even we.</p>
-          {mine.connects_ping ? (
-            <div style={{ marginTop: 20 }}>
-              <PingWallet mine={mine} onChange={set} here="/balance/send" />
-            </div>
-          ) : (
-            <p className="soft" style={{ marginTop: 14 }}>
-              No wallet can be connected right now. Your GRID stay here, and nothing of them is lost.
-            </p>
-          )}
+      <div data-testid="wallet">
+        {said}
+        <div className="two" style={{ marginTop: "1rem" }}>
+          <div>
+            <p className="lead">A wallet is a purse for GRID outside of ioGrid. Only you can open it, not even we.</p>
+            {mine.connects_ping ? (
+              <div style={{ marginTop: 20 }}>
+                <PingWallet mine={mine} onChange={changed} here="/balance/send" />
+              </div>
+            ) : (
+              <p className="soft" style={{ marginTop: 14 }}>
+                No wallet can be connected right now. Your GRID stay here, and nothing of them is lost.
+              </p>
+            )}
+          </div>
+          <ul className="list hide-m" style={{ marginTop: 0 }}>
+            <li>
+              <b>You need not send</b>
+              <p className="small">Here your GRID pay for phones, for as long as you like.</p>
+            </li>
+            <li>
+              <b>Nothing can be taken from it</b>
+              <p className="small">We only ever send to your wallet.</p>
+            </li>
+          </ul>
         </div>
-        <ul className="list hide-m" style={{ marginTop: 0 }}>
-          <li>
-            <b>You need not send</b>
-            <p className="small">Here your GRID pay for phones, for as long as you like.</p>
-          </li>
-          <li>
-            <b>Nothing can be taken from it</b>
-            <p className="small">We only ever send to your wallet.</p>
-          </li>
-        </ul>
       </div>
     );
   }
   return (
     <div data-testid="wallet">
+      {said}
       <SendToWallet
         workspace={workspace}
         person={person}
@@ -168,11 +191,11 @@ function Mine({ workspace, person, setTitle }: { workspace: string; person: stri
         all={sumOf(read).all}
         available={read.balance?.books.available}
         moved={read.again}
-        setTitle={setTitle}
+        setTitle={step}
       />
       {read.own && read.earnings ? <Always earnings={read.earnings} wallet={wallet} again={read.again} /> : null}
       <Details title={mine.connects_ping ? "Another wallet, or none" : "Disconnect this wallet"} open={connecting}>
-        <PingWallet mine={mine} onChange={set} here="/balance/send" />
+        <PingWallet mine={mine} onChange={changed} here="/balance/send" />
       </Details>
     </div>
   );

@@ -90,7 +90,7 @@ export function Books({
         <Details title="Orders without a payment">
           <ul className="list" data-testid="unpaid">
             {unpaid.map((t) => (
-              <li key={t.id} data-testid="top-up" data-state={t.state}>
+              <li key={t.id} data-testid="unpaid-order" data-state={t.state}>
                 <b>
                   {short(BigInt(t.amount))} GRID, {nameOf(t).toLowerCase()}
                 </b>

@@ -372,19 +372,19 @@ function Coming({ read, sum, from }: { read: Wallet; sum: Sum; from: string }) {
   return (
     <div style={{ marginTop: 18, display: "grid", gap: 6 }}>
       {waiting > 0n ? (
-        <p className="key" data-testid="coming">
+        <p data-testid="coming">
           <b className="num">+{short(waiting)}</b> on its way {here ? `from ${from}` : `from ${from} to your wallet`}. It waits a
           little first, in case somebody gets his money back.
         </p>
       ) : null}
       {payable > 0n ? (
-        <p className="key" data-testid="late">
+        <p data-testid="late">
           <b className="num">+{short(payable)}</b> {here ? "not in your balance yet" : "not in your wallet yet"}. It comes by itself
           {here ? "; if that takes more than an hour, we are looking at the Mac it comes from." : "."}
         </p>
       ) : null}
       {leaves > 0n ? (
-        <p className="key">
+        <p>
           <b className="num">{short(leaves)}</b> on the way to your wallet right now.
         </p>
       ) : null}
