@@ -91,6 +91,7 @@ export async function asOwner(
       has_provider: true,
       providers: macs,
       macs: { [id(1)]: { cannot_build: "" } },
+      running: [{ build_id: id(8), provider_id: id(1), phone: true, minutes: 3, charged: String(1.5 * GB), own: false }],
       state,
       recent_events: [
         event(3, 12, to("PAUSED_BANDWIDTH_CAP")),

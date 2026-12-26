@@ -66,6 +66,8 @@ type Store interface {
 	// ListReturned returns the newest builds of a workspace that have succeeded and whose results are
 	// still there, without the machines of demos and with the apps from devices. They have no EnvVars.
 	ListReturned(ctx context.Context, workspaceID string, limit int) ([]*Build, error)
+	// ListRunningOn returns what runs on these Macs, of all workspaces, the newest first. They have no EnvVars.
+	ListRunningOn(ctx context.Context, providerIDs []string) ([]*Build, error)
 	// ListOpen returns every build (across all workspaces) that is not finished
 	// with: its status is not terminal, or it has ended and still has SettleDue
 	// or WithdrawDue (#843) or a SourceKey set, or HoldsCredit. The stale-build reaper (#811)
