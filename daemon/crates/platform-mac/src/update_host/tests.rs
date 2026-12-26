@@ -20,6 +20,7 @@ case "$name $1" in
     [ ! -e "$root/curl-ends" ] || { echo "curl: it broke" >&2; echo half >"${last%%:*}.x" 2>/dev/null
         while [ "$1" != -o ]; do shift; done; echo half >>"$2"; exit "$(cat "$root/curl-ends")"; }
     while [ "$1" != -o ]; do shift; done
+    [ ! -e "$root/meanwhile" ] || mv "$root/meanwhile" "$root/private/var/iogrid/update-wanted"
     file=$root/releases/$(basename "$(dirname "$last")").pkg
     [ -e "$file" ] || { echo "curl: (22) 404" >&2; exit 22; }
     cp "$file" "$2" ;;
@@ -63,6 +64,7 @@ const INSTALLER: &str = r##"#!/bin/sh
 root=${0%/usr/local/*}
 [ "$1" = update ] && [ "$IOGRID_BIN_DIR" = /usr/local/iogrid ] && [ -z "$WHAT" ] || exit 9
 "$root/bin/launchctl" bootout system/org.iogrid.daemon
+[ ! -e "$root/meanwhile" ] || mv "$root/meanwhile" "$root/private/var/iogrid/update-wanted"
 cp "$2/usr/local/iogrid/package/iogridd" "$root/new-one" && mv "$root/new-one" "$root/usr/local/iogrid/iogridd"
 echo new >"$root/Applications/iogridd.app/of"
 services=$root/Library/LaunchDaemons
@@ -633,6 +635,28 @@ fn root_takes_two_words_from_a_plain_file() {
     assert_eq!(test.read("calls"), "");
 }
 
+/// launchd starts the job for a change of the file, and forgets a change while the job runs.
+#[test]
+fn a_wish_that_comes_while_root_works_is_not_lost() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.release_well("0.1.9");
+    test.put("meanwhile", "fetch 0.1.9\n");
+    let said = test.wish("fetch 0.1.8").unwrap();
+    assert!(!test.path("meanwhile").exists());
+    assert_eq!(
+        (said.version.to_string(), said.step),
+        ("0.1.9".into(), Step::Ready)
+    );
+
+    // After a change the job of the old program does nothing more: it does not know that it is
+    // the old one, and 0.1.8 would be a newer one for it.
+    test.put("meanwhile", "install 0.1.8\n");
+    test.wish("install 0.1.9");
+    assert!(!test.path("meanwhile").exists());
+    assert_eq!(test.runs(), "0.1.9");
+}
+
 #[test]
 fn a_version_has_one_name() {
     let version = |text: &str| text.parse::<Version>();
@@ -670,35 +694,4 @@ fn it_reads_what_macos_says() {
         &words.replace("signed by a developer", "signed by an untrusted"),
         "HX7739G8FX"
     ));
-}
-
-/// For the kit, on a real Mac: the real programs of macOS say yes to the team that has signed
-/// this package and the program in it, and no to another one.
-/// `IOGRID_KIT_SIGNED=<package> <program> <name of it> <team>`.
-#[test]
-#[ignore = "for a Mac, with files that Apple has accepted"]
-fn macos_knows_whose_a_file_is() {
-    let given = std::env::var("IOGRID_KIT_SIGNED").unwrap();
-    let given: Vec<&str> = given.split(' ').collect();
-    let [package, program, name, team] = given[..] else {
-        panic!("{given:?}");
-    };
-    let mut look = Command::new("/usr/sbin/pkgutil");
-    look.arg("--check-signature").arg(package);
-    let (code, words) = heard(look, PATIENCE.answer).unwrap();
-    println!("{words}");
-    assert!(code == Some(0) && signed_by(&words, team));
-    assert!(!signed_by(&words, TEAM));
-    for (name, team, right) in [
-        (name, team, true),
-        (name, TEAM, false),
-        ("org.iogrid.daemon", team, false),
-    ] {
-        let mut look = Command::new("/usr/bin/codesign");
-        look.args(["--verify", "--strict"]);
-        look.arg(format!("-R={}", only_ours(name, team)))
-            .arg(program);
-        let (code, words) = heard(look, PATIENCE.answer).unwrap();
-        assert_eq!(code == Some(0), right, "{name} {team}: {words}");
-    }
 }

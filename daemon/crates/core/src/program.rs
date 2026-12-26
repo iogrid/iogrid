@@ -674,6 +674,15 @@ mod tests {
         assert!(said.starts_with("Version 9.0.1 comes now"), "{said}");
         mac.program.go_on();
         assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        // launchd has forgotten it: then root hears it again, but not all the time.
+        let wish = mac.dir.path().join(WISH);
+        for (old, again) in [(ASK / 2, false), (ASK, true)] {
+            let file = std::fs::File::options().write(true).open(&wish).unwrap();
+            file.set_modified(SystemTime::now() - old).unwrap();
+            mac.program.go_on();
+            assert_eq!(age(&wish).unwrap() < ASK / 4, again);
+            assert_eq!(mac.wish(), "fetch 9.0.1\n");
+        }
         mac.hears(200, offer.clone()).await;
         assert_eq!(mac.told()["asked"], "9.0.1");
         assert_eq!(mac.told()["state"], "fetching");

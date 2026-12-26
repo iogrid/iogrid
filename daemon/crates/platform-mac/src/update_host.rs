@@ -152,13 +152,16 @@ impl Host {
         }
         let mut before = None;
         while let Some(wish) = self.wish() {
-            // launchd starts this again when the file changes. What came meanwhile counts here.
+            // launchd starts this when the file changes, and forgets a change that comes while
+            // this runs. So it looks again. What comes after the last look, iogridd says again.
             if before == Some(wish) {
                 break;
             }
             match wish {
                 Wish::Fetch(version) => self.fetch(version),
-                Wish::Install(version) => self.install(version),
+                // Then another program may be in our place, and this one knows only the version
+                // of the old one: it could take an older one for a newer one.
+                Wish::Install(version) => return self.install(version),
             }
             before = Some(wish);
         }
@@ -807,3 +810,40 @@ fn label_of(file: &Path) -> String {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+#[cfg(test)]
+mod tests_on_a_mac {
+    use super::*;
+
+    /// For the kit: the real programs of macOS say yes to the team that has signed this package
+    /// and the program in it, and no to another one.
+    /// `IOGRID_KIT_SIGNED=<package> <program> <name of it> <team>`.
+    #[test]
+    #[ignore = "for a Mac, with files that Apple has accepted"]
+    fn macos_knows_whose_a_file_is() {
+        const OTHER: &str = "OURTEAM001";
+        let given = std::env::var("IOGRID_KIT_SIGNED").unwrap();
+        let given: Vec<&str> = given.split(' ').collect();
+        let [package, program, name, team] = given[..] else {
+            panic!("{given:?}");
+        };
+        let mut look = Command::new("/usr/sbin/pkgutil");
+        look.arg("--check-signature").arg(package);
+        let (code, words) = heard(look, PATIENCE.answer).unwrap();
+        println!("{words}");
+        assert!(code == Some(0) && signed_by(&words, team));
+        assert!(!signed_by(&words, OTHER));
+        for (name, team, right) in [
+            (name, team, true),
+            (name, OTHER, false),
+            ("org.iogrid.daemon", team, false),
+        ] {
+            let mut look = Command::new("/usr/bin/codesign");
+            look.args(["--verify", "--strict"]);
+            look.arg(format!("-R={}", only_ours(name, team)))
+                .arg(program);
+            let (code, words) = heard(look, PATIENCE.answer).unwrap();
+            assert_eq!(code == Some(0), right, "{name} {team}: {words}");
+        }
+    }
+}
