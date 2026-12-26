@@ -55,7 +55,7 @@ func sum(t *testing.T, path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// parts are the cases of TestBuilds. Each part has services of its own and takes about six minutes,
+// parts are the cases of TestBuilds. Each part has services of its own and takes six to nine minutes,
 // and .github/workflows/ios-builds-ci.yml runs all of them at once.
 var parts = [][]struct {
 	name string
@@ -80,7 +80,6 @@ var parts = [][]struct {
 		{"AndroidApp", androidApp},
 		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
-		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 	},
 	{
 		{"NoCredit", noCredit}, // before anybody gives the foreign workspace credit
@@ -89,6 +88,7 @@ var parts = [][]struct {
 		{"HandedOutWithoutBilling", handedOut},
 		{"OwnMac", ownMac},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
+		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 	},
 }
 
