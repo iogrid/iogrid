@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatBytes, formatProtoTimestampAbsolute } from "@/lib/format";
 import { hostInfoLines } from "@/lib/host-info";
 import { BuildCheck, RemoveMachine } from "@/components/dashboard/machine-actions";
+import { MachineProgram } from "@/components/dashboard/machine-program";
 import { MachineServices } from "@/components/dashboard/machine-services";
 import { CommandBox } from "@/components/ui/command-box";
 import { isMac, isStopped, machineName, machineNow, traffic, type MachineNow } from "@/lib/machine";
@@ -24,6 +25,8 @@ export interface PairedMachinesCardProps {
   states?: Record<string, GetCurrentStateResponse | null | undefined>;
   /** What each Mac says about orders, by its id. Nothing: not known. */
   macs?: ProviderDashboard["macs"];
+  /** Which version of the program each has, by its id. Nothing: not known. */
+  programs?: ProviderDashboard["programs"];
   /** What runs on all of them now. Nothing: not known, or nothing runs. */
   running?: RunningNow[];
   /** The owner has changed something: ask the server again. */
@@ -38,6 +41,7 @@ export function PairedMachinesCard({
   providers,
   states = {},
   macs,
+  programs,
   running = NOTHING_RUNS,
   onChange = () => {},
   switches = false,
@@ -66,6 +70,7 @@ export function PairedMachinesCard({
             provider={p}
             state={states[p.id?.value ?? ""]}
             says={macs ? (macs[p.id?.value ?? ""] ?? null) : undefined}
+            program={programs?.[p.id?.value ?? ""]}
             running={running.filter((r) => r.provider_id === p.id?.value)}
             onChange={onChange}
             switches={switches}
@@ -81,6 +86,7 @@ function Machine({
   provider,
   state,
   says,
+  program,
   running,
   onChange,
   switches,
@@ -89,13 +95,21 @@ function Machine({
   provider: ProviderRef;
   state?: GetCurrentStateResponse | null;
   says?: MacSays | null;
+  program?: NonNullable<ProviderDashboard["programs"]>[string];
   running: RunningNow[];
   onChange: () => void;
   switches: boolean;
   nowMs?: number;
 }) {
   const { name, technical } = machineName(provider);
-  const now = machineNow(provider, state, nowMs, says);
+  let now = machineNow(provider, state, nowMs, says);
+  if (program?.refused && !now.off && !isStopped(provider)) {
+    now = {
+      label: "Needs its new version",
+      tone: "bad",
+      why: `It gets no orders until it has version ${program.wanted?.version}.`,
+    };
+  }
   const used = inUse(running);
   const usage = now.tone === "bad" || now.off ? null : state?.usage;
   const small = [
@@ -120,6 +134,9 @@ function Machine({
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
+      {now.off || isStopped(provider) ? null : (
+        <MachineProgram program={program} id={provider.id?.value ?? ""} name={name} onChange={onChange} />
+      )}
       {now.off || isStopped(provider) ? null : (
         <MachineServices
           provider={provider}

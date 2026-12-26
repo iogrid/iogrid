@@ -6,9 +6,9 @@ How we give a version to one Mac, to some and to all: [RUNBOOKS 11](../../docs/R
 | | Mac | Linux, Windows |
 |---|---|---|
 | Asks us once a minute which version it should have | yes | yes |
-| The owner reads that there is one | the icon, `iogridd status` | `iogridd status` |
-| `iogridd update`, or "Update now" at the icon, gets it | yes | no: it shows the install command |
-| By itself, when nobody uses it | yes | no |
+| The owner reads that there is one | "Your machines", the icon, `iogridd status` | "Your machines", `iogridd status` |
+| "Update now" there, or `iogridd update`, gets it | yes | no: he runs the install command again |
+| By itself, when nobody uses it | yes, when we say so or its owner has chosen that | no |
 
 ```
 iogridd (account _iogrid)                      org.iogrid.update (root)

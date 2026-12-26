@@ -509,6 +509,8 @@ export interface ProviderDashboard {
    * by its id. null: not known now.
    */
   macs?: Record<string, MacSays> | null;
+  /** Which version of the program each machine has, by its id. null: not known now. */
+  programs?: Record<string, MachineProgram> | null;
   /** What runs on all of his machines now. null: not known now. */
   running?: RunningNow[] | null;
 }
@@ -525,6 +527,36 @@ export interface RunningNow {
   charged: string;
   /** The owner ordered it himself. */
   own: boolean;
+}
+
+/** Which version of the program a machine has, and which one it should have (docs/adr/0012). */
+export interface MachineProgram {
+  version: string;
+  /** "macos", "linux" or "windows". */
+  platform: string;
+  /** What it said last. "old": it is from before this question. */
+  state: "current" | "offered" | "fetching" | "waiting" | "installing" | "failed" | "old";
+  customers: number;
+  /** Why the newer one does not come. */
+  why?: string;
+  /** It can take a new version without its owner in front of it. */
+  can: boolean;
+  /** Its owner wants each one by itself. */
+  always: boolean;
+  /** None: there is no newer one for it. */
+  wanted?: {
+    version: string;
+    /** It comes without a yes, or its owner has said yes. */
+    go: boolean;
+    /** Customers are not waited for. */
+    now: boolean;
+    /** From then on it gets no orders without it. */
+    by?: string;
+    /** What is new, in one line. */
+    what?: string;
+  };
+  /** That time is over. */
+  refused: boolean;
 }
 
 export interface MacSays {
