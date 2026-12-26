@@ -227,8 +227,19 @@ func TestCopyParts(t *testing.T) {
 	}
 }
 
-// A phone that works while it is copied does not break the copy, and the phone always goes on.
+// A phone that works while it is copied does not break the copy, and the phone always goes on. On a Mac it is gone through once more before
+// the standstill, and the apps go on writing meanwhile.
 func TestCopyBesideWork(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a Mac: %v", mac), func(t *testing.T) {
+			keep.SaysNothing(mac)
+			defer keep.SaysNothing(false)
+			copyBesideWork(t)
+		})
+	}
+}
+
+func copyBesideWork(t *testing.T) {
 	phone := aPhone(t)
 	stop := make(chan struct{})
 	var works sync.WaitGroup
@@ -254,6 +265,38 @@ func TestCopyBesideWork(t *testing.T) {
 			}
 		})
 	}
+	here := make([]string, 8)
+	for n := range here {
+		here[n] = filepath.Join(phone, "misc", fmt.Sprintf("folder %d", n))
+		must(t, errors.Join(os.Mkdir(here[n], 0o755), os.WriteFile(here[n]+"/inside", []byte(here[n]), 0o600)))
+	}
+	works.Go(func() { // folders with something in them that are gone, and there again a moment later
+		for {
+			for _, name := range here {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				still.RLock()
+				_ = errors.Join(os.Rename(name, name+" away"), os.Rename(name+" away", name))
+				still.RUnlock()
+			}
+		}
+	})
+	works.Go(func() { // as iOS writes: a new file beside the old one, and then it takes its place
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			still.RLock()
+			next := filepath.Join(phone, "misc", fmt.Sprintf("beat.txt.sb-%d", i))
+			_ = errors.Join(os.WriteFile(next, []byte(fmt.Sprint(i)), 0o600), os.Rename(next, filepath.Join(phone, "misc/beat.txt")))
+			still.RUnlock()
+		}
+	})
 	for range 20 {
 		to := phone + ".copy"
 		var want map[string]string
