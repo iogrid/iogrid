@@ -111,11 +111,25 @@ func TestPingBringsAProof(t *testing.T) {
 	// Its answers are those of billing-svc, and a field that is new passes.
 	for _, status := range []int{200, 400, 404, 409, 410, 503} {
 		h, got := ledgerFor(t, status)
-		if code := post(h, "93.184.215.14", proofFor(ask)+`,"version":2}`); code != status || *got != "POST /v1/wallet-proofs "+proofFor(ask)+"}" {
+		if code := post(h, "203.0.113.14", proofFor(ask)+`,"version":2}`); code != status || *got != "POST /v1/wallet-proofs "+proofFor(ask)+"}" {
 			t.Errorf("%d, billing-svc got %q; want %d", code, *got, status)
 		}
 	}
+	// Ping counts a redirect as no answer, so nothing that comes in here is ever sent elsewhere.
+	for _, status := range []int{301, 302, 307, 308} {
+		h, _ := ledgerFor(t, status)
+		if code := post(h, "203.0.113.18", proofFor(ask)+"}"); code != 502 {
+			t.Errorf("a redirect of billing-svc arrives as %d", code)
+		}
+	}
 	h, got := ledgerFor(t, 200)
+	for _, other := range []string{path + "/", "/api/v1//wallet-proofs", "/api/v1/./wallet-proofs"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", other, strings.NewReader(proofFor(ask)+"}")))
+		if w.Code/100 == 3 || w.Header().Get("Location") != "" {
+			t.Errorf("%s: %d to %q", other, w.Code, w.Header().Get("Location"))
+		}
+	}
 	*got = ""
 	for body, want := range map[string]int{
 		"": 400, "{": 400, `[]`: 400, `{"ask":7}`: 400, "{}": 404,
@@ -123,7 +137,7 @@ func TestPingBringsAProof(t *testing.T) {
 		proofFor(ask[1:]+"/") + "}":                                    404,
 		proofFor(ask) + `,"more":"` + strings.Repeat("x", 4096) + `"}`: 413,
 	} {
-		if code := post(h, "93.184.215.15", body); code != want {
+		if code := post(h, "203.0.113.15", body); code != want {
 			t.Errorf("%.60q: %d, want %d", body, code, want)
 		}
 	}
@@ -150,10 +164,10 @@ func TestPingBringsAProof(t *testing.T) {
 	if n := count(30, each("93.184.216.%d"), one(ask)); n != 10 {
 		t.Errorf("%d proofs for one ask", n)
 	}
-	if n := count(100, one("93.184.215.16"), each("a%031d")); n != 60 {
+	if n := count(100, one("203.0.113.16"), each("a%031d")); n != 60 {
 		t.Errorf("%d proofs of one caller", n)
 	}
-	if n := count(1, one("93.184.215.17"), each("b%031d")); n != 1 {
+	if n := count(1, one("203.0.113.17"), each("b%031d")); n != 1 {
 		t.Error("another caller waits as well")
 	}
 	// Callers whose addresses we do not know do not share the limit of one.

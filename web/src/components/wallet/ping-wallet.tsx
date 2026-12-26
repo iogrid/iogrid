@@ -180,7 +180,7 @@ export function PingWallet({
 
 /** One ask, from the code to his yes. */
 function Asked({
-  asked: { state, link, ends_in, good_until },
+  asked: { state, link, starts_with, ends_in, good_until },
   silent,
   busy,
   replaces,
@@ -207,7 +207,7 @@ function Asked({
 
   const code = link && qrPath(link);
   const title =
-    state === "proven" ? `Connect the wallet that ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
+    state === "proven" ? `Connect the wallet that starts with ${starts_with} and ends in ${ends_in}?` : state === "too_old" ? "This code is no longer good." : "Connect your Ping wallet";
   return (
     <div ref={box} role="group" aria-labelledby={id} className="rounded-md border border-border-strong p-4">
       <h3 id={id} ref={head} tabIndex={-1} className="font-medium">
@@ -220,15 +220,17 @@ function Asked({
       {state === "proven" ? (
         <>
           <p className="mt-1 text-muted-foreground">
-            Ping shows the same four letters. Tokens can be sent to this wallet, nothing can be taken from it.
-            {replaces && lastFour(replaces) !== ends_in ? ` It takes the place of the one that ends in ${lastFour(replaces)}.` : ""}
+            Ping shows you the same eight characters. Tokens can be sent to this wallet, nothing can be taken from it.
+            {replaces && !(replaces.startsWith(starts_with ?? "") && lastFour(replaces) === ends_in)
+              ? ` It takes the place of the one that starts with ${replaces.slice(0, 4)} and ends in ${lastFour(replaces)}.`
+              : ""}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" disabled={busy} onClick={onYes}>
               Yes
             </Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => onNo("Nothing was connected.")}>
-              No
+              No, this is not my wallet
             </Button>
           </div>
         </>

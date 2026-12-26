@@ -27,7 +27,7 @@ const has = (address = HIS, more: object = {}): OwnerWallet => ({
   wallet: { id: "7", address, set_at: "2026-12-26T06:00:00Z", usable_at: "2026-12-26T06:10:00Z", usable: true, ping: true, ...more },
 });
 const waiting: PingAsk = { id: "a-1", state: "waiting", link: LINK, good_until: new Date(Date.now() + 600_000).toISOString() };
-const proven: PingAsk = { id: "a-1", state: "proven", ends_in: "hcpb", good_until: waiting.good_until };
+const proven: PingAsk = { id: "a-1", state: "proven", starts_with: "7cVf", ends_in: "hcpb", good_until: waiting.good_until };
 
 /** What the ledger says now. */
 let mine: OwnerWallet;
@@ -86,9 +86,9 @@ describe("a Ping wallet on the Billing page", () => {
 
     asked = proven;
     await later(2_100);
-    const question = screen.getByRole("heading", { name: "Connect the wallet that ends in hcpb?" });
+    const question = screen.getByRole("heading", { name: "Connect the wallet that starts with 7cVf and ends in hcpb?" });
     expect(question).toHaveFocus();
-    expect(screen.getByText(/^Ping shows the same four letters\. .* nothing can be taken from it\.$/)).toBeVisible();
+    expect(screen.getByText(/^Ping shows you the same eight characters\. .* nothing can be taken from it\.$/)).toBeVisible();
     await later(10_000);
     expect(post).toHaveBeenCalledTimes(1); // nothing by itself
 
@@ -123,7 +123,7 @@ describe("a Ping wallet on the Billing page", () => {
     looks.mockReturnValue(false);
     fireEvent(document, new Event("visibilitychange"));
     await later(0);
-    expect(screen.getByRole("heading", { name: "Connect the wallet that ends in hcpb?" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Connect the wallet that starts with 7cVf and ends in hcpb?" })).toBeVisible();
   });
 
   it("forgets an old try of this tab without a word", async () => {
@@ -145,8 +145,13 @@ describe("a Ping wallet on the Billing page", () => {
     del.mockRejectedValue(new ApiError(502, "bff_unreachable", ""));
     await press("Connect my Ping wallet");
     await later(2_100);
-    await press("No");
+    // It is another one's: the ask is thrown away, here and at the server.
+    await press("No, this is not my wallet");
     expect(del).toHaveBeenCalledTimes(2);
+    expect(del).toHaveBeenLastCalledWith(`${PATH}/connect/a-1`);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    await later(10_000);
+    expect(screen.queryByText(/hcpb/)).toBeNull();
     expect(button("Connect my Ping wallet")).toBeVisible();
     expect(post.mock.calls.every(([path]) => path === `${PATH}/connect`)).toBe(true);
   });
@@ -196,11 +201,20 @@ describe("a Ping wallet on the Billing page", () => {
     await press("Connect my Ping wallet");
     asked = proven;
     await later(2_100);
-    expect(screen.getByText(/It takes the place of the one that ends in AWWM\.$/)).toBeVisible();
+    expect(screen.getByText(/It takes the place of the one that starts with 9WzD and ends in AWWM\.$/)).toBeVisible();
     post.mockRejectedValue(new ApiError(409, "wallet_taken", ""));
     await press("Yes");
     expect(screen.getByRole("alert")).toHaveTextContent("This wallet belongs to another ioGrid account. Nothing was changed.");
     expect(button("Connect my Ping wallet")).toBeVisible();
+  });
+
+  it("says that a wallet with the same last four alone is another one", async () => {
+    mine = has();
+    sessionStorage.setItem(KEY, "a-1");
+    asked = { ...proven, starts_with: "9WzD" };
+    await show();
+    expect(screen.getByRole("heading", { name: "Connect the wallet that starts with 9WzD and ends in hcpb?" })).toBeVisible();
+    expect(screen.getByText(/It takes the place of the one that starts with 7cVf and ends in hcpb\.$/)).toBeVisible();
   });
 
   it("asks for a new sign-in and leads back here", async () => {

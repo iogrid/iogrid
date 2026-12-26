@@ -211,10 +211,10 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await expect(card.getByRole("heading", { name: "This code is no longer good." })).toBeFocused();
   await look("too old");
 
-  state = { id: "a-1", state: "proven", ends_in: "ELFx" };
+  state = { id: "a-1", state: "proven", starts_with: "US51", ends_in: "ELFx" };
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  await expect(card.getByRole("heading", { name: "Connect the wallet that ends in ELFx?" })).toBeFocused();
+  await expect(card.getByRole("heading", { name: "Connect the wallet that starts with US51 and ends in ELFx?" })).toBeFocused();
   await look("the question");
   await page.keyboard.press("Tab");
   await expect(card.getByRole("button", { name: "Yes" })).toBeFocused();

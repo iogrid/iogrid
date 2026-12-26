@@ -11,15 +11,16 @@ import (
 )
 
 type connectingJSON struct {
-	ID     uuid.UUID  `json:"id"`
-	State  string     `json:"state"`             // waiting, proven, connected or too_old
-	Link   string     `json:"link,omitempty"`    // opens Ping; only while it waits
-	EndsIn string     `json:"ends_in,omitempty"` // the last four characters of the wallet that has answered
-	Until  *time.Time `json:"good_until,omitempty"`
+	ID         uuid.UUID  `json:"id"`
+	State      string     `json:"state"`                 // waiting, proven, connected or too_old
+	Link       string     `json:"link,omitempty"`        // opens Ping; only while it waits
+	StartsWith string     `json:"starts_with,omitempty"` // the first four characters of the wallet that has answered
+	EndsIn     string     `json:"ends_in,omitempty"`     // and the last four
+	Until      *time.Time `json:"good_until,omitempty"`
 }
 
 func (d *CreditDeps) answerConnecting(w http.ResponseWriter, r *http.Request, c ledger.Connecting, err error) {
-	out := connectingJSON{ID: c.ID, State: c.State, Link: c.Link, EndsIn: c.EndsIn}
+	out := connectingJSON{ID: c.ID, State: c.State, Link: c.Link, StartsWith: c.StartsWith, EndsIn: c.EndsIn}
 	if !c.Until.IsZero() {
 		out.Until = &c.Until
 	}

@@ -31,11 +31,12 @@ const connectFor = 10 * time.Minute
 
 // Connecting is one ask, as the page that made it sees it.
 type Connecting struct {
-	ID     uuid.UUID // only that page has it
-	State  string
-	Link   string // while it waits: what opens Ping
-	EndsIn string // the last four characters of the wallet that has answered
-	Until  time.Time
+	ID         uuid.UUID // only that page has it
+	State      string
+	Link       string // while it waits: what opens Ping
+	StartsWith string // the first four characters of the wallet that has answered
+	EndsIn     string // and the last four: a wallet with the same last four alone is soon made
+	Until      time.Time
 }
 
 // Proof is the answer of a Ping wallet to an ask.
@@ -71,9 +72,9 @@ func (l *Ledger) Connecting(ctx context.Context, owner, id uuid.UUID) (Connectin
 		SELECT CASE WHEN connected_at IS NOT NULL                                   THEN 'connected'
 		            WHEN coalesce(proven_at, made_at) <= now() - $3::interval       THEN 'too_old'
 		            WHEN proven_at IS NOT NULL THEN 'proven' ELSE 'waiting' END,
-		       ask, coalesce(right(wallet, 4), ''), coalesce(proven_at, made_at) + $3::interval
+		       ask, coalesce(left(wallet, 4), ''), coalesce(right(wallet, 4), ''), coalesce(proven_at, made_at) + $3::interval
 		  FROM wallet_connect WHERE owner_user_id = $1 AND id = $2`, owner, id, connectFor).
-		Scan(&c.State, &ask, &c.EndsIn, &c.Until)
+		Scan(&c.State, &ask, &c.StartsWith, &c.EndsIn, &c.Until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Connecting{ID: id, State: AskTooOld}, nil
 	}

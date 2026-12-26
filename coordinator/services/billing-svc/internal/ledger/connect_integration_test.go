@@ -36,7 +36,7 @@ func (l *Ledger) asksPing(t *testing.T, owner uuid.UUID) (uuid.UUID, string) {
 		t.Fatal(err)
 	}
 	link := linkForm.FindStringSubmatch(c.Link)
-	if link == nil || c.State != AskWaits || c.EndsIn != "" || strings.Contains(c.Link, c.ID.String()) {
+	if link == nil || c.State != AskWaits || c.StartsWith+c.EndsIn != "" || strings.Contains(c.Link, c.ID.String()) {
 		t.Fatalf("%+v", c)
 	}
 	return c.ID, link[1]
@@ -53,11 +53,11 @@ func (l *Ledger) proves(t *testing.T, p Proof, code string) {
 	refused(t, l.TakeProof(t.Context(), p), code, "")
 }
 
-func (l *Ledger) state(t *testing.T, owner, id uuid.UUID, state, endsIn string) Connecting {
+func (l *Ledger) state(t *testing.T, owner, id uuid.UUID, state, shows string) Connecting {
 	t.Helper()
 	c, err := l.Connecting(t.Context(), owner, id)
-	if err != nil || c.State != state || c.EndsIn != endsIn || (c.Link != "") != (state == AskWaits) {
-		t.Errorf("%+v, %v; want %q and %q", c, err, state, endsIn)
+	if err != nil || c.State != state || c.StartsWith+c.EndsIn != shows || (c.Link != "") != (state == AskWaits) {
+		t.Errorf("%+v, %v; want %q and %q", c, err, state, shows)
 	}
 	return c
 }
@@ -71,7 +71,8 @@ func (l *Ledger) connects(t *testing.T, owner uuid.UUID, w aWallet) Wallet {
 	return l.has1(t, owner, w.address)
 }
 
-func last4(address string) string { return address[len(address)-4:] }
+// eight is what the page shows of a wallet: its first four characters and its last four.
+func eight(address string) string { return address[:4] + address[len(address)-4:] }
 
 func TestAPingWalletIsConnected(t *testing.T) {
 	l := connecting(t)
@@ -86,7 +87,7 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	for range 2 {
 		l.proves(t, w.proof(ask), "")
 	}
-	l.state(t, owner, id, AskProven, last4(w.address))
+	l.state(t, owner, id, AskProven, eight(w.address))
 	l.has1(t, owner, "")
 	if n := l.count(t, `payout_wallet`) + l.count(t, `payout_wallet_of`) + l.count(t, `payout_wallet_mail`); n != 0 {
 		t.Errorf("%d rows before the yes", n)
@@ -95,7 +96,7 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	for range 2 { // the answer was lost
 		refused(t, l.ConnectPing(t.Context(), owner, id, mailTo), "", "")
 	}
-	l.state(t, owner, id, AskConnected, last4(w.address))
+	l.state(t, owner, id, AskConnected, eight(w.address))
 	now := l.has1(t, owner, w.address)
 	if now.Usable || !now.Ping || now.Before != "" || now.UsableAt.Sub(now.SetAt) != 24*time.Hour {
 		t.Errorf("%+v", now)
@@ -161,7 +162,7 @@ func TestAProofIsRefused(t *testing.T) {
 	l.proves(t, good, "")
 	l.exec(t, `UPDATE wallet_connect SET made_at = now() - interval '10 minutes 1 second'`)
 	l.proves(t, good, AskExpired)
-	l.state(t, owner, id, AskProven, last4(w.address)) // his yes has its own ten minutes
+	l.state(t, owner, id, AskProven, eight(w.address)) // his yes has its own ten minutes
 
 	id, ask = l.asksPing(t, owner)
 	l.exec(t, `UPDATE wallet_connect SET made_at = now() - interval '10 minutes 1 second'`)
@@ -200,7 +201,7 @@ func TestTheYes(t *testing.T) {
 	yes(owner, uuid.New(), AskExpired) // another browser of the same person
 	l.state(t, thief, id, AskTooOld, "")
 	refused(t, l.DropPing(t.Context(), thief, id), "", "")
-	l.state(t, owner, id, AskProven, last4(w.address))
+	l.state(t, owner, id, AskProven, eight(w.address))
 
 	// He says no: nothing is left of it, and Ping hears that the code is no longer good.
 	for range 2 {
@@ -217,7 +218,7 @@ func TestTheYes(t *testing.T) {
 	id, ask = l.asksPing(t, owner)
 	l.proves(t, w.proof(ask), "")
 	l.exec(t, `UPDATE wallet_connect SET proven_at = now() - interval '10 minutes 1 second'`)
-	l.state(t, owner, id, AskTooOld, last4(w.address))
+	l.state(t, owner, id, AskTooOld, eight(w.address))
 	yes(owner, id, AskExpired)
 	l.has1(t, owner, "")
 
@@ -226,7 +227,7 @@ func TestTheYes(t *testing.T) {
 	l.proves(t, w.proof(ask), "")
 	yes(owner, id, "")
 	refused(t, l.DropPing(t.Context(), owner, id), "", "")
-	l.state(t, owner, id, AskConnected, last4(w.address))
+	l.state(t, owner, id, AskConnected, eight(w.address))
 	l.has1(t, owner, w.address)
 
 	// A wallet serves one account, and a proof of it does not change that.
@@ -282,7 +283,7 @@ func TestOneWalletForOneAsk(t *testing.T) {
 			t.Fatal("no wallet has answered")
 		}
 		// He presses Yes in two tabs, while he presses the button again in a third one.
-		l.state(t, owner, id, AskProven, last4(first))
+		l.state(t, owner, id, AskProven, eight(first))
 		for i, err := range l.atOnce(t, 3, func(i int) error {
 			if i == 2 {
 				_, err := l.AskPing(context.Background(), owner)
