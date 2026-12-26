@@ -222,6 +222,17 @@ describe("PairedMachinesCard", () => {
   });
 });
 
+it("says how much room a Mac still needs", () => {
+  const page = says("too little space: 49 GB free, 123 GB needed");
+  expect(badge()).toHaveTextContent("Needs more room");
+  expect(page).toHaveTextContent("It needs 123 GB free, and this Mac has 49: make 74 GB free.");
+  expect(page).toHaveTextContent("goes on by itself");
+  cleanup();
+  // The disk is not what it waits for.
+  says("too little space: 130 GB free, 123 GB needed");
+  expect(badge()).toHaveTextContent("Cannot take orders");
+});
+
 describe("machineName", () => {
   const of = (displayName: string, hostInfo = mac.hostInfo) =>
     machineName({ ...mac, displayName, hostInfo });

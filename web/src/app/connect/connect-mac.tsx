@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
+import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
   type Choice,
   doorOf,
@@ -21,8 +22,9 @@ import {
   VISIT_MS,
   whyNever,
 } from "@/lib/this-mac";
-import type { PairingToken } from "@/lib/types";
+import type { PairingToken, ProviderDashboard } from "@/lib/types";
 import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
+import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 
 /** The sign-in page, which leads back here. */
 const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
@@ -179,6 +181,8 @@ function Choose({
       ? "this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way"
       : null);
   const some = (choice.iphone && mac.iphone !== "own") || choice.android;
+  const androidFits =
+    !androidNever && mac.android !== "on" && mac.free !== null && mac.free >= MAC_NEEDS.android.free;
 
   return (
     <>
@@ -229,6 +233,7 @@ function Choose({
             needs={(mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode).free}
             mac={mac}
             never={never}
+            other={androidFits ? `Android fits already: it needs only ${MAC_NEEDS.android.free} GB.` : undefined}
             was={mac.iphone === "on"}
             on={choice.iphone}
             set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
@@ -314,6 +319,7 @@ function Service({
   needs,
   mac,
   never,
+  other,
   was,
   on,
   set,
@@ -325,6 +331,8 @@ function Service({
   needs: number;
   mac: ThisMac;
   never: string | null;
+  /** What he can do instead when there is too little space. */
+  other?: string;
   /** On the Mac it is on now. */
   was: boolean;
   on: boolean;
@@ -359,9 +367,15 @@ function Service({
           </>
         )}
         {small ? (
-          <p className="font-medium text-foreground">
-            This Mac has {mac.free} GB free. Until you make room it does nothing and earns nothing.
-          </p>
+          <>
+            <p className="font-medium text-foreground">
+              {makeRoom({ free: mac.free!, needed: needs })} {other}
+            </p>
+            <p>
+              You need not wait for that: press “{mac.machine ? "Save" : "Connect"}”, and the next page
+              counts down while you delete. Until there is room the Mac does nothing and earns nothing.
+            </p>
+          </>
         ) : null}
       </div>
     </div>
@@ -374,6 +388,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
   React.useEffect(() => heading.current?.focus(), []);
   const some = (sent?.choice.iphone && mac.iphone !== "own") || sent?.choice.android;
   const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
+  const machine = mac.machine ?? (watch.end === "online" ? watch.machine?.id : undefined);
 
   return (
     <>
@@ -390,6 +405,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
           <Status watch={watch} />
         </div>
       ) : null}
+      {some && machine ? <Room machine={machine} /> : null}
       <section aria-labelledby="next" className={`${box} mt-4`}>
         <h2 id="next" className="text-base font-semibold">
           What comes next
@@ -418,6 +434,28 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
         <Link href="/provider">See your machines</Link>
       </Button>
     </>
+  );
+}
+
+/** Counts down while he makes room. The Mac says it to the server: this page cannot ask it. */
+function Room({ machine }: { machine: string }) {
+  const { value } = useFresh<ProviderDashboard>("/api/v1/provide/dashboard", LIVE_MS);
+  const [was, setWas] = React.useState(false);
+  const says = value?.macs?.[machine];
+  const space = tooLittle(says?.cannot_build);
+  if (space && !was) setWas(true);
+  if (!space && !(was && says)) return null;
+  return (
+    <div role="status" data-testid="room" className={`${box} mt-4`}>
+      {space ? (
+        <>
+          <p className="text-base font-semibold">{makeRoom(space)}</p>
+          <p className="mt-1 text-muted-foreground">{COUNTS_DOWN}</p>
+        </>
+      ) : (
+        <p className="text-base font-semibold">There is enough room now.</p>
+      )}
+    </div>
   );
 }
 

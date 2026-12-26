@@ -32,6 +32,8 @@ const facts = (change: Record<string, string> = {}) =>
 
 let status = 201;
 let posts = 0;
+/** What the Mac says to the server, once it has said something. */
+let cannotBuild: string | undefined;
 const leave = vi.fn();
 
 const open = async (hash: string, account: string | null = "a@example.org") => {
@@ -55,10 +57,14 @@ beforeEach(() => {
   localStorage.clear();
   status = 201;
   posts = 0;
+  cannotBuild = undefined;
   leave.mockClear();
   // The browser client keeps the first one that it has seen.
   if (!vi.isMockFunction(globalThis.fetch)) {
-    globalThis.fetch = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+      if (String(path).endsWith("/dashboard")) {
+        return Response.json({ macs: cannotBuild === undefined ? {} : { [MACHINE]: { cannot_build: cannotBuild } } });
+      }
       if (init?.method !== "POST") {
         return Response.json({ state: "online", machine: { id: MACHINE, name: "Mac mini (2)" } });
       }
@@ -190,10 +196,39 @@ describe("/connect", () => {
   it("says when there is too little space, and does not forbid it", async () => {
     await open(facts({ free: "60" }));
     expect(screen.getByRole("switch", { name: "iPhone" })).toHaveAccessibleDescription(
-      /This Mac has 60 GB free\. Until you make room it does nothing and earns nothing\./,
+      /It needs 125 GB free, and this Mac has 60: make 65 GB free\. Android fits already: it needs only 48 GB\./,
     );
     expect(screen.getByRole("switch", { name: "iPhone" })).toBeEnabled();
-    expect(screen.getByRole("switch", { name: "Android" })).not.toHaveAccessibleDescription(/60 GB free/);
+    expect(screen.getByRole("switch", { name: "Android" })).not.toHaveAccessibleDescription(/make .* GB free/);
+
+    // With an Xcode of its own it needs less, and here Android does not fit either.
+    await open(facts({ free: "30", xcode: "1" }));
+    expect(screen.getByRole("switch", { name: "iPhone" })).toHaveAccessibleDescription(
+      /It needs 90 GB free, and this Mac has 30: make 60 GB free\. You need not wait/,
+    );
+    expect(screen.getByRole("switch", { name: "Android" })).toHaveAccessibleDescription(
+      /It needs 48 GB free, and this Mac has 30: make 18 GB free\./,
+    );
+  });
+
+  it("counts down while he makes room", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await open(facts({ free: "49" }));
+    fireEvent.click(screen.getByRole("switch", { name: "iPhone" }));
+    await press("Connect");
+    await open("#connected");
+    await later(6_000);
+    expect(screen.queryByTestId("room"), "the Mac has not said anything yet").toBeNull();
+    for (const [says, words] of [
+      ["too little space: 49 GB free, 123 GB needed", /needs 123 GB free, and this Mac has 49: make 74 GB free/],
+      ["too little space: 102 GB free, 123 GB needed", /make 21 GB free.*new every minute/],
+      ["preparing: fetching the image", /There is enough room now/],
+    ] as const) {
+      cannotBuild = says;
+      await later(15_000);
+      expect(screen.getByTestId("room")).toHaveTextContent(words);
+    }
   });
 
   it("leaves the owner's own way of building as it is", async () => {

@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import { MAC_NEEDS, OWNER_MINUTE, OWNER_SHARE } from "@/content/products";
+import { tooLittle } from "@/lib/space";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
 
@@ -21,6 +22,16 @@ it("the installer names the same needs and the same share as the website", () =>
   ]) {
     expect(installer).toContain(words);
   }
+});
+
+// The page counts down while its owner makes room.
+it("reads what a Mac says about its disk", () => {
+  const words = "too little space: {free} GB free, {needed} GB needed";
+  expect(read("daemon/crates/workload-ios/src/mac.rs")).toContain(`format!("${words}")`);
+  const says = words.replace("{free}", "49").replace("{needed}", "123");
+  expect(tooLittle(`the image: ${says}`)).toEqual({ free: 49, needed: 123 });
+  expect(tooLittle("preparing: fetching the image")).toBeNull();
+  expect(tooLittle(undefined)).toBeNull();
 });
 
 // Apple's installer says it before it asks for the password.

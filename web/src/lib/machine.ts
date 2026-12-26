@@ -1,6 +1,7 @@
 import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
 import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
+import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import type { GetCurrentStateResponse, MacSays, ProviderRef } from "@/lib/types";
 
 /** The program reports every 5 seconds. providers-svc waits as long (homeaddr.HeardWithin). */
@@ -172,6 +173,10 @@ export function machineNow(
         why: "It has not asked for work in the last minutes. After a start that takes about a minute.",
         next: "If it stays so, run there: iogridd status",
       };
+    }
+    const space = tooLittle(says.cannot_build);
+    if (space) {
+      return { label: "Needs more room", tone: "waits", why: makeRoom(space), next: COUNTS_DOWN };
     }
     const preparing = /^preparing: (.*)/s.exec(says.cannot_build)?.[1];
     if (preparing) {
