@@ -77,6 +77,9 @@ pub fn spawn_build_poller(
     tokio::spawn(poller.run(on_state, shutdown))
 }
 
+/// How often the program looks for that while a question waits.
+const LOOKS_FOR_A_PAUSE: Duration = Duration::from_millis(250);
+
 struct Poller {
     http: reqwest::Client,
     url: String,
@@ -227,8 +230,18 @@ impl Poller {
                 answer = async {
                     ticker.tick().await;
                     self.check().await;
-                    self.poll().await
+                    tokio::select! {
+                        biased;
+                        answer = self.poll() => Some(answer),
+                        () = self.is_paused_or_goes_on() => None,
+                    }
                 } => answer,
+            };
+            // The service has to hear that now. Should an order have been on its way, the next
+            // answer has it again.
+            let Some(answer) = answer else {
+                ticker.reset_immediately();
+                continue;
             };
             match answer {
                 Ok(answer) => self.take(answer),
@@ -410,6 +423,15 @@ impl Poller {
             query.push(("cannot_start", self.offer.cannot_start.join(",")));
         }
         query
+    }
+
+    /// Ends when this Mac takes nothing any more, or takes something again. The service keeps
+    /// a question open for some seconds when it has nothing for this Mac, and would give it an
+    /// order meanwhile.
+    async fn is_paused_or_goes_on(&self) {
+        while self.runner.why_none().is_some() == self.paused.is_some() {
+            tokio::time::sleep(LOOKS_FOR_A_PAUSE).await;
+        }
     }
 
     async fn poll(&self) -> Result<Assignments, String> {
