@@ -861,14 +861,15 @@ func TestRandomStepsKeepEverySum(t *testing.T) {
 				err = l.TakeBack(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(20)*minutePrice+1, who, "x")
 				step = 7
 			case step < 15:
-				if phone.phone && r.IntN(2) == 0 { // or it would mostly meet a build without a hold
-					b = phone
+				slice := 1 + r.IntN(3)
+				if phone.phone && r.IntN(4) > 0 { // or it would mostly meet a build without a hold
+					b, slice = phone, 1+r.IntN(2)
 				}
 				var use *Use // or its owner is not known yet
 				if r.IntN(3) > 0 {
 					use = &Use{Minutes: r.IntN(25), ProviderID: mac, OwnerID: macOwner, OrderedBy: person}
 				}
-				_, err = l.Extend(context.Background(), b.id, b.ws, 1+r.IntN(3), 5+r.IntN(20), use)
+				_, err = l.Extend(context.Background(), b.id, b.ws, slice, 5+r.IntN(20), use)
 				step = 8
 			default:
 				err = l.Grant(context.Background(), uuid.New(), spaces[r.IntN(len(spaces))], r.Int64N(5)*minutePrice+1, who, "x")

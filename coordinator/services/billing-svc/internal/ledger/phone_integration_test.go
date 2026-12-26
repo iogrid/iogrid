@@ -674,11 +674,12 @@ func TestTheVersionBeforeThePriceOfADay(t *testing.T) {
 	if _, err := l.Extend(t.Context(), o.id, ws, 1, 20, o.used(5)); err != nil {
 		t.Fatal(err)
 	}
+	unused := l.opens(t, ws, "b", base())
 	for what, err := range map[string]error{
 		"a slice":                l.extend(t.Context(), ws, o.id, 2, 0, o.mac, owner, person),
 		"a slice that charges":   l.extend(t.Context(), ws, o.id, 2, 15, o.mac, owner, person),
 		"a close":                l.close(t.Context(), ws, o.id, 15, 5, o.mac, owner, person),
-		"a close without charge": l.close(t.Context(), ws, o.id, 0, 0, o.mac, owner, person),
+		"a close without charge": l.close(t.Context(), ws, unused.id, 0, 0, o.mac, owner, person),
 	} {
 		t.Run(what, func(t *testing.T) { says(t, err, "credit_hold_low") })
 	}

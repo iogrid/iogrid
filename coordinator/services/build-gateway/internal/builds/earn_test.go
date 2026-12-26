@@ -262,7 +262,8 @@ func TestEarn_OnHisOwnMac(t *testing.T) {
 			if h.Open || h.Charged != 0 || h.Earned != nil || h.Slice != c.slices || b.Hold.Open || b.Hold.End != "" {
 				t.Errorf("while it runs: %+v, the build has %+v", h, b.Hold)
 			}
-			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices, Phones: phonePrices, Minutes: onePhone(have)}); !reflect.DeepEqual(got, want) {
+			if got, want := e.balance(t), (builds.Balance{Balance: have, Available: have, Prices: prices, Phones: phonePrices, Minutes: onePhone(have),
+				Open: []builds.OpenPhone{{BuildID: id, Free: true}}}); !reflect.DeepEqual(got, want) {
 				t.Errorf("while it runs he has %+v, want %+v", got, want)
 			}
 			e.report(t, id, builds.StatusSucceeded, 0)
