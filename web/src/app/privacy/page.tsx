@@ -28,7 +28,7 @@ const SECTIONS = [
   },
   {
     h: "4. What we collect — visitors",
-    body: "On this website we count visits, without cookies and with a program that runs on our own servers. Whoever opens a link to a demo needs no account. We keep that the demo was started, when, how long it ran and why it ended. The pictures, your touches and what you type pass through our service and are not stored there. The app itself can send what you type to its maker, like any app. Where your network allows it, your browser connects straight to the machine that runs the app. That machine, and with it the app and its maker, can then see your IP address. Our own programs use the address for this connection only and do not store it. If you do not want that, choose \"Send everything through iogrid instead\" before you press Start.",
+    body: "On this website we count visits, without cookies and with a program that runs on our own servers. If you type your mail address at iogrid.org/in or iogrid.org/ask while only invited people can sign in, or ask us to tell you when something opens, we keep the address, what you asked for and when. We use it to decide whom to invite, and to write to you. Whoever opens a link to a demo needs no account. We keep that the demo was started, when, how long it ran and why it ended. The pictures, your touches and what you type pass through our service and are not stored there. The app itself can send what you type to its maker, like any app. Where your network allows it, your browser connects straight to the machine that runs the app. That machine, and with it the app and its maker, can then see your IP address. Our own programs use the address for this connection only and do not store it. If you do not want that, choose \"Send everything through iogrid instead\" before you press Start.",
   },
   {
     h: "5. What we do NOT do",
@@ -40,7 +40,7 @@ const SECTIONS = [
   },
   {
     h: "7. Retention",
-    body: "Your account: until you ask us to delete it. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you ask us to delete it. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Records of checked and refused connections: 90 days. Backups of the database: 30 days. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
