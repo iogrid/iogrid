@@ -18,7 +18,11 @@ export interface Voice {
   opens?: string;
   /** Steps under the bar that are called otherwise. */
   steps?: Partial<Record<Step, string>>;
-  /** The button that stops the phone, and the question behind it. */
+  /** The title of the tab while he is in line, and what happens then where that is said otherwise. */
+  waits: string;
+  waitsFor?(state: DemoState, device?: string): string;
+  /** The button that stops the phone, and the question behind it. Without `asks` it stops at once: nothing is lost by it. */
+  asks: boolean;
   end: string;
   question: { title: string; text: string; yes: string };
   /** Under that button: what closing the page does instead. */
@@ -48,6 +52,8 @@ export interface Voice {
   };
   /** The relay says it after two minutes without the machine. How long it takes nobody knows, so there is no time in it. */
   away: string;
+  /** Escape, twice: the keys come back from the phone to the page. */
+  leaves?(): void;
   ended(state: Pick<DemoState, "reason" | "idle_seconds">): Words;
   /** The service does not know it any more. */
   unknown: Words;
@@ -61,6 +67,8 @@ export const notYet = (what: string, whom: string, until: string) =>
   `${what} yet: we do not reach ${whom}. We are trying again. Leave this open until you read that ${until}.`;
 
 export const VISITOR: Voice = {
+  waits: "Waiting for a free machine",
+  asks: true,
   end: "End the demo",
   question: {
     title: "End the demo?",

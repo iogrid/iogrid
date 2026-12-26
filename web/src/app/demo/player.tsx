@@ -24,6 +24,7 @@ import { useTitle } from "@/lib/use-title";
 import { FullView } from "./full-view";
 import { Question, type Warned } from "./parts";
 import { Phone } from "./phone";
+import type { ViewProps } from "./use-view";
 
 interface Props {
   buildUrl: string;
@@ -42,7 +43,17 @@ interface Props {
   /** He came back, and our service does not know his demo any more. */
   onGone(): void;
   onHere(h: Pick<Here, "says" | "stays" | "note" | "ending">): void;
+  /** What stands around the picture. Without it the page of a visitor. */
+  look?: Look;
 }
+
+/** The page around a phone, and the question before its end. */
+export interface Look {
+  View: React.ComponentType<ViewProps>;
+  Question: typeof Question;
+}
+
+const VISITORS: Look = { View: FullView, Question };
 
 /** After so many tries in a row the page asks without the socket. */
 const ASK_AFTER = 4;
@@ -54,7 +65,7 @@ const A_MOMENT = 1_000;
 const BACK_FOR = 30_000;
 
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
-export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOver, onElsewhere, onGone, onHere }: Props) {
+export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOver, onElsewhere, onGone, onHere, look = VISITORS }: Props) {
   const voice = useVoice();
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const video = React.useRef<HTMLVideoElement>(null);
@@ -237,7 +248,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           : picture
             ? `${app} is ready`
             : waits
-              ? "Waiting for a free machine"
+              ? voice.waits
               : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
@@ -257,7 +268,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   }, [keys]);
 
   const its = device === "installing" ? voice.installs : device === "launching" ? voice.opens : undefined;
-  const happens = !state ? voice.looks : away ? voice.away : (its ?? waitingFor(state, device));
+  const happens = !state ? voice.looks : away ? voice.away : (its ?? (voice.waitsFor ?? waitingFor)(state, device));
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
@@ -277,6 +288,11 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     tell({ t: "restart" });
     setAgain(true); // until the next state, which a new line begins with too
   };
+  /** Who loses nothing by it is not asked. */
+  const ask = () => {
+    if (voice.asks) question.current!.showModal();
+    else setEnding(true);
+  };
 
   const says = (
     <p role="status" className="sr-only">
@@ -294,7 +310,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   return (
     <>
       {says}
-      <FullView
+      <look.View
         app={app}
         title={title}
         state={state}
@@ -313,6 +329,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         cut={still && !ending}
         warning={warning}
         question={question}
+        onEnd={ask}
         two={two}
         onTwo={setTwo}
         keys={keys}
@@ -339,10 +356,11 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           keys={keys}
           keysHelp={keysHelp}
           onLost={() => setLetter(true)}
+          onLeave={voice.leaves}
         />
-      </FullView>
+      </look.View>
       {/* Here, so that it stays open when the picture comes. The button that opened it may be gone then. */}
-      <Question ref={question} onEnd={() => setEnding(true)} onGoOn={toApp} onClose={toPicture} />
+      <look.Question ref={question} onEnd={() => setEnding(true)} onGoOn={toApp} onClose={toPicture} />
     </>
   );
 }

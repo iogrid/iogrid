@@ -70,11 +70,8 @@ export interface Warned {
   at: number;
 }
 
-/**
- * The phone ends soon, and nothing that he does in it moves that. So it is one calm line, which he can close:
- * then it comes back once, in the last minute.
- */
-export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) {
+/** How long it still is, and whether he has to read about it: he can close that, and then it comes back once, in the last minute. */
+export function useSoon(warned?: Warned) {
   const [now, setNow] = React.useState(0);
   const [closed, setClosed] = React.useState<{ end: number; last: boolean }>();
   const told = warned !== undefined;
@@ -90,7 +87,12 @@ export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) 
   const last = left <= 60;
   // A new connection says the same again. Only an end that is much later is another one: there was credit meanwhile.
   const known = closed !== undefined && end < closed.end + 60_000 && (closed.last || !last);
-  const shown = told && !known;
+  return { shown: told && !known, reason, left, last, close: () => setClosed({ end, last }) };
+}
+
+/** The phone ends soon, and nothing that he does in it moves that. So it is one calm line, which he can close. */
+export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) {
+  const { shown, reason, left, last, close } = useSoon(warned);
   const { because, buy } = useVoice();
   const why = because[reason];
   const buys = shown && reason === "no_credit" && buy;
@@ -121,7 +123,7 @@ export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) 
           // He may be typing into the text field: the keyboard of his phone stays.
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            setClosed({ end, last });
+            close();
             if (!(document.activeElement instanceof HTMLInputElement)) toApp();
           }}
         >
