@@ -42,6 +42,8 @@ var (
 	ErrOther = errors.New("the data of the phone is from a newer one")
 	// ErrTooLarge: the phone has more than a package may hold.
 	ErrTooLarge = errors.New("the data of the phone is too large")
+	// ErrChanged: something still writes. A moment later it can be good.
+	ErrChanged = errors.New("the data of the phone has changed while it was packed")
 )
 
 const form = "iogrid-phone-data 1"
@@ -126,13 +128,16 @@ func Pack(ctx context.Context, to io.Writer, most int64, head Head, parts []Part
 		}
 		n, size, err := w.pack(ctx, t)
 		_ = w.root.Close()
+		if isGone(err) || errors.Is(err, io.EOF) { // a file is away, or shorter than a moment before
+			err = fmt.Errorf("%w: %v", ErrChanged, err)
+		}
 		if err != nil {
 			return 0, err
 		}
 		left, things, bytes = left+w.left, things+n, bytes+size
 	}
 	if things != head.Things || bytes != head.Bytes {
-		return 0, errors.New("the data of the phone has changed while it was packed")
+		return 0, ErrChanged
 	}
 	if err := errors.Join(t.Close(), z.Close(), out.Flush()); err != nil {
 		return 0, err

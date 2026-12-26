@@ -5,16 +5,19 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -209,6 +212,61 @@ func TestThereAndBack(t *testing.T) {
 	if err := p.Unpack(t.Context(), []keep.Part{keep.Android(to)}); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("into a folder that is there already: %v", err)
 	}
+}
+
+// Something writes while the package is made. What the caller hears says that a moment later it can be good.
+func TestChanged(t *testing.T) {
+	add := func(file string) error { return os.WriteFile(file+".new", nil, 0o600) }
+	longer := func(file string) error { return os.WriteFile(file, make([]byte, 5<<20), 0o600) }
+	shorter := func(file string) error { return os.Truncate(file, 0) }
+	for name, one := range map[string]struct {
+		look   int // at which of the two: the first one counts, the second one reads
+		change func(file string) error
+	}{
+		"a file more":                       {1, add},
+		"a file is away":                    {1, os.Remove},
+		"a file is away before it is read":  {2, os.Remove},
+		"a file is longer":                  {1, longer},
+		"a file is shorter":                 {1, shorter},
+		"a file gets shorter while we read": {0, shorter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder, looks := t.TempDir(), 0
+			file := filepath.Join(folder, "b")
+			content := make([]byte, 4<<20)
+			_, _ = rand.Read(content) // so that some of it is written before all of it is read
+			must(t, os.WriteFile(file, content, 0o600))
+			part := keep.Part{Name: "home", Folder: folder, Leaves: func(path string) bool {
+				if looks++; path == "b" && looks == one.look {
+					must(t, one.change(file))
+				}
+				return false
+			}}
+			to := first(func() {
+				if one.look == 0 {
+					must(t, one.change(file))
+				}
+			})
+			_, err := keep.Pack(t.Context(), to, 1<<30, keep.Head{Recipe: keep.RecipeIPhone, System: "26.5"}, []keep.Part{part})
+			if !errors.Is(err, keep.ErrChanged) {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+	_, err := keep.Pack(t.Context(), io.Discard, 1<<20, keep.Head{}, []keep.Part{{Name: "home", Folder: filepath.Join(t.TempDir(), "none")}})
+	if err == nil || errors.Is(err, keep.ErrChanged) {
+		t.Errorf("a folder that is not there will not come: %v", err)
+	}
+}
+
+// first does something at the first word that is written.
+func first(do func()) io.Writer { return writes(sync.OnceFunc(do)) }
+
+type writes func()
+
+func (w writes) Write(b []byte) (int, error) {
+	w()
+	return len(b), nil
 }
 
 func TestTooMuch(t *testing.T) {

@@ -193,6 +193,10 @@ func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) 
 	return "", nil
 }
 
+// toCalm is for what still writes when the phone has gone off by itself, as a program that has lost its launchd. In order launchd gives a
+// program 20 s to end. Another one in tests.
+var toCalm = time.Minute
+
 // end saves the phone as it is at the end of the visit, and says to the service that nothing more comes. It is the last thing on this
 // machine. off ends the phone in order, and take makes the package after it. When somebody ends this program there may be only seconds: so
 // atOnce makes one before that, of the phone as it lies. What it had only in its memory comes with the second.
@@ -221,6 +225,11 @@ func (k *stay) end(ctx context.Context, atOnce taker, off func(ctx context.Conte
 			why = keep.NotPacked
 		} else {
 			why, err = k.save(inTime, take, last, 0)
+			for end := time.Now().Add(toCalm); errors.Is(err, keep.ErrChanged) && time.Now().Before(end) && inTime.Err() == nil; {
+				k.log("once more, for something of the phone still writes: %v", err)
+				wait(inTime, time.Second)
+				why, err = k.save(inTime, take, last, 0)
+			}
 		}
 		if err != nil {
 			err = fmt.Errorf("the phone is not as it was at the end the next time: %v", err) // not %w: what has ended the visit is no error, this is

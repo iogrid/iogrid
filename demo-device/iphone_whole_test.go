@@ -384,7 +384,9 @@ func TestWholeIPhoneInUse(t *testing.T) {
 	service.Every = 1
 	o := homeOn(t, service, zips(t, theShop))
 	shop := o.opensApp(theShop)
-	o.until2("a save", func() bool { return len(service.Versions()) > 0 })
+	if !arrives(func() bool { return len(service.Versions()) > 0 }) {
+		t.Fatal("no save")
+	}
 	o.stop()
 	if err := o.wait(); err == nil {
 		t.Error("somebody has ended it, and it says that all was in order")

@@ -32,6 +32,17 @@ type opening struct {
 }
 
 // newPhones is the service, with short times.
+// arrives waits until a save is there. A save has the disk of the machine write all that waits for it, and beside a large build that has
+// taken more than 10 s. So nothing here says how fast a save is: the limit is for a program that hangs.
+func arrives(is func() bool) bool {
+	for end := time.Now().Add(2 * time.Minute); !is(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 func newPhones(t *testing.T) *depot.Service {
 	service := depot.New()
 	t.Cleanup(service.Close)
@@ -240,8 +251,7 @@ func TestSavesInUse(t *testing.T) {
 	o.versions(0)
 	o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 	o.phone.Has("sudo -n "+self(t)+" keep copy", "docker pause iogrid-phone", "docker unpause iogrid-phone", "sudo -n "+self(t)+" keep take", "sudo -n rm -rf --one-file-system")
-	for end := time.Now().Add(5 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	o.versions(1)
 	if n := count(o.phone, "docker stop"); n != 0 || o.phone.Asks("container") == "" {
 		t.Error("the phone was ended for it")
@@ -275,8 +285,7 @@ func TestSaveInUseFails(t *testing.T) {
 	o.phone.Has("docker pause", "docker unpause", "docker pause", "docker unpause")
 	o.phone.Say("stands", "")
 	o.phone.Has("docker pause", "docker unpause", "sudo -n rm -rf", "docker pause", "docker unpause", "sudo -n rm -rf", "docker pause", "docker unpause", "sudo -n "+self(t)+" keep take")
-	for end := time.Now().Add(15 * time.Second); len(service.Versions()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-	}
+	arrives(func() bool { return len(service.Versions()) > 0 })
 	o.versions(1)
 	if o.phone.Asks("container") == "" || o.phone.Asks("stands still") != "" {
 		t.Error("the phone does not go on")

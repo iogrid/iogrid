@@ -147,6 +147,10 @@ container ends with orders to the kernel of the whole machine.
 state is that of a phone whose battery died: whole files, of one moment, without what an app had only in its memory; Android itself has written. For that the phone stands
 still for a moment (`docker pause`, `SIGSTOP`; MEASURED above), so no snapshot of the disk is needed.
 
+An iPhone can also go off by itself: its owner switches it off, or iOS ends. If something of it still writes while the last package is made, the package
+is made again, for up to a minute (launchd gives a program 20 s to end). Before, one such file cost what he had done since the save before, up to five
+minutes. Android's programs end with their container.
+
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the
 data to one image for good).
