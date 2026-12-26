@@ -95,6 +95,31 @@
   --font-mono: var(--font-mono);
 }
 
+/*
+ * The notes of `toast.*` (sonner), on our own values: so they follow the theme that somebody has chosen
+ * and not the one of his computer, their words can be read, and their button to close can be hit.
+ * Not in a layer: sonner's own style is in none, and would win.
+ */
+body [data-sonner-toaster][data-theme] {
+  --normal-bg: var(--card);
+  --normal-bg-hover: var(--paper);
+  --normal-border: var(--edge);
+  --normal-border-hover: var(--ink);
+  --normal-text: var(--ink);
+  --success-bg: var(--card);
+  --success-border: var(--success);
+  --success-text: var(--ink);
+  --error-bg: var(--bad-pale);
+  --error-border: var(--bad);
+  --error-text: var(--bad);
+  font-family: inherit;
+}
+
+body [data-sonner-toast] [data-close-button] {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
 /* The shorthands of the old pages, on the new values. */
 @layer components {
   .container-page {
