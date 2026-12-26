@@ -53,18 +53,21 @@ test.afterEach(async ({}, info) => {
 });
 test.afterAll(() => grid?.stop());
 
+/** The website and the admin app have a door each. */
+const atAdmin = (page: Page) => page.url().startsWith(grid.adminUrl);
+
 async function fillIn(page: Page, email: string) {
-  await page.getByLabel("Your mail address").fill(email);
-  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.getByLabel(atAdmin(page) ? "Email" : "Your mail address").fill(email);
+  await page.getByRole("button", { name: atAdmin(page) ? "Send magic link" : "Send me the link" }).click();
 }
 
 /** Asks for a link on the sign-in page and returns it from the mail. */
 async function askForLink(page: Page, url: string, email: string) {
   const before = grid.mail.mails.length;
   await page.goto(url);
-  await expect(page).toHaveURL(/\/in\?to=/);
+  await expect(page).toHaveURL(atAdmin(page) ? /\/account\?callbackUrl=/ : /\/in\?to=/);
   await fillIn(page, email);
-  await page.waitForURL(/\/in\?.*type=email/);
+  await page.waitForURL(atAdmin(page) ? /verify-request/ : /\/in\?.*type=email/);
   return grid.link(email, WEB_LINK, before);
 }
 
@@ -518,7 +521,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   const before = grid.mail.mails.length;
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, SECOND);
-  await stranger.waitForURL(/\/in\?.*type=email/);
+  await stranger.waitForURL(/verify-request/);
   await grid.identity.stop();
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, FORMER_ADMINISTRATOR);
