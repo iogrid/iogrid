@@ -2,7 +2,7 @@
 #
 # These backed the captured IngressRoutes' TLS but existed ONLY in-cluster
 # (missing from version control): iogrid-tls (app/api/proxy.iogrid.org) +
-# iogrid-releases-tls (releases/updates.iogrid.org). cert-manager re-issues
+# iogrid-releases-tls (releases.iogrid.org). cert-manager re-issues
 # from these specs via the letsencrypt-prod ClusterIssuer.
 #
 # NOTE: kept OUT of the build until the #637 off-prod routing reconciliation
@@ -18,7 +18,6 @@ spec:
   commonName: releases.iogrid.org
   dnsNames:
   - releases.iogrid.org
-  - updates.iogrid.org
   issuerRef:
     kind: ClusterIssuer
     name: letsencrypt-prod

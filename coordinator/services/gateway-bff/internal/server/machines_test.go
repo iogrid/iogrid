@@ -29,9 +29,14 @@ func TestOwnMachine(t *testing.T) {
 				By        string   `json:"by"`
 				Terms     string   `json:"terms_version"`
 				Platforms []string `json:"platforms"`
+				Version   string   `json:"version"`
+				Always    bool     `json:"always"`
 			}
 			_ = json.Unmarshal(raw, &body)
-			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms}, body.Platforms...)
+			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms, body.Version}, body.Platforms...)
+			if body.Always {
+				words = append(words, "always")
+			}
 			calls = append(calls, strings.Join(slices.DeleteFunc(words, func(s string) bool { return s == "" }), " "))
 			if r.Header.Get("Authorization") != "Bearer s3cret" {
 				t.Errorf("%s: without the service token", name)
@@ -70,6 +75,11 @@ func TestOwnMachine(t *testing.T) {
 		{"nobody switches off", "POST", path + "/switch-off", "", `{"platforms":["ios","android"]}`, 204, 204, 401, nil},
 		{"he switches off one that is not his", "POST", path + "/switch-off", "x", `{"platforms":["ios","android"]}`, 204, 404, 404, []string{off}},
 		{"he switches on", "POST", path + "/switch-on", "x", `{"platforms":["ios"]}`, 204, 204, 404, nil},
+		{"he wants the new version", "POST", path + "/program", "x", `{"version":"0.1.8"}`, 204, 204, 204, []string{"providers POST /program " + owner + " 0.1.8"}},
+		{"he wants each one", "POST", path + "/program", "x", `{"always":true}`, 204, 204, 204, []string{"providers POST /program " + owner + " always"}},
+		{"he wants it for one that is not his", "POST", path + "/program", "x", `{"always":true}`, 404, 204, 404, []string{"providers POST /program " + owner + " always"}},
+		{"he orders it for all", "POST", path + "/program", "x", `{"version":"0.1.8","share":100}`, 204, 204, 400, nil},
+		{"nobody wants it", "POST", path + "/program", "", `{"always":true}`, 204, 204, 401, nil},
 		{"he removes it", "DELETE", path, "x", "", 204, 204, 204, []string{removes, "workloads POST /release"}},
 		{"nobody removes it", "DELETE", path, "", "", 204, 204, 401, nil},
 		{"no id", "DELETE", "/api/v1/provide/machines/x", "x", "", 204, 204, 400, nil},
@@ -81,6 +91,48 @@ func TestOwnMachine(t *testing.T) {
 		calls, providersSays, workloadsSays = nil, c.providers, c.workloads
 		if code := send(r, c.method, c.path, c.login, c.body); code != c.want || !slices.Equal(calls, c.calls) {
 			t.Errorf("%s: %d with %q, want %d with %q", c.name, code, calls, c.want, c.calls)
+		}
+	}
+}
+
+// Which version runs where is for administrators alone, and what one orders carries his name.
+func TestAdminPrograms(t *testing.T) {
+	const admin = "11111111-1111-4111-8111-111111111111"
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = strings.TrimSpace(r.Method + " " + r.URL.Path + " " + string(raw))
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusConflict)
+		}
+		_, _ = w.Write([]byte(`{"error":"why"}`))
+	}))
+	defer srv.Close()
+	jwt := anyJWT{}
+	jwt.claims.Subject = admin
+	serve := func(role, method, path, body string) int {
+		jwt.claims.Roles = []string{role}
+		r := chi.NewRouter()
+		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{
+			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+		}})(r)
+		got = ""
+		return send(r, method, path, "x", body)
+	}
+	for _, c := range []struct {
+		role, method, path, body string
+		want                     int
+		sent                     string
+	}{
+		{"ADMIN", "GET", "/api/v1/admin/programs", "", 200, "GET /internal/v1/programs"},
+		{"ADMIN", "POST", "/api/v1/admin/programs/orders", `{"version":"0.1.8","by":"somebody else"}`, 409,
+			`POST /internal/v1/programs/orders {"by":"` + admin + `","version":"0.1.8"}`},
+		{"ADMIN", "POST", "/api/v1/admin/programs/orders", `null`, 400, ""},
+		{"CUSTOMER", "GET", "/api/v1/admin/programs", "", 403, ""},
+		{"CUSTOMER", "POST", "/api/v1/admin/programs/orders", `{"version":"0.1.8"}`, 403, ""},
+	} {
+		if code := serve(c.role, c.method, c.path, c.body); code != c.want || got != c.sent {
+			t.Errorf("%s %s %s %s: %d with %q, want %d with %q", c.role, c.method, c.path, c.body, code, got, c.want, c.sent)
 		}
 	}
 }

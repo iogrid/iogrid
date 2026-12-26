@@ -9,6 +9,7 @@ export const OWNER_YES = [
   `While a build or a phone runs, it takes ${MAC_NEEDS.memoryInUse} GB of memory and most of the processors.`,
   "First the Mac prepares itself, for an hour or more. It gets orders only while it is awake.",
   "Private apps and phones come only after ioGrid has checked this Mac.",
+  "ioGrid keeps itself up to date on this Mac. An update never switches anything on.",
   "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the builds away from your home network, gets administrator rights.",
 ] as const;
 

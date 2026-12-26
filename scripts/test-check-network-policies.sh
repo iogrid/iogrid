@@ -39,7 +39,7 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifests>...
   fi
 }
 
-services="web admin updates identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
+services="web admin identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
   telemetry-svc vpn-svc gateway-bff vpn-gateway proxy-gateway build-gateway demo-gateway payout-svc iogrid-minio redis nats
   solana-validator solana-grid-bootstrap identity-svc-jwt-bootstrap antiabuse-svc-transparency-report"
 good="$(
@@ -79,7 +79,7 @@ expect fail "a caller by a label its pods do not have" "ingress is closed for pr
 expect fail "a new workload" "Deployment payments is not in infra/k8s/connections.yaml" "$good"$'\n'"$(workload payments)"
 expect fail "a new workload with a name from outside" "Deployment edge is not in" "$good"$'\n'"$(workload edge)"
 expect fail "a new workload with the label of another" "has the label of another workload, web" "$good"$'\n'"$(workload web-v2 web)"
-expect fail "a workload that is gone" "updates is in the table and in no file" "${good/$(workload updates)/}"
+expect fail "a workload that is gone" "demo-gateway is in the table and in no file" "${good/$(workload demo-gateway)/}"
 
 expect fail "another port" "antiabuse-svc lets in gateway-bff on 9090" "$(change antiabuse-svc 's|port: 8080|port: 9090|')"
 expect fail "a range of ports" "lets in gateway-bff on 8000-9000" "$(change antiabuse-svc 's|port: 8080|port: 8000, endPort: 9000|')"
