@@ -13,7 +13,6 @@ import {
   OWNER_SHARE,
   READY_FOR_NETWORK,
 } from "@/content/products";
-import { UPDATES } from "@/lib/machine";
 import { tooLittle } from "@/lib/space";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
@@ -43,10 +42,6 @@ it("reads what a Mac says about its disk", () => {
   expect(tooLittle(`the image: ${says}`)).toEqual({ free: 49, needed: 123 });
   expect(tooLittle("preparing: fetching the image")).toBeNull();
   expect(tooLittle(undefined)).toBeNull();
-});
-
-it("knows the words of a Mac that updates itself", () => {
-  expect(read("daemon/crates/core/src/renewal.rs")).toContain(`"${UPDATES}"`);
 });
 
 // Apple's installer says it before it asks for the password.

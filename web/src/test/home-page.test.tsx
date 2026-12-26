@@ -267,7 +267,7 @@ describe("what a Mac says", () => {
     ["silent", mac(LATE), { cannot_build: "" }, "Mac mini is silent. No sign since", "Mac is silent"],
     ["paused at the Mac itself", mac(), { cannot_build: "you have paused this machine" }, "Mac mini is paused. It was paused at the Mac itself.", "Mac is paused"],
     ["paused on the website", mac(), { cannot_build: "you have paused this machine on the website" }, "Mac mini is paused. You paused it. It takes no work until you say so.", "Mac is paused"],
-    ["getting ready", mac(), { cannot_build: "preparing: 40 of 80 GB" }, "Mac mini is getting ready. That takes an hour or more.", "Mac gets ready"],
+    ["getting ready", mac(), { cannot_build: "preparing: this Mac has no image yet: making the image for Xcode 26.6" }, "Mac mini is getting ready. That takes an hour or more.", "Mac gets ready"],
     ["not looked at yet", mac({ buildCheck: { checked: false } }), { cannot_build: "" }, "Mac mini waits for our look.", "Mac ask us to look"],
     ["being looked at", mac({ buildCheck: { checked: false, askedAt: "2026-12-26T08:00:00Z" } }), { cannot_build: "" }, "We look at Mac mini. You asked", "Mac we look at it"],
     ["without a place for it", mac(), { cannot_build: "Xcode is missing" }, "Mac mini cannot work right now. It says: Xcode is missing.", "Mac not now"],

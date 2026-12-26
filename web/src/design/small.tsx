@@ -17,12 +17,17 @@ export function Steps({ steps, now }: { steps: string[]; now: number }) {
   );
 }
 
-/** How far it is, from 0 to 100, in the colour of the words around it. */
-export const Progress = ({ label, value }: { label: string; value: number }) => (
-  <div className="pbar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value)}>
-    <i style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
-  </div>
-);
+/** How far it is, from 0 to 100, in the colour of the words around it. It moves where nobody knows how far. */
+export const Progress = ({ label, value }: { label: string; value?: number }) =>
+  value === undefined ? (
+    <div className="pbar moves" role="progressbar" aria-label={label}>
+      <i />
+    </div>
+  ) : (
+    <div className="pbar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value)}>
+      <i style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
+    </div>
+  );
 
 /** A question and its answer. Closed it has a ring, open a bar. */
 export const Details = ({ title, open, children }: { title: React.ReactNode; open?: boolean; children: React.ReactNode }) => (
