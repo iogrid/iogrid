@@ -74,6 +74,8 @@ var parts = [][]struct {
 		{"SignedResults", signedResults},
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
+		{"PhoneOnOwnMac", phoneOnOwnMac},
+		{"PhoneEarnsWhileItRuns", phoneEarns},
 	},
 	{
 		{"DemoInTheBrowser", demo},

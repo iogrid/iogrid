@@ -245,8 +245,8 @@ type Hold struct {
 	// the end, so that every call that closes the hold says the same.
 	AwaySeconds *int `json:"-"`
 
-	// Owner is the user whose Mac ran the build, NoOwner when providers-svc does not know the
-	// Mac, and empty until it has answered.
+	// Owner is the user whose Mac runs or ran the build, NoOwner when providers-svc does not know
+	// the Mac, and empty until it has answered: at the end of a build, at the first slice of a phone.
 	Owner string `json:"-"`
 }
 

@@ -95,7 +95,7 @@ type Limits struct {
 	PayoutAllPerDay   int64 // of all owners together, at least what one may have
 }
 
-// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0018, but for
+// Ledger is the only writer of the tables of the migrations 0011, 0013, 0014 and 0016 to 0019, but for
 // payout_attempt of 0015, which payout-svc writes.
 type Ledger struct {
 	pool   *pgxpool.Pool
@@ -117,9 +117,11 @@ type Hold struct {
 	CreatedAt       time.Time
 	ClosedAt        *time.Time
 	Refunded        bool
+	RefundedAmount  int64 // less than the charge when a part of it was already in a payout
 
-	FirstMinutes *int // of a hold that grows: what it began with. nil: it never grows
-	Slice        int  // the last one that it grew by
+	FirstMinutes  *int // of a hold that grows: what it began with. nil: it never grows
+	Slice         int  // the last one that it grew by
+	EarnedMinutes int  // what its slices have charged; the close charges the rest
 }
 
 func (h Hold) Reserved() int64 { return h.Price * int64(h.ReservedMinutes) }
@@ -182,12 +184,14 @@ func move(ctx context.Context, tx pgx.Tx, workspace uuid.UUID, available, reserv
 }
 
 const holdColumns = `h.build_id, h.workspace_id, h.api_key, h.price, h.reserved_minutes, h.charged_minutes,
-	h.provider_id, h.reason, h.created_at, h.closed_at, h.first_minutes, h.slice,
-	EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id)`
+	h.provider_id, h.reason, h.created_at, h.closed_at, h.first_minutes, h.slice, h.earned_minutes,
+	EXISTS (SELECT 1 FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id),
+	coalesce((SELECT e.available FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = h.build_id), 0)`
 
 func (h *Hold) columns() []any {
 	return []any{&h.BuildID, &h.WorkspaceID, &h.APIKey, &h.Price, &h.ReservedMinutes, &h.ChargedMinutes,
-		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.FirstMinutes, &h.Slice, &h.Refunded}
+		&h.ProviderID, &h.Reason, &h.CreatedAt, &h.ClosedAt, &h.FirstMinutes, &h.Slice,
+		&h.EarnedMinutes, &h.Refunded, &h.RefundedAmount}
 }
 
 type querier interface {
@@ -374,8 +378,8 @@ func StartedMinutes(d time.Duration) int {
 	return n
 }
 
-// Close ends the hold of a build: without a run the workspace gets everything
-// back, with one all but the charge, and the owner of the Mac earns his share of it.
+// Close ends the hold of a build: without a run the workspace gets everything back that no
+// slice has charged, with one all but the charge, and the owner of the Mac earns his share of it.
 func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, run *Run) (Hold, error) {
 	var out Hold
 	err := l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
@@ -403,16 +407,31 @@ func (l *Ledger) Close(ctx context.Context, build string, workspace uuid.UUID, r
 			return nil, nil
 		}
 
-		minutes, mac := 0, (*uuid.UUID)(nil)
+		// What its slices have charged stays charged, for the Mac that they ran on.
+		minutes, mac, strange := h.EarnedMinutes, h.ProviderID, false
+		if minutes == 0 {
+			mac = nil
+		}
 		if run != nil {
-			minutes, mac = run.minutes(h.ReservedMinutes), &run.ProviderID
+			if mac == nil {
+				mac = &run.ProviderID
+			}
+			if strange = *mac != run.ProviderID; !strange {
+				minutes = max(minutes, run.minutes(h.ReservedMinutes))
+			}
 		}
 		switch {
 		case h.WorkspaceID == workspace && h.ClosedAt == nil:
 			if h, err = end(ctx, tx, *h, minutes, mac, buildGateway, ""); err != nil {
 				return nil, err
 			}
-		case h.WorkspaceID != workspace || h.ChargedMinutes != minutes ||
+			if strange {
+				return &Refusal{Code: OtherContent, Message: "the slices of this build ran on another Mac"},
+					raise(ctx, tx, "close_with_other_numbers", build, fmt.Sprintf(
+						"The slices of build %s ran on Mac %s, but its close named Mac %s. It was charged the %d minutes of its slices and nothing more.",
+						build, mac, run.ProviderID, minutes))
+			}
+		case strange || h.WorkspaceID != workspace || h.ChargedMinutes != minutes ||
 			(h.ProviderID == nil) != (mac == nil) || (mac != nil && *h.ProviderID != *mac):
 			return &Refusal{Code: OtherContent, Message: "the hold of this build was closed with other numbers"},
 				raise(ctx, tx, "close_with_other_numbers", build, fmt.Sprintf(
@@ -449,8 +468,10 @@ func end(ctx context.Context, tx pgx.Tx, h Hold, minutes int, mac *uuid.UUID, wh
 	return find(ctx, tx, h.BuildID)
 }
 
-// Refund gives the whole charge of a build back and takes back what it earned. An open
-// hold it closes with nothing; for a build that cost nothing there is nothing to do.
+// Refund gives the charge of a build back and takes back what it earned, but for the parts
+// that are in a payout already: those stay with the owner of the Mac, and charged. An open
+// hold it closes first, with what its slices have charged; for a build that cost nothing
+// there is nothing to do.
 func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, error) {
 	h, err := find(ctx, l.pool, build)
 	if err != nil {
@@ -463,19 +484,33 @@ func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, erro
 		if h, err = find(ctx, tx, build); err != nil {
 			return nil, err
 		}
-		switch {
-		case h == nil: // a hold of 0 that was just deleted
+		if h == nil { // a hold of 0 that was just deleted
 			return &Refusal{Code: UnknownBuild, Message: "no hold for this build"}, nil
-		case h.ClosedAt == nil:
-			h, err = end(ctx, tx, *h, 0, nil, who, why)
-		case h.ChargedMinutes > 0 && !h.Refunded:
-			if no, err := paidOut(ctx, tx, build); no != nil || err != nil {
-				return no, err
-			}
-			err = post(ctx, tx, entry{h.WorkspaceID, "refund", build, h.Charged(), 0, who, why})
-			h.Refunded = true
 		}
-		return nil, err
+		open := h.ClosedAt == nil
+		if open {
+			if h, err = end(ctx, tx, *h, h.EarnedMinutes, h.ProviderID, who, why); err != nil {
+				return nil, err
+			}
+		}
+		if h.ChargedMinutes == 0 || h.Refunded {
+			return nil, nil
+		}
+		paid, err := paidOut(ctx, tx, build)
+		if err != nil {
+			return nil, err
+		}
+		switch back := h.Charged() - paid; {
+		case back > 0:
+			if err := post(ctx, tx, entry{h.WorkspaceID, "refund", build, back, 0, who, why}); err != nil {
+				return nil, err
+			}
+			h.Refunded, h.RefundedAmount = true, back
+		case !open: // an open hold was closed at least
+			return &Refusal{Code: AlreadyPaidOut, Message: "the owner of the Mac was paid for this build, or is being paid. " +
+				"To help the customer, give him credit"}, nil
+		}
+		return nil, nil
 	})
 	if err != nil {
 		return Hold{}, err

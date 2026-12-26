@@ -147,8 +147,8 @@ func TestPay_TheMakersLimit(t *testing.T) {
 	}
 }
 
-// billing-svc stays away: the phone goes on for a while without anybody being told, and then ends
-// by our fault. What it ran is charged when billing-svc is back.
+// billing-svc stays away: the phone goes on for a day without anybody being told, and then ends by
+// our fault. What it ran is charged when billing-svc is back.
 func TestPay_NoAnswer(t *testing.T) {
 	e := newEnv(t)
 	_, reference := e.link(maker)
@@ -158,18 +158,18 @@ func TestPay_NoAnswer(t *testing.T) {
 	e.credit.Away(true)
 	e.since(order, 8*time.Minute)
 	e.round()
-	e.since(order, 24*time.Minute)
-	e.asked(order, 16*time.Minute)
+	e.since(order, 24*time.Hour+9*time.Minute)
+	e.asked(order, 24*time.Hour+time.Minute)
 	e.round()
 	if a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true}); a.EndsInSeconds != nil || a.State.State == Ended {
-		t.Fatalf("14 minutes after the last paid one: %+v", a)
+		t.Fatalf("a minute less than a day after the last paid one: %+v", a)
 	}
-	e.since(order, 25*time.Minute+30*time.Second)
-	e.asked(order, 18*time.Minute)
+	e.since(order, 24*time.Hour+10*time.Minute+30*time.Second)
+	e.asked(order, 24*time.Hour+3*time.Minute)
 	e.round()
 	e.ended(d, Interrupted)
 	e.credit.Away(false)
-	if h := e.stops(order); h.ChargedMinutes != 26 {
+	if h := e.stops(order); h.ChargedMinutes != 24*60+11 {
 		t.Errorf("the charge once billing-svc is back: %+v", h)
 	}
 }

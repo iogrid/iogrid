@@ -17,16 +17,18 @@ import (
 // the last one is as old as the rhythm, $1. Each payout that came back from this wallet since
 // the last paid one doubles the wait, up to a day, so that a wallet which cannot take GRID does
 // not cost a fee and an alarm every few minutes. The rhythm is only a rhythm: that no build is
-// paid twice is the work of payout_item_once and of the signed attempt.
+// paid twice is the work of payout_item_once and of the signed attempt. So a payout dated in the
+// future, from a time when the clock of the database was ahead, holds nothing up.
 const nextPayout = `NOT EXISTS (
 	SELECT 1 FROM owner_payout p
 	 WHERE p.owner_user_id = w.owner_user_id
 	   AND ((p.paid_at IS NULL AND p.returned_at IS NULL)
-	     OR p.created_at > now() - greatest($1::interval, least(interval '24 hours', $1::interval * power(2, (
+	     OR p.created_at <= clock_timestamp() AND p.created_at > now() - greatest($1::interval, least(interval '24 hours', $1::interval * power(2, (
 	            SELECT least(count(*), 20) FROM owner_payout r
 	             WHERE r.owner_user_id = w.owner_user_id AND r.wallet = w.wallet AND r.returned_at IS NOT NULL
 	               AND r.created_at > coalesce((SELECT max(o.created_at) FROM owner_payout o
-	                                             WHERE o.owner_user_id = w.owner_user_id AND o.paid_at IS NOT NULL), '-infinity')))))))`
+	                                             WHERE o.owner_user_id = w.owner_user_id AND o.paid_at IS NOT NULL
+	                                               AND o.created_at <= clock_timestamp()), '-infinity')))))))`
 
 // makePayouts approves one payout for each owner who has one due. When it fails for one
 // owner, the others still get theirs.
@@ -61,8 +63,8 @@ func (l *Ledger) makePayouts(ctx context.Context) error {
 }
 
 // lookForTooLarge raises an alarm for each build whose share alone is more than an owner gets
-// in a day: a payout takes whole builds, so no day would ever have room for it. The payouts
-// leave it out, and the builds after it are paid.
+// in a day: a payout takes a build, or a part of a phone, whole, so no day would ever have room
+// for it. The payouts leave it out, and the builds after it are paid.
 func (l *Ledger) lookForTooLarge(ctx context.Context) error {
 	_, err := l.pool.Exec(ctx, `
 		INSERT INTO alarm (kind, reference, text)
@@ -99,27 +101,33 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 		if !wallet.Usable || !due {
 			return nil
 		}
+		// payout-svc counts a payout on the day on which it signs it. So it counts here on that day
+		// too, and as long as it is open on every day: what is approved never waits there for a
+		// limit that was not seen here.
 		var today time.Time
 		var own, all int64
 		if err := tx.QueryRow(ctx, `
 			SELECT d.today, coalesce(sum(p.amount) FILTER (WHERE p.owner_user_id = $1), 0)::bigint,
 			       coalesce(sum(p.amount), 0)::bigint
 			  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) d
-			  LEFT JOIN owner_payout p ON p.day = d.today AND p.returned_at IS NULL
+			  LEFT JOIN owner_payout p ON p.returned_at IS NULL AND (p.day = d.today OR p.paid_at IS NULL OR EXISTS (
+			       SELECT 1 FROM payout_attempt a WHERE a.payout_id = p.id AND a.day = d.today AND a.outcome IN ('', 'paid')))
 			 GROUP BY d.today`, owner).Scan(&today, &own, &all); err != nil {
 			return err
 		}
 
 		ownRoom, allRoom := l.limits.PayoutOwnerPerDay-own, l.limits.PayoutAllPerDay-all
 		var builds []string
+		var parts []int
 		var amount, sum int64
 		if err := tx.QueryRow(ctx, `
-			SELECT coalesce(array_agg(build_id) FILTER (WHERE upto <= $3), '{}'),
+			SELECT coalesce(array_agg(build_id ORDER BY upto) FILTER (WHERE upto <= $3), '{}'),
+			       coalesce(array_agg(part ORDER BY upto) FILTER (WHERE upto <= $3), '{}'),
 			       coalesce(sum(amount) FILTER (WHERE upto <= $3), 0)::bigint, coalesce(sum(amount), 0)::bigint
-			  FROM (SELECT build_id, amount, sum(amount) OVER (ORDER BY closed_at, build_id) AS upto
+			  FROM (SELECT build_id, part, amount, sum(amount) OVER (ORDER BY closed_at, build_id, part) AS upto
 			          FROM earning_now
 			         WHERE owner_user_id = $1 AND state = 'payable' AND network = $2 AND amount BETWEEN 1 AND $4) e`,
-			owner, Network, min(ownRoom, allRoom), l.limits.PayoutOwnerPerDay).Scan(&builds, &amount, &sum); err != nil {
+			owner, Network, min(ownRoom, allRoom), l.limits.PayoutOwnerPerDay).Scan(&builds, &parts, &amount, &sum); err != nil {
 			return err
 		}
 		if allRoom < ownRoom && sum > allRoom {
@@ -143,8 +151,10 @@ func (l *Ledger) approve(ctx context.Context, owner uuid.UUID) error {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			INSERT INTO owner_payout_item (payout_id, build_id, amount)
-			SELECT $1, build_id, amount FROM earning WHERE build_id = ANY($2) ORDER BY build_id`, id, builds)
+			INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+			SELECT $1, build_id, part, amount
+			  FROM earning JOIN unnest($2::text[], $3::int[]) AS taken (build_id, part) USING (build_id, part)
+			 ORDER BY build_id, part`, id, builds, parts)
 		return err
 	})
 }
@@ -188,7 +198,7 @@ func (l *Ledger) lookAtPayouts(ctx context.Context) error {
 		     WHERE e.state = 'payable' AND e.network = $2 AND e.amount <= $4
 		       AND e.payable_from < late.since AND w.usable_at < late.since
 		       AND NOT EXISTS (SELECT 1 FROM owner_payout p
-		                        WHERE p.owner_user_id = e.owner_user_id AND p.created_at >= late.since)
+		                        WHERE p.owner_user_id = e.owner_user_id AND p.created_at BETWEEN late.since AND now())
 		     GROUP BY e.owner_user_id HAVING sum(e.amount) >= $3)
 		INSERT INTO alarm (kind, reference, text)
 		SELECT 'owner_waits', ((now() AT TIME ZONE 'UTC')::date)::text,

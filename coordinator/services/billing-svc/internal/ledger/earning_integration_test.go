@@ -46,7 +46,25 @@ func (l *Ledger) payOut(ctx context.Context, owner uuid.UUID, builds ...string) 
 			return err
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO owner_payout_item (payout_id, build_id, amount) SELECT $1, build_id, amount FROM earning WHERE build_id = ANY($2)`, id, builds)
+			INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+			SELECT $1, build_id, part, amount FROM earning WHERE build_id = ANY($2) ORDER BY build_id, part`, id, builds)
+		return err
+	})
+	return id, err
+}
+
+// payOutParts is payOut for some parts of one build.
+func (l *Ledger) payOutParts(ctx context.Context, owner uuid.UUID, build string, parts ...int) (id uuid.UUID, err error) {
+	err = pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO owner_payout (owner_user_id, day, wallet, amount, network)
+			SELECT $1, '2000-01-01'::date + (SELECT count(*)::int FROM owner_payout), 'a wallet', sum(amount), 'devnet'
+			  FROM earning WHERE build_id = $2 AND part = ANY($3) RETURNING id`, owner, build, parts).Scan(&id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO owner_payout_item (payout_id, build_id, part, amount)
+			SELECT $1, build_id, part, amount FROM earning WHERE build_id = $2 AND part = ANY($3) ORDER BY part`, id, build, parts)
 		return err
 	})
 	return id, err
@@ -333,7 +351,7 @@ func TestARefundByTheVersionBefore(t *testing.T) {
 	// In a payout the build keeps its earning, and the customer his charge.
 	b2 := l.charged(t, ws, mac, owner, 10*time.Minute)
 	l.approved(t, owner, b2)
-	if err := refund(b2); err == nil || !strings.Contains(err.Error(), "it is in a payout") {
+	if err := refund(b2); err == nil || !strings.Contains(err.Error(), "not what its owner gives up") {
 		t.Errorf("the refund of a build that is in a payout: %v", err)
 	}
 	l.has(t, ws, 990, 0)
@@ -541,14 +559,17 @@ func TestTheBooks(t *testing.T) {
 	l.exec(t, `DELETE FROM earning WHERE build_id = $1`, lost)
 	l.exec(t, `UPDATE earning SET charged = charged * 2 WHERE build_id = $1`, changed)
 	l.exec(t, `UPDATE owner_payout SET amount = amount + 1 WHERE id = $1`, id)
+	l.extend(t, l.phone(t, ws), ws, 1, 20, 20)
+	l.exec(t, `UPDATE credit_account SET available = available + 1 WHERE workspace_id = $1`, ws)
 	for range 2 {
-		if n := found(); n != 3 {
-			t.Errorf("%d alarms, want 3", n)
+		if n := found(); n != 4 {
+			t.Errorf("%d alarms, want 4", n)
 		}
 	}
 	// Put right again, for the look that ends every test.
 	l.exec(t, `UPDATE earning SET charged = charged / 2 WHERE build_id = $1`, changed)
 	l.exec(t, `UPDATE owner_payout SET amount = amount - 1 WHERE id = $1`, id)
+	l.exec(t, `UPDATE credit_account SET available = available - 1 WHERE workspace_id = $1`, ws)
 	guards("ENABLE")
 	l.closed(t, lost, ws, ranFor(time.Minute, mac, owner, uuid.New()))
 	l.exec(t, `DELETE FROM alarm`)

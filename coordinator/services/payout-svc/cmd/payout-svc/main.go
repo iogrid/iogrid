@@ -12,8 +12,8 @@
 //	                         the main network is refused
 //	WEB_BASE_URL             our web address, the same as in billing-svc: an owner signs for his
 //	                         wallet with its name in the text
-//	IOGRID_PAYOUT_OWNER_PER_DAY  GRID for one owner (1000)
-//	IOGRID_PAYOUT_ALL_PER_DAY    GRID for all together (10000)
+//	IOGRID_PAYOUT_OWNER_PER_DAY  GRID for one owner (5000)
+//	IOGRID_PAYOUT_ALL_PER_DAY    GRID for all together (50000)
 package main
 
 import (

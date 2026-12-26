@@ -15,8 +15,11 @@ import (
 func TestEncode_WhatTheChargeNeedsSurvives(t *testing.T) {
 	due, done := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC)
 	hold := builds.Hold{
-		Open:   true,
-		Hold:   credit.Hold{Price: credit.Grid / 2, Reserved: 5 * credit.Grid, ReservedMinutes: 10, Charged: credit.Grid, ChargedMinutes: 2},
+		Open: true,
+		Hold: credit.Hold{
+			Price: credit.Grid / 2, Reserved: 5 * credit.Grid, ReservedMinutes: 10, Charged: credit.Grid, ChargedMinutes: 2,
+			EarnedMinutes: 1, RefundedAmount: credit.Grid / 4,
+		},
 		APIKey: "key-1", AskedAt: due, End: builds.EndCharged,
 		Slice: 3, NoAnswerSince: &due, Refused: credit.Insufficient, AwaySeconds: new(90), Owner: "owner-1",
 	}
