@@ -188,9 +188,11 @@ already it opens nothing and asks nothing.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
    `Mac-signed.tar.gz` beside it. Start `mac-release.yml` with the version and the step
-   `package`: it adds `iogrid-unsigned.pkg`. The signing service puts `iogrid-signed.pkg` beside
+   `package`: it adds `iogrid-unsigned.pkg` and, beside it, `iogrid-unsigned.pkg.order` with the
+   commit and the sums of what is in it. The signing service puts `iogrid-signed.pkg` beside
    it. Start it again with the step `publish`: it checks that file, installs it, and publishes
-   it as `iogrid.pkg`.
+   it as `iogrid.pkg`. Both steps are red without the variable `APPLE_TEAM_ID` of the repository,
+   the team at Apple that has to have signed it.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
 `https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in

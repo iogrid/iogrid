@@ -51,6 +51,13 @@ program -> browser: https://iogrid.org/connect#connected
   command.
 - The command stays, as the second way on a Mac and the only one on Linux. Its code is the
   owner's own, counts once and for 30 minutes.
+- **The account is the one on the page.** The page sends the address that it has shown, and
+  the server gives no token when somebody has signed in with another one since. The token
+  carries a hint of the address (`al…@example.com`), covered by the hash that the server has of
+  it, so the Mac can say whose it is and no server keeps anything new.
+- **A Mac that says it is connected may not be, or not here.** The page looks whether it is
+  among the machines of whoever is signed in. If not, it goes the way of a new Mac, with a
+  token. The server takes a removed one back, and refuses one that is in another account.
 
 **Two switches, iPhone and Android, both off.** They take very different things of a Mac: 50
 to 85 GB against 8 GB. Each one says what it needs, takes and pays. What a Mac can never do is
@@ -65,8 +72,8 @@ it: on only at the machine (`iogridd configure --share-connection yes`), and off
 also for what is open. The page cannot send it, so no page can switch it on. The program already
 understands `connection` in an order to switch off; no service sends that word yet.
 
-**On only at the Mac, off from everywhere.** The switches come with the secret, so whoever sits
-at the Mac has set them. No server of ours can switch anything on, and a stolen account
+**On only at the Mac, off from everywhere.** The switches come with the secret, so they were
+set at the Mac, by its owner or by a program in his account there (see "What is left"). No server of ours can switch anything on, and a stolen account
 cannot either. That is why a fresh sign-in is not asked for. Later the owner changes them at
 the Mac with the same page (the icon says "Choose what this Mac does for others"). Switching
 off needs no Mac: "Your machines" shows both, and "Switch off" works on any device. The worst
@@ -100,21 +107,33 @@ counts down after Connect, with what the Mac says to the server once a minute.
 | Attack | What happens |
 |---|---|
 | A stranger sends a customer the link of HIS Mac, and the customer presses Connect | His browser goes to his own computer. Nobody waits there with that secret, so nothing is connected and the stranger gets nothing. The token runs out |
-| A website sends the browser to `127.0.0.1` with a token of its own account, to get the Mac | It does not know the secret: 256 bits, once, 30 minutes |
+| A website sends the browser to `127.0.0.1` with a token of its own account, to get the Mac | It does not know the secret: 244 random bits, once, 30 minutes |
 | A website asks the port with a script, or lets its own name lead there | The program answers only to the host `127.0.0.1:7777`, takes a POST only from its own page, and lets no page put it into a frame |
+| The link is opened on a telephone or another computer, where anything may listen on that port | The page connects only in a browser on a Mac. Elsewhere it says "Open this on the Mac itself" and asks for no token |
+| Whoever breaks into the account of the service wants to run a program as the owner, over the icon | The icon and `iogridd connect` open only `https://iogrid.org/connect#`, whatever the service answers |
 | Text in a link ("call this number") | The link has numbers and the name of the Mac, cut to 64 letters. Every sentence is the page's own |
 | Another person with an account on the same Mac | Only an administrator, or who has installed it, gets an address; the kernel says who asks. The secret is on no command line and in no log |
 | Whoever breaks into the account of the service wants root | The socket of the root service takes one of three words: two fetch the same files with the same checksums, and one deletes that folder |
 | Somebody with the owner's account, or one of our servers, wants to let programs run on his Mac | There is no such order. They can switch off, and then the Mac earns nothing until its owner is there |
 
-What is left: whoever controls our website could draw the switches wrongly while an owner has
-them open at his Mac.
+What is left:
+
+- Whoever controls our website could draw the switches wrongly while an owner has them open at
+  his Mac.
+- A program that runs in the OWNER's account on his Mac is, for macOS, the owner. It can ask for
+  the address too, and with it switch something on, or connect a Mac that is in no account yet to
+  somebody else. Therefore the icon always shows the account and what is on, and says "Changed"
+  beside itself until the owner has looked.
+- On a Mac where ioGrid does not run, another program can listen on that port. If its owner
+  opens a stranger's link there and presses Connect, it gets a token, and with that somebody can
+  add a machine of his own to the owner's account. The owner sees it under "Your machines", and
+  private work needs a machine that he has had checked.
 
 ### Who keeps what
 
 | Who | What |
 |---|---|
-| The Mac | the owner's yes for each switch, in its own settings; the secret in memory only |
+| The Mac | the owner's yes for each switch, in its own settings; the hint of the account; the hash of the secret and its end, in the closed folder of the service, so that a new start of the program in between costs nothing |
 | `providers-svc` | the hash of the pairing token, as before |
 | `workloads-svc` | in the row of the Mac: the number of the last order to switch off, what it was about, and the last one that the Mac has done. Also whether the Mac waits for a new start |
 | The browser | the secret and the facts of the Mac, until it is connected, at most 30 minutes |
