@@ -209,7 +209,7 @@ test("a second person in the same browser sees nothing of the first", async () =
 
   const own = await signIn(page.context(), SECOND);
   await own.goto(keysPage());
-  await expect(own.getByText("No keys yet")).toBeVisible();
+  await expect(own.getByText("No key yet")).toBeVisible();
   await own.goto(keysPage(first.workspace));
   await expect(own.getByText("This workspace is not one of yours")).toBeVisible();
   const ws = await workspace(own);

@@ -34,8 +34,11 @@ const build = (part: Partial<Ordered> = {}): Ordered => ({
 });
 const app: PhoneApp = { build_id: NOTES, artifact: "Notes.apk", platform: "android", built_at: "2026-12-20T10:12:00Z" };
 
+const key = (label: string) => ({ id: KEY, workspace_id: WORKSPACE, label, prefix: "iog_…-key", created_at: "2026-12-27T10:00:00Z" });
+
 let builds: Ordered[];
-let keys: { id: { value: string }; label: string; prefix: string; createdAt: string }[];
+// As in handlers/apikeys.go of gateway-bff.
+let keys: { id: string; workspace_id: string; label: string; prefix: string; created_at: string }[];
 let refused: Record<string, [number, string]>;
 let asked: { call: string; body?: unknown }[];
 
@@ -52,7 +55,7 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
     case "GET /api-keys":
       return Response.json({ keys });
     case "POST /api-keys": {
-      const made = { id: { value: KEY }, label: body.label, prefix: "iog_ab", createdAt: "2026-12-27T10:00:00Z" };
+      const made = key(body.label);
       keys = [...keys, made];
       return Response.json({ ...made, plaintext: "iog_ab-the-whole-key" }, { status: 201 });
     }
@@ -181,13 +184,13 @@ describe("keys", () => {
     await press("Copy", once);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("iog_ab-the-whole-key");
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("the-whole-key");
-    expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent(/my computerMade on .*2026.*\. It begins with iog_ab\./);
+    expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent(/my computeriog_…-key, made on .*2026/);
     await press("I have it", once);
     expect(screen.queryByText("iog_ab-the-whole-key")).toBeNull();
   });
 
   it("ends one only after a question, and a double press is no answer", async () => {
-    keys = [{ id: { value: KEY }, label: "my computer", prefix: "iog_ab", createdAt: "2026-12-27T10:00:00Z" }];
+    keys = [key("my computer")];
     render(<Builds />);
     fireEvent.click(await screen.findByRole("button", { name: "End it my computer" }));
     const sheet = screen.getByRole("dialog", { name: "End the key “my computer”?" });

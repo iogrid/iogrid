@@ -78,7 +78,7 @@ async function goOn(page: Page) {
 /** Somebody is signed in, on the page where he wanted to go, and nothing was wrong on the way. */
 async function isIn(page: Page, email: string) {
   await expect(page).toHaveURL(`${grid.webUrl}/builds`);
-  await expect(page.getByLabel("Label")).toBeVisible();
+  await expect(page.getByLabel("What is the new key for?")).toBeVisible();
   expect(issuers.problems).toEqual([]);
   const user = await session(page);
   expect(user.email).toBe(email);

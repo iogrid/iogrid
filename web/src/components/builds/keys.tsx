@@ -7,7 +7,6 @@ import type { Route } from "next";
 import { Once } from "@/components/once";
 import { Button, ButtonLink, CodeLine, Details, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { browserApi } from "@/lib/api";
-import { protoTimestampToMillis } from "@/lib/format";
 import { why } from "@/lib/phones";
 import type { APIKey, ListAPIKeysResponse } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
@@ -15,10 +14,7 @@ import { useWorkspaceLink } from "@/lib/use-workspace";
 
 const PLACE = "/api/v1/customer/api-keys";
 
-const madeOn = ({ createdAt }: APIKey) => {
-  const at = protoTimestampToMillis(createdAt);
-  return at ? `Made on ${new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}. ` : "";
-};
+const madeOn = ({ prefix, created_at }: APIKey) => `${prefix}, made on ${new Date(created_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
 
 /** The keys with which a program is signed in for this workspace. Each is shown once, and ended after a question. */
 export function Keys({ workspace }: { workspace: string }) {
@@ -49,12 +45,11 @@ export function Keys({ workspace }: { workspace: string }) {
     setBusy(undefined);
   };
   const end = async (k: APIKey) => {
-    const id = k.id?.value ?? "";
     setAsks(undefined);
-    setBusy(id);
+    setBusy(k.id);
     try {
-      await browserApi().del(`${PLACE}/${id}?${new URLSearchParams({ workspace_id: workspace })}`);
-      if (made?.id?.value === id) setMade(undefined);
+      await browserApi().del(`${PLACE}/${k.id}?${new URLSearchParams({ workspace_id: workspace })}`);
+      if (made?.id === k.id) setMade(undefined);
       say(`The key “${k.label}” is ended.`);
     } catch (e) {
       say(`The key is not ended. ${why(e)}`);
@@ -68,10 +63,7 @@ export function Keys({ workspace }: { workspace: string }) {
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
         A key signs in a program instead of you. Those that you make here are for the program of the VPN, which some people test. A key that orders builds comes from us:{" "}
-        <Link className="txt" href={"/help" as Route}>
-          write to us
-        </Link>
-        .
+        <Link href={"/help" as Route}>write to us</Link>.
       </p>
       {!value ? (
         <p role={failed ? "alert" : "status"} className="soft">
@@ -85,8 +77,8 @@ export function Keys({ workspace }: { workspace: string }) {
         <div data-testid="api-keys-list">
           <Rows label="Keys">
             {keys.map((k) => (
-              <Row key={k.id?.value} title={k.label || "Without a name"} more={`${madeOn(k)}It begins with ${k.prefix}.`}>
-                <Button small look="line" about={k.label} busy={busy === k.id?.value} onClick={() => setAsks(k)}>
+              <Row key={k.id} title={k.label || "Without a name"} more={madeOn(k)}>
+                <Button small look="line" about={k.label} busy={busy === k.id} onClick={() => setAsks(k)}>
                   End it
                 </Button>
               </Row>
@@ -108,7 +100,7 @@ export function Keys({ workspace }: { workspace: string }) {
         </div>
       ) : null}
       <form
-        style={{ marginTop: 24, maxWidth: "28rem" }}
+        style={{ margin: "24px 0 32px", maxWidth: "28rem" }}
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) void make();
