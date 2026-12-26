@@ -240,6 +240,25 @@ impl Test {
         (said.step, said.why)
     }
 
+    /// The change to 0.1.8 takes longer than a proof may, because nobody can say how it is. Then
+    /// our service answers it.
+    fn waits_for_its_proof(&self) {
+        let (meanwhile, end) = std::thread::scope(|scope| {
+            let job = scope.spawn(|| self.step("install 0.1.8"));
+            let begun = Instant::now();
+            while self.runs() != "0.1.8" && begun.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            let meanwhile = (self.runs(), self.said().unwrap().step);
+            let reached = "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}";
+            self.put("answer", reached);
+            (meanwhile, job.join().unwrap())
+        });
+        assert_eq!(meanwhile, ("0.1.8".into(), Step::Installing));
+        assert_eq!(end, (Step::Done, String::new()));
+    }
+
     fn runs(&self) -> String {
         let answer = self.read("answer");
         let program: Option<Program> = serde_json::from_str(&answer).ok();
@@ -444,17 +463,7 @@ fn one_that_does_not_reach_our_service_goes_unless_nobody_does() {
     test.release("0.1.8", "0.1.8", mute, &ours());
     test.wish("fetch 0.1.8");
     fs::remove_file(test.path("line")).unwrap();
-    std::thread::scope(|scope| {
-        let waits = scope.spawn(|| test.step("install 0.1.8"));
-        std::thread::sleep(Duration::from_secs(2));
-        assert_eq!(test.runs(), "0.1.8");
-        assert_eq!(test.said().unwrap().step, Step::Installing);
-        test.put(
-            "answer",
-            "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}",
-        );
-        assert_eq!(waits.join().unwrap().0, Step::Done);
-    });
+    test.waits_for_its_proof();
 }
 
 /// Our database is away: the program hears that, and root's question, which needs none, does not.
@@ -464,16 +473,7 @@ fn a_service_that_cannot_answer_now_does_not_count_against_it() {
     let says = "{\"version\":\"0.1.8\",\"reached\":false,\"up\":70,\"away\":true}";
     test.release("0.1.8", "0.1.8", says, &ours());
     test.wish("fetch 0.1.8");
-    std::thread::scope(|scope| {
-        let waits = scope.spawn(|| test.step("install 0.1.8"));
-        std::thread::sleep(Duration::from_secs(2));
-        test.put(
-            "answer",
-            "{\"version\":\"0.1.8\",\"reached\":true,\"up\":900}",
-        );
-        assert_eq!(waits.join().unwrap(), (Step::Done, String::new()));
-    });
-    assert_eq!(test.runs(), "0.1.8");
+    test.waits_for_its_proof();
 }
 
 #[test]
