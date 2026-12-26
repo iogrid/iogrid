@@ -330,7 +330,7 @@ func (l *Ledger) Close(ctx context.Context, build, workspace string, run *credit
 		var minutes int
 		var provider string
 		if run != nil {
-			minutes = min(max(int((run.Finished.Sub(run.Started)+time.Minute-1)/time.Minute), 1), h.ReservedMinutes)
+			minutes = min(max(int((run.Finished.Sub(run.Started)-time.Duration(run.IdleSeconds)*time.Second+time.Minute-1)/time.Minute), 1), h.ReservedMinutes)
 			provider = run.ProviderID
 		}
 		if !h.Open {

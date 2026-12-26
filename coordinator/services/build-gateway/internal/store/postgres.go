@@ -421,6 +421,7 @@ type persistedHold struct {
 	Slice         int        `json:"slice,omitempty"`
 	NoAnswerSince *time.Time `json:"no_answer_since,omitempty"`
 	Refused       string     `json:"refused,omitempty"`
+	AwaySeconds   *int       `json:"away_seconds,omitempty"`
 
 	Owner string `json:"owner,omitempty"`
 }

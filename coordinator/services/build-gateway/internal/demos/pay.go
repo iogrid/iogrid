@@ -71,7 +71,7 @@ SELECT d.id, d.workspace_id, d.order_id, d.ends_at, d.ends_why, l.max_minutes
 			why = NoCredit
 		}
 		if p.MaxMinutes != nil {
-			limit := b.StartedAt.Add(time.Duration(*p.MaxMinutes)*time.Minute - toEnd)
+			limit := b.StartedAt.Add(time.Duration(*p.MaxMinutes)*time.Minute - toEnd + quota.Away)
 			left := time.Until(limit)
 			if left <= 0 {
 				return s.end(ctx, p.ID, TimeOver)

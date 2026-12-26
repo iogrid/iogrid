@@ -79,6 +79,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.sql(`TRUNCATE build_gateway_builds, build_gateway_files, build_gateway_demo_links CASCADE`)
+	e.builds.NoLine(e.pod().Away)
 	return e
 }
 

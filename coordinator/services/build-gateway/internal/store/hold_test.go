@@ -18,7 +18,7 @@ func TestEncode_WhatTheChargeNeedsSurvives(t *testing.T) {
 		Open:   true,
 		Hold:   credit.Hold{Price: credit.Grid / 2, Reserved: 5 * credit.Grid, ReservedMinutes: 10, Charged: credit.Grid, ChargedMinutes: 2},
 		APIKey: "key-1", AskedAt: due, End: builds.EndCharged,
-		Slice: 3, NoAnswerSince: &due, Refused: credit.Insufficient, Owner: "owner-1",
+		Slice: 3, NoAnswerSince: &due, Refused: credit.Insufficient, AwaySeconds: new(90), Owner: "owner-1",
 	}
 	for v, i := reflect.ValueOf(hold), 0; i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {

@@ -85,6 +85,13 @@ func TestRequests(t *testing.T) {
 			asked{"POST", path + "/close", map[string]any{"workspace_id": workspace, "provider_id": mac,
 				"started_at": "2026-12-26T09:00:00Z", "finished_at": "2026-12-26T09:01:30Z"}},
 		},
+		"charge without the time that nobody could use it": {
+			func(c *credit.Client) (*credit.Hold, error) {
+				return c.Close(context.Background(), build, workspace, &credit.Run{Started: start, Finished: start.Add(90 * time.Second), IdleSeconds: 40, ProviderID: mac})
+			}, aHold,
+			asked{"POST", path + "/close", map[string]any{"workspace_id": workspace, "provider_id": mac, "idle_seconds": 40.,
+				"started_at": "2026-12-26T09:00:00Z", "finished_at": "2026-12-26T09:01:30Z"}},
+		},
 		"good": {
 			func(c *credit.Client) (*credit.Hold, error) {
 				why, err := c.Good(context.Background(), build)

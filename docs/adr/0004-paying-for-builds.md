@@ -87,6 +87,11 @@ the slice is never visible as a limit.
 - **No answer:** the phone goes on for 15 minutes beyond what is reserved, longer than a release with its way back or a failover of the
   database. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so what is at risk is 7.5 GRID.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
+- **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
+  nobody can use it then. That time costs nothing. `build-gateway` takes it off in one place: no slice is asked for it, `no_credit` and
+  `max_minutes` come so much later, and the balance does not show it as used. At the end its seconds are counted once and stored, and
+  `close` says them as `idle_seconds`. `billing-svc` takes them off before it counts the started minutes, at least one. So a repeated
+  `close` says the same, also when more is known about the lines by then.
 - *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
 | What goes wrong | What happens |
@@ -99,7 +104,8 @@ the slice is never visible as a limit.
 
 ### 5. What is charged
 
-The started minutes from `running` to the final status, at least one, never more than reserved. **`timeout_secs` limits
+The started minutes from `running` to the final status, for a phone without the time in which it had no line, at least one, never
+more than reserved. **`timeout_secs` limits
 exactly this time**, source and results included (#887).
 
 | How the build ends | The customer pays |

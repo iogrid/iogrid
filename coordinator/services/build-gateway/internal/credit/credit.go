@@ -103,7 +103,9 @@ type Hold struct {
 // workloads-svc.
 type Run struct {
 	Started, Finished time.Time
-	ProviderID        string
+	// IdleSeconds of that time are not charged: nobody could use what ran.
+	IdleSeconds int
+	ProviderID  string
 	// OwnerID is the user whose Mac it is, OrderedBy the one who ordered: the first earns from
 	// the charge, unless both are the same. Either is empty while nobody knows it.
 	OwnerID, OrderedBy string
@@ -185,6 +187,9 @@ func (c *Client) Close(ctx context.Context, buildID, workspaceID string, run *Ru
 	in := map[string]any{"workspace_id": workspaceID}
 	if run != nil {
 		in["started_at"], in["finished_at"], in["provider_id"] = run.Started, run.Finished, run.ProviderID
+		if run.IdleSeconds != 0 {
+			in["idle_seconds"] = run.IdleSeconds
+		}
 		for name, id := range map[string]string{"owner_user_id": run.OwnerID, "ordered_by": run.OrderedBy} {
 			// A user of the settings has no UUID, and so no earnings and no name in the ledger.
 			if u, err := uuid.Parse(id); err == nil && u != uuid.Nil {

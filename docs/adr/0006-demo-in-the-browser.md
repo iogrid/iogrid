@@ -499,8 +499,8 @@ stability: what runs goes on without the service that starts it; retries with ba
   (NULL: it is away). It begins with the last sign of the machine, not when somebody noticed, and ends with its next `hello`, or with the demo. While the visitor has
   the direct way nothing is counted, since he uses the phone. The pod says each gap until it has an answer (**at-least-once, idempotent by its beginning**), so an outage of
   `build-gateway` loses none. Between two pods nobody can say it: there `build-gateway` opens the gap, when a pod gives the phone away, or from the last renewal of one that is gone.
-  In doubt a gap is a few seconds too long and never too short. For one demo the seconds are `SUM(COALESCE(back_at, now()) - lost_at)`. Here it is only written down;
-  leaving it out of the bill is up to whoever counts the minutes.
+  In doubt a gap is a few seconds too long and never too short. Where two of them lie over each other the time counts once.
+  What this time does to the bill: [ADR 0004](./0004-paying-for-builds.md), "Without a line".
 - **A pod that stops** tells its machines to connect again and gives its phones away, all at once. So it stops within seconds and has five minutes, not seven
   days (`DEMO_GATEWAY_STOP_MINUTES`). It needs them when `build-gateway` is away in that moment: nobody else could take the phones, so they stay. When the five
   minutes are over too, the machines go on trying by themselves, and get in when `build-gateway` is back.

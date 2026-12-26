@@ -345,6 +345,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_gaps (
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_open ON build_gateway_demos (created_at) WHERE status <> 'ended' OR NOT order_done;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_link ON build_gateway_demos (link_id);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_order ON build_gateway_demos (order_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_created ON build_gateway_demos (created_at);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demos (picture_at) WHERE picture_at IS NOT NULL;
 `)

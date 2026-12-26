@@ -154,7 +154,8 @@ is used up: `GET /v1/builds/credit` shows what is left, and the page says so abo
 
 **When a connection breaks, the phone runs on,** with everything in it. The page says that it is being restored, and takes no touch until then. An update
 of our service is a still picture for a moment. When the Mac has lost its internet connection, for example because a router starts anew, the phone comes back
-by itself as soon as the connection does. After two minutes the page says so, and has a button to end the demo. Whoever ends it then reads that it has not ended
+by itself as soon as the connection does. You do not pay for the time in between, and `max_minutes`
+does not count it. After two minutes the page says so, and has a button to end the demo. Whoever ends it then reads that it has not ended
 yet, and it does as soon as we reach the Mac or have written it down. What does end a phone: its Mac is switched off, or was without internet for 15 minutes.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
@@ -169,7 +170,8 @@ A simulated iPhone has no camera, no push messages, no VPN and no phone calls.
 | the app, packed | 250 MB |
 
 A demo runs as a build of your workspace: it is in `GET /v1/builds`, its minutes count like
-those of a build, and its log is yours to read. You pay from the begin on the Mac to the end.
+those of a build, and its log is yours to read. You pay from the begin on the Mac to the end, without the time in
+which its connection was broken.
 When you have set a number of starts, one is given back when no Mac was free or our service was interrupted before the first picture. Any
 other start counts, also when the visitor only waited or the app did not start. The results of the build are kept as long as a link to it
 works, and count into [what we keep for you](./submit-ios-build.md#limits) until then: end a link that you do not need any more.

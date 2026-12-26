@@ -255,3 +255,74 @@ func TestHTTP_TheMakersLimit(t *testing.T) {
 		t.Errorf("after it was taken back the list says %v", n)
 	}
 }
+
+// gap writes down that the phone had no line from the first to the second time ago, 0 for now and still.
+func (e *env) gap(d *Started, from, to time.Duration) {
+	e.t.Helper()
+	e.sql(`INSERT INTO build_gateway_demo_gaps (demo_id, lost_at, back_at) VALUES ($1, now() - $2::interval, CASE WHEN $3::interval > '0' THEN now() - $3::interval END)`, d.ID, from, to)
+}
+
+// Of two gaps that lie over each other the time counts once, and only what lies between the two moments.
+func TestAway(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	d := e.start(reference)
+	e.running(d)
+	e.gap(d, 4*time.Hour, 2*time.Hour+50*time.Minute) // ten minutes of it
+	e.gap(d, 2*time.Hour, time.Hour)
+	e.gap(d, 90*time.Minute, 30*time.Minute) // half an hour more
+	e.gap(d, 25*time.Minute, 24*time.Minute)
+	e.gap(d, 80*time.Second, 0) // it is away now
+	for name, c := range map[string]struct {
+		order    string
+		from, to time.Duration
+		want     time.Duration
+	}{
+		"all":        {e.order(d.ID), 3 * time.Hour, 0, 102*time.Minute + 20*time.Second},
+		"until then": {e.order(d.ID), 3 * time.Hour, 45 * time.Minute, 85 * time.Minute},
+		"in between": {e.order(d.ID), 24 * time.Minute, 2 * time.Minute, 0},
+		"no time":    {e.order(d.ID), time.Hour, 2 * time.Hour, 0},
+		"no phone":   {"of nobody", 3 * time.Hour, 0, 0},
+	} {
+		if away, err := e.pod().Away(bg, c.order, before(c.from), before(c.to)); err != nil || (away-c.want).Abs() > 3*time.Second {
+			t.Errorf("%s: %s, %v, want %s", name, away, err, c.want)
+		}
+	}
+}
+
+// Who pays for a phone does not pay for the time in which nobody could use it. So that time brings no end nearer, also
+// not the one by what a phone may cost its maker at most.
+func TestPay_NotForTheTimeWithoutALine(t *testing.T) {
+	e := newEnv(t)
+	app := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")).ID
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", OwnLimits{MaxMinutes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	e.credit.Grant(maker, 12*credittest.Price)
+	_, reference, _ := strings.Cut(l.URL, "#")
+	d := e.start(reference)
+	epoch := e.running(d)
+	order := e.order(d.ID)
+	told := func() *HoldAnswer {
+		return e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+	}
+	e.gap(d, 100*time.Minute, 5*time.Minute)
+	e.since(order, 103*time.Minute) // so it was there for 8 of them
+	e.round()
+	if a := told(); a.State.State == Ended || a.EndsInSeconds != nil {
+		t.Fatalf("after 8 minutes that he could use: %+v", a)
+	}
+	e.since(order, 104*time.Minute+20*time.Second)
+	e.round()
+	if a := told(); a.EndsInSeconds == nil || *a.EndsInSeconds < 15 || *a.EndsInSeconds > 30 || a.EndsWhy != TimeOver {
+		t.Fatalf("40 seconds before the end: %+v", a)
+	}
+	e.since(order, 104*time.Minute+50*time.Second)
+	e.round()
+	e.ended(d, TimeOver)
+	if h := e.stops(order); h.ChargedMinutes != 10 || h.Changes != 2 {
+		t.Errorf("a phone of ten minutes at most: %+v", h)
+	}
+}

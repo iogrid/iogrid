@@ -184,11 +184,18 @@ type Service struct {
 	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
 	leases      leases
 	notAnew     func(ctx context.Context, id string) (bool, error)
+	noLine      func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)
 }
 
 // NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be
 // set before the first request.
 func (s *Service) NotAnew(used func(ctx context.Context, id string) (bool, error)) { s.notAnew = used }
+
+// NoLine is for phones, which run on when their machine has no line: how much of the time between two moments that was.
+// Who pays for a phone does not pay for it. It has to be set before the first request, too.
+func (s *Service) NoLine(lost func(ctx context.Context, id string, from, to time.Time) (time.Duration, error)) {
+	s.noLine = lost
+}
 
 // Options bundles dependencies for NewService.
 type Options struct {

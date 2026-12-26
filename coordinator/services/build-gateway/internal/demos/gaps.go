@@ -8,12 +8,26 @@ import (
 )
 
 // Gap is a time in which nobody could use a phone, because the line of its machine was broken. Its maker pays
-// for a phone, and not for this time. Here it is only written down: whoever counts the minutes of a demo
-// leaves out what lies between lost_at and back_at of its rows in build_gateway_demo_gaps.
+// for a phone, and not for this time: see Away.
 type Gap struct {
 	From time.Time `json:"from"`
 	// Until is nil as long as the machine is away.
 	Until *time.Time `json:"until,omitempty"`
+}
+
+// Away is how much of the time between two moments the phone with this order had no line (builds.Service.NoLine). A gap
+// without an end lasts until the second one, and where two of them lie over each other the time counts once.
+func (s *Service) Away(ctx context.Context, order string, from, to time.Time) (time.Duration, error) {
+	if !from.Before(to) {
+		return 0, nil
+	}
+	var seconds float64
+	err := s.pool.QueryRow(ctx, `
+SELECT COALESCE(SUM(EXTRACT(EPOCH FROM upper(away) - lower(away))), 0)::float8
+  FROM unnest((SELECT range_agg(tstzrange(GREATEST(g.lost_at, $2), LEAST(COALESCE(g.back_at, $3), $3)))
+                 FROM build_gateway_demo_gaps g JOIN build_gateway_demos d ON d.id = g.demo_id
+                WHERE d.order_id = $1 AND g.lost_at < $3 AND COALESCE(g.back_at, $3) > $2)) AS away`, order, from, to).Scan(&seconds)
+	return time.Duration(seconds * float64(time.Second)), err
 }
 
 // writeGaps takes down what a pod of demo-gateway says. It says each gap until it has an answer, so the same one
