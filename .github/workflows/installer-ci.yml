@@ -15,6 +15,7 @@ on:
       - "web/public/install/**"
       - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
+      - ".github/workflows/mac-release.yml"
   pull_request:
     paths:
       - "installer/**"
@@ -22,6 +23,7 @@ on:
       - "web/public/install/**"
       - "coordinator/services/providers-svc/**"
       - ".github/workflows/installer-ci.yml"
+      - ".github/workflows/mac-release.yml"
   workflow_dispatch: {}
 
 concurrency:
@@ -81,6 +83,11 @@ jobs:
 
       - name: And only the package that was sent
         run: installer/test/same_package.py
+
+      - name: And only what Apple has accepted gets out
+        run: |
+          python3 -m pip install --quiet pyyaml==6.0.2
+          installer/test/signed.py
 
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
