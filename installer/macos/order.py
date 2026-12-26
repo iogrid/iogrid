@@ -12,6 +12,13 @@ import xml.etree.ElementTree as xml
 from pathlib import Path
 
 
+def script_of(distribution):
+    """The text between <script> and </script> as XML reads it, so without the CDATA around it and
+    with LF at the end of each line, and trimmed."""
+    (script,) = xml.parse(distribution).getroot().iter("script")
+    return script.text.strip().encode()
+
+
 def main(package, scripts, pages, distribution):
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
     print("commit", commit.strip())
@@ -23,10 +30,8 @@ def main(package, scripts, pages, distribution):
     for folder, name in ((scripts, "scripts"), (pages, "pages")):
         for file in sorted(Path(folder).iterdir()):
             line(f"{name}/{file.name}", file.read_bytes())
-    (script,) = xml.parse(distribution).getroot().iter("script")
-    # The text between <script> and </script> as XML reads it, so without the CDATA around it and
-    # with LF at the end of each line, and trimmed.
-    line("Distribution.js", script.text.strip().encode())
+    line("Distribution.js", script_of(distribution))
 
 
-main(*sys.argv[1:])
+if __name__ == "__main__":
+    main(*sys.argv[1:])
