@@ -800,8 +800,8 @@ func TestData_OverBeforeItBegan(t *testing.T) {
 	m.fetch().must(t, "fetch", 401, "bad_key")
 }
 
-// Whatever ends the visit, the data is saved: an operator switches all phones off, the relay is lost, the credit is used up,
-// billing-svc is away for longer than we wait.
+// Whatever ends the visit, the data is saved: an operator switches all phones off, the credit is used up, billing-svc is away
+// for longer than we wait.
 func TestData_EveryEndSaves(t *testing.T) {
 	e := newEnv(t)
 	base := e.serve(e.pod())
@@ -821,18 +821,6 @@ func TestData_EveryEndSaves(t *testing.T) {
 	}
 	m.gone()
 	e.off = false
-
-	m = e.opened(p, base, Choice{})
-	e.sql(`UPDATE build_gateway_demos SET device_at = now(), lease_until = now() - interval '1 second' WHERE id = $1`, m.demo.ID)
-	if m.cancelled() {
-		t.Error("the relay is gone, and so is the machine")
-	}
-	if now := e.get(p); now.State != Saving || now.Last.Reason != demos.Interrupted {
-		t.Fatalf("%+v", now)
-	}
-	m.save(1, "the relay was gone").must(t, "save", 200, "")
-	m.done(1, "").must(t, "done", 204, "")
-	m.gone()
 
 	for i, c := range []struct {
 		why  demos.Reason

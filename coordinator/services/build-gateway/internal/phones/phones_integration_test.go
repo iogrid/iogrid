@@ -307,7 +307,7 @@ func (e *env) picture(d *demos.Started) (order string, epoch int64) {
 		e.t.Fatal(err)
 	}
 	e.hold(d, demos.HoldRequest{As: demos.AsDevice, KeySHA256: hashOf(job.Secrets["DEMO_DEVICE_KEY"])})
-	e.hold(d, demos.HoldRequest{Epoch: a.Epoch, Viewer: true, Device: true, Picture: true})
+	e.hold(d, demos.HoldRequest{Epoch: a.Epoch, Viewer: true, Device: true, Picture: true, AgainSHA256: hashOf("again")})
 	return order, a.Epoch
 }
 
@@ -529,6 +529,29 @@ func TestDelete_SevenDaysToBringItBack(t *testing.T) {
 	}
 	if one[bool](e, `SELECT ended_at IS NULL FROM build_gateway_demo_links`) {
 		t.Error("its hidden link goes on")
+	}
+}
+
+// Its owner stops it while its machine has no line and no pod has it. That time is no more his than with a demo.
+func TestPause_WithoutALine(t *testing.T) {
+	for name, stop := range map[string]func(*Service, context.Context, string, string) error{"pause": (*Service).Pause, "delete": (*Service).Delete} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.android()
+			d := e.open(p)
+			order, _ := e.picture(d)
+			e.sql(`UPDATE build_gateway_demos SET device_at = now() - interval '20 minutes', lease_until = now() - interval '5 minutes'`)
+			if err := stop(e.pod(), bg, ours, p.ID); err != nil {
+				t.Fatal(err)
+			}
+			if st, err := e.demos().StateFor(bg, d.ID, d.ViewerKey); err != nil || st.State != demos.Ended {
+				t.Errorf("its machine: %+v %v", st, err)
+			}
+			now := time.Now()
+			if away, err := e.demos().Away(bg, order, now.Add(-time.Hour), now); err != nil || away < 5*time.Minute || away > 6*time.Minute {
+				t.Errorf("without a line for %s, %v", away, err)
+			}
+		})
 	}
 }
 

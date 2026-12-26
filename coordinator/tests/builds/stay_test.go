@@ -25,7 +25,10 @@ type owned struct {
 	ID, State, Trouble string
 	Keeps              bool `json:"keeps_data"`
 	Data, Before       struct{ Version int64 }
-	Last               struct{ Reason string }
+	Last               struct {
+		Reason string
+		Away   bool
+	}
 }
 
 // asOwner calls build-gateway as gateway-bff does for somebody who is signed in, and is a member of the workspace.
@@ -73,7 +76,7 @@ func (w *world) newPhone(t *testing.T) *owned {
 
 func (p *owned) look() *owned {
 	p.t.Helper()
-	p.Trouble, p.Last.Reason = "", ""
+	p.Trouble, p.Last.Reason, p.Last.Away = "", "", false
 	p.w.asOwner(p.t, "GET", "/"+p.ID, "", 200, p)
 	return p
 }
@@ -133,6 +136,19 @@ func (p *owned) tells(what string) {
 	p.t.Fatalf("the log does not say %q: %d\n%s", what, resp.StatusCode, &log)
 }
 
+// comesBack is his page after the relay fell over: he finds the same phone.
+func (p *owned) comesBack() {
+	p.t.Helper()
+	eventually(p.t, "his page to be back", func() bool {
+		if p.comes() != nil {
+			return false
+		}
+		_, raw, err := p.conn.Read(p.ctx)
+		return err == nil && strings.Contains(string(raw), `"state":"running"`)
+	})
+	p.until("the app again", func(_ bool, m map[string]any) bool { return m["t"] == "hello" })
+}
+
 func (p *owned) pauses() {
 	p.t.Helper()
 	p.w.asOwner(p.t, "POST", "/"+p.ID+"/pause", "", 204, nil)
@@ -142,8 +158,8 @@ func (p *owned) pauses() {
 	eventually(p.t, "all to be saved", func() bool { return p.look().State == "paused" })
 }
 
-// He closes his phone and opens it on another Mac, and everything is there. That Mac vanishes, and he goes on from the last
-// save. Then what was saved last is broken, and he takes the version before. The app and the data go through the public edge
+// He closes his phone and opens it on another Mac, and everything is there. That Mac vanishes, he closes the phone, and goes on
+// from the last save. Then what was saved last is broken, and he takes the version before. The app and the data go through the public edge
 // and lie in a real store, and the program of the device speaks to the service with its own code.
 func phoneKeepsItsData(t *testing.T, w *world) {
 	first, second := w.androidMac(t, 1), w.androidMac(t, 1)
@@ -169,12 +185,20 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 	second.trusted(t, true)
 	p.opens("")
 	p.tells("goes on after 3 events")
-	p.types(2)
+	p.types(1)
+	w.demos.kill() // the relay falls over, and what he did before that is not forgotten
+	w.demos.start(t, w.bin)
+	p.comesBack()
+	p.types(1)
 	saved, lost := p.Data.Version, p.order
 	second.switchOff()
-	eventually(t, "the phone to miss its Mac", func() bool { return p.look().State == "saving" })
-	if p.Last.Reason != "device_lost" {
-		t.Errorf("it ended with %q", p.Last.Reason)
+	p.until("that the line of the phone is away", func(_ bool, m map[string]any) bool { return m["t"] == "state" && m["state"] == "reconnecting" })
+	p.say(map[string]any{"t": "end"}) // in his page
+	if reason := p.ends(); reason != "ended_by_visitor" {
+		t.Errorf("the page hears %q", reason)
+	}
+	if p.look().State != "saving" || !p.Last.Away {
+		t.Errorf("nobody knows whether that Mac still saves: %+v", p)
 	}
 	if body := w.asOwner(t, "POST", "/"+p.ID+"/open", "", 409, nil); !strings.Contains(body, `"saving"`) {
 		t.Errorf("open while its Mac may come back: %s", body)
@@ -210,9 +234,14 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 	p.opens(fmt.Sprintf(`,"version":%d`, good))
 	p.tells("goes on after 6 events")
 	p.types(1)
-	p.pauses()
-	if p.Trouble != "" {
-		t.Errorf("after the version before: %+v", p)
+	// He pauses it while the relay is away. The phone hears of it when it asks again, and is saved like at any other end.
+	before := p.Data.Version
+	w.demos.kill()
+	w.asOwner(t, "POST", "/"+p.ID+"/pause", "", 204, nil)
+	w.demos.start(t, w.bin)
+	eventually(t, "all to be saved after a pause without a relay", func() bool { return p.look().State == "paused" })
+	if p.Trouble != "" || p.Data.Version <= before || p.Last.Reason != "paused" {
+		t.Errorf("after the version before: %+v, version %d was there", p, before)
 	}
 
 	w.asOwner(t, "DELETE", "/"+p.ID, "", 204, nil)

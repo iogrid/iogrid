@@ -1,6 +1,6 @@
 import { platformOf, type Platform } from "@/lib/platform";
 
-import type { DemoState } from "./protocol";
+import { isCut, type DemoState } from "./protocol";
 
 /**
  * How far the start of a demo is, before its first picture. The page is told which step is on.
@@ -43,6 +43,8 @@ function stepOf(state: DemoState, device?: string): Step {
   if (state.state === "waiting") return "line";
   switch (device) {
     case undefined:
+    case "reconnecting":
+    case "away":
       return "machine";
     case "booting":
       return "phone";
@@ -78,7 +80,8 @@ function shareAt(p: Progress): number {
 export function goOn(was: Progress | undefined, now: number, state?: DemoState, device?: string): Progress | undefined {
   if (!was && !state) return undefined;
   const platform = state ? (platformOf(state) ?? "ios") : was!.platform;
-  const told = state ? stepOf(state, device) : was!.step;
+  // The line of the machine is away for a moment: that is no news of the start.
+  const told = state && !(was && isCut(device)) ? stepOf(state, device) : was!.step;
   // A message that comes late or twice changes nothing. Only the line can come again: then another Mac begins anew.
   const same = was && told !== "line" && STEPS.indexOf(told) <= STEPS.indexOf(was.step);
   const step = same ? was.step : told;

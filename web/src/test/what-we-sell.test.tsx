@@ -4,7 +4,7 @@ import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import robots from "@/app/robots";
-import { GRID_PRICE, PRODUCTS, type Product } from "@/content/products";
+import { ASK_FOR_INVITATION, GRID_PRICE, OWNER_MINUTE, PRODUCTS, type Product } from "@/content/products";
 
 /**
  * Nobody may be sold work that cannot be ordered. What can be ordered stands in
@@ -297,11 +297,14 @@ function outdated(body: Element): Finding[] {
     .map((s) => ({ text: s, why: "says of what is there that it is still to come" }));
 }
 
-/** The price of work by invitation, or what a customer pays for the $GRID. */
+/** The price of work by invitation, what the owner gets of it, or what a customer pays for the $GRID. */
 function isOurPrice(sentence: string, about: Key[]): boolean {
   const [p, ...others] = about.map(product);
   if (p?.state !== "by invitation" || others.length > 0) return false;
-  const rest = sentence.replace(p.price, "").replace(`1 GRID costs ${GRID_PRICE}`, "");
+  const rest = [p.price, `${OWNER_MINUTE} for each minute`, `1 GRID costs ${GRID_PRICE}`].reduce(
+    (left, ours) => left.replace(ours, ""),
+    sentence,
+  );
   return rest !== sentence && !isPrice(rest);
 }
 
@@ -319,10 +322,10 @@ const ORDER_AREAS = [
   ),
 ];
 
-/** Links next to work that is not on sale lead to public pages or to GitHub. */
+/** Links next to work that is not on sale lead to public pages, to GitHub or to us. */
 function isHarmless(href: string, route: string): boolean {
   const url = new URL(href, `https://iogrid.org${route}`);
-  if (url.hostname === "github.com") return true;
+  if (url.hostname === "github.com" || href === ASK_FOR_INVITATION) return true;
   if (url.origin !== "https://iogrid.org") return false;
   const target = url.pathname.replace(/(.)\/$/, "$1");
   return (
@@ -495,6 +498,7 @@ describe("the rules themselves", () => {
     "<p>iOS builds cost 0.5 GRID per started minute.</p>",
     "<p>iOS builds (planned) cost 0.5 GRID per started minute.</p>",
     "<p>iOS builds, by invitation, cost 0.4 GRID per started minute.</p>",
+    "<p>0.4 GRID for each minute of an iOS build, by invitation.</p>",
     "<p>iOS builds, by invitation, cost 0.5 GRID per started minute, or $0.04.</p>",
     "<table><tr><td>iOS builds</td><td>Planned</td></tr></table>",
     "<h3>Containers</h3><p>By invitation</p>",
@@ -514,6 +518,7 @@ describe("the rules themselves", () => {
     "<h3>Residential proxy</h3><p>$0.40 per GB</p><a href='/customer'>Get an API key</a>",
     "<h3>iOS builds</h3><p>By invitation</p><p>0.5 GRID per started minute</p>",
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",
+    "<p>0.425 GRID for each minute of an iOS build, by invitation.</p>",
     "<h3>What we plan</h3><p>A container runs on an idle PC.</p>",
     "<h3>Containers</h3><p>Planned</p><a href='/compute'>Containers: our plan</a>",
     "<p>Bright Data asks for $5–20/GB.</p>",

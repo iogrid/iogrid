@@ -95,7 +95,7 @@ func newWorld(t *testing.T) *world {
 		}
 	})
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: "app.zip", sources: "swift",
-		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), again: 2 * time.Second})
+		work: t.TempDir(), reports: filepath.Join(w.folder, "build"), first: 2 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	go func() { w.ended <- w.demo.run(ctx) }()

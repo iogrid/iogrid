@@ -75,10 +75,14 @@ type Ways struct {
 
 	mu     sync.Mutex // also around each call of the phone
 	order  wire.Order
+	delay  delay
+	late   bool // the last thing that he did came too late
 	way    Way
 	try    *try          // the one that goes on
 	last   int           // the number of the last one in this connection of the visitor
 	rests  chan struct{} // closed when nothing is left of the last one
+	away   bool          // there is no connection to the relay
+	untold int           // the number of a try that has ended since then
 	closed bool
 }
 
@@ -92,11 +96,22 @@ func New(p Phone, log func(format string, args ...any)) *Ways {
 // Relayed takes each message that the relay's socket brings, in its order. false: this one is not about the
 // ways or the fingers (keyframe, quality, codec), and the program does it itself.
 func (w *Ways) Relayed(m wire.Message) bool {
+	now := time.Now()
 	w.Heard()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	var old time.Duration
+	if m.At > 0 {
+		old = w.delay.of(m.At, now)
+		m.Till = now.Add(ofUse - old)
+	}
 	switch m.T {
 	case "touch", "text", "key", "button", "rotate", "restart":
+		if late := old > ofUse; late != w.late {
+			if w.late = late; late {
+				w.log("what the visitor does comes %.1f s late, and is not done", old.Seconds())
+			}
+		}
 		w.do(w.order.Relay(m))
 	case "gone":
 		w.end("the visitor is not there any more", false)
@@ -176,6 +191,10 @@ func (w *Ways) end(why string, tell bool) {
 	if tell {
 		w.phone.Say(wire.ByRelay(t.number))
 	}
+	if w.away {
+		w.untold = t.number
+		w.do(w.order.Gone()) // nobody is left who could lift his fingers
+	}
 	w.log("direct: over after %.1f s: %s; %d pictures, %d KB", time.Since(t.begun).Seconds(), why, pictures, bytes>>10)
 	w.turn(Relay)
 }
@@ -209,8 +228,44 @@ func (w *Ways) Show(p Picture) {
 // Heard says that the relay is there: a message or a ping has come. After 40 s without one the direct way is closed.
 func (w *Ways) Heard() { w.heard.Store(time.Now().UnixNano()) }
 
+// skips is with each tick of a try.
+func (w *Ways) skips() {
+	if w.away {
+		w.do(w.order.Skip())
+	}
+}
+
 func (w *Ways) alone() bool {
 	return time.Since(time.Unix(0, w.heard.Load())) > relaySilent
+}
+
+// Lost says that the connection to the relay is gone, and another one is on its way. When the visitor
+// sees the picture directly he goes on, for as long as alone allows: what he does still comes, over
+// that way. Else his fingers go up, and a try is over.
+func (w *Ways) Lost() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.away = true
+	if w.way == Direct {
+		return
+	}
+	w.end("the connection to the relay is gone", false)
+	w.do(w.order.Gone())
+	w.last = 0
+}
+
+// Back says that there is a connection again. The relay hears of a try that has ended meanwhile: it may
+// still take the visitor for one who sees the picture directly. All fingers go up, also when the direct way goes on: the word
+// that he has lifted one may be lost there, and the relay has not told it to anybody.
+func (w *Ways) Back() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.away, w.delay = false, delay{}
+	w.do(w.order.Lift())
+	if w.untold > 0 {
+		w.phone.Say(wire.ByRelay(w.untold))
+		w.untold = 0
+	}
 }
 
 // Close ends the direct way, and returns when nothing of it is left. It also lifts the fingers. Nothing of the phone is

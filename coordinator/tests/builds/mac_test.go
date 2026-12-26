@@ -167,14 +167,19 @@ func (m *mac) switchOff() {
 	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
 	_ = m.cmd.Wait()
 	m.cmd = nil
-	// Tart, and what runs in a machine, are in groups of their own. All have the folder of this Mac in their environment.
-	all, _ := filepath.Glob("/proc/[0-9]*/environ")
-	for _, file := range all {
-		if env, err := os.ReadFile(file); err == nil && bytes.Contains(env, []byte(m.dir+"/")) {
-			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(file))); err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+	// What runs in its virtual machines has a group of its own, and here it would live on.
+	for range 5 {
+		all, _ := filepath.Glob("/proc/[0-9]*")
+		for _, p := range all {
+			for _, link := range []string{"cwd", "exe"} {
+				if at, err := os.Readlink(filepath.Join(p, link)); err == nil && strings.HasPrefix(at, m.dir+"/") {
+					if pid, err := strconv.Atoi(filepath.Base(p)); err == nil {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
 			}
 		}
+		time.Sleep(20 * time.Millisecond) // one that has just begun another one
 	}
 }
 

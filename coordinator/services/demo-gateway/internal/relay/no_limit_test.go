@@ -21,7 +21,7 @@ func TestNoTimeLimit(t *testing.T) {
 			e := newEnv(t)
 			h := e.pod(func(o *Options) { o.Second = time.Second }).Hub
 			now := time.Now()
-			s := newSession(h, demoID, &control.Answer{Epoch: 1, IdleSeconds: idle, LeaseSeconds: 30, State: control.State{State: "running"}}, now)
+			s := newSession(h, demoID, &control.Answer{Epoch: 1, IdleSeconds: idle, LeaseSeconds: 30, State: control.State{State: "running"}})
 			s.picture, s.bye = now, true // and nobody has been on the page since
 			for _, later := range []time.Duration{31 * time.Second, 61 * time.Second, 121 * time.Second, 11 * time.Minute, 46 * time.Minute,
 				2*time.Hour + time.Second, 10*time.Hour + time.Second, 25 * time.Hour, 3*day + 1, 8 * day, 366 * day, 700 * day} {
@@ -36,7 +36,7 @@ func TestNoTimeLimit(t *testing.T) {
 		e := newEnv(t)
 		h := e.pod(func(o *Options) { o.Second = time.Second }).Hub
 		now := time.Now()
-		s := newSession(h, demoID, &control.Answer{Epoch: 1, IdleSeconds: 3600, LeaseSeconds: 30, State: control.State{State: "running"}}, now)
+		s := newSession(h, demoID, &control.Answer{Epoch: 1, IdleSeconds: 3600, LeaseSeconds: 30, State: control.State{State: "running"}})
 		s.picture = now
 		if s.look(now.Add(59 * time.Minute)); s.reason != "" {
 			t.Fatalf("before that: %q", s.reason)
