@@ -25,6 +25,7 @@ on:
       - "web/**"
       - "README.md" # what-we-sell.test.tsx reads it
       - "docs/contracts/**" # the tests of a demo and of an install link read them
+      - "daemon/crates/workload-ios/src/lib.rs" # mac-needs.test.ts reads it
       - "scripts/test-web-from-files.mjs"
       - "scripts/test-request-size.mjs"
       - "scripts/test-organization-sign-in.mjs"

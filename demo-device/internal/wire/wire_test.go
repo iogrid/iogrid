@@ -55,6 +55,9 @@ func TestContract(t *testing.T) {
 		"hello of a device that can be reached directly": func() []byte {
 			return Hello(Form{800, 1744, "avc1.42e028"}, Device{Name: "iPhone 17", Scale: 2, Direct: true})
 		},
+		"hello of a device that can come back": func() []byte {
+			return FirstHello(Form{800, 1744, "avc1.42e028"}, Device{Name: "iPhone 17", Scale: 2, Direct: true}, Line{Again: strings.Repeat("0a", 32), Number: 2})
+		},
 		"offer":                   func() []byte { return Offer(1, deviceEnd) },
 		"candidate of the device": func() []byte { return Candidate(1, netip.MustParseAddrPort("203.0.113.7:50000")) },
 		"back to the relay":       func() []byte { return ByRelay(1) },
@@ -72,7 +75,7 @@ func TestContract(t *testing.T) {
 	words := " down move up enter escape delete tab arrow-right arrow-left arrow-down arrow-up home portrait landscape h264 jpeg direct relay "
 	for _, m := range file.Relay {
 		if m.To == "device" {
-			known += m.Name + " "
+			known += strings.TrimSuffix(strings.Fields(m.Name)[0], ",") + " "
 			file.Vectors = append(file.Vectors, vector{Name: m.Name, From: "visitor", Text: m.Text, Does: "pass"})
 		}
 	}

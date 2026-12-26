@@ -10,7 +10,7 @@ import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import { useVoice } from "@/lib/demo/voice";
 import type { Route } from "@/lib/demo/ways";
-import { LEAVE_IT_OPEN, clock, soon, stayHere } from "@/lib/demo/words";
+import { LEAVE_IT_OPEN, LOCKED, clock, soon, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -130,13 +130,15 @@ export interface WaitingProps {
   held: boolean;
   /** It takes longer than such a start should. */
   late: boolean;
+  /** His machine has no line, and nobody knows for how long: no bar can say how far it is. */
+  away?: boolean;
 }
 
-export function Waiting({ state, progress, happens, held, late }: WaitingProps) {
+export function Waiting({ state, progress, happens, held, late, away }: WaitingProps) {
   return (
     <div>
       <p className="text-lg font-medium">{happens}</p>
-      <StartBar progress={progress} late={late} />
+      {!away && <StartBar progress={progress} late={late} />}
       {state?.state === "waiting" && (
         <p className="mt-4 text-sm text-muted-foreground">
           You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
@@ -147,8 +149,11 @@ export function Waiting({ state, progress, happens, held, late }: WaitingProps) 
   );
 }
 
-/** Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it. */
-export function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: boolean }) {
+/**
+ * Types into the app. A phone shows its keyboard only for a text field, and only after a tap on it.
+ * `locked`: the phone cannot be reached. What is in the field stays, and nothing new comes in that would be lost.
+ */
+export function TypeField({ tell, wanted, locked }: { tell(m: ToServer): void; wanted: boolean; locked: boolean }) {
   const field = React.useRef<HTMLInputElement>(null);
   const before = React.useRef("");
   // It is there because he has just asked for it.
@@ -174,27 +179,28 @@ export function TypeField({ tell, wanted }: { tell(m: ToServer): void; wanted: b
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="enter"
+          readOnly={locked}
           onInput={(e) => {
             const { value } = e.currentTarget;
             typed(before.current, value).forEach(tell);
             before.current = value;
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing || locked) return;
             if (e.key === "Enter") enter();
             else if (e.key === "Escape") tell({ t: "key", key: "escape" });
             else if (e.key === "Backspace" && e.currentTarget.value === "") tell({ t: "key", key: "delete" });
           }}
         />
-        <Button variant="secondary" size="lg" className="px-3" onClick={() => tell({ t: "key", key: "delete" })}>
+        <Button variant="secondary" size="lg" className="px-3" disabled={locked} onClick={() => tell({ t: "key", key: "delete" })}>
           Delete
         </Button>
-        <Button variant="secondary" size="lg" className="px-3" onClick={enter}>
+        <Button variant="secondary" size="lg" className="px-3" disabled={locked} onClick={enter}>
           Enter
         </Button>
       </div>
-      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", wanted && "mt-1.5 min-h-5")}>
-        {wanted ? "The app is waiting for text." : ""}
+      <p id={`${id}-hint`} role="status" className={cn("text-sm text-muted-foreground", (wanted || locked) && "mt-1.5 min-h-5")}>
+        {locked ? LOCKED : wanted ? "The app is waiting for text." : ""}
       </p>
     </div>
   );
@@ -205,6 +211,16 @@ export function End({ text, className, onEnd }: { text?: string; className?: str
   return (
     <Button variant="secondary" size="lg" className={className} onClick={onEnd}>
       <Power aria-hidden="true" className="h-4 w-4" /> {text ?? end}
+    </Button>
+  );
+}
+
+/** In the notice that the phone may be away for long: whoever does not want to wait for it. */
+export function EndIt({ onClick }: { onClick(): void }) {
+  const { question } = useVoice();
+  return (
+    <Button variant="secondary" size="lg" className="mt-3 flex" onClick={onClick}>
+      {question.yes}
     </Button>
   );
 }

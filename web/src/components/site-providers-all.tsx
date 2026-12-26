@@ -7,7 +7,7 @@ import { SolanaWalletProvider } from "@/lib/solana/provider";
 
 /**
  * SolanaWalletProvider mounts ConnectionProvider + WalletProvider + WalletModalProvider so
- * any client component — wallet-bind flow, balance widget — can call `useWallet()` /
+ * any client component — wallet-bind flow, payout wallet — can call `useWallet()` /
  * `useConnection()` without re-wiring. Server Components inside still SSR; the wallet
  * subtree only hydrates on the client.
  *

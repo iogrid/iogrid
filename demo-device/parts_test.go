@@ -120,6 +120,30 @@ func TestOutboxHasAnEnd(t *testing.T) {
 	}
 }
 
+// While there is no connection nothing waits, and that does not count as a slow line: the pictures of the next
+// connection would be bad.
+func TestOutboxWithoutAConnection(t *testing.T) {
+	now := time.Unix(1000, 0)
+	slower := 0
+	o := newOutbox(func() { slower++ }, func() {})
+	o.now = func() time.Time { return now }
+	o.picture([]byte("K1"), true)
+	o.lost()
+	for range 60 * perSecond {
+		o.picture([]byte("p"), false)
+		now = now.Add(time.Second / perSecond)
+	}
+	if len(o.waiting) != 0 || slower != 0 {
+		t.Errorf("%d wait, slower %d times", len(o.waiting), slower)
+	}
+	o.restart([]byte("hello"))
+	o.picture([]byte("p2"), false)
+	o.picture([]byte("K3"), true)
+	if got := o.all(t); !slices.Equal(got, []string{"hello", "K3"}) || slower != 0 {
+		t.Fatalf("the next connection: %v", got)
+	}
+}
+
 func TestOutboxKeyFrameReplacesWhatWaits(t *testing.T) {
 	o := newOutbox(func() {}, func() {})
 	o.picture([]byte("K1"), true)

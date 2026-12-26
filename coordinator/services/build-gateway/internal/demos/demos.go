@@ -69,14 +69,14 @@ const (
 	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
 	Paused         Reason = "paused"         // by the owner of a phone that stays, see owned.go
 	TimeOver       Reason = "time_over"      // it ran as long as the maker of the link lets one run
-	DeviceLost     Reason = "device_lost"    // the machine is gone
+	DeviceLost     Reason = "device_lost"    // the machine is gone, or its Mac
 	StartFailed    Reason = "start_failed"   // no picture came
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
 	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
 	NoRoom         Reason = "no_room"        // the files of whoever pays take up all of his room
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
-	Interrupted    Reason = "interrupted"    // the pod with the session is gone
+	Interrupted    Reason = "interrupted"    // no pod has the session any more, and the device cannot come back
 )
 
 // ofRelay are the reasons that demo-gateway may give: what it alone sees.
@@ -149,6 +149,7 @@ type Limits struct {
 	KeepStatistics  time.Duration
 	claim, tidyRest time.Duration
 	step            time.Duration // of a round
+	settle          time.Duration // after a start, or after the database was away, see expire
 }
 
 func (l Limits) orDefaults() Limits {
@@ -159,7 +160,7 @@ func (l Limits) orDefaults() Limits {
 		VisitorAway: cmp.Or(l.VisitorAway, 5*time.Minute), Lease: cmp.Or(l.Lease, 30*time.Second),
 		KeepStatistics: cmp.Or(l.KeepStatistics, 90*24*time.Hour),
 		claim:          cmp.Or(l.claim, 5*time.Minute), tidyRest: cmp.Or(l.tidyRest, time.Hour),
-		step: cmp.Or(l.step, 30*time.Second),
+		step: cmp.Or(l.step, 30*time.Second), settle: cmp.Or(l.settle, 2*time.Minute),
 	}
 }
 
@@ -225,6 +226,9 @@ type Service struct {
 	making    sync.Map      // the workspaces for which this pod makes a link at the moment
 	tidied    atomic.Int64
 	sending   atomic.Int64 // orders that this pod sends at the moment
+
+	rounds      sync.Mutex
+	since, last time.Time // the first and the last round with an answer of the database, see awake
 }
 
 // New checks the options. A Service that is off still ends what runs.
@@ -281,7 +285,7 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT ''`)
+  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -316,6 +320,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     person             TEXT NOT NULL, -- who made its link: see person
     viewer_key_sha256  BYTEA NOT NULL,
     device_key_sha256  BYTEA,
+    again_key_sha256   BYTEA, -- with this one the device comes back. NULL: it cannot
     status             TEXT NOT NULL DEFAULT 'waiting',
     reason             TEXT NOT NULL DEFAULT '',
     order_id           TEXT,
@@ -338,8 +343,16 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     epoch              BIGINT NOT NULL DEFAULT 0,
     lease_until        TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
 );
+-- When nobody could use a phone, because the line of its machine was broken: see Gap.
+CREATE TABLE IF NOT EXISTS build_gateway_demo_gaps (
+    demo_id            TEXT NOT NULL REFERENCES build_gateway_demos (id) ON DELETE CASCADE,
+    lost_at            TIMESTAMPTZ NOT NULL,
+    back_at            TIMESTAMPTZ, -- NULL: it is away
+    PRIMARY KEY (demo_id, lost_at)
+);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_open ON build_gateway_demos (created_at) WHERE status <> 'ended' OR NOT order_done;
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_link ON build_gateway_demos (link_id);
+CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_order ON build_gateway_demos (order_id);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_created ON build_gateway_demos (created_at);
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demos_picture ON build_gateway_demos (picture_at) WHERE picture_at IS NOT NULL;
 `)
@@ -431,6 +444,9 @@ RETURNING link_id, picture_at IS NOT NULL, begun_at IS NOT NULL OR device_at IS 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `UPDATE build_gateway_demo_gaps SET back_at = GREATEST(lost_at, now()) WHERE demo_id = $1 AND back_at IS NULL`, id)
+	}
 	if err != nil {
 		return err
 	}
@@ -452,7 +468,12 @@ UPDATE build_gateway_demo_links
 
 // End ends a demo that this service itself has to end.
 func (s *Service) end(ctx context.Context, id string, why Reason) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return end(ctx, tx, id, why) })
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.away(ctx, tx, id); err != nil {
+			return err
+		}
+		return end(ctx, tx, id, why)
+	})
 	if err == nil {
 		s.log.Info("demo ended", slog.String("demo_id", id), slog.String("reason", string(why)))
 	}

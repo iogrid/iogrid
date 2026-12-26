@@ -196,13 +196,19 @@ func (l *Ledger) earnings(ctx context.Context, column string, id uuid.UUID) (Ear
 type Earning struct {
 	BuildID     string
 	ProviderID  uuid.UUID
+	From, To    time.Time // when its minutes ran: counted back from each charge, so right to a minute
 	Minutes     int
-	Amount      int64
-	Paid        int64      // of it
+	Charged     int64 // what the customer paid for them
+	Amount      int64 // the owner's share of it
+	Paid        int64 // of the amount, as the next three; what is left is held back
+	InPayout    int64
+	Payable     int64
+	Waiting     int64
 	State       string     // or Several
 	Running     bool       // a phone that goes on earning
 	ClosedAt    time.Time  // when it was charged the last time
 	PayableFrom time.Time  // the first of its parts
+	WaitsUntil  *time.Time // the last of its parts that wait
 	PaidAt      *time.Time // the last of its parts
 	Signature   *string    // of the transfer, when it is only one
 }
@@ -221,10 +227,15 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 		WITH e AS (
 		    SELECT *, max(closed_at) OVER build AS last, bool_and(state = 'refunded') OVER build AS all_refunded
 		      FROM earning_now WHERE owner_user_id = $1 WINDOW build AS (PARTITION BY build_id))
-		SELECT e.build_id, e.provider_id, sum(e.minutes), sum(e.amount)::bigint,
+		SELECT e.build_id, e.provider_id,
+		       min(greatest(e.closed_at - make_interval(mins => e.minutes), h.created_at)), max(e.closed_at),
+		       sum(e.minutes), sum(e.charged)::bigint, sum(e.amount)::bigint,
 		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'paid'), 0)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'in_payout'), 0)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'payable'), 0)::bigint,
+		       coalesce(sum(e.amount) FILTER (WHERE e.state = 'waiting'), 0)::bigint,
 		       CASE count(DISTINCT e.state) WHEN 1 THEN min(e.state) ELSE $6 END, h.closed_at IS NULL,
-		       e.last, min(e.payable_from), max(e.paid_at),
+		       e.last, min(e.payable_from), max(e.payable_from) FILTER (WHERE e.state = 'waiting'), max(e.paid_at),
 		       CASE count(DISTINCT e.payout_id) WHEN 1 THEN min(e.signature) END
 		  FROM e JOIN credit_hold h ON h.build_id = e.build_id
 		 WHERE (e.state = $2 OR ($2 = '' AND (e.state <> 'refunded' OR e.all_refunded)))
@@ -239,8 +250,9 @@ func (l *Ledger) EarningBuilds(ctx context.Context, owner uuid.UUID, which Which
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Earning, error) {
 		var e Earning
-		err := row.Scan(&e.BuildID, &e.ProviderID, &e.Minutes, &e.Amount, &e.Paid, &e.State, &e.Running,
-			&e.ClosedAt, &e.PayableFrom, &e.PaidAt, &e.Signature)
+		err := row.Scan(&e.BuildID, &e.ProviderID, &e.From, &e.To, &e.Minutes, &e.Charged, &e.Amount,
+			&e.Paid, &e.InPayout, &e.Payable, &e.Waiting, &e.State, &e.Running,
+			&e.ClosedAt, &e.PayableFrom, &e.WaitsUntil, &e.PaidAt, &e.Signature)
 		return e, err
 	})
 }

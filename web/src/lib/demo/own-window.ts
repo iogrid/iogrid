@@ -127,6 +127,8 @@ export interface Here {
   says?: string;
   /** What he has to know now, wherever he looks. */
   note?: string;
+  /** He has pressed "End", and it is not over yet. When this window is closed the page goes on with that. */
+  ending?: true;
   /** Why it is over. */
   words?: Words;
   /** He has ended it himself, so the window is not needed any more. */

@@ -133,14 +133,14 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_s
 // PauseOwned ends the demo of an owned link, if there is one, and does also in the same step. No start
 // goes on meanwhile. It works while demos are switched off, too.
 func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
-	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return pause(ctx, tx, link, also) })
+	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return s.pause(ctx, tx, link, also) })
 }
 
 // EndOwned is PauseOwned for good: the link is over, and nothing keeps the app for it any more.
 func (s *Service) EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
 	var build string
 	err := s.oneAtATime(ctx, func(tx pgx.Tx) error {
-		if err := pause(ctx, tx, link, also); err != nil {
+		if err := s.pause(ctx, tx, link, also); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `
@@ -156,11 +156,13 @@ UPDATE build_gateway_demo_links SET ended_at = COALESCE(ended_at, now()) WHERE i
 	return nil
 }
 
-func pause(ctx context.Context, tx pgx.Tx, link string, also func(pgx.Tx) error) error {
+func (s *Service) pause(ctx context.Context, tx pgx.Tx, link string, also func(pgx.Tx) error) error {
 	var id string
 	err := tx.QueryRow(ctx, `SELECT id FROM build_gateway_demos WHERE link_id = $1 AND status <> 'ended' FOR UPDATE`, link).Scan(&id)
 	if err == nil {
-		err = end(ctx, tx, id, Paused)
+		if err = s.away(ctx, tx, id); err == nil {
+			err = end(ctx, tx, id, Paused)
+		}
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

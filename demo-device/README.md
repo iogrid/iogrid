@@ -102,6 +102,10 @@ program of the phone (`closed.go`).
 4. It ends with exit code 0 when the relay closes with 1000 or answers 410, and by itself 60 s after `DEMO_SECONDS`.
    A phone has no time limit: for it `build-gateway` writes two years there, 63072000.
 
+A line to the relay that breaks ends nothing (`line.go`, `internal/line`; [the contract](../docs/contracts/demo-v1/README.md#a-line-that-breaks)).
+The program connects again, for as long as it runs, with a key that it has made itself and keeps in its memory only. It runs until its order
+ends. Only when it had no connection at all for 24 hours it ends itself: then its Mac is offline, and nobody could tell it that the order is over.
+
 - **Pictures:** 800 x 1744, 30 a second while something moves, none while nothing does. A key frame only when somebody asks.
 - **Slow connection:** a picture that has waited half a second is dropped, with all others up to the next key frame. So after
   a gap the first picture is always a key frame of what is now. The bits go down to 70 %, and slowly up again. While pictures go

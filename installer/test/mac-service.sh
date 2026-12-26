@@ -74,6 +74,7 @@ echo 26.5.1
 EOF
 stand_in sysctl <<'EOF'
 #!/bin/sh
+[ ! -e "$MAC/small" ] || { echo 8589934592; exit; }
 echo 17179869184
 EOF
 stand_in sleep <<'EOF'
@@ -717,6 +718,14 @@ go me IOGRID_IOS_RUNNER=tart
 same "$rc" 0 "a Mac that cannot build"
 grep -q "too little memory" "$work/out" || fail "it does not say why the Mac does not build"
 if grep -q "now gets the system in which" "$work/out"; then fail "it promises a system for builds"; fi
+# The program does not know that switching builds on does not help here.
+echo "iOS builds: off; the install command with IOGRID_IOS_RUNNER=tart turns them on" >"$MAC/says"
+touch "$MAC/small"
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a Mac that is too small"
+grep -q "it has 8 GB of memory, and 16 are needed. So it earns nothing today" "$work/out" || fail "it does not say that the Mac is too small"
+if grep -q "turns them on" "$work/out"; then fail "it says how to switch on what this Mac cannot do"; fi
+rm "$MAC/small"
 echo "passed: an update changes neither the machine nor who installed it"
 
 }
