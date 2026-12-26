@@ -47,7 +47,7 @@ function EnterAddress({ sendCode }: Steps) {
   const field = useId();
   return (
     <form action={sendCode as never} onSubmit={send.submit} className="space-y-2">
-      <label htmlFor={field} className="text-sm font-medium">
+      <label htmlFor={field} className="block text-sm font-medium">
         Your email address
       </label>
       <Input id={field} type="email" name="email" autoComplete="email" placeholder="you@example.com" required className="text-base" />
@@ -71,7 +71,7 @@ function EnterCode({ sent, sendCode, signIn, anotherAddress }: { sent: CodeSent 
         We sent a code to <strong>{sent.email}</strong>. It is good for 10 minutes.
       </p>
       <form action={signIn as never} onSubmit={enter.submit} className="space-y-2">
-        <label htmlFor={field} className="text-sm font-medium">
+        <label htmlFor={field} className="block text-sm font-medium">
           The code from the mail
         </label>
         <Input
@@ -80,7 +80,6 @@ function EnterCode({ sent, sendCode, signIn, anotherAddress }: { sent: CodeSent 
           type="text"
           inputMode="numeric"
           autoComplete="one-time-code"
-          placeholder="123456"
           required
           autoFocus
           className="text-center text-lg tracking-widest"

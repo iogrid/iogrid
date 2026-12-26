@@ -201,8 +201,8 @@ func TestCode_TwiceAtOnce(t *testing.T) {
 
 func TestCode_FiveInAnHour(t *testing.T) {
 	c := newCodes(t)
-	const box = "ann@gmail.com"
-	for i, spelling := range []string{box, "a.n.n@gmail.com", "ann+x@gmail.com", "ANN@googlemail.com", box} {
+	const box = ann
+	for i, spelling := range []string{box, "ann+x@example.org", "ANN@Example.org", "ann+y+z@example.org", box} {
 		if c.svc.AskForCode(context.Background(), spelling, laptop, "203.0.113.7") != nil {
 			t.Errorf("code %d is refused", i+1)
 		}
@@ -210,7 +210,7 @@ func TestCode_FiveInAnHour(t *testing.T) {
 	c.svc.Wait()
 	mails := len(c.office.sent)
 	c.refused("the sixth", box, store.ErrTooManyCodes)
-	c.refused("the sixth, in another spelling", "an.n+y@gmail.com", store.ErrTooManyCodes)
+	c.refused("the sixth, in another spelling", "ann+w@example.org", store.ErrTooManyCodes)
 	c.svc.Wait()
 	if mails != 5 || len(c.office.sent) != 5 {
 		t.Errorf("mails: %d, and %d after the refusal", mails, len(c.office.sent))
@@ -289,6 +289,7 @@ func TestCode_OneCallerAsksForMany(t *testing.T) {
 	if err := c.svc.AskForCode(context.Background(), "p4@example.org", laptop, "203.0.113.8"); err != nil {
 		t.Errorf("somebody else: %v", err)
 	}
+	c.svc.InvitedOnly = true // then a caller hears of the limit of the links
 	if _, err := c.svc.RequestMagicLink(context.Background(), ann, "", "203.0.113.7", store.IntentSignIn); err != nil {
 		t.Errorf("the links have a count of their own: %v", err)
 	}
@@ -331,6 +332,14 @@ func TestCode_Closed(t *testing.T) {
 	c.staysOutside("with a good code", c.atWebsite(SignIn{Kind: store.KindMagicLink, Email: ann}))
 	if c.ask(ann, laptop) != "" {
 		t.Error("a mail to somebody who is off the list")
+	}
+
+	c.invite(ann)
+	if _, err := c.db.Exec(context.Background(), `ALTER TABLE invited_addresses RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	if c.ask(ann, laptop) != "" || !strings.Contains(c.log.String(), "read the list of the invited") {
+		t.Errorf("a mail while nobody can read the list, or no word of it: %s", c.log)
 	}
 }
 
