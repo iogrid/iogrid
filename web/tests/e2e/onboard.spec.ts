@@ -42,9 +42,9 @@ test("a signed-in person adds a machine and sees it come online", async ({
 
   // Without a session: sign in first, then back to where one came from.
   await page.goto("/onboard");
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fonboard$/);
+  await expect(page).toHaveURL(/\/in\?to=%2Fonboard$/);
   await signIn(context, user());
-  await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
+  await page.goto(new URL(page.url()).searchParams.get("to")!);
 
   await expect(
     page.getByRole("heading", { name: "Add a machine", level: 1 }),
