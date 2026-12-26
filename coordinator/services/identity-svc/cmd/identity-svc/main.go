@@ -27,6 +27,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server"
@@ -189,6 +190,16 @@ func main() {
 		limiter = ratelimit.NewMemory()
 	}
 
+	// --- sign-in codes -----------------------------------------------
+	var notices auth.Notices
+	if cfg.NoticeURL != "" {
+		if notices, err = notice.New(cfg.NoticeURL, cfg.NoticeTokenPath); err != nil {
+			logger.Error("IOGRID_NOTICE_URL is not good", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		logger.Info("people can sign in at the website with a code by mail")
+	}
+
 	if cfg.InvitedOnly {
 		logger.Info("this installation is closed: only the invited sign in")
 	}
@@ -204,6 +215,7 @@ func main() {
 		BaseURL:                   cfg.BaseURL,
 		AllowedReturnHosts:        cfg.AllowedReturnHosts,
 		InvitedOnly:               cfg.InvitedOnly,
+		Notices:                   notices,
 		MagicLinkTTL:              cfg.MagicLinkTTL,
 		RefreshTokenTTL:           cfg.RefreshTokenTTL,
 		StepUpTTL:                 cfg.StepUpTTL,
@@ -286,6 +298,9 @@ func runSessionCleaner(ctx context.Context, st *store.Store, logger *slog.Logger
 				logger.Warn("purge expired magic links failed", slog.String("error", err.Error()))
 			} else if n > 0 {
 				logger.Info("purged expired magic links", slog.Int64("count", n))
+			}
+			if _, err := st.PurgeSignInCodes(ctx); err != nil {
+				logger.Warn("purge old sign-in codes failed", slog.String("error", err.Error()))
 			}
 		}
 	}

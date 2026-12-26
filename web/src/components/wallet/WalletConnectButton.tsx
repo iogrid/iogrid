@@ -16,7 +16,7 @@ import * as React from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { Button } from "@/components/ui/button";
-import { truncateAddress } from "@/lib/solana/balances";
+import { truncateAddress } from "@/lib/solana/address";
 
 export interface WalletConnectButtonProps {
   /** Override the label rendered when no wallet is connected. */
@@ -61,7 +61,7 @@ export function WalletConnectButton({
       data-testid="wallet-connect-button"
       data-wallet={wallet?.adapter.name ?? ""}
       data-connected={connected ? "true" : "false"}
-      aria-label={connected ? "Disconnect wallet" : "Connect Solana wallet"}
+      aria-label={connected ? `Disconnect wallet ${label}` : undefined}
     >
       {label}
     </Button>
