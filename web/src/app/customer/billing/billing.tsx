@@ -9,6 +9,7 @@ import { BuyTokens } from "./buy-tokens";
 import { History } from "./history";
 import { Current } from "./orders";
 import { onItsWay, useShop } from "./shop";
+import { Wallet } from "./wallet";
 
 /** The tokens of a workspace: what is there, how to buy more, and what became of them. */
 export function Billing() {
@@ -75,6 +76,7 @@ function Tokens({ workspace }: { workspace: string }) {
           again();
         }}
       />
+      <Wallet />
       <History
         workspace={workspace}
         topups={topups}

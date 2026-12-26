@@ -13,6 +13,8 @@ import (
 // about a change come from the login: a body that names either is refused, like any field that
 // is not listed here.
 
+const signInAgain = "Sign in again first: where your money goes can be changed only in the first five minutes after you signed in."
+
 // AskForWallet gives the number and the text that the wallet signs. It is the one step that
 // wants a sign-in of the last minutes: a browser that somebody left open cannot begin.
 //
@@ -24,8 +26,7 @@ func (a *API) AskForWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !claims.SignedInNow(time.Now()) {
-		writeError(w, http.StatusForbidden, "sign_in_again",
-			"Sign in again first: where your money goes can be changed only in the first five minutes after you signed in.")
+		writeError(w, http.StatusForbidden, "sign_in_again", signInAgain)
 		return
 	}
 	var in struct {

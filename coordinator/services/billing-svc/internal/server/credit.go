@@ -75,6 +75,12 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/earnings/{ownerID}/wallet", d.walletSet)
 		operators.Post("/v1/earnings/{ownerID}/wallet/ask", d.walletAsk)
 		operators.Post("/v1/earnings/{ownerID}/wallet/undo", d.walletUndo)
+		operators.Post("/v1/earnings/{ownerID}/wallet/disconnect", d.walletEnd)
+		operators.Post("/v1/earnings/{ownerID}/wallet/connect", d.pingAsk)
+		operators.Get("/v1/earnings/{ownerID}/wallet/connect/{id}", d.pingState)
+		operators.Post("/v1/earnings/{ownerID}/wallet/connect/{id}", d.pingYes)
+		operators.Delete("/v1/earnings/{ownerID}/wallet/connect/{id}", d.pingNo)
+		operators.Post("/v1/wallet-proofs", d.walletProof)
 		operators.Get("/v1/alarms", d.alarms)
 		operators.Post("/v1/alarms/{id}/close", d.closeAlarm)
 		d.mountMoney(operators)
@@ -165,6 +171,12 @@ var statusOf = map[string]int{
 	ledger.NumberExpired:      http.StatusConflict,
 	ledger.WalletTaken:        http.StatusConflict,
 	ledger.NothingToUndo:      http.StatusConflict,
+	ledger.NotOffered:         http.StatusNotFound,
+	ledger.UnknownAsk:         http.StatusNotFound,
+	ledger.AskExpired:         http.StatusGone,
+	ledger.AskAnswered:        http.StatusConflict,
+	ledger.BadProof:           http.StatusBadRequest,
+	ledger.NotProven:          http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
 	ledger.TooManyTopUps:      http.StatusConflict,

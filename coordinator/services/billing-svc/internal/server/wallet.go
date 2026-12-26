@@ -12,7 +12,8 @@ import (
 
 type walletJSON struct {
 	Network string         `json:"network"`
-	Wallet  *walletNowJSON `json:"wallet"` // null: he has none
+	Wallet  *walletNowJSON `json:"wallet"`                  // null: he has none
+	Connect bool           `json:"connects_ping,omitempty"` // he can connect a Ping wallet
 }
 
 type walletNowJSON struct {
@@ -22,6 +23,7 @@ type walletNowJSON struct {
 	UsableAt time.Time `json:"usable_at"`
 	Usable   bool      `json:"usable"`
 	Before   string    `json:"before,omitempty"` // the wallet that an undo brings back
+	Ping     bool      `json:"ping,omitempty"`   // it was connected with Ping
 }
 
 type askJSON struct {
@@ -84,10 +86,10 @@ func (d *CreditDeps) answerWallet(w http.ResponseWriter, r *http.Request, owner 
 	if err == nil {
 		now, err = d.Ledger.WalletOf(r.Context(), owner)
 	}
-	out := walletJSON{Network: ledger.Network}
+	out := walletJSON{Network: ledger.Network, Connect: d.Ledger.ConnectsPing()}
 	if now.ID != 0 {
 		out.Wallet = &walletNowJSON{ID: now.ID, Address: now.Address, SetAt: now.SetAt, UsableAt: now.UsableAt,
-			Usable: now.Usable, Before: now.Before}
+			Usable: now.Usable, Before: now.Before, Ping: now.Ping}
 	}
 	d.answer(w, r, out, err)
 }

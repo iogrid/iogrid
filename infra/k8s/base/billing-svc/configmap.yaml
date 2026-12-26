@@ -54,6 +54,9 @@ data:
   # How long a new wallet of an owner waits before anything is paid to it: the
   # time in which he notices a change that was not his.
   IOGRID_WALLET_WAIT: "10m"
+  # The link that opens Ping, up to its question mark, for "Connect my Ping wallet".
+  # Empty: nobody is offered it. A wallet that is connected already stays.
+  IOGRID_PING_CONNECT: "cash://connect"
   # How long after a payout an owner gets his next one.
   IOGRID_PAYOUT_EVERY: "10m"
   # The smallest payout in whole GRID; 10 with real money, and when nothing is set here.

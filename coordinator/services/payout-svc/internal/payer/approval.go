@@ -27,7 +27,16 @@ type approval struct {
 // wallet is the one that its owner signed for last.
 type wallet struct {
 	address, network, number, signature string
+	message                             string // what a Ping wallet has signed, else empty
 	usable                              bool
+}
+
+// proven says whether the wallet has signed that it is his.
+func (w wallet) proven(site string, owner uuid.UUID) bool {
+	if w.message != "" {
+		return payoutwallet.CheckPing(site, w.address, w.network, w.number, w.message, w.signature) == nil
+	}
+	return payoutwallet.Check(site, owner, w.address, w.network, w.number, w.signature) == nil
 }
 
 // build is one that was charged in whole, or the part of one that a slice charged.
@@ -64,7 +73,7 @@ func (a approval) check(site string) verdict {
 	if a.network != "devnet" {
 		return verdict{wrong: "it is not for the test network"}
 	}
-	if payoutwallet.Check(site, a.owner, a.wallet, a.network, a.now.number, a.now.signature) != nil {
+	if !a.now.proven(site, a.owner) {
 		return verdict{wrong: "its owner did not sign for the wallet"}
 	}
 	var sum int64
@@ -99,13 +108,13 @@ func (t *turn) approval(ctx context.Context, id uuid.UUID) (*approval, error) {
 		       coalesce((SELECT s.stopped FROM owner_payout_stop s
 		                 WHERE s.owner_user_id = p.owner_user_id ORDER BY s.id DESC LIMIT 1), false),
 		       coalesce(w.wallet, ''), coalesce(w.network, ''), coalesce(w.number, ''),
-		       coalesce(w.signature, ''), coalesce(w.usable, false)
+		       coalesce(w.signature, ''), coalesce(w.message, ''), coalesce(w.usable, false)
 		FROM owner_payout p
 		LEFT JOIN payout_wallet_now w ON w.owner_user_id = p.owner_user_id AND w.network = p.network
 		WHERE p.id = $1 AND p.paid_at IS NULL AND p.returned_at IS NULL`, id)
 	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (approval, error) {
 		err := r.Scan(&a.owner, &a.wallet, &a.amount, &a.network, &a.stopped,
-			&a.now.address, &a.now.network, &a.now.number, &a.now.signature, &a.now.usable)
+			&a.now.address, &a.now.network, &a.now.number, &a.now.signature, &a.now.message, &a.now.usable)
 		return a, err
 	})
 	if err != nil {

@@ -49,6 +49,18 @@ func TestAPayoutReachesTheWallet(t *testing.T) {
 	w.alarmed("")
 }
 
+func TestAPayoutReachesAPingWallet(t *testing.T) {
+	w := fresh(t)
+	owner := uuid.New()
+	wallet := w.pingWallet(owner)
+	payout := w.approve(owner, wallet, 1)
+	w.ends()
+	w.must(payout, "paid: paid")
+	w.got(wallet, earned)
+	w.sent(1)
+	w.alarmed("")
+}
+
 // mortal is a payout-svc that ends at one event: before or after a call of the chain or a
 // query of the database. Nothing it does after that has an effect.
 type mortal struct {
@@ -923,6 +935,9 @@ func TestWhatChangedSinceItWasApproved(t *testing.T) {
 		alarm  bool
 	}{
 		"he changed his wallet": {func(w *world, _, owner uuid.UUID) { w.wallet(owner) }, "you changed your wallet", false},
+		"he disconnected his wallet": {func(w *world, _, owner uuid.UUID) {
+			w.do(`INSERT INTO payout_wallet_ended (wallet_id) SELECT id FROM payout_wallet WHERE owner_user_id = $1`, owner)
+		}, "you changed your wallet", false},
 		"he was stopped": {func(w *world, _, owner uuid.UUID) {
 			w.do(`INSERT INTO owner_payout_stop (owner_user_id, stopped, who, why) VALUES ($1, true, 'an operator', 'a test')`, owner)
 		}, "your payouts were stopped", false},
