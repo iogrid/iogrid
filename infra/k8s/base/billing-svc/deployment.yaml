@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T06:56:04Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T07:23:10Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           #       node pulls the digest even when the tag string is unchanged
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
-          image: harbor.openova.io/iogrid/billing-svc@sha256:d67fbec8084b10c5fe98a0eca2739f6920b875d195b35e97785b341837ced789
+          image: harbor.openova.io/iogrid/billing-svc@sha256:22f61bc78c1ef458ef2861c5fd002019c247077ef8805252ea177c09487b4bcb
           imagePullPolicy: Always
           ports:
             - name: http
