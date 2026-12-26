@@ -26,7 +26,8 @@ type Off struct {
 // question until the Mac says that it is done. From the first time on it gets nothing new.
 //
 // What it does not see is what the Mac itself has decided meanwhile: m stays what it said when
-// it asked. Whoever pauses his Mac may still get an order for as long as this question waits.
+// it asked. Whoever pauses his Mac may still get an order for as long as this question waits, and
+// its program gives that back before anything begins. A newer program ends its question then.
 func (d *D) Ask(ctx, until context.Context, m store.Mac) (active []string, handovers []Handover, off Off, err error) {
 	// Before the first look, so that nothing falls in between.
 	news, forget := d.Store.Watch(m.ProviderID)

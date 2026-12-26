@@ -699,8 +699,28 @@ not see it, and we cannot repair it. An account of a service has none that could
   `224.0.0.0/4`, and refuses everything else. So whoever reached the socket could start no
   other program and no VM without its protection.
 - **The connection stays open** as long as the VM runs: `vm-host` passes it on to `tart` as
-  its standard error. So the program learns at once that a VM has ended, and why, without a
-  file of logs that somebody has to delete.
+  its two outputs. So the program learns at once that a VM has ended, and why, without a
+  file of logs that somebody has to delete. Tart 2.32.1 says on its standard error why a VM
+  cannot start, but only on its standard output that a running one was stopped, and then it
+  ends with 0.
+- **A session of its own.** launchd starts each VM in a security session of its own
+  (`SessionCreate`). Tart runs the loop of AppKit also without a window. On macOS 15 AppKit
+  then finds the screen of the person who is signed in and asks for the window manager of that
+  person, and macOS ends the process: "Attempt to look up cross UID boundaries by unprivileged
+  process", signal 5, as soon as that loop begins. No option of Tart and none of the switches
+  that AppKit names avoids that (measured with macOS 15.7.7 and Tart 2.32.1). In its own session the process sees no
+  screen, so a program that came out of a VM has no way to the window server of the person,
+  which it had before. It is the same on every version of macOS: an owner updates
+  his Mac without us. The screen inside a VM has the size of its configuration now, and no longer
+  twice as many points on a Mac with a sharp screen.
+- **A VM that ends without a word** still has a reason. The program asks the kernel how the
+  process ended (`EVFILT_PROC` with `NOTE_EXITSTATUS`: macOS tells it to whoever may end the
+  process, also when it is no child) and looks for a new crash report of Tart or of macOS's own
+  program for VMs. The reason that the service gets has both, and the version of macOS. From a
+  crash report come only the kind of the crash and the names of some functions: there are names
+  of folders in it.
+- **A Mac on which no image starts** says that it cannot build, and why, also when it has only
+  one image. It was "ready" before, and no order ever came. It goes on trying.
 - **A VM now outlives the program** when that is killed. Therefore each start stops and
   deletes the VMs of builds that it finds, before it asks for the first build.
 - **People of the Mac** ask the service through a second socket, which everybody can open.
@@ -736,3 +756,56 @@ two name servers no name is found.
 **Not proven.** `native` builds in this account: Xcode was never used in it, and the account
 does not see certificates of the owner; the installer says so on such a Mac. And everything of
 `daemon/README.md` that needs this program itself.
+
+## Addendum 16 — a machine sends no more than the Mac has taken (#904)
+
+**The fault.** On a Mac with macOS 26 a file of 1.4 MB did not come out of a machine with macOS
+15.7.7: `tart exec` ended after 0.4 to 0.6 MB with "Transport became inactive", or stood still.
+300 KB came whole (MEASURED). The virtual socket of macOS 12 to 15 loses whole blocks of 64 KB
+once some 256 KB are on the way that the Mac has not taken, and tells neither side. It is so
+without Tart and without its program in the machine, and a machine with macOS 26 has none of it
+(READ, https://github.com/openai/tart/issues/1347). `tart exec` can even end with the command's
+own code. So a file cannot go on from where it broke off, and the log of a build can have holes.
+
+A second fault lies in Tart's program in the machine up to 0.10 at least, which our image with
+macOS 15 has: it sends standard output and standard error from two goroutines at once, and gRPC
+does not allow that on one stream (READ in `internal/rpc/exec.go`; 0.14.1, in our image with macOS
+26, has a lock there). A log of 3.4 MB on each of the two stood still in 7 of 10 tries, although
+never more than 128 KB were on the way (MEASURED). How it stands still is only INFERRED: gRPC wakes
+one of the two that wait for room, and the other one sleeps on.
+
+**The repair.** `flow.pl` runs each command in the machine that says much: every script, and the
+reading of a result. It passes on 128 KB at most, and then only as much as the Mac answers that it
+has taken: one byte for each 16 KB, over standard input, which stays open for that. It is one way
+for all machines, also those that lose nothing. It is Perl because each image has that already.
+
+Both streams leave the machine as one, in pieces of 16 KB at most. The head of each says which
+stream it is of, how long it is, and a sum over all until there. So only one sender is left, and the
+Mac notices at once that a piece is missing or is another one: a file is read again, and a script
+ends with that reason. What comes on the error stream of `tart exec` is Tart's own.
+MEASURED on a Mac with macOS 26, in a copy of each of our two images: 1.4 MB three times, 60 MB in 0.9 s,
+a Mac that reads slowly, and 3.4 MB on each of the two streams 30 times came whole. Without the
+repair the same machine with macOS 15 lost 1.4 MB in 3 of 3 tries.
+
+It ends only when it has read the last answer. In a machine with macOS 26 the program of Tart
+(0.14.1) took an answer that came after the end of a command for a fault, `tart exec` ended with 1
+instead of the command's code (MEASURED, 1 of 7 cases), and what was not passed on yet may be lost.
+
+**When a file does not come all the same.** After 30 s without a byte, or when the connection
+breaks, or a piece is missing, the file is read again from its beginning. After three tries the order ends with a
+sentence that names the file and says that the build is not at fault. Before, it stood until its
+time limit. The checksum of the whole file is compared as before.
+
+*Patterns:* flow control with a window and answers, at the level of the application; retry with a
+limit; a checksum from end to end.
+
+*Rejected:* a newer program of Tart in the image (it would repair the second fault only, for the loss
+is below it, and each owner would fetch the whole image again); waiting longer; a file in
+parts of 100 KB with a `tart exec` for each (it does not help the log, and each needs a new
+connection); a fixed speed (a Mac whose line is slow takes less, and the rest is on the way
+again); a folder of the Mac that the machine can write to (files of a customer on the disk of the
+owner, and a way for the machine to his disk).
+
+**Not known:** whether a Mac that itself has macOS 15 loses bytes too. The repair does not depend
+on it. And a script whose log stands still for another reason is not told apart from one that says
+nothing: it runs until its time limit, as before.

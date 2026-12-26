@@ -1,10 +1,12 @@
 //! One build from its source to its results, the same in a VM and on the Mac.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::BytesMut;
 use chrono::Utc;
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::api::{checksum, Answer, Assignment, Attempt, NotTaken, Source};
@@ -36,6 +38,9 @@ const SILENCE: Duration = Duration::from_secs(60);
 const TRIES: u32 = 40;
 /// Tries while the store of the service does not answer: two minutes with that pause.
 const TRIES_WITHOUT_STORE: u32 = 9;
+/// Tries to get a file out of the build's place. It does not depend on the service, so more of
+/// them would only cost the customer time.
+const TRIES_TO_READ: u32 = 3;
 /// Tries with a service that does not know files of a failed build, or is being updated.
 const TRIES_WITHOUT_ROUTE: u32 = 3;
 
@@ -132,14 +137,13 @@ impl End {
     }
 }
 
-/// Source, signing, command, results, in a place that is ready. `Err` is an end
-/// before or after the command. `made` gets the source when it is there, and the files when
-/// the service has taken all of them. `measured` becomes what this Mac has found before the
-/// command, if it answers within `patience`.
+/// Source, signing, command, results, in a place that is ready. `Err` is an end before or
+/// after the command. `made` gets the source when it is there, and the files when the service
+/// has taken all of them. `measured` becomes what this Mac has found before the command, if
+/// it answers within `patience`.
 pub(crate) async fn steps(
     place: &Place,
-    a: &Assignment,
-    attempt: &Attempt,
+    Job { a, attempt, ahead }: Job<'_>,
     logs: &Logs,
     made: &mut Made,
     measured: &mut Measured,
@@ -175,7 +179,7 @@ pub(crate) async fn steps(
     };
     let work = async {
         made.began = Utc::now();
-        made.source = fetch_source(place, a, attempt, logs).await?;
+        made.source = fetch_source(place, a, attempt, ahead, logs).await?;
         let what = match a.source {
             Source::Git => "commit",
             Source::Upload => "source_sha256",
@@ -272,12 +276,81 @@ async fn broken(place: &Place, why: String) -> End {
     End::Exited(KILLED, note)
 }
 
+/// What is to be built: the order, the service it comes from, and its source as far as it
+/// has come already.
+pub(crate) struct Job<'a> {
+    pub(crate) a: &'a Assignment,
+    pub(crate) attempt: &'a Attempt,
+    pub(crate) ahead: Ahead,
+}
+
+/// The source of a build, on its way while the machine for it starts. Dropped, it stops.
+/// The customer does not pay for that time, and nothing of it is written to this Mac.
+#[derive(Default)]
+pub(crate) struct Ahead(Option<JoinHandle<Begun>>);
+
+/// What there is of the source.
+#[derive(Default)]
+struct Begun {
+    /// What the service has said, empty if it did not come to that.
+    sha256: String,
+    bytes: BytesMut,
+    whole: bool,
+}
+
+impl Ahead {
+    pub(crate) fn of(a: &Assignment, attempt: &Attempt, most: usize) -> Self {
+        let attempt = attempt.clone();
+        let task = async move { begin(&attempt, most).await };
+        Self((a.source == Source::Upload).then(|| tokio::spawn(task)))
+    }
+
+    async fn take(mut self) -> Begun {
+        match &mut self.0 {
+            Some(task) => task.await.unwrap_or_default(),
+            None => Begun::default(),
+        }
+    }
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
+}
+
+/// One try, and nothing is an error here: [`download`] goes on where this has stopped, and
+/// says what is wrong.
+async fn begin(attempt: &Attempt, most: usize) -> Begun {
+    let mut begun = Begun::default();
+    let Ok(mut response) = attempt.source(0).await else {
+        return begun;
+    };
+    begun.sha256 = checksum(&response).unwrap_or_default();
+    let size = response.content_length().unwrap_or(0);
+    begun.bytes.reserve(most.min(size as usize)); // else it is copied each time it grows
+    while begun.bytes.len() < most {
+        match tokio::time::timeout(SILENCE, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => begun.bytes.extend_from_slice(&chunk),
+            Ok(Ok(None)) => {
+                begun.whole = true;
+                break;
+            }
+            _ => break,
+        }
+    }
+    begun
+}
+
 /// Returns what the source is: the commit, or the SHA-256 of the archive. Nothing of the
 /// customer has run by then, so it is true whatever the build does later.
 async fn fetch_source(
     place: &Place,
     a: &Assignment,
     attempt: &Attempt,
+    ahead: Ahead,
     logs: &Logs,
 ) -> Result<String, End> {
     let fault = |why: String| End::Fault(Who::Source, why);
@@ -301,7 +374,7 @@ async fn fetch_source(
         return commit.ok_or_else(|| fault(unknown.into()));
     }
     logs.say("fetching the uploaded source");
-    let sha256 = download(place, &a.source_sha256, attempt).await?;
+    let sha256 = download(place, &a.source_sha256, attempt, ahead.take().await).await?;
     match run(place, &scripts::unpack(a.platform, &sha256), logs).await? {
         0 => Ok(sha256.to_ascii_lowercase()),
         scripts::DAMAGED => Err(fault("the source did not arrive whole".into())),
@@ -312,13 +385,30 @@ async fn fetch_source(
     }
 }
 
-/// Bring the archive into the build's place without a file on this Mac. A broken
-/// download goes on where it stopped. Returns the checksum it must have.
-async fn download(place: &Place, sha256: &str, attempt: &Attempt) -> Result<String, End> {
+/// Bring the archive into the build's place without a file on this Mac: what has `begun`,
+/// and the rest. A broken download goes on where it stopped. Returns the checksum it must have.
+async fn download(
+    place: &Place,
+    sha256: &str,
+    attempt: &Attempt,
+    begun: Begun,
+) -> Result<String, End> {
     let fault = |why: String| End::Fault(Who::Source, why);
     let mut sha256 = sha256.to_string();
-    let mut part = BytesMut::new();
-    let mut received = 0_u64;
+    if sha256.is_empty() {
+        sha256 = begun.sha256;
+    }
+    let mut part = begun.bytes;
+    let mut received = part.len() as u64;
+    while part.len() >= PART {
+        let full = part.split_to(PART).freeze();
+        place.append(scripts::SOURCE, full).await.map_err(lost)?;
+    }
+    if begun.whole {
+        let last = part.freeze();
+        place.append(scripts::SOURCE, last).await.map_err(lost)?;
+        return Ok(sha256);
+    }
     let mut failures = 0;
     loop {
         let pause = match attempt.source(received).await {
@@ -618,9 +708,11 @@ async fn send_result(
 ) -> Result<(), End> {
     let no = |why: String| format!("{name} cannot be returned: {why}");
     let fault = |why| Err(End::Fault(Who::Results, why));
-    let (mut without_store, mut without_route) = (0, 0);
+    let (mut without_store, mut without_route, mut half) = (0, 0, 0);
     for _ in 0..TRIES {
-        let content = place.read(scripts::RESULT).map_err(lost)?;
+        let broke = Arc::new(OnceLock::new());
+        let content = place.read(scripts::RESULT, Arc::clone(&broke));
+        let content = content.map_err(lost)?;
         let sent = attempt.result(folder, name, size, sha256, content);
         let pause = match sent.await {
             Ok(Answer::Taken) => return Ok(()),
@@ -650,6 +742,24 @@ async fn send_result(
                 pause
             }
         };
+        if let Some(why) = broke.get() {
+            half += 1;
+            tracing::warn!(
+                name,
+                why,
+                half,
+                "a result does not come out of its build whole"
+            );
+            if half >= TRIES_TO_READ {
+                return fault(format!(
+                    "{name} could not be read out of the virtual machine whole, in \
+                     {TRIES_TO_READ} tries: {why}. This is the fault of this Mac, not of the build"
+                ));
+            }
+            // The service has nothing to do with it, so nobody waits for that.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         tokio::time::sleep(pause).await;
     }
     fault(format!("{name} could not be delivered"))

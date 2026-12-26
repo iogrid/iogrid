@@ -745,7 +745,7 @@ def for_the_service(name):
                                       "SockPathMode": 0o600,
                                       "SockPathOwner": 451, "SockPathGroup": 451}}}
 assert jobs["org.iogrid.vm-host"] == {
-    "ProgramArguments": [program, "vm-host"], "ProcessType": "Interactive",
+    "ProgramArguments": [program, "vm-host"], "ProcessType": "Interactive", "SessionCreate": True,
     **for_the_service("vm.sock")}, jobs["org.iogrid.vm-host"]
 # Root: no account, and nothing that could come from another one.
 assert jobs["org.iogrid.tools"] == {

@@ -448,6 +448,7 @@ pub(crate) struct Images {
     pub(crate) catalog: &'static [Ready],
     /// The macOS of this Mac.
     pub(crate) macos: u32,
+    pub(crate) macos_version: String,
     /// Processors that a VM may have at most.
     pub(crate) cpus: usize,
     pub(crate) guest: Guest,
@@ -509,6 +510,7 @@ impl Images {
             state_dir: settings.state_dir.clone(),
             catalog: settings.catalog,
             macos: settings.macos,
+            macos_version: settings.macos_version.clone(),
             cpus: settings.cpus_of_a_vm(),
             guest: settings.guest.clone(),
             outside: settings.outside.clone(),
@@ -954,6 +956,8 @@ impl Images {
         let further = steps > last.steps || (steps == 0 && bytes > last.bytes);
         let (times, for_good) = match broken {
             Broken::Off(_) if further => (1, 0),
+            // Nobody has tried anything, so this is no try.
+            Broken::Off(why) if why.contains(crate::tart::FULL) => (last.times, last.for_good),
             Broken::Off(_) => (last.times + 1, last.for_good),
             Broken::ForGood(_) => (0, last.for_good + 1),
         };

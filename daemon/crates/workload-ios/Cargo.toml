@@ -41,6 +41,8 @@ nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 iogrid-platform-mac = { workspace = true }
+# Tells how a virtual machine ended, which is no child of this program.
+nix = { version = "0.31", default-features = false, features = ["event"] }
 
 [dev-dependencies]
 axum = { workspace = true }
