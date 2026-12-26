@@ -44,6 +44,7 @@ type Builds interface {
 	OpenResult(ctx context.Context, workspaceID, id, name string) (*builds.Artifact, io.ReadSeekCloser, error)
 	Keep(ctx context.Context, id string, until *time.Time) error
 	Submit(ctx context.Context, workspaceID, userID, plan string, req builds.SubmitRequest) (*builds.Build, error)
+	Renew(ctx context.Context, b *builds.Build) (builds.Quota, error)
 	PutDemoSource(ctx context.Context, workspaceID, id, sum string, size int64, body io.Reader) (*builds.Build, error)
 	Cancel(ctx context.Context, workspaceID, id, reason string) (*builds.Build, error)
 }
@@ -66,10 +67,11 @@ const (
 	Left           Reason = "left"           // the visitor went while he was in the line, or never came
 	Idle           Reason = "idle"           // no touch and no key for as long as the maker of the link says
 	EndedByMaker   Reason = "ended_by_maker" // this phone alone; his link goes on
-	TimeOver       Reason = "time_over"      // of old: a demo had ten minutes. Nothing gives it any more
+	TimeOver       Reason = "time_over"      // it ran as long as the maker of the link lets one run
 	DeviceLost     Reason = "device_lost"    // the machine is gone
 	StartFailed    Reason = "start_failed"   // no picture came
 	NoMachine      Reason = "no_machine"     // no Mac took the order in time
+	NoCredit       Reason = "no_credit"      // the maker of the link cannot pay for the machine
 	LinkEnded      Reason = "link_ended"     // by the maker of the app
 	SwitchedOff    Reason = "switched_off"   // by an operator, for all
 	Interrupted    Reason = "interrupted"    // the pod with the session is gone
@@ -81,7 +83,7 @@ var ofRelay = map[Reason]bool{EndedByVisitor: true, Left: true, Idle: true, Time
 // givenBack: the link gets its start back, if there was no picture. Only for what neither a
 // visitor nor the app can bring about again and again: else one link could use the minutes of
 // its maker without end, or all his starts of a day. A broken app ends as DeviceLost or
-// StartFailed, and so does a maker without room, within seconds.
+// StartFailed, and so does a maker without room, or as NoCredit one who cannot pay, within seconds.
 var givenBack = map[Reason]bool{NoMachine: true, SwitchedOff: true, Interrupted: true}
 
 // failedStarts in a row end a link: the minutes on a Mac are the maker's, and a visitor cannot
@@ -267,7 +269,13 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
 	// In a transaction of its own: it takes the strongest lock on the table, and with a second one
 	// in hand it and a request on another pod could wait for each other.
 	_, err := s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demo_links ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'ios',
-  ADD COLUMN IF NOT EXISTS idle_seconds INT`)
+  ADD COLUMN IF NOT EXISTS idle_seconds INT, ADD COLUMN IF NOT EXISTS made_with TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS max_minutes INT`)
+	if err != nil {
+		return fmt.Errorf("demos: ensure schema: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `ALTER TABLE IF EXISTS build_gateway_demos ADD COLUMN IF NOT EXISTS ends_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS ends_why TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -279,6 +287,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     build_id          TEXT NOT NULL,
     workspace_id      TEXT NOT NULL,
     made_by           TEXT NOT NULL,
+    made_with         TEXT NOT NULL DEFAULT '', -- the name of his key, which pays: see payer
     artifact          TEXT NOT NULL,
     app               TEXT NOT NULL,
     platform          TEXT NOT NULL DEFAULT 'ios',
@@ -288,7 +297,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demo_links (
     failed_starts     INT NOT NULL DEFAULT 0, -- in a row
     ended_at          TIMESTAMPTZ,
     ended_why         TEXT NOT NULL DEFAULT '', -- '': by its maker
-    idle_seconds      INT           -- NULL: a phone may stand untouched
+    idle_seconds      INT,          -- NULL: a phone may stand untouched
+    max_minutes       INT           -- NULL: a phone runs as long as its owner can pay for it
 );
 CREATE INDEX IF NOT EXISTS idx_build_gateway_demo_links_build ON build_gateway_demo_links (build_id);
 
@@ -306,7 +316,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     builds_before_next INT, -- and how many a later order would wait for
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
-    refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds
+    refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds, or no credit until one ends
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     ordered_at         TIMESTAMPTZ, -- its order has all that it needs
     begun_at           TIMESTAMPTZ, -- a Mac has it
@@ -314,6 +324,8 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     picture_at         TIMESTAMPTZ,
     viewer_seen_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     ended_at           TIMESTAMPTZ,
+    ends_at            TIMESTAMPTZ, -- if nothing changes. NULL: no end in sight
+    ends_why           TEXT NOT NULL DEFAULT '',
     -- The lease of the pod of demo-gateway that has the session. Each taking adds 1 to epoch.
     relay              TEXT NOT NULL DEFAULT '',
     epoch              BIGINT NOT NULL DEFAULT 0,

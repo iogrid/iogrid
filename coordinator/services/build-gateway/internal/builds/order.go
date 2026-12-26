@@ -66,10 +66,24 @@ func (s *Service) fingerprint(req *SubmitRequest) []byte {
 	return h.Sum(nil)
 }
 
-// sameOrder returns the build of the order that had the key before.
+// sameOrder returns the build of the order that had the key before. If that one still waits
+// for its credit, this order goes on with it. ErrNotFound: it was refused and is gone.
 func (s *Service) sameOrder(ctx context.Context, workspaceID string, now *Order, before *OrderedBefore) (*Build, error) {
 	if !hmac.Equal(now.Fingerprint, before.Fingerprint) {
 		return nil, ErrKeyReused
 	}
-	return s.store.Get(ctx, workspaceID, before.BuildID)
+	b, err := s.store.Get(ctx, workspaceID, before.BuildID)
+	if err != nil || b.Status != StatusAwaitingCredit {
+		return b, err
+	}
+	b, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
+		if curr.Status == StatusAwaitingCredit {
+			curr.Hold.AskedAt = s.now()
+		}
+		return nil
+	})
+	if err != nil || b.Status != StatusAwaitingCredit {
+		return b, err
+	}
+	return s.takeCredit(context.WithoutCancel(ctx), b, true)
 }

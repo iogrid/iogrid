@@ -1,6 +1,7 @@
 package metering
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -20,11 +21,9 @@ func (c *capturingPublisher) Publish(_ context.Context, subject string, data []b
 	return nil
 }
 
-// #744: a finished build must publish a billing wire envelope that billing-svc
-// can persist as a provider-attributed, priced usage_event — otherwise the
-// /provide earnings card never moves off 0 for builds. Asserts the field
-// mapping (build_id→workload_id), provider attribution, workload_type, and the
-// provider-share cost.
+// What billing-svc counts of a build is its minutes. The customer pays by the hold of the
+// build (ADR 0004), so the event names no cost, and no Mac: the owner's page would add it up
+// as a payout that nobody owes.
 func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	cap := &capturingPublisher{}
 	em := &NATSEmitter{Pub: cap}
@@ -33,7 +32,6 @@ func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	err := em.Emit(context.Background(), Event{
 		BuildID:         "bld-xyz",
 		WorkspaceID:     "ws-1",
-		ProviderID:      "prov-a",
 		BillableMinutes: 4,
 		FinishedAt:      finished,
 		TerminalStatus:  "succeeded",
@@ -52,20 +50,14 @@ func TestNATSEmitterPublishesBillingWireEnvelope(t *testing.T) {
 	if got.WorkloadID != "bld-xyz" {
 		t.Errorf("workload_id = %q, want the build id", got.WorkloadID)
 	}
-	if got.ProviderID != "prov-a" {
-		t.Errorf("provider_id = %q, want prov-a (else earnings credit nobody)", got.ProviderID)
+	if bytes.Contains(cap.data, []byte("provider_id")) || got.CostCents != 0 {
+		t.Errorf("the event names a Mac or a cost: %s", cap.data)
 	}
 	if got.WorkloadType != WireWorkloadType {
 		t.Errorf("workload_type = %q, want %q", got.WorkloadType, WireWorkloadType)
 	}
 	if got.Quantity != 4 {
 		t.Errorf("quantity = %d, want 4 minutes", got.Quantity)
-	}
-	if want := int64(4) * ProviderShareCentsPerMinute; got.CostCents != want {
-		t.Errorf("cost_cents = %d, want %d (provider share of 4 min)", got.CostCents, want)
-	}
-	if got.CostCents == 0 {
-		t.Error("cost_cents is 0 — a real build must price > 0 or the card stays at 0")
 	}
 }
 

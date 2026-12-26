@@ -60,21 +60,38 @@ hand-over (READ `W:internal/server/guard.go`). Built with #879. *Rejected:* a ho
 ### 4. The life of a hold
 
 1. `build-gateway` stores the build with the new status **`awaiting_credit`**. Customers see it; the regular round never
-   submits it, unlike a `queued` one (READ `G:internal/builds/service.go:786-788`).
+   submits it, unlike a `queued` one.
 2. It asks `billing-svc` to reserve `timeout_secs` in started minutes, times the price. Yes: `queued` or
    `awaiting_source`, and the customer gets `202`. No: a closed hold of 0 with the reason stays, the build is removed.
+   A phone in the browser has no `timeout_secs` to reserve: see "A phone pays in slices" below.
 3. **Before each hand-over** `workloads-svc` asks `build-gateway` for the job, since #887 for every build (READ
    `d.job`, `W:internal/dispatcher/builds.go`). `build-gateway` then asks `billing-svc` if
-   the hold is good: open, key not revoked, workspace not frozen. If not: `rejected`, free. A build that runs goes on, charged.
-4. The build ends. `settle_due`, the outbox, is set in the same transaction (READ `G:internal/builds/service.go:639-641`),
+   the hold is good: open, key not revoked, workspace not frozen. If not: `rejected`, free. A build that runs goes on, charged;
+   a phone ends at its next slice.
+4. The build ends. `settle_due`, the outbox, is set in the same transaction,
    now for every build with a hold. `build-gateway` calls `close`, with nothing or with the stored start, end and Mac.
 
 **Pattern:** a saga led by `build-gateway`; calls arrive at least once and work once, by the build id. In CAP terms
 consistency: without the ledger no build is accepted or handed out. *Rejected:* one commit across both databases.
 
+**A phone pays in slices** (decided 25 December 2026, with [ADR 0006](./0006-demo-in-the-browser.md): a demo has no time limit).
+Pattern: prepaid credit control, a quota that is renewed (RFC 8506). Its hold covers 10 minutes at first. 5 minutes before they
+are used `build-gateway` asks for 10 more, on the same hold, and so on: the balance goes down while the phone runs, and
+the slice is never visible as a limit.
+
+- **Once:** each slice has a number, and `billing-svc` answers a repeated one with the hold as it stands. `minutes` in the call is
+  what the hold covers in all, so a lost answer adds nothing twice. A number that is left out is refused.
+- **Few rows:** the hold grows. The ledger has two entries for a phone, `reserve` and `close`, however long it ran.
+- **The balance ends:** the ledger gives the minutes that it still pays for. The page is told about 5 minutes ahead, the phone ends
+  with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
+- **No answer:** the phone goes on for 15 minutes beyond what is reserved, longer than a release with its way back or a failover of the
+  database. Then it ends with `interrupted`. Its minutes are booked with the next slice or at the end, so what is at risk is 7.5 GRID.
+- **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
+- *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
+
 | What goes wrong | What happens |
 |---|---|
-| no clear answer in 3 seconds, or `build-gateway` stops within 1 or 2 | `503`; the build stays `awaiting_credit`. The same `Idempotency-Key` goes on with the same build and hold. After 10 minutes without a repeated request it ends as `rejected`, the hold is closed with nothing, the key is free |
+| no clear answer in 3 seconds, or `build-gateway` stops within 1 or 2 | `503`; the build stays `awaiting_credit`. An order without an `Idempotency-Key`, and that of a phone, cannot be repeated: it ends as `rejected` at once. The same `Idempotency-Key` goes on with the same build and hold. After 10 minutes without a repeated request it ends as `rejected`, the hold is closed with nothing, the key is free |
 | a slow `reserve` arrives after a `close` with nothing, or after a repeated one got a "no" | it is refused: both leave a closed hold of 0. Such a hold is deleted after a day |
 | `billing-svc` is away | nothing is accepted or handed out, builds that run go on, `close` is repeated every minute |
 | `close` comes twice | the same result. With other numbers `409`, a charge for a hold nobody knows `404`: both final, with one alarm |
@@ -91,6 +108,7 @@ exactly this time**, source and results included (#887).
 | the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free |
 | cancelled after `running` | until the last sign of life of the Mac |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
+| the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order |
 
 - The customer's command rules the VM and can bring about each end in the last row (READ `D:tests.rs:567-585`). **Our own
   faults there are charged too; an operator gives the charge back (`refund`).** One is free by itself since #887: a build that
@@ -110,11 +128,11 @@ exactly this time**, source and results included (#887).
 | `429 try_again_later`, with `reason`, `Retry-After` | it would fit once the open builds have ended (credit, minutes, number); too many submissions | waits, up to `--max-wait` |
 | `503 billing_unavailable`, with `Retry-After` | no answer about credit | 15 minutes as today, then 125 |
 
-- **Limits** (settings, ASSUMED), checked by `reserve` in its transaction: per key 1,200 minutes in 24 hours, 10 open
+- **Limits** (settings, ASSUMED), checked by `reserve` in its transaction: per key 1,200 minutes in 24 hours (phones not counted), 10 open
   builds, 100 submissions an hour; per workspace 20 open builds. A refused build counts for none. Cancelling has no limit and
   is free before `running`; who does it all day stands in the daily report, and an operator can freeze the workspace.
-- **`Idempotency-Key`**, a new header, unique per workspace and kept as long as the build: the same key gives the same build,
-  with another content `409`. A keyed hash of the request is stored, for it can hold secrets. A refused request frees its key.
+- **`Idempotency-Key`**, a header, unique per workspace: for 24 hours the same key gives the same build,
+  with another content `422 idempotency_key_reused`. A keyed hash of the request is stored, for it can hold secrets. A refused request frees its key.
 - **API keys.** A key does not say today what it is for. So **a key orders builds only with the mark
   `may_order_builds`**: false for every key that exists, set only by an owner or admin, only when the key is made.
   `build-gateway` takes no other key, for any call. Proxy and VPN keys stay as they are, for every member.
@@ -172,7 +190,8 @@ changes them every week makes wrong; a service that hands them out, which all ot
 
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
   money the website shows the user's own signed login instead of a user id.
-- **What people see.** API: the price of a build, reserved, charged, minutes. Website: balance and history, with the id,
+- **What people see.** API: the price of a build, reserved, charged, minutes; `GET /v1/builds/credit`: the balance, less each
+  started minute of what runs. Website: balance and history, with the id,
   minutes and charge of each build; the tool shows the rest. Operator: balances, old holds, grant, refund, freeze.
 - **Every day** `billing-svc` compares entries with balances, and `reserved` with the open holds; a difference is an alarm.
 - **An alarm** is a row at the top of the operator's page until somebody closes it, and a mail to the operators' address
@@ -191,7 +210,7 @@ Payouts stay off until every line, a lesson from the readings of this record, ha
 1. **Books:** double entry, earned per person and currency. GRID and cents are never added up, as the page does today.
 2. **Refund:** the exact reverse of `close`, taken from the owner too, and refused once the build is in a payout.
 3. **Payout items:** a payout names whole builds; one that can never arrive gives the earnings back, once.
-4. **Whose build:** the owner at the end is stored with the attempt. Own Mac, own workspace: no rule, he pays 100, gets 85.
+4. **Whose build:** the owner at the end is stored with the attempt. Own Mac: nothing is charged and nothing earned (ADR 0009).
 5. **Fake Macs:** a proof build first, ordered by us, that costs and earns nothing; an operator can stop a person and refund.
 6. **Approval:** kept by the payout worker (`billing-svc` could forge it), for exact builds that `build-gateway` knows too.
 7. **The worker:** its own database login (migrations have another), limits per person and day, a wallet that cannot mint.
@@ -211,7 +230,7 @@ status `awaiting_credit`.
 
 ## Work, one pull request each, released in this order
 
-Pieces 1 and 4 are done, 2 is built, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test credit; 8
+Pieces 1 and 4 are done, 2 and 5 are built, and what the others need of ADR 0003 is on `main`. After 7 a team pays with test credit; 8
 waits for Ping. `billing-svc` is released before `build-gateway`. No switch makes builds free. **F** = fault test.
 
 | | What, and files | Test |
@@ -220,7 +239,7 @@ waits for Ping. `billing-svc` is released before `build-gateway`. No switch make
 | 2 | **Built. Services show who they are.** New `coordinator/shared/workload`; the website, the admin site, `gateway-bff`, `build-gateway`, `workloads-svc` and the transparency job send the token; receivers check and count, and refuse nobody | a call without it works and is counted. **F** keys unreadable: counted, calls go on; the API server away: the old keys count for an hour, as `stale` |
 | 3 | **Only known callers** (table in 8), once `scripts/workload-calls.py` has ended with 0: in one day each caller has shown itself to each of its receivers, and nothing else was counted. That no bad call was counted is not enough, for a caller may have been silent. `stale` is let in. A receiver is ready only when it has read the keys, and never when its `IOGRID_WORKLOAD_ACCOUNTS` gives two callers one account: it takes that account for neither, so both would be refused. A rollout then stops at its first new pod, and the old ones go on. A call between these services that is not in the table yet gets its row first. The static token between `build-gateway` and `workloads-svc` goes | wrong audience, account or issuer, expired: refused; a caller or a role that the table does not list: refused; a new pod refuses no good call; two callers with one account: the new pod never gets ready, the old one answers. **F** keys unreadable: refused, not open |
 | 4 | **Done. Ledger and holds.** Migration, new `B:internal/ledger`: reserve, close, "is the hold good", limits, grant, refund, freeze with a form in `admin/`; the alarms, on its first page and by mail | 50 at once for credit of 10: exactly 10; close twice, before reserve, with other numbers; a late reserve after a "no"; refund twice, and on an open hold; one grant sent twice, and with another amount; USD refused by the database; random steps keep every sum. An alarm stays until it is closed, also when no mail can be sent. **F** killed before and after the commit, then repeated: one entry |
-| 5 | **The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |
+| 5 | **Built. The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |
 | 6 | **Customers' keys work for builds**, with the mark and the limits per key. Migration, `proto/iogrid/billing/v1/api_keys.proto`, `B:internal/server/api_keys.go` (mark, id and maker of the key are missing), `gateway-bff` (owner or admin for the mark), `web/src/app/customer/api-keys`, `G:internal/auth`, `docs/operator/public-api.md`, the statement for a restore in `docs/RUNBOOKS.md`; keys in settings go | a marked key orders a build; revoked: its waiting builds never start; a key from before the release, a `vpn:` key and the number of a VPN account: `403`; a member without the role: no marked key, but a VPN key as before; the statement revokes marked keys only. **F** `billing-svc` stopped: log and cancelling work, an unknown key gets `503` |
 | 7 | **The customer's side.** `cmd/iogrid`, `.github/actions/ios-build`, the how-to, `web/src/app/customer/billing` (credit in place of the wallet's balance, whose route goes), daily check and report | exit code 126 with a clear text; four jobs with credit for three: the fourth waits and runs; a changed balance raises the alarm |
 | 8 | **Fill up through Ping.** New `B:internal/ping`, its token and secret as mounted files; webhook path in `gateway-bff`, `scripts/check-public-routes.py`, the page, daily comparison | against a stand-in for Ping, for Ping's own test steps make only `simulated` receipts. Wrong signature, old time, other amount, not confirmed by Ping, `simulated`, `restricted`: no credit; `unchecked`, then `clear`: credit once; `unchecked`, then `restricted`: none; twice, late, double: once per receipt, also when two operators book one whose top-up is lost; other `payTo`: cancelled. **F** event never sent: the comparison credits; killed before the commit: Ping's next try credits |
@@ -232,7 +251,7 @@ waits for Ping. `billing-svc` is released before `build-gateway`. No switch make
 - Who loses a build through our fault after `running` pays first and gets it back from an operator. A build that
   loses its Mac after `running` is free, whatever the reason: the daily report lists workspaces to which that happens more
   than three times a day, and an operator looks at them.
-- Macs with an old program get no builds. What an owner of a Mac earns from new ones is neither computed nor shown.
+- Macs with an old program get no builds. What an owner of a Mac earns is [ADR 0009](./0009-providers-earn.md).
 - Not built: invoices, automatic top-up, credit lines; payment for proxy, VPN, Docker or GPU from this balance. Real money is a
   decision of its own: `USD`, never beside test credit; the user's own signed login; disputes; a restore without loss; terms.
 

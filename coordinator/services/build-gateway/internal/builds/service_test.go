@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/metering"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -35,6 +36,7 @@ func newTestService(t *testing.T) (*builds.Service, *fixture) {
 		Storage:    storage,
 		Webhooks:   recorder,
 		Metering:   mete,
+		Credit:     credittest.New(),
 		Now:        clock.Now,
 	})
 	return svc, &fixture{

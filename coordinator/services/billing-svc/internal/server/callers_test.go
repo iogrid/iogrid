@@ -45,7 +45,9 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	ledgerRoutes := map[string]string{
 		"POST /v1/credit/holds/{buildID}":               workload.BuildGateway,
 		"GET /v1/credit/holds/{buildID}":                workload.BuildGateway,
+		"POST /v1/credit/holds/{buildID}/extend":        workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/close":         workload.BuildGateway,
+		"GET /v1/credit/accounts/{workspaceID}":         workload.BuildGateway,
 		"POST /v1/credit/holds/{buildID}/refund":        workload.GatewayBFF,
 		"POST /v1/credit/grants":                        workload.GatewayBFF,
 		"POST /v1/credit/accounts/{workspaceID}/freeze": workload.GatewayBFF,
@@ -85,7 +87,6 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		{"POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys", workload.GatewayBFF},
 		{"POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey", workload.GatewayBFF},
 		{"GET", "/v1/grid/balance", workload.GatewayBFF},
-		{"POST", "/v1/grid/build-end", workload.BuildGateway},
 	} {
 		cluster.Door(t, workload.BillingSvc, r, call(c[0], c[1]), "", c[2])
 	}

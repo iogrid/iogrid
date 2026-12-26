@@ -16,6 +16,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
@@ -43,10 +44,12 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 	if err != nil {
 		t.Fatal(err)
 	}
+	ledger := credittest.New()
 	svc := builds.NewService(builds.Options{
 		Store:      st,
 		Dispatcher: disp,
 		Storage:    storage,
+		Credit:     ledger,
 		Webhooks:   rec,
 		Sealer:     sealer,
 		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},
@@ -54,7 +57,7 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 	})
 	v := auth.NewStaticValidator()
 	v.Add("api-key-free", auth.Identity{WorkspaceID: "ws-free", Plan: "free"})
-	v.Add("api-key-pro", auth.Identity{WorkspaceID: "ws-pro", Plan: "pro"})
+	v.Add("api-key-pro", auth.Identity{WorkspaceID: "ws-pro", Plan: "pro", KeyName: "settings:ws-pro/me"})
 	v.Add("api-key-pro-2", auth.Identity{WorkspaceID: "ws-pro-2", Plan: "pro"})
 
 	r := chi.NewRouter()
@@ -68,7 +71,7 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 	mount(r)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
-	return ts, &testHooks{svc: svc, disp: disp, recorder: rec, files: storage}
+	return ts, &testHooks{svc: svc, disp: disp, recorder: rec, files: storage, credit: ledger}
 }
 
 type testHooks struct {
@@ -76,6 +79,7 @@ type testHooks struct {
 	disp     *workloadclient.InMemory
 	files    *s3artifact.InMemory
 	recorder *webhook.Recorder
+	credit   *credittest.Ledger
 }
 
 func doReq(t *testing.T, ts *httptest.Server, method, path, apiKey, body string, headers map[string]string) *http.Response {

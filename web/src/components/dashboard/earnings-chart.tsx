@@ -20,6 +20,8 @@ export interface EarningsPoint {
 export interface EarningsChartProps {
   data: EarningsPoint[];
   currencyCode?: string;
+  /** How a value reads when it is no money, for example minutes. */
+  format?: (value: number) => string;
   height?: number;
 }
 
@@ -29,6 +31,7 @@ export function EarningsChart({
   // pass an explicit currencyCode when they know better (e.g. customer
   // usage chart that shows USD spend).
   currencyCode = "GRID",
+  format = (value) => formatMoney(value, currencyCode),
   height = 200,
 }: EarningsChartProps) {
   // Hooks declared at top to satisfy rules-of-hooks; we then early-return.
@@ -98,7 +101,7 @@ export function EarningsChart({
               fontSize="10"
               fill="currentColor"
             >
-              {formatMoney(t, currencyCode)}
+              {format(t)}
             </text>
           </g>
         ))}

@@ -19,7 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/apk/apktest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/s3artifact"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
@@ -42,6 +44,7 @@ type env struct {
 	builds *builds.Service
 	macs   *workloadclient.InMemory
 	files  *s3artifact.InMemory
+	credit *credittest.Ledger
 	limits Limits
 	off    bool
 	// android: there are demos of apps for Android too.
@@ -69,8 +72,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory()}
-	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Logger: slog.New(slog.DiscardHandler)})
+	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New()}
+	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +175,7 @@ func (e *env) mac(id string, st builds.Status) *builds.Build {
 func (e *env) linkAndroid() (*Link, string) {
 	e.t.Helper()
 	b := e.builtFor(builds.PlatformAndroid, maker, "app-release-unsigned.apk", string(apktest.Shop.Unsigned()))
-	l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{})
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "", OwnLimits{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -188,7 +191,7 @@ func (e *env) link(workspace string) (*Link, string) {
 
 func (e *env) linkBy(person, workspace string) (*Link, string) {
 	e.t.Helper()
-	l, err := e.pod().CreateLink(bg, workspace, person, e.built(workspace, "Shop.app.zip", appZip("iPhoneSimulator")).ID, "", OwnLimits{})
+	l, err := e.pod().CreateLink(bg, by(workspace, person), e.built(workspace, "Shop.app.zip", appZip("iPhoneSimulator")).ID, "", OwnLimits{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -293,4 +296,9 @@ func refused(t *testing.T, what string, err error, want *Refusal) {
 	if !errors.As(err, &no) || no.Code != want.Code {
 		t.Errorf("%s: %v, want %s", what, err, want.Code)
 	}
+}
+
+// by is somebody with a key of a workspace.
+func by(workspace, user string) auth.Identity {
+	return auth.Identity{WorkspaceID: workspace, UserID: user, KeyName: "key of " + user}
 }

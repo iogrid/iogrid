@@ -36,6 +36,9 @@ type Identity struct {
 	// UserID is the user that issued the key. May be empty for
 	// service-tier keys.
 	UserID string
+	// KeyName tells the customer's keys apart where one of them is meant: whose limits an
+	// order counts for, and which key a build ends with. It is never the key.
+	KeyName string
 	// Plan is the customer's subscription tier ("free", "pro",
 	// "enterprise"). Webhook delivery and longer artifact retention are
 	// gated on plan.

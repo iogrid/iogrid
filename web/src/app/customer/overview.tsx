@@ -5,7 +5,7 @@ import Link from "next/link";
 import { StatsCard } from "@/components/dashboard/stats-card";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { browserApi } from "@/lib/api";
-import { formatBytes, formatMoney } from "@/lib/format";
+import { formatBytes, formatMinutes, formatMoney } from "@/lib/format";
 import { WorkloadTypeNames, protoEnumName } from "@/lib/proto-enum";
 import type { ListUsageResponse } from "@/lib/types";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
@@ -54,17 +54,25 @@ export function CustomerOverview() {
     0,
   );
   const totalBytes = rows.reduce((acc, r) => acc + Number(r.bytes || 0), 0);
+  const totalMinutes = rows.reduce(
+    (acc, r) => acc + Number(r.buildMinutes || 0),
+    0,
+  );
   // gateway-bff serialises Connect-Go proto structs with encoding/json,
   // so r.workloadType arrives as a numeric tag. Canonicalise to the
   // SCREAMING_SNAKE_CASE name once so the aggregation key + downstream
   // label switch stay consistent. See #314.
-  const byType = new Map<string, { bytes: number; cost: number }>();
+  const byType = new Map<
+    string,
+    { bytes: number; minutes: number; cost: number }
+  >();
   for (const r of rows) {
     const key =
       protoEnumName(r.workloadType, WorkloadTypeNames) ??
       "WORKLOAD_TYPE_UNSPECIFIED";
-    const cur = byType.get(key) ?? { bytes: 0, cost: 0 };
+    const cur = byType.get(key) ?? { bytes: 0, minutes: 0, cost: 0 };
     cur.bytes += Number(r.bytes || 0);
+    cur.minutes += Number(r.buildMinutes || 0);
     cur.cost += Number(r.costMicros || 0);
     byType.set(key, cur);
   }
@@ -78,10 +86,17 @@ export function CustomerOverview() {
       ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatsCard
-          label="Spend this month"
-          value={formatMoney(totalCostMicros / 1_000_000, "USD")}
-          hint={new Date().toLocaleString(undefined, { month: "long", year: "numeric" })}
+          label="Build minutes this month"
+          value={formatMinutes(totalMinutes)}
+          hint="Builds and phones in the browser. What they cost stands on the Billing page."
         />
+        {totalCostMicros > 0 ? (
+          <StatsCard
+            label="Spend this month, without builds"
+            value={formatMoney(totalCostMicros / 1_000_000, "USD")}
+            hint={new Date().toLocaleString(undefined, { month: "long", year: "numeric" })}
+          />
+        ) : null}
         <StatsCard
           label="Bytes transferred"
           value={formatBytes(totalBytes)}
@@ -110,7 +125,9 @@ export function CustomerOverview() {
               >
                 <span>{workloadLabel(k)}</span>
                 <span className="font-mono">
-                  {formatBytes(v.bytes)} · {formatMoney(v.cost / 1_000_000)}
+                  {v.minutes > 0
+                    ? formatMinutes(v.minutes)
+                    : `${formatBytes(v.bytes)} · ${formatMoney(v.cost / 1_000_000)}`}
                 </span>
               </li>
             ))

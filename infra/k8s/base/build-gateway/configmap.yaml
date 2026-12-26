@@ -30,15 +30,14 @@
 #   WORKLOADS_SVC_URL  -> ConnectClient dispatches builds to workloads-svc (the
 #                         REAL Mac-provider path; empty = in-mem, never reaches
 #                         a provider).
-#   BILLING_SVC_URL    -> HTTPSettler POSTs terminal builds to /v1/grid/build-end
-#                         ($GRID provider settlement, #718).
-#   IDENTITY_SVC_URL   -> wallet resolution for the customer/provider payout.
-#   PROVIDERS_SVC_URL  -> provider_id -> owner -> $GRID payout wallet (#748).
-#   NATS_URL           -> build metering -> provider-attributed usage_event (#744).
+#   BILLING_SVC_URL    -> where the credit of a build is reserved and charged
+#                         (docs/adr/0004-paying-for-builds.md). Without it the
+#                         service does not start.
+#   PROVIDERS_SVC_URL  -> whether a Mac is trusted, for the links to an iPhone.
+#   NATS_URL           -> the minutes of a build, for the usage page.
 #   BUILD_GATEWAY_STATIC_WORKSPACE / _USER / _PLAN -> the workspace+user the
-#                         static API key is bound to (so $GRID settlement
-#                         attributes correctly until per-customer billing-svc
-#                         key issuance lands).
+#                         static API key is bound to. The workspace pays, so it
+#                         is a UUID, and it has credit before anybody orders.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -50,7 +49,6 @@ metadata:
 data:
   WORKLOADS_SVC_URL: "http://workloads-svc.iogrid.svc.cluster.local:8080"
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
-  IDENTITY_SVC_URL: "http://identity-svc.iogrid.svc.cluster.local:8080"
   PROVIDERS_SVC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"
   BUILD_GATEWAY_STATIC_WORKSPACE: "18c9fd5d-2427-4335-90cb-a024da462edf"

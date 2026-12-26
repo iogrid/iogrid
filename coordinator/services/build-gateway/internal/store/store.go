@@ -75,6 +75,10 @@ func clone(b *builds.Build) *builds.Build {
 		w := *b.Webhook
 		c.Webhook = &w
 	}
+	if b.Hold != nil {
+		h := *b.Hold
+		c.Hold = &h
+	}
 	return &c
 }
 
@@ -128,6 +132,22 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 		s.secrets[b.ID] = b.SealedSecrets
 	}
 	return nil
+}
+
+// RemoveUnpaid implements Store.
+func (s *InMemory) RemoveUnpaid(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b, ok := s.items[id]; ok && b.Status == builds.StatusAwaitingCredit {
+		delete(s.items, id)
+		delete(s.secrets, id)
+		s.freeKey(id)
+	}
+	return nil
+}
+
+func (s *InMemory) freeKey(buildID string) {
+	maps.DeleteFunc(s.orders, func(_ orderKey, o order) bool { return o.BuildID == buildID })
 }
 
 func (s *InMemory) ordered(workspaceID, key string) *builds.OrderedBefore {
@@ -203,7 +223,16 @@ func (s *InMemory) Update(_ context.Context, id string, mutator func(*builds.Bui
 	if next.Status.Terminal() {
 		delete(s.secrets, id)
 	}
+	if neverOrdered(b.Status, next.Status) {
+		s.freeKey(id)
+	}
 	return clone(next), nil
+}
+
+// neverOrdered says that an order ended before its credit was reserved: its Idempotency-Key
+// may order anew.
+func neverOrdered(before, after builds.Status) bool {
+	return before == builds.StatusAwaitingCredit && after == builds.StatusRejected
 }
 
 // List implements Store.
@@ -236,7 +265,7 @@ func (s *InMemory) ListOpen(_ context.Context) ([]*builds.Build, error) {
 	defer s.mu.RUnlock()
 	out := make([]*builds.Build, 0)
 	for _, b := range s.items {
-		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue && b.SourceKey == "" {
+		if b.Status.Terminal() && b.SettleDue == nil && !b.WithdrawDue && b.SourceKey == "" && !b.HoldsCredit() {
 			continue
 		}
 		out = append(out, forList(b))
@@ -254,7 +283,7 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 	var out []*builds.Build
 	for _, b := range s.items {
 		kept := b.KeepUntil != nil && b.KeepUntil.After(s.now())
-		if b.Status.Terminal() && b.PurgedAt == nil && !kept && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
+		if b.Status.Terminal() && b.PurgedAt == nil && !b.HoldsCredit() && !kept && b.FinishedAt != nil && b.FinishedAt.Before(before) && len(out) < limit {
 			out = append(out, forList(b))
 		}
 	}

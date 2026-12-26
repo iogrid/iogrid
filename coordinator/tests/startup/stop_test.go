@@ -183,7 +183,9 @@ func stopWithAnOpenStream(t *testing.T, w *world) {
 			t.Parallel()
 			r := find(t, w, name, "stream", freeport.Addr(t))
 			if name == "build-gateway" {
-				r.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = uuid.NewString()
+				workspace := uuid.NewString()
+				r.env["BUILD_GATEWAY_STATIC_WORKSPACE"] = workspace
+				r.withLedger(t, "stream", workspace)
 			}
 			r.start(t, name)
 			r.ready(t)

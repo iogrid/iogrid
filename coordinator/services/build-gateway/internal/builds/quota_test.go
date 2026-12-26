@@ -1,0 +1,466 @@
+package builds_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
+)
+
+// phone orders a phone without a time limit and lets it run on mac-1.
+func (e *restartEnv) phone(t *testing.T) string {
+	t.Helper()
+	req := minutesOf(validSubmit(), builds.NoTimeLimit)
+	req.APIKey, req.DemoID = "key-1", "demo-1"
+	b := e.submitted(t, req)
+	e.report(t, b.ID, builds.StatusRunning, 0)
+	return b.ID
+}
+
+// goesOn lets the phone run for d, asking every five seconds as the round of the demos does.
+// It returns the answers from the first one that is not "go on" on, and stops at Over.
+func (e *restartEnv) goesOn(t *testing.T, id string, d time.Duration) (first, last builds.Quota) {
+	t.Helper()
+	for end := e.clock.Now().Add(d); e.clock.Now().Before(end); e.clock.Advance(5 * time.Second) {
+		q, err := e.gateway().Renew(bg, e.stored(t, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == (builds.Quota{}) {
+			first = q
+		}
+		if last = q; q.Over {
+			break
+		}
+	}
+	return first, last
+}
+
+func (e *restartEnv) left(t *testing.T, want credit.Amount) {
+	t.Helper()
+	if got := e.credit.Available("ws-1"); got != want {
+		t.Fatalf("%s are left, want %s", got, want)
+	}
+}
+
+func (e *restartEnv) ranFor(t *testing.T, id string) time.Duration {
+	t.Helper()
+	return e.clock.Now().Sub(*e.stored(t, id).StartedAt)
+}
+
+// A phone that runs for three days is one hold and one charge; the credit that is left goes down
+// while it runs, never more than a slice ahead of what was used.
+func TestQuota_ThreeDays(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 5000 * credit.Grid
+	e.credit.Grant("ws-1", have)
+	id := e.phone(t)
+	e.left(t, have-10*credittest.Price)
+	for before := e.credit.Available("ws-1"); e.ranFor(t, id) < 72*time.Hour; {
+		if q, _ := e.goesOn(t, id, time.Hour); q != (builds.Quota{}) {
+			t.Fatalf("after %s: %+v", e.ranFor(t, id), q)
+		}
+		used := credit.Amount(e.ranFor(t, id)/time.Minute) * credittest.Price
+		now := e.credit.Available("ws-1")
+		if ahead := have - used - now; now >= before || ahead < 0 || ahead > 11*credittest.Price {
+			t.Fatalf("after %s %s are left, %s ahead", e.ranFor(t, id), now, ahead)
+		}
+		before = now
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 72*60)
+	e.left(t, have-72*60*credittest.Price)
+	if n := e.credit.Calls(credittest.Extend); n < 500 || n > 900 {
+		t.Errorf("%d slices in three days", n)
+	}
+}
+
+// The balance is used up: whoever watches hears it minutes before, and the phone ends when its
+// last paid minute is over.
+func TestQuota_UsedUp(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 23*credittest.Price)
+	id := e.phone(t)
+	started := *e.stored(t, id).StartedAt
+	first, last := e.goesOn(t, id, time.Hour)
+	if want := started.Add(23 * time.Minute); first.Until == nil || !first.Until.Equal(want) || first.Over {
+		t.Fatalf("the warning: %+v, want the end at %s", first, want)
+	}
+	if ran := e.ranFor(t, id); !last.Over || last.NoAnswer || ran != 23*time.Minute {
+		t.Fatalf("after %s: %+v", ran, last)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 23)
+	e.left(t, 0)
+}
+
+// How long before the end it is known: with a price of half a GRID and any balance above a slice.
+func TestQuota_WarnedInTime(t *testing.T) {
+	for minutes := 12; minutes <= 31; minutes++ {
+		e := newRestartEnv(t)
+		e.credit.Grant("ws-1", credit.Amount(minutes)*credittest.Price)
+		id := e.phone(t)
+		for {
+			q, err := e.gateway().Renew(bg, e.stored(t, id))
+			if err != nil || q.Over {
+				t.Fatalf("%d minutes: %+v, %v without a warning", minutes, q, err)
+			}
+			if q.Until != nil {
+				if ahead := q.Until.Sub(e.clock.Now()); ahead < 4*time.Minute || ahead > 6*time.Minute {
+					t.Errorf("%d minutes: known %s ahead", minutes, ahead)
+				}
+				break
+			}
+			e.clock.Advance(5 * time.Second)
+		}
+	}
+}
+
+// Credit that arrives after the warning takes the warning back.
+func TestQuota_PaidInTheMeantime(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 12*credittest.Price)
+	id := e.phone(t)
+	if q, _ := e.goesOn(t, id, 11*time.Minute); q.Until == nil {
+		t.Fatalf("no warning: %+v", q)
+	}
+	e.credit.Grant("ws-1", 100*credittest.Price)
+	if _, q := e.goesOn(t, id, time.Hour); q != (builds.Quota{}) {
+		t.Fatalf("with credit again: %+v", q)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 71)
+}
+
+// billing-svc is away for a while: nobody notices, and every minute is paid.
+func TestQuota_AwayForAWhile(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.goesOn(t, id, 7*time.Minute)
+	e.credit.Away(true)
+	if first, last := e.goesOn(t, id, 20*time.Minute); first != (builds.Quota{}) || last != (builds.Quota{}) {
+		t.Fatalf("while billing-svc is away: %+v, then %+v", first, last)
+	}
+	e.credit.Away(false)
+	if _, q := e.goesOn(t, id, 33*time.Minute); q != (builds.Quota{}) {
+		t.Fatalf("back again: %+v", q)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 60)
+	e.left(t, 940*credittest.Price)
+}
+
+// It stays away: the phone ends a quarter of an hour after its last paid minute, our fault and
+// not the customer's, and what it ran is charged when billing-svc is back.
+func TestQuota_AwayForGood(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.credit.Away(true)
+	first, last := e.goesOn(t, id, 10*time.Hour)
+	if ran := e.ranFor(t, id); !last.Over || !last.NoAnswer || first != last || ran != 25*time.Minute {
+		t.Fatalf("after %s: %+v, first %+v", ran, last, first)
+	}
+	e.report(t, id, builds.StatusCancelled, 0)
+	if h := e.credit.Hold(id); !h.Open {
+		t.Fatalf("closed while billing-svc is away: %+v", h)
+	}
+	e.credit.Away(false)
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, id)
+	e.wantCharged(t, id, 25)
+}
+
+// The question or its answer is lost, or the pod dies between the answer and our store: a slice
+// is still taken once.
+func TestQuota_LostOnTheWay(t *testing.T) {
+	lost := errors.New("connection reset")
+	for name, answer := range map[string]bool{"the question": false, "the answer": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			const have = 1000 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id := e.phone(t)
+			n := 0
+			e.credit.Lose(func(step, _ string, done bool) error {
+				if step != credittest.Extend || done != answer {
+					return nil
+				}
+				if n++; n%3 != 0 { // two of three
+					return lost
+				}
+				return nil
+			})
+			for e.ranFor(t, id) < 5*time.Hour {
+				if q, _ := e.goesOn(t, id, time.Hour); q != (builds.Quota{}) {
+					t.Fatalf("after %s: %+v", e.ranFor(t, id), q)
+				}
+				used := credit.Amount(e.ranFor(t, id)/time.Minute) * credittest.Price
+				if ahead := have - used - e.credit.Available("ws-1"); ahead < 0 || ahead > 11*credittest.Price {
+					t.Fatalf("%s ahead of what was used", ahead)
+				}
+			}
+			e.report(t, id, builds.StatusSucceeded, 0)
+			e.clock.Advance(2 * time.Minute)
+			e.reconcile(t, id)
+			e.wantCharged(t, id, 300)
+		})
+	}
+}
+
+// The answer to the slice before the end was lost, and the phone ran on without one: the last
+// slice covers what it ran.
+func TestQuota_LastSlice(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.credit.Lose(func(step, _ string, done bool) error {
+		if step == credittest.Extend && done {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
+	e.goesOn(t, id, 24*time.Minute)
+	if b := e.stored(t, id); b.Hold.ReservedMinutes != 10 || e.credit.Hold(id).ReservedMinutes < 11 {
+		t.Fatalf("we know of %d minutes, billing-svc of %d", b.Hold.ReservedMinutes, e.credit.Hold(id).ReservedMinutes)
+	}
+	e.credit.Lose(nil)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 24)
+}
+
+// A frozen workspace and a withdrawn key end a phone, and what it ran is charged.
+func TestQuota_FrozenOrWithdrawn(t *testing.T) {
+	for name, stop := range map[string]func(*restartEnv){
+		"frozen":            func(e *restartEnv) { e.credit.Freeze("ws-1", true) },
+		"the key withdrawn": func(e *restartEnv) { e.credit.Revoke("key-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 1000*credittest.Price)
+			id := e.phone(t)
+			e.goesOn(t, id, 20*time.Minute)
+			stop(e)
+			_, q := e.goesOn(t, id, time.Hour)
+			if ran := e.ranFor(t, id); !q.Over || q.NoAnswer || ran > 31*time.Minute {
+				t.Fatalf("after %s: %+v", ran, q)
+			}
+			minutes := int((e.ranFor(t, id) + time.Minute - 1) / time.Minute)
+			e.report(t, id, builds.StatusCancelled, 0)
+			e.wantCharged(t, id, minutes)
+		})
+	}
+}
+
+// What has no credit to renew: a phone from before, a build with a time limit, a phone that does
+// not run yet or has ended.
+func TestQuota_NothingToRenew(t *testing.T) {
+	e := newRestartEnv(t)
+	id := e.phone(t)
+	e.clock.Advance(100 * time.Hour)
+	run := e.stored(t, id)
+	for name, change := range map[string]func(*builds.Build){
+		"ordered before there was credit": func(b *builds.Build) { b.Hold = nil },
+		"the hold is closed":              func(b *builds.Build) { b.Hold.Open = false },
+		"a build":                         func(b *builds.Build) { b.TimeoutSecs = 3600 },
+		"has not started":                 func(b *builds.Build) { b.StartedAt = nil },
+		"has ended":                       func(b *builds.Build) { b.Status = builds.StatusSucceeded },
+	} {
+		b := *run
+		h := *run.Hold
+		b.Hold = &h
+		change(&b)
+		if q, err := e.gateway().Renew(bg, &b); err != nil || q != (builds.Quota{}) {
+			t.Errorf("%s: %+v, %v", name, q, err)
+		}
+	}
+	if n := e.credit.Calls(credittest.Extend); n != 0 {
+		t.Errorf("%d questions", n)
+	}
+}
+
+// Two pods ask at once during a release: one slice, not two.
+func TestQuota_TwoPods(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.clock.Advance(6 * time.Minute)
+	b := e.stored(t, id)
+	other := *b
+	h := *b.Hold
+	other.Hold = &h
+	for _, b := range []*builds.Build{b, &other} {
+		if q, err := e.gateway().Renew(bg, b); err != nil || q != (builds.Quota{}) {
+			t.Fatalf("%+v, %v", q, err)
+		}
+	}
+	if h := e.credit.Hold(id); h.Slice != 1 || h.ReservedMinutes != 16 || e.stored(t, id).Hold.Slice != 1 {
+		t.Fatalf("billing-svc has %+v", h)
+	}
+	e.left(t, (1000-16)*credittest.Price)
+}
+
+// We are stopped in the middle of the question: that is no word about billing-svc.
+func TestQuota_StoppedWhileItAsks(t *testing.T) {
+	e := newRestartEnv(t)
+	id := e.phone(t)
+	e.clock.Advance(6 * time.Minute)
+	ctx, stop := context.WithCancel(bg)
+	e.credit.Lose(func(step, _ string, _ bool) error {
+		if step == credittest.Extend {
+			stop()
+			return context.Canceled
+		}
+		return nil
+	})
+	if _, err := e.gateway().Renew(ctx, e.stored(t, id)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if h := e.stored(t, id).Hold; h.NoAnswerSince != nil {
+		t.Fatalf("stored %+v", h)
+	}
+}
+
+// The close says whose Mac it was and who ordered. When the owner is not known yet the customer is
+// charged all the same, and the same close is sent again once he is.
+func TestCredit_WhomTheChargeNames(t *testing.T) {
+	const owner, person = "6b0c2f3e-5a57-4b52-9b1c-0f6a1f7f0a01", "0d9a4a1e-8a3b-4f0f-9d3b-2f1f6a7c0b02"
+	known := true
+	e := newRestartEnv(t)
+	e.owner = func(_ context.Context, mac string) (string, error) {
+		if mac != "mac-1" || !known {
+			return "", errors.New("providers-svc is away")
+		}
+		return owner, nil
+	}
+	run := func() string {
+		b, err := e.gateway().Submit(bg, "ws-1", person, "free", validSubmit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.report(t, b.ID, builds.StatusRunning, 0)
+		e.clock.Advance(6*time.Minute + time.Second)
+		e.report(t, b.ID, builds.StatusSucceeded, 0)
+		return b.ID
+	}
+	id := run()
+	e.wantCharged(t, id, 7)
+	if h := e.credit.Hold(id); h.OwnerID != owner || h.OrderedBy != person {
+		t.Fatalf("the charge names %q and %q", h.OwnerID, h.OrderedBy)
+	}
+
+	known = false
+	id = run()
+	e.clock.Advance(11 * time.Minute)
+	e.reconcile(t, id)
+	if h := e.credit.Hold(id); h.Open || h.ChargedMinutes != 7 || h.OwnerID != "" || h.OrderedBy != person {
+		t.Fatalf("without the owner: %+v", h)
+	}
+	known = true
+	for range 3 {
+		e.clock.Advance(11 * time.Minute)
+		e.reconcile(t, id)
+	}
+	e.wantCharged(t, id, 7)
+	if h := e.credit.Hold(id); h.OwnerID != owner {
+		t.Fatalf("once he is known: %+v", h)
+	}
+	if a := e.credit.Alarms(); slices.ContainsFunc(a, func(a string) bool { return a != "" }) {
+		t.Errorf("alarms: %q", a)
+	}
+}
+
+// Who builds on his own Mac pays nothing, and nobody earns from it. When it is not known in time
+// whose Mac it is, he is charged like everybody else.
+func TestCredit_OnHisOwnMac(t *testing.T) {
+	const person = "0d9a4a1e-8a3b-4f0f-9d3b-2f1f6a7c0b02"
+	e := newRestartEnv(t)
+	known := true
+	e.owner = func(context.Context, string) (string, error) {
+		if !known {
+			return "", errors.New("providers-svc is away")
+		}
+		return strings.ToUpper(person), nil
+	}
+	e.credit.Grant("ws-1", 100*credit.Grid)
+	run := func() string {
+		b, err := e.gateway().Submit(bg, "ws-1", person, "free", validSubmit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.report(t, b.ID, builds.StatusRunning, 0)
+		e.clock.Advance(6*time.Minute + time.Second)
+		e.report(t, b.ID, builds.StatusSucceeded, 0)
+		e.reconcile(t, b.ID)
+		return b.ID
+	}
+	id := run()
+	h := e.credit.Hold(id)
+	if left := e.credit.Available("ws-1"); left != 100*credit.Grid || h.Open || h.Charged != 0 || h.ProviderID != "" {
+		t.Errorf("%s are left after a build on his own Mac, billing-svc has %+v", left, h)
+	}
+	if counted := e.meter.Events(); len(counted) != 1 || counted[0].BillableMinutes != 7 {
+		t.Errorf("his minutes are still counted, though not paid: %+v", counted)
+	}
+	known = false
+	id = run()
+	for range 3 {
+		e.clock.Advance(11 * time.Minute)
+		e.reconcile(t, id)
+		known = true
+	}
+	e.wantCharged(t, id, 7)
+}
+
+// The program of its Mac is stopped, by an update or a restart: workloads-svc has the order in the
+// queue again. No other Mac can go on with a phone, so it ends, and what it ran is paid, once.
+func TestQuota_ItsMacStops(t *testing.T) {
+	e := newRestartEnv(t)
+	const have = 5000 * credit.Grid
+	e.credit.Grant("ws-1", have)
+	id := e.phone(t)
+	e.goesOn(t, id, 72*time.Hour)
+	e.disp.SetState(id, workloadclient.State{Status: "queued", GivenBack: 1})
+	for range 3 {
+		if b := e.reconcile(t, id); b.Status != builds.StatusCancelled || b.ProviderID != "mac-1" {
+			t.Fatalf("the order is %s on %q", b.Status, b.ProviderID)
+		}
+		e.clock.Advance(2 * time.Minute)
+	}
+	e.wantCharged(t, id, 72*60)
+	e.left(t, have-72*60*credittest.Price)
+	if n := len(e.disp.Cancels()); n != 1 {
+		t.Errorf("workloads-svc was told %d times that nobody needs it", n)
+	}
+}
+
+// The phone ends while its slices get no answer, but the close would: it is not closed for less than
+// the phone ran, it waits for the answer about the last minutes.
+func TestQuota_NoAnswerAboutTheLastMinutes(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 1000*credittest.Price)
+	id := e.phone(t)
+	e.credit.Lose(func(step, _ string, _ bool) error {
+		if step == credittest.Extend {
+			return errors.New("connection refused")
+		}
+		return nil
+	})
+	e.goesOn(t, id, 14*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	if h := e.credit.Hold(id); !h.Open {
+		t.Fatalf("closed with %d of 14 minutes", h.ChargedMinutes)
+	}
+	e.credit.Lose(nil)
+	e.clock.Advance(2 * time.Minute)
+	e.reconcile(t, id)
+	e.wantCharged(t, id, 14)
+}

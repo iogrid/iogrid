@@ -101,7 +101,7 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 	}
 	whole, foreign := app(nil), app(nil, "x86_64")
 	make := func(b *builds.Build, artifact string) (string, error) {
-		l, err := e.pod().CreateLink(bg, maker, "maker", b.ID, artifact, OwnLimits{})
+		l, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, artifact, OwnLimits{})
 		if err != nil {
 			return "", err
 		}
@@ -139,7 +139,7 @@ func TestLink_OnlyForAnAPKThatThePhoneTakes(t *testing.T) {
 func TestAndroidOff(t *testing.T) {
 	e := newEnv(t)
 	b := e.builtFor(builds.PlatformAndroid, maker, "app.apk", string(apktest.Shop.Unsigned()))
-	_, err := e.pod().CreateLink(bg, maker, "maker", b.ID, "", OwnLimits{})
+	_, err := e.pod().CreateLink(bg, by(maker, "maker"), b.ID, "", OwnLimits{})
 	refused(t, "a link", err, ErrOff)
 	e.android = true
 	_, first := e.linkAndroid()
