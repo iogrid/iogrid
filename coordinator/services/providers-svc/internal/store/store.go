@@ -198,7 +198,8 @@ type Store interface {
 	RemoveProvider(ctx context.Context, ownerUserID, id string) error
 	// AskForCheck stores the question of the owner by whether ioGrid checks his Mac, with the
 	// text for owners that he accepts. It changes nothing while one is open or the Mac is
-	// checked. ErrNotFound: it is not his; ErrNoBuilds, ErrNotTrustable: it cannot be checked.
+	// checked. ErrNotFound: it is not his; ErrNoBuilds, ErrNotTrustable, ErrPairedAway: it cannot
+	// be checked.
 	AskForCheck(ctx context.Context, id, by, termsVersion string) (*Provider, error)
 	// SetBuildTrust gives or takes the mark that Provider.Trusted reads, and
 	// writes an audit entry with it. by is the administrator's user id. It is also the
@@ -644,7 +645,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
 	for _, q := range m.providers {
-		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && !q.BuildTrust.At.IsZero() {
+		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && (!q.BuildTrust.At.IsZero() || q.Check.Open()) {
 			events = append(events, pairedAway(q))
 		}
 	}

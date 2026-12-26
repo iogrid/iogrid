@@ -144,7 +144,7 @@ export function RemoveMachine({
         Remove {name} from your account?
       </h3>
       <ul className="list-disc space-y-1 pl-5">
-        <li>It gets no more orders. What a customer runs on it now ends.</li>
+        <li>It gets no more orders. A build or a phone that runs on it ends at once.</li>
         <li>What it has earned stays yours and is paid out as before.</li>
         <li>
           The program stays on the machine until you remove it there:{" "}

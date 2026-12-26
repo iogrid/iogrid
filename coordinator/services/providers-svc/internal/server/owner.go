@@ -63,6 +63,8 @@ func answerOwner(w http.ResponseWriter, r *http.Request, err error) {
 		svcauth.Error(w, http.StatusNotFound, "not_found", "you have no such machine")
 	case errors.Is(err, store.ErrNoBuilds):
 		svcauth.Error(w, http.StatusConflict, "no_builds", "this machine takes no builds, so there is nothing to check; switch them on first")
+	case errors.Is(err, store.ErrPairedAway):
+		svcauth.Error(w, http.StatusConflict, "paired_elsewhere", "this machine was added to another account since; add it to yours again with a new command, then ask")
 	case errors.Is(err, store.ErrNotTrustable):
 		svcauth.Error(w, http.StatusConflict, "stopped", "ioGrid has stopped this machine")
 	case err != nil:

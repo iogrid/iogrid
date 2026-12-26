@@ -641,6 +641,15 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err := lockOwner(ctx, tx, owner); err != nil {
 		return err
 	}
+	// The same machine with two accounts at once: each changes the entry of the other.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(encode($1, 'hex'), 0))`, pr.PublicKey); err != nil {
+		return fmt.Errorf("lock the machine: %w", err)
+	}
+	// Only a providers-svc from before migration 0009 makes a removed machine the primary one.
+	if _, err := tx.Exec(ctx, `
+		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
+		return fmt.Errorf("clear a removed primary: %w", err)
+	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
 	if err != nil {
 		return fmt.Errorf("read the owner's providers: %w", err)

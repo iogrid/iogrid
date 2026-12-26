@@ -108,7 +108,7 @@ describe("removing a machine", () => {
     expect(sent).toEqual([]);
     const question = screen.getByRole("region", { name: "Remove Studio-Mac from your account?" });
     expect(screen.getByRole("heading", { name: /^Remove Studio-Mac/ })).toHaveFocus();
-    expect(question).toHaveTextContent("What a customer runs on it now ends.");
+    expect(question).toHaveTextContent("A build or a phone that runs on it ends at once.");
     expect(question).toHaveTextContent("What it has earned stays yours and is paid out as before.");
     expect(question).toHaveTextContent("iogridd uninstall");
     expect(question).toHaveTextContent("You can add it again with a new command.");

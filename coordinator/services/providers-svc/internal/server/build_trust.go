@@ -59,6 +59,8 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, p *store.Provider,
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
 	case errors.Is(err, store.ErrNotTrustable):
 		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated, removed by its owner or not paired")
+	case errors.Is(err, store.ErrPairedAway):
+		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the machine was added to another account since; the mark belongs to its entry there")
 	case err != nil:
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)

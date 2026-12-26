@@ -41,13 +41,15 @@ func (p *Provider) CheckNow() BuildCheck {
 }
 
 // ask puts a new question on p and returns the audit entry for it, nil when there is nothing to
-// ask: one is open, or the Mac is checked.
-func ask(p *Provider, by, termsVersion string) (*AuditEvent, error) {
+// ask: one is open, or the Mac is checked. elsewhere: see ErrPairedAway.
+func ask(p *Provider, by, termsVersion string, elsewhere bool) (*AuditEvent, error) {
 	switch {
 	case p.OwnerUserID != by || p.Removed():
 		return nil, ErrNotFound
 	case !p.canConnect():
 		return nil, ErrNotTrustable
+	case elsewhere:
+		return nil, ErrPairedAway
 	case !p.Capabilities.IOSBuildEnabled && !p.Capabilities.AndroidBuildEnabled:
 		return nil, ErrNoBuilds
 	case p.Trusted() || p.Check.Open():
@@ -81,7 +83,7 @@ func (m *memStore) AskForCheck(ctx context.Context, id, by, termsVersion string)
 		m.mu.Unlock()
 		return nil, ErrNotFound
 	}
-	event, err := ask(p, by, termsVersion)
+	event, err := ask(p, by, termsVersion, m.pairedElsewhere(p))
 	out := *p
 	m.mu.Unlock()
 	if err != nil {
@@ -106,7 +108,11 @@ func (p *pgStore) AskForCheck(ctx context.Context, idStr, by, termsVersion strin
 		if out, err = lockProvider(ctx, tx, id); err != nil {
 			return err
 		}
-		if event, err = ask(out, by, termsVersion); err != nil || event == nil {
+		elsewhere, err := pairedElsewhere(ctx, tx, out)
+		if err != nil {
+			return err
+		}
+		if event, err = ask(out, by, termsVersion, elsewhere); err != nil || event == nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -117,7 +123,7 @@ func (p *pgStore) AskForCheck(ctx context.Context, idStr, by, termsVersion strin
 		_, err = insertAuditEvent(ctx, tx, event)
 		return err
 	})
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) || errors.Is(err, ErrNoBuilds) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) || errors.Is(err, ErrPairedAway) || errors.Is(err, ErrNoBuilds) {
 		return nil, err
 	}
 	if err != nil {
