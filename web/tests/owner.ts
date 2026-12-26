@@ -90,7 +90,7 @@ export async function asOwner(
     dashboard: {
       has_provider: true,
       providers: macs,
-      macs: { [id(1)]: { cannot_build: "" } },
+      macs: { [id(1)]: { cannot_build: "", hears: true } },
       running: [{ build_id: id(8), provider_id: id(1), phone: true, minutes: 3, charged: String(1.5 * GB), own: false }],
       state,
       recent_events: [

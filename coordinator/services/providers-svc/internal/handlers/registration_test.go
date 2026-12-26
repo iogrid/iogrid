@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func newDaemonPubKey(t *testing.T) []byte {
 func TestPairDaemon_HappyPath(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "owner-99", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "owner-99", "", 0)
 
 	resp, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
@@ -88,7 +89,7 @@ func TestPairDaemon_BadToken(t *testing.T) {
 func TestPairDaemon_MissingPublicKey(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "x", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "x", "", 0)
 	_, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken: tok,
 	}))
@@ -145,7 +146,7 @@ func TestDeactivate_NotFound(t *testing.T) {
 func TestUpdateHostInfo_AfterPair(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "owner", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "owner", "", 0)
 	pair, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -196,6 +197,44 @@ func TestIssuePairingToken_HappyPath(t *testing.T) {
 	}
 }
 
+// The machine reads in the token to whose account it goes. The store has the hash of all of it,
+// so a token with another account in it is no token.
+func TestIssuePairingToken_CarriesTheAccount(t *testing.T) {
+	h := newTestHandler(t)
+	issue := func(label string) (string, error) {
+		resp, err := h.IssuePairingToken(context.Background(), connect.NewRequest(&providersv1.IssuePairingTokenRequest{
+			OwnerUserId: &commonv1.UUID{Value: "owner"}, OwnerLabel: label,
+		}))
+		if err != nil {
+			return "", err
+		}
+		return resp.Msg.GetPairingToken(), nil
+	}
+	tok, err := issue("al…@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random, label, _ := strings.Cut(tok, ".")
+	// daemon/crates/core/src/pair.rs reads the same.
+	if len(random) != 32 || label != "YWzigKZAZXhhbXBsZS5jb20" {
+		t.Errorf("the token is %q", tok)
+	}
+	for _, other := range []string{random, random + ".Ym9iQGV4YW1wbGUuY29t"} {
+		if _, err := pairWith(h, other, newDaemonPubKey(t), "laptop"); err == nil {
+			t.Errorf("%q pairs a machine", other)
+		}
+	}
+	if _, err := pairWith(h, tok, newDaemonPubKey(t), "laptop"); err != nil {
+		t.Error(err)
+	}
+	if tok, err := issue(""); err != nil || strings.Contains(tok, ".") {
+		t.Errorf("without an account: %q, %v", tok, err)
+	}
+	if _, err := issue(strings.Repeat("x", maxOwnerLabel+1)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a long one: %v", err)
+	}
+}
+
 func TestIssuePairingToken_MissingOwner(t *testing.T) {
 	h := newTestHandler(t)
 	_, err := h.IssuePairingToken(context.Background(), connect.NewRequest(&providersv1.IssuePairingTokenRequest{}))
@@ -233,7 +272,7 @@ func TestIssuePairingToken_ZeroTTLDefaults(t *testing.T) {
 func TestPairDaemon_AutoPromotesFirstProviderToPrimary(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
-	tok, _ := h.Store.IssuePairingToken(ctx, "owner-pri-1", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "owner-pri-1", "", 0)
 
 	resp, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
@@ -256,7 +295,7 @@ func TestPairDaemon_SecondProviderNotPrimary(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
 
-	tok1, _ := h.Store.IssuePairingToken(ctx, "owner-pri-2", 0)
+	tok1, _ := h.Store.IssuePairingToken(ctx, "owner-pri-2", "", 0)
 	first, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok1,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -269,7 +308,7 @@ func TestPairDaemon_SecondProviderNotPrimary(t *testing.T) {
 		t.Fatalf("first daemon must be primary")
 	}
 
-	tok2, _ := h.Store.IssuePairingToken(ctx, "owner-pri-2", 0)
+	tok2, _ := h.Store.IssuePairingToken(ctx, "owner-pri-2", "", 0)
 	second, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok2,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -289,7 +328,7 @@ func TestSetPrimaryProvider_AtomicSwap(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
 
-	tok1, _ := h.Store.IssuePairingToken(ctx, "owner-swap", 0)
+	tok1, _ := h.Store.IssuePairingToken(ctx, "owner-swap", "", 0)
 	first, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok1,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -299,7 +338,7 @@ func TestSetPrimaryProvider_AtomicSwap(t *testing.T) {
 	}
 	firstID := first.Msg.GetProvider().GetId().GetValue()
 
-	tok2, _ := h.Store.IssuePairingToken(ctx, "owner-swap", 0)
+	tok2, _ := h.Store.IssuePairingToken(ctx, "owner-swap", "", 0)
 	second, err := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok2,
 		DaemonPublicKey: newDaemonPubKey(t),
@@ -346,7 +385,7 @@ func TestSetPrimaryProvider_PermissionDeniedForNonOwner(t *testing.T) {
 	h := newTestHandler(t)
 	ctx := context.Background()
 
-	tok, _ := h.Store.IssuePairingToken(ctx, "owner-A", 0)
+	tok, _ := h.Store.IssuePairingToken(ctx, "owner-A", "", 0)
 	pair, _ := h.PairDaemon(ctx, connect.NewRequest(&providersv1.PairDaemonRequest{
 		PairingToken:    tok,
 		DaemonPublicKey: newDaemonPubKey(t),

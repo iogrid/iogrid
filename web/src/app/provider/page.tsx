@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PortalShell } from "@/components/layout/portal-shell";
 import { PROVIDER_NAV } from "@/app/provider/nav";
+import { programHasSwitches } from "@/lib/hosts";
 import { ProvideOverview } from "./overview";
 
 export const metadata = {
@@ -25,7 +26,7 @@ export default function ProvideDashboardPage() {
         </Link>
       }
     >
-      <ProvideOverview />
+      <ProvideOverview switches={programHasSwitches()} />
     </PortalShell>
   );
 }

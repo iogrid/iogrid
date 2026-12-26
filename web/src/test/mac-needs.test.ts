@@ -2,7 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-import { MAC_NEEDS, OWNER_MINUTE, OWNER_PHONE, OWNER_SHARE } from "@/content/products";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
+import {
+  CONNECTION_OF_A_MAC,
+  SINCE,
+  MAC_NEEDS,
+  MAC_NEEDS_WORDS,
+  OWNER_MINUTE,
+  OWNER_PHONE,
+  OWNER_SHARE,
+  READY_FOR_NETWORK,
+} from "@/content/products";
+import { tooLittle } from "@/lib/space";
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
 
@@ -17,15 +28,62 @@ it("the installer names the same needs and the same share as the website", () =>
     `takes ${withXcode.taken} GB of the disk for good, ${withXcode.free} GB have to be free`,
     `up to ${withoutXcode.taken} GB of the disk for good, ${withoutXcode.free} GB have to be free`,
     `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays`,
+    READY_FOR_NETWORK,
   ]) {
     expect(installer).toContain(words);
   }
 });
 
+// The page counts down while its owner makes room.
+it("reads what a Mac says about its disk", () => {
+  const words = "too little space: {free} GB free, {needed} GB needed";
+  expect(read("daemon/crates/workload-ios/src/mac.rs")).toContain(`format!("${words}")`);
+  const says = words.replace("{free}", "49").replace("{needed}", "123");
+  expect(tooLittle(`the image: ${says}`)).toEqual({ free: 49, needed: 123 });
+  expect(tooLittle("preparing: fetching the image")).toBeNull();
+  expect(tooLittle(undefined)).toBeNull();
+});
+
+// Apple's installer says it before it asks for the password.
+it("the package for a Mac names the same needs", () => {
+  const { macos, memory } = MAC_NEEDS;
+  const script = read("installer/macos/distribution.xml");
+  expect(script).toContain(`memory < ${memory})`);
+  expect(script).toContain(`major < ${macos})`);
+  expect(script).toContain(READY_FOR_NETWORK);
+  const welcome = read("installer/macos/Resources/Welcome.html");
+  // It brings the version from which on that is so.
+  expect(welcome).toContain(CONNECTION_OF_A_MAC.replace(` ${SINCE}`, ""));
+  expect(welcome).toContain(MAC_NEEDS_WORDS);
+});
+
+// Whoever connects his Mac in the browser says yes to the same thing (/connect).
+it("the page asks for the yes in the words of the question in the Terminal", () => {
+  const text = read("web/public/install/mac").replace(/\s+/g, " ");
+  for (const words of [...OWNER_YES, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false)]) {
+    expect(text).toContain(words);
+  }
+});
+
 it("the program has the same limits", () => {
-  const program = read("daemon/crates/workload-ios/src/lib.rs");
-  expect(program).toContain(`const MEMORY_FOR_ONE: u64 = ${MAC_NEEDS.memory};`);
-  expect(program).toContain(`host.macos_major < ${MAC_NEEDS.macos} =>`);
+  const source = (file: string) => read(`daemon/crates/workload-ios/src/${file}.rs`);
+  const number = (file: string, name: string) =>
+    Number(new RegExp(`const ${name}: \\w+ = (\\d+);`).exec(source(file))?.[1]);
+  const { memory, macos, processors, android, withXcode } = MAC_NEEDS;
+  expect(source("lib")).toContain(`const MEMORY_FOR_ONE: u64 = ${memory};`);
+  expect(source("lib")).toContain(`host.macos_major < ${macos} =>`);
+  expect(number("tart", "FEWEST_CPUS") + number("lib", "CPUS_FOR_THE_OWNER")).toBe(processors);
+
+  // The space, as Images::room_for counts it: what a job needs on the way and 15 GB of the
+  // owner, or what stays and the room for a build.
+  const forABuild = Number(
+    /fn default_ios_min_free_gb\(\) -> u64 \{\s+(\d+)/.exec(read("daemon/crates/core/src/lib.rs"))?.[1],
+  );
+  const free = (file: string) =>
+    Math.max(number(file, "MOST_GB") + number("lib", "RESERVE_GB"), number(file, "GB") + forABuild);
+  expect([free("android"), number("android", "GB")]).toEqual([android.free, android.taken]);
+  expect([free("make"), number("make", "GB")]).toEqual([withXcode.free, withXcode.taken]);
+  expect(ANDROID_TAKES).toContain("Rosetta");
 });
 
 it("a minute of the owner is his share of what the customer pays", () => {

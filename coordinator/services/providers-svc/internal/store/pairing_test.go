@@ -18,7 +18,7 @@ func testPairing(t *testing.T, s Store) {
 	ctx := context.Background()
 	issue := func(t *testing.T, owner string) string {
 		t.Helper()
-		tok, err := s.IssuePairingToken(ctx, owner, time.Minute)
+		tok, err := s.IssuePairingToken(ctx, owner, "", time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +78,7 @@ func testPairing(t *testing.T, s Store) {
 
 	t.Run("the answer got lost: the same token and key give the same machine", func(t *testing.T) {
 		owner := uuid.NewString()
-		tok, err := s.IssuePairingToken(ctx, owner, 1500*time.Millisecond)
+		tok, err := s.IssuePairingToken(ctx, owner, "", 1500*time.Millisecond)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func testPairing(t *testing.T, s Store) {
 
 	t.Run("unknown, expired and stored values are no token", func(t *testing.T) {
 		owner := uuid.NewString()
-		expired, err := s.IssuePairingToken(ctx, owner, -time.Second)
+		expired, err := s.IssuePairingToken(ctx, owner, "", -time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +328,7 @@ func TestMemStore_Pairing(t *testing.T) { testPairing(t, NewInMemory()) }
 // Whoever can read the store must not be able to pair a machine with it.
 func TestMemStore_PairingTokenIsStoredHashed(t *testing.T) {
 	s := NewInMemory().(*memStore)
-	tok, err := s.IssuePairingToken(context.Background(), "owner", time.Minute)
+	tok, err := s.IssuePairingToken(context.Background(), "owner", "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

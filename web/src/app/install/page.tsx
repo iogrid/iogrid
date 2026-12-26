@@ -2,7 +2,7 @@ import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
 import { CLOSED } from "@/content/products";
-import { apiUrl, siteUrl } from "@/lib/hosts";
+import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 
 /**
@@ -24,10 +24,8 @@ const DETAILS: Record<
 > = {
   mac: {
     runsOn: "macOS 13 or later, Apple Silicon and Intel",
-    packages: [
-      { label: "Apple Silicon (.pkg)", file: "iogrid-darwin-arm64.pkg" },
-      { label: "Intel (.pkg)", file: "iogrid-darwin-amd64.pkg" },
-    ],
+    // One file for both, and only with Apple's signature: see macDownloadUrl().
+    packages: [],
   },
   win: {
     runsOn: "Windows 10 and 11, x64",
@@ -46,6 +44,11 @@ const DETAILS: Record<
 
 export default function InstallPage() {
   const installation = { site: siteUrl(), api: apiUrl() };
+  const macDownload = macDownloadUrl();
+  const packages = (id: SystemId) => [
+    ...(id === "mac" && macDownload ? [{ label: "Apple Silicon and Intel (.pkg)", href: macDownload }] : []),
+    ...DETAILS[id].packages.map((p) => ({ label: p.label, href: RELEASES + p.file })),
+  ];
   return (
     <MarketingShell>
       <PageHero
@@ -101,26 +104,32 @@ export default function InstallPage() {
                 {s.rights}
               </p>
               <Command text={installCommand(s.id, installation, "YOUR-CODE")} />
-              <h3 className="mt-4 text-sm font-semibold">Packages</h3>
-              <ul className="mt-2 flex flex-wrap gap-2">
-                {DETAILS[s.id].packages.map((p) => (
-                  <li key={p.file}>
-                    <a
-                      href={RELEASES + p.file}
-                      className="inline-block rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-                    >
-                      {p.label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              {packages(s.id).length > 0 ? (
+                <>
+                  <h3 className="mt-4 text-sm font-semibold">Packages</h3>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {packages(s.id).map((p) => (
+                      <li key={p.href}>
+                        <a
+                          href={p.href}
+                          className="inline-block rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+                        >
+                          {p.label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
             </section>
           ))}
           <p className="text-sm text-muted-foreground">
-            The command is the recommended way: macOS and Windows warn about the
-            packages, because they are not signed yet. A package installs the
-            program only; run the command on that machine afterwards to connect
-            it to your account.
+            {macDownload
+              ? "The package for a Mac opens your browser at its end, and there you connect the Mac. "
+              : ""}
+            The packages for Windows and Linux install the program only; run the command on that
+            machine afterwards to connect it to your account. Windows warns about its package,
+            because it is not signed yet.
           </p>
         </div>
 

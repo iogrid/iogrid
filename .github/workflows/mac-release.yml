@@ -1,0 +1,42 @@
+name: mac-release
+
+# The package for Macs of a released version, after Apple's signature. Started by hand, twice:
+# with "package" when the signed programs lie in the release, and with "publish" when the
+# signed package does. installer/macos/signed.sh says what waits where, and checks all of it.
+# There is no key here. The variable APPLE_TEAM_ID of the repository is the number of our account
+# at Apple; without it nothing goes on.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, for example 0.1.7. The release provider-v<version> has to exist."
+        required: true
+      step:
+        description: "package: make it of the signed programs. publish: check the signed package and give it to everybody."
+        required: true
+        type: choice
+        options: [package, publish]
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    name: ${{ inputs.step }} ${{ inputs.version }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    # It writes into provider-latest, like the job "publish" of installer-ci.yml.
+    concurrency:
+      group: publish-provider-latest
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+      STEP: ${{ inputs.step }}
+      TEAM: ${{ vars.APPLE_TEAM_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/provider-v${{ inputs.version }}
+      - run: installer/macos/signed.sh "$STEP" "$VERSION"

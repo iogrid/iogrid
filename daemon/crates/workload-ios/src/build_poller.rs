@@ -23,7 +23,7 @@ use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{NotReady, Offer};
-use crate::{Runner, RunnerKind, Stop, StopReason};
+use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
 /// How long a final status is reported to a service that does not take it (#843).
 /// Before that the service gives up the build itself, after eight hours, and says so.
@@ -47,14 +47,23 @@ pub struct BuildPollerConfig {
     pub coordinator_base_url: String,
 }
 
-/// Start asking for builds. `on_state` gets a short text for the owner each time
-/// the state changes. When `shutdown` turns true, running builds are stopped and
-/// cleaned up, and then the task ends.
+/// How it is with the builds of this Mac.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Now {
+    /// A short text for the owner.
+    pub state: String,
+    /// The last build has ended, and the service knows that this Mac takes none: its owner
+    /// has paused it, or the program wants to start again.
+    pub at_rest: bool,
+}
+
+/// Start asking for builds. `on_state` hears each change. When `shutdown` turns true, running
+/// builds are stopped and cleaned up, and then the task ends.
 pub fn spawn_build_poller(
     config: BuildPollerConfig,
     http: reqwest::Client,
     runner: Runner,
-    on_state: impl Fn(String) + Send + Sync + 'static,
+    on_state: impl Fn(Now) + Send + Sync + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     let base = config.coordinator_base_url.trim_end_matches('/');
@@ -197,7 +206,7 @@ impl Poller {
         }
     }
 
-    async fn run(mut self, on_state: impl Fn(String), mut shutdown: watch::Receiver<bool>) {
+    async fn run(mut self, on_state: impl Fn(Now), mut shutdown: watch::Receiver<bool>) {
         let types = self.runner.workload_types();
         tracing::info!(url = %self.url, ?types, "asking for builds");
         tokio::select! {
@@ -208,7 +217,7 @@ impl Poller {
         self.runner.tart.images.program_starts();
         let mut ticker = tokio::time::interval(self.runner.poll_interval());
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut state = String::new();
+        let mut last = Now::default();
         loop {
             let answer = tokio::select! {
                 biased;
@@ -223,11 +232,15 @@ impl Poller {
                 Ok(answer) => self.take(answer),
                 Err(e) => tracing::warn!(error = %e, "no answer to the poll, trying again"),
             }
-            let now = self.state();
-            if now != state {
-                tracing::info!(state = %now, "builds");
+            let now = Now {
+                state: self.state(),
+                // The poll above has said the same to the service.
+                at_rest: self.paused.is_some() && self.running.is_empty(),
+            };
+            if now != last {
+                tracing::info!(state = %now.state, "builds");
                 on_state(now.clone());
-                state = now;
+                last = now;
             }
         }
         for stop in self.running.values().chain(&self.trial).chain(&self.job) {
@@ -351,17 +364,22 @@ impl Poller {
     }
 
     /// What this Mac takes now, in the words of the service (ADR 0003 section 3, and
-    /// `docs/contracts/builds-v1`, section 3). A Mac without Android says what it always did.
+    /// `docs/contracts/builds-v1`, section 3).
     fn query(&self) -> Vec<(&'static str, String)> {
         let runner = match self.runner.kind {
             RunnerKind::Tart => "tart",
             RunnerKind::Native => "native",
         };
-        let mut query = vec![
+        // Also 0: so the service knows that this program hears what its owner switches off.
+        let mut query = vec![("off_done", self.runner.changes.last_order().to_string())];
+        if self.runner.changes.wait() {
+            query.push(("renews", "true".into()));
+        }
+        query.extend([
             ("protocol", PROTOCOL.to_string()),
             ("runner", runner.to_string()),
             ("max_builds", self.runner.max_builds.to_string()),
-        ];
+        ]);
         if let Some(android) = &self.android {
             let can = |p: &&Platform| **p != Platform::Android || android.is_ok();
             let platforms = self.runner.platforms().iter().filter(can);
@@ -400,6 +418,15 @@ impl Poller {
     }
 
     fn take(&mut self, answer: Assignments) {
+        if let Some(off) = &answer.switch_off {
+            let is_off = |what: &str| off.platforms.iter().any(|word| word == what);
+            self.runner.changes.switch_off(SwitchOff {
+                order: off.order,
+                iphone: is_off(Platform::Ios.word()),
+                android: is_off(Platform::Android.word()),
+                connection: is_off("connection"),
+            });
+        }
         // Everything in `running` was there before this question was asked.
         if let Some(active) = &answer.active {
             for (build, stop) in &self.running {

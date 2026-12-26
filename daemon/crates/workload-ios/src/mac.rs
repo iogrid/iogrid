@@ -252,6 +252,14 @@ pub(crate) fn awake(tools: &Tools) -> Option<Child> {
     child.ok()
 }
 
+/// Whether this Mac lends Apple's Rosetta to a machine with Linux. The file is what the
+/// machine gets. Should another macOS have it elsewhere, one that runs programs for Intel has
+/// it too.
+pub(crate) async fn has_rosetta(tools: &Tools) -> bool {
+    let mut intel = Command::new(&tools.arch);
+    tools.rosetta.exists() || succeeds(intel.args(["-x86_64", "/usr/bin/true"]), ASK).await
+}
+
 /// Whether a VM can be kept away from this Mac and the owner's home network, as
 /// far as the files of the tools show it. An error says what is missing.
 pub(crate) fn protection(tools: &Tools) -> Result<(), String> {

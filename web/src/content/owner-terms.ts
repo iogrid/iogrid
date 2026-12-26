@@ -1,20 +1,27 @@
+import { BEFORE } from "@/content/before-switches";
 import { OWNERS_ARE_PAID } from "@/content/products";
 
-/**
- * The date of the text below. It is stored with what an owner accepts when he asks for the check
- * of a Mac, so a changed text gets a new date.
- */
-export const OWNER_TERMS_VERSION = "2026-12-26";
+const PROVIDE =
+  "Only what you have switched on yourself, and you can stop the program at any time. Bandwidth, measured in bytes: sharing your internet connection is not open yet. From version 0.1.7 of the program on, it carries nobody's traffic but that of the builds and phones below until you switch it on. There is no cap yet. Idle computing time: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes.";
 
-/** What an owner accepts, on /terms#owners. */
-export const OWNER_TERMS = [
+const PHONES =
+  "For the minutes of a phone in the browser, by invitation, you get the same share; what its customer pays to keep the data of the phone is not shared. ";
+
+/**
+ * What an owner accepts, on /terms#owners. The date is that of the text. It is stored with his
+ * question for the check of a Mac, so a changed text gets a new date. `switches`: see
+ * programHasSwitches().
+ */
+export const ownerTermsVersion = (switches: boolean) => (switches ? "2026-12-27" : "2026-12-26");
+
+export const ownerTerms = (switches: boolean) => [
   {
     h: "P1. Eligibility",
     body: "You can pair the iogrid daemon if you are 18+, legally responsible for the network connection you're sharing, and not located in an OFAC-sanctioned jurisdiction. You can run the daemon on hardware you own or have explicit permission to use.",
   },
   {
     h: "P2. What you're providing",
-    body: "Bandwidth, measured in bytes. There is no cap yet: a machine passes on customer traffic as long as the iogrid program on it runs, and you can stop the program at any time. Idle computing time as well: CPU and GPU cycles for containers, which are planned, and iOS builds on a Mac, by invitation and only with your yes. Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. These terms apply to such work from its first job on, trials included. We never bill you.",
+    body: `${switches ? PROVIDE : BEFORE.provide} Such a build, or a phone that a customer uses in the browser, runs in a virtual machine of its own, which is deleted afterwards. These terms apply to such work from its first job on, trials included. We never bill you.`,
   },
   {
     h: "P3. The check of your Mac",
@@ -22,7 +29,7 @@ export const OWNER_TERMS = [
   },
   {
     h: "P4. Your share",
-    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
+    body: `${OWNERS_ARE_PAID} It is sent to the Solana wallet that you connect on your earnings page. ${switches ? PHONES : ""}Builds of your own earn nothing. Shared bandwidth is recorded in your account and not paid yet. Cash, a free VPN and a donation to a charity are planned.`,
   },
   {
     h: "P5. Abuse",
