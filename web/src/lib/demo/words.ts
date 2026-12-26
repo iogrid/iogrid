@@ -118,6 +118,9 @@ export const NOT_THERE: Record<string, string> = {
   app_stopped: "The app has stopped. Press “Start the app again”.",
 };
 
+/** Beside the field for text, which takes nothing while the phone cannot be reached. */
+export const LOCKED = "You can type again when the phone is back.";
+
 /** What happens now, before the first picture. */
 export function waitingFor(s: DemoState, device?: string): string {
   if (s.state !== "waiting") {

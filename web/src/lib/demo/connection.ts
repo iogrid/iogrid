@@ -5,8 +5,8 @@ export interface Handlers {
   picture(p: Picture): void;
   /** What was said in the last connection does not hold any more. */
   anew(): void;
-  /** `tries` is how often in a row it did not work. */
-  link(state: "open" | "lost", tries: number): void;
+  /** `tries` is how often in a row it did not work. "quiet": there is a connection, and nothing comes through it. */
+  link(state: "open" | "quiet" | "lost", tries: number): void;
   closed(why: "over" | "unknown" | "elsewhere"): void;
 }
 
@@ -16,6 +16,12 @@ const LONGEST_WAIT = 8_000;
 const OPEN_WITHIN = 10_000;
 /** A page that was away for longer may have a connection that is dead, and nobody has told it. */
 const SLEPT = 20_000;
+/** So often the page asks whether it still gets through. A line that breaks says nothing by itself. */
+const ASK_EVERY = 1_500;
+/** After so many questions without a word the page takes nothing more: it would arrive much later. */
+const QUIET = 2;
+/** After so many it connects again. */
+const DEAD = 4;
 /** So much may lie in the browser before fingers that move are left out. */
 const PILE = 32 << 10;
 
@@ -27,6 +33,9 @@ export class Connection {
   private socket?: WebSocket;
   private timer?: ReturnType<typeof setTimeout>;
   private limit?: ReturnType<typeof setTimeout>;
+  private asks?: ReturnType<typeof setInterval>;
+  /** Gives up the connection that there is. */
+  private drop?: () => void;
   private hidden?: number;
   private tries = 0;
   private stopped = false;
@@ -39,6 +48,7 @@ export class Connection {
 
   start(): void {
     window.addEventListener("online", this.now);
+    window.addEventListener("offline", this.off);
     document.addEventListener("visibilitychange", this.now);
     this.connect();
   }
@@ -47,7 +57,9 @@ export class Connection {
     this.stopped = true;
     clearTimeout(this.timer);
     clearTimeout(this.limit);
+    clearInterval(this.asks);
     window.removeEventListener("online", this.now);
+    window.removeEventListener("offline", this.off);
     document.removeEventListener("visibilitychange", this.now);
     this.socket?.close(1000);
     this.socket = undefined;
@@ -75,9 +87,17 @@ export class Connection {
     old?.close(1000);
   };
 
+  /** The browser knows it before the socket does, which would wait for minutes. */
+  private readonly off = () => this.drop?.();
+
   private connect(): void {
     this.timer = undefined;
+    clearInterval(this.asks);
     this.on.anew();
+    /** Questions since the last word. */
+    let asked = 0;
+    /** An older relay does not answer, and is there all the same. */
+    let answers = false;
     const s = new WebSocket(this.url, PROTOCOL);
     this.socket = s;
     s.binaryType = "arraybuffer";
@@ -88,6 +108,8 @@ export class Connection {
     };
     s.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (this.socket !== s) return;
+      if (answers && asked >= QUIET) this.on.link("open", 0);
+      asked = 0;
       if (typeof e.data !== "string") {
         const p = readPicture(e.data);
         if (p) this.on.picture(p);
@@ -95,17 +117,35 @@ export class Connection {
       }
       const m = readMessage(e.data);
       if (!m) return;
+      if (m.t === "line") {
+        answers = true;
+        return;
+      }
       if (m.t === "demo") {
         // The first answer to the key: from here on it works.
         this.tries = 0;
         this.on.link("open", 0);
+        clearInterval(this.asks);
+        this.asks = setInterval(ask, ASK_EVERY);
       }
       this.on.message(m);
+    };
+    const ask = () => {
+      // Nobody sees it, and the browser lets such a page run only now and then.
+      if (document.visibilityState !== "visible") asked = 0;
+      else if (answers && asked >= DEAD) this.drop?.();
+      else {
+        if (answers && asked === QUIET) this.on.link("quiet", 0);
+        this.send({ t: "line" });
+        asked++;
+      }
     };
     const gone = (code: number) => {
       if (this.socket !== s || this.stopped) return;
       this.socket = undefined;
+      this.drop = undefined;
       clearTimeout(this.limit);
+      clearInterval(this.asks);
       this.on.anew();
       const why = ({ [CLOSE.over]: "over", [CLOSE.unknown]: "unknown", [CLOSE.replaced]: "elsewhere" } as const)[code as 1000];
       if (why) {
@@ -120,9 +160,10 @@ export class Connection {
       this.on.link("lost", this.tries);
     };
     s.onclose = (e) => gone(e.code);
-    this.limit = setTimeout(() => {
+    this.drop = () => {
       gone(1006);
       s.close();
-    }, OPEN_WITHIN);
+    };
+    this.limit = setTimeout(this.drop, OPEN_WITHIN);
   }
 }

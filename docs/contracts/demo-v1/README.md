@@ -133,6 +133,15 @@ somebody is there. `order` in the vectors has examples.
 | messages in the channel | 120 a second. The device drops more; they come through the relay |
 | a broken message in the channel | ends the try |
 
+## Does the visitor's page still get through?
+
+A line of the visitor that breaks without a word (his router has lost the internet, he is in a lift) ends nothing: his picture only stands
+still, and what he does waits in his browser and arrives a minute later. So the page says `{"t":"line"}` every 1.5 s while it is seen, and
+the relay says `{"t":"line"}` back at once. That is no touch: a demo that nobody uses still ends. It is for the relay alone, and the device can
+neither send it nor get it. Once the relay has answered in this connection, a page that has read nothing at all after two of its questions says
+that there is no connection, and takes nothing more; after four it connects again. A page that never got an answer waits for none: an older
+relay drops the question.
+
 ## What the relay does with a message
 
 It reads it, checks it, and writes a new one with the known fields only. So both ends always get exactly the forms above,

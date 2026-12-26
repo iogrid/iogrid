@@ -1,10 +1,11 @@
 /** The page of one phone for its owner, with a made-up service. From the start on it is the page of a demo (demo-page.test.tsx). */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OwnPhone } from "@/app/phone/[id]/own-phone";
 import type { ToServer } from "@/lib/demo/protocol";
+import { OWNER } from "@/lib/phones";
 
 const ID = "a".repeat(32);
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
@@ -24,7 +25,8 @@ class Socket {
     Socket.all.push(this);
   }
   send(m: string) {
-    this.sent.push(JSON.parse(m) as ToServer);
+    const said = JSON.parse(m) as ToServer;
+    if (said.t !== "line") this.sent.push(said); // that one is demo-connection.test.ts's
   }
   close() {}
 }
@@ -166,6 +168,68 @@ describe("the page of a phone", () => {
     expect(closed).not.toHaveBeenCalled();
     await press("Open again");
     expect(opened()).toBe(2);
+  });
+
+  describe("without a network", () => {
+    const CUT = "No connection. Your phone goes on and uses tokens.";
+    const network = (is: "offline" | "online") => act(async () => void window.dispatchEvent(new Event(is)));
+    const back = async () => {
+      await network("online");
+      await act(async () => Socket.all.at(-1)!.onopen!());
+      await say({ t: "demo", ...demo, state: "running" });
+    };
+    const cut = () => waitFor(() => expect(screen.getAllByText(CUT)[0]).toBeVisible(), { timeout: 2500 });
+    const tap = () => {
+      const canvas = screen.getByRole("application");
+      for (const what of ["down", "up"]) fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
+    };
+    const touches = () => Socket.all.flatMap((s) => s.sent).filter((m) => m.t === "touch").length;
+    beforeEach(async () => {
+      begins();
+      await show();
+      await act(async () => Socket.all[0]!.onopen!());
+      await picture();
+      expect(document.title).toMatch(/is ready/);
+    });
+
+    it("says that the phone goes on and costs, takes nothing, and is back by itself", async () => {
+      await press("Menu");
+      fireEvent.click(screen.getByText("Use a text field"));
+      await network("offline");
+      tap();
+      expect(touches(), "it would arrive much later").toBe(0);
+      await cut();
+      expect(document.title).toMatch(/^No connection/);
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(CUT);
+      expect(screen.getByRole("textbox")).toHaveAttribute("readonly");
+      await back();
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(document.title).toMatch(/is ready/);
+      expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+      tap();
+      expect(touches()).toBe(2);
+    });
+
+    it("does not speak about a moment", async () => {
+      await network("offline");
+      await back();
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(document.title).toMatch(/is ready/);
+    });
+
+    it("keeps the wish to pause, says that it is not heard yet, and sends it when there is a line", async () => {
+      await network("offline");
+      await cut();
+      await press("Pause it");
+      const question = screen.getByRole("dialog", { name: "Pause the phone?" });
+      await act(async () => void fireEvent.click(within(question).getByRole("button", { name: "Pause it" })));
+      expect(screen.queryByText(CUT)).toBeNull();
+      expect(screen.getAllByText(OWNER.unheard)[0]).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Pause it" })).toBeNull();
+      await back();
+      expect(Socket.all.at(-1)!.sent.at(-1)).toEqual({ t: "end" });
+    });
   });
 
   it("closes its own window when it is paused, also from the page with all phones", async () => {

@@ -47,6 +47,9 @@ interface Props {
 /** After so many tries in a row the page asks without the socket. */
 const ASK_AFTER = 4;
 
+/** So long without a line is no more than a moment: nobody has to read about it. */
+const A_MOMENT = 1_000;
+
 /** So long after he came back a new connection says that he is here. */
 const BACK_FOR = 30_000;
 
@@ -69,6 +72,8 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [route, setRoute] = React.useState<Route>("relay");
   const [open, setOpen] = React.useState(false);
   const [lost, setLost] = React.useState(0);
+  /** There is no line, and for longer than a moment. */
+  const [cut, setCut] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [two, setTwo] = React.useState(false);
   const [keys, setKeys] = React.useState(false);
@@ -120,7 +125,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     const connection = new Connection(socketUrl(buildUrl, id), viewerKey, {
       message,
       picture: (p) => screen.picture(p),
-      anew: () => ways.anew(),
+      anew() {
+        setOpen(false);
+        ways.anew();
+      },
       link(link, tries) {
         opened ||= link === "open";
         setOpen(link === "open");
@@ -196,14 +204,22 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     return () => clearTimeout(t);
   }, [ending]);
 
+  React.useEffect(() => {
+    if (open) return setCut(false);
+    const t = setTimeout(() => setCut(true), A_MOMENT);
+    return () => clearTimeout(t);
+  }, [open]);
+
   // The visitor may be in another tab while the machine starts.
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
-  const words = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
+  /** The picture stands still. Before the first one the page tells about the start, which goes on without it. */
+  const still = picture && cut;
+  const words = still ? "No connection" : idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
-  const note = unheard ? voice.unheard : undefined;
+  const note = unheard || (ending && still) ? voice.unheard : undefined;
   React.useEffect(() => onHere({ says: words, stays, note }), [words, stays, note, onHere]);
   const toApp = React.useCallback(() => canvas.current?.focus({ preventScroll: true }), []);
   // The keyboard goes to the picture, unless it is in use somewhere else.
@@ -225,8 +241,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const notThere = picture ? NOT_THERE[now ?? ""] : undefined;
 
   const title = picture ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;
-  const offline =
-    lost < 2
+  const offline = still
+    ? voice.cut
+    : picture || lost < 2
       ? undefined
       : blocked
         ? "Your network does not let this page keep a connection open. Another network may help."
@@ -240,7 +257,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     <p role="status" className="sr-only">
       {note
         ? note
-        : lost > 1
+        : still
+        ? voice.cut
+        : lost > 1 && !picture
         ? "The connection was lost. We are trying again."
         : picture
           ? (notThere ?? `${app} is running.`)
@@ -263,7 +282,9 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
         picture={picture}
         notThere={notThere}
         stopped={now === "app_stopped"}
+        locked={picture && !open}
         lost={note ?? offline}
+        cut={still && !ending}
         warning={warning}
         question={question}
         two={two}
@@ -283,6 +304,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
           app={app}
           tell={tell}
           opens={picture && now === "launching"}
+          locked={picture && !open}
           two={two}
           keys={keys}
           keysHelp={keysHelp}

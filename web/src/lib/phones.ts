@@ -189,6 +189,7 @@ export const OWNER: Voice = {
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
   because: { no_credit: "your tokens are nearly used up" },
+  cut: "No connection. Your phone goes on and uses tokens.",
   unheard: "Your phone is not paused yet: we do not reach our service. We are trying again. Leave this open until you read that it is paused.",
   ended: ({ reason }) => stopped(reason),
   unknown: PAUSED,

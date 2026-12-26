@@ -51,7 +51,7 @@ describe("the contract", () => {
     { t: "touch", phase: "up", x: 0.5, y: 0.25, id: 0 },
     { t: "key", key: "enter" }, { t: "key", key: "arrow-left" }, { t: "button", name: "home" },
     { t: "rotate", to: "landscape" }, { t: "restart" }, { t: "quality", kbps: 1500 }, { t: "codec", want: "jpeg" },
-    { t: "keyframe" }, { t: "text", text: 'Grüße "1" <b> 👋' },
+    { t: "keyframe" }, { t: "line" }, { t: "text", text: 'Grüße "1" <b> 👋' },
     { t: "touch", phase: "down", x: 0.5, y: 0.25, id: 0, n: 1 }, { t: "text", text: "hello", n: 4294967295 }, { t: "key", key: "enter", n: 3 },
     { t: "button", name: "home", n: 4 }, { t: "rotate", to: "landscape", n: 5 }, { t: "restart", n: 6 },
     { t: "direct", try: 1 }, { t: "candidate", try: 1, ip: "198.51.100.9", port: 61000 },

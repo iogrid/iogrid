@@ -56,6 +56,7 @@ const (
 	KeyFrame Kind = "keyframe"
 	// For the relay itself, like the first message of the visitor.
 	Stay Kind = "stay" // he is still here
+	Line Kind = "line" // does it still get through to us? The relay says the same back
 	End  Kind = "end"
 
 	Hello    Kind = "hello"
@@ -134,7 +135,7 @@ func FromVisitor(raw []byte) (*Short, error) {
 		return f.numbered(m)
 	case Codec:
 		return f.word(Codec, "want", []string{"h264", jpegTag})
-	case KeyFrame, Stay, End:
+	case KeyFrame, Stay, Line, End:
 		return Simple(kind), nil
 	case Quality:
 		var kbps int

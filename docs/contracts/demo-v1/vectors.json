@@ -22,6 +22,7 @@
     {"name": "a browser without H.264", "from": "visitor", "text": "{\"t\":\"codec\",\"want\":\"jpeg\"}", "does": "pass"},
     {"name": "a codec that is not on the list", "from": "visitor", "text": "{\"t\":\"codec\",\"want\":\"av1\"}", "does": "drop"},
     {"name": "key frame", "from": "visitor", "text": "{\"t\":\"keyframe\"}", "does": "pass"},
+    {"name": "does the page still get through", "from": "visitor", "text": "{\"t\":\"line\"}", "does": "pass"},
     {"name": "an unknown kind", "from": "visitor", "text": "{\"t\":\"run\",\"command\":\"id\"}", "does": "drop"},
     {"name": "a message of the device, from the visitor", "from": "visitor", "text": "{\"t\":\"hello\",\"width\":1206,\"height\":2622,\"scale\":3,\"codec\":\"avc1.640032\",\"device\":\"x\"}", "does": "drop"},
     {"name": "no JSON", "from": "visitor", "text": "touch", "does": "close"},
@@ -43,6 +44,7 @@
     {"name": "a state that is not on the list", "from": "device", "text": "{\"t\":\"state\",\"state\":\"visit http://x\"}", "does": "drop"},
     {"name": "keyboard", "from": "device", "text": "{\"t\":\"keyboard\",\"shown\":true}", "does": "pass"},
     {"name": "keyboard without its field", "from": "device", "text": "{\"t\":\"keyboard\"}", "does": "close"},
+    {"name": "what the relay says to the page about its line, from the device", "from": "device", "text": "{\"t\":\"line\"}", "does": "drop"},
     {"name": "a message of the relay, from the device", "from": "device", "text": "{\"t\":\"demo\",\"state\":\"ended\",\"reason\":\"time_over\"}", "does": "drop"},
     {"name": "a warning, from the device", "from": "device", "text": "{\"t\":\"warning\",\"reason\":\"idle\",\"seconds\":30}", "does": "drop"},
 

@@ -22,6 +22,8 @@ export interface Voice {
   looks: string;
   /** Behind "This phone ends in about 5 minutes: ". */
   because: Record<string, string>;
+  /** Over the picture that stands still: the page has lost its line, and the phone goes on. */
+  cut: string;
   /** The end was wanted, and nobody has heard it. */
   unheard: string;
   ended(state: Pick<DemoState, "reason" | "idle_seconds">): Words;
@@ -41,6 +43,7 @@ export const VISITOR: Voice = {
   starts: "Your demo is starting",
   looks: "We are looking for your demo.",
   because: ENDS_BECAUSE,
+  cut: "No connection. The demo goes on, and we are trying again.",
   unheard: NOT_ENDED,
   ended,
   unknown: UNKNOWN,
