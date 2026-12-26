@@ -23,25 +23,40 @@ import (
 //
 // The keychain goes in while the phone is off: iOS holds it open afterwards. The folders are there when the app is installed, and what
 // was in them goes in before the app is opened for the first time. So nobody waits for a second start of the phone: that is measured.
+//
+// The phone of its owner (whole.go) is kept as iphone-2: the same for each of its apps and for two of iOS, and what belongs to the phone
+// itself, as the order of its home screen, its settings and photos. That goes in while the phone is off, as the keychain. What is in a package and has no
+// place in this opening is carried along into the next one: the data of an app that the phone does not take, and of all others while
+// the phone is locked to one.
 
 // belongings are what is kept of an iPhone. It is nil for one that is there for one visit.
 type belongings struct {
 	work string
 	log  func(format string, args ...any)
 
-	file   string   // the package that came. Empty: this phone was never saved
-	groups []string // the names of the shared folders in it, in the order of its parts
-	next   string   // where it is unpacked, until each thing has its place
+	file string       // the package that came. Empty: this phone was never saved
+	head keep.Head    // what it says
+	next string       // where it is unpacked
+	came keep.Folders // and what of it has no place in this phone, or not yet
 
-	home   string // where iOS has put the app's folder
-	shared []shared
+	whole *whole       // nil: locked to one app
+	in    keep.Folders // what is in the phone: where iOS has put the folders of the apps
 
 	stands time.Duration // for a save while he uses it the phone may stand still so long
 }
 
-type shared struct{ name, folder string }
-
 const keychains = "Library/Keychains"
+
+// ofIOS are the apps of iOS that keep something for their owner in folders of their own: the browser its sign-ins, and the files on this iPhone.
+var ofIOS = []string{safari, "com.apple.DocumentsApp"}
+
+// recipe is that of the next save. What came as iphone-2 stays so, also in a phone that is locked now.
+func (b *belongings) recipe() string {
+	if b.whole != nil || b.head.Recipe == keep.RecipeWholeIPhone {
+		return keep.RecipeWholeIPhone
+	}
+	return keep.RecipeIPhone
+}
 
 // brings puts the keychain into a phone that is off, and lays the rest out beside it.
 func (b *belongings) brings(ctx context.Context, data string) error {
@@ -65,53 +80,86 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 		return err
 	}
 	defer func() { _ = p.Close() }()
-	if err := p.Unpack(ctx, b.parts(b.next)); err != nil {
+	b.head = p.Head
+	if b.came, err = keep.FoldersOf(p.Head, b.next); err != nil {
 		return err
 	}
-	at := filepath.Join(data, keychains)
-	if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.RemoveAll(at)); err != nil {
+	if err := p.Unpack(ctx, b.came.Parts(p.Recipe)); err != nil {
 		return err
 	}
-	return move(filepath.Join(b.next, "keychain"), at)
-}
-
-// parts is where they lie when the package is unpacked.
-func (b *belongings) parts(folder string) []keep.Part {
-	groups := make([]string, len(b.groups))
-	for i := range groups {
-		groups[i] = filepath.Join(folder, fmt.Sprintf("group-%d", i+1))
+	if err := instead(filepath.Join(data, keychains), b.came.Keychain); err != nil {
+		return err
 	}
-	return keep.IPhone(filepath.Join(folder, "keychain"), filepath.Join(folder, "home"), groups)
+	if b.whole == nil {
+		return nil
+	}
+	own := b.came.Own
+	b.came.Own = nil
+	for _, one := range own {
+		to := slices.IndexFunc(keep.Own, func(o keep.Named) bool { return o.Name == one.Name })
+		if to < 0 {
+			b.came.Own = append(b.came.Own, one)
+			continue
+		}
+		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// moveIn asks iOS for the folders of the app, which is installed, and gives it what it had in them the last time.
-func (p *phone) moveIn(ctx context.Context) error {
+// instead puts a folder in the place of another one.
+func instead(of, folder string) error {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(of), 0o755), os.RemoveAll(of)); err != nil {
+		return err
+	}
+	return move(folder, of)
+}
+
+// moveIn asks iOS for the folders of these apps, which are installed, and gives them what they had in them the last time.
+func (p *phone) moveIn(ctx context.Context, apps ...string) error {
 	b := p.keeps
 	if b == nil {
 		return nil
 	}
-	said, err := simctl(ctx, time.Minute, "get_app_container", p.udid, p.bundle, "data")
-	if err != nil {
-		return err
-	}
-	b.home = strings.TrimSpace(said)
-	if b.shared, err = p.sharedFolders(ctx); err != nil {
-		if len(b.groups) > 0 {
+	b.in = keep.Folders{Keychain: filepath.Join(p.data, keychains)}
+	var programs []string // the folders of the apps themselves
+	for _, app := range apps {
+		said, err := simctl(ctx, time.Minute, "get_app_container", p.udid, app, "data")
+		if err != nil && slices.Contains(ofIOS, app) {
+			b.log("iOS does not name the folder of its %s, so it is not kept: %v", app, err)
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		b.log("iOS does not name the folders that the app shares, so they are not kept: %v", err)
+		b.in.Homes = append(b.in.Homes, keep.Named{Name: app, Folder: strings.TrimSpace(said)})
+		shared, err := p.sharedFolders(ctx, app)
+		if err != nil {
+			if b.whole == nil && len(b.came.Groups) > 0 {
+				return err
+			}
+			b.log("iOS does not name the folders that %s shares, so they are not kept: %v", app, err)
+		}
+		for _, one := range shared {
+			if folderOf(b.in.Groups, one.Name) == "" { // else another app of its maker has it already
+				b.in.Groups = append(b.in.Groups, one)
+			}
+		}
+		if b.file != "" {
+			if said, err = simctl(ctx, time.Minute, "get_app_container", p.udid, app, "app"); err != nil {
+				return err
+			}
+			programs = append(programs, strings.TrimSpace(said)+"/")
+		}
 	}
-	for _, one := range append([]shared{{"", b.home}}, b.shared...) {
-		if !strings.HasPrefix(one.folder, p.data+"/Containers/") { // all in it is deleted now
+	for _, one := range slices.Concat(b.in.Homes, b.in.Groups) {
+		if !strings.HasPrefix(one.Folder, p.data+"/Containers/") { // all in it is deleted now
 			return errors.New("iOS has put the app's folder where it does not belong")
 		}
 	}
 	if b.file == "" {
 		return nil
-	}
-	app, err := simctl(ctx, time.Minute, "get_app_container", p.udid, p.bundle, "app")
-	if err != nil {
-		return err
 	}
 	still, err := p.stop(ctx)
 	if err != nil {
@@ -125,35 +173,72 @@ func (p *phone) moveIn(ctx context.Context) error {
 	its := p.of(all)
 	// iOS may have started a widget of the app already. That would write into folders that are gone, and iOS's own keeper of settings would
 	// go on with the empty ones that it has read for it. Both begin anew when somebody asks for them.
-	if n := ends(its, func(command string) bool { return strings.HasPrefix(command, strings.TrimSpace(app)+"/") }); n > 0 {
+	if n := ends(its, func(command string) bool {
+		return slices.ContainsFunc(programs, func(one string) bool { return strings.HasPrefix(command, one) })
+	}); n > 0 {
 		b.log("iOS has started %d parts of the app already: they begin anew, with the data", n)
 		ends(its, keepsSettings)
 	}
-	if err := fill(b.home, filepath.Join(b.next, "home")); err != nil {
-		return err
+	if b.head.Recipe == keep.RecipeIPhone && (b.whole == nil || b.came.Homes[0].Name == "") {
+		b.came.Homes[0].Name = apps[0] // there was one app, whatever it was called
 	}
-	for i, name := range b.groups {
-		at := slices.IndexFunc(b.shared, func(s shared) bool { return s.name == name })
-		if at < 0 {
+	return b.places()
+}
+
+// places gives each folder that came to the app that it belongs to. What has none is carried along or goes.
+func (b *belongings) places() error {
+	var left []keep.Named
+	for _, one := range b.came.Homes {
+		to := folderOf(b.in.Homes, one.Name)
+		switch {
+		case to != "":
+			if err := fill(to, one.Folder); err != nil {
+				return err
+			}
+		case b.whole != nil && !b.whole.has(one.Name) && !slices.Contains(ofIOS, one.Name):
+			b.log("%s is not in the order any more: its data goes", one.Name)
+		default:
+			left = append(left, one)
+		}
+	}
+	b.came.Homes = left
+	left = nil
+	for _, one := range b.came.Groups {
+		to := folderOf(b.in.Groups, one.Name)
+		switch {
+		case to != "":
+			if err := fill(to, one.Folder); err != nil {
+				return err
+			}
+		case len(b.came.Homes) > 0: // of one of these, for all we know
+			left = append(left, one)
+		default:
 			b.log("this version of the app has one shared folder less: what was in it is gone")
-			continue
-		}
-		if err := fill(b.shared[at].folder, filepath.Join(b.next, fmt.Sprintf("group-%d", i+1))); err != nil {
-			return err
 		}
 	}
+	b.came.Groups = left
 	return nil
 }
 
+// folderOf is the folder with this name, or nothing.
+func folderOf(all []keep.Named, name string) string {
+	for _, one := range all {
+		if one.Name == name {
+			return one.Folder
+		}
+	}
+	return ""
+}
+
 // sharedFolders: simctl says a name, a tab and a folder for each.
-func (p *phone) sharedFolders(ctx context.Context) (all []shared, err error) {
-	said, err := simctl(ctx, time.Minute, "get_app_container", p.udid, p.bundle, "groups")
+func (p *phone) sharedFolders(ctx context.Context, app string) (all []keep.Named, err error) {
+	said, err := simctl(ctx, time.Minute, "get_app_container", p.udid, app, "groups")
 	if err != nil {
 		return nil, err
 	}
 	for line := range strings.Lines(said) {
 		if name, folder, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
-			all = append(all, shared{name, strings.TrimSpace(folder)})
+			all = append(all, keep.Named{Name: name, Folder: strings.TrimSpace(folder)})
 		}
 	}
 	return all, nil
@@ -275,6 +360,10 @@ func (p *phone) off(ctx context.Context, app int) error {
 		p.keeps.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	p.end(ctx)
+	return p.goesOff(ctx)
+}
+
+func (p *phone) goesOff(ctx context.Context) error {
 	p.writesDown(ctx, atTheEnd)
 	_, err := simctl(ctx, toGoOff, "shutdown", p.udid)
 	if err == nil {
@@ -289,7 +378,8 @@ func (p *phone) off(ctx context.Context, app int) error {
 
 // take makes the package of a phone that is off, or stands still.
 func (p *phone) take(ctx context.Context, file string, most int64) (keep.Head, error) {
-	return p.pack(ctx, p.keepsNow(), file, most)
+	parts, head := p.keepsNow()
+	return p.pack(ctx, parts, head, file, most)
 }
 
 // A save while he uses the phone may have it stand still for the first of these. Mostly it is a small part of that. When it is not enough
@@ -327,7 +417,8 @@ func (p *phone) takeRunning(ctx context.Context, file string, most int64, stands
 		}
 	}()
 	var stood time.Duration
-	copied, _, err := keep.Copy(ctx, p.keepsNow(), to, func(do func(context.Context) error) error {
+	parts, head := p.keepsNow()
+	copied, _, err := keep.Copy(ctx, parts, to, func(do func(context.Context) error) error {
 		still, err := p.stop(ctx)
 		if err != nil {
 			return err
@@ -341,22 +432,32 @@ func (p *phone) takeRunning(ctx context.Context, file string, most int64, stands
 		return keep.Head{}, err
 	}
 	p.keeps.log("the phone stood still for %.2f s, for a copy of its data", stood.Seconds())
-	return p.pack(ctx, copied, file, most)
+	return p.pack(ctx, copied, head, file, most)
 }
 
-func (p *phone) keepsNow() []keep.Part {
-	groups := make([]string, len(p.keeps.shared))
-	for i, one := range p.keeps.shared {
-		groups[i] = one.folder
+// keepsNow is what there is to save, and the head for it.
+func (p *phone) keepsNow() ([]keep.Part, keep.Head) {
+	b := p.keeps
+	head := keep.Head{Recipe: b.recipe(), System: p.system}
+	is := keep.Folders{Keychain: b.in.Keychain, Homes: b.in.Homes, Groups: b.in.Groups}
+	if b.whole != nil {
+		// He removes apps on the phone, and with them go their folders. And iOS makes some of its own only when it needs them.
+		is.Homes, is.Groups = there(is.Homes), there(is.Groups)
+		for _, one := range keep.Own {
+			is.Own = append(is.Own, keep.Named{Name: one.Name, Folder: filepath.Join(p.data, one.Folder)})
+		}
+		is.Own = there(is.Own)
 	}
-	return keep.IPhone(filepath.Join(p.data, keychains), p.keeps.home, groups)
+	is.Own, is.Homes, is.Groups = append(is.Own, b.came.Own...), slices.Concat(is.Homes, b.came.Homes), slices.Concat(is.Groups, b.came.Groups)
+	is.Names(&head)
+	return is.Parts(head.Recipe), head
 }
 
-func (p *phone) pack(ctx context.Context, parts []keep.Part, file string, most int64) (keep.Head, error) {
-	head := keep.Head{Recipe: keep.RecipeIPhone, System: p.system, App: p.bundle}
-	for _, one := range p.keeps.shared {
-		head.Groups = append(head.Groups, one.name)
-	}
+func there(all []keep.Named) []keep.Named {
+	return slices.DeleteFunc(slices.Clone(all), func(one keep.Named) bool { info, err := os.Stat(one.Folder); return err != nil || !info.IsDir() })
+}
+
+func (p *phone) pack(ctx context.Context, parts []keep.Part, head keep.Head, file string, most int64) (keep.Head, error) {
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
 		return head, err

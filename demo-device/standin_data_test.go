@@ -42,6 +42,11 @@ func (d device) isOn() bool {
 // asked is what simctl does with the phone beside what xcrun does already.
 func (d device) asked(args []string) error {
 	on := d.isOn()
+	if on && isOwners() {
+		if others, err := d.ofOwner(args); !others {
+			return err
+		}
+	}
 	switch args[1] {
 	case "boot":
 		if on {
@@ -120,6 +125,9 @@ func (d device) boot() error {
 	b := errors.Join(os.RemoveAll(d.beside("settings in memory")), d.keepsSettings(first))
 	_, e := d.program(other, iOS+"/System/Library/CoreServices/SpringBoard.app/SpringBoard of another phone")
 	at := os.WriteFile(d.beside("ran at"), []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
+	if isOwners() {
+		e = errors.Join(e, d.begins())
+	}
 	return errors.Join(a, b, c, e, at, os.WriteFile(d.beside("keychain in use"), keys, 0o600), os.WriteFile(d.beside("on"), nil, 0o600))
 }
 

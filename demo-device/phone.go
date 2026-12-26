@@ -41,7 +41,9 @@ type phone struct {
 	data       string    // where its own files are
 	others     []program // the programs of iOS beside the app
 	app        string    // its folder
-	bundle     string    // its name for iOS
+	bundle     string    // its name for iOS. In the phone of its owner: that of the home screen
+	apps       []string  // there: those that are installed
+	whole      bool      // it is his
 	mayTurn    bool      // it names a position on its side
 	keeps      *belongings
 }
@@ -145,7 +147,7 @@ func (p *phone) begin(ctx context.Context) error {
 		}
 	}
 	p.runs = true
-	if err := quieten(services(p.udid)); err != nil {
+	if err := quieten(services(p.udid), p.whole); err != nil {
 		return err
 	}
 	if err := p.keeps.brings(ctx, p.data); err != nil {

@@ -181,7 +181,7 @@ rule for the sockets are real. On a real phone nothing of this has run yet; `try
 ## The phone of its owner
 
 With `DEMO_HOME=1` and `DEMO_APPS` in the order ([the contract](../docs/contracts/demo-v1/README.md#the-phone-of-its-owner)) nothing of the phone is closed: it begins at its
-home screen with all apps of the list, Home and Back work, and settings, browser and photos are his (`whole.go`, and for Android `internal/android/whole.go`). Everybody else gets the
+home screen with all apps of the list, Home and Back work, and settings, browser and photos are his (`whole.go`, for Android `internal/android/whole.go`, for the iPhone `iphone_whole.go`). Everybody else gets the
 one app, as above. `newWhole` reads the two words once, at the start, and refuses an order that says it only by half: a locked phone has no path that opens it.
 What keeps an app from the machine (adb, its services, the sockets) is the same for both.
 
@@ -190,6 +190,11 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
   it on the phone, is `removed`.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
+- **An iPhone** has no covers over the programs of iOS, no page that something was closed, and no closed edge: what an earlier phone on this machine has laid over
+  them is taken away first. The program never opens an app in it, also not after a restart: what it has in front is the home screen. When its owner switches it off,
+  the visit ends in order. This was tried with a made-up iPhone only (26 December 2026); the trial for a Mac is `WHOLE=1` of `try/stay`.
+- **At the end of an iPhone** the home screen comes to the front and iOS is asked, by its own log, which apps still run: the last one gets the time to write down what it has,
+  as on a phone in the hand. That log is read from before the owner gets the phone, or an app that he opened first would be missed.
 
 ## A phone that stays
 
@@ -227,7 +232,10 @@ the order each time. An app with another signature than the one in the data is r
 its maker, by their names; without `Library/Caches` and `tmp`, which iOS itself empties. Not the permissions that the app was given (camera, notifications), no
 photos and nothing of Safari. The iPhone under it is another one each time. The keychain goes in while the phone is off, because iOS holds it open
 afterwards; the rest when the app is installed, before it is opened for the first time and while the phone stands still, so that no widget of the app
-goes on beside it. So an opening needs no second start of the phone. All programs of a simulated iPhone are children of its `launchd_sim`: that they stand
+goes on beside it. The phone of its owner (recipe `iphone-2`) has the same for each of his apps, for Safari and for the files on this iPhone, and what belongs to
+the phone itself: the order of its home screen, its settings, bookmarks, photos, answers to the questions of apps, contacts and calendar. A phone that was kept in
+that way stays so when it is locked again, and carries along what it does not show; an app that is not in the order any more loses its data.
+So an opening needs no second start of the phone. All programs of a simulated iPhone are children of its `launchd_sim`: that they stand
 still is a `SIGSTOP` for each. macOS does not say of a file that a program wrote into it through its memory, so at a standstill a file that looks
 unchanged is compared with its copy. A shared folder that the next version of the app does not have any more is dropped, and the log says so.
 

@@ -63,6 +63,9 @@ type first struct {
 // furtherIn is the next place that is not at a closed edge, and whether this one is. How deep a long side is closed depends on
 // where the finger began, so it does not jump when it moves along the side.
 func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
+	if d.whole != nil { // to its owner iOS's own part of the glass belongs, too
+		return x, y, false
+	}
 	d.mu.Lock()
 	wide, long := d.wide, d.phone.mayTurn
 	d.mu.Unlock()
