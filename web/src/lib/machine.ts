@@ -1,5 +1,5 @@
 import { MAC_NEEDS, OWNER_MINUTE } from "@/content/products";
-import { formatMoment, protoTimestampToMillis } from "@/lib/format";
+import { formatSince, protoTimestampToMillis } from "@/lib/format";
 import { schedulerStateShortName } from "@/lib/proto-enum";
 import type { GetCurrentStateResponse, MacSays, ProviderRef } from "@/lib/types";
 
@@ -52,17 +52,18 @@ export function lendsTraffic(p: ProviderRef, state?: GetCurrentStateResponse | n
 /** Why this Mac cannot build apps, or nothing. The installer says the same. */
 function cannotBuild({
   hostInfo: host,
-}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn"> | undefined {
+}: ProviderRef): Pick<MachineNow, "why" | "next" | "switchOn" | "other"> | undefined {
   const { memory, macos } = MAC_NEEDS;
   const other = `Only another Mac can earn, with an Apple chip and ${memory} GB of memory or more.`;
   if (host?.architecture === "ARCHITECTURE_AMD64") {
-    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other };
+    return { why: "It cannot build apps: that needs a Mac with an Apple chip.", next: other, other: true };
   }
   const mib = Number(host?.totalMemoryMib ?? 0);
   if (mib > 0 && mib < memory * 1024) {
     return {
       why: `It cannot build apps: it has ${Math.floor(mib / 1024)} GB of memory, and ${memory} are needed.`,
       next: other,
+      other: true,
     };
   }
   const version = Number(/^macOS (\d+)/.exec(host?.osVersion ?? "")?.[1] ?? macos);
@@ -82,12 +83,18 @@ export const traffic = (state?: GetCurrentStateResponse | null) =>
 export interface MachineNow {
   label: string;
   tone: "good" | "waits" | "bad" | "neutral";
+  /** It does not report: switched off, asleep, offline or gone. */
+  off?: boolean;
+  /** Customers can use it now for all that it does. */
+  ready?: boolean;
   /** What customers can use it for now. */
   can?: string;
   /** What is missing: why it takes nothing, or earns nothing. */
   why?: string;
   /** What its owner does next. */
   next?: string;
+  /** Only another machine can earn. */
+  other?: boolean;
   /** The next step is to run the installer with a yes to builds. */
   switchOn?: boolean;
 }
@@ -119,10 +126,9 @@ export function machineNow(
   const heard = protoTimestampToMillis(p.lastSeenAt);
   if (heard === null || nowMs - heard > SILENT_MS) {
     return {
-      label: heard === null
-        ? "Not reachable"
-        : `Not reachable since ${formatMoment(new Date(heard).toISOString())}`,
-      tone: "bad",
+      label: heard === null ? "Not seen yet" : `Off or offline since ${formatSince(heard, nowMs)}`,
+      tone: "neutral",
+      off: true,
       why: "It gets no orders. Is it switched on, awake and online?",
       next: isMac(p)
         ? "The program starts by itself with the Mac. If FileVault is on, somebody has to type the password first. If you have removed the program, remove the machine here too."
@@ -187,6 +193,7 @@ export function machineNow(
     return {
       label: checked ? "Ready for orders" : "Ready for public builds",
       tone: checked ? "good" : "waits",
+      ready: checked,
       can,
       why: `Each minute that a customer pays for earns you ${OWNER_MINUTE}.`,
     };
@@ -199,6 +206,7 @@ export function machineNow(
       ...nothing,
       tone: "waits",
       why: `Today only a Mac earns, with an Apple chip and ${MAC_NEEDS.memory} GB of memory or more.`,
+      other: true,
     };
   }
   return {

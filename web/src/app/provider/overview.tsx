@@ -14,6 +14,7 @@ import { buildsSince, countOf, earnedSince } from "@/lib/earnings";
 import { NOTHING_RUNS, notBooked, runningNow } from "@/lib/running";
 import { useFresh, useWhileSeen } from "@/lib/use-while-seen";
 import { formatLedgerGrid, formatMoment } from "@/lib/format";
+import { WHEN_YOU_EARN, whyNothing, type WhyNothing } from "@/lib/why-nothing";
 import type {
   EarningBuild,
   GetCurrentStateResponse,
@@ -91,7 +92,10 @@ export function ProvideOverview() {
   const running = machines.dash.running?.length ? machines.dash.running : NOTHING_RUNS;
   return (
     <div className="space-y-6">
-      <Money running={running}>
+      <Money
+        running={running}
+        whyNot={(today) => whyNothing(machines.dash.providers ?? [], machines.states, machines.dash.macs, today, running)}
+      >
         <PairedMachinesCard
           providers={machines.dash.providers}
           states={machines.states}
@@ -109,7 +113,16 @@ export function ProvideOverview() {
  * sums and his next step, then the machines, then what ran last. A number that did not
  * arrive is a dash.
  */
-function Money({ running, children }: { running: RunningNow[]; children: React.ReactNode }) {
+function Money({
+  running,
+  whyNot,
+  children,
+}: {
+  running: RunningNow[];
+  /** Why nothing was earned with what ran today. */
+  whyNot: (today: EarningBuild[]) => WhyNothing | undefined;
+  children: React.ReactNode;
+}) {
   const { value: sums } = useFresh<OwnerEarnings>("/api/v1/provide/earnings");
   const { value: wallet } = useFresh<OwnerWallet>("/api/v1/provide/earnings/wallet");
   // `running` is what ran just before the ledger was asked for these builds. So one that has ended
@@ -141,6 +154,12 @@ function Money({ running, children }: { running: RunningNow[]; children: React.R
   const known = today?.builds;
   const soFar = today && sums ? notBooked(today.running, sums.share, today.builds) : 0;
   const line = runningNow(running, sums?.share);
+  const earned = today ? Number(earnedSince(today.builds, today.midnight)) + soFar : null;
+  // A phone of a customer that runs has earned, or does so any moment.
+  const nothing =
+    today && earned === 0 && running.every((r) => r.own)
+      ? whyNot(today.builds.filter((b) => Date.parse(b.closed_at) > today.midnight))
+      : undefined;
   const unpaid = sums ? String(Number(sums.earned.amount) - Number(sums.paid.amount)) : null;
 
   return (
@@ -149,9 +168,7 @@ function Money({ running, children }: { running: RunningNow[]; children: React.R
         <StatsCard
           label={soFar > 0 ? "Earned today, so far" : "Earned today"}
           value={
-            today
-              ? formatLedgerGrid(String(Number(earnedSince(today.builds, today.midnight)) + soFar))
-              : "—"
+            earned === null ? "—" : formatLedgerGrid(String(earned))
           }
           hint={
             today
@@ -179,7 +196,24 @@ function Money({ running, children }: { running: RunningNow[]; children: React.R
 
       {line ? <p className="rounded-md border border-border p-4 text-sm font-medium">{line}</p> : null}
 
-      {wallet && !wallet.wallet ? (
+      <section className="space-y-3 text-sm">
+        {nothing ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4">
+            <p className="min-w-0 max-w-2xl break-words">
+              <span className="font-medium">Nothing earned today.</span> {nothing.why}
+            </p>
+            {nothing.add ? (
+              <Button asChild>
+                <Link href="/onboard">Add a machine</Link>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        <p className="text-muted-foreground">{WHEN_YOU_EARN}</p>
+      </section>
+
+      {/* Without a machine that earns and without money that waits, a wallet is not the next step. */}
+      {wallet && !wallet.wallet && !(nothing?.add && Number(unpaid) === 0) ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong bg-muted p-4 text-sm">
           <p>
             <span className="font-medium">Your next step: connect a wallet.</span>{" "}

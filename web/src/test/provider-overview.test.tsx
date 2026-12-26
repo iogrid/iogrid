@@ -150,6 +150,30 @@ describe("ProvideOverview", () => {
     expect(await screen.findByTestId("latest-build")).toHaveTextContent(/^Phone, still running, 90 minutes booked/);
   });
 
+  it("says why nothing was earned today, and the next step, until something is", async () => {
+    const dash = answers[DASHBOARD] as ProviderDashboard;
+    dash.providers![0].lastSeenAt = "2025-06-12T08:00:00Z";
+    dash.providers![0].buildCheck = {};
+    answers[BUILDS] = { builds: [], more: false };
+    earnings.earned = earnings.paid = sum(0, 0);
+    render(<ProvideOverview />);
+    expect(await screen.findByText(/has not been seen since 12 June 2025, so it earns nothing\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add a machine" })).toHaveAttribute("href", "/onboard");
+    expect(screen.getByText("You earn when somebody else's phone or build runs on a Mac of this account.")).toBeVisible();
+    // One next step, and a machine that looks switched off.
+    await waitFor(() => expect(tile("Earned in all")).toHaveTextContent("0 GRID"));
+    expect(screen.queryByText(/next step/)).toBeNull();
+    expect(screen.getByTestId("paired-machine-status")).toHaveTextContent("Off or offline since 12 June 2025");
+    expect(screen.getByTestId("paired-machine-status")).toHaveAttribute("data-status", "neutral");
+    expect(screen.queryByRole("button", { name: /^Ask/ })).toBeNull();
+    cleanup();
+    answers[BUILDS] = { builds: [build("now")], more: false };
+    render(<ProvideOverview />);
+    await waitFor(() => expect(tile("Earned today")).toHaveTextContent("1.7 GRID"));
+    expect(screen.queryByText(/Nothing earned today/)).toBeNull();
+    expect(screen.getByText(/^You earn when somebody else's/)).toBeVisible();
+  });
+
   describe("while somebody uses a Mac", () => {
     const run = (id: string, minutes: number, more: Partial<RunningNow> = {}): RunningNow => ({
       build_id: id, provider_id: "m1", phone: true, minutes, charged: String(minutes * 500_000_000), own: false, ...more,

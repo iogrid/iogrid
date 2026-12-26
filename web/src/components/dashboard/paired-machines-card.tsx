@@ -89,7 +89,7 @@ function Machine({
   const { name, technical } = machineName(provider);
   const now = machineNow(provider, state, nowMs, says);
   const used = inUse(running);
-  const usage = now.tone === "bad" ? null : state?.usage;
+  const usage = now.tone === "bad" || now.off ? null : state?.usage;
   const small = [
     ...hostInfoLines(provider.hostInfo),
     `Added ${formatProtoTimestampAbsolute(provider.registeredAt)}`,
@@ -99,7 +99,10 @@ function Machine({
   return (
     <li className="space-y-1 px-5 py-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <p className="min-w-0 break-words text-base font-semibold" data-testid="paired-machine-name">
+        <p
+          className={cn("min-w-0 break-words text-base font-semibold", now.off && "text-muted-foreground")}
+          data-testid="paired-machine-name"
+        >
           {name}
         </p>
         <NowBadge now={now} />
@@ -109,7 +112,7 @@ function Machine({
       {now.why ? <p>{now.why}</p> : null}
       {now.next ? <p>{now.next}</p> : null}
       {now.switchOn ? <SwitchOn /> : null}
-      <BuildCheck provider={provider} onChange={onChange} />
+      {now.off ? null : <BuildCheck provider={provider} onChange={onChange} />}
       {usage ? (
         <p className="text-muted-foreground">
           Its load now: {usage.cpuPercent ?? 0} % of its processors, {usage.memoryPercent ?? 0} % of
