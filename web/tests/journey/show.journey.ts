@@ -196,7 +196,11 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
     }, calls);
   expect(await answers(other.page), "somebody else").toEqual([404, 404, 404, 404, 404, 404]);
   await other.context.close();
-  expect(await answers(his), "somebody without an account").toEqual([401, 401, 401, 401, 401, 401]);
+  // The page of a shown app may ask only for its own phone, so somebody without an account asks from the first page.
+  const nobody = await browser.newPage();
+  await nobody.goto(grid.webUrl);
+  expect(await answers(nobody), "somebody without an account").toEqual([401, 401, 401, 401, 401, 401]);
+  await nobody.close();
   await expect(his.getByRole("application", { name: "Screen of Shop" }), "it is still open").toBeVisible();
 
   // He closes it there. The link still works, and what it cost stays.

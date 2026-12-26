@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { Once } from "@/components/once";
-import { Button, ButtonLink, CodeLine, Details, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
+import { Button, ButtonLink, CodeLine, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { browserApi } from "@/lib/api";
 import { why } from "@/lib/phones";
 import type { APIKey, ListAPIKeysResponse } from "@/lib/types";
@@ -113,15 +113,15 @@ export function Keys({ workspace }: { workspace: string }) {
           </Button>
         </p>
       </form>
-      <Details title="For developers">
-        <p>The program of the VPN for Linux is signed in with a key from here, in place of KEY:</p>
+      <div style={{ maxWidth: "42rem" }}>
+        <p style={{ marginBottom: 10 }}>The program of the VPN for Linux is signed in with this line. Your key stands in place of KEY:</p>
         <CodeLine>{`iogrid login --api-key=KEY --customer-id=${workspace}`}</CodeLine>
-        <p style={{ marginTop: 14 }}>
+        <p style={{ marginTop: 18 }}>
           <ButtonLink look="word" href={link("/builds/addresses")}>
             Open an address through a home
           </ButtonLink>
         </p>
-      </Details>
+      </div>
       <Sheet open={!!asks} title={`End the key “${last.current?.label ?? ""}”?`} onClose={() => setAsks(undefined)}>
         <p>A program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
         <div className="row" style={{ marginTop: 22 }}>
