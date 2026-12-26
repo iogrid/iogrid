@@ -152,6 +152,11 @@ last. Counting them was not enough, for a database and its log can be rewritten 
 as when an iPhone goes off by itself, it is made again, for up to a minute (launchd gives a program 20 s to end). Before, one such file cost what
 its owner had done since the save before, up to five minutes. What no package takes may change meanwhile, as the caches of an app. What a program writes by way of its memory a Mac shows only when it writes that down.
 
+**Nothing of the phone may run while the data comes.** A simulated iPhone whose `launchd_sim` is killed leaves its programs behind, and they still know their folders
+by name (MEASURED on a real Mac: files changed up to 2.6 s after it, and a folder that was emptied file by file got a new one meanwhile, so the opening ended). Before the
+data goes in, each program out of this iOS that no other phone's launchd stands over is ended, and it is waited until they are gone, 10 s at most. After that a folder is
+not emptied: the old one gets another name and the new one its place, which is one step each. A program that cannot be ended ends the opening, and nothing is saved from it.
+
 *Rejected:* A or B as the default (table). Copying whole machines between Macs (40 to 46 GB each, READ ADR 0001). A network disk under
 the running phone (each write over a home's line; a broken line is a broken disk). Saving only what differs from the image's phone (binds the
 data to one image for good).
