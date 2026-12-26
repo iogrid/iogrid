@@ -547,14 +547,15 @@ const billingPage = () => `${grid.webUrl}/customer/billing`;
 /** The newest line of the balance, and the first order that is not in it. */
 const newest = (page: Page) => page.getByTestId("line").first();
 const newestOrder = (page: Page) => page.getByTestId("top-up").first();
-/** What the ledger says that this workspace can use, in GRID. */
+/** What the ledger says that this workspace can use, in GRID. Before its first entry it has no account: 0. */
 const credit = (workspace: string) =>
   inside("billing", async (sql) => {
     const [a] = await sql`
       SELECT available / 1e9 AS grid, available = (SELECT sum(available) FROM credit_entry WHERE workspace_id = ${workspace}) AS right
         FROM credit_account WHERE workspace_id = ${workspace}`;
-    expect(a!.right, "the balance is the sum of the entries").toBe(true);
-    return Number(a!.grid);
+    if (!a) return 0;
+    expect(a.right, "the balance is the sum of the entries").toBe(true);
+    return Number(a.grid);
   });
 
 /** Orders on the page and returns the payment, on the page of Ping. */
