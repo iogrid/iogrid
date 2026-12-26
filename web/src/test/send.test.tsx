@@ -109,6 +109,7 @@ describe("sending GRID to one's own wallet", () => {
     now = can({ most: grid(75), last: sent({ state: "arrived", signature: SIGNATURE }) });
     await later(40_000);
     expect(screen.getByText(/arrived in your wallet that ends in hcpb\./)).toHaveTextContent("25 GRID arrived in your wallet that ends in hcpb.");
+    expect(screen.getByText(/^Your wallet app may not list this test token yet/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /^See the transfer/ })).toHaveAttribute(
       "href",
       `https://explorer.solana.com/tx/${SIGNATURE}?cluster=devnet`,
