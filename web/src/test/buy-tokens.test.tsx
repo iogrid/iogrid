@@ -424,6 +424,7 @@ describe("buying GRID", () => {
     expect(await screen.findByText(/^Your GRID cannot be used right now/)).toHaveTextContent(
       "So nothing is sold here until that is over. Write to us, and we tell you why.",
     );
+    expect(screen.getByRole("link", { name: "Write to us" })).toHaveAttribute("href", "/help");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
