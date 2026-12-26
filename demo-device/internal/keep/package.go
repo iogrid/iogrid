@@ -279,7 +279,6 @@ func (p *Package) Unpack(ctx context.Context, parts []Part) error {
 			return err
 		}
 		defer func() { _ = to.root.Close() }()
-		to.exact = true
 		places[part.Name] = to
 	}
 	broken := func(what any) error { return fmt.Errorf("%w: %v", ErrUnreadable, what) }

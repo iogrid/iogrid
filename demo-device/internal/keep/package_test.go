@@ -344,7 +344,13 @@ func TestHostile(t *testing.T) {
 	good, _, _ := tarred(t, []entry{root, file("data/a", strings.Repeat("12345", 9999))})
 	head := line(t, keep.Head{Recipe: "android-1", System: "34", Things: 2, Bytes: 5 * 9999})
 	spoiled := bytes.Clone(good)
-	spoiled[len(spoiled)-6] ^= 1 // the sum of the gzip
+	spoiled[len(spoiled)-6] ^= 1    // the sum of the gzip
+	random := make([]byte, 100_000) // nothing of it can be packed
+	for i, next := 0, sha256.Sum256(nil); i < len(random); i, next = i+len(next), sha256.Sum256(next[:]) {
+		copy(random[i:], next[:])
+	}
+	torn, _, _ := tarred(t, []entry{root, file("data/a", string(random)+strings.Repeat("12345", 9999))})
+	copy(torn[len(torn)-90:], bytes.Repeat([]byte{0xff}, 60))
 
 	for name, at := range map[string]string{
 		"a name that goes up":              forged(t, root, file("data/../../outside/x", "x")),
@@ -367,6 +373,7 @@ func TestHostile(t *testing.T) {
 		"a link that looks like the data":  forged(t, root, link("data/a", "/database/x")),
 		"a link down and up":               forged(t, root, folder("data/a"), link("data/a/b", "c/../../../outside")),
 		"a link through another":           forged(t, root, folder("data/a"), link("data/a/b", ".."), link("data/c", "a/b/../outside")),
+		"a link through one that goes up":  forged(t, root, folder("data/a"), link("data/a/b", ".."), link("data/a/c", "b/../outside")),
 		"a link without an end":            forged(t, root, link("data/a", "")),
 		"a file through a link":            forged(t, root, folder("data/a"), link("data/b", "a"), file("data/b/x", "x")),
 		"a file over a link":               forged(t, root, link("data/b", "a"), file("data/b", "x")),
@@ -398,6 +405,7 @@ func TestHostile(t *testing.T) {
 		"a file of somebody else":          sealed(t, []byte("PK\x03\x04"), good),
 		"a tar that ends in the middle":    sealed(t, []byte(form), head, good[:len(good)/2]),
 		"a gzip whose sum is wrong":        sealed(t, []byte(form), head, spoiled),
+		"a gzip that is torn":              sealed(t, []byte(form), line(t, keep.Head{Recipe: "android-1", System: "34", Things: 2, Bytes: 100_000 + 5*9999}), torn),
 		"no gzip":                          sealed(t, []byte(form), head, []byte("not packed")),
 		"nothing behind the head":          sealed(t, []byte(form), head),
 	} {
@@ -449,6 +457,73 @@ func TestTakesLess(t *testing.T) {
 	if has := strings.Split(strings.Trim(string(names[:n]), "\x00"), "\x00"); slices.Contains(has, "security.capability") || slices.Contains(has, "trusted.overlay.opaque") || !slices.Contains(has, "user.of-the-app") {
 		t.Errorf("its attributes: %q", has)
 	}
+}
+
+// The same of what only root could give.
+func TestAttributes(t *testing.T) {
+	all := map[string]string{}
+	for _, name := range []string{"user.x", "security.selinux", "security.sehash", "security.restorecon_last", "system.posix_acl_access", "system.posix_acl_default",
+		"security.capability", "security.ima", "trusted.overlay.opaque", "system.nfs4_acl", ""} {
+		all["SCHILY.xattr."+name] = name
+	}
+	all["user.y"] = "without the word before it"
+	is := slices.Sorted(maps.Keys(keep.AttributesOf(&tar.Header{PAXRecords: all})))
+	want := []string{"security.restorecon_last", "security.sehash", "security.selinux", "system.posix_acl_access", "system.posix_acl_default", "user.x"}
+	if !slices.Equal(is, want) {
+		t.Errorf("a package gives %q", is)
+	}
+}
+
+// A package with more in it than it says is left as soon as that is seen, before it has filled the disk.
+func TestStopsInTime(t *testing.T) {
+	packed, _, _ := tarred(t, []entry{folder("data/."), file("data/a", "12345"), file("data/b", strings.Repeat("x", 1<<20)), file("data/c", "")})
+	for name, head := range map[string]keep.Head{"b": {Things: 9, Bytes: 5}, "c": {Things: 3, Bytes: 1 << 30}} {
+		head.Recipe, head.System = "android-1", "34"
+		p, err := keep.Open(sealed(t, []byte(form), line(t, head), packed))
+		must(t, err)
+		to := filepath.Join(t.TempDir(), "phone")
+		if err := p.Unpack(t.Context(), []keep.Part{keep.Android(to)}); !errors.Is(err, keep.ErrUnreadable) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(to, name)); err == nil {
+			t.Errorf("%s was still unpacked", name)
+		}
+		_ = p.Close()
+	}
+}
+
+// What the phone has is there as long as the other is not there as a whole.
+func TestPut(t *testing.T) {
+	phone := filepath.Join(t.TempDir(), "phone")
+	must(t, os.Mkdir(phone, 0o700))
+	must(t, os.WriteFile(filepath.Join(phone, "as the machine has it"), nil, 0o600))
+	names := func() (all []string) {
+		must(t, filepath.WalkDir(filepath.Dir(phone), func(path string, _ fs.DirEntry, err error) error {
+			name, _ := filepath.Rel(filepath.Dir(phone), path)
+			all = append(all, name)
+			return err
+		}))
+		return all
+	}
+	before := names()
+	bad := forged(t, folder("data/."), file("data/a", "x"), link("data/b", "/etc/passwd"))
+	if err := keep.Put(t.Context(), bad, phone); !errors.Is(err, keep.ErrUnreadable) || !slices.Equal(names(), before) {
+		t.Errorf("a bad one: %v, and there is %q", err, names())
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	good := forged(t, folder("data/."), file("data/a", "x"))
+	if err := keep.Put(gone, good, phone); !errors.Is(err, context.Canceled) || !slices.Equal(names(), before) {
+		t.Errorf("nobody wants it any more: %v, and there is %q", err, names())
+	}
+	// Of a try that was cut hard.
+	must(t, errors.Join(os.MkdirAll(phone+".next/half", 0o700), os.MkdirAll(phone+".before/half", 0o700)))
+	must(t, keep.Put(t.Context(), good, phone))
+	if want := []string{".", "phone", "phone/a"}; !slices.Equal(names(), want) {
+		t.Errorf("a good one: %q", names())
+	}
+	must(t, os.RemoveAll(phone)) // a machine that has none
+	must(t, keep.Put(t.Context(), good, phone))
 }
 
 // A package of a later time says so, and is not called broken.

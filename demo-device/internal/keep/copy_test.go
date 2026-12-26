@@ -1,6 +1,8 @@
 package keep_test
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -75,6 +77,45 @@ func TestCopyInUse(t *testing.T) {
 	same(t, is, want)
 	if raw, err := os.ReadFile(filepath.Join(to, "system/packages.xml")); err != nil || !strings.HasPrefix(string(raw), "12") {
 		t.Errorf("what a program has in its memory: %.10q %v", raw, err)
+	}
+}
+
+// SQLite writes its list of what is new into its memory. After the first time that says nothing of the file has changed.
+func TestCopyOfMemory(t *testing.T) {
+	phone := aPhone(t)
+	name := filepath.Join(phone, "misc/in memory")
+	must(t, os.WriteFile(name, []byte(strings.Repeat("some of it ", 800_000)), 0o600))
+	f, err := os.OpenFile(name, os.O_RDWR, 0)
+	must(t, err)
+	defer func() { _ = f.Close() }()
+	mapped, err := unix.Mmap(int(f.Fd()), 0, 8<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	must(t, err)
+	defer func() { _ = unix.Munmap(mapped) }()
+	stop, stands := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stands)
+		for n := uint64(1); ; n++ {
+			select {
+			case <-stop:
+				return
+			default:
+				binary.LittleEndian.PutUint64(mapped, n)
+				binary.LittleEndian.PutUint64(mapped[len(mapped)-8:], n)
+			}
+		}
+	}()
+	to := phone + ".copy"
+	t.Cleanup(func() { open(to) })
+	_, err = keep.Copy(t.Context(), keep.Android(phone), to, func(do func() error) error {
+		close(stop)
+		<-stands
+		return do()
+	})
+	must(t, err)
+	is, err := os.ReadFile(filepath.Join(to, "misc/in memory"))
+	must(t, err)
+	if want, _ := os.ReadFile(name); !bytes.Equal(is, want) {
+		t.Errorf("the copy has %d, and the phone had %d", binary.LittleEndian.Uint64(is), binary.LittleEndian.Uint64(want))
 	}
 }
 

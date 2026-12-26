@@ -283,7 +283,6 @@ type place struct {
 	part   Part
 	root   *os.Root
 	owners bool // only root can give a file to somebody
-	exact  bool // a file has to be as long as was said. One that is copied while it is used may have grown
 
 	folders []*tar.Header // their rights come last: into some of them nobody could put anything
 	links   []*tar.Header
@@ -336,11 +335,7 @@ func (p *place) file(h *tar.Header, content io.Reader) error {
 	if err != nil {
 		return err
 	}
-	n, err := pour(f, content)
-	if err == nil && p.exact && n != h.Size {
-		err = fmt.Errorf("%w: a file that ends too early", errRefused)
-	}
-	if err == nil {
+	if err = pour(f, content); err == nil {
 		err = p.dress(f, h, h.Mode&0o777)
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
@@ -357,16 +352,23 @@ func (p *place) dress(f *os.File, h *tar.Header, mode int64) error {
 			return err
 		}
 	}
-	for key, value := range h.PAXRecords {
-		name, is := strings.CutPrefix(key, attribute)
-		if !is || !carried(name) {
-			continue
-		}
+	for name, value := range attributesOf(h) {
 		if err := unix.Fsetxattr(int(f.Fd()), name, []byte(value), 0); err != nil && (p.owners || strings.HasPrefix(name, "user.")) {
 			return fmt.Errorf("an attribute %s: %w", strings.SplitN(name, ".", 2)[0], err)
 		}
 	}
 	return unix.Fchmod(int(f.Fd()), uint32(mode))
+}
+
+// attributesOf are those that a package may give to a thing.
+func attributesOf(h *tar.Header) map[string]string {
+	all := map[string]string{}
+	for key, value := range h.PAXRecords {
+		if name, is := strings.CutPrefix(key, attribute); is && carried(name) {
+			all[name] = value
+		}
+	}
+	return all
 }
 
 // end makes the links and gives the folders their rights.
@@ -400,21 +402,21 @@ func (p *place) end() error {
 var zeros [64 << 10]byte
 
 // pour writes a file and leaves out what is only zeros: some programs make files that are mostly empty and very long.
-func pour(f *os.File, from io.Reader) (at int64, err error) {
+func pour(f *os.File, from io.Reader) error {
 	block := make([]byte, len(zeros))
-	for {
+	for at := int64(0); ; {
 		n, err := io.ReadFull(from, block)
 		if n > 0 && !bytes.Equal(block[:n], zeros[:n]) {
 			if _, err := f.WriteAt(block[:n], at); err != nil {
-				return at, err
+				return err
 			}
 		}
 		at += int64(n)
 		switch {
 		case err == io.EOF || err == io.ErrUnexpectedEOF:
-			return at, f.Truncate(at)
+			return f.Truncate(at)
 		case err != nil:
-			return at, err
+			return err
 		}
 	}
 }

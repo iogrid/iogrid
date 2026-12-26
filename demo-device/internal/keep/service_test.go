@@ -80,7 +80,7 @@ func TestOpenings(t *testing.T) {
 func TestTriesAgain(t *testing.T) {
 	for name, fault := range map[string]madeup.Fault{
 		"no answer": {Cut: true}, "an answer that is lost": {Lost: true}, "busy": {Status: 429}, "too slow": {Status: 408}, "broken": {Status: 500},
-		"away": {Status: 502}, "not yet": {Status: 503}, "late": {Status: 504}, "full": {Status: 507}, "it hangs": {After: 3 * time.Second},
+		"away": {Status: 502}, "not yet": {Status: 503}, "late": {Status: 504}, "full": {Status: 507}, "it hangs": {After: 20 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			service, _ := quick(t)
@@ -90,8 +90,11 @@ func TestTriesAgain(t *testing.T) {
 				service.Fails(call, fault, fault)
 			}
 			must(t, s.Begin(t.Context()))
-			to := aPackage(t, "")
+			to, begun := aPackage(t, ""), time.Now()
 			must(t, s.Fetch(t.Context(), to))
+			if long := time.Since(begun); long > 10*time.Second {
+				t.Errorf("a service that says nothing holds it for %v", long)
+			}
 			if raw, _ := os.ReadFile(to); string(raw) != "before" {
 				t.Errorf("it gets %q", raw)
 			}
@@ -116,7 +119,7 @@ func TestStops(t *testing.T) {
 		if !errors.As(err, &refused) || refused.Status != status || !keep.Stops(err) || len(service.Calls()) != from+1 {
 			t.Errorf("%d: %v after %s", status, err, calls(service, from))
 		}
-		if len(service.Versions()) != 0 {
+		if len(service.Versions()) != 0 || s.Counts() != 0 {
 			t.Error("it counts")
 		}
 	}
@@ -220,14 +223,14 @@ func TestAddress(t *testing.T) {
 	if err := s.Begin(t.Context()); err == nil || strings.Contains(err.Error(), "nobody.invalid") || strings.Contains(err.Error(), "key") {
 		t.Errorf("the log of the order says: %v", err)
 	}
-	// A key goes to nobody else.
+	// A key goes to nobody else, also when a proxy says so with the code that a browser follows.
 	asked := make(chan string, 9)
 	other := madeup.New()
 	defer other.Close()
 	other.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked <- r.URL.Path
 		if r.URL.Path != "/elsewhere" {
-			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+			http.Redirect(w, r, "/elsewhere", http.StatusSeeOther)
 		}
 	})
 	s, err = keep.New(other.URL, "key")

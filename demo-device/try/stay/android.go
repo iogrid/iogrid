@@ -48,6 +48,10 @@ func prepared() string { return android.Data + ".prepared" }
 
 // keepPrepared makes that copy before anything has run.
 func (t *trial) keepPrepared() error {
+	if _, err := os.Stat(prepared()); err == nil { // a second trial on this machine
+		t.gone()
+		return nil
+	}
 	if _, err := os.Stat(android.Data); err != nil {
 		t.say("this machine has no prepared data of a phone")
 		return nil

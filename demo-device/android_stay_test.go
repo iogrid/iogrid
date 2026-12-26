@@ -533,6 +533,28 @@ func TestNoBegin(t *testing.T) {
 	}
 }
 
+// The apps in the data begin with Android, and one of them may read what this program was started with. So nothing of the data is asked for,
+// and no phone starts, before the relay has taken its key.
+func TestKeysFirst(t *testing.T) {
+	service := newPhones(t)
+	saved(t, service, theApp)
+	before := len(service.Calls())
+	phone := madeup.New(t)
+	address, phoneKey := service.Open()
+	s := settings{url: "ws://127.0.0.1:1", key: key, app: phone.File(theApp), sources: phone.Programs(), work: t.TempDir(), reports: t.TempDir(), again: time.Second}
+	var err error
+	s.kept, err = newStay(address, phoneKey, s.work, nil)
+	must(t, err)
+	d := newDemo(s)
+	must(t, d.forAndroid())
+	if err := d.run(t.Context()); err == nil {
+		t.Error("without a relay it ends as if all was well")
+	}
+	if calls := service.Calls()[before:]; len(calls) != 0 || count(phone, "docker run") != 0 {
+		t.Errorf("the service has heard %q, and the phone: %q", calls, phone.Calls())
+	}
+}
+
 // The whole program with the names that the order gives, and somebody ends it: it saves first, and does without what only takes time.
 func TestStopSignal(t *testing.T) {
 	service := newPhones(t)
