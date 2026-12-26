@@ -79,6 +79,9 @@ jobs:
       - name: Only the programs that were sent come back with a signature
         run: installer/test/same.py
 
+      - name: And only the package that was sent
+        run: installer/test/same_package.py
+
       - name: What install.sh does on a Mac, with stand-ins
         run: installer/test/mac-service.sh
 

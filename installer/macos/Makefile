@@ -47,6 +47,8 @@ programs:
 	lipo $(MAC)/iogridd -verify_arch arm64 x86_64
 	lipo $(APP)/MacOS/iogridd-statusbar -verify_arch arm64 x86_64
 	chmod 755 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
+	# For whoever releases the order to sign them: not only from the archive itself.
+	shasum -a 256 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
 	# Nothing but the files: no name of who has built it, and none of the extra files in
 	# which a Mac keeps what an archive has no place for.
 	COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
