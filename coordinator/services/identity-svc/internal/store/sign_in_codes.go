@@ -23,16 +23,31 @@ type CodeQuestion struct {
 	Browser string // the hash of the secret in the browser's cookie
 }
 
+// CodesAnHour are the limits of the questions. A code that signed somebody in counts
+// only for MailboxAll and InAll: who signs in on many devices is no attacker.
+type CodesAnHour struct {
+	Mailbox    int // questions for one mailbox whose code was not used
+	MailboxAll int // all questions for it
+	InAll      int // codes that were made, for whomever
+}
+
+// CodeTries are the limits of the tries.
+type CodeTries struct {
+	GoodFor time.Duration // the age of a code
+	Wrong   int           // wrong tries at one code
+	ADay    int           // wrong tries for a mailbox in a day; after them each further code has one
+}
+
 // codesOfTheHour is one lock for all replicas: who counts the rows and then writes
 // one does it alone.
 const codesOfTheHour = 7_310_201
 
-// CountCodeQuestion writes down that somebody asks, or says ErrTooManyCodes: when
-// this mailbox was asked for as often as perMailbox in the last hour, or inAll codes
-// were made in it. What it says does not depend on who the address belongs to.
-func (s *Store) CountCodeQuestion(ctx context.Context, q CodeQuestion, perMailbox, inAll int) (id int64, err error) {
-	err = s.countingCodes(ctx, q.Mailbox, func(tx pgx.Tx, ofMailbox, made int) error {
-		if ofMailbox >= perMailbox || made >= inAll {
+// CountCodeQuestion writes down that somebody asks, or says ErrTooManyCodes when the
+// last hour has reached a limit. What it says does not depend on who the address
+// belongs to.
+func (s *Store) CountCodeQuestion(ctx context.Context, q CodeQuestion, most CodesAnHour) (id int64, err error) {
+	err = s.countingCodes(ctx, q.Mailbox, func(tx pgx.Tx, were CodesAnHour) error {
+		if were.Mailbox >= most.Mailbox || were.MailboxAll >= most.MailboxAll || were.InAll >= most.InAll {
 			return ErrTooManyCodes
 		}
 		return tx.QueryRow(ctx, `INSERT INTO sign_in_codes (address, mailbox, browser) VALUES ($1, $2, $3) RETURNING id`,
@@ -43,8 +58,8 @@ func (s *Store) CountCodeQuestion(ctx context.Context, q CodeQuestion, perMailbo
 
 // SetCode gives the question its code, unless inAll were made meanwhile.
 func (s *Store) SetCode(ctx context.Context, id int64, codeHash string, inAll int) error {
-	return s.countingCodes(ctx, "", func(tx pgx.Tx, _, made int) error {
-		if made >= inAll {
+	return s.countingCodes(ctx, "", func(tx pgx.Tx, were CodesAnHour) error {
+		if were.InAll >= inAll {
 			return ErrTooManyCodes
 		}
 		_, err := tx.Exec(ctx, `UPDATE sign_in_codes SET code_hash = $2 WHERE id = $1`, id, codeHash)
@@ -52,42 +67,56 @@ func (s *Store) SetCode(ctx context.Context, id int64, codeHash string, inAll in
 	})
 }
 
-// countingCodes calls then with the questions for a mailbox and the codes that were
-// made, both in the last hour. Read committed, so that the counts are those after
-// the lock.
-func (s *Store) countingCodes(ctx context.Context, mailbox string, then func(tx pgx.Tx, ofMailbox, made int) error) error {
+// countingCodes calls then with what the last hour has for a mailbox and in all. Read
+// committed, so that the counts are those after the lock.
+func (s *Store) countingCodes(ctx context.Context, mailbox string, then func(tx pgx.Tx, were CodesAnHour) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, codesOfTheHour); err != nil {
 			return err
 		}
-		var ofMailbox, made int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE mailbox = $1), count(*) FILTER (WHERE code_hash <> '')
-			FROM sign_in_codes WHERE asked_at > now() - interval '1 hour'`, mailbox).Scan(&ofMailbox, &made); err != nil {
+		var were CodesAnHour
+		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE mailbox = $1 AND NOT used), count(*) FILTER (WHERE mailbox = $1),
+			count(*) FILTER (WHERE code_hash <> '')
+			FROM sign_in_codes WHERE asked_at > now() - interval '1 hour'`, mailbox).Scan(&were.Mailbox, &were.MailboxAll, &were.InAll); err != nil {
 			return err
 		}
-		return then(tx, ofMailbox, made)
+		return then(tx, were)
 	})
 }
 
 // UseCode uses up the code of this browser for this address: nil once, when it is the
 // right one. Only the newest question counts, and a wrong code is counted at it, also
 // when no code was made: nobody can tell that from the answer.
-func (s *Store) UseCode(ctx context.Context, address, browser, codeHash string, goodFor time.Duration, most int) error {
+func (s *Store) UseCode(ctx context.Context, address, browser, codeHash string, may CodeTries) error {
 	answer := ErrCodeWrong
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var id int64
+		var mailbox string
 		var wrong int
 		var used, right bool
 		// FOR UPDATE: of two at the same moment the second sees what the first did.
-		err := tx.QueryRow(ctx, `SELECT id, tries, used, code_hash = $3 FROM sign_in_codes
+		err := tx.QueryRow(ctx, `SELECT id, mailbox, tries, used, code_hash = $3 FROM sign_in_codes
 			WHERE address = $1 AND browser = $2 AND asked_at > now() - make_interval(secs => $4)
-			ORDER BY id DESC LIMIT 1 FOR UPDATE`, address, browser, codeHash, goodFor.Seconds()).Scan(&id, &wrong, &used, &right)
+			ORDER BY id DESC LIMIT 1 FOR UPDATE`, address, browser, codeHash, may.GoodFor.Seconds()).Scan(&id, &mailbox, &wrong, &used, &right)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows), err == nil && used:
 			answer = ErrCodeOld
 			return nil
 		case err != nil:
 			return err
+		}
+		// The codes before this one only: what somebody tries at a later one takes no
+		// try from her who has this one in her hand.
+		var before int
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(tries), 0) FROM sign_in_codes
+			WHERE mailbox = $1 AND id < $2 AND asked_at > now() - interval '1 day'`, mailbox, id).Scan(&before); err != nil {
+			return err
+		}
+		most := may.Wrong
+		if before >= may.ADay {
+			most = 1
+		}
+		switch {
 		case wrong >= most:
 			answer = ErrCodeTries
 			return nil
@@ -107,8 +136,9 @@ func (s *Store) UseCode(ctx context.Context, address, browser, codeHash string, 
 	return answer
 }
 
-// PurgeSignInCodes deletes the questions that no limit counts any more.
+// PurgeSignInCodes deletes the questions that no limit counts any more: the wrong
+// tries count for a day.
 func (s *Store) PurgeSignInCodes(ctx context.Context) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM sign_in_codes WHERE asked_at < now() - interval '1 hour'`)
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM sign_in_codes WHERE asked_at < now() - interval '1 day'`)
 	return tag.RowsAffected(), err
 }

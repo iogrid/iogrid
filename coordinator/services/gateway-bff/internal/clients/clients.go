@@ -189,6 +189,8 @@ type Set struct {
 	IdentityRaw IdentityRawForwarder
 	// ProvidersRaw is the same for providers-svc.
 	ProvidersRaw IdentityRawForwarder
+	// WorkloadsRaw is the same for workloads-svc.
+	WorkloadsRaw IdentityRawForwarder
 	// BillingRaw is the same for the ledger and the alarms of billing-svc.
 	BillingRaw IdentityRawForwarder
 	// BuildsRaw is the same for build-gateway.
@@ -269,6 +271,11 @@ func New(cfg Config, httpClient *http.Client) *Set {
 		},
 		ProvidersRaw: IdentityRawForwarder{
 			BaseURL:      cfg.ProvidersURL,
+			ServiceToken: cfg.ServiceToken,
+			HTTPClient:   httpClient,
+		},
+		WorkloadsRaw: IdentityRawForwarder{
+			BaseURL:      cfg.WorkloadsURL,
 			ServiceToken: cfg.ServiceToken,
 			HTTPClient:   httpClient,
 		},

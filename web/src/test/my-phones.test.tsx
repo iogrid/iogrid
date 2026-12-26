@@ -279,6 +279,15 @@ describe("a new phone", () => {
     expect(screen.getByText(/runs on a Mac that belongs to a member of ioGrid and that we have checked. Its owner could look at your app/)).toBeVisible();
   });
 
+  it("says of an empty file that it is empty", async () => {
+    await show();
+    await choose(new File([], "Shop.apk"));
+    await press("Make the phone");
+    expect(screen.getByRole("alert")).toHaveTextContent("This file is empty. Choose another one.");
+    expect(Upload.all).toHaveLength(0);
+    expect(calls("POST")).toEqual([]);
+  });
+
   it("asks for an app before all else", async () => {
     await show();
     await press("Make the phone");
@@ -466,15 +475,15 @@ describe("a phone", () => {
     ["open", { state: "running" }, "What you do in it is saved every five minutes, and when you pause it."],
     ["open, and saved", { state: "running", data }, `What you do in it is saved every five minutes, and when you pause it. Saved last ${at}.`],
     ["just closed", { state: "saving", data }, "What you did in it is being saved."],
-    ["its Mac does not answer", { state: "saving", data, last: gone }, `If its Mac comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
-    ["its Mac does not answer, and nothing was saved", { state: "saving", last: gone }, "If its Mac comes back in the next minutes, it saves what you did last. If not, that is lost."],
-    ["he has closed it while its Mac had no line", { state: "saving", data, last: { at: today.toISOString(), reason: "paused", away: true } }, `If its Mac comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
-    ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the Mac stopped before it could save it.`],
-    ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the Mac stopped before it could save it."],
+    ["its Mac does not answer", { state: "saving", data, last: gone }, `If its machine comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
+    ["its Mac does not answer, and nothing was saved", { state: "saving", last: gone }, "If its machine comes back in the next minutes, it saves what you did last. If not, that is lost."],
+    ["he has closed it while its Mac had no line", { state: "saving", data, last: { at: today.toISOString(), reason: "paused", away: true } }, `If its machine comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
+    ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the machine stopped before it could save it.`],
+    ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the machine stopped before it could save it."],
     ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
     ["the store was away", { trouble: "not_sent", data }, `It opens as it was ${at}. Anything you did after that is lost: it could not be saved. That was our fault.`],
     ["does not start with it", { trouble: "unreadable", data }, `It did not start with what was saved ${at}. Open it, and choose how it goes on.`],
-    ["a Mac with an older system", { trouble: "other_system", data }, "The Mac did not fit what is saved in it. Nothing is lost. Please try again later."],
+    ["a Mac with an older system", { trouble: "other_system", data }, "The machine did not fit what is saved in it. Nothing is lost. Please try again later."],
     ["not kept", { keeps_data: false }, "What you do in it is not saved: each time you open it, its app starts fresh."],
     ["not kept any more", { keeps_data: false, data }, "What is saved in it is safe, but we cannot reach it at the moment."],
     ["temporary", { stays: false, keeps_data: false }, undefined],
@@ -504,14 +513,14 @@ describe("a phone", () => {
   it.each<[Partial<Phone>, string]>([
     [{}, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
-    [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
-    [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The machine stopped responding."],
+    [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The machine stopped responding."],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused, and being saved"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "paused", away: true } }, "Paused"],
     [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
-    [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
+    [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a free machine"],
     [{ state: "running", opening: { ...running, state: "starting" } }, "Starting"],
-    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Open for 12 minutes"],
+    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Running for 12 minutes"],
   ])("says how it is: %j", async (part, words) => {
     all.phones = [phone(part)];
     await show();
@@ -577,6 +586,7 @@ describe("a phone", () => {
     expect(calls("POST")).toEqual([[`/${ONE}/pause`, undefined]]);
     await waitFor(() => expect(status()).toBe("Paused"));
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(localStorage.getItem("iogrid-phone-pauses")).toBe(ONE); // for the window that shows it
   });
 
   it("asks before it closes a temporary phone, and says that it is gone", async () => {
@@ -614,7 +624,7 @@ describe("a phone", () => {
     await show();
     await press("Pause");
     expect(within(card()).getByRole("alert")).toHaveTextContent("Too much is going on");
-    expect(status()).toBe("Open");
+    expect(status()).toBe("Running");
   });
 
   it("gets another name", async () => {

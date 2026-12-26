@@ -252,7 +252,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
 
     if (on === "computer") {
       his.credit.balance = his.credit.available = grid(14.5);
-      await expect(card(page)).toContainText("Open for 2 minutes");
+      await expect(card(page)).toContainText("Running for 2 minutes");
       await expect(card(page).getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
       await keep(page, `${on}-6-runs`);
       const [closed] = await Promise.all([its.waitForEvent("close"), card(page).getByRole("button", { name: "Pause" }).click()]);
@@ -537,7 +537,7 @@ test("what he did in a phone is there again; if not, he reads since when, and de
     const now = its.getByRole("button", { name: `Open as it was ${when(last.saved_at)}` });
     await expect(now).toBeVisible();
     await expect(its.getByRole("progressbar")).toBeVisible();
-    await expect(its.getByText("We lost contact with the Mac that had your phone. If it comes back, it saves what you did last.")).toBeVisible();
+    await expect(its.getByText("We lost contact with the machine that had your phone. If it comes back, it saves what you did last.")).toBeVisible();
     await accessible(its, "while it is saved");
     await keep(its, `${on}-14-saving`);
     expect(await its.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "nothing is wider than the page").toBe(true);
@@ -549,7 +549,7 @@ test("what he did in a phone is there again; if not, he reads since when, and de
     Object.assign(phone, { saves_until: undefined });
     his.pause(phone, "moving");
     Object.assign(phone, { state: "saving" });
-    await expect(its.getByRole("heading", { name: "The Mac of your phone gets an update." })).toBeVisible();
+    await expect(its.getByRole("heading", { name: "The machine of your phone gets an update." })).toBeVisible();
     await expect(its.getByText("What you did in it is being saved.")).toBeVisible();
     Object.assign(phone, { state: "paused", data: { version: 8, saved_at: ago(0) }, before: last });
     await expect(its.getByText(/^Saved at .*\. It opens as you left it\.$/)).toBeVisible();
@@ -579,7 +579,7 @@ test("the card says what is lost, and why", async () => {
   his.phones.push({ ...paused, id: id(1), name: "Corner shop", trouble: "cut_off", last: { at: ago(1), reason: "device_lost" } });
   his.phones.push({ ...paused, id: id(2), name: "Full", trouble: "too_large" });
   await his.page.reload();
-  await expect(card(his.page)).toContainText(`It opens as it was ${when(data.saved_at)}. Anything you did after that is lost: the Mac stopped before it could save it.`);
+  await expect(card(his.page)).toContainText(`It opens as it was ${when(data.saved_at)}. Anything you did after that is lost: the machine stopped before it could save it.`);
   await expect(card(his.page, "Full")).toContainText("there is more in it than we can save. Delete large files in it, such as downloads.");
   await accessible(his.page, "what is lost");
   await keep(his.page, "mobile-17-lost");

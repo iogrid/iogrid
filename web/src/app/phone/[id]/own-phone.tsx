@@ -24,12 +24,15 @@ import {
   isLost,
   isPause,
   NO_TOKENS,
+  noLonger,
   onePhone,
   openPhone,
   ownerOf,
+  PAUSED,
   phonesOf,
   saved,
   takeBegins,
+  wasPausedHere,
   when,
   why,
   type Choice,
@@ -90,6 +93,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
     awake.on(); // still in the click, if there was one
     if (isPhone() && !isApple()) void goFull();
     setStage({ at: "opens" });
+    wasPausedHere(id); // before: this time he has not
     try {
       const { id: opening, viewer_key: key, ...first } = await openPhone(workspace, id, choice);
       const was = recall();
@@ -178,12 +182,38 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       )
       .then((other) => {
         if (other) instead(other);
-        // He has paused it, here or on the page with all phones. A window of its own has nothing more to say.
-        else if (isOwnWindow()) window.close();
+        // He has paused it at this computer, here or on the page with all phones: a window of its own has nothing
+        // more to say. Paused on another device, it stays: a window that goes without a word looks like a fault.
+        else if (isOwnWindow() && (wasPausedHere(id) || words === PAUSED)) window.close();
       });
   };
+  // The phone goes on in another tab, or on another device. Once it is paused there, that is not true any more.
+  const ends = React.useRef(over);
+  ends.current = over;
+  const elsewhere = stage.at === "elsewhere";
+  React.useEffect(() => {
+    if (!elsewhere) return;
+    let on = true;
+    const tell = (words: Words) => on && ends.current(words);
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      onePhone(workspace, id).then(
+        (p) => p.state !== "running" && tell(noLonger(p)),
+        // Nothing else says how the phone is, and the next look comes soon.
+        (e: unknown) => e instanceof ApiError && e.code === "not_found" && tell(GONE),
+      );
+    };
+    look();
+    const t = setInterval(look, 5000);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      on = false;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [elsewhere, workspace, id]);
   const voice = React.useMemo<Voice>(
-    () => ({ ...ownerOf(phone), buy: billingOf(workspace), used: <Used workspace={workspace} id={id} /> }),
+    () => ({ ...ownerOf(phone), name: phone?.name, buy: billingOf(workspace), used: <Used workspace={workspace} id={id} /> }),
     [phone, workspace, id],
   );
 
@@ -228,15 +258,15 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
         <FullStage of="wait">
           <Cover app={name} title={<FocusedHeading className={NAME}>{name}</FocusedHeading>}>
             <Waiting
-              happens={lost ? "We lost contact with the Mac that had your phone. If it comes back, it saves what you did last." : "What you did last is being saved. Then your phone opens by itself."}
+              happens={lost ? "We lost contact with the machine that had your phone. If it comes back, it saves what you did last." : "What you did last is being saved. Then your phone opens by itself."}
               held={held}
               late={false}
             />
             {(stage.long || lost) && (
               <div className="mt-auto pt-6">
                 <p id="now" className="text-balance text-center text-sm text-muted-foreground">
-                  {phone?.saves_until && `We wait for the Mac at the longest until ${clock(phone.saves_until)}. `}
-                  If you open the phone now, everything that the Mac has not saved yet is lost.
+                  {phone?.saves_until && `We wait for the machine at the longest until ${clock(phone.saves_until)}. `}
+                  If you open the phone now, everything that the machine has not saved yet is lost.
                 </p>
                 <Button size="lg" className="mt-4 h-14 w-full rounded-2xl text-lg" aria-describedby="now" onClick={() => void open({ now: true })}>
                   {at ? `Open as it was ${at}` : "Start it fresh"}

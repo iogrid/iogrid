@@ -44,6 +44,15 @@ const show = (provider: ProviderRef, state: GetCurrentStateResponse | null = rep
   render(<PairedMachinesCard providers={[provider]} states={{ [ID]: state }} nowMs={NOW} />)
     .container;
 const badge = () => screen.getByTestId("paired-machine-status");
+const says = (cannot_build?: string, provider = mac, state = report("PAUSED_BANDWIDTH_CAP")) =>
+  render(
+    <PairedMachinesCard
+      providers={[provider]}
+      states={{ [ID]: state }}
+      macs={cannot_build === undefined ? {} : { [ID]: { cannot_build } }}
+      nowMs={NOW}
+    />,
+  ).container;
 
 afterEach(cleanup);
 
@@ -57,10 +66,9 @@ describe("PairedMachinesCard", () => {
       "Customers can use it for builds of iPhone apps and phones in the browser.",
     );
     expect(page).toHaveTextContent("prepares itself for an hour or more, and gets no order before that");
-    expect(page).toHaveTextContent("Private apps and phones come only after ioGrid has checked it");
     expect(page).toHaveTextContent("run there: iogridd status");
     expect(page).toHaveTextContent("1 % of its processors, 7 % of its memory");
-    // The server does not say here whether it is ready, nor whether it is checked.
+    // Without an answer of the server neither is known.
     expect(page).not.toHaveTextContent(/Takes orders|is checked|not checked/i);
     expect(page).not.toHaveTextContent(/paused|bandwidth|traffic|daemon|scheduler/i);
     expect(page).not.toHaveTextContent("94d8");
@@ -70,6 +78,46 @@ describe("PairedMachinesCard", () => {
       "Apple M4 · 10 processors · 24 GB memory",
       expect.stringMatching(/^Added .*2026/),
     ]);
+  });
+
+  it.each<[string, string | undefined, RegExp, string, RegExp]>([
+    ["ready", "", /^Ready for orders$/, "good",
+      /Customers can use it for builds of iPhone apps and phones in the browser\..*earns you 0\.425 GRID/],
+    ["preparing", "preparing: this Mac has no image yet: fetching macOS, 34 %", /^Prepares itself$/, "waits",
+      /an hour or more\. Leave it switched on and awake\..*says now: this Mac has no image yet: fetching macOS, 34 %/],
+    ["in trouble", "the disk is full", /^Cannot take orders$/, "bad",
+      /What it says: the disk is full.*tries again by itself.*iogridd status/],
+    ["silent about work", undefined, /^Online, takes no orders yet$/, "waits", /has not asked for work/],
+  ])("tells how far a Mac is that said yes: %s", (_, cannotBuild, label, tone, text) => {
+    const page = says(cannotBuild);
+    expect(badge()).toHaveTextContent(label);
+    expect(badge()).toHaveAttribute("data-status", tone);
+    expect(page).toHaveTextContent(text);
+    if (tone !== "good") expect(page).not.toHaveTextContent(/Customers can use it|earns you/);
+  });
+
+  it("does not say of a Mac that nobody has checked that it is ready for all orders", () => {
+    const page = says("", { ...mac, buildCheck: { askedAt: "2026-12-20T10:00:00Z" } });
+    expect(badge()).toHaveTextContent(/^Ready for public builds$/);
+    expect(badge()).toHaveAttribute("data-status", "waits");
+    expect(page).toHaveTextContent("Customers can use it for builds of apps whose code is public.");
+    expect(page).not.toHaveTextContent("phones in the browser");
+    cleanup();
+    const checked = says("", { ...mac, buildCheck: { checked: true } });
+    expect(badge()).toHaveTextContent(/^Ready for orders$/);
+    expect(badge()).toHaveAttribute("data-status", "good");
+    expect(checked).toHaveTextContent("builds of iPhone apps and phones in the browser");
+  });
+
+  it("says first what keeps it away from orders, whatever it said before", () => {
+    says("", { ...mac, lastSeenAt: "2026-12-20T11:54:00Z" });
+    expect(badge()).toHaveTextContent(/^Off or offline since/);
+    cleanup();
+    says("", mac, report());
+    expect(badge()).toHaveTextContent(/^Paused$/);
+    cleanup();
+    says("", { ...mac, status: "PROVIDER_STATUS_SUSPENDED" });
+    expect(badge()).toHaveTextContent(/^Stopped by iogrid$/);
   });
 
   it.each(["PAUSED_CPU_CAP", "PAUSED_MEMORY_CAP", "PAUSED_OUTSIDE_CALENDAR", "PAUSED_USER_ACTIVE"])(
@@ -96,8 +144,8 @@ describe("PairedMachinesCard", () => {
   it.each<[string, ProviderRef, GetCurrentStateResponse | null, RegExp, RegExp]>([
     ["paused by its owner", mac, report(), /^Paused$/, /run there: iogridd resume/],
     ["silent", { ...mac, lastSeenAt: "2026-12-20T11:54:00Z" }, report("ACTIVE"),
-      /^Not reachable since .*20.*\d:\d\d/, /switched on, awake and online.*FileVault.*removed/],
-    ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not reachable$/, /switched on/],
+      /^Off or offline since .*20/, /switched on, awake and online.*FileVault.*remove the machine here too/],
+    ["never heard", { ...mac, lastSeenAt: null }, report("ACTIVE"), /^Not seen yet$/, /switched on/],
     ["suspended", { ...mac, status: "PROVIDER_STATUS_SUSPENDED" }, report("ACTIVE"),
       /^Stopped by iogrid$/, /support@iogrid\.org/],
     ["new", { ...mac, capabilities: {} }, report("ACTIVE"), /^Connected$/, /has not said yet/],

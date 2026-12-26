@@ -64,18 +64,7 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 	write(t, m.dir, "calls", "")
 	write(t, m.dir, "free-gb", "500")
 
-	code, body := call(t, http.DefaultClient, "POST", w.providers.url()+"/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken",
-		w.serviceToken, `{"ownerUserId":{"value":"`+m.owner.id+`"}}`)
-	var pairing struct{ PairingToken string }
-	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
-		t.Fatalf("pairing token: %d %s", code, body)
-	}
-	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", w.api)
-	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
-	if id == nil {
-		t.Fatalf("pair: %s", paired)
-	}
-	m.id = id[1]
+	m.pair(t)
 	m.run(t, "--ios-runner", "tart", "--ios-max-builds", strconv.Itoa(builds), "configure")
 
 	// Several run on this host.
@@ -104,6 +93,23 @@ func (w *world) macOf(t *testing.T, owner user, builds int) *mac {
 		t.Fatal(err)
 	}
 	return m
+}
+
+// pair puts the Mac into the account of its owner, with a new code.
+func (m *mac) pair(t *testing.T) {
+	t.Helper()
+	code, body := call(t, http.DefaultClient, "POST", m.w.providers.url()+"/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken",
+		m.w.serviceToken, `{"ownerUserId":{"value":"`+m.owner.id+`"}}`)
+	var pairing struct{ PairingToken string }
+	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
+		t.Fatalf("pairing token: %d %s", code, body)
+	}
+	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", m.w.api)
+	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
+	if id == nil {
+		t.Fatalf("pair: %s", paired)
+	}
+	m.id = id[1]
 }
 
 func (m *mac) command(args ...string) *exec.Cmd {

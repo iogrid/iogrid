@@ -93,6 +93,9 @@ func (d device) asked(args []string) error {
 }
 
 func (d device) boot() error {
+	if long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOTS")); long > 0 && os.Mkdir(filepath.Join(os.Getenv(standInFolder), "has started"), 0o700) == nil {
+		time.Sleep(long)
+	}
 	chain := filepath.Join(d.data, keychainFile)
 	if _, err := os.Stat(chain); err != nil {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(chain), 0o700), os.WriteFile(chain, []byte("keys-"+something()), 0o600)); err != nil {
@@ -154,16 +157,25 @@ func settingsKeeper([]string) error {
 	told := make(chan os.Signal, 1)
 	signal.Notify(told, syscall.SIGTERM)
 	fmt.Print("+") // from here on it can be told
-	select {
-	case <-told:
-	case <-time.After(time.Minute):
-		return nil
+	d, _ := theDevice()
+	for told != nil {
+		select {
+		case <-told:
+			told = nil
+		case <-time.After(50 * time.Millisecond): // and by itself some time after an app has made one
+			if time.Since(from) > time.Minute {
+				return nil
+			}
+			info, err := os.Stat(d.beside("settings in memory"))
+			if err == nil && time.Since(info.ModTime()) > 900*time.Millisecond && os.Getenv("STAND_IN_SETTINGS") != "slow" {
+				_ = d.writesSettings()
+			}
+		}
 	}
-	time.Sleep(max(50*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
+	time.Sleep(max(300*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
 	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
 		time.Sleep(time.Minute)
 	}
-	d, _ := theDevice()
 	return d.writesSettings()
 }
 

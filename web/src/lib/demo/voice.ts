@@ -9,7 +9,7 @@ import { ENDS_BECAUSE, UNKNOWN, ended, untilWhen, type Words } from "./words";
  * on the page is the same for both, and stands in words.ts.
  */
 export interface Voice {
-  /** What stands over it all. A visitor has the app of somebody else, and its owner a phone with a name. */
+  /** What its owner calls the phone. Without it the phone has the name of its app. */
   name?: string;
   /** While more than one app is being installed. */
   installs?: string;

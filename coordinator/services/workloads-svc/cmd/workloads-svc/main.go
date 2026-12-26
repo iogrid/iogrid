@@ -146,7 +146,7 @@ func main() {
 	var buildGatewayFwd handlers.BuildGatewayForwarder
 	if u := os.Getenv("BUILD_GATEWAY_INTERNAL_URL"); u != "" {
 		fwd := handlers.NewHTTPBuildGatewayForwarder(u, dispatchToken)
-		buildGatewayFwd, disp.Job = fwd, fwd.Job
+		buildGatewayFwd, disp.Job, disp.Tell = fwd, fwd.Job, fwd.ForwardStatus
 		logger.Info("build-gateway status forwarding enabled",
 			slog.String("build_gateway_url", u))
 	}

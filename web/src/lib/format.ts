@@ -249,6 +249,13 @@ export function formatWhen(iso: string): string {
   return isSameDay(iso, new Date()) ? timeOf(iso) : formatMoment(iso);
 }
 
+/** Since when somebody waits: the hour within the last day, else the date alone ("12 June"). */
+export function formatSince(ms: number, nowMs: number): string {
+  if (nowMs - ms < 24 * 3_600_000) return formatMoment(new Date(ms).toISOString());
+  const year = new Date(ms).getFullYear() === new Date(nowMs).getFullYear() ? undefined : "numeric";
+  return new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year });
+}
+
 /** From when to when: "Dec 21, 10:21 AM to 10:30 AM". */
 export function formatSpan(from: string, to: string): string {
   return `${formatMoment(from)} to ${isSameDay(from, new Date(to)) ? timeOf(to) : formatMoment(to)}`;

@@ -37,6 +37,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	"github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
+	relay "github.com/iogrid/iogrid/demo-device/internal/line/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -75,6 +76,7 @@ type phone interface {
 	off() bool                              // no phone runs here
 	both() (was, is []keep.Part, err error) // the data of the phone that has just ended, and what comes out of its last package
 	wants(touches string) map[string]string // what this app has to find beside what both kinds have
+	settles(touch int)                      // says when the setting that the app has made at this touch is on the disk
 }
 
 // phones has what is there for a machine with this system.
@@ -118,7 +120,7 @@ type visit struct {
 	*trial
 	device *exec.Cmd
 	ended  chan error
-	conn   *websocket.Conn
+	conn   atomic.Pointer[websocket.Conn] // the newest one: a device whose line broke connects again
 	from   time.Time
 	has    int // so many touches the app has had, on all its phones
 
@@ -172,14 +174,27 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	go v.hear(out)
 	go func() { v.ended <- v.device.Wait(); _ = l.Close() }()
 	select {
-	case v.conn = <-conns:
+	case conn := <-conns:
+		go v.lives(conn, conns)
 	case err := <-v.ended:
 		return nil, fmt.Errorf("the device has ended before it connected: %v", err)
 	case <-time.After(30 * time.Second):
 		return nil, errors.New("the device does not connect")
 	}
-	go v.read()
 	return v, nil
+}
+
+// lives has the line to the device, and the next one when it breaks.
+func (v *visit) lives(conn *websocket.Conn, next <-chan *websocket.Conn) {
+	for ; ; conn = <-next {
+		v.conn.Store(conn)
+		go relay.Asks(conn)
+		err := v.read(conn)
+		if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+			return
+		}
+		v.say("the line to the device is gone: %v", err)
+	}
 }
 
 // tooLate is what the device says when a save may lack settings. An app that finds them all the same was lucky.
@@ -204,11 +219,11 @@ func (v *visit) inTime() {
 	}
 }
 
-func (v *visit) read() {
+func (v *visit) read(conn *websocket.Conn) error {
 	for {
-		kind, raw, err := v.conn.Read(context.Background())
+		kind, raw, err := conn.Read(context.Background())
 		if err != nil {
-			return
+			return err
 		}
 		v.mu.Lock()
 		if kind == websocket.MessageBinary {
@@ -249,7 +264,7 @@ func (v *visit) tap(n int) {
 	for i := range n {
 		for _, phase := range []string{"down", "up"} {
 			m := fmt.Appendf(nil, `{"t":"touch","phase":%q,"x":%.2f,"y":0.6,"id":0}`, phase, 0.2+0.6*float64(i%10)/10)
-			if err := v.conn.Write(context.Background(), websocket.MessageText, m); err != nil {
+			if err := v.conn.Load().Write(context.Background(), websocket.MessageText, m); err != nil {
 				v.say("a touch does not arrive: %v", err)
 			}
 			time.Sleep(60 * time.Millisecond)
@@ -268,6 +283,7 @@ func (v *visit) tap(n int) {
 	if long := time.Since(from).Seconds(); long > 0.5 {
 		v.say("the app had the touch only %.1f s after that", long)
 	}
+	v.settles(v.has)
 }
 
 // gap is the longest time between two pictures since then.
@@ -298,7 +314,7 @@ func (v *visit) over(since time.Time) error {
 // close is the end of a visit as the relay says it.
 func (v *visit) close() error {
 	from := time.Now()
-	go func() { _ = v.conn.Close(websocket.StatusNormalClosure, "") }()
+	go func() { _ = v.conn.Load().Close(websocket.StatusNormalClosure, "") }()
 	return v.over(from)
 }
 
@@ -331,7 +347,7 @@ func (v *visit) saves(most time.Duration) bool {
 // used waits for a save while somebody looks at the phone. before is how long he waited for a new picture without one.
 func (v *visit) used(before time.Duration) {
 	from := time.Now()
-	saved := v.saves(time.Minute)
+	saved := v.saves(2 * time.Minute) // an iPhone rests before it, for up to a minute
 	v.verdict(saved, "it is saved while it is used, %.0f s after the last touch", time.Since(from).Seconds())
 	time.Sleep(2 * time.Second)
 	during := v.gap(from)

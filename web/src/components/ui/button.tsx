@@ -28,8 +28,8 @@ const buttonVariants = cva(
         outline:
           "border border-border bg-transparent text-foreground hover:bg-muted",
         ghost: "text-foreground hover:bg-muted",
-        destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        // Darker than the token, on which white text has too little contrast (3.9 of 4.5).
+        destructive: "bg-red-700 text-white hover:bg-red-800",
         link: "text-primary underline-offset-4 hover:underline forced-colors:border-0",
       },
       size: {

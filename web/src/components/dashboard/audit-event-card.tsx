@@ -176,6 +176,10 @@ function machineSentence(md: Record<string, string>): string {
       return "It was added to your account.";
     case "deactivated":
       return "iogrid has stopped it.";
+    case "build_check_asked":
+      return "You asked iogrid to check it.";
+    case "removed":
+      return "You removed it from your account.";
     case "build_trust":
       return md["trusted"] === "true"
         ? "iogrid lets it build private apps too."

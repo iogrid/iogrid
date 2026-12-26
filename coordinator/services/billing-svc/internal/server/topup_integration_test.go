@@ -162,14 +162,15 @@ func TestTheAnswersAboutTopUps(t *testing.T) {
 		"unit_minutes": 2.0, "min_units": 10.0, "max_units": 1000.0})
 	top := call("POST", "/v1/credit/topups", order(id, 25), 200, map[string]any{"id": id, "state": "waiting", "amount": "25000000000", "price": 200.0,
 		"currency": "USD", "added": "0"})
-	if at, _ := top["pay_at"].(string); at != "https://pay.example.com/"+gateway.IDs()[0] {
-		t.Errorf("to pay at %q", at)
+	if at, _ := top["pay_at"].(string); at != "https://pay.example.com/"+gateway.IDs()[0] || top["receipt"] != nil {
+		t.Errorf("to pay at %q, with the receipt %v", at, top["receipt"])
 	}
 	call("POST", "/v1/credit/topups", order(id, 25), 200, map[string]any{"pay_at": top["pay_at"]})
 	call("POST", "/v1/credit/topups", order(id, 30), 409, map[string]any{"code": "other_content"})
 
 	tell(gateway.Pay(gateway.IDs()[0]))
-	if one := newest(call("GET", list, "", 200, nil), "topups"); one["state"] != "added" || one["added"] != "25000000000" || one["taken_back"] != "0" || one["pay_at"] != nil {
+	if one := newest(call("GET", list, "", 200, nil), "topups"); one["state"] != "added" || one["added"] != "25000000000" || one["taken_back"] != "0" || one["pay_at"] != nil ||
+		one["receipt"] != top["pay_at"] {
 		t.Errorf("after the payment: %v", one)
 	}
 	line := newest(call("GET", balance, "", 200, map[string]any{"available": "25000000000", "reserved": "0", "price_per_minute": "500000000", "low": true}), "lines")
@@ -369,6 +370,38 @@ func TestTheBuyerIsBack(t *testing.T) {
 	if w := asService(d, "GET", "/v1/credit/accounts/"+ws+"/topups?returned=paid", ""); w.Code != http.StatusBadRequest {
 		t.Errorf("no id: %d %s", w.Code, w.Body)
 	}
+}
+
+// The same buyer is back where nobody is signed in: the two ids of the address name his order.
+func TestWhatBecameOfAPaymentWithoutASignIn(t *testing.T) {
+	l, _ := testDatabase(t)
+	gateway, shop := shopWith(t, l)
+	d := &CreditDeps{ServiceToken: "token", Ledger: l, Ping: shop}
+	ws, id := uuid.NewString(), uuid.NewString()
+	order := func(id string) {
+		t.Helper()
+		if w := asService(d, "POST", "/v1/credit/topups", `{"id":"`+id+`","workspace_id":"`+ws+`","units":11,"by":"somebody"}`); w.Code != 200 {
+			t.Fatalf("the order: %d %s", w.Code, w.Body)
+		}
+	}
+	see := func(workspace, id string, code int, want string) {
+		t.Helper()
+		w := asService(d, "GET", "/v1/credit/accounts/"+workspace+"/topups/"+id, "")
+		if got := strings.TrimSpace(w.Body.String()); w.Code != code || want != "" && got != want {
+			t.Errorf("%s of %s: %d %s, want %d %s", id, workspace, w.Code, got, code, want)
+		}
+	}
+	order(id)
+	gateway.Pay(gateway.IDs()[0], pingtest.NoWallet)
+	see(ws, id, 200, `{"state":"added","amount":"11000000000"}`)
+	see(ws, uuid.NewString(), 404, "")
+	see(uuid.NewString(), id, 404, "")
+	see(ws, "paid", 400, "")
+	see("mine", id, 400, "")
+
+	id = uuid.NewString()
+	order(id)
+	see(ws, id, 200, `{"state":"waiting","amount":"11000000000"}`)
 }
 
 // The page says before the press what Ping's page will say: the words are the same, and it

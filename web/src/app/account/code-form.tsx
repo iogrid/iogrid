@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useEffect, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,8 @@ interface Steps {
   sendCode: Step;
   signIn: Step;
   anotherAddress: () => Promise<void>;
+  /** True while only invited people sign in. Then the page cannot promise a mail, and says the same to everybody. */
+  invitedOnly?: boolean;
 }
 
 /** Who asked for a code in this browser, when, and how many seconds ago that was. */
@@ -59,7 +62,7 @@ function EnterAddress({ sendCode }: Steps) {
   );
 }
 
-function EnterCode({ sent, sendCode, signIn, anotherAddress }: { sent: CodeSent } & Steps) {
+function EnterCode({ sent, sendCode, signIn, anotherAddress, invitedOnly }: { sent: CodeSent } & Steps) {
   const enter = useStep(signIn);
   const again = useStep(sendCode);
   const wait = useSecondsLeft(sent);
@@ -68,7 +71,15 @@ function EnterCode({ sent, sendCode, signIn, anotherAddress }: { sent: CodeSent 
   return (
     <div className="space-y-4">
       <p key={sent.at} role="status" className="text-sm [overflow-wrap:anywhere]">
-        We sent a code to <strong>{sent.email}</strong>. It is good for 10 minutes.
+        {invitedOnly ? (
+          <>
+            If <strong>{sent.email}</strong> is invited, a code is on its way there. It is good for 10 minutes.
+          </>
+        ) : (
+          <>
+            We sent a code to <strong>{sent.email}</strong>. It is good for 10 minutes.
+          </>
+        )}
       </p>
       <form action={signIn as never} onSubmit={enter.submit} className="space-y-2">
         <label htmlFor={field} className="block text-sm font-medium">
@@ -93,6 +104,15 @@ function EnterCode({ sent, sendCode, signIn, anotherAddress }: { sent: CodeSent 
       <p className="text-xs text-muted-foreground">
         No mail after a minute? Look in the spam folder and check the address. You can read the mail on another device;
         type the code here.
+        {invitedOnly ? (
+          <>
+            {" "}
+            Still nothing? Then this address may not be invited yet.{" "}
+            <Link href="/beta" className="font-medium text-foreground underline">
+              Ask for an invitation
+            </Link>
+          </>
+        ) : null}
       </p>
       <div className="flex flex-wrap gap-2">
         <form action={sendCode as never} onSubmit={again.submit}>

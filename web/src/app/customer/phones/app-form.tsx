@@ -88,6 +88,7 @@ export function AppForm({ workspace, title, inCard, question, takes, fits, about
     setFailed(undefined);
     const what = sends ? file : here;
     if (!what) return setFailed("Choose an app first.");
+    if (what instanceof File && what.size === 0) return setFailed("This file is empty. Choose another one.");
     if (what instanceof File && what.size > most) {
       return setFailed(`This file is too large: it has ${formatBytes(what.size)}, and an app may have ${formatBytes(most)}.`);
     }

@@ -434,6 +434,15 @@ export interface ProviderRef {
     iosBuildEnabled?: boolean;
     androidBuildEnabled?: boolean;
   } | null;
+  /** Whether ioGrid has checked the machine, and how far its owner's question for that is. */
+  buildCheck?: {
+    checked?: boolean;
+    askedAt?: string | null;
+    /** None: the question is open. */
+    answeredAt?: string | null;
+    /** Why, in the words of ioGrid. */
+    reason?: string;
+  } | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;
@@ -479,6 +488,32 @@ export interface ProviderDashboard {
    */
   has_provider?: boolean;
   providers?: ProviderRef[] | null;
+  /**
+   * What each Mac that has asked for work in the last minutes says about builds and phones,
+   * by its id. null: not known now.
+   */
+  macs?: Record<string, MacSays> | null;
+  /** What runs on all of his machines now. null: not known now. */
+  running?: RunningNow[] | null;
+}
+
+/** A build or a phone that runs, counted as its customer pays it. */
+export interface RunningNow {
+  /** The same as in EarningBuild. */
+  build_id: string;
+  provider_id: string;
+  phone: boolean;
+  /** With the one that has begun. 0: none counts yet. */
+  minutes: number;
+  /** What the customer pays for it so far, also what is booked already. */
+  charged: string;
+  /** The owner ordered it himself. */
+  own: boolean;
+}
+
+export interface MacSays {
+  /** Empty: it can take one. "preparing: ..." passes by itself. */
+  cannot_build: string;
 }
 
 export interface GetSchedulingConfigResponse {

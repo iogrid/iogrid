@@ -105,6 +105,9 @@ interface Props extends WaitingProps {
   keysHelp: string;
   /** The app waits for text. */
   wanted: boolean;
+  /** He has typed a letter that only a text field can take. */
+  letter: boolean;
+  onLetter(lost: boolean): void;
   tell(m: ToServer): void;
   onRestart(): void;
   /** Gives the keys to the app. */
@@ -202,6 +205,12 @@ export function FullView(props: Props) {
     const { x, y } = spot ?? restsAt(room, shape);
     setSpot(snaps({ x: x < room.width / 2 ? room.width : 0, y: Math.min(y, room.height * 0.6) }, room));
   };
+  // At once, in the click: only then a phone shows its keyboard for the field.
+  const type = () =>
+    flushSync(() => {
+      setTyping(true);
+      props.onLetter(false);
+    });
   const chosen = (what: () => void) => () => {
     what();
     toApp();
@@ -253,6 +262,14 @@ export function FullView(props: Props) {
             {away && <EndIt onClick={ask} />}
           </Notice>
         )}
+        {props.letter && picture && !typing && !lost && !notThere && (
+          <Notice>
+            This letter does not reach the phone from here.
+            <Button size="lg" className="mt-3 flex" onClick={type}>
+              {isPhone() ? "Use your own keyboard" : "Use a text field"}
+            </Button>
+          </Notice>
+        )}
         {asked !== undefined && <Warning key={asked} seconds={warning!.seconds} at={asked} onStay={chosen(() => tell({ t: "stay" }))} />}
         {picture && <EndsSoon warned={asked === undefined ? warning : undefined} toApp={toApp} />}
       </div>
@@ -269,8 +286,7 @@ export function FullView(props: Props) {
         buttons={buttons}
         onButton={(name) => chosen(() => push(name))()}
         onTurn={chosen(turn)}
-        // At once, in the click: only then a phone shows its keyboard for the field.
-        onType={() => flushSync(() => setTyping(true))}
+        onType={type}
         // An app that ends shows the home screen, and is opened again there.
         onRestart={whole ? undefined : chosen(props.onRestart)}
         onMove={chosen(move)}

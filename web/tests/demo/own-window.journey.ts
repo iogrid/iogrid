@@ -276,7 +276,7 @@ test("he waits, closes the window, and a Mac becomes free: the page says that th
   phone.now = { ...phone.now, state: "waiting", away_seconds: 300, place: 1 };
   await own.close();
   await expect(wasClosed(page)).toBeVisible();
-  await expect(page.getByText("If you do not, the demo ends soon, unless a Mac becomes free before that.")).toBeVisible();
+  await expect(page.getByText("If you do not, the demo ends soon, unless a machine becomes free before that.")).toBeVisible();
   await keep(page, "window-closed-in-the-line");
   phone.now = { ...phone.now, state: "starting", away_seconds: undefined, place: undefined };
   await expect(page.getByText("The phone goes on without it. You can open it again, or end the demo.")).toBeVisible({ timeout: 8000 });

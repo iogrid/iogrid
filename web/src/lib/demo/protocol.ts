@@ -210,6 +210,13 @@ export function keyMessage(
   return Array.from(e.key).length === 1 || /[^ -~]/.test(e.key) ? { t: "text", text: e.key } : null;
 }
 
+/**
+ * The browser is still putting this letter together, as for Chinese and Japanese: it gives the
+ * result to a text field alone, and none to the picture of a phone.
+ */
+export const isLost = (e: Pick<KeyboardEvent, "key" | "isComposing">): boolean =>
+  e.isComposing || e.key === "Process";
+
 const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
