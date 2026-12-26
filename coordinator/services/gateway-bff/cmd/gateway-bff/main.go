@@ -143,7 +143,6 @@ func main() {
 		OffRamp:                  offRampProxy,
 		Transparency:             transparencyStore,
 		TransparencyPublishToken: os.Getenv("TRANSPARENCY_PUBLISH_TOKEN"),
-		BillingSvcBaseURL:        cfg.BillingSvcURL,
 		TelemetrySvcURL:          cfg.TelemetrySvcURL,
 		Callers:                  workload.NewReceiver(workload.GatewayBFF, logger),
 		Transport:                transport,

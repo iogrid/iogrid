@@ -148,11 +148,20 @@ func table(t *testing.T) []service {
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD"},
-			env:    map[string]string{"OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
-			larger: []string{"POST /v1/stripe/webhook", "POST /v1/offramp/webhook/moonpay"},
+				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD", "SOLANA_RPC_URL"},
+			env: map[string]string{"GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112",
+				"IOGRID_GRID_WALLET": "11111111111111111111111111111111", "OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
+			larger: []string{"POST /v1/stripe/webhook", "POST /v1/offramp/webhook/moonpay", "POST /v1/credit/ping/events"},
 			check: func(t *testing.T, r *run) {
 				r.guarded(t, "GET", "/v1/credit", "Authorization", "Bearer "+r.value[token], "")
+				// The node of the chain is away.
+				if code := r.call(t, "POST", "/v1/credit/money", "Authorization", "Bearer "+r.value[token],
+					`{"transaction":"`+strings.Repeat("5", 88)+`","amount":"1","by":"x","reason":"x"}`); code != 409 {
+					t.Errorf("money that nobody has looked at: %d", code)
+				}
+				eventually(t, "a line about the chain", func() bool {
+					return strings.Contains(r.out.String(), "the chain said nothing about a transaction")
+				})
 			},
 		},
 		{
@@ -198,7 +207,7 @@ func table(t *testing.T) []service {
 		},
 		{
 			name: "gateway-bff", secrets: []string{token, "TRANSPARENCY_PUBLISH_TOKEN"},
-			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/provide/schedule"},
+			larger: []string{"POST /api/v1/webhooks/offramp/moonpay", "POST /api/v1/webhooks/ping", "POST /api/v1/provide/schedule"},
 			check: func(t *testing.T, r *run) {
 				for _, s := range []string{token, "TRANSPARENCY_PUBLISH_TOKEN"} {
 					r.guarded(t, "POST", "/api/v1/transparency/publish", "Authorization", "Bearer "+r.value[s], `{"year":2026,"quarter":4}`)

@@ -361,7 +361,7 @@ func (a *all) ask(t *testing.T, c call) (status int, answer string) {
 	id := somebody
 	if strings.Contains(c.path, "/builds/") || strings.Contains(c.path, "/holds/") || strings.Contains(c.path, "/demos/") {
 		id = a.names["{link}"]
-	} else if strings.Contains(c.path, "/alarms/") {
+	} else if strings.Contains(c.path, "/alarms/") || strings.Contains(c.path, "/credit/money/") || strings.Contains(c.path, "/credit/receipts/") {
 		id = "1"
 	}
 	put := func(text string) string {
