@@ -1,42 +1,67 @@
-# The macOS package (.pkg): the program, the menu bar app and the script that
-# makes a service of the first and starts the second for the person at the screen.
+# The macOS package, one file for every Mac: the program, the menu bar app and the script
+# that makes a service of the first and starts the second for the person at the screen.
 #
-#   make ARCH=arm64|amd64 DAEMON_BIN=<iogridd file>
+#   make programs ARM64=<iogridd file> AMD64=<iogridd file>     dist/Mac.tar.gz
+#   make package                                                dist/iogrid.pkg
 #
-# Result: dist/iogrid-darwin-ARCH.pkg. It is signed and notarized only if
-# APPLE_DEVELOPER_ID is set ("Developer ID Installer: ...").
+# Two steps, because Apple's signature comes in twice, each time from a service that keeps
+# the keys: first into the two programs, then onto the package around them. So `package`
+# takes the programs out of dist/Mac.tar.gz, which is by then the signed one of a release.
+# Neither step needs a key, and neither signs. See docs/adr/0011.
 
-VERSION    ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../daemon/Cargo.toml | head -n 1)
-ARCH       ?= arm64
-DAEMON_BIN ?= ../../daemon/target/release/iogridd
+VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../daemon/Cargo.toml | head -n 1)
+ARM64   ?= ../../daemon/target/aarch64-apple-darwin/release/iogridd
+AMD64   ?= ../../daemon/target/x86_64-apple-darwin/release/iogridd
 
-APPLE_DEVELOPER_ID   ?=
-APPLE_NOTARY_PROFILE ?= iogrid-notary
+PROGRAMS := dist/Mac.tar.gz
+PKG      := dist/iogrid.pkg
 
+MAC     := build/mac
+APP     := $(MAC)/iogridd.app/Contents
 ROOT    := build/root
 SCRIPTS := build/scripts
-APP     := $(ROOT)/Applications/iogridd.app/Contents
-PKG     := dist/iogrid-darwin-$(ARCH).pkg
 
-# What Swift and the macOS Installer call the same processors.
-SWIFT_ARCH_amd64 := x86_64
-SWIFT_ARCH_arm64 := arm64
-SWIFT_ARCH       := $(SWIFT_ARCH_$(ARCH))
+SWIFT = swift build --package-path statusbar -c release --arch
 
-.PHONY: all clean
+.PHONY: all programs package clean
 
 all:
-	test -f "$(DAEMON_BIN)"
-	test -n "$(SWIFT_ARCH)"
-	rm -rf build $(PKG)
-	mkdir -p dist $(ROOT)/usr/local/iogrid/package $(APP)/MacOS $(SCRIPTS)
-	# Not at its final place: install.sh puts it there, and can go back to the
-	# old one if the new one does not come up.
-	install -m 755 "$(DAEMON_BIN)" $(ROOT)/usr/local/iogrid/package/iogridd
-	cd statusbar && swift build -c release --arch $(SWIFT_ARCH)
-	install -m 755 "$$(cd statusbar && swift build -c release --arch $(SWIFT_ARCH) --show-bin-path)/iogridd-statusbar" $(APP)/MacOS/
+	$(MAKE) programs
+	$(MAKE) package
+
+programs:
+	test -n "$(VERSION)"
+	rm -rf $(MAC) $(PROGRAMS)
+	mkdir -p dist $(APP)/MacOS
+	lipo -create "$(ARM64)" "$(AMD64)" -output $(MAC)/iogridd
+	$(SWIFT) arm64
+	$(SWIFT) x86_64
+	lipo -create "$$($(SWIFT) arm64 --show-bin-path)/iogridd-statusbar" \
+		"$$($(SWIFT) x86_64 --show-bin-path)/iogridd-statusbar" \
+		-output $(APP)/MacOS/iogridd-statusbar
 	sed 's/__VERSION__/$(VERSION)/g' app/Contents/Info.plist > $(APP)/Info.plist
 	cp app/Contents/PkgInfo $(APP)/PkgInfo
+	plutil -lint $(APP)/Info.plist
+	lipo $(MAC)/iogridd -verify_arch arm64 x86_64
+	lipo $(APP)/MacOS/iogridd-statusbar -verify_arch arm64 x86_64
+	chmod 755 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
+	# Nothing but the files: no name of who has built it, and none of the extra files in
+	# which a Mac keeps what an archive has no place for.
+	COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
+		-czf $(PROGRAMS) -C $(MAC) iogridd iogridd.app
+
+package:
+	test -n "$(VERSION)"
+	rm -rf $(MAC) $(ROOT) $(SCRIPTS) $(PKG)
+	mkdir -p dist $(MAC) $(ROOT)/usr/local/iogrid/package $(ROOT)/Applications $(SCRIPTS)
+	tar -xzf $(PROGRAMS) -C $(MAC)
+	# Not at its final place: install.sh puts it there, and can go back to the
+	# old one if the new one does not come up.
+	mv $(MAC)/iogridd $(ROOT)/usr/local/iogrid/package/iogridd
+	mv $(MAC)/iogridd.app $(ROOT)/Applications/iogridd.app
+	# There is nothing else in it.
+	rmdir $(MAC)
+	test "$$(plutil -extract CFBundleShortVersionString raw $(ROOT)/Applications/iogridd.app/Contents/Info.plist)" = "$(VERSION)"
 	install -m 755 scripts/postinstall ../install.sh $(SCRIPTS)/
 	cp launchagents/io.iogrid.statusbar.plist $(SCRIPTS)/
 	# Without this macOS would install the app over any other copy it knows.
@@ -45,17 +70,9 @@ all:
 	pkgbuild --root $(ROOT) --component-plist build/components.plist --scripts $(SCRIPTS) \
 		--identifier org.iogrid.daemon --version $(VERSION) --install-location / \
 		build/iogrid-component.pkg
-	sed -e 's/__VERSION__/$(VERSION)/g' -e 's/__HOST_ARCH__/$(SWIFT_ARCH)/' distribution.xml > build/distribution.xml
+	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build --version $(VERSION) $(PKG)
-	@if [ -n "$(APPLE_DEVELOPER_ID)" ]; then \
-		productsign --sign "$(APPLE_DEVELOPER_ID)" $(PKG) build/signed.pkg && \
-		mv build/signed.pkg $(PKG) && \
-		xcrun notarytool submit $(PKG) --keychain-profile "$(APPLE_NOTARY_PROFILE)" --wait && \
-		xcrun stapler staple $(PKG); \
-	else \
-		echo "APPLE_DEVELOPER_ID is not set: $(PKG) is not signed"; \
-	fi
 
 clean:
 	rm -rf build dist statusbar/.build

@@ -22,7 +22,7 @@ fi
 
 bad=0
 for file in installer/install.sh installer/install-cli.sh installer/macos/scripts/postinstall \
-    installer/test/e2e.sh installer/test/on-a-mac.sh .github/actions/ios-build/run.sh \
+    installer/macos/signed.sh installer/test/e2e.sh installer/test/on-a-mac.sh .github/actions/ios-build/run.sh \
     mobile/ios/scripts/*.sh; do
     mode=()
     if head -n 1 "$file" | grep -qE '^#! ?(/bin/sh|/usr/bin/env sh)'; then mode=(--posix); fi
