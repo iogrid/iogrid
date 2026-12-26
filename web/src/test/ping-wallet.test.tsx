@@ -277,10 +277,26 @@ describe("a Ping wallet on the Billing page", () => {
     expect(screen.getByLabelText("Tokens")).toHaveFocus();
   });
 
+  it("copies the link for a Ping that runs on a phone here, and says so when it cannot", async () => {
+    const write = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
+    try {
+      await show();
+      await press("Connect my Ping wallet");
+      await press("Copy the link");
+      expect(write).toHaveBeenCalledWith(LINK);
+      expect(screen.getByText("The link is copied.")).toBeVisible();
+      await press("Copy the link");
+      expect(screen.getByText(/^Your browser did not copy it\./)).toBeVisible();
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("says from when on a new wallet can be used, and lets go of it without the setting", async () => {
     mine = { ...has(HIS, { usable: false, usable_at: new Date(Date.now() + 600_000).toISOString() }), connects_ping: undefined };
     await show();
-    expect(screen.getByText(/is connected\. From \d.* on tokens can be sent to it\. Nothing can be taken from it\.$/)).toBeVisible();
+    expect(screen.getByText(/is connected\. For your safety a new wallet waits a little: from \d.* on tokens can be sent to it\. Nothing can be taken from it\.$/)).toBeVisible();
     await press(/^Disconnect/);
     expect(post).toHaveBeenCalledWith(`${PATH}/disconnect`, { id: "7" });
   });

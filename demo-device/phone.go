@@ -44,8 +44,10 @@ type phone struct {
 	bundle     string    // its name for iOS. In the phone of its owner: that of the home screen
 	apps       []string  // there: those that are installed
 	whole      bool      // it is his
+	shall      []string  // then: the apps of the order
 	mayTurn    bool      // it names a position on its side
 	keeps      *belongings
+	log        func(string, ...any)
 }
 
 // makeCache puts the libraries of iOS into one file, if that is not there yet. The image of the
@@ -152,6 +154,13 @@ func (p *phone) begin(ctx context.Context) error {
 	}
 	if err := p.keeps.brings(ctx, p.data); err != nil {
 		return err
+	}
+	if p.whole {
+		if err := p.arranges(ctx); ctx.Err() != nil {
+			return ctx.Err()
+		} else if err != nil { // iOS puts them behind its own
+			p.log("his apps are not on the first page: %v", err)
+		}
 	}
 	_, err := simctl(ctx, 5*time.Minute, "boot", p.udid)
 	return err

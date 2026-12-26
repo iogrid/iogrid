@@ -80,7 +80,7 @@ changed setting never moves an earning that exists. It is there for a refund and
    not fit, and one for this does not sign anybody in; one that another site got from him is worth nothing here, and ours nothing there. So nobody can enter a wallet that he does not hold, or a typing mistake. The few addresses for which anybody can make a
    signature (the points of small order) are no wallets.
    The site is the host of `WEB_BASE_URL`. When it changes, the owners sign once more: until then the payer takes their old signature for none.
-3. **Consent:** a sign-in not older than five minutes, looked at when the number is asked for. Deleting an account asks for the "step-up" token of `identity-svc`; the website has none in its session, so
+3. **Consent:** a sign-in with a code or a link by mail that is not older than five minutes, looked at when the number is asked for. One with Google, Apple or an organization does not count: it asks nothing of whoever sits at a browser that is signed in there. Deleting an account asks for the "step-up" token of `identity-svc`; the website has none in its session, so
    the website tells `gateway-bff` when the person signed in (as it tells who he is, believed only with the service token), and either of the two is enough. An undo asks for no second sign-in: it can only lead back to a wallet
    that stood its wait.
 4. **Waiting:** a new wallet can be used 7 days after it was set (`IOGRID_WALLET_WAIT`; on the test network 10 minutes), **also the first one**: an account with earnings and no wallet is what a thief of a login looks for. During the wait

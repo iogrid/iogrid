@@ -480,6 +480,8 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
 | Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
+| Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
+| Who may type in what Google and Apple gave us | `IOGRID_SIGN_IN_SETUP_BY` | `web` | The user id of one person. Without it there is no such page ([below](#sign-in-with-google-and-apple)). |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
 | Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
 | Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
@@ -522,7 +524,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 |---|---|
 | `password` in `DATABASE_BINDING_DIR` | Yes: every new connection reads it. Open connections stay open. |
 | `NATS_CREDENTIALS_FILE` with a credentials file | Yes: every new connection reads it, and a refused one is tried again until the file has arrived. |
-| The two files of Ping | Yes: read at each use. |
+| The two files of Ping, and those of Google and Apple | Yes: read at each use. |
 | Everything else, also a NATS password, the Valkey password and the other files of the database folder | No: read once at the start. Restart the workload. |
 
 ### The database and the mail server of web and admin
@@ -555,6 +557,79 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email. At `web` it has one for a [code](#sign-in-codes) where there are codes.
 - **Closed website.** With `IOGRID_PRIVATE_BETA=true` only an [invited](#closed-website) address signs in, also on this way.
 - **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
+
+### Sign-in with Google and Apple
+
+`web` shows "Continue with Google" and "Continue with Apple", each while everything it needs is stored, and without a restart. None, or one that is not complete, means no button and nothing else. There are two ways to store it.
+
+**1. The person who has it types it in.** Nobody else has it in his hands, and it needs one setting of `web`, his user id:
+
+```bash
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT DISTINCT user_id FROM identifiers WHERE verified AND email = '<his address>'"
+kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY=<his user id>     # restarts web
+```
+
+He signs in with a code or a link and opens `https://<website host>/account/sign-in-keys`. The page takes two values for Google, and the file and three names for Apple. It says what is wrong with them, and never shows one again.
+
+- **Who.** For everybody else there is no such page (404), and for him too as soon as both are stored. It takes something only in the first five minutes after a sign-in with a mail.
+- **Where.** In the table `sign_in_key` of the website's own database, which takes these two rows and no others. They are sealed with a key that is made from `AUTH_SECRET`: a copy of the database alone opens nothing. With another `AUTH_SECRET` they cannot be read, the log of `web` says so, and he types them in again.
+- **A database user that may not create tables.** Then the page always says "try again in a few minutes", and the log of `web` has the reason. An operator makes the table before: `CREATE TABLE sign_in_key (name TEXT PRIMARY KEY CHECK (name IN ('google', 'apple')), sealed TEXT NOT NULL, stored_at TIMESTAMPTZ NOT NULL DEFAULT now())`, and gives that user SELECT, INSERT and UPDATE on it.
+- **Something was wrong with it.** Until both are stored he can type one in again. After that: `DELETE FROM sign_in_key WHERE name = 'apple'` (or `'google'`) in that database. Its button is gone within a minute, and the page is there again.
+- **Afterwards** take the setting away: `kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY-`. What is stored stays.
+
+**2. An operator stores it as Secrets**, one for each. `web` sees them as files, and they come before what was typed in.
+
+| Secret | Its keys | Where they come from |
+|---|---|---|
+| `iogrid-google-sign-in` | `google-client-id`, `google-client-secret` | [Google Auth Platform](https://console.cloud.google.com/auth/clients), Clients: a client for a web application with the return address `https://<website host>/api/auth/callback/google`. Its JSON file can be downloaded once, when it is made. |
+| `iogrid-apple-sign-in` | `apple-services-id`, `apple-team-id`, `apple-key-id`, `apple-key.p8` | [Apple Developer](https://developer.apple.com/account/resources), Identifiers and Keys: a Services ID with the domain `<website host>` and the return address `https://<website host>/api/auth/callback/apple`, grouped with the App ID of the iPhone app, and a key for Sign in with Apple. Its file `AuthKey_<key id>.p8` can be downloaded once. |
+
+Where the two files are and `kubectl` works. Nothing is shown, and no secret stands on a command line:
+
+```bash
+umask 077
+jq -j .web.client_id     client_secret_*.json > google-client-id
+jq -j .web.client_secret client_secret_*.json > google-client-secret
+kubectl -n iogrid create secret generic iogrid-google-sign-in --from-file=google-client-id --from-file=google-client-secret
+
+key=$(ls AuthKey_*.p8); id=${key#AuthKey_}                     # one file; its name has the key id
+kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-key.p8="$key" \
+  --from-literal=apple-key-id="${id%.p8}" --from-literal=apple-team-id=<10 characters> --from-literal=apple-services-id=<identifier>
+
+shred -u google-client-id google-client-secret client_secret_*.json "$key"
+```
+
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+
+**On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
+
+```bash
+yq '.spec.template.spec as $p | {"spec": {"template": {"spec": {
+    "containers": [{"name": "web", "volumeMounts": [$p.containers[0].volumeMounts[] | select(.name == "sign-in")]}],
+    "volumes": [$p.volumes[] | select(.name == "sign-in")]}}}}' infra/k8s/base/web/deployment.yaml > /dev/shm/sign-in.yaml
+kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl -n iogrid rollout status deploy/web
+```
+
+- **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
+- **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
+- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
+- **Closed website.** Only an [invited](#closed-website) address signs in, also here.
+- **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
+- **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, store it in the place of the first, sign in once, then revoke the first.
+- **When it does not work** the page says so, after about 10 seconds when nobody answers. The reason is in the log of `web`, in the line with `[auth][error]`: `invalid_client` = the key, the key id, the team id or the Services ID do not belong together, `signature verification failed` = the token was not signed by them, a `TimeoutError` = the way out on 443 is closed. Never a token, a name or an address of a person.
+- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`), or the row in `sign_in_key` when it was typed in. The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address. Only who hides his address at Apple does not get in again before the button is back.
+- **The way back to an older image of `identity-svc`** needs one step before it. That one does not know Apple, so it would make a second user for everybody who has only that. Take what is stored for Apple away, then give each of them a row that it knows, and only then the image. It may run twice, and nothing has to be undone when the newer image comes back:
+
+  ```bash
+  kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "
+  INSERT INTO identifiers (user_id, kind, email, verified)
+  SELECT user_id, 'magic_link', email, true FROM identifiers
+  WHERE kind = 'apple' AND verified AND email IS NOT NULL
+  ON CONFLICT DO NOTHING"
+  ```
+
+  The table `removed_sign_ins` stays, but the older one does not read it: an account at Google that somebody had removed joins him again when it is used.
 
 ### Sign-in codes
 
@@ -591,7 +666,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
+- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
 - **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
@@ -692,7 +767,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` or `web` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
 **The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
@@ -1177,7 +1252,8 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB` | two fifths of `_CUSTOMER_MB`: 1000 | of that, the apps that people of one workspace have sent from their own devices for "My phones". They stay as long as their phones | `413 too_much_stored` |
 | `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths of `_STORED_MB`: 2000 | the same for all customers together. The rest stays free for builds, links and the orders of the phones | `507 store_full` |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | 1000 | the files for iPhones of one customer. Of these a fiftieth of `BUILD_GATEWAY_MAX_STORED_MB`, 100 MB, is there for each customer for sure; what all have above that is limited to three tenths, 1500 MB | `413 too_much_stored`; `507 store_full` for whoever wants more than the sure part when the 1500 MB or the store are full |
-| `BUILD_GATEWAY_PHONES_MAX_STORED_MB` | 1000 | the saved data of all phones together, each with the version before. **A share of its own:** it is not in `_MAX_STORED_MB` and takes no room from the builds, nor they from it. One save may have a quarter of it. A workspace with more than half of it opens no phone until it has deleted one | to the Mac `507 store_full`, `413 too_large`; to the owner `too_much_kept` |
+| `BUILD_GATEWAY_PHONES_MAX_STORED_MB` | 1000 | the saved data of all phones together, each with the version before. **A share of its own:** it is not in `_MAX_STORED_MB` and takes no room from the builds, nor they from it. A phone is not opened when there is no room for its next save | to the Mac `507 store_full`; to the owner `store_full` |
+| `BUILD_GATEWAY_PHONES_MAX_CUSTOMER_MB` | 500, and at most half of `_PHONES_MAX_STORED_MB` | of that, the share of one workspace. With more it opens no phone until it has deleted one. One save may have half of a share, for a phone keeps two. With what its open phones save a workspace can get above it: by a share for each phone that it may have open at a time (`BUILD_GATEWAY_DEMO_ORDERS` less one). So `_PHONES_MAX_STORED_MB` should be eight shares | to the owner `too_much_kept`; to the Mac `413 too_large` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
 | `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
@@ -1241,9 +1317,9 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone (`DEMO_DIRECT=off`) |
 | `BUILD_GATEWAY_DEMO_STUN` | build-gateway | `stun.cloudflare.com:3478,stun.l.google.com:19302` | the servers that tell each side its outer address, up to four. They see both addresses, and nothing of the demo. When none answers all goes through `demo-gateway` |
 | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES` | build-gateway | the workspace of `BUILD_GATEWAY_STATIC_WORKSPACE` | the workspaces that may have an iPhone on "My phones", as UUIDs with commas (#865). All others may have Android phones. A value that is no UUID stops the start |
-| `BUILD_GATEWAY_PHONES_KEY`, `_PHONES_MAX_STORED_MB` | build-gateway | , 1000 | the data of the phones, below, 7.1 and 7.5 |
+| `BUILD_GATEWAY_PHONES_KEY`, `_PHONES_MAX_STORED_MB`, `_PHONES_MAX_CUSTOMER_MB` | build-gateway | , 1000, 500 | the data of the phones, below, 7.1 and 7.5 |
 | `BUILD_GATEWAY_PHONES_DATA` | build-gateway | `android,ios` | the platforms whose phones keep their data; `off` for none. A phone that has some is not opened then, rather than empty |
-| `BUILD_GATEWAY_PHONES_WHOLE` | build-gateway | `android` | the platforms on which (`android,ios` when a whole iPhone has passed the trial on a real Mac) the phone of its owner begins at its home screen and has as many apps as he puts on it ([ADR 0008](./adr/0008-phones-that-stay.md), section 12). `off` for none, and a restart: each opens with its oldest app and nothing else, as that of a visitor always does, and no app can be added. Nothing is lost by that. **This is the way back, not the image before:** that one cannot open an iPhone whose data was saved as a whole phone |
+| `BUILD_GATEWAY_PHONES_WHOLE` | build-gateway | `off` | the platforms (`android,ios`, or one of them) on which the phone of its owner begins at its home screen and has as many apps as he puts on it ([ADR 0008](./adr/0008-phones-that-stay.md), section 12). Name a platform only when its phone has passed the trial on a real Mac, with a picture of the home screen that has his apps on it; a new image alone switches nothing on. `off` for none, and a restart: each opens with its oldest app and nothing else, as that of a visitor always does, and no app can be added. Nothing is lost by that. **This is the way back, not the image before.** That one cannot open an iPhone whose data was saved as a whole phone. And, for Android too, it does not know that a phone needs the files of more than its oldest app: within days it can let one go. Then the phone ends with `app_gone` until its owner has added that app again or taken it off; what is saved stays |
 | `DEMO_GATEWAY_ORIGINS` | demo-gateway | `https://iogrid.org` | the websites whose page may connect |
 | `DEMO_GATEWAY_SOCKETS`, `_STRANGERS` | demo-gateway | 400, 100 | sockets in one pod; visitors who have not shown a key yet, and as many devices whose key is not checked yet |
 | `DEMO_GATEWAY_STOP_MINUTES` | demo-gateway | 5 | how long a pod may take to stop. It gives its phones to the next pod at once, and needs the time only when `build-gateway` does not answer. `terminationGracePeriodSeconds` is a minute more than this and the `preStop` hook |
@@ -1263,6 +1339,8 @@ None of the limits counts the address of a visitor: behind our entries all have 
 *Back:* the older website, then the older `build-gateway`. From then on every new opening costs 0.5 GRID a minute, and storage nothing. Then wait until no phone with two prices is open: `SELECT count(*) FROM credit_hold WHERE phone_id <> '' AND closed_at IS NULL;` in the database of `billing-svc` says 0. An older `billing-svc` can neither go on with such a reservation nor close it: it is refused by the database, and the credit stays reserved until the new one is back. Then `payout-svc`, when its owners' parts with two prices are paid, and `billing-svc`. The table and the columns stay, and the migration does not go back.
 
 **The release in which a phone has a home screen** goes in this order: `demo-gateway`, `build-gateway`, `gateway-bff`, website. `demo-gateway` comes first because it passes on which buttons a phone has: an older one leaves them out, and then there is no "Home" in the menu. While an old pod of `build-gateway` still runs, it opens a phone with its oldest app alone, and the data of the others is carried along. An iPhone that was already saved as a whole one it does not open: its owner reads that nothing is lost, and tries again.
+
+*To switch it off while phones are open:* `BUILD_GATEWAY_PHONES_WHOLE: "off"` and a restart of `build-gateway`; nobody has to be sent away first. A phone that is open stays as it is, home screen and all, and is saved whole when it is paused. From its next opening on, a phone with two apps shows the older one and nothing else. The other app stays in what is saved, with its data, and both are there again when its platform is named again; until then the card shows no list and takes no app. One phone does not open meanwhile: an Android phone whose owner has set a screen lock, for no app begins behind it (read in the program, not tried). It costs him nothing, and nothing of it is lost.
 
 **Links that ended by a fault of ours.** Three starts in a row without a picture end a link, also when our Macs or the program for them
 were the reason. When that is repaired, this opens those of the last day again, in the database of `build-gateway`:
@@ -1327,7 +1405,7 @@ Then `BUILD_GATEWAY_PHONES_DATA: "off"` and a restart. Nothing is saved any more
 | `the settings BUILD_GATEWAY_PHONES_* do not fit to the data of the phones …` | another key or another store than before. No phone with data is opened, and nothing is lost: put the old one back. For a move to another store copy everything under `phones/` first, while `_PHONES_DATA` is `off` |
 | `a phone could not be opened with its data`, `"why":"unreadable"`; `the data of a phone is damaged in the store` | its owner is asked whether he wants the version before. Two phones in a day: look at the store |
 | the same, `"why":"other_system"` | the image of that Mac is older than the data: take a newer one there. Until then the phone stays as it is |
-| `the end of an opening is in no save` | somebody has lost up to five minutes, and reads it on his page. `not_sent`: the line of the Mac or the store; `too_large`: a phone with more than a quarter of the share |
+| `the end of an opening is in no save` | somebody has lost up to five minutes, and reads it on his page. `not_sent`: the line of the Mac or the store; `too_large`: a phone with more than half of the share of its workspace (7.5) |
 | `the data of a phone cannot be reached` | the store does not answer, see 7.5 |
 | `the store of the phones has nothing of what the database names as saved last` | the database was set back, below |
 | `the store for the data of phones is full, so a phone is not opened` | nobody who has none open gets one, for he could not save it. 7.5: more room |

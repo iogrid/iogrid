@@ -12,7 +12,8 @@
 //
 // A phone that stays goes on with the part that it showed at its last save (stay.go).
 //
-// The phone of its owner (whole.go) begins at `home`, on Android too. A tap there opens the app, with the part that it showed last.
+// The phone of its owner (whole.go) begins at `home`, on Android too. A tap there opens the app, with the part that it showed last, if there
+// is one to be seen.
 //
 // A restart takes its time, as on a Mac: the old part goes on until the app is there again, and
 // what the visitor does meanwhile is done after it.
@@ -466,6 +467,9 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 			return nil
 		}
 		if d.whole != nil && d.whole.home {
+			if len(d.whole.icons) == 0 {
+				return nil // there is nothing under his finger
+			}
 			d.whole.home = false
 			return d.to(ctx, cmp.Or(d.whole.left, "start"))
 		}

@@ -28,7 +28,7 @@ func (p *Phone) Whole(ctx context.Context) error {
 		return err
 	}
 	// Only a phone that was locked has our sign, and in no other we know better than its owner what shall be off.
-	if locked := slices.Contains(apps, ours); locked {
+	if slices.Contains(apps, ours) {
 		if err := p.unlock(ctx); err != nil {
 			return err
 		}
@@ -75,6 +75,27 @@ func (p *Phone) unlock(ctx context.Context) error {
 	// It goes last: as long as it is there the phone was locked, also when this was cut short. With it our empty home screen goes.
 	_, err = adb(ctx, time.Minute, "uninstall", ours)
 	return err
+}
+
+// Shut says whether the owner has set a screen lock and has not opened it since Android has started. Until then nothing of his begins, his home
+// screen neither: he sees the lock, as on any phone, and opens it himself.
+func (p *Phone) Shut(ctx context.Context) (bool, error) {
+	for from := time.Now(); ; wait(ctx, 200*time.Millisecond) {
+		said, err := adb(ctx, time.Minute, "shell", "am get-started-user-state 0")
+		if err != nil {
+			return false, err
+		}
+		switch is := strings.TrimSpace(said); {
+		case is == "RUNNING_UNLOCKED":
+			return false, nil
+		case is == "RUNNING_LOCKED":
+			return true, nil
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case time.Since(from) > 20*time.Second:
+			return false, fmt.Errorf("Android does not say whether its lock is open: %.200q", said)
+		}
+	}
 }
 
 // Home brings the home screen to the front.

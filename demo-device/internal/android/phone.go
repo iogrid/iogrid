@@ -62,6 +62,9 @@ type Phone struct {
 	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
 	Listed []string
 
+	// Placed are those of them that have got their icon. That goes with the data, too.
+	Placed []string
+
 	home    string // the home screen that is in front when no app is
 	address string // of the container
 	pid     int
@@ -108,7 +111,7 @@ func (p *Phone) Start(ctx context.Context) (err error) {
 	if err := p.boots(ctx); err != nil {
 		return err
 	}
-	if err := p.reaches(ctx); err != nil {
+	if err := p.reaches(ctx, ToBeReached, time.Minute); err != nil {
 		return err
 	}
 	if err := p.proof(ctx); err != nil {
@@ -270,9 +273,17 @@ func (p *Phone) boots(ctx context.Context) error {
 	}
 }
 
-// reaches connects adb with the phone.
-func (p *Phone) reaches(ctx context.Context) error {
-	for end := time.Now().Add(time.Minute); ; wait(ctx, 300*time.Millisecond) {
+// ToBeReached is for adb to answer, before we take it for switched off. Another one in tests.
+var ToBeReached = 5 * time.Second
+
+// Reached is asked before the last save: when he has switched adb off during his visit, the apps could not be told to write what they have.
+func (p *Phone) Reached(ctx context.Context) error { return p.reaches(ctx, 0, 10*time.Second) }
+
+// reaches connects adb with the phone. Its owner can switch "USB debugging" off in the settings, and his phone has to open all the same.
+// When adb has not answered for so long as patience it is switched on, and after most this is given up.
+func (p *Phone) reaches(ctx context.Context, patience, most time.Duration) error {
+	from, asked := time.Now(), false
+	for end := from.Add(most); ; wait(ctx, 300*time.Millisecond) {
 		said, err := adb(ctx, 10*time.Second, "get-state")
 		if err == nil && strings.TrimSpace(said) == "device" {
 			return nil
@@ -282,6 +293,11 @@ func (p *Phone) reaches(ctx context.Context) error {
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("Android has started, and adb does not reach it: %w", err)
+		}
+		if !asked && time.Since(from) >= patience {
+			asked = true
+			_, err := p.Root(ctx, 30*time.Second, "settings put global adb_enabled 1\nsetprop ctl.start adbd")
+			p.Log("adb does not answer, so it is switched on (%v)", err)
 		}
 		_, _ = command.Run(ctx, 10*time.Second, "", "adb", "connect", Serial)
 	}

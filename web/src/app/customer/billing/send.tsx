@@ -19,6 +19,48 @@ const SELDOM = 30_000;
 const TYPED = 600;
 /** For so long a transfer is expected to be under way, in milliseconds. */
 const USUAL = 5 * 60_000;
+/** One that began so lately is shown also when it has ended: he may have sent it from another tab, or before a reload. */
+const LATELY = 15 * 60_000;
+/** Where this tab keeps the presses without an answer. */
+const KEPT = "iogrid.sends";
+
+/** The presses of which nobody knows yet what became, by workspace and amount. A page that is loaded again in this tab has them too. */
+class Presses {
+  private readonly ids: Map<string, string>;
+  constructor() {
+    let kept: [string, string][] = [];
+    try {
+      kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]") as [string, string][];
+    } catch {
+      // This browser keeps nothing: then only this page knows them.
+    }
+    this.ids = new Map(Array.isArray(kept) ? kept : []);
+  }
+  get size() {
+    return this.ids.size;
+  }
+  /** The id for this press: the same one until the ledger has said what became of it. */
+  id(press: string): string {
+    const id = this.ids.get(press) ?? crypto.randomUUID();
+    this.ids.set(press, id);
+    this.keep();
+    return id;
+  }
+  of(id: string | undefined): string | undefined {
+    return [...this.ids].find(([, one]) => one === id)?.[0];
+  }
+  over(press: string) {
+    this.ids.delete(press);
+    this.keep();
+  }
+  private keep() {
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify([...this.ids]));
+    } catch {
+      // As above.
+    }
+  }
+}
 
 /**
  * Sends tokens from the balance to the wallet that is connected (ADR 0004, section 9). They leave
@@ -50,13 +92,13 @@ export function SendToWallet({
   const opener = React.useRef<HTMLButtonElement>(null);
   // What he did last on this page: the element that he pressed is gone, and he goes on here.
   const did = React.useRef<"sent" | "closed" | "">("");
-  // The presses of which nobody knows yet what became, by their amount. One more press, also after
-  // Cancel, is the same transfer until the ledger has said what became of it.
-  const pressed = React.useRef(new Map<string, string>());
+  // One more press, also after Cancel or a reload, is the same transfer until the ledger has said what became of it.
+  const pressed = React.useRef<Presses | null>(null);
   const tell = React.useRef(moved);
   tell.current = moved;
 
   React.useEffect(() => {
+    const presses = (pressed.current ??= new Presses());
     let gone = false;
     let wait = AGAIN;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -69,15 +111,15 @@ export function SendToWallet({
           setSilent(false);
           setNow(next);
           more = next.last?.state === "on_its_way";
-          const lost = [...pressed.current].find(([, id]) => id === next.last?.id);
+          const lost = presses.of(next.last?.id);
           if (more || lost) setWatched(next.last!.id);
           if (lost) {
             // It has arrived there, and only the answer was lost: he must not press once more.
-            pressed.current.delete(lost[0]);
+            presses.over(lost);
             did.current = "sent";
             setOpen(false);
             tell.current();
-          } else if (pressed.current.size > 0 && wait < SELDOM) {
+          } else if (presses.size > 0 && wait < SELDOM) {
             more = true; // it may still arrive there
           }
         } catch (e) {
@@ -87,17 +129,22 @@ export function SendToWallet({
         }
         wait = Math.min(wait * 1.2, SELDOM);
       }
-      if (more) timer = setTimeout(look, wait);
+      clearTimeout(timer);
+      if (more && !gone) timer = setTimeout(look, wait);
     };
     void look();
+    // He may have sent something from another tab in the meantime.
+    const seen = () => void (document.hidden || look());
+    document.addEventListener("visibilitychange", seen);
     return () => {
       gone = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", seen);
     };
   }, [workspace, wallet.id, available, asked]);
 
   const last = now?.last;
-  const seen = last && last.id === watched ? last : undefined;
+  const seen = last && (last.id === watched || Date.now() - Date.parse(last.at) < LATELY) ? last : undefined;
   const state = seen?.state;
   const before = React.useRef(state);
   React.useEffect(() => {
@@ -125,7 +172,7 @@ export function SendToWallet({
           </p>
         ) : null}
       </div>
-      {underway ? null : open ? (
+      {underway ? null : open && pressed.current ? (
         <Form
           workspace={workspace}
           wallet={wallet}
@@ -149,7 +196,10 @@ export function SendToWallet({
           }}
         />
       ) : (
-        <Button ref={opener} type="button" variant="outline" onClick={() => setOpen(true)}>
+        <Button ref={opener} type="button" variant="outline" onClick={() => {
+            setOpen(true);
+            again();
+          }}>
           Send GRID to my wallet
         </Button>
       )}
@@ -214,8 +264,7 @@ function Form({
   workspace: string;
   wallet: PayoutWallet;
   now: Sending;
-  /** The ids of the presses without an answer, by workspace and amount. */
-  pressed: Map<string, string>;
+  pressed: Presses;
   onSent: (sent: Send) => void;
   /** What he can send may be another amount now, or his press has arrived after all. */
   onOther: () => void;
@@ -259,13 +308,12 @@ function Form({
     }
     // Another amount is another transfer.
     const press = `${workspace} ${amount}`;
-    const id = pressed.get(press) ?? crypto.randomUUID();
-    pressed.set(press, id);
+    const id = pressed.id(press);
     setBusy(true);
     setError("");
     try {
       const sent = await browserApi().post<Send>(PATH, { id, workspace_id: workspace, amount, wallet: wallet.id });
-      pressed.delete(press);
+      pressed.over(press);
       onSent(sent);
     } catch (err) {
       setBusy(false);
@@ -273,7 +321,7 @@ function Form({
         setError("There is no answer right now. Press the button once more: it is sent only once.");
       } else {
         // The ledger has looked for this id and refused it. Anybody else on the way knows nothing of it.
-        if (REFUSED.has(err.code)) pressed.delete(press);
+        if (REFUSED.has(err.code)) pressed.over(press);
         setError(REFUSED.get(err.code) ?? inPlainWords(err));
       }
       onOther();

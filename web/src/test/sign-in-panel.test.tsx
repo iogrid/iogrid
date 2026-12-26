@@ -62,6 +62,25 @@ describe("SignInPanel", () => {
     expect(screen.getByText(/Sign in with Google or email — your role/)).toBeInTheDocument();
   });
 
+  it("has Google and Apple above the form, each only when it works", () => {
+    const { rerender } = render(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} />);
+    expect(screen.queryByRole("button", { name: "Continue with Apple" })).not.toBeInTheDocument();
+    rerender(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} signInWithApple={noop} appleEnabled />);
+    const form = screen.getByLabelText("Email");
+    for (const name of ["Continue with Google", "Continue with Apple"]) {
+      const button = screen.getByRole("button", { name });
+      expect(form.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    }
+    expect(screen.getByText(/Sign in with Google or Apple or email — your role/)).toBeInTheDocument();
+  });
+
+  it("does not show what somebody can do otherwise as an error", () => {
+    const { rerender } = render(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} message="Do this." />);
+    expect(screen.getByRole("alert").className).toContain("destructive");
+    rerender(<SignInPanel signInWithGoogle={noop} signInWithEmail={noop} message="Do this." calm />);
+    expect(screen.getByRole("alert").className).not.toContain("destructive");
+  });
+
   it("shows the button of the organization, and only the ways that work", () => {
     render(
       <SignInPanel

@@ -37,7 +37,7 @@ const files = "com.android.documentsui"
 // Questions to Android: who would open?
 const (
 	icons    = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
-	homes    = "-a android.intent.action.MAIN -c android.intent.category.HOME"
+	homes    = "--query-flags 0xC0000 -a android.intent.action.MAIN -c android.intent.category.HOME" // also those that begin only when the lock is open
 	settings = "-a android.settings.SETTINGS"
 	page     = "-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.org/"
 	dials    = "-a android.intent.action.DIAL -d tel:1"

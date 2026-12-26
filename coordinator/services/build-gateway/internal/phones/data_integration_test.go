@@ -554,6 +554,24 @@ func TestData_TooMuchKept(t *testing.T) {
 	e.opened(second, base, Choice{})
 }
 
+// A customer who has filled his share opens no phone, although there is much room, and nobody else notices it.
+func TestData_AShareForEachCustomer(t *testing.T) {
+	e := newEnv(t)
+	e.most, e.share, e.places = 8000, 1000, 5
+	base := e.serve(e.pod())
+	p, second := e.android(), e.android()
+	m := e.opened(p, base, Choice{})
+	m.save(1, strings.Repeat("a", 501)).must(t, "more than half of a share", 413, "too_large")
+	m.save(1, strings.Repeat("a", 500)).must(t, "save", 200, "")
+	m.save(2, strings.Repeat("b", 500)).must(t, "save", 200, "")
+	_, _, err := e.pod().Open(bg, ours, second.ID, Choice{})
+	refused(t, "another phone", err, ErrMuchKept)
+	other := e.make(theirs, e.built(builds.PlatformAndroid, theirs), NewPhone{})
+	if _, _, err := e.pod().Open(bg, theirs, other.ID, Choice{}); err != nil {
+		t.Errorf("another customer: %v", err)
+	}
+}
+
 // Three phones of a workspace are saved at a time, so that others get a place, too.
 func TestData_ManySavesAtATime(t *testing.T) {
 	e := newEnv(t)

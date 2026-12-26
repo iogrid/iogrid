@@ -297,6 +297,8 @@ func TestWhole_AppsThatDoNotFit(t *testing.T) {
 	}
 
 	size := e.get(p).Apps[0].Bytes
+	e.appsMost = size / 2
+	p = e.added(p, "shop.apk", string(apktest.Shop.Unsigned(apktest.File{Name: "assets/new", Content: []byte("y")}))) // one app alone may be as large as ever
 	e.appsMost = size + 100
 	_, err = e.add(p, "cinema.apk", apkOf("Cinema", "1"))
 	stays("too large", err, "apps_too_large")
@@ -355,15 +357,97 @@ func TestWhole_AnAppThatCannotBeKept(t *testing.T) {
 	if err := e.pod().Sweep(bg); err != nil || !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) || !e.keptUntil(p.Apps[1].BuildID) {
 		t.Errorf("the sweep does not make up for it: %v", err)
 	}
-	// The file of one app is gone: the phone goes on with the other.
-	e.sql(`UPDATE build_gateway_builds SET job = jsonb_set(job, '{purged_at}', to_jsonb(now())) WHERE id = $1`, p.Apps[1].BuildID)
+}
+
+// lost is a build whose files are not there any more.
+func (e *env) lost(build string) {
+	e.t.Helper()
+	e.sql(`UPDATE build_gateway_builds SET job = jsonb_set(jsonb_set(job, '{purged_at}', to_jsonb(now())), '{artifacts}', '[]') WHERE id = $1`, build)
+}
+
+// The file of one app is gone. Nothing takes it off the list, or the next opening would delete what is saved of it. The phone does
+// not open, says why, and its card names the app: its owner adds it again, or takes it off himself.
+func TestWhole_AFileThatIsGone(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	p := e.android()
+	p = e.added(p, "cinema.apk", apkOf("Cinema", "1"))
+	e.closed(p, base, "what was done in both")
+	cinema := p.Apps[1]
+	e.lost(cinema.BuildID)
+	named := func(what string, want ...string) {
+		t.Helper()
+		var missing []string
+		now := e.get(p)
+		for _, a := range now.Apps {
+			if a.NotInstalled {
+				missing = append(missing, a.App)
+			}
+		}
+		if !slices.Equal(names(now), want) || !slices.Equal(missing, []string{"Cinema"}) {
+			t.Errorf("%s: %v, and missing are %v", what, names(now), missing)
+		}
+	}
+	d := e.open(p)
+	e.come(d)
+	e.round(d)
+	e.eventually("the end of the opening", func() bool {
+		return one[bool](e, `SELECT status = 'ended' FROM build_gateway_demos WHERE id = $1`, d.ID)
+	})
+	if why := one[string](e, `SELECT reason FROM build_gateway_demos WHERE id = $1`, d.ID); why != "app_gone" {
+		t.Errorf("it ended with %q", why)
+	}
+	if n := one[int](e, `SELECT count(*)::int FROM build_gateway_demos WHERE id = $1 AND order_id IS NOT NULL`, d.ID); n != 0 {
+		t.Error("a Mac was asked for it")
+	}
+	named("after the opening", "Shop", "Cinema")
+	e.added(p, "chess.apk", apkOf("Chess", "1"))
+	named("after another app", "Shop", "Cinema", "Chess")
 	e.sql(`UPDATE build_gateway_phones SET app_kept = FALSE, created_at = now() - interval '2 minutes'`)
-	if err := e.pod().Sweep(bg); err != nil {
-		t.Error(err)
+	e.sweep()
+	named("after the sweep", "Shop", "Cinema", "Chess")
+
+	now := e.added(p, "cinema.apk", apkOf("Cinema", "2"))
+	if now.Apps[1].ID != cinema.ID || now.Apps[1].NotInstalled {
+		t.Errorf("%+v", now.Apps[1])
 	}
-	if now := e.get(p); !slices.Equal(names(now), []string{"Shop"}) {
-		t.Errorf("%v", names(now))
+	m := e.opened(p, base, Choice{})
+	if _, files := e.sent(m.demo); len(files) != 5 {
+		t.Errorf("it opens with %d files", len(files))
 	}
+}
+
+// An app that nobody can name is the only one of its phone. The order could name just the other one, and the first would lose its data.
+func TestWhole_AnAppWithoutAName(t *testing.T) {
+	e := newEnv(t)
+	for i, platform := range []string{builds.PlatformAndroid, builds.PlatformIOS} {
+		p := e.make(ours, e.built(platform, ours), NewPhone{})
+		e.sql(`TRUNCATE build_gateway_demo_link_apps`)
+		e.lost(p.BuildID)
+		add := func(what string) {
+			t.Helper()
+			_, err := e.add(p, []string{"cinema.apk", "Cinema.zip"}[i], []string{apkOf("Cinema", "1"), iosNamed("Cinema", "com.example.cinema")}[i])
+			e.refusedAs(err, "app_without_name")
+			if now := e.get(p); len(now.Apps) != 1 {
+				t.Errorf("%s, %s: %v", platform, what, names(now))
+			}
+		}
+		add("before it has its list")
+		if err := e.demos().Round(bg); err != nil {
+			t.Fatal(err)
+		}
+		if !one[bool](e, `SELECT app_id = '' FROM build_gateway_demo_link_apps a JOIN build_gateway_phones p USING (link_id) WHERE p.id = $1`, p.ID) {
+			t.Fatal("it has a name")
+		}
+		add("with its list")
+	}
+	// Its file is there, and has no name in it.
+	sent, err := e.send(ours, "Nameless.zip", iosNamed("Nameless", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.add(e.make(ours, sent.BuildID, NewPhone{}), "Cinema.zip", iosNamed("Cinema", "com.example.cinema"))
+	e.refusedAs(err, "app_without_name")
 }
 
 // What the machine says of the apps at the end.

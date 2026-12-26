@@ -21,6 +21,8 @@ type ofOwner interface {
 	names() (keeper, second string)          // the names of the two apps, for Android or iOS
 	atHome() bool                            // the home screen is in front, and nothing else
 	icon(v *visit) (x, y float64, err error) // where the first app is on the glass, after what a finger has to do for that
+	shot(name string)                        // a picture of the glass, for somebody to look at
+	inView() []string                        // his apps that he sees without any touch
 	lays(what string) error                  // a setting of the phone itself that the owner changes
 	lies() string                            // and what it is now
 	removes(app string) error                // as the owner does on the phone
@@ -100,6 +102,7 @@ func (v *visit) entered(o ofOwner) bool {
 		}
 		v.press(x, y)
 		if soon(20*time.Second, func() bool { return len(found(v.says())) > 0 }) {
+			o.shot("the-app-in-front") // as he has it: no way back to an app that he has not opened
 			return true
 		}
 	}
@@ -129,6 +132,7 @@ func (t *trial) runWhole(o ofOwner) error {
 	defer t.anew()
 	first, other := o.names()
 	keeper, second := wanted{t.app("keeper"), first, "Keeper"}, wanted{t.app("second"), other, "Second"}
+	var unlocks func(*visit) // what he does until he is at his home screen
 	// opens is one opening in a machine as new, up to the home screen.
 	opens := func(all ...wanted) (*visit, error) {
 		t.anew()
@@ -142,6 +146,9 @@ func (t *trial) runWhole(o ofOwner) error {
 		if err := v.ready(); err != nil {
 			return nil, err
 		}
+		if unlocks != nil {
+			unlocks(v)
+		}
 		if len(all) > 0 {
 			want := []string{first}
 			for _, one := range all[1:] {
@@ -152,6 +159,9 @@ func (t *trial) runWhole(o ofOwner) error {
 			t.verdict(slices.Equal(v.buttons(), o.buttons()), "the page hears of the buttons %q", v.buttons())
 			t.verdict(o.atHome() && len(found(v.says())) == 0, "it begins at its home screen, and no app opens by itself")
 			t.verdict(slices.Equal(has, want), "it has the apps %q", has)
+			var sees []string
+			t.verdict(soon(15*time.Second, func() bool { sees = o.inView(); return slices.Equal(sees, want) }), "he sees them on the first page of his home screen: %q", sees)
+			o.shot("the-first-page")
 		}
 		return v, nil
 	}
@@ -266,5 +276,60 @@ func (t *trial) runWhole(o ofOwner) error {
 		return err
 	}
 	finds(v, "the app finds all again", "touches", touches, "left", touches)
-	return v.close()
+	if err := v.close(); err != nil {
+		return err
+	}
+
+	// What he can switch in the settings, and then opens his phone again.
+	switches, ok := o.(interface{ switches() []oneSwitch })
+	if !ok {
+		return nil
+	}
+	for i, one := range switches.switches() {
+		fmt.Printf("--- %d. %s\n", 8+i, one.what)
+		if v, err = opens(keeper); err != nil {
+			return err
+		}
+		if err := one.does(t); err != nil {
+			t.verdict(false, "%s: %v", one.what, err)
+		}
+		time.Sleep(5 * time.Second)
+		if err := v.close(); err != nil {
+			v.say("the phone has ended by itself: %v", err)
+		}
+		unlocks = one.first
+		v, err = opens(keeper)
+		unlocks = nil
+		if err != nil {
+			t.verdict(false, "his phone opens after that: %v", err)
+			if one.last {
+				return nil
+			}
+			t.fresh() // so that the next one is tried all the same, in a new phone
+			touches = "0"
+			continue
+		}
+		t.verdict(true, "his phone opens after that")
+		if one.is != nil {
+			fmt.Println("  the phone says of it now:", one.is())
+		}
+		if one.last { // whatever became of the data, the phone has to go on
+			fmt.Println("  the app has found", v.entered(o), found(v.says()))
+		} else {
+			finds(v, "the app finds all again", "touches", touches, "left", touches)
+		}
+		if err := v.close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// oneSwitch is one thing in the settings that could shut the phone.
+type oneSwitch struct {
+	what  string
+	does  func(*trial) error
+	first func(*visit) // what he has to do in the next opening before he is at his home screen
+	is    func() string
+	last  bool // his data may be gone with it
 }

@@ -260,11 +260,14 @@ func (s *Service) promote(ctx context.Context) error {
 		ctx, cancelEnd := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancelEnd()
 		var no *credit.Refusal
+		var gone goneApp
 		unpaid := errors.As(err, &no)
 		if unpaid && no.Code != credit.TryLater {
 			err = s.end(ctx, c.id, NoCredit)
 		} else if errors.Is(err, builds.ErrTooMuchStored) {
 			err = s.end(ctx, c.id, NoRoom)
+		} else if errors.As(err, &gone) {
+			err = errors.Join(s.missing(ctx, gone.id), s.end(ctx, c.id, AppGone))
 		} else if final(err) {
 			err = s.end(ctx, c.id, StartFailed)
 		} else {

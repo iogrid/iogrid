@@ -38,7 +38,7 @@ export function Wallet({
       <p className="mt-1 text-muted-foreground">
         {wallet
           ? `Your ${wallet.ping ? "Ping " : ""}wallet that ends in ${lastFour(wallet.address)} is connected.${
-              wallet.usable ? "" : ` From ${formatWhen(wallet.usable_at)} on tokens can be sent to it.`
+              wallet.usable ? "" : ` For your safety a new wallet waits a little: from ${formatWhen(wallet.usable_at)} on tokens can be sent to it.`
             } Nothing can be taken from it.`
           : "Your tokens are kept for you here. If you have Ping, you can connect its wallet too."}
       </p>

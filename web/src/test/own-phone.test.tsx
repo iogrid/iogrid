@@ -226,7 +226,14 @@ describe("the page of a phone", () => {
       await say({ t: "demo", ...demo });
       await say({ t: "state", state: "installing" });
       expect(screen.getAllByText("Your apps are being installed.")[0]).toBeInTheDocument();
+      await say({ t: "state", state: "launching" });
+      expect(screen.getAllByText("Your phone is opening.")[0], "no app opens by itself").toBeInTheDocument();
+      expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["In line: done", "Fresh machine: done", "Phone starts: done", "Apps install: done", "Phone opens"]);
       await picture(HERS);
+      expect(screen.getAllByText("Your phone is opening."), "over the picture, and for a screen reader").toHaveLength(2);
+      await say({ t: "state", state: "running" });
+      expect(screen.queryByText("Your phone is opening.")).toBeNull();
+      expect(screen.getByText("For Ada is running.")).toBeInTheDocument();
       expect(screen.getByRole("application", { name: "Screen of For Ada" })).toBeVisible();
       expect(document.title).toMatch(/^For Ada is ready/);
       expect(document.body).not.toHaveTextContent("Shop");
@@ -266,6 +273,10 @@ describe("the page of a phone", () => {
       expect(Socket.all.at(-1)!.sent.at(-1)).toMatchObject({ t: "link", id: 1, link: "example://connect" });
       await say({ t: "link", id: 1, is: "not_of_this_app" });
       expect(screen.getByText(/^No app on this phone opens this link\./)).toBeVisible();
+      await press("Change the link");
+      await press("Open the link");
+      await say({ t: "link", id: 2, is: "failed" });
+      expect(screen.getByText("The phone could not open the link. If it is locked, unlock it first. Then please try it again.")).toBeVisible();
     });
 
     it("gets no press while it cannot be reached", async () => {
@@ -519,6 +530,7 @@ describe("the page of a phone", () => {
     ["device_lost", "The machine stopped responding.", false],
     ["start_failed", "The app did not start.", false],
     ["no_room", "There is no room to open it.", false],
+    ["app_gone", "One of its apps is missing.", false],
     ["no_machine", "No machine was free.", false],
     ["a_new_word", "Your phone has stopped.", false],
   ])("says why it has stopped: %s", async (reason, title, buys) => {
@@ -531,7 +543,9 @@ describe("the page of a phone", () => {
     const link = screen.queryByRole("link", { name: "Buy tokens" });
     if (buys) expect(link).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
     else expect(link).toBeNull();
-    expect(screen.getByRole("button", { name: "Open again" })).toBeEnabled();
+    // With a missing app it would end the same way again: first he has to do something on its card.
+    if (reason === "app_gone") expect(screen.queryByRole("button", { name: "Open again" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Open again" })).toBeEnabled();
     await press("Close this window");
     expect(closed).toHaveBeenCalledOnce();
   });

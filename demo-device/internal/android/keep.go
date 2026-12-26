@@ -57,7 +57,7 @@ func (p *Phone) TakeInUse(ctx context.Context, file string, most int64) (keep.He
 }
 
 func (p *Phone) take(ctx context.Context, folder, file string, most int64) (keep.Head, error) {
-	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer, Apps: p.Listed}
+	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer, Apps: p.Listed, Placed: p.Placed}
 	about, err := json.Marshal(head)
 	if err != nil {
 		return head, err

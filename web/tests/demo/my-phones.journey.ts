@@ -580,7 +580,7 @@ test("the card says what is lost, and why", async () => {
   his.phones.push({ ...paused, id: id(2), name: "Full", trouble: "too_large" });
   await his.page.reload();
   await expect(card(his.page)).toContainText(`It opens as it was ${when(data.saved_at)}. Anything you did after that is lost: the machine stopped before it could save it.`);
-  await expect(card(his.page, "Full")).toContainText("there is more in it than we can save. Delete large files in it, such as downloads.");
+  await expect(card(his.page, "Full")).toContainText("there is more in it than we can save, and its app counts too. Delete large files in it, such as downloads.");
   await accessible(his.page, "what is lost");
   await keep(his.page, "mobile-17-lost");
   await his.end();

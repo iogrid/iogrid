@@ -3,10 +3,10 @@ import { redirect } from "next/navigation";
 
 import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
-import { googleSignInEnabled } from "@/lib/google-oauth";
 import { siteUrl } from "@/lib/hosts";
 import { landing, START } from "@/lib/landing";
 import { organizationButton } from "@/lib/organization";
+import { signInKeys } from "@/lib/sign-in-keys";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { PortalShell } from "@/components/layout/portal-shell";
@@ -22,7 +22,7 @@ export const metadata = { title: "Account — iogrid" };
  * /account — gateway for the identity surface.
  *
  *   - Unauthenticated: render the sign-in panel (the organization's issuer,
- *     Google OAuth, magic link).
+ *     Google, Apple, a code or a link by mail).
  *   - Authenticated: render the profile card + section nav.
  *
  * NextAuth v5's `auth()` works inside a Server Component, so the
@@ -43,6 +43,10 @@ export default async function AccountPage({
       "use server";
       await signIn("google", { redirectTo: next });
     }
+    async function signInWithApple() {
+      "use server";
+      await signIn("apple", { redirectTo: next });
+    }
     async function signInWithOrganization() {
       "use server";
       await signIn("organization", { redirectTo: next });
@@ -57,6 +61,7 @@ export default async function AccountPage({
       redirect(url as Route);
     }
     const organization = organizationButton();
+    const keys = await signInKeys();
     const invitedOnly = isClosed();
     const byCode = await signsInByCode();
     const waiting = byCode ? await asked() : undefined;
@@ -68,8 +73,11 @@ export default async function AccountPage({
         message={
           (invitedOnly ? closedMessage(error) : undefined) ?? signInMessage(error)
         }
+        calm={error === "HiddenAddress" || error === "AddressNotAtGoogle"}
         invitedOnly={invitedOnly}
-        googleEnabled={googleSignInEnabled()}
+        googleEnabled={!!keys.google}
+        signInWithApple={signInWithApple}
+        appleEnabled={!!keys.apple}
         organization={organization}
         signInWithOrganization={signInWithOrganization}
         code={

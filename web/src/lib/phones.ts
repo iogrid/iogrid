@@ -223,10 +223,11 @@ const REFUSED: Record<string, string> = {
   too_many_phones: "You have too many phones. Delete one first.",
   owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
   wrong_name: "A name has 1 to 60 characters.",
-  app_gone: "The app of this phone is not there any more. Make a new phone with it.",
+  app_gone: "This app is not here any more: the files of a build go 3 days after its end. Choose another one, or send its file.",
+  app_without_name: "The app of this phone does not say what it is called, so no other one can be beside it. Make a new phone for this app.",
   other_phone: "This app is for the other kind of phone. An iPhone takes apps for the iPhone, an Android phone those for Android.",
   too_many_apps: "This phone is full: it can have 20 apps. Remove one first.",
-  apps_too_large: "This phone is full: its apps can have 600 MB together. Remove one first.",
+  apps_too_large: "This phone is full: together its apps can have 150 MB. Remove one first, or make a new phone for this app.",
   last_app: "It is the only app of this phone. Add another one first, or delete the phone.",
   no_such_app: "This app is not on the phone any more.",
   phone_deleted: "This phone is deleted. Bring it back first.",
@@ -266,6 +267,11 @@ const STOPPED: Record<string, Words> = {
   device_lost: say("The machine stopped responding.", "We lost contact with the machine that had your phone. That was not your fault. Please open it again."),
   start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
   no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
+  app_gone: say(
+    "One of its apps is missing.",
+    "We do not have its file any more, so your phone did not start. It cost you nothing. Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone.",
+    false,
+  ),
   no_machine: say("No machine was free.", "All our machines were busy for a long time. It cost you nothing. Please try again later."),
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
@@ -314,14 +320,17 @@ export function saved(phone: Phone): string | undefined {
   if (trouble === "other_system") return "The machine did not fit what is saved in it. Nothing is lost. Please try again later.";
   if (trouble) {
     const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did in it is lost";
-    return `${lost}: ${NOT_SAVED[trouble] ?? "it could not be saved. That was our fault."}`;
+    return `${lost}: ${trouble === "too_large" ? tooLarge(phone) : trouble === "cut_off" ? "the machine stopped before it could save it." : "it could not be saved. That was our fault."}`;
   }
   return at ? `Saved ${at}. It opens as you left it.` : "What you do in it is saved.";
 }
-const NOT_SAVED: Record<string, string> = {
-  cut_off: "the machine stopped before it could save it.",
-  too_large: "there is more in it than we can save. Delete large files in it, such as downloads.",
-};
+/** An Android phone is saved with its apps, an iPhone without them. */
+function tooLarge({ platform, apps = [] }: Phone): string {
+  const large = "elete large files in it, such as downloads.";
+  if (platform !== "android") return `there is more in it than we can save. D${large}`;
+  if (apps.length < 2) return `there is more in it than we can save, and its app counts too. D${large}`;
+  return `there is more in it than we can save, and its apps count too. Remove one that you do not need, or d${large}`;
+}
 
 /** To the owner of a phone. */
 export const OWNER: Voice = {
@@ -332,6 +341,8 @@ export const OWNER: Voice = {
   start: "Start of the phone",
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
+  opens: "Your phone is opening.",
+  steps: { open: "Phone opens" },
   because: { no_credit: "your tokens are nearly used up" },
   cut: "No connection. Your phone goes on and uses tokens.",
   ending: {
@@ -357,7 +368,7 @@ export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
-  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed." };
+  const its = (phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } };
   if (phone.stays)
     return {
       ...OWNER,

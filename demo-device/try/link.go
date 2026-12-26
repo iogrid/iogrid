@@ -25,6 +25,7 @@ type opened struct {
 	Sign     bool    `json:"sign"`                // our sign was over the app then
 	Arrived  float64 `json:"arrived_ms"`
 	Exactly  bool    `json:"exactly"`
+	Differs  string  `json:"differs,omitempty"` // where, and how long is what the app got
 	Away     bool    `json:"away"`
 }
 
@@ -32,6 +33,14 @@ type opened struct {
 func (v *visitor) link() (any, error) {
 	answers := map[string]opened{}
 	begin := ourLinks + "://connect?to=a"
+	// Every place in a long one says where it is, so that one sees which part is missing.
+	long := func(n int) string {
+		link := begin + "&ask="
+		for i := 0; len(link) < n; i++ {
+			link += fmt.Sprintf("%04d.", i)
+		}
+		return link[:n]
+	}
 	for i, one := range []struct {
 		name, link string
 		ended      bool // the app is not there any more
@@ -39,7 +48,7 @@ func (v *visitor) link() (any, error) {
 		{"the first link", begin + "&ask=b", false},
 		{"the same once more", begin + "&ask=b", false},
 		{"marks of a shell", begin + "&ask=b;$(id)'*!#(end)", false},
-		{"2,048 letters", begin + "&ask=" + strings.Repeat("x", 2048-len(begin+"&ask=")), false},
+		{"2,047 letters", long(2047), false},
 		{"an app that has ended", begin + "&ask=c", true},
 	} {
 		if one.ended {
@@ -55,12 +64,15 @@ func (v *visitor) link() (any, error) {
 		if o.Is == "opened" && o.Arrived == 0 {
 			v.whatIOSDid(shot)
 		}
-		v.verdict(o.Is == "opened" && o.Exactly, "%s: %s after %.0f ms, iOS asks: %v, in the app after %.0f ms, as it is: %v (LOOK: %s.png)", one.name, o.Is, o.Answered, o.Asked, o.Arrived, o.Exactly, shot)
+		v.verdict(o.Is == "opened" && o.Exactly, "%s: %s after %.0f ms, iOS asks: %v, in the app after %.0f ms, as it is: %v %s (LOOK: %s.png)", one.name, o.Is, o.Answered, o.Asked, o.Arrived, o.Exactly, o.Differs, shot)
 		if o.Asked {
 			// simctl does not wait for his answer, so his taps do not wait for it (measured: 0.2 s).
 			v.verdict(o.Arrived > 0 && !o.Sign, "%s: he can answer what iOS asks: it is in the app: %v, the button is at %.3f of the height, our sign lies over it: %v; the device had answered before he did: %v", one.name, o.Arrived > 0, o.Button, o.Sign, o.Answered < o.Tapped)
 		}
 	}
+	o := v.opens(50, long(2048), "link-too-long") // iOS would cut it
+	answers["2,048 letters"] = o
+	v.verdict(o.Is == "failed" && o.Arrived == 0, "2,048 letters: %q, and nothing of it in the app: %v", o.Is, o.Arrived == 0)
 	for i, link := range []string{"maps://?q=a", "tel:5550100", "prefs:root=General", "nobody-has-this://a", "https://example.org/"} {
 		shot := fmt.Sprintf("link-of-another-%d", i+1)
 		o := v.opens(100+i, link, shot)
@@ -106,7 +118,7 @@ func (v *visitor) opens(id int, link, shot string) (o opened) {
 	e, ok := v.hears(at, "link", 4*time.Second)
 	v.shot(shot)
 	o.Sign = v.isSign(shot)
-	if !ok && o.Is != "not_of_this_app" {
+	if !ok && o.Is != "not_of_this_app" && o.Is != "failed" {
 		o.Asked = len(v.events(at, "covered")) > 0
 		for _, y := range openAt {
 			o.Tapped = math.Round(ms(v.tap(add[0], y).Sub(at)))
@@ -120,7 +132,13 @@ func (v *visitor) opens(id int, link, shot string) (o opened) {
 	if ok {
 		var got string
 		_ = json.Unmarshal(e.V, &got)
-		o.Arrived, o.Exactly = math.Round(ms(e.time().Sub(at))), got == link
+		if o.Arrived, o.Exactly = math.Round(ms(e.time().Sub(at))), got == link; !o.Exactly {
+			same := 0
+			for same < len(got) && same < len(link) && got[same] == link[same] {
+				same++
+			}
+			o.Differs = fmt.Sprintf("sent %d letters, got %d, the same up to %d: sent %.20q, got %.20q", len(link), len(got), same, link[same:], got[same:])
+		}
 	}
 	v.until(20*time.Second, answer)
 	o.Away = len(v.events(at, "away")) > 0

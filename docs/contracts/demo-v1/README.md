@@ -259,6 +259,8 @@ locked to its app.
   on a real iPhone, and one from the upper edge brings iOS's messages or switches. So the page gives the edges of the picture to the phone.
 - `state` is `running` when the home screen is there with all apps. No app opens by itself, and `app_stopped` never comes: when an app ends, the home screen
   is there. `restart` is about one app, so nothing happens, and the answer is `running`.
+- When its owner has set a screen lock (Android), the phone opens at that lock, and `state` is `running` there, too: he sees it and can touch it. Nothing of
+  his begins before he has unlocked it, so a link gets `failed` until then.
 
 A page or a relay that does not know `buttons` has no Home button; the finger from the lower edge works.
 

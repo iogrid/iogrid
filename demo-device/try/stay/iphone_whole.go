@@ -77,6 +77,33 @@ func (p *iPhone) atHome() bool {
 	return err == nil && len(front) == 0
 }
 
+// pages are iOS's list of its icons.
+func (p *iPhone) pages() ([][]any, string, error) {
+	said, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-convert", "json", "-o", "-", filepath.Join(p.data, "Library/SpringBoard/IconState.plist"))
+	if err != nil {
+		return nil, said, err
+	}
+	var state struct {
+		Pages [][]any `json:"iconLists"`
+	}
+	err = json.Unmarshal([]byte(said), &state)
+	return state.Pages, said, err
+}
+
+func (p *iPhone) inView() (all []string) {
+	pages, _, err := p.pages()
+	if err != nil || len(pages) == 0 {
+		return nil
+	}
+	first, second := p.names()
+	for _, app := range []string{first, second} {
+		if slices.Contains(pages[0], any(app)) {
+			all = append(all, app)
+		}
+	}
+	return all
+}
+
 // icon looks where iOS has put the app: how many pages to the side, and where on that page. The home screen is in front.
 func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 	v.send(`{"t":"button","name":"home"}`) // on the home screen it leads to the first page
@@ -84,16 +111,11 @@ func (p *iPhone) icon(v *visit) (x, y float64, err error) {
 	page, place := -1, 0
 	var said string
 	soon(15*time.Second, func() bool {
-		if said, err = command.Run(context.Background(), 10*time.Second, "", "plutil", "-convert", "json", "-o", "-", filepath.Join(p.data, "Library/SpringBoard/IconState.plist")); err != nil {
+		var pages [][]any
+		if pages, said, err = p.pages(); err != nil {
 			return false
 		}
-		var state struct {
-			Pages [][]any `json:"iconLists"`
-		}
-		if err = json.Unmarshal([]byte(said), &state); err != nil {
-			return false
-		}
-		for i, one := range state.Pages {
+		for i, one := range pages {
 			if at := slices.Index(one, any(keeperID)); at >= 0 {
 				page, place = i, at
 			}

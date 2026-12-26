@@ -63,6 +63,7 @@ type env struct {
 	real    s3artifact.Storage   // in its place
 	dataKey string
 	most    int64    // of the data of all phones
+	share   int64    // of one workspace
 	kept    []string // the platforms whose data is kept
 }
 
@@ -125,7 +126,7 @@ func (e *env) podWith(d Demos, secret string) *Service {
 		if e.real != nil {
 			store = e.real
 		}
-		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most}
+		o.Data = &Data{Storage: store, Secret: e.dataKey, URL: "https://builds.example/", Platforms: e.kept, Most: e.most, Share: e.share}
 	}
 	if !e.free {
 		o.Ledger = e.credit
@@ -170,7 +171,7 @@ func one[T any](e *env, query string, args ...any) (v T) {
 func iosApp() string {
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
-	for name, text := range map[string]string{"Shop.app/Info.plist": "<plist><array><string>iPhoneSimulator</string></array></plist>", "Shop.app/Shop": strings.Repeat("code", 5000)} {
+	for name, text := range map[string]string{"Shop.app/Info.plist": "<plist><dict><key>CFBundleIdentifier</key><string>com.example.shop</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array></dict></plist>", "Shop.app/Shop": strings.Repeat("code", 5000)} {
 		w, _ := z.Create(name)
 		_, _ = io.WriteString(w, text)
 	}
@@ -734,7 +735,7 @@ type failing struct {
 	why error
 }
 
-func (f failing) KeepApps(context.Context, string, demos.Also) error { return f.why }
+func (f failing) KeepApps(context.Context, string) error { return f.why }
 
 // The app cannot be kept: then there is no phone that would be broken tomorrow.
 func TestMake_WithoutItsApp(t *testing.T) {

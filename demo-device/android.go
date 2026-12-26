@@ -188,12 +188,21 @@ func (r *robot) brings(ctx context.Context) error {
 	for _, app := range r.before {
 		if !r.whole.has(app) && slices.Contains(is, app) {
 			r.log("%s is not in the order any more: it goes, with its data", app)
-			if err := r.phone.Remove(ctx, app); err != nil {
-				return err
+			if err := r.phone.Remove(ctx, app); ctx.Err() != nil {
+				return ctx.Err()
+			} else if err != nil { // as one that he has made an administrator of the phone. The next opening tries again
+				r.log("%s does not go: %v", app, err)
+				r.phone.Listed = append(r.phone.Listed, app)
 			}
 		}
 	}
+	// An app that is in this phone and has got its icon gets no second one: where it is, or that he has taken it away, he has decided himself.
+	r.phone.Placed = slices.DeleteFunc(r.phone.Placed, func(app string) bool { return !r.whole.has(app) || !slices.Contains(is, app) })
+	var icons []string
 	for _, one := range r.whole.apps {
+		if !slices.Contains(r.phone.Placed, one.ID) {
+			icons = append(icons, one.ID)
+		}
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -201,8 +210,19 @@ func (r *robot) brings(ctx context.Context) error {
 			r.whole.refused(one, r.log, err)
 		}
 	}
+	if err := r.phone.Icons(ctx, icons); ctx.Err() != nil {
+		return ctx.Err()
+	} else if err != nil { // they are in the list of all apps
+		r.log("his apps are not on the home screen: %v", err)
+	}
 	r.log("the phone has its apps: %.1f s", time.Since(from).Seconds())
 	r.say(launching)
+	if shut, err := r.phone.Shut(ctx); err != nil {
+		return err
+	} else if shut {
+		r.log("its owner has set a screen lock, and opens it himself")
+		return nil
+	}
 	return r.phone.Home(ctx)
 }
 
@@ -222,7 +242,7 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 		return false, err
 	}
 	from := time.Now()
-	r.phone.Signer, r.before = head.Signer, head.Apps
+	r.phone.Signer, r.phone.Placed, r.before = head.Signer, head.Placed, head.Apps
 	if err := r.phone.Put(ctx, r.kept.file); err != nil {
 		return false, r.kept.because(err)
 	}
@@ -234,13 +254,18 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 // it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
 func (r *robot) off(ctx context.Context) error {
 	if r.whole != nil {
+		if err := r.phone.Reached(ctx); err != nil {
+			r.log("before the last save: %v", err)
+		}
 		if is, err := r.phone.All(ctx); err != nil {
 			r.log("which apps he has removed is not known: %v", err)
 		} else {
 			r.whole.gone(is)
 		}
 	}
-	if err := r.phone.Leave(ctx); err != nil {
+	if shut, err := r.phone.Shut(ctx); err == nil && shut {
+		r.log("its owner has not opened his screen lock, so no app of his has begun")
+	} else if err := r.phone.Leave(ctx); err != nil {
 		r.log("what the app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	err := r.phone.Stop(ctx, true)

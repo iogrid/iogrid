@@ -287,6 +287,7 @@ function Asked({
               </p>
             </>
           )}
+          {link ? <CopyLink link={link} /> : null}
           <p className="mt-3 text-muted-foreground">
             This page goes on by itself.{good_until ? ` The code is good until ${formatWhen(good_until)}.` : ""}
           </p>
@@ -298,6 +299,33 @@ function Asked({
           </Button>
         </>
       )}
+    </div>
+  );
+}
+
+/** For a Ping on one of his phones at ioGrid: a link comes into such a phone only by hand. */
+function CopyLink({ link }: { link: string }) {
+  const [said, setSaid] = React.useState("");
+  const copy = async () => {
+    setSaid("");
+    try {
+      await navigator.clipboard.writeText(link);
+      setSaid("The link is copied.");
+    } catch {
+      setSaid("Your browser did not copy it. Hold the link above, or click it with the right button, and copy it there.");
+    }
+  };
+  return (
+    <div className="mt-3">
+      <p className="text-muted-foreground">
+        Is Ping on one of your phones at ioGrid? Copy the link, then paste it there: “Menu”, “Open a link”.
+      </p>
+      <Button type="button" variant="outline" className="mt-2" onClick={copy}>
+        Copy the link
+      </Button>
+      <p role="status" className="mt-1 text-muted-foreground">
+        {said}
+      </p>
     </div>
   );
 }

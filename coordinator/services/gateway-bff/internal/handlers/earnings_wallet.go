@@ -13,10 +13,10 @@ import (
 // about a change come from the login: a body that names either is refused, like any field that
 // is not listed here.
 
-const signInAgain = "Sign in again first: where your money goes can be changed only in the first five minutes after you signed in."
+const signInAgain = "Sign in again first, with the mail that we send you: where your money goes can be changed only in the first five minutes after that."
 
 // AskForWallet gives the number and the text that the wallet signs. It is the one step that
-// wants a sign-in of the last minutes: a browser that somebody left open cannot begin.
+// wants a sign-in by mail of the last minutes: a browser that somebody left open cannot begin.
 //
 //	POST /api/v1/provide/earnings/wallet/ask {"wallet": "..."}
 func (a *API) AskForWallet(w http.ResponseWriter, r *http.Request) {

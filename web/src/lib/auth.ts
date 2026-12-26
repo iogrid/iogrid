@@ -1,24 +1,31 @@
-import NextAuth from "next-auth";
+import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import Google from "next-auth/providers/google";
 import Nodemailer from "next-auth/providers/nodemailer";
 
 import { authConfig, keepSession } from "@/auth.config";
 import { db } from "@/db/client";
 import { plainAddress } from "@/lib/address";
 import { signInAdapter } from "@/lib/auth-adapter";
+import { authLogger } from "@/lib/auth-logger";
+import { isClosed } from "@/lib/closed";
+import { cookiesForApple, fromApple, googleAndApple, runsMailbox } from "@/lib/google-apple";
 import { addressIsProven, provenPerson } from "@/lib/google-oauth";
 import { signInAtIdentity } from "@/lib/identity";
-import { whileInvited } from "@/lib/invited";
+import { isInvited, whileInvited } from "@/lib/invited";
 import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
 import { CodeRefused, redeemCode } from "@/lib/sign-in-code";
+import { type SignInKeys, signInKeys } from "@/lib/sign-in-keys";
 import { mayMailLink } from "@/lib/sign-in-mail";
 
 /** A code comes by mail as a link does, and proves the same. */
 const asLink = (account?: { provider: string } | null) =>
   account?.provider === "code" ? { provider: "nodemailer" } : account;
+
+/** Google and Apple have an id for the person that never changes. */
+const byAccount = (account?: { provider: string } | null) =>
+  account?.provider === "google" || account?.provider === "apple";
 
 const adapter = db ? withLinks(signInAdapter(db)) : undefined;
 
@@ -42,18 +49,18 @@ const adapter = db ? withLinks(signInAdapter(db)) : undefined;
  * user (`lib/identity.ts`), and its id is the one in the session. The website's
  * own tables only serve NextAuth (links, and one row for each address). While the
  * website is closed, a session is good for an invited person only.
+ *
+ * The configuration is made for each request, because the keys of Google and
+ * Apple may come while the website runs (`lib/sign-in-keys.ts`).
  */
-export const { handlers, signIn, signOut, auth } = NextAuth({
+export const { handlers, signIn, signOut, auth } = NextAuth(async () => configFor(await signInKeys()));
+
+const configFor = (keys: SignInKeys): NextAuthConfig => ({
   ...authConfig,
+  ...cookiesForApple(keys),
   adapter,
   providers: [
-    Google({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      // One person may use both ways to sign in. Safe because `signIn` below
-      // only lets in an address that Google has verified.
-      allowDangerousEmailAccountLinking: true,
-    }),
+    ...googleAndApple(keys),
     ...organizationProviders(),
     Nodemailer({
       server: mailServer(),
@@ -78,29 +85,51 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     ...authConfig.callbacks,
     // NextAuth asks before it makes and mails a link, whichever way somebody
     // asks for one, and then again when somebody signs in.
-    signIn: ({ account, profile, email }) =>
-      email?.verificationRequest
-        ? mayMailLink(account!.providerAccountId, "website")
-        : addressIsProven({ account: asLink(account), profile }),
+    async signIn({ account, profile, email }) {
+      if (email?.verificationRequest) return mayMailLink(account!.providerAccountId, "website");
+      const apple = account?.provider === "apple" ? fromApple(profile) : undefined;
+      const proven = addressIsProven({ account: asLink(account), profile: apple ?? profile });
+      if (proven !== true || !byAccount(account)) return proven;
+      if (!apple && !runsMailbox(profile)) return "/account?error=AddressNotAtGoogle";
+      if (!isClosed()) return true;
+      // After a yes NextAuth writes down who this is, before identity-svc is asked in `jwt`. So
+      // it is asked here too, or we would keep the name of a stranger. A link or a code goes to
+      // the invited only.
+      try {
+        if (await isInvited((apple ?? profile)!.email!.toLowerCase())) return true;
+      } catch (cause) {
+        authLogger.error(new Error("identity-svc does not say who is invited", { cause }));
+        return "/account?error=Configuration"; // as for any other fault of ours
+      }
+      // Nobody can have invited an address that Apple has made up for him, so he hears what helps.
+      return apple?.hidden ? "/account?error=HiddenAddress" : false;
+    },
     async jwt({ token, user, account, profile }) {
       if (!user || !account) return whileInvited(keepSession(token));
-      const google = account.provider === "google";
-      const person = provenPerson({ account: asLink(account), profile, user });
+      const apple = account.provider === "apple" ? fromApple(profile) : undefined;
+      const person = provenPerson({
+        account: asLink(account),
+        // Apple says the name once, so afterwards it is the one that we have.
+        profile: apple ? { ...apple, name: apple.name ?? user.name, picture: user.image } : profile,
+        user,
+      });
       const uid = await signInAtIdentity({
         ...person,
         // An address that the organization's issuer has verified is as good as
         // one proven by a link: the same user, whichever way is used.
-        kind: google ? "google" : "magic_link",
-        subject: google ? account.providerAccountId : undefined,
+        kind: byAccount(account) ? (account.provider as "google" | "apple") : "magic_link",
+        subject: byAccount(account) ? account.providerAccountId : undefined,
         webId: user.id,
       });
+      if (apple?.name && !user.name) await adapter?.updateUser?.({ id: user.id!, name: apple.name });
       return {
         ...token,
         ...person,
         uid,
         idp: "identity-svc",
-        // gateway-bff asks for a new sign-in before money goes another way.
-        signedInAt: new Date().toISOString(),
+        // gateway-bff wants a proof of just now before money goes another way. A mail is one. The
+        // others sign in whoever sits at a browser that is still signed in there.
+        signedInAt: asLink(account)?.provider === "nodemailer" ? new Date().toISOString() : undefined,
       };
     },
   },

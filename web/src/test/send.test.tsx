@@ -75,6 +75,7 @@ const orders = () => post.mock.calls.map(([, body]) => body as { id: string; amo
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   for (const mock of [get, post, moved]) mock.mockReset();
+  sessionStorage.clear();
   now = can();
   get.mockImplementation(async () => now);
   post.mockImplementation(async () => {
@@ -250,11 +251,55 @@ describe("sending GRID to one's own wallet", () => {
     expect(moved).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps quiet about one that ended before he came", async () => {
-    now = can({ last: sent({ state: "arrived", signature: SIGNATURE }) });
+  it("keeps quiet about one that ended long before he came", async () => {
+    now = can({ last: sent({ state: "arrived", signature: SIGNATURE, at: new Date(Date.now() - 16 * 60_000).toISOString() }) });
     await show();
     expect(screen.queryByText(/arrived/)).toBeNull();
     expect(button("Send GRID to my wallet")).toBeVisible();
+  });
+
+  it("is the same transfer after the page was loaded again, and tells of it when it has arrived", async () => {
+    const before = await show();
+    await lost();
+    before.unmount();
+    const next = await show();
+    await lost();
+    const [first, second] = orders();
+    expect(second!.id).toBe(first!.id);
+    next.unmount();
+
+    // It had arrived there after all, and has ended while the page was loaded again.
+    now = can({ most: grid(75), last: sent({ id: first!.id, state: "arrived", signature: SIGNATURE }) });
+    await show();
+    expect(screen.getByText(/arrived in your wallet that ends in hcpb\./)).toBeVisible();
+    await press("Send GRID to my wallet");
+    write("25");
+    await press("Send 25 GRID");
+    expect(orders()[2]!.id, "he has heard of that one, so this is another").not.toBe(first!.id);
+  });
+
+  it("knows what he sent in another tab, before he sends in this one", async () => {
+    await show();
+    now = can({ most: grid(75), last: sent({ state: "arrived", signature: SIGNATURE }) });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await later(0);
+    expect(screen.getByText(/arrived in your wallet that ends in hcpb\./)).toBeVisible();
+    now = can({ most: grid(50), last: sent({ id: "s-2" }) });
+    await press("Send GRID to my wallet");
+    expect(screen.getByText(/on the way to your wallet/)).toBeVisible();
+    expect(screen.queryByRole("textbox"), "one at a time").toBeNull();
+  });
+
+  it("works where the browser keeps nothing", async () => {
+    const none = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    await show();
+    await lost();
+    await press("Send 25 GRID");
+    const [first, second] = orders();
+    expect(second!.id).toBe(first!.id);
+    none.mockRestore();
   });
 
   it("does not know how it ended while there is no answer", async () => {

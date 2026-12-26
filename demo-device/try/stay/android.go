@@ -59,6 +59,7 @@ func adb(args ...string) (string, error) {
 var (
 	resumed = regexp.MustCompile(`ActivityRecord\{\S+ \S+ (\S+)/\S+ [^}]*\}\s+state=RESUMED`)
 	itsIcon = regexp.MustCompile(`text="Keeper"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`)
+	another = regexp.MustCompile(`text="(Probe|Second)"`)
 )
 
 // atHome: Android's own home screen has the glass.
@@ -68,11 +69,50 @@ func (g *green) atHome() bool {
 	return len(all) == 1 && strings.Contains(all[0][1], "launcher")
 }
 
-// icon opens the list of all apps, as a finger that goes up does, and looks where the app is in it.
+func onGlass() (string, error) {
+	return adb("shell", "uiautomator dump /data/local/tmp/glass.xml > /dev/null; cat /data/local/tmp/glass.xml")
+}
+
+func (g *green) inView() (all []string) {
+	first, second := g.names()
+	said, err := onGlass()
+	if err != nil {
+		g.t.say("what is on the glass is not known: %v", err)
+	}
+	if itsIcon.MatchString(said) {
+		all = append(all, first)
+	}
+	if another.MatchString(said) {
+		all = append(all, second)
+	}
+	return all
+}
+
+// shot keeps a picture of the glass.
+func (g *green) shot(name string) {
+	folder := filepath.Join(g.t.results, "pictures")
+	had, _ := os.ReadDir(folder)
+	if err := os.MkdirAll(folder, 0o755); err != nil || len(had) >= 40 {
+		return
+	}
+	const there = "/data/local/tmp/glass.png"
+	_, err := adb("shell", "screencap -p "+there)
+	if err == nil {
+		_, err = adb("pull", there, filepath.Join(folder, fmt.Sprintf("%02d-%s.png", len(had)+1, name)))
+	}
+	if err != nil {
+		g.t.say("no picture: %v", err)
+	}
+}
+
+// icon looks where the app is on the first page of the home screen. When it is not there: in the list of all apps, as a finger that goes up opens it.
 func (g *green) icon(v *visit) (x, y float64, err error) {
-	v.swipes(0.5, 0.75, 0.2)
-	time.Sleep(2 * time.Second)
-	said, err := adb("shell", "uiautomator dump /data/local/tmp/glass.xml > /dev/null; cat /data/local/tmp/glass.xml")
+	said, err := onGlass()
+	if err == nil && !itsIcon.MatchString(said) {
+		v.swipes(0.5, 0.75, 0.2)
+		time.Sleep(2 * time.Second)
+		said, err = onGlass()
+	}
 	if err != nil {
 		return 0, 0, err
 	}
@@ -115,6 +155,77 @@ func (g *green) has() (all []string) {
 	}
 	slices.Sort(all)
 	return all
+}
+
+// inRoot does something in the phone as its root.
+func inRoot(script string) (string, error) {
+	return command.Run(context.Background(), time.Minute, "", "docker", "exec", "iogrid-phone", "/system/bin/sh", "-c", "export PATH=/system/bin\n"+script)
+}
+
+// opensSetting is a page of the settings that an app sends its user to.
+func opensSetting(t *trial, what, order string) {
+	said, err := adb("shell", order)
+	var in string
+	t.verdict(soon(10*time.Second, func() bool {
+		all, _ := adb("shell", "dumpsys activity activities | grep -E ' Hist |^ *state='")
+		if m := resumed.FindStringSubmatch(all); m != nil {
+			in = m[1]
+		}
+		return strings.HasPrefix(in, "com.android.settings")
+	}), "%s opens: %s is in front, %v %.200q", what, in, err, said)
+	(&green{t}).shot("a-page-of-the-settings")
+	_, _ = adb("shell", "input keyevent HOME")
+}
+
+// unlocks opens the lock at which his phone begins.
+func (g *green) unlocks(picture string, opens func(*visit)) func(*visit) {
+	state := func() string { said, _ := adb("shell", "am get-started-user-state 0"); return strings.TrimSpace(said) }
+	return func(v *visit) {
+		v.swipes(0.5, 0.8, 0.2)
+		time.Sleep(2 * time.Second)
+		g.shot(picture)
+		shut := state()
+		opens(v)
+		open := soon(20*time.Second, func() bool { return state() == "RUNNING_UNLOCKED" && g.atHome() })
+		g.t.verdict(shut == "RUNNING_LOCKED" && open, "his phone opens at the lock (%s), and he opens it (%s)", shut, state())
+	}
+}
+
+func (g *green) switches() []oneSwitch {
+	const pin, letters = "1234", "Walk4me"
+	shell := func(order string) func(*trial) error {
+		return func(*trial) error { _, err := adb("shell", order); return err }
+	}
+	is := func(order string) func() string {
+		return func() string { said, err := inRoot(order); return fmt.Sprintf("%.200q %v", said, err) }
+	}
+	return []oneSwitch{
+		{what: "he opens \"All files access\", for all apps and for one, and switches aeroplane mode on", does: func(t *trial) error {
+			first, _ := g.names()
+			opensSetting(t, "All files access", "am start -a android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION")
+			opensSetting(t, "All files access of one app", "am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:"+first)
+			_, err := adb("shell", "cmd connectivity airplane-mode enable")
+			return err
+		}, is: is("cmd connectivity airplane-mode; settings get global airplane_mode_on")},
+		{what: "he switches \"USB debugging\" off", does: shell("settings put global adb_enabled 0"), is: is("settings get global adb_enabled")},
+		{what: "he sets a screen lock with numbers", does: shell("locksettings set-pin " + pin), first: g.unlocks("with-a-screen-lock", func(v *visit) {
+			for _, at := range [][2]float64{{0.22, 0.349}, {0.5, 0.349}, {0.78, 0.349}, {0.22, 0.494}, {0.78, 0.783}} { // 1 2 3 4 and the arrow, measured on a picture
+				v.press(at[0], at[1])
+				time.Sleep(300 * time.Millisecond)
+			}
+		}), is: is("locksettings clear --old " + pin)},
+		{what: "he sets a screen lock with letters, and types them on his computer", does: shell("locksettings set-password " + letters),
+			first: g.unlocks("with-letters", func(v *visit) {
+				v.send(fmt.Sprintf(`{"t":"text","text":%q}`, letters))
+				time.Sleep(time.Second)
+				g.shot("the-letters-are-typed")
+				v.send(`{"t":"key","key":"enter"}`)
+			}), is: is("locksettings clear --old " + letters)},
+		{what: "he erases all data", last: true, does: func(*trial) error {
+			_, err := inRoot("am broadcast -a android.intent.action.FACTORY_RESET -p android --receiver-foreground")
+			return err
+		}},
+	}
 }
 
 // The image of a machine has data of a phone that was started once. A copy of it is laid back for each new machine.

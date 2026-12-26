@@ -143,7 +143,7 @@ export const A_WAIT_ENDS = "If no machine becomes free for a long time, the demo
 const long = (seconds: number) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`);
 
 /** What a visitor at a computer has to do while he waits. */
-export const LEAVE_IT_OPEN = "Leave this open. You can do something else meanwhile: the title changes when the app is ready.";
+export const LEAVE_IT_OPEN = "Leave this open. You can do something else meanwhile: the title changes when it is ready.";
 
 /** And one with a phone. `held`: this page keeps the screen on. */
 export const stayHere = (held: boolean): string =>
@@ -182,4 +182,4 @@ export function timeLeft(seconds: number): string {
 /** Instead of a time that would be made up. */
 export const TAKES_LONGER = "This takes longer than usual";
 /** The server ends a start that brings no picture (`start_failed`). */
-export const TELLS_YOU = "If the app does not start, this page tells you.";
+export const TELLS_YOU = "If it does not start, this page tells you.";

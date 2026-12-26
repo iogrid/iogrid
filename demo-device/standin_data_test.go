@@ -499,7 +499,7 @@ func leaves([]string) error {
 		}
 	}
 	if os.Getenv("STAND_IN_SAFARI") == "app ends" {
-		return errors.Join(all, syscall.Kill(app, syscall.SIGKILL))
+		return errors.Join(all, kills(app))
 	}
 	return errors.Join(all, rests(app))
 }

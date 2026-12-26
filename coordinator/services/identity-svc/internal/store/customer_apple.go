@@ -48,14 +48,17 @@ func (s *Store) FindUserByAppleSubHash(ctx context.Context, q Querier, hash []by
 	return u, nil
 }
 
-// SetUserAppleSubHash binds the hash to an existing user row. Used when
-// an Apple-via-email user signs in after they'd already created a
-// magic-link / Google-bound account that we'd want to auto-merge into.
-// Today we don't auto-merge across Apple (email may be private-relay),
-// but the helper is here for the binding-after-recovery story.
+// SetUserAppleSubHash binds the hash to a user. A deleted account that still has
+// it gives it up: who comes back is a new user.
 func (s *Store) SetUserAppleSubHash(ctx context.Context, q Querier, id uuid.UUID, hash []byte) error {
 	if q == nil {
 		q = s.Pool
+	}
+	if _, err := q.Exec(ctx, `
+		UPDATE users
+		   SET apple_sub_hash = NULL
+		 WHERE apple_sub_hash = $1 AND deleted_at IS NOT NULL`, hash); err != nil {
+		return err
 	}
 	_, err := q.Exec(ctx, `
 		UPDATE users
@@ -63,28 +66,4 @@ func (s *Store) SetUserAppleSubHash(ctx context.Context, q Querier, id uuid.UUID
 		       updated_at = now()
 		 WHERE id = $1`, id, hash)
 	return err
-}
-
-// CreateUserWithAppleSubHash mints a fresh user row populated with the
-// apple_sub_hash column in a single INSERT. The caller is the Apple
-// sign-in completer; it then inserts a companion identifiers row
-// (kind='apple', subject=<raw sub>) so the user can also be looked up
-// by the canonical identifier path used by the account-management UI.
-//
-// roles may be nil (defaults to []). The returned User has ID / created_at
-// / updated_at populated.
-func (s *Store) CreateUserWithAppleSubHash(ctx context.Context, q Querier, u *User, hash []byte) error {
-	if q == nil {
-		q = s.Pool
-	}
-	roles := u.Roles
-	if roles == nil {
-		roles = []string{}
-	}
-	row := q.QueryRow(ctx, `
-		INSERT INTO users (primary_email, display_name, picture_url, roles, apple_sub_hash)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, created_at, updated_at`,
-		u.PrimaryEmail, u.DisplayName, u.PictureURL, roles, hash)
-	return row.Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt)
 }

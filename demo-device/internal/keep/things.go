@@ -107,7 +107,9 @@ func (w *walk) each(ctx context.Context, do func(thing) error) error {
 }
 
 func (w *walk) below(ctx context.Context, folder thing, do func(thing) error) error {
-	if err := do(folder); err != nil {
+	if err := do(folder); err == fs.SkipDir {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	f, err := w.root.OpenFile(folder.path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)

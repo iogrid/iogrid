@@ -46,10 +46,10 @@ import (
 //	                                 hours than it had phones, default 60. A start is free.
 //
 //	BUILD_GATEWAY_PHONES_WHOLE       the platforms on which the phone of its owner has a home screen and as
-//	                                 many apps as he puts on it, such as android,ios; off for none. The
-//	                                 default is android, until the iPhone has passed on a real Mac. On
-//	                                 another one it opens like that of a visitor, with his oldest app.
-//	                                 This is the way back, not an older image.
+//	                                 many apps as he puts on it, such as android,ios. Without a value, or with
+//	                                 off, there is none: a new image alone changes no phone. On another
+//	                                 platform it opens like that of a visitor, with his oldest app. This
+//	                                 is the way back, not an older image.
 //
 // There is no setting for how long a phone runs: it runs until somebody ends it. What a link
 // allows beyond that is up to its maker, see demos.OwnLimits.
@@ -63,8 +63,7 @@ func buildDemos(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, sv
 		}
 		return func(chi.Router) {}, nil
 	}
-	// A whole iPhone has not run on a real Mac yet.
-	whole, err := platformsOf(cmp.Or(strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PHONES_WHOLE")), builds.PlatformAndroid))
+	whole, err := platformsOf(cmp.Or(strings.TrimSpace(os.Getenv("BUILD_GATEWAY_PHONES_WHOLE")), "off"))
 	if err != nil {
 		refuse(logger, "BUILD_GATEWAY_PHONES_WHOLE: "+err.Error())
 	}

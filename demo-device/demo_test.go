@@ -90,6 +90,9 @@ func newWorld(t *testing.T, others ...func(*settings)) *world {
 	log.SetFlags(0)
 	log.SetOutput(w.log)
 	t.Cleanup(func() {
+		if locked := w.demo != nil && w.demo.whole == nil; locked && slices.ContainsFunc(w.calls(), func(c string) bool { return c == "screen: whole" || c == "screen: home" }) {
+			t.Error("a phone that is locked to its app opens its home screen, or iOS's edges")
+		}
 		if t.Failed() {
 			t.Logf("log:\n%s\ncalls:\n%s", w.log, strings.Join(w.calls(), "\n"))
 		}

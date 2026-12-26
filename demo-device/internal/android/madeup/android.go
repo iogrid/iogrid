@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +33,7 @@ var theirs = []struct {
 
 func adb(args []string) error {
 	if args[0] != "-s" {
-		if asks("container") != "" && args[0] == "connect" {
+		if asks("container") != "" && asks("adb is off") == "" && args[0] == "connect" {
 			if err := say("cable", "in"); err != nil {
 				return err
 			}
@@ -39,7 +41,7 @@ func adb(args []string) error {
 		return note("adb %s", strings.Join(args, " "))
 	}
 	args = args[2:]
-	if asks("container") == "" || asks("cable") == "" || asks("stands still") != "" {
+	if asks("container") == "" || asks("cable") == "" || asks("stands still") != "" || asks("adb is off") != "" {
 		return errors.New("adb: device '127.0.0.1:5555' not found")
 	}
 	if !strings.Contains(strings.Join(args, " "), "app_process") {
@@ -53,7 +55,19 @@ func adb(args []string) error {
 	case "install":
 		return install(args[len(args)-1])
 	case "uninstall":
+		if slices.Contains(strings.Fields(asks("administrators")), args[1]) {
+			return errors.New("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
+		}
 		apps := slices.DeleteFunc(strings.Fields(asks("apps")), func(one string) bool { return one == args[1] })
+		var list string
+		for line := range strings.Lines(asks("icon list")) {
+			if !strings.HasPrefix(line, args[1]+"/") {
+				list += line
+			}
+		}
+		if err := say("icon list", list); err != nil {
+			return err
+		}
 		return errors.Join(say("apps", strings.Join(apps, " ")), say("keys of "+args[1], ""))
 	case "logcat":
 		if args[len(args)-1] == "KEEPER:I" {
@@ -133,6 +147,31 @@ func leaves() (stopped bool) {
 	return true
 }
 
+// shut: the owner has set a screen lock, and has not opened it since the start.
+func shut() bool { return asks("lock") != "" && asks("lock is open") == "" }
+
+// number is a finger on the pad of the lock.
+func number(x, y float64) {
+	row, column := int(math.Round((y-0.349)/0.145)), int(math.Round((x-0.22)/0.28))
+	if row < 0 || row > 3 || column < 0 || column > 2 {
+		return
+	}
+	switch is := []string{"123", "456", "789", "<0>"}[row][column]; is {
+	case '>':
+		unlock()
+	default:
+		_ = say("numbers", asks("numbers")+string(is))
+	}
+}
+
+// unlock is the last key of the lock: the arrow on its pad, or Enter.
+func unlock() {
+	if asks("numbers") == asks("lock") {
+		_ = errors.Join(say("lock is open", "yes"), say("front", homeOf()))
+	}
+	_ = say("numbers", "")
+}
+
 // homeOf is what is in front when no app is.
 func homeOf() string {
 	if slices.Contains(strings.Fields(asks("off")), theirs[0].name) {
@@ -154,6 +193,10 @@ func itsActivities() {
 		}
 	}
 	const one = "    * Hist  #0: ActivityRecord{4c077b8 u0 %s t11}\n      state=%s delayedResume=false finishing=false\n"
+	if front := asks("front"); strings.HasPrefix(front, "com.android.settings") {
+		fmt.Printf(one, front, "RESUMED")
+		return
+	}
 	fmt.Printf(one, screen, home)
 	if runs := asks("runs"); runs != "" {
 		fmt.Printf(one, runs+"/.Main", app)
@@ -164,6 +207,17 @@ func itsActivities() {
 func shell(script string, root bool) error {
 	if strings.HasPrefix(script, "am start -a android.intent.action.VIEW ") {
 		return view(script)
+	}
+	if strings.HasPrefix(script, "am start -a android.settings.") {
+		return say("front", "com.android.settings/.Page")
+	}
+	if root && strings.Contains(script, "sqlite3 ") {
+		// As on a real Android 14: docker exec does not have what the first process gives to all that it starts.
+		if !strings.Contains(script, "export \"$name=$value\"; done < /init.environ.rc\n") {
+			fmt.Fprintln(os.Stderr, "Aborted (core dumped)")
+			os.Exit(134)
+		}
+		return itsIcons(script)
 	}
 	if root && asks("off") == "" && asks("rest") == "stays" {
 		return nil // Android has taken it, and nothing has changed
@@ -260,13 +314,33 @@ func shell(script string, root bool) error {
 		case what == "settings get system":
 			fmt.Println(asks("setting of " + last))
 		case words[0] == "uiautomator":
-		case line == " cat /data/local/tmp/glass.xml": // where everything is on the glass: here the icon of the trial's app
-			fmt.Printf("<node index=\"0\" text=\"Keeper\" resource-id=\"\" bounds=\"[80,300][240,460]\" />\n")
+		case line == " cat /data/local/tmp/glass.xml": // where everything is on the glass: here the icons of the trial's apps on the first page
+			for app, name := range map[string]string{keeper: "Keeper", "org.iogrid.probe": "Probe"} {
+				if strings.Contains(asks("icon list"), app+"/.Main 0 ") {
+					fmt.Printf("<node index=\"0\" text=\"%s\" resource-id=\"\" bounds=\"[80,300][240,460]\" />\n", name)
+				}
+			}
 			err = say("under the finger", keeper+"/.Main")
 		case words[0] == "ls": // nothing is there
 		case words[0] == "echo":
 			fmt.Println(last)
-		case words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
+		case line == "settings put global adb_enabled 1":
+			err = say("adb is off", "")
+		case line == "settings put global adb_enabled 0":
+			err = say("adb is off", "yes")
+		case line == "input keyevent HOME":
+			err = start(homeOf())
+		case strings.HasPrefix(line, "am get-started-user-state 0"):
+			fmt.Println(map[bool]string{true: "RUNNING_LOCKED", false: "RUNNING_UNLOCKED"}[shut()])
+		case strings.HasPrefix(line, "locksettings set-pin "), strings.HasPrefix(line, "locksettings set-password "):
+			err = errors.Join(say("lock", last), say("lock is open", "yes"))
+		case strings.HasPrefix(line, "locksettings clear --old "):
+			if last != asks("lock") {
+				return errors.New("Old password provided incorrectly")
+			}
+			err = say("lock", "")
+		case what == "cmd connectivity airplane-mode", words[0] == "screencap", what == "am broadcast -a":
+		case words[0] == "setprop", words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
 			return fmt.Errorf("sh: %s: not found", line)
 		}
@@ -275,6 +349,38 @@ func shell(script string, root bool) error {
 		}
 	}
 	return nil
+}
+
+// What the launcher has by itself, as measured: three in the row that stays, and one on the first page.
+const ownIcons = `-101|0|0|0|1|1|#Intent;component=com.android.contacts/.activities.PeopleActivity;end
+-101|2|2|0|1|1|#Intent;component=org.chromium.webview_shell/.WebViewBrowserActivity;end
+-101|3|3|0|1|1|#Intent;component=com.android.camera2/com.android.camera.CameraLauncher;end
+-100|0|1|3|1|1|#Intent;component=com.android.gallery3d/.app.GalleryActivity;end
+`
+
+var newIcon = regexp.MustCompile(`package=(\S+?);component=(\S+?);end'\\'',-100,(\d+),(\d+),(\d+),1,1,0 from favorites;`)
+
+// itsIcons is the launcher's list. Those of the apps stand in "icon list", each as "component page x y".
+func itsIcons(script string) error {
+	if asks("icon list") == "broken" {
+		return errors.New("Error: file is not a database")
+	}
+	if strings.Contains(script, "select container") {
+		fmt.Print(ownIcons)
+		for line := range strings.Lines(asks("icon list")) {
+			words := strings.Fields(line)
+			fmt.Printf("-100|%s|%s|%s|1|1|#Intent;package=its;component=%s;end\n", words[1], words[2], words[3], words[0])
+		}
+		return nil
+	}
+	if !strings.HasSuffix(script, " && am force-stop com.android.launcher3") {
+		return errors.New("the launcher does not see it")
+	}
+	list := asks("icon list")
+	for _, one := range newIcon.FindAllStringSubmatch(script, -1) {
+		list += fmt.Sprintf("%s %s %s %s\n", one[2], one[3], one[4], one[5])
+	}
+	return say("icon list", list)
 }
 
 // When the home app is off the interface of the real one ends too, a moment later, and is back after another one.
@@ -296,6 +402,9 @@ func face(at time.Time) string {
 func view(script string) error {
 	_, link, _ := strings.Cut(script, " -d ")
 	fmt.Printf("Starting: Intent { act=android.intent.action.VIEW dat=%s }\n", link)
+	if shut() {
+		return fmt.Errorf("Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=%s flg=0x10000000 }", link)
+	}
 	if one, is := strings.CutPrefix(asks("link"), "only "); is { // this app has declared it
 		if strings.HasSuffix(link, " -p '"+one+"'") {
 			return errors.Join(say("runs", one), say("front", one+"/.Link"))
@@ -318,6 +427,9 @@ func view(script string) error {
 }
 
 func start(activity string) error {
+	if shut() {
+		return fmt.Errorf("Error type 3\nError: Activity class {%s} does not exist.", activity)
+	}
 	if asks("start") == "fails" {
 		fmt.Println("Error: Activity class {" + activity + "} does not exist.")
 		return errors.New("exit 1")
@@ -373,6 +485,7 @@ func activities(question string) {
 		switch {
 		case strings.Contains(question, "LAUNCHER"):
 			give(one.name, one.icon)
+		case strings.Contains(question, "HOME") && shut() && !strings.Contains(question, "--query-flags 0xC0000 "):
 		case strings.Contains(question, "HOME"):
 			give(one.name, one.home)
 		case strings.Contains(question, "SETTINGS"):
@@ -493,7 +606,9 @@ func eye() error {
 					now.fingers[finger] = [2]float64{}
 				}
 				_ = note("eye: %s", lines.Text())
-				if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
+				if words[1] == "up" && shut() {
+					number(x, y)
+				} else if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
 					_ = errors.Join(say("under the finger", ""), start(icon)) // an icon of the home screen
 				}
 				if app == probe {
@@ -508,6 +623,13 @@ func eye() error {
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
+				if shut() {
+					if words[1] == "66" {
+						unlock()
+					}
+					mu.Unlock()
+					continue
+				}
 				if app == probe {
 					switch words[1] {
 					case "66":
@@ -526,7 +648,13 @@ func eye() error {
 			case "text":
 				now.number++
 				text, _ := hex.DecodeString(words[1])
-				_ = errors.Join(note("eye: text %s", text), say("typed", asks("typed")+string(text)))
+				_ = note("eye: text %s", text)
+				if shut() {
+					_ = say("numbers", asks("numbers")+string(text))
+					mu.Unlock()
+					continue
+				}
+				_ = say("typed", asks("typed")+string(text))
 				if app == probe {
 					written += string(text)
 					_ = probeSays("text %s", written)

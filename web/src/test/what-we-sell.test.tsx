@@ -441,8 +441,11 @@ async function render(file: string, route: string): Promise<Element[]> {
     );
   } catch (e) {
     const digest = String((e as { digest?: string }).digest);
-    // It says that there is no such page: then we read that.
-    if (digest === "NEXT_HTTP_ERROR_FALLBACK;404") return render(path.join(path.dirname(file), "not-found.tsx"), route);
+    // It says that there is no such page: then we read that, unless it is what Next.js says.
+    if (digest === "NEXT_HTTP_ERROR_FALLBACK;404") {
+      const ours = path.join(path.dirname(file), "not-found.tsx");
+      return fs.existsSync(ours) ? render(ours, route) : [];
+    }
     // It sends a visitor who is not signed in elsewhere: nothing to read.
     if (!digest.startsWith("NEXT_REDIRECT")) throw e;
   }
