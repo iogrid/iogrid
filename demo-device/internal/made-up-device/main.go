@@ -389,7 +389,7 @@ func (d *device) phone() wire.Device {
 		phone.Name, phone.Platform = "Made-up Android", wire.Android
 	}
 	if d.whole != nil {
-		phone.Buttons = []string{"home"}
+		phone.Buttons, phone.Browser = []string{"home"}, true
 		if d.android {
 			phone.Buttons = []string{"back", "home"}
 		}
@@ -500,8 +500,8 @@ func (d *device) answer(ctx context.Context, m wire.Message) error {
 		d.opened = time.After(opensFor)
 		return errors.Join(d.says(ctx, "launching"), d.keyboard(ctx, false))
 	case "link":
-		// Its app has the links of one scheme, and it goes to another screen with each.
-		if wire.SchemeOf(m.Link) != "example" {
+		// Its app has the links of one scheme, and it goes to another screen with each. The phone of its owner opens pages of the web too.
+		if wire.SchemeOf(m.Link) != "example" && !(d.whole != nil && wire.IsPage(m.Link)) {
 			return d.say(ctx, wire.Linked(m.ID, wire.NotOfThisApp))
 		}
 		if d.whole != nil {

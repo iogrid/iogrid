@@ -16,7 +16,7 @@ import (
 
 // WHOLE=1: the phone of its owner, which begins at its home screen with several apps. With SHORT=1 only the page of Android's settings that would
 // erase all data, in the phones that were brought along and in a new one, each opened twice. With SHORT=rights only what the owner of an Android
-// phone chooses on it (choices.go).
+// phone chooses on it (choices.go). With WEB=1 only the browser of a new phone (page.go).
 
 // ofOwner is what the two kinds of a whole phone have each in their own way.
 type ofOwner interface {
@@ -195,6 +195,17 @@ func (t *trial) runWhole(o ofOwner) error {
 		return v.finds(name, want)
 	}
 
+	if os.Getenv("WEB") != "" {
+		fmt.Println("--- the browser of a new phone")
+		v, err := opens(keeper, second)
+		if err != nil {
+			return err
+		}
+		if err := v.browses(o); err != nil {
+			return err
+		}
+		return v.close()
+	}
 	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
 	if g, ok := o.(interface{ choices(*owned) error }); ok && os.Getenv("SHORT") == "rights" {
 		return g.choices(&owned{opens: opens, finds: finds, first: keeper, second: second})
