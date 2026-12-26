@@ -63,7 +63,7 @@ chmod +x "$work"/stand-in/*
 
 tools=$work/usr/local/libexec/iogrid
 
-xcode='' group=450
+xcode='' group=450 free=500
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
 # nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
 run() {
@@ -82,6 +82,7 @@ die() { exit 1; }
 id() { case "\$*" in "-g _iogrid") echo $group ;; -u) echo 501 ;; *) exit 9 ;; esac; }
 sw_vers() { echo $2.5.1; }
 sysctl() { echo $(($3 * 1073741824)); }
+df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n' $((free * 1048576)); }
 # Which Xcode the Mac has.
 plutil() {
     [ "\$*" = "-extract CFBundleShortVersionString raw /Applications/Xcode.app/Contents/version.plist" ] || exit 9
@@ -114,6 +115,14 @@ EOF
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
 }
 nothing_new() { [ -z "$calls" ] || fail "$1: $calls"; }
+# earns_nothing <why>: and not how to switch on what this Mac cannot do.
+earns_nothing() {
+    case "$said" in
+        *IOGRID_IOS_RUNNER*) fail "it names a setting that does not help: $said" ;;
+        *"$1. So it earns nothing today"*) ;;
+        *) fail "it does not say '$1': $said" ;;
+    esac
+}
 
 # ---- whom it asks ----
 
@@ -122,23 +131,35 @@ if [ -e "$work/question" ] || [ -n "$choice" ]; then fail "it asks on Linux"; fi
 nothing_new "Linux"
 run darwin-amd64 15 64 "" y ""
 [ ! -e "$work/question" ] || fail "it asks on a Mac with an Intel processor"
-for small in "26 8" "14 64"; do
-    # shellcheck disable=SC2086 # two words
-    run darwin-arm64 $small "" y ""
-    [ ! -e "$work/question" ] || fail "it asks on a Mac that cannot build: $small"
-    [ "$choice" = off ] || fail "a Mac that cannot build: $small"
-done
-echo "passed: it asks only where builds are possible"
+earns_nothing "needs a Mac with an Apple chip"
+while read -r major memory why; do
+    run darwin-arm64 "$major" "$memory" "" y ""
+    [ ! -e "$work/question" ] || fail "it asks on a Mac that cannot build: $why"
+    [ "$choice" = off ] || fail "a Mac that cannot build: $why"
+    earns_nothing "$why"
+    # The next installation finds the choice, and it is still too small.
+    run darwin-arm64 "$major" "$memory" off - ""
+    earns_nothing "$why"
+done <<'EOF'
+26 8 it has 8 GB of memory, and 16 are needed
+14 8 it has 8 GB of memory, and 16 are needed
+14 64 it has macOS 14, and 15 or newer is needed
+EOF
+run darwin-arm64 26 16 off - ""
+[ -z "$said" ] || fail "a Mac whose owner said no hears again of it: $said"
+echo "passed: it asks only where builds are possible, and says why where they are not"
 
 for reply in "" n no what; do
     run darwin-arm64 26 16 "" "$reply" ""
     [ "$choice" = off ] || fail "the answer '$reply' is no yes"
     nothing_new "the answer '$reply'"
 done
-for word in "do not know" "8 GB of memory" "closed virtual machine" "administrator rights"; do
+for word in "do not know" "8 GB of memory" "closed virtual machine" "administrator rights" \
+    "85 % of what a customer pays" "test network" "no value today" "an hour or more" awake "has checked"; do
     grep -q "$word" "$work/question" || fail "the question does not name: $word"
 done
-case "$said" in *"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
+if grep -q 'Nobody can order\|GB free' "$work/question"; then fail "the question: $(cat "$work/question")"; fi
+case "$said" in *"earns nothing today"*"IOGRID_IOS_RUNNER=tart"*) ;; *) fail "it does not say how to switch them on" ;; esac
 run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"
@@ -157,8 +178,15 @@ done <<'EOF'
 26 99.1 69 125
 15 26.5 69 125
 EOF
-xcode=
-echo "passed: the question names what this Mac needs"
+xcode=26.5 free=89
+run darwin-arm64 26 16 "" n ""
+grep -q "This Mac has 89 GB free. Until you make room it builds nothing" "$work/question" \
+    || fail "the disk is too full, and the question does not say so"
+free=90
+run darwin-arm64 26 16 "" n ""
+if grep -q "GB free" "$work/question"; then fail "there is room enough, and the question says there is not"; fi
+xcode='' free=500
+echo "passed: the question names what this Mac needs, and what it lacks"
 
 for old in off native tart; do
     run darwin-arm64 26 16 "$old" y ""

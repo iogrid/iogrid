@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MarketingShell } from "@/components/marketing/marketing-shell";
 import { PageHero } from "@/components/marketing/page-hero";
+import { CLOSED } from "@/content/products";
 import { apiUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 
@@ -58,6 +59,12 @@ export default function InstallPage() {
           <h2 id="add" className="text-xl font-semibold tracking-tight">
             Add a machine
           </h2>
+          <p className="mt-2 text-muted-foreground">
+            {CLOSED}{" "}
+            <Link href="/beta" className="underline">
+              Ask for an invitation
+            </Link>
+          </p>
           <ol className="mt-4 list-decimal space-y-2 pl-6 text-foreground">
             <li>Sign in and choose the system. You get a command with a code in it, for one machine. Start it within 30 minutes.</li>
             <li>Run the command on the machine.</li>
