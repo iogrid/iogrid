@@ -145,7 +145,7 @@ test("who has signed out comes back in, on another replica too", async () => {
   const n = mails.sent.length;
   await askForCode(phone, ANN);
   const code = await mails.code(ANN, n);
-  await phone.goto(`${grid.web2.url.replace("127.0.0.1", "localhost")}/account?callbackUrl=%2Fcustomer`);
+  await phone.goto(`${grid.web2.url.replace("127.0.0.1", "localhost")}/account?callbackUrl=customer`); // a link made by hand, without the slash
   await field(phone).fill(code);
   await signIn(phone).click();
   await expect(phone).toHaveURL(`${grid.webUrl}/customer`);

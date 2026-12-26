@@ -56,7 +56,10 @@ func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string
 	if len(secret) < browserSecret {
 		return ErrNoBrowser
 	}
-	if s.reached(ctx, s.perCaller(DoorCode, sourceIP)) != "" {
+	if limit := s.perCaller(DoorCode, sourceIP); s.reached(ctx, limit) != "" {
+		// Where nobody has an address of his own this shuts the door for everybody.
+		s.Logger.Warn("a sign-in code is refused: one caller, or all without an address of their own together, asked too often",
+			slog.Int("in_an_hour", limit.Most))
 		return store.ErrTooManyCodes
 	}
 	if err := s.Notices.Ready(ctx); err != nil {

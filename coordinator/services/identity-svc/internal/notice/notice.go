@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 const (
@@ -81,6 +83,7 @@ func (c *Client) Ready(ctx context.Context) error {
 // the code or the address in it.
 func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Duration) error {
 	now := time.Now()
+	_, to = mail.Forms(to) // the service takes no letters outside ASCII, and a domain has a form without
 	body, err := json.Marshal(map[string]any{
 		"notice":    "sign-in-code",
 		"to":        map[string]string{"mail": to},
@@ -100,6 +103,8 @@ func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Dur
 		return got.unexpected()
 	case got.State == "failed":
 		return fmt.Errorf("notice: the mail %s was not sent: %s", word(got.ID), word(got.Reason))
+	case got.State == "queued":
+		return fmt.Errorf("notice: the mail %s still waits at the notification service", word(got.ID))
 	}
 	return nil
 }

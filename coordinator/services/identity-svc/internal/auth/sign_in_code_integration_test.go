@@ -286,6 +286,9 @@ func TestCode_OneCallerAsksForMany(t *testing.T) {
 		c.ask(fmt.Sprintf("p%d@example.org", i), laptop)
 	}
 	c.refused("the fourth address", "p4@example.org", store.ErrTooManyCodes)
+	if !strings.Contains(c.log.String(), "asked too often") || strings.Contains(c.log.String(), "203.0.113.7") {
+		t.Errorf("the operator does not read it, or reads where the caller is: %s", c.log)
+	}
 	if err := c.svc.AskForCode(context.Background(), "p4@example.org", laptop, "203.0.113.8"); err != nil {
 		t.Errorf("somebody else: %v", err)
 	}

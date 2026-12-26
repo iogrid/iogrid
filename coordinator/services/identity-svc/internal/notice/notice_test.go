@@ -170,6 +170,7 @@ func TestSendCodeFails(t *testing.T) {
 		want  string
 	}{
 		"the mail was refused":    {"t", says{202, `{"id":"01J","state":"failed","reason":"recipient-refused"}`}, "01J was not sent: recipient-refused"},
+		"the mail server is away": {"t", says{202, `{"id":"01J","state":"queued"}`}, "01J still waits"},
 		"too many":                {"t", says{429, `{"error":"quota-exceeded"}`}, "429 quota-exceeded"},
 		"no answer twice":         {"t", says{}, "no answer"},
 		"words that are none":     {"t", says{422, `{"error":"no code 012345 for ann@example.org"}`}, "422 (no word)"},
@@ -190,6 +191,17 @@ func TestSendCodeFails(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The service refuses an address with letters outside ASCII (invalid-recipient).
+func TestSendCodeToADomainWithLetters(t *testing.T) {
+	s := newService(t, says{202, `{"id":"01J","state":"sent"}`})
+	if err := s.SendCode(context.Background(), "ann@b\u00fccher.example", "012345", 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if body := s.calls[0].body; !strings.Contains(body, `"ann@xn--bcher-kva.example"`) {
+		t.Errorf("sent: %s", body)
 	}
 }
 

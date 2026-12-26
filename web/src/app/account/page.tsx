@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
 import { googleSignInEnabled } from "@/lib/google-oauth";
+import { siteUrl } from "@/lib/hosts";
 import { organizationButton } from "@/lib/organization";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
@@ -76,7 +77,8 @@ export default async function AccountPage({
             <CodeForm
               sent={sent}
               sendCode={sendCode}
-              signIn={signInWithCode.bind(null, callbackUrl ?? "/")}
+              // NextAuth signs nobody in for an address that is none.
+              signIn={signInWithCode.bind(null, callbackUrl && URL.canParse(callbackUrl, siteUrl()) ? new URL(callbackUrl, siteUrl()).href : "/")}
               anotherAddress={anotherAddress}
             />
           ) : undefined
