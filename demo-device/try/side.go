@@ -94,15 +94,19 @@ func (v *visitor) sides() (any, error) {
 	return answers, wrong
 }
 
-// glassKeyboard: once somebody has typed as if through a cable, iOS leaves the keyboard of glass away until the next letter (seen on a
-// real Mac: height 0 after a tap on the field, 308 after a letter). So one is typed and rubbed out on the glass itself: the field is empty
-// again, and the keyboard stays.
+// glassKeyboard: after a tap on a field it has to be there, for somebody on a mobile has no other one at hand. letters.swift asks iOS for
+// that, and in one trial on a real Mac it was not there all the same. That is WRONG by itself. What comes next is about something else and needs
+// it, so a letter is typed, which brings it, and rubbed out on the glass.
 func (v *visitor) glassKeyboard() error {
 	time.Sleep(700 * time.Millisecond) // it moves
 	var height float64
 	if v.last("keyboard", &height); height > 0 {
 		return nil
 	}
+	v.shot("no-keyboard")
+	const what = "a tap on a field brings no keyboard on the glass (picture no-keyboard.png)"
+	v.verdict(false, what)
+	v.wrong = append(v.wrong, what)
 	at := v.send(`{"t":"text","text":"x"}`)
 	if _, there := v.hears(at, "text", 5*time.Second); !there {
 		return errors.New("a letter does not arrive")
