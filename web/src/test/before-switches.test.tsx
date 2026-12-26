@@ -42,6 +42,14 @@ it("takes nothing but true for a yes", () => {
   log.mockRestore();
 });
 
+// An owner accepts the text that he reads, and its date is stored.
+it.each([["", "2026-12-26"], ["true", "2026-12-27"]])("the terms have one date with the setting %j", (value, date) => {
+  vi.stubEnv(SETTING, value);
+  const { container } = render(<TermsPage />);
+  expect(container).toHaveTextContent(`Last updated ${date}.`);
+  expect(container).toHaveTextContent(`Version of ${date}`);
+});
+
 // While the installers fetch a program without switches, an owner has to read that customers use
 // his connection, and not that they do not.
 describe.each<[string, () => ReactNode, string, string]>([

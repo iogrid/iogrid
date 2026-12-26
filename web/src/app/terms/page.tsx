@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
+/** The texts below; the one for owners has its own date. */
 const LAST_UPDATED = "2026-12-26";
 
 const CUSTOMER_TOS = [
@@ -55,12 +56,13 @@ const AUP = [
 
 export default function TermsPage() {
   const switches = programHasSwitches();
+  const lastUpdated = [LAST_UPDATED, ownerTermsVersion(switches)].sort().at(-1);
   return (
     <MarketingShell>
       <PageHero
         eyebrow="Legal"
         title="Terms of Service + Acceptable Use Policy"
-        subtitle={`For owners of machines, for customers, and what nobody may do. Last updated ${LAST_UPDATED}.`}
+        subtitle={`For owners of machines, for customers, and what nobody may do. Last updated ${lastUpdated}.`}
       />
       <section id="owners" className="scroll-mt-20 border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
