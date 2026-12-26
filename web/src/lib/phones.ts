@@ -1,4 +1,5 @@
 import { KEPT_DAYS } from "@/content/products";
+import { short } from "@/design/amount";
 import { ApiError, browserApi } from "@/lib/api";
 import { isPhone } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
@@ -188,63 +189,74 @@ export async function sendApp(workspace: string, file: File, share: (n: number) 
 
 // ---- words ----------------------------------------------------------------
 
+/** What a phone is called by its kind. */
+export const KIND: Record<Platform, string> = { android: "Android", ios: "iPhone" };
+
 /** Which file is an app. */
-export const TAKES: Record<Platform | "both", string> = {
-  both: "An Android app (.apk), or an iPhone app for the simulator (.zip).",
-  android: "An Android app (.apk).",
-  ios: "An iPhone app for the simulator (.zip).",
+export const TAKES: Record<Platform, string> = {
+  android: "For an Android it is a file that ends in .apk.",
+  ios: "For an iPhone it is a .zip that a tool has built for ioGrid.",
 };
+
+const NO_APP = "We found no app in this file. For Android it ends in .apk, for an iPhone it is a .zip.";
+const DAMAGED = "This file is damaged. Build or load it again.";
+const TOO_LARGE = "This app is too large.";
+const PHONE_IS_FULL = "This phone is full. Take an app off, or make a new phone for this one.";
+const BROKE_OFF = "The connection broke. Send it once more.";
+const NO_ROOM = "There is no room for one more. Delete a phone that you do not need.";
+const NO_FILES = "We cannot take files at the moment. Try again later.";
+const CLOSED = "Phones are closed for a moment. Try again later.";
 
 /** For each no of the service one sentence that says what to do. */
 const REFUSED: Record<string, string> = {
-  wrong_file: "Choose an Android app (a file that ends with .apk), or an iPhone app for the simulator (.zip).",
-  app_is_bundle: "This file (.aab) is for the Play Store. A phone in the browser needs the .apk.",
-  app_for_real_iphone: "This package is for real iPhones. A phone in the browser needs the simulator version.",
-  no_app: "We found no app in this file. For Android it is the whole .apk. For an iPhone it is a .zip that holds the app for the simulator, such as Shop.app.",
-  package_not_an_app: "We found no app in this file. For Android it is the whole .apk. For an iPhone it is a .zip that holds the app for the simulator, such as Shop.app.",
-  package_damaged: "This file is damaged. Build or download it again.",
-  package_ambiguous: "This file is packed in a way that can be read in two ways. Pack it again.",
-  package_unsafe_path: "This file has entries that lead out of the app. Pack only the app itself.",
-  package_too_large: "This app is too large once it is unpacked.",
-  app_too_large: "This file is too large.",
-  app_wrong_processor: "This app does not fit the processor of our phones. Build it for arm64-v8a, or for all processors.",
+  wrong_file: NO_APP,
+  no_app: NO_APP,
+  package_not_an_app: NO_APP,
+  app_is_bundle: "This file is made for the Play Store. A phone here needs the .apk.",
+  app_for_real_iphone: "This app was built for a real iPhone. Ask your tool to build it “for ioGrid”, it knows the kind.",
+  package_damaged: DAMAGED,
+  package_ambiguous: DAMAGED,
+  package_unsafe_path: DAMAGED,
+  package_too_large: TOO_LARGE,
+  app_too_large: TOO_LARGE,
+  too_large: TOO_LARGE,
+  app_wrong_processor: "This app does not fit our phones. Ask your tool to build it “for arm64”.",
   app_needs_newer_android: "This app needs a newer Android than 14, which our phones have.",
-  too_much_stored: "Your apps take up all the room you have. Delete a phone that you do not need: its room comes back 7 days later.",
-  store_full: "We cannot keep files at the moment. Please try again later.",
-  store_unavailable: "We cannot keep files at the moment. Please try again later.",
-  too_large: "This file is too large.",
-  transfer_broke_off: "The connection broke while the file was on its way. Please try again.",
-  bad_permit: "That took too long, so we did not take the file. Please try again.",
-  iphone_not_open: "iPhones are not open for your workspace yet. Android phones are.",
-  android_not_open: "Android phones are switched off at the moment. An iPhone app for the simulator (.zip) works.",
-  switched_off: "Phones are switched off at the moment. Please try again later.",
-  phones_unavailable: "Phones are switched off at the moment. Please try again later.",
-  busy: "Too much is going on at the moment. Please try again in a minute.",
-  too_many_for_workspace: "You have as many phones open as you can at a time, so that others get one too. Pause one, then open this one.",
-  too_many_starts: "Your phones were started too often today without being used. Please try again tomorrow.",
-  too_many_phones: "You have too many phones. Delete one first.",
-  owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
-  wrong_name: "A name has 1 to 60 characters.",
-  app_gone: "This app is not here any more: the files of a build go 3 days after its end. Choose another one, or send its file.",
-  app_without_name: "The app of this phone does not say what it is called, so no other one can be beside it. Make a new phone for this app.",
-  other_phone: "This app is for the other kind of phone. An iPhone takes apps for the iPhone, an Android phone those for Android.",
-  too_many_apps: "This phone is full: it can have 20 apps. Remove one first.",
-  apps_too_large: "This phone is full: together its apps can have 150 MB. Remove one first, or make a new phone for this app.",
-  phone_temporary: "A temporary phone takes no other app, for it is gone after it was open once. Make a phone that stays.",
-  last_app: "It is the only app of this phone. Add another one first, or delete the phone.",
+  too_many_apps: PHONE_IS_FULL,
+  apps_too_large: PHONE_IS_FULL,
+  other_phone: "This app is for the other kind of phone.",
+  last_app: "A phone needs one app for now. Bring another one first.",
+  transfer_broke_off: BROKE_OFF,
+  bad_permit: BROKE_OFF,
+  too_many_for_workspace: "You have as many phones open as you can have at a time. Pause one, then this one opens.",
+  too_many_starts: "Your phones were started very often today and hardly used. Tomorrow it goes on.",
+  too_many_phones: NO_ROOM,
+  too_much_kept: NO_ROOM,
+  too_much_stored: `${NO_ROOM} What its app took is free 7 days later.`,
+  store_full: NO_FILES,
+  store_unavailable: NO_FILES,
+  owner_or_admin_only: "Only an owner or an admin of the team can do this. Ask one of them.",
+  saving: "What you did on it is still being saved. A moment.",
+  data_unavailable: "We cannot reach what is saved. It is safe. Try again later.",
+  data_unreadable: "The phone does not start with what was saved last.",
+  no_such_version: "This older state is not there any more.",
+  wrong_name: "A name has 1 to 60 signs.",
+  iphone_not_open: "iPhones are not open for your account yet. Android works today.",
+  android_not_open: "Android phones are closed for a moment. An iPhone works.",
+  switched_off: CLOSED,
+  phones_unavailable: CLOSED,
+  busy: "Too much is going on right now. Try again in a minute.",
+  app_gone: "We do not have the file of this app any more. Bring it again.",
+  app_without_name: "The app on this phone does not say what it is called, so no other one can be beside it. Make a new phone for this app.",
+  phone_temporary: "This phone goes for good when you pause it, so it takes no other app.",
   no_such_app: "This app is not on the phone any more.",
   phone_deleted: "This phone is deleted. Bring it back first.",
-  not_found: "This phone does not exist any more.",
-  saving: "What you did in this phone is still being saved. Try again in a minute.",
-  data_unavailable: "We cannot reach what is saved in this phone at the moment. It is safe. Please try again later.",
-  data_unreadable: "The phone does not start with what was saved last.",
-  no_such_version: "That is not there any more. Load this page again.",
-  too_much_kept: "There is too much saved in your phones. Delete a phone that you do not need, then try again.",
+  not_found: "This phone is not there any more.",
   unauthenticated: "You are signed out. Load this page again to sign in.",
 };
 
-const NO_ANSWER = "We could not reach our service. Check your connection, then try again.";
-const FAILED = "That did not work. Please try again in a minute.";
+const NO_ANSWER = "We cannot reach ioGrid. Look at your internet, then try again.";
+const FAILED = "That did not work. Try it once more.";
 
 export function why(e: unknown): string {
   if (!(e instanceof ApiError)) return NO_ANSWER;
@@ -252,55 +264,152 @@ export function why(e: unknown): string {
 }
 export const wasStopped = (e: unknown) => e instanceof ApiError && e.code === "stopped";
 
-const say = (title: string, text: string, again = true): Words => ({ title, text, again });
-
-export const PAUSED = say("Your phone is paused.", "It uses no tokens now, and it is there when you want it again.");
-export const NO_TOKENS = say("Your tokens are used up.", "So your phone is paused. It is there again as soon as you have tokens.", false);
-
-/** The same, and not in the phone's own page: on the page with all phones, or on another device. */
-const PAUSED_THERE = say(PAUSED.title, PAUSED.text);
-
-/** For each reason with which a phone stops. */
-const STOPPED: Record<string, Words> = {
-  paused: PAUSED_THERE,
-  ended_by_visitor: PAUSED,
-  ended_by_maker: PAUSED_THERE,
-  no_credit: NO_TOKENS,
-  left: say("Your phone did not start.", "It was waiting for a free machine, and this page was gone for too long. Open it again, and stay on this page until the app is there."),
-  device_lost: say("The machine stopped responding.", "We lost contact with the machine that had your phone. That was not your fault. Please open it again."),
-  start_failed: say("The app did not start.", "It took too long for a picture to appear. You can open the phone again. If it keeps happening, the app may not work on this phone."),
-  no_room: say("There is no room to open it.", "Your apps and the files of your builds take up all the room you have. It cost you nothing. Files of a build go 3 days after its end, and the app of a deleted phone after 7 days."),
-  no_machine: say("No machine was free.", "All our machines were busy for a long time. It cost you nothing. Please try again later."),
-  switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
-  moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
-};
-/** The file of an app is gone. The only one cannot be removed, and a phone that is no whole one now takes no other. */
-function missing({ apps, whole, stays }: Partial<Phone> = {}): Words {
-  if (stays === false) return say("Its app is missing.", "We do not have its file any more, so your phone did not start. It cost you nothing. It was temporary and is gone: make a new phone with your app.", false);
-  const only = apps?.length === 1;
-  const next =
-    whole === false
-      ? "This phone takes no app at the moment, so make a new one with yours. What is saved in this one stays."
-      : only
-        ? "Add the app again on the page with all your phones, and it goes on as it was. You do not need a new phone."
-        : "Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone.";
-  return say(only ? "Its app is missing." : "One of its apps is missing.", `We do not have its file any more, so your phone did not start. It cost you nothing. ${next}`, false);
+/** `why`: the word of the server, where the page does more with it than to say it. */
+export interface Over extends Words {
+  why?: string;
 }
-export const stopped = (reason = "", phone?: Phone): Words =>
-  reason === "app_gone" ? missing(phone) : (STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again."));
-export const isPause = (words: Words) => words.title === PAUSED.title;
+const say = (title: string, text: string, again = true, why?: string): Over => ({ title, text, again, ...(why && { why }) });
+
+type Its = Partial<Phone>;
+const nameOf = (phone?: Its) => phone?.name || "Your phone";
+const list = (words: (string | false | undefined)[]) => words.filter(Boolean).join(" ");
+
+/** Paused here, on the phone's own page, by whoever reads this. */
+const HERE = "paused_here";
+const paused = (phone: Its | undefined, why: string): Over =>
+  say(`${nameOf(phone)} is paused.`, phone?.keeps_data === false ? `Its minutes cost nothing now. ${NOT_KEPT}` : "Everything on it is kept, and its minutes cost nothing now.", true, why);
+export const isPause = (words: Over) => words.why === "paused" || words.why === HERE;
+export const isPausedHere = (words: Over) => words.why === HERE;
+export const isUsedUp = (words: Over) => words.why === "no_credit";
+/** It was made for one time, and went with the last GRID. */
+export const wentWithThem = (words: Over) => words.why === "used_up_and_gone";
+export const lacksApp = (words: Over) => words.why === "app_gone";
+
+/** "at least until 25 January": nothing is owed for that time, and nothing is deleted in it. */
+function keptUntil(since?: string): string {
+  const until = (since ? Date.parse(since) : Date.now()) + KEPT_DAYS * 24 * 60 * 60_000;
+  return until > Date.now() ? `at least until ${dayOf(until)}, ` : "";
+}
+const dayOf = (at: string | number) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+
+/** It goes on elsewhere, from what was saved last. */
+const goesOn = (phone?: Its) => {
+  const at = phone?.keeps_data !== false && phone?.data && when(phone.data.saved_at);
+  return `${at ? `${nameOf(phone)} was saved ${at}. ` : ""}Open it again: it takes another Mac${at ? " and goes on from there" : ""}.`;
+};
+
+/** Why a phone does not run, for each reason of the service (docs/adr/0008-phones-that-stay.md). */
+export function stopped(reason = "", phone?: Its): Over {
+  const name = nameOf(phone);
+  const free = "It cost you nothing";
+  switch (reason) {
+    case "ended_by_visitor":
+      return paused(phone, HERE);
+    case "paused":
+    case "ended_by_maker":
+      return paused(phone, "paused");
+    case "no_credit":
+      return say(
+        "Your GRID are used up.",
+        phone?.keeps_data === false
+          ? `${name} is paused. It opens again as soon as you have GRID.`
+          : `${name} is paused. Everything on it is kept, ${keptUntil(phone?.storage_unpaid_since)}and that costs nothing.`,
+        false,
+        "no_credit",
+      );
+    case "left":
+      return say("You lost your place.", `This page was closed for too long while ${name} waited for a Mac. ${free}.`);
+    case "device_lost":
+      return say("The Mac under it went away.", `That was not your fault. ${goesOn(phone)}`);
+    case "moving":
+      return say("The Mac under it went away.", `It gets a new version of ioGrid. ${goesOn(phone)}`);
+    case "start_failed":
+      return say(`${name} did not open.`, `Its Mac brought no picture in time. ${free}, and your phone is as you left it. If that happens again, an app on it may not work here.`);
+    case "no_machine":
+      return say("No Mac is free right now.", `All of them were busy for a long time. ${free}.`);
+    case "no_room":
+      return say("There is no room to open it.", `Your apps and the files of your builds take all the room you have. ${free}. The files of a build go 3 days after its end, the app of a deleted phone after 7 days.`);
+    case "switched_off":
+      return say("Phones are closed for a moment.", "Yours is paused, and everything on it is kept.");
+    case "app_gone":
+      return missing(phone);
+    default:
+      return say(`${name} has stopped.`, "That was our fault. Open it again.");
+  }
+}
+
+/** The file of an app is gone. The only one cannot be taken off, and a phone that is no whole one now takes no other. */
+function missing(phone: Its = {}): Over {
+  const { apps, whole, stays } = phone;
+  if (stays === false) return say("An app is missing.", `We do not have the file of ${phone.app ?? "its app"} any more, so ${nameOf(phone)} did not open. It cost you nothing, and it is gone: make a new phone with your app.`, false);
+  // The service names none. Where one could not be put on it, that is the one.
+  const [one, more] = apps?.length === 1 ? apps : (apps ?? []).filter((a) => a.not_installed);
+  const which = one && !more ? one.app : "one of its apps";
+  const next = whole === false ? "This phone takes no app at the moment, so make a new one with yours." : "Bring it again, and the phone goes on as it was.";
+  return say("An app is missing.", `We do not have the file of ${which} any more. Everything it saved is kept. ${next}`, false, whole === false ? undefined : "app_gone");
+}
+
+/** The word of a no to "Open", as the page of the phone says it: the no of a place in line, and not of a mistake. */
+export function refusedToOpen(e: unknown, phone?: Its): Over {
+  const code = e instanceof ApiError ? e.code : "";
+  switch (code) {
+    case "busy":
+      return say("No Mac is free right now.", "All of them are busy. It cost you nothing.");
+    case "switched_off":
+    case "phones_unavailable":
+      return stopped("switched_off", phone);
+    case "no_credit":
+      return stopped("no_credit", phone);
+    case "iphone_not_open":
+      return say("iPhones are not open for your account yet.", "We open them for a few people at a time, because few Macs have the room. Android works today.", false);
+    case "app_gone":
+      return stopped("app_gone", phone);
+    case "not_found":
+      return GONE;
+    case "phone_deleted":
+      return DELETED;
+    default:
+      return say(`${nameOf(phone)} does not open.`, why(e));
+  }
+}
 
 /** How a phone is that was open in another place, and is not any more. */
-export function noLonger(p: Phone): Words {
+export function noLonger(p: Phone): Over {
   if (p.state === "deleted") return DELETED;
-  const words = ownerOf(p).ended({ reason: p.last?.reason });
-  return isPause(words) ? PAUSED_THERE : words;
+  const words = ownerOf(p).ended({ reason: p.last?.reason }) as Over;
+  return isPause(words) ? paused(p, "paused") : words;
 }
+
+// ---- the line --------------------------------------------------------------
+
+const NUMBERS = ["Nobody", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
+/** How many wait before him. Undefined: he is next, or nobody knows it. */
+export function aheadOf({ machine, place, builds_before }: DemoState): number | undefined {
+  // Who stands in line before him and has an order already is in both numbers, so their sum would count him twice.
+  const n = Math.max(machine ? 0 : (place ?? 1) - 1, builds_before ?? 0);
+  return n > 0 ? n : undefined;
+}
+
+/** What he waits for, as a headline. */
+export function inLine(s: DemoState): string {
+  const n = aheadOf(s);
+  if (n) return n === 1 ? "One is before you." : `${NUMBERS[n] ?? n} are before you.`;
+  return s.machine ? "We wait for a free Mac." : "You are next.";
+}
+
+const happens = (s: DemoState, device?: string): string => {
+  if (s.state === "waiting") return inLine(s);
+  if (device === "booting") return "The phone starts.";
+  if (device === "installing") return "Your things go back on it.";
+  if (device === "launching" || device === "running" || device === "app_stopped") return "It opens.";
+  return "A Mac takes your phone.";
+};
 
 // ---- what is saved ----------------------------------------------------------
 
 /** Said wherever somebody could think that his work is safe. */
-const NOT_KEPT = "What you do in it is not saved: each time you open it, its app starts fresh.";
+const NOT_KEPT = "What you do on it is not kept: each time you open it, its app starts fresh.";
 
 /** "14:32" */
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -309,100 +418,128 @@ export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined
 export function when(iso: string): string {
   const at = new Date(iso);
   if (at.toDateString() === new Date().toDateString()) return `at ${clock(iso)}`;
-  return `on ${at.toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${clock(iso)}`;
+  return `on ${dayOf(iso)} at ${clock(iso)}`;
 }
 
 /** Its Mac has gone without a word. Perhaps it comes back in time and saves, perhaps never. */
 export const isLost = (phone?: Phone) => phone?.last?.reason === "device_lost" || !!phone?.last?.away;
 
-/** What becomes of the things that somebody does in his phone, in one or two sentences. */
+/** What becomes of the things that somebody does on his phone, in one or two sentences. */
 export function saved(phone: Phone): string | undefined {
   const { stays, state, keeps_data, data, trouble } = phone;
   if (!stays) return undefined;
-  if (!keeps_data) return data ? "What is saved in it is safe, but we cannot reach it at the moment." : NOT_KEPT;
+  if (!keeps_data) return data ? "What is saved on it is safe, but we cannot reach it at the moment." : NOT_KEPT;
   const at = data && when(data.saved_at);
-  if (state === "running") return `What you do in it is saved every five minutes, and when you pause it.${at ? ` Saved last ${at}.` : ""}`;
+  if (state === "running") return `It is saved every five minutes, and when you pause it.${at ? ` Last ${at}.` : ""}`;
   if (state === "saving") {
-    if (!isLost(phone)) return "What you did in it is being saved.";
-    return `If its machine comes back in the next minutes, it saves what you did last. ${at ? `If not, the phone opens as it was ${at}.` : "If not, that is lost."}`;
+    if (!isLost(phone)) return "What you did on it is being saved.";
+    return `If its Mac comes back in the next minutes, it saves what you did last. ${at ? `If not, the phone opens as it was ${at}.` : "If not, that is lost."}`;
   }
   if (trouble === "unreadable" && at) return `It did not start with what was saved ${at}. Open it, and choose how it goes on.`;
-  if (trouble === "other_system") return "The machine did not fit what is saved in it. Nothing is lost. Please try again later.";
+  if (trouble === "other_system") return "The Mac did not fit what is saved on it. Nothing is lost. Try again later.";
   if (trouble) {
-    const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did in it is lost";
-    return `${lost}: ${trouble === "too_large" ? tooLarge(phone) : trouble === "cut_off" ? "the machine stopped before it could save it." : "it could not be saved. That was our fault."}`;
+    const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did on it is lost";
+    return `${lost}: ${trouble === "too_large" ? tooLarge(phone) : trouble === "cut_off" ? "the Mac stopped before it could save it." : "it could not be saved. That was our fault."}`;
   }
-  return at ? `Saved ${at}. It opens as you left it.` : "What you do in it is saved.";
+  return at ? `Saved ${at}. It opens as you left it.` : "What you do on it is saved.";
 }
+/** The last save did not work, so what he did since the one before is lost. */
+export const losesWork = ({ trouble }: Phone) => !!trouble && trouble !== "other_system" && trouble !== "unreadable";
+
+/** In the list with all of them, before he opens one again and works on. The page about it says why, and what helps. */
+export function warnsOf(phone: Phone, credit?: PhoneCredit): string | undefined {
+  if (phone.state !== "paused" || !phone.stays) return undefined;
+  const { data, trouble } = phone;
+  const lack = lacksKeeping(phone, credit);
+  return (
+    list([
+      losesWork(phone) && (data ? "What you did on it last is lost." : "What you did on it is lost."),
+      trouble === "unreadable" && "It does not start with what was saved last.",
+      lack && `${lack.held ? "Your GRID are held, and none is left" : "You have too few GRID"} to keep what is on it${lack.until ? `: it stays at least until ${lack.until}` : ""}.`,
+    ]) || undefined
+  );
+}
+
 /** An Android phone is saved with its apps, an iPhone without them. */
 function tooLarge({ platform, apps = [] }: Phone): string {
-  const large = "elete large files in it, such as downloads.";
-  if (platform !== "android") return `there is more in it than we can save. D${large}`;
-  if (apps.length < 2) return `there is more in it than we can save, and its app counts too. D${large}`;
-  return `there is more in it than we can save, and its apps count too. Remove one that you do not need, or d${large}`;
+  const large = "elete large files on it, such as downloads.";
+  if (platform !== "android") return `there is more on it than we can save. D${large}`;
+  if (apps.length < 2) return `there is more on it than we can save, and its app counts too. D${large}`;
+  return `there is more on it than we can save, and its apps count too. Take one off that you do not need, or d${large}`;
 }
+
+/** What closing the page does: that is no pause. */
+const GOES_ON = (page: "page" | "window") => `If you only close this ${page}, it stays open and goes on costing.`;
 
 /** To the owner of a phone. */
 export const OWNER: Voice = {
   ...VISITOR,
-  end: "Pause the phone",
-  question: { title: "Pause the phone?", text: "It uses no tokens then.", yes: "Pause it" },
-  untilWhen: (_, page) => `If you only close this ${page}, the phone goes on, and goes on using tokens.`,
-  start: "Start of the phone",
-  starts: "Your phone is starting",
-  looks: "We are looking for your phone.",
+  waits: "Waiting for a Mac",
+  waitsFor: happens,
+  installs: "Your things go back on it.",
   opens: "Your phone is opening.",
-  steps: { open: "Phone opens" },
-  because: { no_credit: "your tokens are nearly used up" },
-  cut: "No connection. Your phone goes on and uses tokens.",
+  end: "Pause",
+  question: { title: "Pause this phone?", text: "Its minutes cost nothing then.", yes: "Pause it" },
+  untilWhen: (_, page) => GOES_ON(page),
+  start: "How far it is",
+  starts: "Your phone is opening",
+  looks: "One moment.",
+  steps: { machine: "A Mac takes your phone", phone: "The phone starts", install: "Your things go back on it", open: "It opens" },
+  because: { no_credit: "your GRID are nearly used up" },
+  cut: "No connection. Your phone stays open and goes on costing.",
   ending: {
     title: "Pausing the phone",
     now: "We are pausing your phone.",
     noMac: notYet("Your phone is not paused", "its Mac", "it is paused"),
-    noService: notYet("Your phone is not paused", "our service", "it is paused"),
+    noService: notYet("Your phone is not paused", "ioGrid", "it is paused"),
   },
   away: away("pause it"),
   ended: ({ reason }) => stopped(reason),
-  unknown: PAUSED_THERE,
+  unknown: paused(undefined, "paused"),
 };
 
 /** The app outlives its phone: he finds it where he makes a new one. */
 const ITS_APP = "Its app is still here.";
 /** Said where a temporary phone was, whoever has closed it. */
-export const wasTemporary = (it: string) => `${it} was temporary and is gone. ${ITS_APP}`;
-export const GONE = say("This phone was temporary and is gone.", ITS_APP, false);
-export const DELETED = say("This phone is deleted.", "You can bring it back for 7 days, on the page with all your phones.", false);
+export const wasTemporary = (it: string) => `${it} was made for one time and is gone. ${ITS_APP}`;
+export const GONE = say("This phone was made for one time and is gone.", ITS_APP, false);
+export const DELETED = say("This phone is deleted.", "You can bring it back for 7 days, on the page with your phones.", false);
 /** A temporary phone goes with its one opening, whatever has ended that. */
-export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
+export const FOR_GOOD = `It was made for one time, so it goes for good. ${ITS_APP}`;
 
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
+  const fresh = !phone.last;
+  const several = (phone.apps?.length ?? 0) > 1;
   const its: Partial<Voice> = {
-    ...((phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } }),
+    ...(fresh && { installs: several ? "Your apps go on it." : "Your app goes on it.", steps: { ...OWNER.steps, install: several ? "Your apps go on it" : "Your app goes on it" } }),
     ended: ({ reason }) => stopped(reason, phone),
+    unknown: paused(phone, "paused"),
   };
   if (phone.stays)
     return {
       ...OWNER,
       ...its,
-      question: { ...OWNER.question, text: `${OWNER.question.text} ${phone.keeps_data ? "What you did in it is saved." : NOT_KEPT}` },
-      ...(phone.keeps_data && { away: away("pause it and open it on another machine, as it was saved last") }),
+      // Nothing is lost by it, so nobody is asked. What is not kept is gone.
+      asks: phone.keeps_data ? false : "open",
+      question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: list([OWNER.question.text, !phone.keeps_data && NOT_KEPT]) },
+      ...(phone.keeps_data && { untilWhen: (_, page) => `It keeps everything. ${GOES_ON(page)}`, away: away("pause it and open it on another Mac, as it was saved last") }),
     };
   return {
     ...OWNER,
     ...its,
-    question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
+    question: { ...OWNER.question, title: `Pause ${phone.name}?`, text: FOR_GOOD },
     ended: ({ reason }) => {
       const words = stopped(reason, phone);
       if (reason === "app_gone") return words; // its app is not here either
-      return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
+      return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false, isUsedUp(words) ? "used_up_and_gone" : undefined);
     },
     unknown: GONE,
   };
 }
 
-// ---- tokens ---------------------------------------------------------------
+// ---- GRID -----------------------------------------------------------------
 
 const units = (s: string | undefined) => (s && /^-?\d+$/.test(s) ? BigInt(s) : 0n);
 
@@ -418,6 +555,14 @@ export function howLong(minutes: number | bigint): string {
   if (n < 120n) return inMinutes(n);
   if (n < 48n * 60n) return `${n / 60n} hours`;
   return `${n < 90n * 24n * 60n ? "" : "at least "}${n / (24n * 60n)} days without a pause`;
+}
+
+/** The same on the page of an open phone: "7 full days". */
+export function forHowLong(minutes: number): string {
+  if (minutes < 90) return inMinutes(minutes);
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} ${minutes < 120 ? "hour" : "hours"}`;
+  const days = Math.floor(minutes / (24 * 60));
+  return days === 1 ? "a full day" : `${days < 90 ? "" : "at least "}${days} full days`;
 }
 
 /** The price of its next minute. */
@@ -440,50 +585,63 @@ export function minutePrice(cost: PhoneCost): string {
   return `${low} a minute ${until(day_ends_at)}. Then its next day begins, with ${first_minutes} minutes at ${first}`;
 }
 
+const DAY = 24 * 60;
 /** What it costs to be open for so many minutes of a day that has not begun. */
-function costOfDay(cost: PhoneCost, minutes: number): string {
+export const costOfDay = (cost: PhoneCost, minutes: number): bigint => {
   const first = Math.min(minutes, cost.first_minutes);
-  return formatGrid((units(cost.price_per_minute) * BigInt(first) + units(cost.low_price_per_minute) * BigInt(minutes - first)).toString());
+  return units(cost.price_per_minute) * BigInt(first) + units(cost.low_price_per_minute) * BigInt(minutes - first);
+};
+/** "24.2": more than that no day costs, also when the phone is never paused. */
+export const mostOfDay = (cost: PhoneCost) => short(costOfDay(cost, DAY));
+const plain = (nano: string) => short(units(nano));
+
+/** Beside what it has cost: what the next minutes cost. */
+export function nextMinutes(cost: PhoneCost): string {
+  const [first, low] = [plain(cost.price_per_minute), plain(cost.low_price_per_minute)];
+  if (cost.free) return "It runs on your own Mac: 0 a minute.";
+  if (first === low) return `${first} a minute.`;
+  const left = cost.first_minutes_left;
+  const now = !cost.day_ends_at
+    ? `${first} a minute for the first ${cost.first_minutes} minutes of a day, then ${low}.`
+    : left > 0
+      ? `${first} a minute for ${left} more ${left === 1 ? "minute" : "minutes"}, then ${low}.`
+      : `Now ${low} a minute, ${until(cost.day_ends_at)}.`;
+  return `${now} Never more than ${mostOfDay(cost)} a day.`;
 }
 
-/** What a new phone will cost, for whoever has none yet. Undefined: nobody can say it. */
-export function newPrice(costs: Phones["new_phone"], platforms: Platform[], keeps: boolean): string | undefined {
-  const each = platforms.map((p) => costs?.[p]);
-  if (!each.every((c) => c !== undefined) || !each[0]) return undefined;
-  const one = each[0];
-  const texts = each.map(minutePrice);
-  const same = new Set(texts).size === 1;
-  const open = same ? `it costs ${texts[0]}` : platforms.map((p, i) => `${p === "ios" ? "an iPhone" : "an Android phone"} costs ${texts[i]}`).join(", and ");
-  const example =
-    same && one.price_per_minute !== one.low_price_per_minute
-      ? ` One hour a day is ${costOfDay(one, 60)}, and never closed it is ${costOfDay(one, 24 * 60)} a day.`
-      : "";
-  const kept = keeps && units(one.gb_day) > 0n;
-  const paused = kept ? `What is saved in it costs ${formatGrid(one.gb_day)} a day for each started GB, open or paused.` : "Paused, it costs nothing.";
-  return `While it is open, ${open}.${example} ${paused}`;
+/** Before a phone is made or opened: the whole price, but for what stands apart from it ("Never more than 24.2 a day."). `cents`: of the first price. */
+export function firstMinutes(cost: PhoneCost, cents?: string): string {
+  const [first, low] = [plain(cost.price_per_minute), plain(cost.low_price_per_minute)];
+  const money = cents ? ` (${cents})` : "";
+  return first === low ? `${first} GRID${money} a minute.` : `${first} GRID${money} a minute for the first ${cost.first_minutes} minutes of a day, then ${low}.`;
 }
 
-/** What it costs to keep what is saved in a phone, open or paused. Undefined: nothing, or nobody can say it. */
+/** What is saved costs also while the phone is paused. Undefined: nothing, or nobody can say it. */
+export const keepingOne = (cost?: PhoneCost): string | undefined =>
+  cost && units(cost.gb_day) > 0n ? `Keeping what is on it costs ${plain(cost.gb_day)} GRID a day for each GB, open or paused.` : undefined;
+
+/** What it costs to keep what is saved on a phone, open or paused. Undefined: nothing, or nobody can say it. */
 export function keepingCosts(phone: Phone, credit?: PhoneCredit): string | undefined {
-  const { cost, storage_unpaid_since: since } = phone;
-  const day = units(cost?.storage_per_day);
-  if (phone.state === "deleted" || !cost || day <= 0n) return undefined;
+  const { cost } = phone;
+  if (phone.state === "deleted" || !cost || units(cost.storage_per_day) <= 0n) return undefined;
   const price = `${formatGrid(cost.storage_per_day)} a day for ${cost.storage_gb} GB`;
-  // With tokens there again it is paid within minutes: then nothing is missing.
-  if (!since || (credit && units(credit.available) >= day)) return `Keeping what is saved in it costs ${price}, also while it is paused.`;
-  const why =
-    credit && units(credit.balance) >= day
-      ? "Your tokens are held for what is open now, and none is left to keep what is saved in it"
-      : "You have too few tokens to keep what is saved in it";
-  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
-  const kept =
-    until > Date.now()
-      ? `Nothing is deleted: we keep it at least until ${new Date(until).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`
-      : "It is still there: buy tokens to keep it.";
+  const lack = lacksKeeping(phone, credit);
+  if (!lack) return `Keeping what is saved on it costs ${price}, also while it is paused.`;
+  const why = lack.held ? "Your GRID are held for what is open now, and none is left to keep what is saved on it" : "You have too few GRID to keep what is saved on it";
+  const kept = lack.until ? `Nothing is deleted: we keep it at least until ${lack.until}.` : "It is still there: buy GRID to keep it.";
   return `${why} (${price}). ${kept}`;
 }
 
-/** What the tokens of a workspace are for a phone. Undefined: nobody can say it now. */
+/** Nobody pays for keeping what is saved on it. `held`: he has the GRID, and they are held for what is open. `until`: a day, while that is to come. */
+function lacksKeeping({ cost, storage_unpaid_since: since }: Phone, credit?: PhoneCredit): { held: boolean; until?: string } | undefined {
+  const day = units(cost?.storage_per_day);
+  // With GRID there again it is paid within minutes: then nothing is missing.
+  if (!since || day <= 0n || (credit && units(credit.available) >= day)) return undefined;
+  const until = Date.parse(since) + KEPT_DAYS * 24 * 60 * 60_000;
+  return { held: !!credit && units(credit.balance) >= day, until: until > Date.now() ? dayOf(until) : undefined };
+}
+
+/** What the GRID of a workspace are for a phone. Undefined: nobody can say it now. */
 export function lasts(
   credit: PhoneCredit | undefined,
   platform: Platform,
@@ -497,11 +655,11 @@ export function lasts(
   return { price: price.toString(), minutes, none, held: none && balance >= price, little: !cost?.free && minutes < LITTLE };
 }
 
-/** He has to buy tokens before he can open this phone. One on its low price needs fewer than another, and one on his own Mac none. */
+/** He has to buy GRID before he can open this phone. One on its low price needs fewer than another, and one on his own Mac none. */
 export const needsTokens = ({ state, platform, cost }: Phone, credit: PhoneCredit | undefined): boolean =>
   state !== "running" && (!!credit?.frozen || !!lasts(credit, platform, cost)?.none);
 
-/** He can open one of them with the tokens that he has. */
+/** He can open one of them with the GRID that he has. */
 export const opensOne = ({ phones, credit }: Phones): boolean =>
   credit !== undefined && phones.some((p) => p.state !== "deleted" && !needsTokens(p, credit));
 
@@ -517,8 +675,8 @@ interface Lasts {
 }
 
 function has({ balance, frozen }: PhoneCredit, minutes: bigint, time: (n: bigint) => string = inMinutes): string {
-  if (frozen) return "Your tokens cannot be used right now.";
-  return minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${time(minutes)}.` : "You have no tokens for phones left.";
+  if (frozen) return "Your GRID cannot be used right now.";
+  return minutes > 0n ? `You have ${formatGrid(balance)} for phones, enough for ${time(minutes)}.` : "You have no GRID for phones.";
 }
 
 /** What is there for a phone alone. */
@@ -529,7 +687,7 @@ export function enough(credit: PhoneCredit | undefined, platform: Platform, cost
 }
 
 /**
- * Phones that are open at the same time use the same tokens. So one sentence is for all of them: next to each
+ * Phones that are open at the same time use the same GRID. So one sentence is for all of them: next to each
  * of two phones its own "enough for 13 minutes" promises twice what there is. Undefined: fewer than two are
  * open, or nobody can say it now. sum is what the server says of them; an older one says nothing.
  */
@@ -543,10 +701,10 @@ export function together(phones: Phone[], credit: PhoneCredit | undefined, sum?:
   if (!credit || prices.length < 2 || prices.some((p) => p <= 0n)) return undefined;
   const price = prices.reduce((sum, p) => sum + p, 0n);
   const minutes = units(credit.balance) > 0n ? units(credit.balance) / price : 0n;
-  return { text: `${howMany(prices.length)} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit, minutes)}`, little: minutes < LITTLE };
+  return { text: `${howMany(prices.length)} phones are open: together ${formatGrid(price.toString())} a minute. ${has(credit, minutes, howLong)}`, little: minutes < LITTLE };
 }
 
-const howMany = (n: number) => ["Two", "Three", "Four"][n - 2] ?? n;
+const howMany = (n: number) => NUMBERS[n] ?? n;
 
 /** What an open phone has used since its first picture. Undefined: there is none yet, or nobody can say it now. */
 export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = Date.now()): { minutes: bigint; tokens: string } | undefined {
@@ -566,6 +724,9 @@ export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = D
 
 export const billingOf = (workspace: string) => `/balance?${new URLSearchParams({ workspace })}` as const;
 export const phonesOf = (workspace: string) => `/phones?${new URLSearchParams({ workspace })}` as const;
+/** The page about one phone: what is on it, what it keeps, its name. Not the phone itself. */
+export const aboutOf = (workspace: string, id: string) => `/phones/${id}?${new URLSearchParams({ workspace })}` as const;
+export const homeOf = (workspace: string) => `/home?${new URLSearchParams({ workspace })}` as const;
 
 // ---- the phone's own page ---------------------------------------------------
 
@@ -585,6 +746,9 @@ export function takeBegins(id: string): boolean {
     return false;
   }
 }
+
+/** In a tab: he has paid for this phone, and it opens when that has arrived (lib/pay-and-open.ts). */
+export const PAID = "iogrid-phone-is-paid";
 
 const PAUSES = "iogrid-phone-pauses";
 
@@ -608,8 +772,11 @@ export function wasPausedHere(id: string): boolean {
   }
 }
 
-/** Leads to the page of a phone, which opens it. Only in a click: on a computer it gets a window of its own. */
-export function goToPhone(workspace: string, id: string, runs: boolean, shape: (name: string) => Window | null): void {
+/**
+ * Leads to the page of a phone, which opens it. Only in a click: on a computer it gets a window of its own.
+ * False: it comes in this tab, so this page goes.
+ */
+export function goToPhone(workspace: string, id: string, runs: boolean, shape: (name: string) => Window | null): boolean {
   const address = addressOf(workspace, id);
   const mark = (there: Window) => {
     try {
@@ -622,7 +789,7 @@ export function goToPhone(workspace: string, id: string, runs: boolean, shape: (
   if (!own || own.closed) {
     mark(window);
     window.location.assign(address);
-    return;
+    return false;
   }
   let there = "";
   try {
@@ -634,5 +801,11 @@ export function goToPhone(workspace: string, id: string, runs: boolean, shape: (
     mark(own);
     own.location.replace(address);
   }
+  try {
+    sessionStorage.removeItem(PAID); // its window has that now: this tab does not open it a second time
+  } catch {
+    // Nothing was kept.
+  }
   own.focus();
+  return true;
 }

@@ -7,7 +7,8 @@ export default function NoSuchPhone() {
     <VisitorPage>
       <Message title="This is not the address of a phone." text="A character may be missing.">
         <Button asChild size="lg">
-          <a href="/phones">All my phones</a>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a href="/phones">My phones</a>
         </Button>
       </Message>
     </VisitorPage>

@@ -327,7 +327,7 @@ describe("the phones", () => {
     expect(goes()).toHaveTextContent("My iPhone is being saved.");
     await act(async () => say(new ApiError(503, "busy", "")));
     expect(goes()).toHaveTextContent("My iPhone is open.");
-    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("Too much is going on at the moment. Please try again in a minute.");
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("Too much is going on right now. Try again in a minute.");
   });
 
   it("stand with the open ones first, and a temporary one is not paused from here", async () => {

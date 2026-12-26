@@ -307,7 +307,9 @@ test("WCAG 2.2 AA — one Mac, the questions before something ends", async ({ pa
       await expect(page.getByRole("button", { name: no, exact: true })).toBeFocused();
       await scan(page, `${question} ${colorScheme}, ${width}`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await page.getByRole("button", { name: no, exact: true }).press("Enter");
+      const back = page.getByRole("button", { name: no, exact: true });
+      await expect(back).toBeEnabled(); // an answer takes a press when it has stood there for a moment
+      await back.press("Enter");
       await expect(opener).toBeFocused();
     }
   }

@@ -1,17 +1,12 @@
 import type { Metadata } from "next";
 
-import { MyPhones } from "@/app/customer/phones/my-phones";
-import { Page } from "@/components/layout/frame";
+import { MyPhones } from "@/components/phones/my-phones";
 import { signedIn } from "@/lib/signed-in";
 
 export const metadata: Metadata = { title: "My phones" };
 
-/** /phones: phones in the browser, with my own apps. */
+/** /phones: all my phones, what they do, and the way into each. */
 export default async function PhonesPage() {
   await signedIn("/phones");
-  return (
-    <Page title="My phones" lead="Phones in your browser, with your own apps. A phone stays until you delete it." choice>
-      <MyPhones />
-    </Page>
-  );
+  return <MyPhones />;
 }

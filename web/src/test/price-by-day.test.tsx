@@ -7,12 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { History } from "@/app/customer/billing/history";
 import { enoughFor } from "@/app/customer/billing/words";
-import { MyPhones } from "@/app/customer/phones/my-phones";
+import { MyPhones } from "@/components/phones/my-phones";
 import { KEEPING_PRICE, KEPT_DAYS, LINK_PRICE, OWNER_PHONE, PHONE_EXAMPLES, PHONE_IS_CHEAPER, PRODUCTS } from "@/content/products";
-import { enough, howLong, keepingCosts, lasts, minutePrice, newPrice, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
+import { enough, howLong, keepingCosts, lasts, firstMinutes, keepingOne, minutePrice, mostOfDay, nextMinutes, together, usedSoFar, type Phone, type PhoneCost, type Phones } from "@/lib/phones";
 import type { BalanceLine, CustomerCredit } from "@/lib/types";
 
-vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null }), NOT_YOURS: "" }));
+vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: "18c9fd5d-0000-4000-8000-000000000001", error: null, all: [] }), NOT_YOURS: "" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, replace: () => {} }), usePathname: () => "/phones" }));
 
 const NOW = new Date("2026-12-28T09:00:00");
 beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
@@ -70,20 +71,24 @@ describe("what a minute costs", () => {
 });
 
 describe("before a phone is made", () => {
-  const costs = { android: fresh, ios: fresh };
-  it("says both prices, two examples, and what a paused phone costs", () => {
-    expect(newPrice(costs, ["android", "ios"], true)).toBe(
-      "While it is open, it costs 0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute. " +
-        "One hour a day is 10.4 GRID, and never closed it is 24.2 GRID a day. " +
-        "What is saved in it costs 0.1 GRID a day for each started GB, open or paused.",
-    );
+  it("says both prices, the most that a day can cost, and what a paused phone costs", () => {
+    expect(firstMinutes(fresh, "4 cents")).toBe("0.5 GRID (4 cents) a minute for the first 20 minutes of a day, then 0.01.");
+    expect(mostOfDay(fresh)).toBe("24.2");
+    expect(keepingOne(fresh)).toBe("Keeping what is on it costs 0.1 GRID a day for each GB, open or paused.");
   });
-  it("promises no cost for saved data where nothing is saved", () => {
-    expect(newPrice(costs, ["android"], false)).toMatch(/Paused, it costs nothing\.$/);
+  it("promises no cost for saved data where nobody says one", () => {
+    expect(keepingOne({ ...fresh, gb_day: "0" })).toBeUndefined();
+    expect(keepingOne(undefined)).toBeUndefined();
   });
-  it("says nothing when the service does not say it", () => {
-    expect(newPrice(undefined, ["android"], true)).toBeUndefined();
-    expect(newPrice({ android: fresh }, ["android", "ios"], true)).toBeUndefined();
+});
+
+describe("beside an open phone", () => {
+  it("says what its next minutes cost", () => {
+    expect(nextMinutes(begun(13))).toBe("0.5 a minute for 13 more minutes, then 0.01. Never more than 24.2 a day.");
+    expect(nextMinutes(begun(1))).toContain("for 1 more minute, then");
+    expect(nextMinutes(begun(0))).toBe(`Now 0.01 a minute, until ${hour(at(14, 5))}. Never more than 24.2 a day.`);
+    expect(nextMinutes(fresh)).toBe("0.5 a minute for the first 20 minutes of a day, then 0.01. Never more than 24.2 a day.");
+    expect(nextMinutes({ ...fresh, free: true })).toBe("It runs on your own Mac: 0 a minute.");
   });
 });
 
@@ -132,28 +137,28 @@ describe("how long the tokens last", () => {
 describe("keeping what is saved", () => {
   const kept = { ...fresh, storage_per_day: grid(0.2), storage_gb: 2 };
   it("costs for each started GB and day", () => {
-    expect(keepingCosts(phone({ cost: kept }))).toBe("Keeping what is saved in it costs 0.2 GRID a day for 2 GB, also while it is paused.");
+    expect(keepingCosts(phone({ cost: kept }))).toBe("Keeping what is saved on it costs 0.2 GRID a day for 2 GB, also while it is paused.");
   });
   const DAY = 86_400_000;
   const unpaid = (days: number) => phone({ cost: kept, storage_unpaid_since: new Date(Date.now() - days * DAY).toISOString() });
   const until = (days: number) => new Date(Date.now() + days * DAY).toLocaleDateString(undefined, { day: "numeric", month: "long" });
   it("says without tokens that nothing is deleted, and until when at least", () => {
     expect(keepingCosts(unpaid(1), credit(0.1))).toBe(
-      `You have too few tokens to keep what is saved in it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
+      `You have too few GRID to keep what is saved on it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
     );
   });
   it("names no day that is over", () => {
     expect(keepingCosts(unpaid(31), credit(0))).toBe(
-      "You have too few tokens to keep what is saved in it (0.2 GRID a day for 2 GB). It is still there: buy tokens to keep it.",
+      "You have too few GRID to keep what is saved on it (0.2 GRID a day for 2 GB). It is still there: buy GRID to keep it.",
     );
   });
   it("does not say that he has too few when they are held for a phone that is open", () => {
     expect(keepingCosts(unpaid(1), credit(5, 0.1))).toBe(
-      `Your tokens are held for what is open now, and none is left to keep what is saved in it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
+      `Your GRID are held for what is open now, and none is left to keep what is saved on it (0.2 GRID a day for 2 GB). Nothing is deleted: we keep it at least until ${until(29)}.`,
     );
   });
   it("does not complain in the minutes between a purchase and the next charge", () => {
-    expect(keepingCosts(unpaid(1), credit(10))).toBe("Keeping what is saved in it costs 0.2 GRID a day for 2 GB, also while it is paused.");
+    expect(keepingCosts(unpaid(1), credit(10))).toBe("Keeping what is saved on it costs 0.2 GRID a day for 2 GB, also while it is paused.");
   });
   it("is not spoken of where nothing is saved, or the phone is deleted, or an older service answers", () => {
     expect(keepingCosts(phone({ cost: fresh }))).toBeUndefined();
@@ -173,22 +178,15 @@ describe("the page with all phones", () => {
     render(<MyPhones />);
     return screen.findByRole("article");
   };
-  it("says the price before a phone is opened, and what keeping it costs", async () => {
-    const card = await show({ phones: [phone({ keeps_data: true, cost: { ...fresh, storage_per_day: grid(0.1), storage_gb: 1 } })], together: null });
-    expect(card).toHaveTextContent(
-      "0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 6 days without a pause.",
+  it("says the price before a phone is opened", async () => {
+    await show({ phones: [phone({ keeps_data: true, cost: { ...fresh, storage_per_day: grid(0.1), storage_gb: 1 } })], together: null });
+    expect(screen.getByRole("button", { name: "Open Shop" })).toHaveAccessibleDescription(
+      "0.5 GRID a minute for the first 20 minutes of a day, then 0.01. Never more than 24.2 a day. Keeping what is on it costs 0.1 GRID a day for each GB, open or paused.",
     );
-    expect(card).toHaveTextContent("Keeping what is saved in it costs 0.1 GRID a day for 1 GB, also while it is paused.");
-    expect(screen.getByRole("button", { name: "Open" })).toHaveAccessibleDescription(/^0\.5 GRID a minute for the first 20 minutes/);
   });
   it("lets him open a phone on its low price with less than a first minute costs", async () => {
-    const card = await show({ phones: [phone({ cost: { ...begun(0), minutes: 40 } })], credit: credit(0.4) });
-    expect(card).toHaveTextContent("You have 0.4 GRID for phones, enough for 40 minutes.");
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
-  });
-  it("still says the one price of an older service", async () => {
-    const card = await show({ phones: [phone()] });
-    expect(card).toHaveTextContent("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
+    await show({ phones: [phone({ cost: { ...begun(0), minutes: 40 } })], credit: credit(0.4) });
+    expect(screen.getByRole("button", { name: "Open Shop" })).toBeEnabled();
   });
 });
 

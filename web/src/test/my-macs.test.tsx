@@ -14,6 +14,7 @@ import { ApiError, type ApiClient } from "@/lib/api";
 import { machineName, PAUSED_HERE, UPDATES } from "@/lib/machine";
 import type { EarningBuild, MachineProgram, ProviderRef } from "@/lib/types";
 import { withHome } from "./home-answer";
+import { settles } from "./settles";
 
 const OWN = "22222222-2222-4222-8222-222222222222";
 const HIS = { id: OWN as string | null, error: null as string | null, person: "11111111-1111-4111-8111-111111111111", all: [{ id: OWN, name: "sam", own: true }] };
@@ -113,6 +114,7 @@ const page = () => screen.getByRole("main");
 const headline = () => screen.getByRole("heading", { level: 1 }).textContent!.replace(/\s+/g, " ").trim();
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = async (name: string | RegExp) => {
+  await settles(button(name));
   fireEvent.click(button(name));
   await passes();
 };
@@ -280,6 +282,9 @@ describe("what it may do", () => {
     for (const words of ["builds no more iPhone apps", "An app that it builds is finished first. An open phone is saved", "up to 85 GB", "again only at the Mac itself"]) {
       expect(question).toHaveTextContent(words);
     }
+    fireEvent.click(button("Switch it off")); // he has pressed twice, and has not read it
+    await passes();
+    expect(post).not.toHaveBeenCalled();
     await press("Switch it off");
     expect(post).toHaveBeenCalledWith(`${AT}/switch-off`, { platforms: ["ios"] });
     expect(screen.getByRole("switch", { name: "iPhones and builds" })).toBeDisabled();
@@ -487,7 +492,12 @@ describe("taking it out", () => {
     expect(del).not.toHaveBeenCalled();
     const question = screen.getByRole("dialog", { name: "Take Mac mini out of ioGrid?" });
     for (const words of ["A phone or an app that runs on it ends at once.", "What it has earned stays yours.", "iogridd uninstall", "ioGrid then looks at it anew"]) expect(question).toHaveTextContent(words);
-    fireEvent.click(within(question).getByRole("button", { name: "Take it out" }));
+    const yes = within(question).getByRole("button", { name: "Take it out" });
+    fireEvent.click(yes); // he has pressed twice, and has not read it
+    await passes();
+    expect(del).not.toHaveBeenCalled();
+    await settles(yes);
+    fireEvent.click(yes);
     await passes();
     expect(del).toHaveBeenCalledWith(AT);
     await passes(1_000);
@@ -499,7 +509,9 @@ describe("taking it out", () => {
     del.mockRejectedValueOnce(new ApiError(503, "busy", ""));
     await open();
     await press("Take it out Mac mini");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Take it out" }));
+    const yes = within(screen.getByRole("dialog")).getByRole("button", { name: "Take it out" });
+    await settles(yes);
+    fireEvent.click(yes);
     await passes();
     expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("nothing was changed");
     await press("Keep it");

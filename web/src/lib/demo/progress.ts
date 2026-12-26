@@ -96,6 +96,9 @@ export function isLate(p: Progress): boolean {
   return usual > 0 && elapsed(p) > usual + Math.max(5, usual / 4);
 }
 
+/** From the first step to the picture, when nobody is before him. */
+export const usualSeconds = (platform: Platform): number => sum(platform, 0);
+
 /** The usual seconds to the picture. Undefined where they would be made up: in the line, and when it takes longer. */
 export function secondsLeft(p: Progress): number | undefined {
   if (p.step === "line" || isLate(p)) return undefined;

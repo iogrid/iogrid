@@ -28,13 +28,18 @@ interface Props {
   keysHelp: string;
   /** He has typed a letter that cannot reach the app from here. */
   onLost(): void;
+  /** Escape, twice in a row: he wants the keys back. The phone still gets the first one. */
+  onLeave?(): void;
 }
+
+/** So soon after the first Escape the second one is meant for the page. */
+const TWICE = 600;
 
 /** So often the relay hears that the point of the keys moves: that is no touch, but he is there. */
 const STAY_EVERY = 10_000;
 
 /** The screen of the phone. */
-export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, shown, opens, locked, two, keys, keysHelp, onLost }, ref) {
+export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({ video, edges, app, tell, shown, opens, locked, two, keys, keysHelp, onLost, onLeave }, ref) {
   const own = React.useRef<HTMLCanvasElement>(null);
   React.useImperativeHandle(ref, () => own.current!, []);
   const surface = React.useRef<HTMLDivElement>(null);
@@ -42,6 +47,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
   const [pair, setPair] = React.useState<Point[]>([]);
   const [point, setPoint] = React.useState<Point>({ x: 0.5, y: 0.5 });
   const tabbed = useTabbed();
+  const escaped = React.useRef(-TWICE);
   const { fingers, keyFinger } = React.useMemo(() => {
     const place = () => own.current!.getBoundingClientRect();
     const fingers = new Fingers(place, tell, setPair);
@@ -123,6 +129,14 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
         onKeyDown={(e) => {
           // Alone it would open the menu of some browsers. Here it is for two fingers.
           if (e.key === "Alt") return e.preventDefault();
+          if (e.key === "Escape" && onLeave) {
+            const again = e.timeStamp - escaped.current < TWICE;
+            escaped.current = again ? -TWICE : e.timeStamp;
+            if (again) {
+              e.preventDefault();
+              return onLeave();
+            }
+          }
           if (!locked && isLost(e.nativeEvent)) onLost();
           const m = keyMessage(e.nativeEvent);
           if (!m) return;
@@ -155,7 +169,7 @@ export const Phone = React.forwardRef<HTMLCanvasElement, Props>(function Phone({
 
   // The box around the picture has its shape, and is as large as the screen of the visitor lets it.
   return (
-    <div ref={surface} className="absolute inset-0 touch-none bg-black" {...pointer}>
+    <div ref={surface} data-glass="" className="absolute inset-0 touch-none bg-black" {...pointer}>
       <canvas ref={edges} aria-hidden="true" className="absolute inset-0 h-full w-full" />
       <div className="absolute inset-0 m-auto aspect-[var(--shape,0.46)] w-[min(100cqw,calc(100cqh*var(--shape,0.46)))]">{screen}</div>
     </div>
