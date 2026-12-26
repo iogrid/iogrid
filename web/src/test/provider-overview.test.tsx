@@ -78,7 +78,7 @@ describe("ProvideOverview", () => {
     expect(page.indexOf("Earned today")).toBeLessThan(page.indexOf("Your Mac"));
     // Neither the words of the program nor a figure for traffic that this Mac does not lend.
     expect(page).not.toMatch(/scheduler|daemon|bandwidth|paused|schedule|\$GRID/i);
-    expect(screen.getByTestId("paired-machine-status")).toHaveTextContent("Takes orders");
+    expect(screen.getByTestId("paired-machine-status")).toHaveTextContent("Online");
   });
 
   it("asks for the money again when somebody comes back to the page", async () => {
@@ -145,7 +145,7 @@ describe("ProvideOverview", () => {
     answers[`${DASHBOARD}?provider_id=m2`] = { state: { usage: {} } };
     render(<ProvideOverview />);
     const now = await screen.findAllByTestId("paired-machine-status");
-    expect(now.map((n) => n.textContent)).toEqual(["Takes orders", "Paused", "Online"]);
+    expect(now.map((n) => n.textContent)).toEqual(["Online", "Paused", "Online"]);
   });
 
   it("shows dashes and not zeros when the ledger does not answer", async () => {
