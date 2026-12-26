@@ -804,7 +804,7 @@ func TestIPhoneStayTrial(t *testing.T) {
 		must(t, errors.Join(os.MkdirAll(d.data, 0o700), os.Mkdir(filepath.Join(out, "build"), 0o700)))
 		cmd := exec.Command(try, apps, out, self(t))
 		cmd.Dir = out
-		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
+		cmd.Env = append(os.Environ(), "STAY_PHONE=darwin", "STAY_APP=com.example.shop", "STAND_IN_DATA="+d.data, "AS_DEMO_IPHONE="+folder)
 		if name == "another one" { // the first real Mac had its phone after 49 s, and a line on which nobody says anything is given up after 40
 			cmd.Env = append(cmd.Env, "STAND_IN_BOOTS=45s", "SHORT=1")
 		}
