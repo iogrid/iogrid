@@ -70,7 +70,7 @@ describe("the middleware of a closed website", () => {
   beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["/home", "/macs", "/macs/new", "/phones", "/balance/earned", "/builds", "/you", `/phone/${"a".repeat(32)}`])(
+  it.each(["/home", "/macs", "/macs/new/get", "/macs/x", "/phones", "/balance/earned", "/builds", "/you", `/phone/${"a".repeat(32)}`])(
     "sends a person without a session from %s to the page about the beta, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(
@@ -79,7 +79,7 @@ describe("the middleware of a closed website", () => {
     },
   );
 
-  it.each(["/account", "/account?error=Verification", "/account/verify-request"])("shows %s to everybody", async (path) => {
+  it.each(["/account", "/account?error=Verification", "/account/verify-request", "/macs/new", "/macs/new/gets", "/macs/new/small"])("shows %s to everybody", async (path) => {
     expect((await ask(path)).passes).toBe(true);
   });
 

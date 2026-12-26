@@ -3,6 +3,7 @@ import path from "node:path";
 import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { WalletProvider } from "@/lib/wallet";
 import robots from "@/app/robots";
 import {
   ASK_FOR_INVITATION,
@@ -48,6 +49,7 @@ import {
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: async () => new Headers() }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useRouter: () => ({}) }));
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 const who = vi.hoisted(() => ({ user: null as { id: string; email: string } | null }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (who.user ? { user: who.user } : null) }));
@@ -441,9 +443,8 @@ async function render(file: string, route: string): Promise<Element[]> {
   const Page = mod.default;
   let html = "";
   try {
-    html = renderToStaticMarkup(
-      Page.constructor.name === "AsyncFunction" ? await Page(props) : <Page {...props} />,
-    );
+    const page = Page.constructor.name === "AsyncFunction" ? await Page(props) : <Page {...props} />;
+    html = renderToStaticMarkup(who.user ? <WalletProvider>{page}</WalletProvider> : page);
   } catch (e) {
     const digest = String((e as { digest?: string }).digest);
     // It says that there is no such page: then we read that, unless it is what Next.js says.

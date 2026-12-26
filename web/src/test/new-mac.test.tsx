@@ -1,9 +1,10 @@
-/** #859 — /onboard: one command, then the machine as soon as it is online. */
+/** /macs/new: which Mac, what it would bring, and the line or the file that connects it (#859). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
-import { AddMachine } from "@/app/onboard/add-machine";
+import { Get } from "@/components/macs/get";
+import { GoOnAtTheMac, SmallMac, WhatItBrings, WhichMac } from "@/components/macs/new";
 import { GRACE_MS } from "@/lib/use-machine-watch";
 
 const TOKENS = "/api/v1/provide/pairing-tokens";
@@ -94,24 +95,24 @@ afterEach(() => {
 
 const IOGRID = { site: "https://iogrid.org", api: "https://api.iogrid.org" };
 
-describe("AddMachine", () => {
+describe("the page with the line", () => {
   it("asks for a token only on request and shows one command per system", async () => {
-    render(<AddMachine initialSystem="linux" installation={IOGRID} />);
+    render(<Get initialSystem="linux" installation={IOGRID} />);
     await pass(60_000);
     expect(calls).toEqual([]);
-    expect(screen.getByRole("radio", { name: "Linux" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Linux", hidden: true })).toBeChecked();
 
-    await click(/get the command/i);
+    await click(/get the line/i);
     expect(calls).toEqual([`POST ${TOKENS}`]);
     expect(screen.getByTestId("install-command")).toHaveTextContent(
       "curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=token1 sh",
     );
     expect(
-      screen.getByRole("heading", { name: /run this command/i }),
+      screen.getByRole("heading", { name: /the line to paste/i }),
     ).toHaveFocus();
 
     // Another system uses the same token.
-    fireEvent.click(screen.getByRole("radio", { name: "Windows" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Windows", hidden: true }));
     expect(screen.getByTestId("install-command")).toHaveTextContent(
       "$env:IOGRID_PAIR_CODE='token1'; iwr -useb https://iogrid.org/install/win | iex",
     );
@@ -121,9 +122,9 @@ describe("AddMachine", () => {
   it("copies the command", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
-    await click(/copy the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
+    await click(/copy the line/i);
     expect(writeText).toHaveBeenCalledWith(
       "curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=token1 sh",
     );
@@ -131,27 +132,27 @@ describe("AddMachine", () => {
   });
 
   it("shows the machine when it is online and then stops asking", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     const box = screen.getByTestId("machine-status");
-    expect(box).toHaveTextContent(/waiting for your machine/i);
+    expect(box).toHaveTextContent(/we wait for your (mac|computer)/i);
 
     // Paired: the machine may have been in the account and online before, which
     // the server tells apart. The used command goes away, the wait goes on.
     states.id1 = { state: "paired", name: "Studio Mac" };
     await pass(5_000);
     expect(box).toHaveTextContent(
-      "Studio Mac is connected to your account. Waiting for the program to report in.",
+      "Studio Mac is in your account. We wait for its first sign.",
     );
-    expect(box).not.toHaveTextContent(/online/);
+    expect(box).not.toHaveTextContent(/is connected/);
     expect(screen.queryByTestId("install-command")).toBeNull();
 
     states.id1.state = "online";
     await pass(5_000);
-    expect(box).toHaveTextContent("Studio Mac is online.");
-    expect(screen.getByRole("link", { name: /see your machines/i })).toHaveAttribute(
+    expect(box).toHaveTextContent("Studio Mac is connected.");
+    expect(screen.getByRole("link", { name: /see what it does/i })).toHaveAttribute(
       "href",
-      "/macs",
+      "/macs/m-Studio Mac",
     );
 
     const before = polls();
@@ -162,8 +163,8 @@ describe("AddMachine", () => {
   });
 
   it("says what the machine does from now on and how to stop it", async () => {
-    render(<AddMachine initialSystem="win" installation={IOGRID} switches />);
-    await click(/get the command/i);
+    render(<Get initialSystem="win" installation={IOGRID} switches />);
+    await click(/get the line/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(screen.getByText("What happens now").parentElement).toHaveTextContent(
@@ -175,20 +176,20 @@ describe("AddMachine", () => {
     ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/50 GB|5 minutes|config\.toml/);
     // What a Mac does is nothing for him.
-    expect(document.body).toHaveTextContent(/Nothing yet\. Today only a Mac earns/);
-    expect(document.body).not.toHaveTextContent(/prepares itself|virtual machine/);
+    expect(document.body).toHaveTextContent(/Nothing yet\. .*Today only a Mac earns/);
+    expect(document.body).not.toHaveTextContent(/gets ready, then we look|virtual machine/);
   });
 
   // Until the installers fetch a program with the switches.
   it("promises no switch that the program does not have", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
     const on = "The machine passes on customers' internet traffic as long as the program runs";
     const box = screen.getByRole("region", { name: "Before you begin" });
     expect(box).toHaveTextContent("90 GB of free space; 125 GB if Xcode is not on it. A smaller Mac earns nothing today.");
     expect(box).toHaveTextContent(on);
-    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Linux", hidden: true }));
     expect(screen.getByRole("region", { name: "Before you begin" })).toHaveTextContent(on);
-    await click(/get the command/i);
+    await click(/get the line/i);
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(screen.getByText("What happens now").parentElement).toHaveTextContent(on);
@@ -197,19 +198,19 @@ describe("AddMachine", () => {
 
   // installer/install.sh asks for the yes, see ask_about_ios there.
   it("says on a Mac what its owner agrees to, before there is a command", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} switches />);
+    render(<Get initialSystem="mac" installation={IOGRID} switches />);
     const box = screen.getByRole("region", { name: "Before you begin" });
     for (const words of [
       /Apps of people whom you do not know/,
       /closed virtual machine/,
       /You are asked first, and a no leaves all of it off/,
       /macOS 15 or newer and 16 GB of memory\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
-      /A build brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute; when others open it by a link, always 0\.425 GRID a minute\. That is 85% of what its customer pays/,
-      /A phone counts from the moment its customer sees it: its start, a minute or two, earns nothing/,
+      /An app that is built brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute; when others open it by a link, always 0\.425 GRID a minute\. That is 85% of what is paid for the minutes/,
+      /A phone counts from the moment that somebody sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
-      /prepares itself for an hour or more/,
-      /Private apps and phones come only after ioGrid has checked your Mac/,
-      /A Mac that sleeps gets no orders.*FileVault/,
+      /gets ready, for an hour or more/,
+      /Private apps and phones come only after ioGrid has looked at your Mac/,
+      /A Mac that sleeps gets no work.*FileVault/,
       /It keeps 50 GB of the disk for good for the iPhone, up to 85 GB if Xcode is not on the Mac, and 8 GB for Android/,
       /Apple's Rosetta is installed too, under Apple's licence/,
       /Apart from the builds and phones that you allow, your internet connection carries nobody's traffic unless you switch that on, and that is not open yet/,
@@ -225,63 +226,63 @@ describe("AddMachine", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
 
     // With the command they fold up, and stay there to be read again.
-    await click(/get the command/i);
+    await click(/get the line/i);
     expect(screen.queryByRole("region", { name: "Before you begin" })).toBeNull();
     expect(screen.getByText("What you agreed to").closest("details")).not.toHaveAttribute("open");
 
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
-    expect(document.body).toHaveTextContent(/the Mac now prepares itself/);
+    expect(document.body).toHaveTextContent(/the Mac now gets ready/);
   });
 
   it("offers a file for the Mac first, once there is one", async () => {
     const file = "https://releases.example/latest/iogrid.pkg";
-    render(<AddMachine initialSystem="mac" installation={IOGRID} macDownload={file} switches />);
+    render(<Get initialSystem="mac" installation={IOGRID} macDownload={file} switches />);
     expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", file);
-    expect(document.body).toHaveTextContent(/your browser opens ioGrid.*press “Connect”.*on another day too/);
-    expect(document.body).toHaveTextContent("With the download or the command you accept");
-    // What a Mac needs stands above it.
+    expect(document.body).toHaveTextContent(/Your browser opens ioGrid.*press “Connect it”.*on another day too/);
+    expect(document.body).toHaveTextContent("With the file or the line you accept");
+    // What a Mac needs stands on the same page.
     const needs = screen.getByText(/A Mac that has less is connected all the same\. It is ready for sharing its network/);
     const link = screen.getByRole("link", { name: "Download for Mac" });
-    expect(needs.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(link.compareDocumentPosition(needs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     // The command stays, for whoever wants it, and is the only way elsewhere.
-    fireEvent.click(screen.getByRole("radio", { name: "Linux" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Linux", hidden: true }));
     expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "macOS" }));
-    await click(/get the command/i);
+    fireEvent.click(screen.getByRole("radio", { name: "macOS", hidden: true }));
+    await click(/get the line/i);
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
   });
 
   it("says whose the code in the command is", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
     expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
-    await click(/get the command/i);
+    await click(/get the line/i);
     expect(document.body).toHaveTextContent(
-      /The code in this command is your own: it works once, for 30 minutes \(until .*\)\. Do not pass it on\./,
+      /The code in this line is your own: it works once, for 30 minutes \(until .*\)\. Do not pass it on\./,
     );
   });
 
   it("follows its own command when two are open", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    render(<AddMachine initialSystem="linux" installation={IOGRID} />);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    render(<Get initialSystem="linux" installation={IOGRID} />);
     for (const n of [0, 1]) {
       fireEvent.click(
-        screen.getAllByRole("button", { name: /get the command|get a new/i })[n],
+        screen.getAllByRole("button", { name: /get the line|get a new/i })[n],
       );
       await pass(0);
     }
     states.id2 = { state: "online", name: "Attic" };
     await pass(5_000);
     const [first, second] = screen.getAllByTestId("machine-status");
-    expect(first).toHaveTextContent(/waiting for your machine/i);
-    expect(second).toHaveTextContent("Attic is online.");
+    expect(first).toHaveTextContent(/we wait for your (mac|computer)/i);
+    expect(second).toHaveTextContent("Attic is connected.");
   });
 
   it("asks at most every five seconds, and never while the page is hidden", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     await pass(4_900);
     expect(polls()).toBe(0);
     await pass(100);
@@ -302,57 +303,57 @@ describe("AddMachine", () => {
   });
 
   it("sees a machine whose command was started in the last minute", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     await pass(HALF_HOUR + 5_000);
     const box = screen.getByTestId("machine-status");
     expect(screen.queryByTestId("install-command")).toBeNull();
     expect(box).toHaveTextContent(
-      "The time to start the command is over. If it is running already, the machine still appears here.",
+      "The time to start this line is over. If it runs already, it still appears here.",
     );
 
     // The installer uses the code last, up to five minutes later.
     await pass(4 * 60_000);
     states.id1 = { state: "paired", name: "Attic" };
     await pass(5_000);
-    expect(box).toHaveTextContent(/^Attic is connected to your account\. Waiting/);
+    expect(box).toHaveTextContent(/^Attic is in your account\. We wait/);
     await pass(60_000);
     states.id1.state = "online";
     await pass(5_000);
-    expect(box).toHaveTextContent("Attic is online.");
+    expect(box).toHaveTextContent("Attic is connected.");
   });
 
   it("stops when the command has expired and offers a new one", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     await pass(HALF_HOUR - 2_000);
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
     await pass(5 * 60_000);
     states.id1.state = "expired";
     await pass(7_000);
     expect(screen.getByTestId("machine-status")).toHaveTextContent(
-      "The command has expired. No machine has used it.",
+      "The time for this line is over, and nobody has used it.",
     );
     expect(screen.queryByTestId("install-command")).toBeNull();
     const before = polls();
     await pass(60_000);
     expect(polls()).toBe(before);
 
-    await click(/get a new command/i);
+    await click(/get a new line/i);
     expect(screen.getByTestId("install-command")).toHaveTextContent("token2");
-    expect(screen.getByTestId("machine-status")).toHaveTextContent(/waiting/i);
+    expect(screen.getByTestId("machine-status")).toHaveTextContent(/we wait/i);
     expect(
-      screen.getByRole("heading", { name: /run this command/i }),
+      screen.getByRole("heading", { name: /the line to paste/i }),
     ).toHaveFocus();
   });
 
   it("at the end names a machine that has not reported in", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     states.id1 = { state: "paired", name: "Attic" };
     await pass(HALF_HOUR + GRACE_MS + 5_000);
     expect(screen.getByTestId("machine-status")).toHaveTextContent(
-      /^Attic is connected to your account, but the program on it has not reported in yet/,
+      /^Attic is in your account, but there was no sign of the program on it yet/,
     );
     const before = polls();
     await pass(60_000);
@@ -360,8 +361,8 @@ describe("AddMachine", () => {
   });
 
   it("finds out what happened while the page was hidden", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     setHidden(true);
     await pass(HALF_HOUR + 60_000);
     expect(polls()).toBe(0);
@@ -370,56 +371,56 @@ describe("AddMachine", () => {
     setHidden(false);
     await pass(0);
     expect(screen.getByTestId("machine-status")).toHaveTextContent(
-      "Attic is online.",
+      "Attic is connected.",
     );
   });
 
   it("gives up a request that is never answered, and expires on time", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     silent = true;
     await pass(5_000);
     expect(polls()).toBe(1);
     await pass(8_000);
     const box = screen.getByTestId("machine-status");
-    expect(box).toHaveTextContent(/does not answer at the moment/i);
+    expect(box).toHaveTextContent(/does not answer right now/i);
     await pass(1); // due at once, which fake timers make one millisecond
     expect(polls()).toBe(2);
 
     await pass(HALF_HOUR - 13_000);
     expect(screen.queryByTestId("install-command")).toBeNull();
     await pass(GRACE_MS + 8_000);
-    expect(box).toHaveTextContent(/could not find out whether a machine/i);
+    expect(box).toHaveTextContent(/could not find out whether somebody has used it/i);
     const before = polls();
     await pass(60_000);
     expect(polls()).toBe(before);
   });
 
   it("keeps looking after a failed request", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     status.GET = 503;
     await pass(5_000);
     const box = screen.getByTestId("machine-status");
-    expect(box).toHaveTextContent(/does not answer at the moment/i);
+    expect(box).toHaveTextContent(/does not answer right now/i);
     delete status.GET;
     await pass(5_000);
     expect(box).not.toHaveTextContent(/does not answer/i);
   });
 
   it("moves the focus on when the command it was in goes away", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
-    screen.getByRole("button", { name: /copy the command/i }).focus();
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
+    screen.getByRole("button", { name: /copy the line/i }).focus();
     states.id1 = { state: "online", name: "Attic" };
     await pass(5_000);
-    expect(screen.getByRole("heading", { name: "Your machine" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Your Mac" })).toHaveFocus();
   });
 
   it("leaves the focus alone when it is somewhere else", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
-    const system = screen.getByRole("radio", { name: "Linux" });
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
+    const system = screen.getByRole("radio", { name: "Linux", hidden: true });
     system.focus();
     states.id1 = { state: "online", name: "Attic" };
     await pass(5_000);
@@ -427,27 +428,74 @@ describe("AddMachine", () => {
   });
 
   it("says so when the session has ended while waiting", async () => {
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     status.GET = 401;
     await pass(5_000);
     expect(screen.getByRole("link", { name: /sign in again/i })).toHaveAttribute(
       "href",
-      "/account?callbackUrl=%2Fmacs%2Fnew",
+      "/account?callbackUrl=%2Fmacs%2Fnew%2Fget",
     );
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
   });
 
   it.each([
-    [401, /you are signed out/i],
-    [429, /too many commands/i],
+    [401, /you were signed out/i],
+    [429, /too many lines/i],
     [503, /could not be made/i],
   ])("explains a refusal with status %i", async (code, text) => {
     status.POST = code;
-    render(<AddMachine initialSystem="mac" installation={IOGRID} />);
-    await click(/get the command/i);
+    render(<Get initialSystem="mac" installation={IOGRID} />);
+    await click(/get the line/i);
     expect(screen.getByRole("alert")).toHaveTextContent(text);
     expect(screen.queryByTestId("install-command")).toBeNull();
-    expect(screen.getByRole("button", { name: /get the command/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /get the line/i })).toBeEnabled();
+  });
+});
+
+describe("before there is a line", () => {
+  const visitor = { signedIn: false, closed: true, switches: true };
+
+  it("one question: which Mac it is", () => {
+    render(<WhichMac />);
+    expect(screen.getByRole("link", { name: /16 GB of memory or more\s*Can earn today/ })).toHaveAttribute("href", "/macs/new/gets");
+    expect(screen.getByRole("link", { name: /8 GB of memory\s*Welcome today, earns later/ })).toHaveAttribute("href", "/macs/new/small");
+    // Linux and Windows are connected as today.
+    expect(screen.getByRole("link", { name: "Windows" })).toHaveAttribute("href", "/macs/new/get?system=win");
+    expect(screen.getByRole("link", { name: "Linux" })).toHaveAttribute("href", "/macs/new/get?system=linux");
+  });
+
+  it("counts what it would bring with the price list, and says that it is no promise", () => {
+    render(<WhatItBrings {...visitor} signedIn />);
+    expect(document.body).toHaveTextContent(/This is our price list, not a promise\..*on some days nobody comes/);
+    // An hour is 8.84 a day: 20 minutes at 0.425 and 40 at 0.0085.
+    expect(screen.getByTestId("a-month")).toHaveTextContent(/^265$/);
+    expect(document.body).toHaveTextContent("GRID a month, 21 dollars in test money");
+    expect(document.body).toHaveTextContent("One person who stays all day brings 20.57 a day");
+    fireEvent.click(screen.getByRole("button", { name: "More people a day" }));
+    expect(screen.getByTestId("a-month")).toHaveTextContent(/^530$/);
+    expect(document.body).toHaveTextContent("Android phones take 8 GB of the disk, iPhones 50 to 85. To begin, 48 GB have to be free for Android, and 90 to 125 for iPhones.");
+    expect(document.body).not.toHaveTextContent(/battery|rests|while you work it stops/);
+    expect(screen.getByRole("link", { name: "Connect my Mac" })).toHaveAttribute("href", "/macs/new/get");
+  });
+
+  it("whoever has no invitation asks for one there, and whoever has one goes on", () => {
+    render(<WhatItBrings {...visitor} />);
+    expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", expect.stringMatching(/^https:/));
+    expect(screen.getByRole("link", { name: "I have one" })).toHaveAttribute("href", "/macs/new/get");
+  });
+
+  it("a small Mac is welcome", () => {
+    render(<SmallMac {...visitor} closed={false} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome, small Mac.");
+    expect(document.body).toHaveTextContent("With 8 GB it can earn nothing yet: phones and app builds need 16. Its turn comes with the VPN");
+    expect(screen.getByRole("link", { name: "Connect it today" })).toHaveAttribute("href", "/macs/new/get");
+  });
+
+  it("a phone leads to the Mac, and shows the line all the same to whoever wants it", () => {
+    render(<GoOnAtTheMac address="iogrid.org/mac" email="person@example.com" />);
+    expect(document.body).toHaveTextContent("iogrid.org/mac");
+    expect(document.body).toHaveTextContent("With person@example.com.");
+    expect(screen.getByRole("link", { name: /Show it on this screen/ })).toHaveAttribute("href", "/macs/new/get?here=1");
   });
 });

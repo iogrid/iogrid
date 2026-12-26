@@ -1,0 +1,147 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+
+import { Details, Row, Rows, Switch, Tag, useSay } from "@/design";
+import { MAC_NEEDS } from "@/content/products";
+import type { HomeMac } from "@/lib/home/answer";
+import { needs } from "@/lib/home/macs";
+import { onMachine } from "@/lib/home/use-pauses";
+import { COUNTS_DOWN, makeRoom } from "@/lib/space";
+import { CopyLine, Question } from "./parts";
+import { installLine } from "./update";
+
+const SERVICES = [
+  {
+    platform: "android",
+    does: "android",
+    name: "Android phones and builds",
+    gone: "It gets no more Android phones, and builds no more Android apps.",
+    gb: MAC_NEEDS.android.taken,
+    takes: `Uses ${MAC_NEEDS.android.taken} GB of the disk.`,
+  },
+  {
+    platform: "ios",
+    does: "iphone",
+    name: "iPhones and builds",
+    gone: "It gets no more iPhones, and builds no more iPhone apps.",
+    gb: MAC_NEEDS.withoutXcode.taken,
+    takes: `Uses ${MAC_NEEDS.withXcode.taken} to ${MAC_NEEDS.withoutXcode.taken} GB of the disk.`,
+  },
+] as const;
+
+type Service = (typeof SERVICES)[number];
+
+/**
+ * What a Mac does for others, and the way to switch it off from any device. Switching on needs the Mac itself
+ * (docs/adr/0011): whoever has only the account cannot let programs of strangers run in the home of its owner.
+ * A program that hears no such word shows what is on, and has no switch.
+ */
+export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
+  const say = useSay();
+  const { does, hears } = mac.about;
+  const [asked, setAsked] = React.useState<Service | null>(null);
+  // What was switched off here, until the Mac reports in without it.
+  const [sent, setSent] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    setSent((all) => (all.some((s) => !does[s as Service["does"]]) ? all.filter((s) => does[s as Service["does"]]) : all));
+  }, [does]);
+
+  const never = mac.lacks && !mac.lacks.soon && !does.iphone && !does.android;
+  return (
+    <div data-testid="may">
+      <h2>What it may do</h2>
+      <Rows>
+        {never && mac.lacks ? (
+          <Row title="Phones and app builds" more={needs(mac, mac.lacks)}>
+            <Tag>Not on this one</Tag>
+          </Row>
+        ) : (
+          SERVICES.map((s) => {
+            const on = does[s.does];
+            const goes = on && sent.includes(s.does);
+            const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : "Off. You can switch it on at the Mac itself.";
+            return (
+              <Row key={s.platform} title={s.name} more={more}>
+                {hears || !on ? <Switch on={on && !goes} label={s.name} disabled={!on || goes} onSwitch={() => setAsked(s)} /> : <Tag>On</Tag>}
+              </Row>
+            );
+          })
+        )}
+        <Row
+          title="Your internet, for the VPN"
+          more={
+            does.connection ? (
+              <>
+                On, and it brings nothing yet.
+                {hears ? (
+                  <>
+                    {" "}
+                    To stop that, run on it: <code className="break-all">sudo iogridd configure --share-connection no</code>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              "Not open yet. It stays off until you switch it on yourself."
+            )
+          }
+        />
+      </Rows>
+      {mac.space && mac.state !== "full" ? (
+        <p role="status" className="mt-3">
+          <b>The iPhone has no room yet.</b> {makeRoom(mac.space)} {COUNTS_DOWN}
+        </p>
+      ) : null}
+      {never ? null : (
+        <>
+          <p className="small soft mt-3">You can switch it off from anywhere. Switching it on works only at the Mac, so nobody else can do it.</p>
+          {does.iphone && does.android ? null : <SwitchOn mac={mac} />}
+        </>
+      )}
+      <Question
+        open={asked !== null}
+        title={`Switch off ${asked?.name} on ${mac.name}?`}
+        points={[
+          asked?.gone,
+          "An app that it builds is finished first. An open phone is saved, and who uses it can open it again on another Mac.",
+          `Then the Mac deletes what it has loaded for it, up to ${asked?.gb} GB.`,
+          "You can switch it on again only at the Mac itself, and it then gets ready anew.",
+        ]}
+        yes="Switch it off"
+        no="Keep it on"
+        call={() => onMachine.post(mac.id, "switch-off", { platforms: [asked?.platform] })}
+        done={() => {
+          const s = asked!;
+          setSent((all) => [...all, s.does]);
+          say(`${s.name}: off on ${mac.name} as soon as nobody uses it there.`);
+          again();
+        }}
+        onClose={() => setAsked(null)}
+      />
+    </div>
+  );
+}
+
+function SwitchOn({ mac }: { mac: HomeMac }) {
+  return (
+    <div id="on" className="mt-4 scroll-mt-24">
+      <Details title="How to switch it on" open={mac.state === "off"}>
+        {mac.about.older ? (
+          <div className="grid justify-items-start gap-3">
+            <p>
+              Run this line in the Terminal of the Mac. It asks you before anything is switched on.{" "}
+              <Link href="/macs/new/get">What you agree to</Link>
+            </p>
+            <CopyLine text={installLine(mac, "IOGRID_IOS_RUNNER=tart ")} small />
+          </div>
+        ) : (
+          <p>
+            At the Mac, press the ioGrid sign at the top of its screen, then “Choose what this Mac does for others”. Without the sign, run this in its Terminal:{" "}
+            <code>iogridd connect</code>
+          </p>
+        )}
+      </Details>
+    </div>
+  );
+}

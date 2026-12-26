@@ -36,6 +36,9 @@ const { auth } = NextAuth(authConfig);
 
 const PROTECTED_PREFIXES = ["/home", "/macs", "/phones", "/balance", "/builds", "/you", "/phone"];
 
+/** What it takes to share a Mac, and what it brings: everybody may read that before he signs in. */
+const OPEN = ["/macs/new", "/macs/new/gets", "/macs/new/small"];
+
 /**
  * The pages of the app. While the website is closed, somebody without a session
  * gets to /beta from here, which has the way to the sign-in; the marketing pages
@@ -59,6 +62,7 @@ const matches = (pathname: string, prefixes: string[]) =>
 // The type of the second argument tells `auth` that this is a middleware.
 const gate = auth(function gate(req, _event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
+  if (OPEN.includes(pathname)) return NextResponse.next();
 
   // He has paid on a device where he is not signed in. That page speaks of the payment, and the
   // same words come for every order, for we do not know who asks.

@@ -22,13 +22,16 @@ const nextConfig: NextConfig = {
         "/:side(provide|provider)/earnings": "/balance/earned",
         "/:side(provide|provider)/audit": "/macs/reports",
         "/:side(provide|provider)/:rest+": "/macs",
-        "/onboard/:rest*": "/macs/new",
+        // The installers and the program name it as the place where the line is.
+        "/onboard/:rest*": "/macs/new/get",
         "/account/wallets": "/balance/wallets",
         "/account/identifiers": "/you#identifiers",
         "/account/sessions": "/you#sessions",
         "/account/notifications": "/you#mails",
         "/account/danger-zone": "/you#delete",
       }).map(([source, destination]) => ({ source, destination, permanent: true })),
+      // Short enough to type at the Mac, for whoever has the page on his phone.
+      { source: "/mac", destination: "/macs/new/get", permanent: false },
       // Its keys are made where all keys are. Not for good: the VPN gets a page of its own when it opens.
       { source: "/customer/vpn", destination: "/builds", permanent: false },
       // Placeholders of May 2026 that said other things than these pages.

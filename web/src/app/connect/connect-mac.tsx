@@ -4,10 +4,9 @@ import * as React from "react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Loader2 } from "lucide-react";
 import { signOut } from "next-auth/react";
 
-import { Button } from "@/components/ui/button";
+import { lookOf, Mistake } from "@/components/macs/parts";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
@@ -17,7 +16,9 @@ import {
   OWNER_SHARE,
   tooSmall,
 } from "@/content/products";
+import { Button, ButtonLink, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
+import { stillOn } from "@/lib/running";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
   type Choice,
@@ -31,7 +32,6 @@ import {
   VISIT_MS,
   whatItLacks,
 } from "@/lib/this-mac";
-import { stillOn } from "@/lib/running";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
 import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
@@ -42,9 +42,6 @@ const DASHBOARD = "/api/v1/provide/dashboard";
 const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
 /** A browser that has not left the page by then does not leave it any more. */
 const LEAVES_MS = 10_000;
-
-const title = "mt-6 break-words text-3xl font-bold focus:outline-none";
-const box = "rounded-md border border-border bg-card p-4 text-sm";
 
 /** Who is signed in. `email` may be "". */
 interface Account {
@@ -87,7 +84,7 @@ export function ConnectMac({
       // Neither the address nor the history keeps the secret.
       if (hash) window.history.replaceState(null, "", pathname);
       keep(now);
-      // The Mac has said yes to a browser that keeps nothing. The list shows the rest.
+      // The Mac has said yes to a browser that keeps nothing. Its page shows the rest.
       if (hash === "#connected" && !now) leave("/macs");
       else setVisit(now);
     };
@@ -98,7 +95,7 @@ export function ConnectMac({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `leave` is for the tests
   }, []);
 
-  if (visit === undefined) return <h1 className={title}>One moment</h1>;
+  if (visit === undefined) return <OneMoment />;
   if (!visit) return <NoMac />;
   if (visit === "elsewhere") return <Elsewhere />;
   if (visit.done) return <Done visit={visit} />;
@@ -119,20 +116,23 @@ export function ConnectMac({
   );
 }
 
+const OneMoment = () => <Head tone="sun" title="One moment" />;
+
 function NoMac() {
   return (
-    <>
-      <h1 className={title}>Connect a Mac</h1>
-      <p className="mt-4">
-        <TheIcon /> That opens this page again, today or any other day.
+    <Head
+      tone="sun"
+      title="Connect a Mac"
+      lead={
+        <>
+          <TheIcon /> That opens this page again, today or any other day.
+        </>
+      }
+    >
+      <p className="mt-6">
+        Is ioGrid not on it yet? <Link href="/macs/new">Connect a Mac</Link>
       </p>
-      <p className="mt-4 text-sm text-muted-foreground">
-        Is ioGrid not on it yet?{" "}
-        <Link href="/macs/new" className="underline">
-          Add a machine
-        </Link>
-      </p>
-    </>
+    </Head>
   );
 }
 
@@ -140,8 +140,7 @@ function NoMac() {
 function TheIcon() {
   return (
     <>
-      On the Mac, click the ioGrid icon at the top of the screen. If there is none, run this in its
-      Terminal: <code className="font-mono text-sm">iogridd connect</code>.
+      On the Mac, click the ioGrid icon at the top of the screen. If there is none, run this in its Terminal: <code>iogridd connect</code>.
     </>
   );
 }
@@ -149,36 +148,35 @@ function TheIcon() {
 /** Somebody has sent him the address, or he has copied it. */
 function Elsewhere() {
   return (
-    <>
-      <h1 className={title}>Open this on the Mac itself</h1>
-      <p className="mt-4">
-        A Mac is connected only in a browser on that Mac, and this is another device. Nothing was
-        connected.
-      </p>
-      <p className="mt-4">
+    <Head
+      tone="sun"
+      title="Open this on the Mac itself"
+      lead="A Mac is connected only in a browser on that Mac, and this is another device. Nothing was connected."
+    >
+      <p className="mt-6 max-w-[40rem]">
         <TheIcon />
       </p>
-    </>
+    </Head>
   );
 }
 
+const Drawing = ({ mac, lit }: { mac: ThisMac; lit?: boolean }) => <MacDrawing look={lookOf(mac.name)} width={300} lit={lit} />;
+
 function SignInFirst({ mac }: { mac: ThisMac }) {
   return (
-    <>
-      <h1 className={title}>
-        {mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
-      </h1>
-      <p className="mt-4">Then you come back to this page.</p>
-      <Button asChild size="lg" className="mt-6">
-        <Link href={SIGN_IN}>Sign in</Link>
-      </Button>
-      <p className="mt-6 text-sm text-muted-foreground">
-        ioGrid is open to people whom we have invited.{" "}
-        <Link href="/beta" className="underline">
-          Ask for an invitation
-        </Link>
+    <Head
+      tone="sun"
+      picture={<Drawing mac={mac} />}
+      title={mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
+      lead="Then you come back to this page."
+    >
+      <div className="row acts1">
+        <ButtonLink href={SIGN_IN}>Sign in</ButtonLink>
+      </div>
+      <p className="small soft mt-5">
+        ioGrid is open to people whom we have invited. <Link href="/beta">Ask for an invitation</Link>
       </p>
-    </>
+    </Head>
   );
 }
 
@@ -211,7 +209,7 @@ function WhoseMac(props: Choosing) {
     };
   }, [machine, props.account.id]);
 
-  if (has === "looking") return <h1 className={title}>One moment</h1>;
+  if (has === "looking") return <OneMoment />;
   const mac = has === "no" ? { ...props.visit.mac, machine: null } : props.visit.mac;
   return <Choose {...props} mac={mac} before={!!machine && has === "no"} known={has !== "unknown"} />;
 }
@@ -280,167 +278,138 @@ function Choose({
   const some = (choice.iphone && mac.iphone !== "own") || choice.android;
   const androidFits =
     !androidNever && mac.android !== "on" && mac.free !== null && mac.free >= MAC_NEEDS.android.free;
+  const press = mac.machine ? "Save" : some || androidNever ? "Connect it" : "Connect it, and choose later";
 
   return (
-    <>
-      <h1 className={title}>
-        {mac.machine ? `What may ${mac.name} do for others?` : `Connect this Mac to ${named}?`}
-      </h1>
-      {mac.machine ? (
-        known ? (
-          <p className="mt-2 break-words text-sm text-muted-foreground">{isIn(account.email)}</p>
-        ) : null
-      ) : (
-        <p className="mt-2 text-sm text-muted-foreground">
-          It is the Mac at which you sit now:{" "}
-          <span className="break-words font-medium text-foreground">{mac.name}</span>.{" "}
-          <button
-            type="button"
-            className="underline"
-            onClick={() => signOut({ callbackUrl: SIGN_IN })}
-          >
-            Use another account
-          </button>
-          {before ? " It was connected before, but it is not among your machines now." : null}
-        </p>
-      )}
-
-      <section aria-labelledby="services" className="mt-8 space-y-4">
-        {mac.machine ? (
-          <h2 id="services" className="sr-only">
-            Services
-          </h2>
-        ) : (
-          <h2 id="services" className="text-lg font-semibold">
-            What may it do for others?
-          </h2>
-        )}
-        {lacks ? <p className="text-sm">{tooSmall(lacks)}</p> : null}
-        <p className="text-sm text-muted-foreground">
-          {mac.machine ? "" : "Nothing of this runs until you switch it on. "}You can change it at any
-          time. <TheIcon /> Off also works under “Your machines”, from any device.
-        </p>
-        {androidNever ? null : (
-          <p className="text-sm text-muted-foreground">
-            A build brings you {OWNER_MINUTE} a minute. A phone brings you {OWNER_PHONE}.{" "}
-            {NO_VALUE_TODAY}
-          </p>
-        )}
-        {mac.iphone === "own" ? (
-          <div className={box}>
-            <p className="font-medium">iPhone</p>
-            <p className="mt-1 text-muted-foreground">
-              This Mac builds your own iPhone apps without a virtual machine. You have set that
-              yourself, and this page does not change it.
-            </p>
-          </div>
-        ) : (
-          <Service
-            name="iPhone"
-            what="Builds iPhone apps for other people, and runs iPhones that they use in their browser."
-            takes={iphoneTakes(mac.xcode)}
-            needs={(mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode).free}
-            mac={mac}
-            never={never}
-            other={androidFits ? `Android fits already: it needs only ${MAC_NEEDS.android.free} GB.` : undefined}
-            was={mac.iphone === "on"}
-            on={choice.iphone}
-            set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
-          />
-        )}
-        <Service
-          name="Android"
-          what="Builds Android apps for other people, and runs Android phones that they use in their browser."
-          takes={ANDROID_TAKES}
-          needs={MAC_NEEDS.android.free}
-          mac={mac}
-          never={androidNever}
-          was={mac.android === "on"}
-          on={choice.android}
-          set={(android) => setChoice((c) => ({ ...c, android }))}
-        />
-        <div className={box}>
-          <label className="flex items-center justify-between gap-4 text-muted-foreground">
-            <span className="text-base font-medium">Your internet connection</span>
-            <input
-              type="checkbox"
-              role="switch"
-              className="h-5 w-5 shrink-0"
-              checked={false}
-              disabled
-              readOnly
-              aria-describedby="connection"
-            />
-          </label>
-          <div id="connection" className="mt-1 space-y-1 text-muted-foreground">
-            <p>Customers use the internet through it.</p>
-            <p className="font-medium text-foreground">Not open yet.</p>
-            <p>{CONNECTION_OF_A_MAC}</p>
+    <Head tone="sun" title={mac.machine ? `What may ${mac.name} do for others?` : "Connect this Mac?"}>
+      <div className="two mt-3">
+        <div>
+          {mac.machine ? (
+            known ? <p className="lead break-words">{isIn(account.email)}</p> : null
+          ) : (
+            <>
+              <p className="lead break-words">
+                “{mac.name}”, at which you sit now, to {account.email ? `the account ${account.email}` : "your account"}.
+              </p>
+              {before ? <p className="mt-2">It was connected before, but it is not among your Macs now.</p> : null}
+              <p className="mt-1">
+                <Button look="word" onClick={() => signOut({ callbackUrl: SIGN_IN })}>
+                  Use another account
+                </Button>
+              </p>
+            </>
+          )}
+          <div className="hide-m mt-8">
+            <Drawing mac={mac} lit={some} />
           </div>
         </div>
-      </section>
 
-      {some ? (
-        <section aria-labelledby="yes" className={`${box} mt-6`}>
-          <h2 id="yes" className="text-base font-semibold">
-            Before you say yes
-          </h2>
-          <p className="mt-2 text-muted-foreground">
-            You get {OWNER_SHARE} of what a customer pays for the minutes. {NO_VALUE_TODAY}
-          </p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
-            {OWNER_YES.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+        <div>
+          <section aria-labelledby="services">
+            <h2 id="services" className={mac.machine ? "vh" : undefined}>
+              What may it do for others?
+            </h2>
+            {lacks ? <p className="mt-2">{tooSmall(lacks)}</p> : null}
+            <Rows>
+              {mac.iphone === "own" ? (
+                <Row
+                  title="iPhones and builds"
+                  more="This Mac builds your own iPhone apps without a virtual machine. You have set that yourself, and this page does not change it."
+                />
+              ) : (
+                <Service
+                  name="iPhones and builds"
+                  what="Builds iPhone apps for other people, and runs iPhones that they use in their browser."
+                  takes={iphoneTakes(mac.xcode)}
+                  needs={(mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode).free}
+                  mac={mac}
+                  never={never}
+                  other={androidFits ? `Android fits already: it needs only ${MAC_NEEDS.android.free} GB.` : undefined}
+                  was={mac.iphone === "on"}
+                  on={choice.iphone}
+                  set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
+                />
+              )}
+              <Service
+                name="Android phones and builds"
+                what="Builds Android apps for other people, and runs Android phones that they use in their browser."
+                takes={ANDROID_TAKES}
+                needs={MAC_NEEDS.android.free}
+                mac={mac}
+                never={androidNever}
+                was={mac.android === "on"}
+                on={choice.android}
+                set={(android) => setChoice((c) => ({ ...c, android }))}
+              />
+              <Row title="Your internet, for the VPN" more={<span id="connection">Not open yet. {CONNECTION_OF_A_MAC}</span>}>
+                <Switch on={false} label="Your internet, for the VPN" disabled aria-describedby="connection" />
+              </Row>
+            </Rows>
+          </section>
 
-      <div role="alert" className="mt-6">
-        {error ? (
-          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
-            {error === "another" ? (
-              <>
-                You are signed in as <span className="break-words font-medium">{named}</span> now,
-                and this page was made for another account. Nothing was connected. Press “Connect”
-                only if this Mac is to go to {named}.
-              </>
-            ) : (
-              error
-            )}
+          {androidNever ? null : (
+            <p className="small soft mt-3">
+              A build brings you {OWNER_MINUTE} a minute. A phone brings you {OWNER_PHONE}. {NO_VALUE_TODAY}
+            </p>
+          )}
+
+          {some ? (
+            <section aria-labelledby="yes" className="card mt-5">
+              <h2 id="yes" className="h3">
+                Before you say yes
+              </h2>
+              <p>
+                You get {OWNER_SHARE} of what is paid for the minutes. {NO_VALUE_TODAY}
+              </p>
+              <ul className="dots">
+                {OWNER_YES.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <div role="alert">
+            {error ? (
+              <Mistake>
+                {error === "another" ? (
+                  <>
+                    You are signed in as <b className="break-words">{named}</b> now, and this page was made for another account. Nothing was connected. Press “
+                    {press}” only if this Mac is to go to {named}.
+                  </>
+                ) : (
+                  error
+                )}
+              </Mistake>
+            ) : sent && !busy ? (
+              <Mistake>
+                If this browser did not reach the Mac: open the page again. <TheIcon />
+                {mac.machine ? null : (
+                  <>
+                    {" "}
+                    If that does not help, connect it with <Link href="/macs/new/get?system=mac#command">the line for the Terminal</Link>.
+                  </>
+                )}
+              </Mistake>
+            ) : null}
+          </div>
+
+          <div className="mt-6">
+            <Button wide busy={busy} onClick={go}>
+              {press}
+            </Button>
+          </div>
+          <p className="small soft mt-3">
+            With this you accept the <Link href="/terms#owners">terms for owners</Link>. You can change it at any time: switching on works only here at the Mac,
+            switching off from anywhere, on its page. <TheIcon />
           </p>
-        ) : sent && !busy ? (
-          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">
-            If this browser did not reach the Mac: open the page again. <TheIcon />
-            {mac.machine ? null : (
-              <>
-                {" "}
-                If that does not help, connect it with{" "}
-                <Link href={"/macs/new#command" as Route} className="underline">
-                  the command
-                </Link>
-                .
-              </>
-            )}
-          </p>
-        ) : null}
+        </div>
       </div>
-
-      <p className="mt-6 text-sm text-muted-foreground">
-        With “{mac.machine ? "Save" : "Connect"}” you accept the{" "}
-        <Link href="/terms#owners" className="underline">
-          terms for owners
-        </Link>
-        .
-      </p>
-      <Button size="lg" className="mt-4" onClick={go} disabled={busy}>
-        {busy ? "One moment" : mac.machine ? "Save" : "Connect"}
-      </Button>
-    </>
+    </Head>
   );
 }
 
-/** One switch, with what it needs, what it takes and what it pays. */
+/** One switch, with what it needs and what it takes. */
 function Service({
   name,
   what,
@@ -471,47 +440,36 @@ function Service({
   // What is on already has taken its space.
   const small = !never && !was && mac.free !== null && mac.free < needs;
   return (
-    <div className={box}>
-      <label className="flex cursor-pointer items-center justify-between gap-4 has-[:disabled]:cursor-default">
-        <span className="text-base font-medium">{name}</span>
-        <input
-          type="checkbox"
-          role="switch"
-          className="h-5 w-5 shrink-0 accent-primary-500"
-          checked={on}
-          // What is on and cannot run can be switched off.
-          disabled={never !== null && !on}
-          aria-describedby={id}
-          onChange={(e) => set(e.target.checked)}
-        />
-      </label>
-      <div id={id} className="mt-1 space-y-1 text-muted-foreground">
-        <p>{what}</p>
-        {never ? (
-          <p className="font-medium text-foreground">Not on this Mac: {never}.</p>
-        ) : (
-          <p>{takes}</p>
-        )}
-        {small ? (
-          <>
-            <p className="font-medium text-foreground">
-              {makeRoom({ free: mac.free!, needed: needs })} {other}
-            </p>
-            <p>
-              You need not wait for that: press “{mac.machine ? "Save" : "Connect"}”, and the next page
-              counts down while you delete. Until there is room the Mac does nothing and earns nothing.
-            </p>
-          </>
-        ) : null}
-      </div>
-    </div>
+    <Row
+      title={name}
+      more={
+        <span id={id}>
+          {what} {never ? <b>Not on this Mac: {never}.</b> : takes}
+          {small ? (
+            <>
+              {" "}
+              <b>
+                {makeRoom({ free: mac.free!, needed: needs })} {other}
+              </b>{" "}
+              You need not wait for that: press “{mac.machine ? "Save" : "Connect it"}”, and the next page counts down while you delete. Until there is room the
+              Mac does nothing and earns nothing.
+            </>
+          ) : null}
+        </span>
+      }
+    >
+      {/* What is on and cannot run can be switched off. */}
+      <Switch on={on} label={name} disabled={never !== null && !on} aria-describedby={id} onSwitch={set} />
+    </Row>
   );
 }
 
+const STEPS = ["Connected", "It gets ready", "ioGrid looks at it, a day at most", "It earns"];
+
 function Done({ visit: { mac, sent } }: { visit: Visit }) {
   const watch = useMachineWatch(sent?.id ? sent : null);
-  const heading = React.useRef<HTMLHeadingElement>(null);
-  React.useEffect(() => heading.current?.focus(), []);
+  const top = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => top.current?.querySelector("h1")?.focus(), []);
   const some = (sent?.choice.iphone && mac.iphone !== "own") || sent?.choice.android;
   const ready = (mac.iphone === "on" || !sent?.choice.iphone) && (mac.android === "on" || !sent?.choice.android);
   const machine = mac.machine ?? (watch.end === "online" ? watch.machine?.id : undefined);
@@ -520,74 +478,60 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
     (mac.iphone === "on" && !sent?.choice.iphone) || (mac.android === "on" && !sent?.choice.android);
 
   return (
-    <>
-      <h1 ref={heading} tabIndex={-1} className={title}>
-        {mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
-      </h1>
-      {sent?.account !== undefined ? (
-        <p className="mt-2 break-words text-muted-foreground">{isIn(sent.account)}</p>
-      ) : null}
-      {stops && mac.machine ? <LastCustomers machine={mac.machine} /> : null}
-      {sent?.id ? (
-        <div
-          role="status"
-          data-testid="machine-status"
-          data-state={watch.end ?? "waiting"}
-          className={`${box} mt-6`}
-        >
-          <Status watch={watch} />
+    <div ref={top}>
+      <Head
+        tone="sun"
+        picture={<Drawing mac={mac} lit={!!some} />}
+        title={mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
+        lead={sent?.account !== undefined ? <span className="break-words">{isIn(sent.account)}</span> : undefined}
+      >
+        {stops && mac.machine ? <LastOnes machine={mac.machine} /> : null}
+        {sent?.id ? (
+          <div role="status" data-testid="machine-status" data-state={watch.end ?? "waiting"} className="mt-4">
+            <Status watch={watch} />
+          </div>
+        ) : null}
+        {some && machine ? <Room machine={machine} /> : null}
+        <section aria-label="What comes next" className="mt-4">
+          {some && !ready ? (
+            <>
+              <Steps steps={STEPS} now={1} />
+              <p className="what">
+                The Mac gets ready by itself. That takes an hour or more: leave it on, awake and with internet. Its page shows how far it is. Ask there for our
+                look at it, which phones and private apps wait for: the answer comes within a day.
+              </p>
+            </>
+          ) : (
+            <p className="what">
+              {some ? (
+                "The Mac goes on with what you have chosen."
+              ) : lacks ? (
+                tooSmall(lacks)
+              ) : (
+                <>
+                  {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can change your mind at any time. <TheIcon />
+                </>
+              )}
+            </p>
+          )}
+        </section>
+        <div className="row acts1">
+          <ButtonLink href={machine ? `${PLACES.macs}/${machine}` : PLACES.macs}>See what it does</ButtonLink>
         </div>
-      ) : null}
-      {some && machine ? <Room machine={machine} /> : null}
-      <section aria-labelledby="next" className={`${box} mt-4`}>
-        <h2 id="next" className="text-base font-semibold">
-          What comes next
-        </h2>
-        {some && !ready ? (
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
-            <li>
-              The Mac gets ready by itself. That takes an hour or more. Leave it on, awake and on the
-              internet.
-            </li>
-            <li>“Your machines” shows how far it is.</li>
-            <li>
-              Ask there for the check of your Mac. ioGrid answers within a day, and then the Mac also
-              gets private apps and phones.
-            </li>
-          </ol>
-        ) : (
-          <p className="mt-2 text-muted-foreground">
-            {some ? (
-              "The Mac goes on with what you have chosen."
-            ) : lacks ? (
-              tooSmall(lacks)
-            ) : (
-              <>
-                {stops ? "After that it" : "It"} does nothing for others, so it earns nothing. You can
-                change your mind at any time. <TheIcon />
-              </>
-            )}
-          </p>
-        )}
-      </section>
-      <Button asChild className="mt-6">
-        <Link href="/macs">See your machines</Link>
-      </Button>
-    </>
+      </Head>
+    </div>
   );
 }
 
 /** What he has switched off goes off when nobody works with it any more. */
-function LastCustomers({ machine }: { machine: string }) {
+function LastOnes({ machine }: { machine: string }) {
   const { value } = useFresh<ProviderDashboard>(DASHBOARD, LIVE_MS);
   const left = value?.running?.filter((r) => r.provider_id === machine).length;
   return (
-    <div role="status" data-testid="last-customers" className={`${box} mt-4`}>
-      <p className="text-base font-semibold">It stops when the last customer has ended.</p>
-      {left === undefined ? null : (
-        <p className="mt-1 text-muted-foreground">{stillOn(left)}</p>
-      )}
-    </div>
+    <p role="status" data-testid="last-customers" className="mt-4">
+      <b>It stops when the last one on it has ended.</b>
+      {left === undefined ? null : ` ${stillOn(left)}`}
+    </p>
   );
 }
 
@@ -600,51 +544,30 @@ function Room({ machine }: { machine: string }) {
   if (space && !was) setWas(true);
   if (!space && !(was && says)) return null;
   return (
-    <div role="status" data-testid="room" className={`${box} mt-4`}>
+    <p role="status" data-testid="room" className="mt-4">
       {space ? (
         <>
-          <p className="text-base font-semibold">{makeRoom(space)}</p>
-          <p className="mt-1 text-muted-foreground">{COUNTS_DOWN}</p>
+          <b>{makeRoom(space)}</b> {COUNTS_DOWN}
         </>
       ) : (
-        <p className="text-base font-semibold">There is enough room now.</p>
+        <b>There is enough room now.</b>
       )}
-    </div>
+    </p>
   );
 }
 
 function Status({ watch: { machine, end, failing } }: { watch: MachineWatch }) {
-  if (end === "online") {
-    return (
-      <p className="flex items-center gap-2 text-base font-semibold">
-        <Check className="h-5 w-5 shrink-0 text-accent-700 dark:text-accent-300" aria-hidden />
-        <span className="min-w-0 break-words">{machine?.name ?? "It"} is online.</span>
-      </p>
-    );
-  }
+  if (end === "online") return <b className="break-words">{machine?.name ?? "It"} has given its first sign.</b>;
   if (end === "signed-out") {
     return (
       <p>
-        You are signed out, so this page cannot look for the Mac.{" "}
-        <Link href={"/account?callbackUrl=%2Fprovider" as Route} className="underline">
-          Sign in again
-        </Link>
-        .
+        You were signed out, so this page cannot look for the Mac. <Link href={"/account?callbackUrl=%2Fmacs" as Route}>Sign in again</Link>
       </p>
     );
   }
-  if (end === "expired") {
-    return <p>The program on the Mac has not reported in yet. Look whether the Mac is awake and on the internet.</p>;
-  }
+  if (end === "expired") return <p>There was no sign of the program on the Mac yet. Look whether it is awake and has internet.</p>;
   return (
-    <div className="flex items-start gap-2">
-      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
-      <p>
-        {failing
-          ? "The server does not answer at the moment. The page keeps trying."
-          : "The program on the Mac starts again and reports in here in a moment."}
-      </p>
-    </div>
+    <p>{failing ? "ioGrid does not answer right now. This page goes on asking." : "The program on the Mac starts again. We wait for its first sign, in a moment."}</p>
   );
 }
 
@@ -653,11 +576,7 @@ function errorText(err: unknown): React.ReactNode {
   if (status === 401) {
     return (
       <>
-        You are signed out.{" "}
-        <Link href={SIGN_IN} className="underline">
-          Sign in again
-        </Link>
-        .
+        You were signed out. <Link href={SIGN_IN}>Sign in again</Link>
       </>
     );
   }

@@ -31,14 +31,14 @@ type OffProduct = { state: "not open yet" | "planned"; follow: string };
  * others the low one: a day is the 24 hours from its first paid minute (ADR 0004, section 5).
  * That is so for a phone of "My phones". One behind a link is new for each guest: always the full price.
  */
-const MINUTE_GRID = 0.5;
+export const MINUTE_GRID = 0.5;
 const LOW_MINUTE_GRID = 0.01;
-const FIRST_MINUTES = 20;
-const OWNER_PERCENT = 85;
+export const FIRST_MINUTES = 20;
+export const OWNER_PERCENT = 85;
 
 const MINUTE_PRICE = `${MINUTE_GRID} GRID per started minute`;
 /** One number for so many minutes of a day, without what a computer adds to it. */
-const dayOf = (minutes: number) =>
+export const dayOf = (minutes: number) =>
   Number((FIRST_MINUTES * MINUTE_GRID + (minutes - FIRST_MINUTES) * LOW_MINUTE_GRID).toFixed(4));
 /** Belongs to each price of a phone that gets cheaper, so that no page can leave it out. */
 const byLink = (grid: string) => `; when others open it by a link, always ${grid} a minute`;
