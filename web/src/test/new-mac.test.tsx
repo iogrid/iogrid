@@ -490,6 +490,11 @@ describe("before there is a line", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome, small Mac.");
     expect(document.body).toHaveTextContent("With 8 GB it can earn nothing yet: phones and app builds need 16. Its turn comes with the VPN");
     expect(screen.getByRole("link", { name: "Connect it today" })).toHaveAttribute("href", "/macs/new/get");
+    expect(screen.getByRole("link", { name: "Tell me when it can earn" })).toHaveAttribute("href", "/soon/small");
+    cleanup();
+    // That page speaks of the program with the switches.
+    render(<SmallMac {...visitor} closed={false} switches={false} />);
+    expect(screen.queryByRole("link", { name: "Tell me when it can earn" })).toBeNull();
   });
 
   it("a phone leads to the Mac, and shows the line all the same to whoever wants it", () => {

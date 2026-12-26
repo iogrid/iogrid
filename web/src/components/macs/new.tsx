@@ -132,6 +132,11 @@ export function SmallMac(visitor: Visitor) {
       >
         <div className="row acts1">
           <Go {...visitor} word="Connect it today" />
+          {visitor.switches ? (
+            <ButtonLink look="word" href="/soon/small">
+              Tell me when it can earn
+            </ButtonLink>
+          ) : null}
         </div>
         <p className="small soft mt-4">
           {visitor.switches
