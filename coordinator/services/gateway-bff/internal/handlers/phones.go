@@ -1,0 +1,135 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
+)
+
+// The phones in the browser that belong to a workspace (ADR 0008), for a person who is signed in. Every answer is
+// that of build-gateway.
+//
+//	GET    /api/v1/customer/phones?workspace_id=...
+//	POST   /api/v1/customer/phones {"workspace_id": "...", "build_id": "...", "artifact": "...", "name": "...", "temporary": false}
+//	GET    /api/v1/customer/phones/apps?workspace_id=...
+//	POST   /api/v1/customer/phones/apps {"workspace_id": "...", "file_name": "...", "bytes": 1}
+//	GET    /api/v1/customer/phones/{id}?workspace_id=...
+//	PATCH  /api/v1/customer/phones/{id}?workspace_id=... {"name": "..."}
+//	DELETE /api/v1/customer/phones/{id}?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/open?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/pause?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/bring-back?workspace_id=...
+
+// Phones lists the phones of a workspace.
+func (a *API) Phones(w http.ResponseWriter, r *http.Request) { a.phones(w, r, "") }
+
+// PhoneApps lists what a phone can be made with.
+func (a *API) PhoneApps(w http.ResponseWriter, r *http.Request) { a.phones(w, r, "/apps") }
+
+func (a *API) phones(w http.ResponseWriter, r *http.Request, rest string) {
+	a.toBuilds(w, r, r.URL.Query().Get("workspace_id"), "/phones"+rest, nil)
+}
+
+// MakePhone makes a phone. Who is signed in is its maker, whatever the body says.
+func (a *API) MakePhone(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID string `json:"workspace_id"`
+		BuildID     string `json:"build_id"`
+		Artifact    string `json:"artifact"`
+		Name        string `json:"name"`
+		Temporary   bool   `json:"temporary"`
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"build_id": in.BuildID, "artifact": in.Artifact, "name": in.Name, "temporary": in.Temporary, "user": signedIn(r)})
+	a.asSpender(w, r, in.WorkspaceID, "/phones", body)
+}
+
+// SendPhoneApp gives the browser of a person a permit to send one file with an app straight to build-gateway.
+func (a *API) SendPhoneApp(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID string `json:"workspace_id"`
+		FileName    string `json:"file_name"`
+		Bytes       int64  `json:"bytes"`
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"file_name": in.FileName, "bytes": in.Bytes, "user": signedIn(r)})
+	a.asSpender(w, r, in.WorkspaceID, "/phones/apps", body)
+}
+
+// Phone is one phone: its state, or its deletion.
+func (a *API) Phone(w http.ResponseWriter, r *http.Request) { a.onePhone(w, r, "", nil) }
+
+// RenamePhone gives it another name.
+func (a *API) RenamePhone(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !phoneBody(w, r, &in) {
+		return
+	}
+	body, _ := json.Marshal(in)
+	a.onePhone(w, r, "", body)
+}
+
+// PhoneStep is one of the things that a phone can be told: open, pause or bring-back.
+func (a *API) PhoneStep(step string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { a.onePhone(w, r, "/"+step, nil) }
+}
+
+func (a *API) onePhone(w http.ResponseWriter, r *http.Request, rest string, body []byte) {
+	id := chi.URLParam(r, "id")
+	if !buildID.MatchString(id) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
+		return
+	}
+	send := a.asSpender
+	if r.Method == http.MethodGet {
+		send = a.toBuilds
+	}
+	send(w, r, r.URL.Query().Get("workspace_id"), "/phones/"+id+rest, body)
+}
+
+// asSpender passes the call on for an owner or admin only: a phone spends the tokens of the workspace, and the same
+// people buy them. Every member may look.
+func (a *API) asSpender(w http.ResponseWriter, r *http.Request, workspaceID, path string, body []byte) {
+	workspace, ok := parseUUIDParam(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	role, ok := a.workspaceRole(w, r, workspace)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace uses its phones")
+		return
+	}
+	a.toBuilds(w, r, workspaceID, path, body)
+}
+
+func signedIn(r *http.Request) string {
+	claims, _ := auth.FromContext(r.Context())
+	return claims.UserID().String()
+}
+
+func phoneBody(w http.ResponseWriter, r *http.Request, into any) bool {
+	err := decodeJSON(r, into)
+	switch {
+	case err == nil:
+		return true
+	case server.Late(err):
+		writeFailure(w, r, http.StatusRequestTimeout, "late_body", err)
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "the body is not the expected JSON")
+	}
+	return false
+}

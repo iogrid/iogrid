@@ -9,14 +9,12 @@ import type { Here } from "@/lib/demo/own-window";
 import { goOn, isLate } from "@/lib/demo/progress";
 import type { DemoState, FromServer, Hello, ToServer } from "@/lib/demo/protocol";
 import { Screen } from "@/lib/demo/screen";
+import { useVoice } from "@/lib/demo/voice";
 import { Ways, type Route } from "@/lib/demo/ways";
 import {
-  NOT_ENDED,
   NOT_THERE,
   TAKES_LONGER,
   THE_APP,
-  UNKNOWN,
-  ended,
   isKept,
   waitingFor,
   type Words,
@@ -54,6 +52,7 @@ const BACK_FOR = 30_000;
 
 /** The demo from "Start" to its end: the line, the picture, and all that one can do. */
 export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOver, onElsewhere, onGone, onHere }: Props) {
+  const voice = useVoice();
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const video = React.useRef<HTMLVideoElement>(null);
   const glass = React.useRef<HTMLCanvasElement>(null);
@@ -79,14 +78,14 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const [unheard, setUnheard] = React.useState(false);
   const send = React.useRef<(m: ToServer) => void>(() => {});
   const tell = React.useCallback((m: ToServer) => send.current(m), []);
-  const ends = React.useRef({ onOver, onElsewhere, onGone });
-  ends.current = { onOver, onElsewhere, onGone };
+  const ends = React.useRef({ onOver, onElsewhere, onGone, voice });
+  ends.current = { onOver, onElsewhere, onGone, voice };
   /** Our service has told this page about the demo. */
   const known = React.useRef(first !== undefined);
 
   React.useEffect(() => {
-    const over = (m: Pick<DemoState, "reason" | "idle_seconds">) => ends.current.onOver(ended(m));
-    const unknown = () => (known.current ? ends.current.onOver(UNKNOWN) : ends.current.onGone());
+    const over = (m: Pick<DemoState, "reason" | "idle_seconds">) => ends.current.onOver(ends.current.voice.ended(m));
+    const unknown = () => (known.current ? ends.current.onOver(ends.current.voice.unknown) : ends.current.onGone());
     const edges = new Edges(glass.current!, glass.current!.parentElement!);
     const seen = () => {
       setPicture(true);
@@ -201,10 +200,10 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
   const app = state?.app ?? THE_APP;
   const idle = warning?.reason === "idle";
   const waits = state?.state === "waiting";
-  const words = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : "Your demo is starting";
+  const words = idle ? "Are you still there?" : picture ? `${app} is ready` : waits ? "Waiting for a Mac" : voice.starts;
   useTitle(words);
   const stays = state && state.away_seconds === undefined;
-  const note = unheard ? NOT_ENDED : undefined;
+  const note = unheard ? voice.unheard : undefined;
   React.useEffect(() => onHere({ says: words, stays, note }), [words, stays, note, onHere]);
   const toApp = React.useCallback(() => canvas.current?.focus({ preventScroll: true }), []);
   // The keyboard goes to the picture, unless it is in use somewhere else.
@@ -219,7 +218,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     if (keys) canvas.current?.focus();
   }, [keys]);
 
-  const happens = state ? waitingFor(state, device) : "We are looking for your demo.";
+  const happens = state ? waitingFor(state, device) : voice.looks;
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;

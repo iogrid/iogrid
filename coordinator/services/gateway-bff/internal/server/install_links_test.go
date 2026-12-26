@@ -23,8 +23,9 @@ import (
 // membership knows the one workspace that the caller is in.
 type membership struct {
 	handlers.WorkspaceClient
-	of  string
-	err error
+	of   string
+	err  error
+	role identityv1.Role
 }
 
 func (m membership) GetWorkspace(_ context.Context, r *identityv1.GetWorkspaceRequest) (*identityv1.GetWorkspaceResponse, error) {
@@ -34,7 +35,7 @@ func (m membership) GetWorkspace(_ context.Context, r *identityv1.GetWorkspaceRe
 	if r.GetId().GetValue() != m.of {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("no"))
 	}
-	return &identityv1.GetWorkspaceResponse{}, nil
+	return &identityv1.GetWorkspaceResponse{CallerRole: m.role}, nil
 }
 
 // A signed-in person gets a link for the builds of their own workspace, and build-gateway

@@ -117,12 +117,13 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_s
 // Without a user it is the workspace: two such keys are not one person.
 const person = `COALESCE(NULLIF(made_by, ''), workspace_id)`
 
-// room counts what is open. The order of the checks is that of who can do something about it.
+// room counts what visitors have open; the phones of owners have a number of their own. The order
+// of the checks is that of who can do something about it.
 func (s *Service) room(ctx context.Context, tx pgx.Tx, workspace, who string) error {
 	var all, open int
 	if err := tx.QueryRow(ctx, `
-SELECT count(*), GREATEST(count(*) FILTER (WHERE workspace_id = $1), count(*) FILTER (WHERE person = $2))
-  FROM build_gateway_demos WHERE status <> 'ended'`, workspace, who).Scan(&all, &open); err != nil {
+SELECT count(*), GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WHERE d.person = $2))
+  FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id WHERE d.status <> 'ended' AND NOT l.owned`, workspace, who).Scan(&all, &open); err != nil {
 		return err
 	}
 	switch l := s.limits; {

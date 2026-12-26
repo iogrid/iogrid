@@ -62,6 +62,9 @@
 //	                                keys of one workspace), default 2500.
 //	BUILD_GATEWAY_MAX_STORED_MB     limit of all files of builds, default 5000. It
 //	                                has to be below the quota of the bucket.
+//	BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB, BUILD_GATEWAY_MAX_STORED_APPS_MB
+//	                                the part of these two that apps from people's
+//	                                own devices may take, default two fifths.
 //	BUILD_GATEWAY_MAX_OPEN_BUILDS   how many builds of a customer may be under way
 //	                                or in the queue, default 20.
 //	BUILD_GATEWAY_MAX_LOG_READERS   how many connections of a customer may follow
@@ -91,6 +94,7 @@
 //	                                empty keeps the in-memory store (unit
 //	                                tests / local dev).
 //	BUILD_GATEWAY_DEMOS, _DEMO_*    demos in the browser, see demos.go.
+//	BUILD_GATEWAY_PHONES_*          the phones in the browser that stay, see phones.go.
 package main
 
 import (
@@ -199,10 +203,11 @@ func main() {
 	startPurge(ctx, svc, installs, logger)
 
 	validator := buildValidator(logger)
+	callers := workload.NewReceiver(workload.BuildGateway, logger)
 
 	mount := server.New(server.Deps{
 		Service:       svc,
-		Callers:       workload.NewReceiver(workload.BuildGateway, logger),
+		Callers:       callers,
 		Validator:     validator,
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
@@ -211,13 +216,14 @@ func main() {
 		PublicBase:    publicBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 	})
-	mountDemos := buildDemos(ctx, logger, pool, svc, validator)
+	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
+	mountPhones := buildPhones(ctx, logger, pool, svc, demo, callers)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
-		Mount:       func(r chi.Router) { mountDemos(r); mount(r) },
+		Mount:       func(r chi.Router) { mountDemos(r); mountPhones(r); mount(r) },
 		// Files and the live log take longer than the limits for a plain request;
 		// internal/server sets its own.
 		LongLivedStreams: true,

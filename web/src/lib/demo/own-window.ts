@@ -42,21 +42,31 @@ function desk() {
 }
 
 /**
- * Only in the click itself, or no browser allows it. It returns the name of the window, and
- * nothing where the browser opens none, or a tab instead: that has not the shape of a phone.
+ * A window in the shape of a phone, only in the click itself, or no browser allows it. Without an
+ * address it is the one that has this name already, as it is, or a new and empty one.
  */
-export function openOwn(): string | undefined {
-  if (typeof BroadcastChannel === "undefined") return undefined;
+export function phoneWindow(address: string, name: string): Window | null {
   const { width, height, left, top } = desk();
   const size = largest({ width, height }, USUAL);
-  const name = NAMED + crypto.randomUUID();
   const own = window.open(
-    ADDRESS,
+    address,
     name,
     `popup,width=${size.width},height=${size.height},left=${left + Math.round((width - size.width) / 2)},top=${top}`,
   );
-  if (!own || own.closed) return undefined;
+  if (!own || own.closed) return null;
   own.opener = null; // it has no way back into this page
+  return own;
+}
+
+/**
+ * It returns the name of the window, and nothing where the browser opens none, or a tab instead:
+ * that has not the shape of a phone.
+ */
+export function openOwn(): string | undefined {
+  if (typeof BroadcastChannel === "undefined") return undefined;
+  const name = NAMED + crypto.randomUUID();
+  const own = phoneWindow(ADDRESS, name);
+  if (!own) return undefined;
   if (own.menubar.visible) {
     own.close();
     return undefined;

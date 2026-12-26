@@ -83,6 +83,10 @@ const signedOut = async (page: Page) => {
     await page.goto(`${grid.webUrl}/${at}`);
     await expect(page).toHaveURL(new RegExp(`/(account|beta)\\?callbackUrl=%2F${at}$`));
   }
+  // The window of a phone stands outside of all three.
+  const phone = `/phone/${"a".repeat(32)}?workspace=11111111-1111-4111-8111-111111111111`;
+  await page.goto(`${grid.webUrl}${phone}`);
+  await expect(page).toHaveURL((url) => ["/account", "/beta"].includes(url.pathname) && url.searchParams.get("callbackUrl") === phone);
   // Nor does he buy without the page, at the website or behind it.
   const [some] = await inside("identity", (sql) => sql`SELECT id FROM workspaces LIMIT 1`);
   const data = { id: crypto.randomUUID(), workspace_id: some!.id, units: 10 };

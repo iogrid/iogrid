@@ -1,0 +1,543 @@
+/** The page with all phones of a workspace, with a made-up service. web/tests has the real one, in a browser. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MyPhones } from "@/app/customer/phones/my-phones";
+import { ApiError } from "@/lib/api";
+import { stopped, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+
+const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
+const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
+const PLACE = "/api/v1/customer/phones";
+const GRID = 1_000_000_000n;
+const grid = (n: number) => String((BigInt(Math.round(n * 10)) * GRID) / 10n);
+
+vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: WORKSPACE, error: null }), NOT_YOURS: "" }));
+
+const phone = (part: Partial<Phone> = {}): Phone => ({ id: ONE, name: "Shop", app: "Shop", platform: "android", stays: true, state: "paused", ...part });
+const running = { number: 1, state: "running" as const, app: "Shop", waited_seconds: 1 };
+const money = (balance: number, available = balance) => ({
+  balance: grid(balance),
+  available: grid(available),
+  frozen: false,
+  prices_per_minute: { ios: grid(0.5), android: grid(0.5) },
+});
+
+let all: Phones;
+let apps: PhoneApp[];
+/** The next answer to this call is a no. */
+let refused: Record<string, [number, string]>;
+type Asked = { method: string; path: string; body?: Record<string, unknown> };
+let asked: Asked[];
+
+const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
+  const { pathname: path, searchParams } = new URL(url, "http://localhost");
+  const method = init.method ?? "GET";
+  const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+  asked.push({ method, path, body });
+  expect(body?.workspace_id ?? searchParams.get("workspace_id"), "each call says for which workspace").toBe(WORKSPACE);
+  const call = `${method} ${path.replace(PLACE, "") || "/"}`;
+  const no = refused[call];
+  if (no) {
+    delete refused[call];
+    return Response.json({ error: no[1], message: "in words for a developer" }, { status: no[0] });
+  }
+  const [, id, step] = path.replace(PLACE, "").split("/");
+  const about = all.phones.find((p) => p.id === id);
+  switch (call.replace(ONE, "{id}").replace(TWO, "{id}")) {
+    case "GET /":
+      return Response.json(all);
+    case "GET /apps":
+      return Response.json({ apps, most_bytes: 250 << 20 });
+    case "POST /apps":
+      return Response.json({ url: "https://build.example/v1/phones/apps/1", permit: "a.permit" }, { status: 201 });
+    case "POST /": {
+      const made = phone({ id: TWO, name: (body!.name as string) || "Shop", stays: !body!.temporary });
+      all.phones.push(made);
+      return Response.json(made, { status: 201 });
+    }
+    case "PATCH /{id}":
+      about!.name = body!.name as string;
+      return Response.json(about);
+    case "DELETE /{id}":
+      Object.assign(about!, { state: "deleted", gone_at: "2027-01-02T10:00:00Z" });
+      return new Response(null, { status: 204 });
+    default:
+      if (step === "pause") Object.assign(about!, { state: "paused", opening: undefined });
+      if (step === "bring-back") Object.assign(about!, { state: "paused", gone_at: undefined });
+      return step === "pause" ? new Response(null, { status: 204 }) : Response.json(about);
+  }
+});
+
+class Upload {
+  static all: Upload[] = [];
+  method = "";
+  url = "";
+  headers: Record<string, string> = {};
+  sent?: File;
+  aborted = false;
+  status = 0;
+  response: unknown = null;
+  upload: { onprogress?: (e: object) => void } = {};
+  onload?: () => void;
+  onerror?: () => void;
+  onabort?: () => void;
+  constructor() {
+    Upload.all.push(this);
+  }
+  open(method: string, url: string) {
+    Object.assign(this, { method, url });
+  }
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+  send(file: File) {
+    this.sent = file;
+  }
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+  }
+  at(share: number) {
+    return act(async () => this.upload.onprogress?.({ lengthComputable: true, loaded: share * 1000, total: 1000 }));
+  }
+  answers(status: number, response: unknown) {
+    return act(async () => {
+      Object.assign(this, { status, response });
+      this.onload!();
+    });
+  }
+}
+
+const show = async () => {
+  render(<MyPhones />);
+  await waitFor(() => expect(screen.queryByText("Looking for your phones…")).toBeNull());
+  await act(async () => {});
+};
+const press = (name: string | RegExp, within_: HTMLElement = document.body) => act(async () => void fireEvent.click(within(within_).getByRole("button", { name })));
+const calls = (method: string) => asked.filter((a) => a.method === method).map(({ path, body }) => [path.replace(PLACE, ""), body]);
+const card = (name = "Shop") => screen.getByRole("article", { name });
+const file = new File(["an app"], "Shop.apk");
+const choose = (f = file) => act(async () => void fireEvent.change(screen.getByLabelText("File with the app"), { target: { files: [f] } }));
+const upload = async () => {
+  await waitFor(() => expect(Upload.all.at(-1)?.sent).toBeDefined());
+  return Upload.all.at(-1)!;
+};
+const SENT = { build_id: "c".repeat(32), artifact: "Shop.apk", app: "Shop", platform: "android" };
+
+beforeEach(() => {
+  all = { phones: [phone()], platforms: ["android"], credit: money(100) };
+  apps = [];
+  refused = {};
+  asked = [];
+  Upload.all = [];
+  sessionStorage.clear();
+  vi.stubGlobal("fetch", fetched);
+  vi.stubGlobal("XMLHttpRequest", Upload);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a new phone", () => {
+  beforeEach(() => {
+    all.phones = [];
+  });
+
+  it("is the first thing for somebody who has none, and an app from his device is enough", async () => {
+    await show();
+    expect(screen.getByRole("heading", { name: "New phone" })).toBeVisible();
+    expect(screen.queryByText("Cancel")).toBeNull();
+    expect(screen.queryByLabelText("App"), "he has no builds, so nothing asks for one").toBeNull();
+    expect(screen.getByLabelText(/It stays/)).toBeChecked();
+
+    await choose();
+    await press("Make the phone");
+    const x = await upload();
+    expect(calls("POST")).toEqual([["/apps", { workspace_id: WORKSPACE, file_name: "Shop.apk", bytes: file.size }]]);
+    expect([x.method, x.url, x.headers.Authorization, x.sent]).toEqual(["PUT", "https://build.example/v1/phones/apps/1", "Bearer a.permit", file]);
+
+    await x.at(0.42);
+    const bar = screen.getByRole("progressbar", { name: "Sending the app" });
+    expect(bar).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText(/^42%: /)).toBeVisible();
+    await x.at(1);
+    expect(screen.getByText("The file is here. Looking into it…")).toBeVisible();
+    expect(calls("POST")).toHaveLength(1);
+
+    await x.answers(201, SENT);
+    expect(calls("POST").at(-1)).toEqual(["", { workspace_id: WORKSPACE, build_id: SENT.build_id, artifact: "Shop.apk", name: "", temporary: false }]);
+    await waitFor(() => expect(within(card()).getByRole("button", { name: "Open" })).toHaveFocus());
+  });
+
+  it.each([
+    [422, "app_for_real_iphone", "This package is for real iPhones. A phone in the browser needs the simulator version."],
+    [400, "app_is_bundle", /needs the \.apk/],
+    [400, "wrong_file", /ends with \.apk/],
+    [403, "iphone_not_open", "iPhones are not open for your workspace yet. Android phones are."],
+    [413, "too_much_stored", /take up all the room you have.*7 days later/],
+    [500, "internal", "That did not work. Please try again in a minute."],
+  ])("says why a file is not taken before it is sent: %i %s", async (status, code, sentence) => {
+    refused["POST /apps"] = [status, code];
+    await show();
+    await choose();
+    await press("Make the phone");
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(Upload.all, "nothing was sent").toHaveLength(0);
+    // And he may try again at once.
+    await press("Make the phone");
+    expect((await upload()).sent).toBe(file);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    [422, "app_wrong_processor", /arm64-v8a/],
+    [422, "app_needs_newer_android", /newer Android than 14/],
+    [422, "package_unsafe_path", /lead out of the app/],
+    [422, "package_damaged", /damaged/],
+    [401, "bad_permit", /took too long/],
+    [507, "store_full", /cannot keep files/],
+    [502, undefined, "That did not work. Please try again in a minute."],
+  ])("says why a file is not taken after it was sent: %i %s", async (status, error, sentence) => {
+    await show();
+    await choose();
+    await press("Make the phone");
+    await (await upload()).answers(status, error && { error });
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(calls("POST"), "no phone was made").toHaveLength(1);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("says that the connection broke, and stops when he wants it", async () => {
+    await show();
+    await choose();
+    await press("Make the phone");
+    const first = await upload();
+    await act(async () => first.onerror!());
+    expect(screen.getByRole("alert")).toHaveTextContent("The connection broke");
+    await press("Make the phone");
+    await waitFor(() => expect(Upload.all).toHaveLength(2));
+    await waitFor(() => expect(Upload.all[1]!.sent).toBeDefined());
+    await Upload.all[1]!.at(0.1);
+    await press("Stop");
+    expect(Upload.all[1]!.aborted).toBe(true);
+    expect(screen.queryByRole("alert"), "he knows it himself").toBeNull();
+    expect(screen.getByRole("button", { name: "Make the phone" })).toBeEnabled();
+  });
+
+  it("does not send a file twice when only the phone could not be made", async () => {
+    refused["POST /"] = [409, "too_many_phones"];
+    await show();
+    await choose();
+    await press("Make the phone");
+    await (await upload()).answers(201, SENT);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You have too many phones");
+    await press("Make the phone");
+    await waitFor(() => expect(card()).toBeVisible());
+    expect(Upload.all).toHaveLength(1);
+  });
+
+  it("does not send for minutes what is too large", async () => {
+    await show();
+    const large = new File(["an app"], "Large.apk");
+    Object.defineProperty(large, "size", { value: 312 << 20 });
+    await choose(large);
+    await press("Make the phone");
+    expect(screen.getByRole("alert")).toHaveTextContent("This file is too large: it has 312.0 MB, and an app may have 250.0 MB.");
+    expect(calls("POST")).toEqual([]);
+  });
+
+  it("asks for an app before all else", async () => {
+    await show();
+    await press("Make the phone");
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose an app first.");
+    expect(calls("POST")).toEqual([]);
+  });
+
+  it("takes the app of a build, a name, and that it is temporary", async () => {
+    apps = [
+      { build_id: "d".repeat(32), artifact: "New.apk", platform: "android", git_ref: "main", built_at: "2026-12-25T10:00:00Z" },
+      { build_id: "e".repeat(32), artifact: "Old.apk", platform: "android", sent: true, built_at: "2026-12-24T10:00:00Z" },
+    ];
+    await show();
+    fireEvent.click(await screen.findByLabelText("An app that is here already"));
+    const list = screen.getByLabelText("App");
+    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringMatching(/^New.apk, built from main on /), expect.stringMatching(/^Old.apk, from your device on /)]);
+    fireEvent.change(list, { target: { value: `${"e".repeat(32)}/Old.apk` } });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "  For Ada " } });
+    fireEvent.click(screen.getByLabelText(/Temporary/));
+    await press("Make the phone");
+    expect(calls("POST")).toEqual([["", { workspace_id: WORKSPACE, build_id: "e".repeat(32), artifact: "Old.apk", name: "For Ada", temporary: true }]]);
+    expect(await screen.findByText("Android with Shop, temporary")).toBeVisible();
+  });
+
+  it("offers what there is for this workspace", async () => {
+    await show();
+    expect(screen.getByText("For now your phones are Android phones.")).toBeVisible();
+    expect(screen.getByText("An Android app (.apk).")).toBeVisible();
+    cleanup();
+    all.platforms = ["android", "ios"];
+    await show();
+    expect(screen.queryByText("For now your phones are Android phones.")).toBeNull();
+    expect(screen.getByText(/an iPhone app for the simulator \(\.zip\)/)).toBeVisible();
+    cleanup();
+    all.platforms = ["ios"];
+    await show();
+    expect(screen.getByText("For now your phones are iPhones.")).toBeVisible();
+    expect(screen.queryByText(/Android app/)).toBeNull();
+  });
+
+  it("asks for no file when no kind of phone is open", async () => {
+    all.platforms = [];
+    all.phones = [phone()];
+    await show();
+    expect(screen.getByText(/New phones are switched off at the moment\. The ones that you have stay here\./)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New phone" })).toBeNull();
+    expect(card()).toBeVisible();
+    cleanup();
+    all.phones = [];
+    render(<MyPhones />);
+    expect(await screen.findByText(/New phones are switched off at the moment\. Please try again later\./)).toBeVisible();
+    expect(screen.queryByText("Choose a file")).toBeNull();
+  });
+});
+
+describe("the tokens on a card", () => {
+  const cost = () => within(card()).getByText(/a minute|by the minute/).textContent;
+  const buys = () => within(card()).queryByRole("link", { name: /Buy tokens/ });
+
+  it("shows the price, what there is, and how long that lasts", async () => {
+    await show();
+    expect(cost()).toBe("0.5 GRID a minute while it is open. You have 100 GRID, enough for 200 minutes.");
+    expect(buys()).toBeNull();
+  });
+
+  it("leads to buying while a little is left", async () => {
+    all.credit = money(14.5);
+    await show();
+    expect(cost()).toContain("You have 14.5 GRID, enough for 29 minutes.");
+    expect(buys()).toHaveAttribute("href", `/customer/billing?workspace=${WORKSPACE}`);
+    expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
+  });
+
+  it.each([0, 0.4, -3])("with %d GRID its button leads to buying instead of an error", async (left) => {
+    all.credit = money(left);
+    await show();
+    expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
+    expect(buys()).toHaveTextContent("Buy tokens to open it");
+    expect(cost()).toContain("You have no tokens left.");
+  });
+
+  it("leads to buying when all that is left is held for something else", async () => {
+    all.credit = money(5, 0);
+    await show();
+    expect(buys()).toHaveTextContent("Buy tokens to open it");
+  });
+
+  it("does not shut him out of a phone that runs on its last tokens", async () => {
+    all.phones = [phone({ state: "running", opening: running })];
+    all.credit = money(0.5, 0);
+    await show();
+    expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(cost()).toContain("It goes on until you pause it, also when you close its window.");
+    expect(buys()).toHaveTextContent(/^Buy tokens$/);
+  });
+
+  it("does not make up numbers when nobody knows them", async () => {
+    all.credit = undefined;
+    await show();
+    expect(cost()).toBe("It uses tokens by the minute while it is open.");
+    expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
+  });
+
+  it("says when the tokens cannot be used", async () => {
+    all.credit = { ...money(50), frozen: true };
+    await show();
+    expect(cost()).toContain("Your tokens cannot be used right now.");
+    expect(within(card()).queryByRole("button", { name: "Open" })).toBeNull();
+  });
+});
+
+describe("a phone", () => {
+  const status = () => within(card()).getByRole("status").textContent;
+
+  it("says plainly that its data is not kept yet", async () => {
+    await show();
+    expect(screen.getByText("What you do in a phone is not kept yet: each time you open it, its app starts fresh.")).toBeVisible();
+  });
+
+  it.each<[Partial<Phone>, string]>([
+    [{}, "Paused"],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "ended_by_visitor" } }, "Paused"],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Paused. Your tokens are used up."],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Paused. The Mac stopped responding."],
+    [{ last: { at: "2026-12-26T00:00:00Z", reason: "a_new_word" } }, "Paused. Your phone has stopped."],
+    [{ state: "running", opening: { ...running, state: "waiting" } }, "Waiting for a Mac"],
+    [{ state: "running", opening: { ...running, state: "starting" } }, "Starting"],
+    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 12.5 * 60_000).toISOString() } }, "Open for 12 minutes"],
+  ])("says how it is: %j", async (part, words) => {
+    all.phones = [phone(part)];
+    await show();
+    expect(status()).toBe(words);
+  });
+
+  it("opens in a window of its own, which starts it at once", async () => {
+    const stored = new Map<string, string>();
+    const own = {
+      closed: false,
+      opener: window as unknown,
+      location: { pathname: "blank", replace: vi.fn() },
+      sessionStorage: { setItem: (k: string, v: string) => void stored.set(k, v) },
+      focus: vi.fn(),
+    };
+    const opened = vi.fn((..._: unknown[]) => own);
+    vi.stubGlobal("open", opened);
+    await show();
+    await press("Open");
+    expect(opened.mock.calls[0]!.slice(0, 2)).toEqual(["", `iogrid-phone-${ONE}`]);
+    expect(own.opener).toBeNull();
+    expect(own.location.replace).toHaveBeenCalledWith(`/phone/${ONE}?workspace=${WORKSPACE}`);
+    expect([...stored]).toEqual([["iogrid-phone-begins", ONE]]);
+    expect(calls("POST"), "the window does it").toEqual([]);
+
+    // It is there already: it is not loaded a second time, only shown.
+    cleanup();
+    stored.clear();
+    own.location.replace.mockClear();
+    own.location.pathname = `/phone/${ONE}`;
+    all.phones = [phone({ state: "running", opening: running })];
+    await show();
+    await press("Open");
+    expect(own.location.replace).not.toHaveBeenCalled();
+    expect(own.focus).toHaveBeenCalledTimes(2);
+    expect(stored.size).toBe(0);
+
+    // The window is there, and the phone has ended in it meanwhile.
+    cleanup();
+    all.phones = [phone()];
+    await show();
+    await press("Open");
+    expect(own.location.replace).toHaveBeenCalledOnce();
+  });
+
+  it("is paused, and the page says so", async () => {
+    all.phones = [phone({ state: "running", opening: running })];
+    await show();
+    await press("Pause");
+    expect(calls("POST")).toEqual([[`/${ONE}/pause`, undefined]]);
+    await waitFor(() => expect(status()).toBe("Paused"));
+    expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  it("says why it was not paused", async () => {
+    all.phones = [phone({ state: "running", opening: running })];
+    refused[`POST /${ONE}/pause`] = [503, "busy"];
+    await show();
+    await press("Pause");
+    expect(within(card()).getByRole("alert")).toHaveTextContent("Too much is going on");
+    expect(status()).toBe("Open");
+  });
+
+  it("gets another name", async () => {
+    await show();
+    await press("Rename");
+    const field = screen.getByLabelText("Name of the phone");
+    expect(field).toHaveValue("Shop");
+    fireEvent.change(field, { target: { value: " For Ada " } });
+    await press("Save");
+    expect(calls("PATCH")).toEqual([[`/${ONE}`, { name: "For Ada" }]]);
+    await waitFor(() => expect(card("For Ada")).toBeVisible());
+    // Nothing changed, nothing asked.
+    await press("Rename");
+    await press("Save");
+    expect(calls("PATCH")).toHaveLength(1);
+    expect(screen.queryByLabelText("Name of the phone")).toBeNull();
+  });
+
+  it("is deleted only after a question, and comes back", async () => {
+    all.phones.push(phone({ id: TWO, name: "Other" }));
+    await show();
+    await press("Delete", card());
+    expect(calls("DELETE")).toEqual([]);
+    expect(within(card()).getByRole("dialog")).toHaveTextContent("You can bring it back for 7 days.");
+    await press("Keep it", card());
+    expect(calls("DELETE")).toEqual([]);
+    await press("Delete", card());
+    await press("Delete it", card());
+    expect(calls("DELETE")).toEqual([[`/${ONE}`, undefined]]);
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Shop" })).toBeNull());
+    expect(screen.getByRole("heading", { name: "Deleted" })).toBeVisible();
+    expect(screen.getByText(/You can bring it back until/)).toBeVisible();
+    await press("Bring back Shop");
+    await waitFor(() => expect(card()).toBeVisible());
+    expect(screen.queryByRole("heading", { name: "Deleted" })).toBeNull();
+  });
+});
+
+describe("words", () => {
+  const read = (file: string) => readFileSync(path.resolve(__dirname, "../../../coordinator/services/build-gateway/internal", file), "utf8");
+  const all = (file: string, pattern: RegExp) => [...read(file).matchAll(pattern)].map((m) => m[1]!);
+  const unknown = why(new ApiError(500, "a_new_word", ""));
+
+  it("each no to an owner has its sentence", () => {
+    const codes = [
+      ...all("phones/phones.go", /Refusal\{Code: "([a-z_]+)"/g),
+      ...all("phones/apps.go", /Refusal\{Code: "([a-z_]+)"/g),
+      ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace"].filter((c) =>
+        read("demos/demos.go").includes(`"${c}"`),
+      ),
+      ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
+      ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
+    ];
+    expect(new Set(codes).size).toBe(28);
+    expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
+  });
+
+  it("each reason with which a phone stops has its sentence", () => {
+    // No limit and no visitor ends a phone that has an owner, and its link never ends.
+    const others = ["idle", "time_over", "link_ended", "interrupted"];
+    const reasons = all("demos/demos.go", /\bReason = "([a-z_]+)"/g).filter((r) => !others.includes(r));
+    expect(reasons).toContain("paused");
+    expect(reasons.filter((r) => stopped(r).title === stopped("a_new_word").title)).toEqual([]);
+  });
+});
+
+describe("the page", () => {
+  it("does not say that there are no phones when it does not know", async () => {
+    refused["GET /"] = [502, "bff_unreachable"];
+    await show();
+    expect(screen.getByRole("alert")).toHaveTextContent("Your phones cannot be shown right now. They are not lost.");
+    expect(screen.queryByRole("heading", { name: "New phone" })).toBeNull();
+    await press("Try again");
+    await waitFor(() => expect(card()).toBeVisible());
+  });
+
+  it("keeps what it has when the service does not answer for a while, and says so", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await show();
+    refused["GET /"] = [502, "bff_unreachable"];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(card()).toBeVisible();
+    expect(screen.getByText(/This is not the newest state/)).toBeVisible();
+    all.phones[0]!.name = "New name";
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(card("New name")).toBeVisible();
+    expect(screen.queryByText(/This is not the newest state/)).toBeNull();
+  });
+});

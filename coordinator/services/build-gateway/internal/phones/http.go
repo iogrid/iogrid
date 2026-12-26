@@ -1,0 +1,289 @@
+package phones
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/workload"
+)
+
+// HTTP is what the routes need besides the Service. Without a Service they answer 503.
+type HTTP struct {
+	Service *Service
+	// Token is what gateway-bff shows. It has checked that the person is a member of the workspace.
+	Token   string
+	Callers *workload.Receiver // counts who calls
+	// Base is https://<host> under which a browser sends its file, and Origins are the websites whose pages may.
+	Base    string
+	Origins []string
+}
+
+const (
+	inside = "/internal/v1/workspaces/{workspace}/phones"
+	// appsPath is the one part for browsers.
+	appsPath = "/v1/phones/apps/"
+	// idle is how long a browser may stand still while it sends its file.
+	idle = time.Minute
+)
+
+// Mount adds the routes, all of them for gateway-bff only:
+//
+//	GET    .../phones                   all phones of the workspace, the deleted ones too
+//	POST   .../phones                   make one with the app of a build
+//	GET    .../phones/apps              what one can be made with
+//	POST   .../phones/apps              a permit to send an app from one's own device
+//	GET    .../phones/{id}
+//	PATCH  .../phones/{id}              another name
+//	DELETE .../phones/{id}              for 7 days it can be brought back
+//	POST   .../phones/{id}/open         201 with a new opening, 200 with the one that goes on; the key for the page
+//	POST   .../phones/{id}/pause
+//	POST   .../phones/{id}/bring-back
+//
+// And one for the browser of a person who has such a permit:
+//
+//	PUT    /v1/phones/apps/{id}
+func (h HTTP) Mount(r chi.Router) {
+	r.Route(appsPath+"{id}", func(r chi.Router) {
+		r.Use(h.fromPage)
+		r.Options("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.With(sharedserver.IdleLimit(idle)).Put("/", h.take)
+	})
+	r.Route(inside, func(r chi.Router) {
+		r.Use(h.guard, middleware.Timeout(time.Minute))
+		r.Get("/", h.list)
+		r.Post("/", h.make)
+		r.Get("/apps", h.apps)
+		r.Post("/apps", h.permit)
+		r.Get("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
+			return h.Service.Get(r.Context(), workspace, id)
+		}))
+		r.Patch("/{id}", h.rename)
+		r.Delete("/{id}", h.about(func(r *http.Request, workspace, id string) (any, error) {
+			return nil, h.Service.Delete(r.Context(), workspace, id)
+		}))
+		r.Post("/{id}/open", h.open)
+		r.Post("/{id}/pause", h.about(func(r *http.Request, workspace, id string) (any, error) {
+			return nil, h.Service.Pause(r.Context(), workspace, id)
+		}))
+		r.Post("/{id}/bring-back", h.about(func(r *http.Request, workspace, id string) (any, error) {
+			return h.Service.BringBack(r.Context(), workspace, id)
+		}))
+	})
+}
+
+func (h HTTP) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store") // an answer can have the key of a phone
+		if !svcauth.Allowed(r, h.Token) {
+			svcauth.Refuse(w, h.Token)
+			return
+		}
+		h.Callers.Count(r, workload.GatewayBFF)
+		if h.Service == nil {
+			writeError(w, http.StatusServiceUnavailable, "phones_unavailable", "phones in the browser are not set up here")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// about is a call about one phone. Without an answer it is 204.
+func (h HTTP) about(call func(r *http.Request, workspace, id string) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if !builds.IsID(id) {
+			fail(w, r, ErrNoPhone)
+			return
+		}
+		answer, err := call(r, chi.URLParam(r, "workspace"), id)
+		switch {
+		case err != nil:
+			fail(w, r, err)
+		case answer == nil:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			writeJSON(w, http.StatusOK, answer)
+		}
+	}
+}
+
+func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
+	workspace := chi.URLParam(r, "workspace")
+	all, err := h.Service.List(r.Context(), workspace)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	answer := map[string]any{
+		"phones": all, "platforms": h.Service.Platforms(workspace),
+		// The platforms whose data is kept when a phone is paused. None yet.
+		"keeps_data": []string{},
+	}
+	// The phones are there without billing-svc as well. Then the page says nothing about credit.
+	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {
+		answer["credit"] = credit
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// permit answers how the browser of this person can send this file.
+func (h HTTP) permit(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		FileName string `json:"file_name"`
+		Bytes    int64  `json:"bytes"`
+		User     string `json:"user"`
+	}
+	if !read(w, r, &body) {
+		return
+	}
+	u, err := h.Service.Permit(r.Context(), chi.URLParam(r, "workspace"), body.User, body.FileName, body.Bytes)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	u.URL = h.Base + u.Path
+	writeJSON(w, http.StatusCreated, u)
+}
+
+// fromPage lets the pages of our website read the answers, and refuses those of others. A permit is what
+// counts: a caller without an Origin is no browser page.
+func (h HTTP) fromPage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if !slices.Contains(h.Origins, origin) {
+				writeError(w, http.StatusForbidden, "wrong_origin", "this website may not send apps")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", http.MethodPut)
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if h.Service == nil {
+			writeError(w, http.StatusServiceUnavailable, "phones_unavailable", "phones in the browser are not set up here")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h HTTP) take(w http.ResponseWriter, r *http.Request) {
+	app, err := h.Service.Take(r.Context(), svcauth.Bearer(r.Header), chi.URLParam(r, "id"), r.ContentLength, r.Body)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, app)
+}
+
+func (h HTTP) apps(w http.ResponseWriter, r *http.Request) {
+	apps, err := h.Service.Apps(r.Context(), chi.URLParam(r, "workspace"))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apps": apps, "most_bytes": h.Service.demos.MostBytes()})
+}
+
+func (h HTTP) make(w http.ResponseWriter, r *http.Request) {
+	var body NewPhone
+	if !read(w, r, &body) {
+		return
+	}
+	p, err := h.Service.Make(r.Context(), chi.URLParam(r, "workspace"), body)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (h HTTP) rename(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !read(w, r, &body) {
+		return
+	}
+	h.about(func(r *http.Request, workspace, id string) (any, error) {
+		return h.Service.Rename(r.Context(), workspace, id, body.Name)
+	})(w, r)
+}
+
+func (h HTTP) open(w http.ResponseWriter, r *http.Request) {
+	h.about(func(r *http.Request, workspace, id string) (any, error) {
+		d, fresh, err := h.Service.Open(r.Context(), workspace, id)
+		if err != nil || !fresh {
+			return d, err
+		}
+		writeJSON(w, http.StatusCreated, d)
+		return nil, errAnswered
+	})(w, r)
+}
+
+// errAnswered: the call has written its answer itself.
+var errAnswered = errors.New("answered")
+
+func fail(w http.ResponseWriter, r *http.Request, err error) {
+	var no *demos.Refusal
+	switch {
+	case errors.Is(err, errAnswered):
+	case errors.As(err, &no):
+		status := demos.StatusOf(no)
+		switch no {
+		case ErrName, ErrBundle, ErrWrongFile:
+			status = http.StatusBadRequest
+		case ErrNoPermit:
+			status = http.StatusUnauthorized
+		case ErrIPhone, ErrAndroid:
+			status = http.StatusForbidden
+		}
+		if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "10")
+		}
+		writeError(w, status, no.Code, no.Text)
+	default:
+		server.Fail(w, r, err)
+	}
+}
+
+// read takes the body of a call, or answers why it cannot be read.
+func read(w http.ResponseWriter, r *http.Request, into any) bool {
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	err := d.Decode(into)
+	if err == nil {
+		return true
+	}
+	status, code := sharedserver.BodyStatus(err), "invalid_body"
+	if status == http.StatusRequestTimeout {
+		code = "late_body"
+	}
+	a := fault.Of(r, status, code, err)
+	writeError(w, a.Status, a.Code, a.Message)
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{"error": code, "message": message})
+}
