@@ -763,6 +763,24 @@ func TestData_Troubles(t *testing.T) {
 	m.post("/done", m.own, `{"last_save":0,"a word of later":1}`).must(t, "a newer program", 204, "")
 }
 
+// Only a phone that does not start with what was saved last goes back to the version before. Any other would lose what is there.
+func TestData_NoWayBackWithoutAReason(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	p := e.android()
+	e.closed(p, base, "yesterday")
+	e.closed(p, base, "today")
+	now := e.get(p)
+	for _, version := range []int64{now.Before.Version, 99, -1} {
+		_, _, err := e.pod().Open(bg, ours, p.ID, Choice{Version: version})
+		refused(t, itoa(int(version)), err, ErrNoVersion)
+	}
+	m := e.opened(p, base, Choice{Version: now.Data.Version})
+	if got := m.fetch(); got.body != "today" {
+		t.Errorf("he finds %q", got.body)
+	}
+}
+
 // The visit is over before the machine has begun: there is nothing to save, so nobody waits, and it gets nothing.
 func TestData_OverBeforeItBegan(t *testing.T) {
 	e := newEnv(t)
