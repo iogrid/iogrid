@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BEFORE } from "@/content/before-switches";
 import {
-  ASK_FOR_INVITATION,
   CLOSED,
   CONNECTION_OF_A_MAC,
   MAC_NEEDS_WORDS,
@@ -12,8 +11,8 @@ import {
   OWNERS_ARE_PAID,
   PRODUCTS,
 } from "@/content/products";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero } from "@/components/marketing/page-hero";
+import { Outside } from "@/outside/frame";
+import { Head } from "@/design";
 import { programHasSwitches } from "@/lib/hosts";
 
 export const metadata: Metadata = {
@@ -46,18 +45,6 @@ const PAYOUTS = [
   {
     tier: "$GRID",
     detail: `${OWNER_MINUTE} for each minute of an iOS build, by invitation. A phone in the browser, by invitation, brings ${OWNER_PHONE}. That is ${OWNER_SHARE} of what the customer pays for the minutes. It is sent to your Solana wallet, on a test network and without value.`,
-  },
-  {
-    tier: "Cash",
-    detail: "Planned: a bank transfer.",
-  },
-  {
-    tier: "Free VPN",
-    detail: "Planned: an unlimited iogrid VPN in exchange for the bandwidth you share.",
-  },
-  {
-    tier: "Charity",
-    detail: "Planned: a donation to a cause you pick.",
   },
 ];
 
@@ -100,7 +87,7 @@ const controls = (switches: boolean) => [
 const faq = (switches: boolean): { q: string; a: React.ReactNode }[] => [
   {
     q: "What hardware can be a provider?",
-    a: "Desktops, laptops, and homelab boxes on macOS, Linux, or Windows (Windows on x64 only). Mobile devices (iOS / Android) are consume-only — they can use the VPN but they cannot earn. This is a platform policy designed around battery, thermals, and store-policy compliance.",
+    a: "Desktops, laptops, and homelab boxes on macOS, Linux, or Windows (Windows on x64 only). Mobile devices (iOS / Android) cannot earn. This is a platform policy designed around battery, thermals, and store-policy compliance.",
   },
   {
     q: "Will this slow my computer down?",
@@ -127,11 +114,10 @@ const faq = (switches: boolean): { q: string; a: React.ReactNode }[] => [
 export default function ProvidersPage() {
   const switches = programHasSwitches();
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Providers, by invitation"
+    <Outside>
+      <Head
         title="Your Mac works for customers, and you earn."
-        subtitle={OWNERS_ARE_PAID}
+        lead={OWNERS_ARE_PAID}
       />
 
       <section className="border-b border-border">
@@ -143,16 +129,15 @@ export default function ProvidersPage() {
             >
               I have an invitation: add a machine
             </Link>
-            <a
-              href={ASK_FOR_INVITATION}
+            <Link
+              href="/ask?for=mac"
               className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
               Ask for an invitation
-            </a>
+            </Link>
           </div>
           <p className="mt-4 text-sm text-muted-foreground">
-            No invitation yet? Tell us which Mac you have and how much memory it
-            has. Without an invitation you cannot add a machine.
+            Without an invitation you cannot add a machine.
           </p>
         </div>
       </section>
@@ -231,7 +216,7 @@ export default function ProvidersPage() {
             build. A phone in the browser, by invitation, costs them{" "}
             {PRODUCTS.phones.price}. See the{" "}
             <Link
-              href="/pricing"
+              href="/prices"
               className="text-foreground underline-offset-2 hover:underline"
             >
               pricing page
@@ -296,12 +281,6 @@ export default function ProvidersPage() {
             >
               Add a machine
             </Link>
-            <Link
-              href="/about"
-              className="inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-            >
-              Read our principles
-            </Link>
           </div>
         </div>
       </section>
@@ -325,6 +304,6 @@ export default function ProvidersPage() {
           </dl>
         </div>
       </section>
-    </MarketingShell>
+    </Outside>
   );
 }

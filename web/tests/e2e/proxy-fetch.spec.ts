@@ -60,29 +60,11 @@ test.describe("/install + proxy onboarding surface", () => {
     ]);
   });
 
-  test("homepage nav points at the /vpn marketing page", async ({
-    page,
-  }) => {
+  test("the public page says that the VPN is not open yet, and leads to the page about it", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-
-    // The restored Nav puts product links inside a Products <details>
-    // dropdown that's closed by default. Click the summary to open it,
-    // then click the /vpn link.
-    await page.locator("summary", { hasText: /products/i }).first().click();
-    const vpnLink = page.locator('a[href="/vpn"]').first();
-    await expect(vpnLink).toBeVisible();
-
-    await vpnLink.click();
-    // /vpn is the consumer VPN marketing page (free 2 GB / Plus
-    // $2.99 / Pro $4.99). The post-auth upgrade flow lives at
-    // /vpn/upgrade. /install is the install matrix for the daemon.
-    await expect(page).toHaveURL(/\/vpn$/);
-    await expect(
-      page.getByRole("heading", {
-        name: /mesh vpn funded by enterprise customers/i,
-        level: 1,
-      }),
-    ).toBeVisible();
+    await page.getByRole("link", { name: "It is not open yet" }).click();
+    await expect(page).toHaveURL(/\/soon\/vpn$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN is not open yet.");
   });
 
   test("non-existent page returns a 404 not a server crash", async ({

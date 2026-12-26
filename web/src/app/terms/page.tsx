@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { ownerTerms, ownerTermsVersion } from "@/content/owner-terms";
 import { programHasSwitches } from "@/lib/hosts";
 import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS } from "@/content/products";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero } from "@/components/marketing/page-hero";
+import { Outside } from "@/outside/frame";
+import { Head } from "@/design";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -58,11 +58,10 @@ export default function TermsPage() {
   const switches = programHasSwitches();
   const lastUpdated = [LAST_UPDATED, ownerTermsVersion(switches)].sort().at(-1);
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Legal"
+    <Outside>
+      <Head
         title="Terms of Service + Acceptable Use Policy"
-        subtitle={`For owners of machines, for customers, and what nobody may do. Last updated ${lastUpdated}.`}
+        lead={`For owners of machines, for customers, and what nobody may do. Last updated ${lastUpdated}.`}
       />
       <section id="owners" className="scroll-mt-20 border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
@@ -122,6 +121,6 @@ export default function TermsPage() {
           </dl>
         </div>
       </section>
-    </MarketingShell>
+    </Outside>
   );
 }

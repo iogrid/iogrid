@@ -44,6 +44,8 @@ const CLIENT = "grid";
 const SECRET = randomBytes(12).toString("hex");
 const BUTTON = "Sign in with Example & Sons";
 const inside = app === "web" ? "/provider" : "/providers";
+/** Where one signs in, and the button for a link by mail there. */
+const [DOOR, LINK] = app === "web" ? ["/in", "Send me the link"] : ["/account", "Send magic link"];
 
 // ── The issuer ───────────────────────────────────────────────────────────────
 async function startIssuer() {
@@ -194,7 +196,7 @@ async function main() {
   // JavaScript, it sends the form around it and returns where that leads to.
   const read = (s) => s.replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
   async function button({ base }, go) {
-    const page = `${base}/account?${new URLSearchParams({ callbackUrl: inside })}`;
+    const page = `${base}${DOOR}?${new URLSearchParams({ callbackUrl: inside })}`;
     const html = await (await go(page)).text();
     const form = html.match(/<form\b.*?<\/form>/gs)?.find((f) => read(f).includes(BUTTON));
     if (!form) throw new Error(`there is no button on the page: ${html}`);
@@ -218,14 +220,14 @@ async function main() {
 
   // ── Without the settings ──────────────────────────────────────────────────
   const none = await serve({ EMAIL_SERVER_HOST: "127.0.0.1" });
-  const before = await (await fetch(`${none.base}/account`)).text();
-  check("without the settings the page has the link by email and no other button", before.includes("Send magic link") && !/organization|Continue with/.test(before.replace(/<script\b.*?<\/script>/gs, "")));
+  const before = await (await fetch(`${none.base}${DOOR}`)).text();
+  check("without the settings the page has the link by email and no other button", before.includes(LINK) && !/organization|Continue with/.test(before.replace(/<script\b.*?<\/script>/gs, "")));
   none.stop();
 
   // ── With them ─────────────────────────────────────────────────────────────
   const s = await serve(at(issuer.url));
-  const page = read(await (await fetch(`${s.base}/account`)).text());
-  check("the page has the button, and no field for an email without a mail server", page.includes(BUTTON) && !page.includes("Send magic link"));
+  const page = read(await (await fetch(`${s.base}${DOOR}`)).text());
+  check("the page has the button, and no field for an email without a mail server", page.includes(BUTTON) && !page.includes(LINK));
   await eventually("the tables", async () => (await sql`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'`)[0].n === 4);
   const known = randomUUID();
   await sql`INSERT INTO "user" ("id", "email") VALUES (${known}, 'person@example.org')`;
@@ -256,7 +258,7 @@ async function main() {
     const from = s.out.length;
     const r = await signIn(s, claims, how);
     for (let i = 0; i < 20 && !s.out.slice(from).includes(why); i++) await sleep(100);
-    check(`refused: ${what}`, !r.user && r.location === `${s.base}/account?error=Configuration` && s.out.slice(from).includes(why), `${r.location}; ${JSON.stringify(r.user)}; ${s.out.slice(from)}`);
+    check(`refused: ${what}`, !r.user && r.location === `${s.base}${DOOR}?error=Configuration` && s.out.slice(from).includes(why), `${r.location}; ${JSON.stringify(r.user)}; ${s.out.slice(from)}`);
   }
   {
     const from = s.out.length;
@@ -276,7 +278,7 @@ async function main() {
     ["two addresses in one", { ...person, email: "person@example.org,other@example.org" }],
   ]) {
     const r = await signIn(s, claims);
-    const text = r.location === `${s.base}/account?error=AddressNotProven` && (await (await r.go(r.location)).text());
+    const text = r.location === `${s.base}/account?error=AddressNotProven` && (await (await r.go(r.location.replace("/account?", `${DOOR}?`))).text());
     check(`refused, and the page says why: ${what}`, !r.user && !!text && text.includes("your organization has not given us a verified email address"), `${r.location}; ${JSON.stringify(r.user)}`);
   }
   const users = async () => (await sql`SELECT "id" || ' ' || "email" AS u FROM "user" ORDER BY "email"`).map((r) => r.u).join();
@@ -348,12 +350,12 @@ async function main() {
     const from = Date.now();
     const to = await (await button(other, go))();
     const seconds = (Date.now() - from) / 1000;
-    check(`an issuer that ${what} is not used`, seconds < 20 && to.endsWith("/account?error=Configuration") && (await (await go(to.replace(/^\//, `${other.base}/`))).text()).includes("The sign-in did not work"), `${to} after ${seconds} s`);
+    check(`an issuer that ${what} is not used`, seconds < 20 && to.endsWith(`${DOOR}?error=Configuration`) && (await (await go(to.replace(/^\//, `${other.base}/`))).text()).includes("The sign-in did not work"), `${to} after ${seconds} s`);
     other.stop();
   }
   const open = await serve(at(issuer.realm("open")));
   const r = await signIn(open, person, { iss: issuer.realm("open") });
-  check("no code and no secret go to an address without TLS", !r.user && r.location?.endsWith("/account?error=Configuration") && open.out.includes("the issuer names an address without TLS"), `${r.location}; ${open.out}`);
+  check("no code and no secret go to an address without TLS", !r.user && r.location?.endsWith(`${DOOR}?error=Configuration`) && open.out.includes("the issuer names an address without TLS"), `${r.location}; ${open.out}`);
 }
 
 try {

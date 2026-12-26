@@ -11,7 +11,7 @@ export const metadata = { title: "iogrid VPN — Upgrade" };
 export default function VpnUpgradePage() {
   return (
     <main className="mx-auto max-w-4xl px-6 py-12">
-      <Link href="/vpn" className="text-sm text-muted-foreground hover:underline">
+      <Link href="/soon/vpn" className="text-sm text-muted-foreground hover:underline">
         ← Back to the VPN
       </Link>
       <h1 className="mt-6 text-3xl font-bold">Upgrade iogrid VPN</h1>

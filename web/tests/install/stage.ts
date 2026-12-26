@@ -86,7 +86,7 @@ async function begin() {
       BUILD_GATEWAY_PUBLIC_BASE_URL: outside,
       BUILD_GATEWAY_ANDROID: "on",
     }, "/readyz"),
-    // As it runs in public today: all that needs a sign-in leads to /beta.
+    // As it runs in public today: all that needs a sign-in leads there.
     web: ((app) =>
       new Service("web", web, { file: process.execPath, args: app.args, cwd: app.site }, {
         PORT: String(web),

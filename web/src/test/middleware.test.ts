@@ -60,7 +60,7 @@ describe("the middleware", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await ask("/customer", await cookie())).toEqual({
       passes: false,
-      leadsTo: "http://localhost:3000/account?callbackUrl=%2Fcustomer",
+      leadsTo: "http://localhost:3000/in?to=%2Fcustomer",
       cookies: [],
     });
   });
@@ -71,15 +71,15 @@ describe("the middleware of a closed website", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it.each(["/customer", "/provider/earnings", "/onboard", "/account/wallets", "/welcome", "/vpn/upgrade", `/phone/${"a".repeat(32)}`])(
-    "sends a person without a session from %s to the page about the beta, and keeps the way back",
+    "sends a person without a session from %s to the door, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(
-        `http://localhost:3000/beta?callbackUrl=${encodeURIComponent(`${path}?a=1`)}`,
+        `http://localhost:3000/in?to=${encodeURIComponent(`${path}?a=1`)}`,
       );
     },
   );
 
-  it.each(["/account", "/account?error=Verification", "/account/verify-request"])("shows %s to everybody", async (path) => {
+  it.each(["/account", "/account?error=Verification"])("leaves it to %s to say what went wrong", async (path) => {
     expect((await ask(path)).passes).toBe(true);
   });
 
@@ -91,7 +91,9 @@ describe("the middleware of a closed website", () => {
     "is closed or open by the setting: %j",
     async (value, closed) => {
       vi.stubEnv("IOGRID_PRIVATE_BETA", value);
-      expect((await ask("/customer")).leadsTo).toContain(closed ? "/beta" : "/account");
+      expect((await ask("/customer")).leadsTo).toContain("/in?to=");
+      // Open, such a page asks by itself.
+      expect((await ask("/welcome")).passes).toBe(!closed);
     },
   );
 });
@@ -104,7 +106,7 @@ describe("the way back from a payment", () => {
     vi.stubEnv("IOGRID_PRIVATE_BETA", closed);
     expect((await ask(BACK)).leadsTo).toBe(`http://localhost:3000/payment?callbackUrl=${encodeURIComponent(BACK)}`);
     expect((await ask(BACK, await session("identity-svc"))).passes).toBe(true);
-    expect((await ask("/customer/billing?workspace=w")).leadsTo).toContain(closed === "true" ? "/beta?" : "/account?");
+    expect((await ask("/customer/billing?workspace=w")).leadsTo).toContain("/in?to=");
   });
 });
 
@@ -154,7 +156,7 @@ describe("the page of a customer's phone", () => {
   it("is for whoever is signed in only, and he comes back to it", async () => {
     expect(await ask(PHONE)).toEqual({
       passes: false,
-      leadsTo: `http://localhost:3000/account?callbackUrl=${encodeURIComponent(PHONE)}`,
+      leadsTo: `http://localhost:3000/in?to=${encodeURIComponent(PHONE)}`,
       cookies: [],
     });
   });
@@ -217,7 +219,7 @@ describe("the page of an install link", () => {
     const [link, closed] = [await get("/install/b"), await get("/customer")];
     vi.unstubAllEnvs();
     expect([link.status, link.headers.get("location")]).toEqual([200, null]);
-    expect(closed.headers.get("location")).toBe("http://localhost:3000/beta?callbackUrl=%2Fcustomer");
+    expect(closed.headers.get("location")).toBe("http://localhost:3000/in?to=%2Fcustomer");
   });
 
   it("is one that Next.js brings here", () => {

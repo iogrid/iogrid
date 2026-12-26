@@ -18,7 +18,6 @@ vi.mock("@/components/layout/portal-shell", () => ({
     </>
   ),
 }));
-vi.mock("@/components/marketing/marketing-shell", () => ({ MarketingShell: ({ children }: Shell) => <>{children}</> }));
 vi.mock("@/app/provider/schedule/editor", () => ({ ScheduleEditor: () => null }));
 vi.mock("@/app/provider/overview", () => ({
   ProvideOverview: ({ switches }: { switches: boolean }) => <p>the overview: {String(switches)}</p>,

@@ -85,22 +85,22 @@ async function isIn(page: Page, email: string) {
   return user as { id: string; name?: string };
 }
 async function isOut(page: Page, error: string) {
-  await expect(page).toHaveURL(`${grid.webUrl}/account?error=${error}`);
+  await expect(page).toHaveURL(`${grid.webUrl}/in?error=${error}`);
   expect(await session(page)).toBeUndefined();
 }
 async function withLink(page: Page, email: string) {
   const n = grid.mail.mails.length;
   await page.goto(`${grid.webUrl}/account?callbackUrl=/customer/api-keys`);
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
   await openLink(page, await grid.link(email, LINK, n));
 }
 
 test("the buttons come with the keys, while the website runs", async () => {
   const page = await newPage();
   await page.goto(`${grid.webUrl}/account`);
-  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByLabel("Your mail address")).toBeVisible();
   await expect(page.getByText(/Continue with/)).toHaveCount(0);
 
   issuers.store("Apple");
@@ -109,10 +109,10 @@ test("the buttons come with the keys, while the website runs", async () => {
   await expect(buttonOf(page, "Google")).toHaveCount(0);
   issuers.store("Google");
   await page.reload();
-  const form = (await page.getByLabel("Email").boundingBox())!;
+  const form = (await page.getByLabel("Your mail address").boundingBox())!;
   const boxes = await Promise.all((["Google", "Apple"] as const).map(async (whose) => (await buttonOf(page, whose).boundingBox())!));
   for (const box of boxes) {
-    expect(box.y + box.height).toBeLessThan(form.y);
+    expect(box.y).toBeGreaterThan(form.y + form.height);
     expect(box).toMatchObject({ width: boxes[0]!.width, height: 44 });
   }
   await expect(page.locator('img[src="/google-g.png"]')).toHaveJSProperty("naturalWidth", 80);
@@ -192,7 +192,7 @@ test("Google: an address that Google does not run signs nobody in, and he reads 
   await signIn(page, "Google", { claims: { sub: "1005", email: ann.email, email_verified: true, hd: undefined, name: "Somebody Else" } });
   await isOut(page, "AddressNotAtGoogle");
   await expect(page.getByText("sign in with the mail that we send you")).toBeVisible();
-  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByLabel("Your mail address")).toBeVisible();
   expect([await users(), await people()]).toEqual(before);
 });
 
@@ -234,7 +234,7 @@ test("nobody gets in with an answer that is not in order", async () => {
     ["no address", "AccessDenied", { claims: { sub: "666" } }, "AccessDenied"],
   ];
   const refused = async (what: string, page: Page, why: string, error: string, from: number) => {
-    await expect(page, what).toHaveURL(`${grid.webUrl}/account?error=${error}`);
+    await expect(page, what).toHaveURL(`${grid.webUrl}/in?error=${error}`);
     expect(await session(page), what).toBeUndefined();
     await expect.poll(() => grid.web.log(10_000).slice(from), { message: what }).toContain(why);
   };
@@ -311,7 +311,7 @@ test("while ioGrid is closed only the invited come in, and who hides the address
   const zoe = await newPage();
   await signIn(zoe, "Apple", { claims: { sub: "004.zoe", email: `z${run}@relay.example.org`, email_verified: "true", is_private_email: "true" }, user: { name: { firstName: "Zoe", lastName: "Example" } } });
   await isOut(zoe, "HiddenAddress");
-  await expect(zoe.getByText("Please type the address that was invited below")).toBeVisible();
+  await expect(zoe.getByText("Type the address of your invitation below")).toBeVisible();
 
   // Also when nobody can say who is invited.
   await grid.identity.stop();
@@ -331,7 +331,7 @@ test("without the keys the buttons are gone, and everybody can still sign in", a
   issuers.remove("Google");
   const page = await newPage();
   await page.goto(`${grid.webUrl}/account`);
-  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByLabel("Your mail address")).toBeVisible();
   await expect(page.getByText(/Continue with/)).toHaveCount(0);
   await withLink(page, at("ben"));
   await isIn(page, at("ben"));
@@ -397,7 +397,7 @@ test.describe("the page for the keys", () => {
     expect(await sees(zoe), "somebody else").toEqual(none);
     const nobody = await newPage();
     await nobody.goto(`${grid.webUrl}${KEYS}`);
-    await expect(nobody).toHaveURL(/\/beta\?callbackUrl=/); // as every page of an account, there or not
+    await expect(nobody).toHaveURL(/\/in\?to=/); // as every page of an account, there or not
 
     await ben.goto(`${grid.webUrl}${KEYS}`);
     await expect(ben.getByRole("heading", { name: "Connect Google and Apple" })).toBeVisible();
@@ -423,7 +423,7 @@ test.describe("the page for the keys", () => {
     sent = await request;
     let before = await stored();
     expect(await again(zoe)).toBe(404);
-    expect(await again(await newPage())).toBe(307); // to /beta
+    expect(await again(await newPage())).toBe(307); // to the sign-in
     expect(await stored()).toEqual(before);
     expect(await again(ben)).toBe(200); // so it was the person that made the difference
     expect(await stored()).not.toEqual(before);

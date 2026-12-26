@@ -174,7 +174,7 @@ function SignInFirst({ mac }: { mac: ThisMac }) {
       </Button>
       <p className="mt-6 text-sm text-muted-foreground">
         ioGrid is open to people whom we have invited.{" "}
-        <Link href="/beta" className="underline">
+        <Link href="/ask?for=mac" className="underline">
           Ask for an invitation
         </Link>
       </p>

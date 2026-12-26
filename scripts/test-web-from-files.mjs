@@ -457,7 +457,8 @@ async function main() {
   mail.full = false;
 
   const page2 = await (await browser(base).go(`${base}/api/auth/verify-request?provider=nodemailer&type=email`)).headers.get("location");
-  check("the page after that promises no mail", /\/account\/verify-request\?/.test(page2 ?? "") && (await (await fetch(base + "/account/verify-request")).text()).includes("If this address can get a sign-in link now"), `${page2}`);
+  const sent = atConsole ? "/account/verify-request?" : "/in?";
+  check("the page after that promises no mail", (page2 ?? "").includes(sent) && (await (await fetch(`${base}${sent}type=email`)).text()).includes("If this address can get a sign-in link now"), `${page2}`);
   id.mayMail = 429;
   for (const email of ["person@example.org", "nobody@example.org"]) {
     const over = await browser(base).ask(mail, email);

@@ -17,6 +17,21 @@ const nextConfig: NextConfig = {
       { source: "/legal/tos", destination: "/terms", permanent: true },
       { source: "/legal/aup", destination: "/terms#use", permanent: true },
       { source: "/legal/privacy", destination: "/privacy", permanent: true },
+      // The public pages until December 2026.
+      { source: "/customers", destination: "/", permanent: true },
+      { source: "/signed-out", destination: "/", permanent: true },
+      { source: "/pricing", destination: "/prices", permanent: true },
+      { source: "/beta", destination: "/ask", permanent: true },
+      { source: "/status", destination: "/help", permanent: true },
+      { source: "/security", destination: "/help#security", permanent: true },
+      { source: "/account/verify-request", destination: "/in?type=email", permanent: false },
+      ...["/docs", "/blog", "/token", "/transparency", "/about"].map((source) => ({ source, destination: "/today", permanent: true })),
+      // What is not open yet gets its page back when it opens.
+      { source: "/vpn", destination: "/soon/vpn", permanent: false },
+      { source: "/proxy", destination: "/soon/home", permanent: false },
+      { source: "/compute", destination: "/soon/box", permanent: false },
+      { source: "/gpu", destination: "/soon/gpu", permanent: false },
+      { source: "/ios-build", destination: "/today", permanent: false },
     ];
   },
   // i18n is configured at the routing layer via the App Router middleware

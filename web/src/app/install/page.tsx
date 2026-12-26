@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero } from "@/components/marketing/page-hero";
+import { Outside } from "@/outside/frame";
+import { Head } from "@/design";
 import { CLOSED } from "@/content/products";
 import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
@@ -50,11 +50,10 @@ export default function InstallPage() {
     ...DETAILS[id].packages.map((p) => ({ label: p.label, href: RELEASES + p.file })),
   ];
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Install"
+    <Outside>
+      <Head
         title="Install iogrid"
-        subtitle="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
+        lead="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
       />
 
       <div className="mx-auto max-w-3xl space-y-12 px-4 py-12 sm:px-6">
@@ -64,7 +63,7 @@ export default function InstallPage() {
           </h2>
           <p className="mt-2 text-muted-foreground">
             {CLOSED}{" "}
-            <Link href="/beta" className="underline">
+            <Link href="/ask?for=mac" className="underline">
               Ask for an invitation
             </Link>
           </p>
@@ -157,14 +156,13 @@ export default function InstallPage() {
         </section>
 
         <p className="text-sm text-muted-foreground">
-          Looking for the VPN?{" "}
-          <Link href="/vpn" className="underline">
-            It has its own program
+          Came for the VPN?{" "}
+          <Link href="/soon/vpn" className="underline">
+            It is not open yet
           </Link>
-          .
         </p>
       </div>
-    </MarketingShell>
+    </Outside>
   );
 }
 

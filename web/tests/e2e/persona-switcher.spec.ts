@@ -65,7 +65,7 @@ test.describe.skip("PersonaSwitcher (#470) on /provider", () => {
     );
     await expect(page.getByTestId("persona-switch-vpn")).toHaveAttribute(
       "href",
-      "/vpn",
+      "/soon/vpn",
     );
     await expect(page.getByTestId("persona-switch-account")).toHaveAttribute(
       "href",

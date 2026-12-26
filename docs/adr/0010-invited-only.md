@@ -104,7 +104,7 @@ or the console (`admin`): they do not use the keys, so they would need a way to 
 
 ## Signing in with a code
 
-Where the platform has a notification service that mails sign-in codes, `/account` asks
+Where the platform has a notification service that mails sign-in codes, `/in` asks
 for the address and then for the six digits of the mail. The code can be read on another
 device; the link of a mail signs in where it is opened. An installation without that service
 mails the link over SMTP as before, and one without either shows no field.

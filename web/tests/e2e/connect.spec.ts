@@ -57,9 +57,9 @@ test("a person connects his Mac by its installer, signing in on the way", async 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in to connect Mac mini");
   expect(page.url()).toBe(`${baseURL}/connect`);
   await page.getByRole("link", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fconnect$/);
+  await expect(page).toHaveURL(/\/in\?to=%2Fconnect$/);
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
-  await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
+  await page.goto(new URL(page.url()).searchParams.get("to")!);
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac to alice@example.com?");
   await page.getByRole("switch", { name: "Android" }).check();

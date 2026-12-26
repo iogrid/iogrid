@@ -67,7 +67,7 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
     );
     expect(screen.getByTestId("persona-switch-vpn")).toHaveAttribute(
       "href",
-      "/vpn",
+      "/soon/vpn",
     );
     expect(screen.getByTestId("persona-switch-account")).toHaveAttribute(
       "href",
@@ -81,7 +81,7 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
     fireEvent.click(screen.getByTestId("persona-switcher-trigger"));
     expect(screen.getByTestId("signed-in-as")).toHaveTextContent("Signed in as buyer@example.com");
     fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
-    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/signed-out" });
+    expect(signOut).toHaveBeenCalledWith({ callbackUrl: "/" });
   });
 
   it("Escape key closes the menu", () => {
@@ -118,7 +118,7 @@ describe("PersonaSwitcher (#470 header dropdown)", () => {
     fireEvent.click(screen.getByTestId("persona-switcher-trigger"));
     expect(screen.getByText(/Share idle hardware/i)).toBeInTheDocument();
     expect(screen.getByText(/Phones in the browser/i)).toBeInTheDocument();
-    expect(screen.getByText(/Unmetered private routing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Not open yet/i)).toBeInTheDocument();
     expect(screen.getByText(/^Profile, sign out$/)).toBeInTheDocument();
   });
 });

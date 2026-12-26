@@ -54,17 +54,17 @@ test.afterEach(async ({}, info) => {
 test.afterAll(() => grid?.stop());
 
 async function fillIn(page: Page, email: string) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send magic link" }).click();
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the link" }).click();
 }
 
 /** Asks for a link on the sign-in page and returns it from the mail. */
 async function askForLink(page: Page, url: string, email: string) {
   const before = grid.mail.mails.length;
   await page.goto(url);
-  await expect(page).toHaveURL(/\/account\?callbackUrl=/);
+  await expect(page).toHaveURL(/\/in\?to=/);
   await fillIn(page, email);
-  await page.waitForURL(/verify-request/);
+  await page.waitForURL(/\/in\?.*type=email/);
   return grid.link(email, WEB_LINK, before);
 }
 
@@ -199,7 +199,7 @@ test("a second person in the same browser sees nothing of the first", async () =
   await page.goto(`${grid.webUrl}/account`);
   const arrive = await slowAccountPage(page.context(), FIRST);
   await page.getByRole("button", { name: "Sign out" }).first().click();
-  await expect(page).toHaveURL(`${grid.webUrl}/signed-out`);
+  await expect(page).toHaveURL(`${grid.webUrl}/`);
   await arrive(); // the sign-out holds: the next page asks for a sign-in
 
   const own = await signIn(page.context(), SECOND);
@@ -284,11 +284,11 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
   const page = await (await browser.newContext()).newPage();
   const before = grid.mail.mails.length;
   await page.goto(`${grid.webUrl}/customer`);
-  await page.getByLabel("Email").pressSequentially(letters);
-  expect(await page.getByLabel("Email").inputValue()).toBe(asDNS);
-  await page.getByRole("button", { name: "Send magic link" }).click();
-  await page.waitForURL(/verify-request/);
-  await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+  await page.getByLabel("Your mail address").pressSequentially(letters);
+  expect(await page.getByLabel("Your mail address").inputValue()).toBe(asDNS);
+  await page.getByRole("button", { name: "Send me the link" }).click();
+  await page.waitForURL(/\/in\?.*type=email/);
+  await expect(page.getByRole("heading", { name: "Look in your mail." })).toBeVisible();
   await openLink(page, await grid.link(asDNS, WEB_LINK, before));
   await expect(page.getByTestId("customer-dashboard")).toBeVisible();
   const id = await userId(page);
@@ -461,7 +461,7 @@ test("an address gets so many links an hour at each door, and none uses up anoth
   await expect(alert).not.toHaveAttribute("data-read");
   expect([mailsTo(), mailsTo("+")]).toEqual([2 * LINKS_AN_HOUR, 2 * LINKS_AN_HOUR]);
   await fillIn(page, OTHER_ADDRESS);
-  await page.waitForURL(/verify-request/);
+  await page.waitForURL(/\/in\?.*type=email/);
 });
 
 test("a person who does not wait for the answer gets the mail, and one count for it", async () => {
@@ -518,7 +518,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   const before = grid.mail.mails.length;
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, SECOND);
-  await stranger.waitForURL(/verify-request/);
+  await stranger.waitForURL(/\/in\?.*type=email/);
   await grid.identity.stop();
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, FORMER_ADMINISTRATOR);

@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Route } from "next";
 import Link from "next/link";
 
-import { PageHero } from "@/components/marketing/page-hero";
+import { Head } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { formatGrid } from "@/lib/grid";
 import { UUID } from "@/lib/uuid";
@@ -95,7 +95,7 @@ export function Payment({ back }: { back: string }) {
   const [first, then] = words(useOrder(query.get("workspace") ?? "", query.get("topup") ?? ""));
   return (
     <>
-      <PageHero eyebrow="Your payment" title="Thank you." subtitle={<p role="status">{first}</p>} />
+      <Head title="Thank you." lead={<span role="status">{first}</span>} />
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <p className="max-w-2xl text-foreground">{then}</p>

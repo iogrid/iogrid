@@ -232,6 +232,6 @@ it("has its own sentence for each problem", () => {
 });
 
 it("names the ready link only while the website is closed", () => {
-  expect(codeMessage("many", true)).toContain("try again in an hour, or ask us for a ready link.");
-  expect(codeMessage("many")).toContain("try again in an hour. If you have a code");
+  expect(codeMessage("many", true)).toContain("Try it again in an hour, or ask us for a ready link.");
+  expect(codeMessage("many")).toContain("Try it again in an hour. If you have a code");
 });

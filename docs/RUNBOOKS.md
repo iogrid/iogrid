@@ -599,7 +599,7 @@ kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-k
 shred -u google-client-id google-client-secret client_secret_*.json "$key"
 ```
 
-The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/in` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
 
 **On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
 
@@ -650,14 +650,14 @@ env:
 
 and in its network policy the way out to the pods of that service. The comparison of section 6 then names this rule as not in the table: that line is right and stays.
 
-- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/account` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
+- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/in` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
 - **Try it without a mail:** ask for a code for an address that is not invited, while the installation is closed. `We sent a code to …` says that the service is there and knows this pod: it was asked before the answer. `This does not work just now` says that it does not, and the log of `identity-svc` has the reason in the line `a call failed`: `401` is the token, `no answer` the network policy or the address.
 - **A person says that no code comes.** The page tells everybody the same. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
 - **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
 
 ### Closed website
 
-With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages and `/beta`.
+With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages, and can ask for an invitation at `/ask`.
 
 ```bash
 invited() { kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited "$@"; }

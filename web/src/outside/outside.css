@@ -1,0 +1,625 @@
+/*
+ * The outside: the public page, the prices, what works, and the door. The parts, their colours and
+ * their type are in src/design/design.css; here is only what these pages have for themselves.
+ */
+
+/* the public page: a Mac that earns, a phone in the browser, and the price between them */
+.stage.pub {
+  grid-template-columns: 1fr 1fr;
+  min-height: max(700px, min(100svh - 34px, 820px));
+}
+.pub > .field.sun {
+  order: 1;
+}
+.pub > .field.night {
+  order: 2;
+  overflow: hidden;
+  position: relative;
+}
+.stage.pub > .field {
+  padding-top: 118px;
+}
+.stage.pub > .field.night {
+  padding-left: max(44px, 3.6vw);
+}
+.stage.pub h1,
+.stage.pub h2 {
+  font-size: clamp(2.375rem, 1rem + 3.2vw, 3.625rem);
+}
+.pub > .field.sun h2 {
+  max-width: 8.6em;
+}
+.say {
+  font-size: 1.1875rem;
+  line-height: 1.42;
+  margin-top: 16px;
+  max-width: 400px;
+  color: var(--soft);
+}
+ul.say {
+  display: grid;
+  gap: 0.3em;
+}
+.pub .acts {
+  margin-top: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+.pub > .night > :is(h1, .say, .acts) {
+  max-width: calc(100% - 300px);
+}
+.pub .pr {
+  display: none;
+}
+.pub .pic {
+  position: absolute;
+  right: var(--pad);
+  bottom: -58px;
+}
+.pub .pic .ph {
+  font-size: min(7.2px, calc((100svh - 90px) / 92)) !important;
+}
+.pub > .plate {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 44px;
+  width: 372px;
+  transform: translateX(-50%);
+  padding: 24px 26px 20px;
+}
+.pub > .plate .cost {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.pub > .plate .cost .num {
+  font-size: 4.625rem;
+}
+.pub > .plate .cost span {
+  font: 600 1.0625rem/1.35 var(--fd);
+}
+.pub .inv {
+  font-size: 0.9688rem;
+  color: var(--soft);
+  margin-top: 12px;
+}
+.pub .inv a {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pub .macp {
+  margin-top: auto;
+  padding-bottom: 12px;
+}
+.stage.pub > .lk {
+  position: absolute;
+  bottom: 112px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  z-index: 2;
+  display: block;
+  overflow: visible;
+}
+.stage.pub > .lk.a {
+  left: calc(50% + 186px);
+  right: calc(var(--pad) + 278px);
+  --bg: var(--night);
+}
+.stage.pub > .lk.b {
+  right: calc(50% + 186px);
+  left: calc(var(--pad) + 306px);
+  --bg: var(--sun);
+}
+
+/* "Watch one open": in the upper half of the phone, for on a mobile the rest is cut off */
+.count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  padding-top: 5em;
+  background: #0b0c12;
+  color: #fff;
+}
+.count .num {
+  font-size: 9.6em;
+}
+.count .s {
+  font-size: 2.2em;
+}
+.count ol {
+  display: grid;
+  gap: 0.35em;
+  margin-top: 1em;
+  font-size: 2em;
+  line-height: 1.25;
+}
+.count li {
+  color: #a9afc0;
+}
+.count li[data-at="now"] {
+  color: #fff;
+  font-weight: 700;
+}
+.count li[data-at="done"]::after {
+  content: " \2713";
+}
+.faster {
+  font-size: 0.9688rem;
+  color: var(--soft);
+  margin-top: 6px;
+}
+
+/* the example app on that phone */
+.ap {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  color: #0e1a1e;
+}
+.ap .h {
+  padding: 1.2em 2.4em 1em;
+}
+.ap .h b {
+  display: block;
+  font-size: 3.4em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+.ap .h span {
+  font-size: 1.5em;
+  color: #4b5a55;
+}
+.ap ul {
+  padding: 0 1.4em;
+  overflow: hidden;
+  flex: 1;
+}
+.ap li {
+  display: flex;
+  align-items: center;
+  gap: 1.3em;
+  min-height: 5.4em;
+  padding: 0 1em;
+  border-bottom: 1px solid #e3e8e6;
+}
+.ap li > i {
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.24em #64746e;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.ap li.y > i {
+  background: #1b7a5c;
+  box-shadow: none;
+}
+.ap li > i svg {
+  width: 1.6em;
+  height: 1.6em;
+}
+.ap li > span {
+  font-size: 1.8em;
+}
+.ap li.y > span {
+  text-decoration: line-through;
+  color: #5b6964;
+}
+.ap .add {
+  display: flex;
+  gap: 1em;
+  padding: 1.4em 2em 4.4em;
+}
+.ap .add > span {
+  display: flex;
+  align-items: center;
+  height: 3em;
+  border-radius: 1.5em;
+  padding: 0 1.1em;
+  font-size: 1.6em;
+}
+.ap .add > span:first-child {
+  flex: 1;
+  border: 1px solid #7c8985;
+  color: #5b6964;
+}
+.ap .add > span:last-child {
+  background: #1b7a5c;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* both sides are one balance */
+.trio {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  border-radius: 30px;
+  overflow: hidden;
+}
+.trio > div {
+  padding: 26px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 210px;
+  text-align: center;
+}
+.trio > div > b {
+  font: 700 1.625rem/1 var(--fd);
+  letter-spacing: -0.02em;
+  margin-top: 18px;
+}
+.trio > div > span {
+  font-size: 0.9688rem;
+  margin-top: 4px;
+  color: var(--soft);
+}
+.trio > .c {
+  background: var(--plate);
+  justify-content: center;
+  padding: 20px 26px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.trio > .c > b {
+  font-size: clamp(3.125rem, 1.75rem + 4.4vw, 5.25rem);
+  margin: 0;
+}
+.trio > .c > span {
+  font: 600 1.0625rem/1 var(--fd);
+  margin-top: 10px;
+}
+
+/* what a phone costs */
+.rings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 24px;
+}
+.rings .rest {
+  flex: 1 1 60px;
+  height: 2px;
+  background: var(--o);
+  opacity: 0.7;
+}
+.pbox .stepper {
+  justify-content: space-between;
+}
+.pbox .hh {
+  font: 600 1.25rem/1.2 var(--fd);
+  min-width: 9.2em;
+  text-align: center;
+}
+.pbox .sum {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-top: 24px;
+}
+.pbox .sum .num {
+  font-size: clamp(4.5rem, 3.5rem + 3.6vw, 6.5rem);
+}
+.pbox .sum > span {
+  font: 600 1.25rem/1.2 var(--fd);
+}
+
+/* "Tell me when" */
+.tell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+  max-width: 520px;
+}
+.tell .lab {
+  flex: 1 1 240px;
+}
+.vpnh.lg.tall {
+  width: 300px;
+  margin: 0;
+}
+
+/* pages that begin without a field */
+.page-top {
+  height: 52px;
+}
+/* the long texts: terms, privacy */
+.words {
+  max-width: 720px;
+}
+.words :is(h2, h3) {
+  margin-top: 36px;
+}
+.words :is(p, ul, dl, table) {
+  margin-top: 14px;
+}
+.words dt {
+  font-weight: 600;
+  margin-top: 26px;
+}
+.words dd {
+  margin: 6px 0 0;
+  color: var(--soft);
+}
+.words a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.words ul {
+  list-style: disc;
+  padding-left: 1.2em;
+}
+
+/* the door */
+.stage.door {
+  min-height: 100svh;
+  grid-template-columns: 1fr 1fr;
+}
+.stage.door > .field {
+  overflow: hidden;
+  position: relative;
+  padding: 0;
+}
+.door .gi,
+.door .go {
+  position: absolute;
+  opacity: 0.16;
+}
+.door .gi {
+  left: 21%;
+  top: 16%;
+  bottom: -8%;
+  width: min(150px, 11vw);
+  border-radius: 90px;
+  background: light-dark(#c96a00, #ffb133);
+}
+.door .go {
+  right: -6%;
+  top: 50%;
+  width: min(560px, 42vw);
+  aspect-ratio: 1;
+  translate: 0 -50%;
+  border-radius: 50%;
+  border: min(124px, 9.4vw) solid light-dark(#0b7c8f, #6fd0e0);
+}
+.door > .plate {
+  grid-area: 1 / 1 / 2 / -1;
+  z-index: 3;
+  place-self: center;
+  width: 440px;
+  margin: 96px 0 40px;
+  padding: 38px 36px 34px;
+}
+.stage.door > .field {
+  grid-row: 1;
+}
+.door h1 {
+  font-size: 2.5rem;
+  margin-bottom: 10px;
+}
+.door form {
+  margin-top: 22px;
+}
+.door form.or {
+  margin-top: 12px;
+}
+.door form .btn.wide {
+  margin-top: 14px;
+}
+.door .note {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--paper);
+}
+.lost {
+  margin-top: 22px;
+}
+.lost h2 {
+  font-size: 1.375rem;
+}
+.lost .list {
+  margin: 10px 0 18px;
+}
+.chip {
+  position: relative;
+}
+.chip input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 23px;
+  box-shadow: inset 0 0 0 1.5px var(--edge);
+  font: 600 1rem/1 var(--fd);
+}
+.chip input:checked + span {
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: none;
+}
+.chip input:focus-visible + span {
+  outline: 3px solid var(--o);
+  outline-offset: 3px;
+}
+
+@media (max-width: 860px) {
+  .stage.pub {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .stage.pub > .field.night {
+    order: 1;
+    z-index: 1;
+    overflow: visible;
+    padding: 74px 20px 0;
+  }
+  .stage.pub > .plate {
+    order: 2;
+  }
+  .stage.pub > .field.sun {
+    order: 3;
+    position: relative;
+    padding: 58px 20px 30px;
+  }
+  /* The plate lies half on each: the two colours meet behind it. */
+  .stage.pub > .field.night::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 20px;
+    background: inherit;
+  }
+  .stage.pub > .field.sun::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 80px;
+    background: inherit;
+  }
+  .stage.pub h1,
+  .stage.pub h2 {
+    font-size: 2.25rem;
+  }
+  .pub > .night > :is(h1, .say, .acts) {
+    max-width: none;
+  }
+  .say {
+    font-size: 1.0938rem;
+    margin-top: 10px;
+  }
+  .pub .acts {
+    margin-top: 16px;
+    align-items: center;
+  }
+  .pub .pr {
+    display: block;
+    margin-top: 12px;
+    font-size: 0.9688rem;
+    color: var(--soft);
+  }
+  .pub .cut {
+    height: 236px;
+    margin-top: 18px;
+    overflow: hidden;
+    display: grid;
+    justify-items: center;
+    padding-top: 3px;
+  }
+  .pub .pic {
+    position: static;
+  }
+  .pub .pic .ph {
+    font-size: 5.6px !important;
+  }
+  .pub > .plate {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    width: auto;
+    margin: -34px 16px;
+    padding: 14px 18px;
+    border-radius: 22px;
+  }
+  .pub > .plate .cost {
+    display: none;
+  }
+  .pub .inv {
+    margin: 0;
+    text-align: center;
+  }
+  .pub .macp {
+    margin-top: 26px;
+    padding: 0;
+  }
+  .pub .macp svg {
+    width: 176px;
+  }
+  .stage.pub > .lk {
+    display: none;
+  }
+  .trio > .c {
+    padding: 14px;
+  }
+  .trio > div {
+    padding: 20px 8px 18px;
+    min-height: 176px;
+  }
+  .trio > div:not(.c) > b {
+    font-size: 1.3125rem;
+  }
+  .trio > div > svg {
+    width: 84px;
+  }
+  .pbox .hh {
+    min-width: 0;
+    font-size: 1.1875rem;
+  }
+  .tell .btn {
+    width: 100%;
+  }
+  .stage.door {
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 42svh 1fr;
+  }
+  .stage.door > .field.sun {
+    grid-area: 1 / 1;
+  }
+  .stage.door > .field.night {
+    grid-area: 2 / 1;
+  }
+  .door > .plate {
+    grid-area: 1 / 1 / 3 / 2;
+    place-self: start center;
+    width: calc(100% - 28px);
+    max-width: 440px;
+    margin: 78px 0 28px;
+    padding: 28px 22px 24px;
+  }
+}
+@media (min-width: 861px) and (max-width: 1160px) {
+  .stage.pub > .lk {
+    display: none;
+  }
+  .pub .pic .ph {
+    font-size: 5.2px !important;
+  }
+  .pub > .night > :is(h1, .say, .acts) {
+    max-width: calc(100% - 210px);
+  }
+}
+@media (max-width: 350px) {
+  .stage.pub h1,
+  .stage.pub h2 {
+    font-size: 1.9375rem;
+  }
+}

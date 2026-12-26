@@ -49,17 +49,17 @@ test.afterAll(async () => {
 const onPhone = async () => (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
 const onLaptop = async () => (await browser.newContext()).newPage();
 const session = async (page: Page) => (await (await page.request.get(`${grid.webUrl}/api/auth/session`)).json())?.user;
-const field = (page: Page) => page.getByLabel("The code from the mail");
-const signIn = (page: Page) => page.getByRole("button", { name: "Sign in", exact: true });
+const field = (page: Page) => page.getByLabel("Six digits from the mail");
 const not = (code: string) => (code === "000000" ? "000001" : "000000");
 
 /** From the page that somebody wants to see to the one that asks for the code; what it says. */
 async function askForCode(page: Page, email: string, wants = "/customer") {
   await page.goto(`${grid.webUrl}${wants}`);
-  await page.getByRole("link", { name: "I have an invitation: sign in" }).click();
-  await page.getByLabel("Your email address").fill(email);
-  await page.getByRole("button", { name: "Send me a code" }).click();
-  await expect(page.getByRole("status")).toHaveText(`If ${email} is invited, a code is on its way there. It is good for 10 minutes.`);
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the code" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(
+    `If ${email} is invited, a code is on its way there. If not, you are on the list now, and we write to you.`,
+  );
   await expect(field(page)).toBeFocused();
   return read(page, email);
 }
@@ -70,11 +70,10 @@ const read = async (page: Page, email: string) =>
 
 /** Types the code, and reads what is wrong with it. */
 async function wrong(page: Page, code: string, says: RegExp) {
-  await field(page).fill(code);
-  await signIn(page).click();
+  await field(page).clear();
+  await field(page).fill(code); // the last figure sends it
+  await expect(field(page)).toBeEditable();
   await expect(page.getByRole("alert").filter({ hasText: says })).toBeVisible();
-  // The sentence is there a moment before the button has its own word again.
-  await expect(page.getByRole("button", { name: "Signing in…" })).toHaveCount(0);
   expect(await session(page)).toBeUndefined();
 }
 
@@ -92,8 +91,8 @@ const workspacesOf = (email: string) =>
 test("without a service that mails codes there is the link; with one, the code", async () => {
   const page = await onLaptop();
   await page.goto(`${grid.webUrl}/account`);
-  await expect(page.getByRole("button", { name: "Send magic link" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send me a code" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send me the link" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send me the code" })).toHaveCount(0);
 
   await grid.identity.stop();
   await grid.identity.start(codes);
@@ -103,8 +102,8 @@ test("without a service that mails codes there is the link; with one, the code",
     await web.start(CLOSED);
   }
   await page.goto(`${grid.webUrl}/account`);
-  await expect(page.getByRole("button", { name: "Send me a code" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send magic link" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send me the code" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send me the link" })).toHaveCount(0);
 
   // Without a mail server either there is no field at all.
   await grid.web2.stop();
@@ -123,9 +122,8 @@ test("on a phone: the code, read somewhere else, leads to the page that she want
   const code = await mails.code(ANN);
   // She was in the mail app, and the phone has loaded the page again.
   await phone.reload();
-  await expect(phone.getByRole("status")).toContainText(ANN);
+  await expect(phone.getByRole("status").first()).toContainText(ANN);
   await field(phone).fill(`${code.slice(0, 3)}-${code.slice(3)} `);
-  await signIn(phone).click();
   await expect(phone).toHaveURL(`${grid.webUrl}/customer/api-keys?from=phone`);
   // The same session as after a link: her workspace is there, and a key can be made.
   expect((await session(phone)).email).toBe(ANN);
@@ -142,14 +140,13 @@ test("who has signed out comes back in, on another replica too", async () => {
   await phone.goto(`${grid.webUrl}/account`);
   await phone.getByRole("button", { name: "Sign out" }).click();
   await expect.poll(() => session(phone)).toBeUndefined();
-  await phone.locator("main").getByRole("link", { name: "Sign in again" }).click();
-  await expect(phone.getByRole("button", { name: "Send me a code" })).toBeVisible();
+  await phone.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(phone.getByRole("button", { name: "Send me the code" })).toBeVisible();
   const n = mails.sent.length;
   await askForCode(phone, ANN);
   const code = await mails.code(ANN, n);
   await phone.goto(`${grid.web2.url.replace("127.0.0.1", "localhost")}/account?callbackUrl=customer`); // a link made by hand, without the slash
   await field(phone).fill(code);
-  await signIn(phone).click();
   await expect(phone).toHaveURL(`${grid.webUrl}/customer`);
   await expect(phone.getByTestId("customer-dashboard")).toBeVisible();
   expect(await workspacesOf(ANN)).toHaveLength(1);
@@ -160,11 +157,10 @@ test("from the home page: \"Sign in\" leads into the console, and the next time 
   await page.goto(grid.webUrl);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
-  await page.getByLabel("Your email address").fill(ANN);
+  await page.getByLabel("Your mail address").fill(ANN);
   const n = mails.sent.length;
-  await page.getByRole("button", { name: "Send me a code" }).click();
+  await page.getByRole("button", { name: "Send me the code" }).click();
   await field(page).fill(await mails.code(ANN, n));
-  await signIn(page).click();
   await expect(page).toHaveURL(`${grid.webUrl}/welcome`);
   await page.getByRole("link", { name: /My machines and earnings/ }).click();
   await expect(page.getByText("You have not added a machine yet.")).toBeVisible();
@@ -198,19 +194,20 @@ test("a stranger reads word for word what an invited person reads, and gets no m
   expect(mails.sent.slice(n).map((m) => m.to)).toEqual([BEN, BEN]);
 
   // A new one after 30 seconds. It ends the one before it.
-  await expect(ben.getByRole("button", { name: /^Send a new one in \d+ s$/ })).toBeDisabled();
-  await ben.getByRole("button", { name: "Send a new one", exact: true }).click({ timeout: 40_000 });
+  await ben.getByText("No mail there?").click();
+  await expect(ben.getByRole("button", { name: /^Send a new code in \d+ s$/ })).toBeDisabled();
+  await ben.getByRole("button", { name: "Send a new code", exact: true }).click({ timeout: 40_000 });
   await expect(ben.getByRole("button", { name: /in (30|29|28) s$/ })).toBeDisabled();
   await expect(ben.getByRole("alert").filter({ hasText: /wrong tries/ })).toHaveCount(0);
   const next = await mails.code(BEN, n + 2);
   if (next !== code) await wrong(ben, code, /This is not the code/);
   await field(ben).fill(next);
-  await field(ben).press("Enter");
   await expect(ben).toHaveURL(`${grid.webUrl}/customer`);
 
   // Another address begins again.
-  await eve.getByRole("button", { name: "Another address" }).click();
-  await expect(eve.getByLabel("Your email address")).toBeVisible();
+  await eve.getByText("No mail there?").click();
+  await eve.getByRole("button", { name: "Change it" }).click();
+  await expect(eve.getByLabel("Your mail address")).toBeVisible();
 });
 
 test("the fifth code of an hour is the last one, for a stranger as for a guest", async () => {
@@ -222,10 +219,11 @@ test("the fifth code of an hour is the last one, for a stranger as for a guest",
     const n = mails.sent.length;
     await askForCode(page, email);
     if (email === BEN) await mails.code(BEN, n);
-    await page.getByRole("button", { name: "Another address" }).click();
-    await page.getByLabel("Your email address").fill(email);
-    await page.getByRole("button", { name: "Send me a code" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Please try again in an hour, or ask us for a ready link." })).toBeVisible();
+    await page.getByText("No mail there?").click();
+    await page.getByRole("button", { name: "Change it" }).click();
+    await page.getByLabel("Your mail address").fill(email);
+    await page.getByRole("button", { name: "Send me the code" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Try it again in an hour, or ask us for a ready link." })).toBeVisible();
     said.push(await read(page, email));
   }
   expect(said[0]).toBe(said[1]);
@@ -239,10 +237,10 @@ test("no mail service: a plain sentence for everybody, within ten seconds", asyn
   for (const email of [BEN, EVE]) {
     const page = await onLaptop();
     await page.goto(`${grid.webUrl}/account`);
-    await page.getByLabel("Your email address").fill(email);
+    await page.getByLabel("Your mail address").fill(email);
     const start = Date.now();
-    await page.getByRole("button", { name: "Send me a code" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Please try again in a minute" })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Send me the code" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Try it again in a minute" })).toBeVisible({ timeout: 10_000 });
     expect(Date.now() - start).toBeLessThan(10_000);
     said.push(await read(page, email));
   }

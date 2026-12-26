@@ -129,13 +129,13 @@ test.describe("customer dashboard — first-login auto workspace (#232)", () => 
   }) => {
     await page.goto("/customer", { waitUntil: "domcontentloaded" });
 
-    // If middleware redirected us back to /account, the session-cookie
+    // If the middleware sent us to the sign-in, the session-cookie
     // shape didn't match what `auth()` expects in this NextAuth build
     // — treat that as a fixture problem, not a regression of #232.
-    if (/\/account/.test(page.url())) {
+    if (new URL(page.url()).pathname === "/in") {
       test.skip(
         true,
-        "middleware redirected to /account; minted session-cookie did not decode (fixture skew, not a #232 regression)",
+        "the middleware leads to the sign-in; minted session-cookie did not decode (fixture skew, not a #232 regression)",
       );
       return;
     }

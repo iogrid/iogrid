@@ -27,7 +27,7 @@ const PERSONAS: {
 }[] = [
   { id: "provider", href: "/provider", label: "Provider", icon: Cpu,         blurb: "Share idle hardware + bandwidth" },
   { id: "customer", href: "/customer", label: "Customer", icon: Boxes,       blurb: "Phones in the browser, builds" },
-  { id: "vpn",      href: "/vpn",      label: "VPN",      icon: ShieldCheck, blurb: "Unmetered private routing" },
+  { id: "vpn",      href: "/soon/vpn", label: "VPN",      icon: ShieldCheck, blurb: "Not open yet" },
   { id: "account",  href: "/account",  label: "Account",  icon: UserCircle2, blurb: "Profile, sign out" },
 ];
 
@@ -143,7 +143,7 @@ export function PersonaSwitcher({ active, email }: { active: ConsumerPersona; em
               role="menuitem"
               onClick={() => {
                 setOpen(false);
-                void signOut({ callbackUrl: "/signed-out" });
+                void signOut({ callbackUrl: "/" });
               }}
               className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               data-testid="persona-switcher-signout"

@@ -1,0 +1,138 @@
+import type { Route } from "next";
+import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
+
+import { Button, ButtonLink, Field, TopLine } from "@/design";
+import { auth, signIn } from "@/lib/auth";
+import { closedMessage, isClosed } from "@/lib/closed";
+import { after, door, isWants, wanted } from "@/lib/door";
+import { siteUrl } from "@/lib/hosts";
+import { START } from "@/lib/landing";
+import { organizationButton } from "@/lib/organization";
+import { asked, signsInByCode } from "@/lib/sign-in-code";
+import { signInKeys } from "@/lib/sign-in-keys";
+import { afterMail, signInMessage } from "@/lib/sign-in-message";
+import { anotherAddress, joinList, sendCode, signInWithCode } from "./actions";
+import { Door } from "./door";
+import { AppleButton, GoogleButton } from "./provider-buttons";
+
+type Word = string | string[] | undefined;
+/**
+ * `to`: the page that he wanted. `callbackUrl`: the same, as NextAuth and older links write it.
+ * `error`: why a sign-in did not work. `type=email`: NextAuth has been asked for a link by mail.
+ */
+export interface DoorQuery {
+  to?: Word;
+  callbackUrl?: Word;
+  error?: string;
+  type?: string;
+  for?: string;
+}
+
+const Frame = ({ children }: { children: ReactNode }) => (
+  <div className="io">
+    <TopLine bare />
+    <main id="m">
+      <div className="stage door">
+        <Field as="div" tone="sun" aria-hidden="true">
+          <span className="gi" />
+        </Field>
+        <Field as="div" tone="night" aria-hidden="true">
+          <span className="go" />
+        </Field>
+        <div className="plate">{children}</div>
+      </div>
+    </main>
+  </div>
+);
+
+/** `/in` and `/ask`: one door. While ioGrid is closed both lead to the same step (ADR 0010). */
+export async function doorPage(way: "in" | "ask", query: DoorQuery) {
+  const next = wanted(query.to ?? query.callbackUrl);
+  if ((await auth())?.user) redirect(next as Route);
+  const closed = isClosed();
+  if (way === "ask" && !closed) redirect(door(next === START ? undefined : next) as Route);
+  if (way === "in" && query.type === "email" && !query.error) return <LinkSent />;
+
+  async function signInWithGoogle() {
+    "use server";
+    await signIn("google", { redirectTo: next });
+  }
+  async function signInWithApple() {
+    "use server";
+    await signIn("apple", { redirectTo: next });
+  }
+  async function signInWithOrganization() {
+    "use server";
+    await signIn("organization", { redirectTo: next });
+  }
+  async function sendLink(form: FormData) {
+    "use server";
+    const email = String(form.get("email") ?? "");
+    if (!email) return;
+    redirect((await afterMail(next, () => signIn("nodemailer", { email, redirectTo: next, redirect: false }))) as Route);
+  }
+
+  const byCode = await signsInByCode();
+  const waiting = byCode ? await asked() : undefined;
+  const organization = organizationButton();
+  const keys = await signInKeys();
+  const ways = [
+    organization && (
+      <form key="organization" className="or" action={signInWithOrganization}>
+        <Button type="submit" look="line" wide>
+          {organization}
+        </Button>
+      </form>
+    ),
+    keys.google && (
+      <form key="google" className="or" action={signInWithGoogle}>
+        <GoogleButton />
+      </form>
+    ),
+    keys.apple && (
+      <form key="apple" className="or" action={signInWithApple}>
+        <AppleButton />
+      </form>
+    ),
+  ].filter(Boolean);
+  return (
+    <Frame>
+      <Door
+        way={way}
+        closed={closed}
+        after={after(next)}
+        wants={isWants(query.for) ? query.for : undefined}
+        sent={waiting && { email: waiting.email, at: waiting.at, ago: Math.round((Date.now() - waiting.at) / 1_000), listed: waiting.listed }}
+        message={(closed ? closedMessage(query.error) : undefined) ?? signInMessage(query.error)}
+        calm={query.error === "HiddenAddress" || query.error === "AddressNotAtGoogle"}
+        sendCode={byCode ? sendCode : undefined}
+        sendLink={!byCode && process.env.EMAIL_SERVER_HOST ? sendLink : undefined}
+        joinList={joinList}
+        // NextAuth signs nobody in for an address that is none.
+        signIn={signInWithCode.bind(null, next === START ? next : new URL(next, siteUrl()).href)}
+        anotherAddress={anotherAddress}
+      >
+        {ways.length ? <div style={{ marginTop: 20 }}>{ways}</div> : undefined}
+      </Door>
+    </Frame>
+  );
+}
+
+/**
+ * After somebody has asked for a link: the same for every address. A mail may not leave, and
+ * nobody may see here for which address that is, so the page promises none.
+ */
+const LinkSent = () => (
+  <Frame>
+    <h1>Look in your mail.</h1>
+    <p className="soft">If this address can get a sign-in link now, it is on its way.</p>
+    <p className="small soft" style={{ margin: "16px 0 22px" }}>
+      No mail after a few minutes? Look in the spam folder and check the address. We send only a few links an hour: the
+      last one that you got still works.
+    </p>
+    <ButtonLink href={door()} look="line" wide>
+      Back to sign in
+    </ButtonLink>
+  </Frame>
+);

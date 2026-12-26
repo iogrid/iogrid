@@ -3,9 +3,8 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import StartPage from "@/app/start/page";
-import { HasSession } from "@/components/enter-button";
+import { EnterWord, HasSession } from "@/components/enter-button";
 import { RememberSide } from "@/components/layout/remember-side";
-import { Nav } from "@/components/marketing-rich/Nav";
 import { landing } from "@/lib/landing";
 
 const jar = vi.hoisted(() => ({ path: "/provider", side: undefined as string | undefined, user: { email: "ann@example.org" } as object | undefined }));
@@ -26,15 +25,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it("the home page has the way to the sign-in, and says so when somebody is signed in", () => {
-  const { unmount } = render(<Nav />);
-  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/start");
-  expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/welcome");
-  expect(screen.getByRole("link", { name: "Become a provider" })).toHaveAttribute("href", "/providers");
+it("a public page has the way to the sign-in, and further in for whoever is signed in", () => {
+  const { unmount } = render(<EnterWord />);
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/in");
   unmount();
-  render(<HasSession value={true}><Nav /></HasSession>);
+  render(<HasSession value={true}><EnterWord /></HasSession>);
   expect(screen.getByRole("link", { name: "Open ioGrid" })).toHaveAttribute("href", "/start");
-  for (const name of ["Sign in", "Get started", "Become a provider"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
 });
 
 it.each([
@@ -61,7 +58,7 @@ it.each([
 it("/start leads to the sign-in and back", async () => {
   jar.user = undefined;
   jar.side = "provider";
-  await expect(StartPage()).rejects.toThrow(new Error("/account?callbackUrl=%2Fstart"));
+  await expect(StartPage()).rejects.toThrow(new Error("/in?to=%2Fstart"));
 });
 
 it("remembers the side", () => {
