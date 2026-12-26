@@ -4,6 +4,7 @@
 # All that is in the simulated iPhone of the machine is taken away for it, so only for a machine that is thrown away.
 # env SHORT=1 bash stay.sh: three openings only, about 5 minutes.
 # env WHOLE=1 bash stay.sh: the phone of its owner, with two apps and its home screen, about 8 minutes.
+# env WHOLE=1 SHORT=settings bash stay.sh: only whether the settings of an app that he does not open stay as they are, about 4 minutes.
 # A phone.data beside it (from the results of this on another Mac) is the first phone that is opened.
 cd "$(dirname "$0")" || exit 1
 mkdir -p out build work

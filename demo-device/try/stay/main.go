@@ -93,7 +93,8 @@ type trial struct {
 	begun         time.Time
 	service       *madeup.Service
 	good, bad     int
-	list          string // the apps of a whole phone
+	list          string   // the apps of a whole phone
+	env           []string // more for the device
 }
 
 func (t *trial) say(format string, args ...any) {
@@ -134,6 +135,7 @@ type visit struct {
 	states   []string
 	keys     []string // that the page shall show
 	pictures []time.Time
+	puts     []string // what the device has put into the settings of, at the end
 }
 
 func (v *visit) buttons() []string { v.mu.Lock(); defer v.mu.Unlock(); return v.keys }
@@ -173,6 +175,7 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	if t.list != "" {
 		v.device.Env = append(v.device.Env, "DEMO_HOME=1", "DEMO_APPS="+t.list)
 	}
+	v.device.Env = append(v.device.Env, t.env...)
 	out, in, err := os.Pipe() // a file, so nobody waits for the programs that the device has started
 	if err != nil {
 		return nil, err
@@ -218,9 +221,17 @@ func (v *visit) hear(out *os.File) {
 		if strings.Contains(lines.Text(), tooLate) {
 			v.late.Add(1)
 		}
+		if _, of, is := strings.Cut(lines.Text(), "iOS had not written the last settings of "); is {
+			name, _, _ := strings.Cut(of, " ")
+			v.mu.Lock()
+			v.puts = append(v.puts, name)
+			v.mu.Unlock()
+		}
 	}
 	_ = out.Close()
 }
+
+func (v *visit) putIn() []string { v.mu.Lock(); defer v.mu.Unlock(); return slices.Clone(v.puts) }
 
 // inTime is said of a visit that is over.
 func (v *visit) inTime() {

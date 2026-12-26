@@ -279,6 +279,12 @@ func (d device) isAsked() (all error) {
 	return all
 }
 
+// takesSetting is somebody who gives one to iOS, as the only one of this app or shared folder. The program that has it in its memory writes it, too.
+func (d device) takesSetting(file, key, value string) error {
+	all := fmt.Appendf(nil, `<plist version="1.0"><dict><key>%s</key><integer>%s</integer></dict></plist>`, key, value)
+	return errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(d.hasRead(filepath.Base(file)), all, 0o600), os.WriteFile(file+".plist", all, 0o600))
+}
+
 func (d device) writesSettings() error {
 	settings, err := os.ReadFile(d.beside("settings in memory"))
 	if errors.Is(err, os.ErrNotExist) {

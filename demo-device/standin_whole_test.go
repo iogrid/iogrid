@@ -226,7 +226,9 @@ func (d device) ofOwner(args []string) (others bool, err error) {
 		fmt.Println(string(is))
 		return false, nil
 	case "launch":
-		if id := args[len(args)-1]; id != homeScreen && isTrial() {
+		if id := args[len(args)-1]; isTrial() && id == "io.iogrid.second" {
+			return false, d.comes(id)
+		} else if id != homeScreen && isTrial() {
 			// Locked to it. One that runs only comes to the front.
 			return id != lockedApp() || !slices.ContainsFunc(d.programs(), func(one process) bool { return one.command == itsProgram() }), nil
 		} else if id != homeScreen {
@@ -306,6 +308,12 @@ func (d device) finds(id string) error {
 			return "NOTHING"
 		}
 		return string(raw)
+	}
+	if isTrial() { // the second app says what the trial wants to know of it
+		has, _ := readPlist(read(filepath.Join(home, "Library/Preferences", id+".plist")))
+		if err := os.WriteFile(filepath.Join(home, "Library/Caches/said.txt"), fmt.Appendf(nil, "found setting=%v\n", has["touches"]), 0o600); err != nil {
+			return err
+		}
 	}
 	sign, was := filepath.Join(home, "Documents/sign-in"), "SAME"
 	if read(sign) == "NOTHING" {
