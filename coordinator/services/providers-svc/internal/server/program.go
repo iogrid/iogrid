@@ -346,17 +346,26 @@ func (e NoOrder) Error() string { return e.Why }
 // another one unseen.
 func doubts(in store.ProgramOrder, orders []store.ProgramOrder, all []store.Program, now time.Time) []string {
 	var out []string
-	macs, runs, failed := 0, 0, 0
+	macs, near, runs, failed, silent := 0, 0, 0, 0, 0
+	lowest := 100 // place of a Mac that runs it
 	for _, p := range all {
 		if p.Platform != store.PlatformMacOS {
 			continue
 		}
 		macs++
+		if place(p.ProviderID) < firstShare {
+			near++
+		}
 		if p.Word.Version == in.Version && now.Sub(p.SaidAt) <= silentAfter && now.Sub(p.ChangedAt) >= tried {
 			runs++
+			lowest = min(lowest, place(p.ProviderID))
 		}
-		if p.Word.State == "failed" && p.Word.Wanted == in.Version {
+		switch {
+		case p.Word.Wanted != in.Version:
+		case p.Word.State == "failed":
 			failed++
+		case p.Word.State == "installing" && now.Sub(p.SaidAt) > silentAfter:
+			silent++
 		}
 	}
 	share := in.Share
@@ -374,19 +383,19 @@ func doubts(in store.ProgramOrder, orders []store.ProgramOrder, all []store.Prog
 			stopped = &o
 			break
 		}
-		few = few || o.Share > 0 && o.Share <= firstShare && now.Sub(o.At) >= tried
+		few = few || lowest < o.Share && o.Share <= firstShare && now.Sub(o.At) >= tried
 	}
 	if share > 0 && runs == 0 {
 		out = append(out, fmt.Sprintf("no Mac has run %s for %.0f minutes yet: give it to up to %d by name first", in.Version, tried.Minutes(), byName))
 	}
-	if share > 0 && failed > 0 {
-		out = append(out, fmt.Sprintf("it has failed on %d Macs, and runs on %d", failed, runs))
+	if share > 0 && failed+silent > 0 {
+		out = append(out, fmt.Sprintf("it has failed on %d Macs, %d have said nothing since they began to install it, and it runs on %d", failed, silent, runs))
 	}
 	if share > 0 && stopped != nil && !few {
 		out = append(out, fmt.Sprintf("it was stopped on %s because: %s", stopped.At.UTC().Format("2 January, 15:04 UTC"), stopped.Reason))
 	}
 	if share > firstShare && !few {
-		out = append(out, fmt.Sprintf("no share has had %s for %.0f minutes yet: give it to up to %d of 100 Macs first", in.Version, tried.Minutes(), firstShare))
+		out = append(out, fmt.Sprintf("no Mac of a small share has run %s for %.0f minutes yet: give it to up to %d of 100 Macs first, which are %d of ours", in.Version, tried.Minutes(), firstShare, near))
 	}
 	for _, o := range inForce(orders) {
 		if o.Version != in.Version || o.Way != in.Way {

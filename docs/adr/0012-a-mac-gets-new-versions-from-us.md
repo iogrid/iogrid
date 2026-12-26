@@ -25,7 +25,7 @@ An owner can choose "always update by itself" for his Mac; then every offer is `
 Of all that comes to a Mac the highest version counts, so a repaired one reaches the Macs that must have
 the one before; the time of the `must` stands. **No order goes to all at once by mistake:**
 `providers-svc` wants a version first on a Mac that we name, then on a few of 100, then on all; one that
-has failed on a Mac or that was stopped goes no further; many Macs by name count as a share; and an
+has failed on a Mac, or has silenced one, or that was stopped goes no further; many Macs by name count as a share; and an
 order that would end another one for machines that need it says so. It takes anything else only from
 somebody who insists, and that stays in the log. This is a brake for us, no protection from a Mac that
 says a wrong version.

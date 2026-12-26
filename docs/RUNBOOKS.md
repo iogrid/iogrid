@@ -1943,8 +1943,8 @@ versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start 
 `providers-svc` holds us to these steps. It says what is against an order, and takes it only with `-insist` (on the page: "Do it all the same"), when
 
 - it is for a share, and no Mac has run this version for 15 minutes and still speaks to us;
-- it is for more than 10 of 100 Macs, and no share of up to 10 has had this version for 15 minutes;
-- it is for a share, and the version has failed on a Mac: it says on how many, and on how many it runs;
+- it is for more than 10 of 100 Macs, and no Mac of a share of up to 10 has run this version for 15 minutes: it says how many of ours are in such a share. When that is none, insist;
+- it is for a share, and the version has failed on a Mac, or a Mac began to install it and has said nothing for 5 minutes: it says on how many, and on how many it runs;
 - it is for a share, and the version was stopped: it says when and why, until a share has had it again;
 - it takes the place of another order, and machines that still need the version would not get it any more.
 
