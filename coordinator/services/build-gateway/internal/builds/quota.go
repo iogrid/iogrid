@@ -38,6 +38,12 @@ const (
 	// ours is neither. The minutes are booked by the next slice that billing-svc answers, or at
 	// the end, so we lose only what there is no credit for then: at most a day for each phone.
 	billingGrace = 24 * time.Hour
+	// freeAway is how long a phone may be without a line and cost nothing, all its gaps together. On
+	// top comes a twentieth of the time that it runs (freeShare). A Mac that has really lost its line
+	// gives the order back after 15 to 20 minutes. So behind a longer gap is a Mac that is well, and
+	// then the app itself may have silenced our program in the machine, to have the Mac for nothing.
+	freeAway  = 20 * time.Minute
+	freeShare = 20
 )
 
 // Quota says how long a phone may go on.
@@ -46,15 +52,16 @@ type Quota struct {
 	Until *time.Time
 	// Over: it must end now. NoAnswer says that billing-svc is the reason, and not the credit.
 	Over, NoAnswer bool
-	// Away is how long nobody could use it until now. That time costs nothing, so every end that is
+	// Away is the time without a line until now that costs nothing (awayFor). Every end that is
 	// counted in minutes comes so much later.
 	Away time.Duration
 }
 
 func (b *Build) endless() bool { return b.TimeoutSecs == NoTimeLimit }
 
-// awayFor is how long nobody could use the phone b until now, or until it ended. In whole seconds, as
-// billing-svc is told it, and a begun one counts for the customer.
+// awayFor is how long nobody could use the phone b until now, or until it ended, as far as that is
+// free: what is longer is charged like any other time, and ends nothing by itself. In whole seconds,
+// as billing-svc is told it, and a begun one counts for the customer.
 func (s *Service) awayFor(ctx context.Context, b *Build, now time.Time) (time.Duration, error) {
 	if b.Hold != nil && b.Hold.AwaySeconds != nil {
 		return time.Duration(*b.Hold.AwaySeconds) * time.Second, nil
@@ -73,7 +80,8 @@ func (s *Service) awayFor(ctx context.Context, b *Build, now time.Time) (time.Du
 	if err != nil {
 		return 0, fmt.Errorf("the time without a line: %w", err)
 	}
-	return min((away + time.Second - 1).Truncate(time.Second), ran.Truncate(time.Second)), nil
+	away = (away + time.Second - 1).Truncate(time.Second)
+	return min(away, (freeAway + ran/freeShare).Truncate(time.Second), ran.Truncate(time.Second)), nil
 }
 
 func startedMinutes(d time.Duration) int { return max(1, int((d+time.Minute-1)/time.Minute)) }

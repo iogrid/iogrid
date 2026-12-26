@@ -69,15 +69,22 @@ func TestGaps_AsThePodSaysThem(t *testing.T) {
 	backwards := Gap{before(20 * time.Second), until(30 * time.Second)} // the clock has jumped
 	say(backwards)
 	e.hasGaps(d, "never less than nothing", "300..299", "200..50", "20..20")
+	same := before(15 * time.Second)
+	for range 2 {
+		say(Gap{same, until(14 * time.Second)}, Gap{From: same}) // over the direct way it went on for a moment
+	}
+	e.hasGaps(d, "twice the same beginning in one call", "300..299", "200..50", "20..20", "15..")
+	say(Gap{same, until(12 * time.Second)})
+	e.hasGaps(d, "and its end", "300..299", "200..50", "20..20", "15..12")
 
 	// Its end is the end of the last one.
 	say(Gap{From: before(10 * time.Second)})
 	if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.hasGaps(d, "after the end", "300..299", "200..50", "20..20", "10..0")
+	e.hasGaps(d, "after the end", "300..299", "200..50", "20..20", "15..12", "10..0")
 	say(Gap{From: before(5 * time.Second)})
-	e.hasGaps(d, "nothing comes after the end", "300..299", "200..50", "20..20", "10..0")
+	e.hasGaps(d, "nothing comes after the end", "300..299", "200..50", "20..20", "15..12", "10..0")
 
 	// They go with the demo.
 	e.sql(`DELETE FROM build_gateway_demos WHERE id = $1`, d.ID)

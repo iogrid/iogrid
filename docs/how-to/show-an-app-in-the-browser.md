@@ -155,7 +155,8 @@ is used up: `GET /v1/builds/credit` shows what is left, and the page says so abo
 **When a connection breaks, the phone runs on,** with everything in it. The page says that it is being restored, and takes no touch until then. An update
 of our service is a still picture for a moment. When the Mac has lost its internet connection, for example because a router starts anew, the phone comes back
 by itself as soon as the connection does. You do not pay for the time in between, and `max_minutes`
-does not count it. After two minutes the page says so, and has a button to end the demo. Whoever ends it then reads that it has not ended
+does not count it, up to 20 minutes for each phone and 3 more for each hour that it runs. After that
+the time counts again, and the phone still goes on. After two minutes the page says so, and has a button to end the demo. Whoever ends it then reads that it has not ended
 yet, and it does as soon as we reach the Mac or have written it down. What does end a phone: its Mac is switched off, or was without internet for 15 minutes.
 
 A simulated iPhone has no camera, no push messages, no VPN and no phone calls.

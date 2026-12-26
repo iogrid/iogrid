@@ -3,6 +3,7 @@ package builds_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -477,17 +478,17 @@ func (e *restartEnv) lineAway(from, to time.Duration) {
 	}
 }
 
-// Two hours without a line: no slice is taken for them, the credit that is left lasts so much longer,
+// Eighteen minutes without a line: no slice is taken for them, the credit that is left lasts so much longer,
 // and at the end neither the charge nor the customer's usage has them.
 func TestQuota_NothingForTheTimeWithoutALine(t *testing.T) {
 	e := newRestartEnv(t)
 	e.credit.Grant("ws-1", 23*credittest.Price)
 	id := e.phone(t)
 	started := *e.stored(t, id).StartedAt
-	e.lineAway(8*time.Minute+500*time.Millisecond, 128*time.Minute)
+	e.lineAway(8*time.Minute+500*time.Millisecond, 26*time.Minute)
 	e.goesOn(t, id, 9*time.Minute)
 	atFirst := e.credit.Hold(id).Reserved
-	if _, last := e.goesOn(t, id, 110*time.Minute); last.Over || last.Until != nil || last.Away != 111*time.Minute-5*time.Second {
+	if _, last := e.goesOn(t, id, 16*time.Minute); last.Over || last.Until != nil || last.Away != 17*time.Minute-5*time.Second {
 		t.Fatalf("in the time without a line: %+v", last)
 	}
 	if h := e.credit.Hold(id); h.Reserved != atFirst {
@@ -498,7 +499,7 @@ func TestQuota_NothingForTheTimeWithoutALine(t *testing.T) {
 		t.Errorf("used: %+v, %v", b, err)
 	}
 	_, last := e.goesOn(t, id, 3*time.Hour)
-	if want := started.Add(23*time.Minute + 2*time.Hour); !last.Over || last.NoAnswer || !last.Until.Equal(want) {
+	if want := started.Add((23 + 18) * time.Minute); !last.Over || last.NoAnswer || !last.Until.Equal(want) {
 		t.Fatalf("the end: %+v, want it at %s", last, want)
 	}
 	e.report(t, id, builds.StatusSucceeded, 0)
@@ -506,7 +507,53 @@ func TestQuota_NothingForTheTimeWithoutALine(t *testing.T) {
 	e.left(t, 0)
 }
 
-// Longer without a line than billing-svc may stay away: no minutes, so nothing to ask it for.
+// Without a line for good, while its Mac is well: an app can silence our program in its machine. Twenty minutes and a
+// twentieth are free. Then it is charged again, and goes on for as long as somebody pays.
+func TestQuota_WithoutALineForGood(t *testing.T) {
+	e := newRestartEnv(t)
+	e.credit.Grant("ws-1", 170*credittest.Price)
+	id := e.phone(t)
+	started := *e.stored(t, id).StartedAt
+	e.lineAway(3*time.Minute, 1000*time.Hour)
+	if first, _ := e.goesOn(t, id, 3*time.Hour); first.Over || first.Until != nil {
+		t.Fatalf("there is credit, and it is told to end: %+v", first)
+	}
+	if b, err := e.gateway().Balance(bg, "ws-1"); err != nil || b.Used != 151*credittest.Price { // 180 less 20 less 9
+		t.Errorf("after three hours used: %s, %v", b.Used, err)
+	}
+	_, last := e.goesOn(t, id, 3*time.Hour)
+	if want := started.Add(200 * time.Minute); !last.Over || last.NoAnswer || !last.Until.Equal(want) { // 200 less 20 less 10
+		t.Fatalf("170 minutes are paid, and the end is %+v, want it at %s", last, want)
+	}
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 170)
+	e.left(t, 0)
+}
+
+// The limit is for all the gaps together, and grows with the time that the phone runs.
+func TestQuota_HowMuchIsFree(t *testing.T) {
+	for _, c := range []struct{ ran, away, free time.Duration }{
+		{30 * time.Minute, 20 * time.Minute, 20 * time.Minute},
+		{30 * time.Minute, 25 * time.Minute, 21*time.Minute + 30*time.Second},
+		{10 * time.Minute, 10 * time.Minute, 10 * time.Minute},
+		{1000 * time.Minute, 960 * time.Minute, 70 * time.Minute},
+		{1000 * time.Minute, 69 * time.Minute, 69 * time.Minute},
+		{40 * 24 * time.Hour, 48 * time.Hour, 48 * time.Hour},
+	} {
+		t.Run(fmt.Sprintf("%s of %s", c.away, c.ran), func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.credit.Grant("ws-1", 100_000*credittest.Price)
+			id := e.phone(t)
+			e.lineAway(0, c.away)
+			e.clock.Advance(c.ran)
+			if q, err := e.gateway().Renew(bg, e.stored(t, id)); err != nil || q.Over || q.Away != c.free {
+				t.Errorf("%+v, %v; want %s", q, err, c.free)
+			}
+		})
+	}
+}
+
+// Without a line while billing-svc is away too: what is free needs no answer, and nothing ends before its day is over.
 func TestQuota_WithoutALineAndWithoutAnAnswer(t *testing.T) {
 	e := newRestartEnv(t)
 	e.credit.Grant("ws-1", 1000*credittest.Price)
@@ -519,11 +566,8 @@ func TestQuota_WithoutALineAndWithoutAnAnswer(t *testing.T) {
 	}
 	e.credit.Away(false)
 	e.goesOn(t, id, 4*time.Minute)
-	if h := e.credit.Hold(id); h.ReservedMinutes < 20 || h.ReservedMinutes > 30 {
-		t.Errorf("%d minutes are reserved for a phone that was used for 18", h.ReservedMinutes)
-	}
 	e.report(t, id, builds.StatusSucceeded, 0)
-	e.wantCharged(t, id, 18)
+	e.wantCharged(t, id, 504) // 551 less 20 less 27.55
 }
 
 // The number of the close is counted once. The answer to it is lost, and then the demos say another one: billing-svc
@@ -574,7 +618,7 @@ func TestQuota_NobodyKnowsTheTimeWithoutALine(t *testing.T) {
 	if h := e.credit.Hold(id); !h.Open || len(e.meter.Events()) != 0 {
 		t.Fatalf("charged without knowing for what: %+v, %+v", h, e.meter.Events())
 	}
-	e.lineAway(0, 12*time.Hour) // it had no line at all: the smallest charge is one minute
+	e.lineAway(0, 12*time.Hour) // it had no line at all, and not for long: the smallest charge is one minute
 	e.clock.Advance(2 * time.Minute)
 	e.reconcile(t, id)
 	e.wantCharged(t, id, 1)

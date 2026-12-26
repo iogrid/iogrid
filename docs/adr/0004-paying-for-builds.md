@@ -101,11 +101,17 @@ the slice is never visible as a limit.
   about 5 minutes after its begin, closes the hold with nothing. From then on it takes no slices and cannot run out of credit.
 - **Frozen, or the key revoked:** the next slice is refused, so the phone ends within about 5 minutes.
 - **Without a line:** a phone runs on when its machine has no connection ([ADR 0006](./0006-demo-in-the-browser.md), section 13), and
-  nobody can use it then. That time costs nothing. `build-gateway` takes it off in one place: no slice is asked for it, `no_credit` and
+  nobody can use it then. That time costs nothing, **up to 20 minutes and a twentieth of the time that the phone runs, all its gaps
+  together.** What is longer is charged like any other time, and the phone goes on: it ends only when nobody pays, or by the limit of its
+  maker. Why a limit: the app runs in the same machine as our program and may silence it. Its Mac is well then, so nothing else ends that
+  phone, and without a limit it had a Mac for nothing, for good. A Mac that has really lost its line gives the order back after 15 to 20
+  minutes, so the limit takes nothing from an honest phone. After a longer fault of ours an operator gives the credit back.
+  `build-gateway` takes the free time off in one place: no slice is asked for it, `no_credit` and
   `max_minutes` come so much later, and the balance does not show it as used. At the end its seconds are counted once and stored, and
   `close` says them as `idle_seconds`. `billing-svc` takes them off before it counts the started minutes, at least one. So a repeated
   `close` says the same, also when more is known about the lines by then.
-- *Rejected:* an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
+- *Rejected:* a limit for each single gap (five minutes away, ten seconds there, and so on: 1,000 minutes cost 41); to end a phone that is
+  away for long (only its owner or an empty balance does); an entry a minute (1,440 rows a day for each phone); a reservation of a day ahead (nobody has that much).
 
 | What goes wrong | What happens |
 |---|---|
@@ -117,7 +123,7 @@ the slice is never visible as a limit.
 
 ### 5. What is charged
 
-The started minutes from `running` to the final status, for a phone without the time in which it had no line, at least one, never
+The started minutes from `running` to the final status, for a phone without its free time without a line, at least one, never
 more than reserved. **`timeout_secs` limits
 exactly this time**, source and results included (#887).
 

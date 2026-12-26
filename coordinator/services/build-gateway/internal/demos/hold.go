@@ -186,6 +186,10 @@ SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at
 				return err
 			}
 			return s.answer(ctx, tx, id, answer)
+		} else if !held {
+			if err := s.stillHere(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		answer.Mine, answer.Epoch = true, epoch
 		answer.Had = again != nil || fresh != nil && req.Device && !spent

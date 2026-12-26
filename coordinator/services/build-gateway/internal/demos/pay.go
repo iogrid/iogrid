@@ -34,6 +34,14 @@ func (s *Service) pay(ctx context.Context) error {
 		EndsWhy              Reason
 		MaxMinutes           *int
 	}
+	// Nobody writes down that a phone is away while no pod of demo-gateway runs, and those minutes would bring its
+	// end nearer. After a time without us or the database each pod first gets the time to say that it is there.
+	if s.awake(time.Now()) >= s.limits.settle {
+		if err := s.allAway(ctx); err != nil {
+			s.sleeps()
+			return err
+		}
+	}
 	rows, err := s.pool.Query(ctx, `
 SELECT d.id, d.workspace_id, d.order_id, d.ends_at, d.ends_why, l.max_minutes
   FROM build_gateway_demos d JOIN build_gateway_demo_links l ON l.id = d.link_id

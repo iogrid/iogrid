@@ -499,6 +499,8 @@ stability: what runs goes on without the service that starts it; retries with ba
   (NULL: it is away). It begins with the last sign of the machine, not when somebody noticed, and ends with its next `hello`, or with the demo. While the visitor has
   the direct way nothing is counted, since he uses the phone. The pod says each gap until it has an answer (**at-least-once, idempotent by its beginning**), so an outage of
   `build-gateway` loses none. Between two pods nobody can say it: there `build-gateway` opens the gap, when a pod gives the phone away, or from the last renewal of one that is gone.
+  It does so in its next round, so the end of a phone comes no nearer while no pod of the relay runs. A pod that had the phone all the time and only did not reach
+  `build-gateway` takes that gap back with its next renewal.
   In doubt a gap is a few seconds too long and never too short. Where two of them lie over each other the time counts once.
   What this time does to the bill: [ADR 0004](./0004-paying-for-builds.md), "Without a line".
 - **A pod that stops** tells its machines to connect again and gives its phones away, all at once. So it stops within seconds and has five minutes, not seven
@@ -533,7 +535,7 @@ than 3 s that it has not ended yet, why, and that the page has to stay open.
 - In the 6 s before a dead line is seen, what the visitor does is lost without a word, also a text that he types. The picture stands still meanwhile, and a text that came later could land in another field.
 - When the visitor's own line to the relay stands still and lives again, what he did in that time comes at once, and nothing in it says how old it is: the page puts no time on it. Only his browser knows when he did it.
 - When the machine itself starts anew, or the program on the Mac, the phone is gone: the second key is in its memory, and the phone was too.
-- A machine that hangs while its Mac is well looks like one without a line, for as long as nobody ends it. The visitor is told that he may.
+- A machine that hangs while its Mac is well, or whose app has silenced our program, looks like one without a line, for as long as nobody ends it. The visitor is told that he may. After the free time it is charged again (ADR 0004, "Without a line").
 - No sound.
 - A screen reader gets everything around the picture and nothing inside it: the device sends a film. The simulator has the
   texts of the app (its accessibility tree), so a later message can carry them.

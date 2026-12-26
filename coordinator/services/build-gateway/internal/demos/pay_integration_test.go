@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 )
 
@@ -308,21 +309,143 @@ func TestPay_NotForTheTimeWithoutALine(t *testing.T) {
 	told := func() *HoldAnswer {
 		return e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
 	}
-	e.gap(d, 100*time.Minute, 5*time.Minute)
-	e.since(order, 103*time.Minute) // so it was there for 8 of them
+	e.gap(d, 23*time.Minute, 5*time.Minute)
+	e.since(order, 26*time.Minute) // so it was there for 8 of them
 	e.round()
 	if a := told(); a.State.State == Ended || a.EndsInSeconds != nil {
 		t.Fatalf("after 8 minutes that he could use: %+v", a)
 	}
-	e.since(order, 104*time.Minute+20*time.Second)
+	e.since(order, 27*time.Minute+20*time.Second)
 	e.round()
 	if a := told(); a.EndsInSeconds == nil || *a.EndsInSeconds < 15 || *a.EndsInSeconds > 30 || a.EndsWhy != TimeOver {
 		t.Fatalf("40 seconds before the end: %+v", a)
 	}
-	e.since(order, 104*time.Minute+50*time.Second)
+	e.since(order, 27*time.Minute+50*time.Second)
 	e.round()
 	e.ended(d, TimeOver)
 	if h := e.stops(order); h.ChargedMinutes != 10 || h.Changes != 2 {
 		t.Errorf("a phone of ten minutes at most: %+v", h)
+	}
+}
+
+// payable is a phone that shows its picture, of a maker with credit for so many minutes, who may have set how many one phone may cost him.
+func (e *env) payable(minutes, most int) (d *Started, epoch int64, order string) {
+	e.t.Helper()
+	app := e.built(maker, "Shop.app.zip", appZip("iPhoneSimulator")).ID
+	l, err := e.pod().CreateLink(bg, by(maker, "maker"), app, "", OwnLimits{MaxMinutes: most})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.settle()
+	e.credit.Grant(maker, credittest.Price*credit.Amount(minutes))
+	_, reference, _ := strings.Cut(l.URL, "#")
+	d = e.start(reference)
+	epoch, _ = e.phone(d)
+	return d, epoch, e.order(d.ID)
+}
+
+// An app silences our program in its machine and works on. Its pod renews the lease all the time, and its Mac is well. That is free for
+// a while and then paid again, so it ends as every phone does: for its credit or for the time that its maker has set.
+func TestPay_SilentForGood(t *testing.T) {
+	for _, c := range []struct {
+		credit, most int
+		why          Reason
+		paid         int
+	}{{12, 0, NoCredit, 12}, {100, 15, TimeOver, 15}} {
+		t.Run(string(c.why), func(t *testing.T) {
+			e := newEnv(t)
+			d, epoch, order := e.payable(c.credit, c.most)
+			e.gap(d, 0, 0)
+			ran := 30 * time.Minute
+			for ; ran < 2*time.Hour; ran += 10 * time.Second {
+				e.since(order, ran)
+				e.sql(`UPDATE build_gateway_demo_gaps SET lost_at = now() - $2::interval WHERE demo_id = $1`, d.ID, ran-3*time.Minute) // silent since its third minute
+				e.round()
+				if e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true}).State.State == Ended {
+					break
+				}
+			}
+			e.ended(d, c.why)
+			if h := e.stops(order); h.ChargedMinutes != c.paid || ran < 33*time.Minute || ran > 37*time.Minute {
+				t.Errorf("it had a Mac for %s, and %d minutes are paid", ran, h.ChargedMinutes)
+			}
+		})
+	}
+}
+
+// There again and again for ten seconds, and silent for five minutes in between.
+func TestPay_SilentAgainAndAgain(t *testing.T) {
+	e := newEnv(t)
+	d, _, order := e.payable(2000, 0)
+	const ran = 1000 * time.Minute
+	e.since(order, ran)
+	for at := 3 * time.Minute; at+310*time.Second < ran; at += 310 * time.Second {
+		e.gap(d, ran-at, ran-at-300*time.Second)
+	}
+	e.round()
+	if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if h := e.stops(order); h.ChargedMinutes < 930 || h.ChargedMinutes > 931 { // 1000 less 20 less 50
+		t.Errorf("of 1000 minutes %d are paid", h.ChargedMinutes)
+	}
+}
+
+// No pod of demo-gateway runs. Nobody can use the phone, and nobody says so: its end comes no nearer by that.
+func TestPay_NoPod(t *testing.T) {
+	for name, c := range map[string]struct{ credit, most int }{"the maker's limit": {100, 10}, "the credit": {12, 0}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			d, _, order := e.payable(c.credit, c.most)
+			e.since(order, 4*time.Minute)
+			e.round()
+			e.since(order, 22*time.Minute) // 4 of them it could be used
+			e.ago(d.ID, 18*time.Minute)
+			for range 2 {
+				e.round()
+			}
+			if st := e.state(d); st.State != Running {
+				t.Fatalf("used for 4 minutes, then no pod for 18: %+v", st)
+			}
+			if a := e.hold(d.ID, HoldRequest{Relay: "b:1", As: AsViewer, KeySHA256: hexHash(d.ViewerKey)}); !a.Mine || a.AwaySince == nil || time.Since(*a.AwaySince) < 18*time.Minute {
+				t.Errorf("the next pod: %+v", a)
+			}
+		})
+	}
+}
+
+// A pod that does not reach us for a while has its phones all the same, and people use them. The gap that we saw meanwhile was none,
+// but for what the pod says itself.
+func TestPay_APodThatCouldNotSayIt(t *testing.T) {
+	e := newEnv(t)
+	d, epoch, order := e.payable(100, 0)
+	renew := func(gaps ...Gap) {
+		e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true, Gaps: gaps})
+	}
+	e.since(order, 14*time.Minute)
+	e.ago(d.ID, 10*time.Minute)
+	e.limits.settle = time.Hour
+	e.round()
+	e.hasGaps(d, "we have just started, and no pod could say anything yet")
+	e.limits.settle = -1
+	e.round()
+	e.hasGaps(d, "nobody has it", "600..")
+	renew()
+	e.hasGaps(d, "its pod had it all the time")
+	e.ago(d.ID, 5*time.Minute)
+	e.round()
+	renew(Gap{before(4 * time.Minute), until(3 * time.Minute)})
+	e.hasGaps(d, "and a minute of it not", "240..180")
+	renew(Gap{From: before(time.Minute)})
+	e.ago(d.ID, 30*time.Second)
+	e.round()
+	renew()
+	e.hasGaps(d, "what a pod has said itself stays", "240..180", "60..")
+	e.since(order, 13*time.Minute+30*time.Second)
+	if err := e.pod().EndPhone(bg, maker, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if h := e.stops(order); h.ChargedMinutes != 12 {
+		t.Errorf("13 and a half minutes, 2 of them without a line: %d are paid", h.ChargedMinutes)
 	}
 }
