@@ -1,0 +1,35 @@
+"use client";
+
+import { WALLET, PingWallet, hasPing, lastFour } from "@/components/wallet/ping-wallet";
+import { formatWhen } from "@/lib/format";
+import type { OwnerWallet } from "@/lib/types";
+import { useFresh } from "@/lib/use-while-seen";
+
+/**
+ * The wallet of whoever is signed in, a choice and nothing more: his tokens are good here
+ * without one. It is the same wallet that an owner of machines is paid to.
+ */
+export function Wallet() {
+  const { value: mine, set } = useFresh<OwnerWallet>(WALLET);
+  if (!mine || !hasPing(mine)) return null;
+  const { wallet } = mine;
+  return (
+    <section
+      data-testid="wallet"
+      aria-labelledby="wallet"
+      className="rounded-md border border-border bg-card p-4 text-sm"
+    >
+      <h2 id="wallet" className="font-medium">
+        Your wallet
+      </h2>
+      <p className="mt-1 text-muted-foreground">
+        {wallet
+          ? `Your ${wallet.ping ? "Ping " : ""}wallet that ends in ${lastFour(wallet.address)} is connected.${
+              wallet.usable ? "" : ` From ${formatWhen(wallet.usable_at)} on tokens can be sent to it.`
+            } Nothing can be taken from it.`
+          : "Your tokens are kept for you here. If you have Ping, you can connect its wallet too."}
+      </p>
+      <PingWallet mine={mine} onChange={set} here="/customer/billing" />
+    </section>
+  );
+}

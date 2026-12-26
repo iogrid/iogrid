@@ -211,6 +211,7 @@ export async function startInstallation(administrators: string[]) {
         IOGRID_PING_WALLET: "TheWaLLetofThisShop111111111111111111111111", // Wallet of the stand-in
         IOGRID_PING_DIR: pingFiles,
         IOGRID_PING_SIMULATED: "true", // nobody pays at the stand-in
+        IOGRID_PING_CONNECT: "cash://connect",
       }),
       workloads: service("workloads-svc", {
         DATABASE_URL: db("workloads"),
