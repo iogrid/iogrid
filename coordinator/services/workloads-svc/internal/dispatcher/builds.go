@@ -240,6 +240,11 @@ func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
 	if f := entrusted(m, w); f != fits {
 		return f
 	}
+	// Before 0.1.7 the end of a long answer out of a machine with such an image could be lost, and nobody noticed. A program that
+	// hears the switches is new enough.
+	if v := needs.RequiredMacosVersion; w.Type == store.TypeIOSBuild && 0 < v && v < 26 && !m.Native && !m.Hears() {
+		return oldProgram
+	}
 	if slices.Contains(m.CannotStart, image) {
 		return cannotBuild
 	}

@@ -507,6 +507,36 @@ func TestAnyOf_AnotherMacAnotherImage(t *testing.T) {
 	}
 }
 
+func before017(m store.Mac) store.Mac { m.OffDone = -1; return m }
+
+// Out of a machine with an image of macOS 15 a program from before 0.1.7 could lose the end of a long answer. It gets no such order until
+// its owner has updated it, and any other as before.
+func TestAnyOf_NotForAProgramFromBefore017(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	for id, macOS := range map[string]uint32{"a": 15, "b": 26} {
+		if err := e.st.SetMacOS(bg, id, macOS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := e.submitWith(d, tahoe, anyOf)
+	if got := e.poll(d, before017(macWith(sequoia))); len(got) != 0 {
+		t.Fatalf("the old program got an order: %+v", got)
+	}
+	both := before017(macWith(sequoia, tahoe))
+	both.ProviderID = "b"
+	if got := e.poll(d, both); len(got) != 1 || got[0].Attempt.Image != tahoe {
+		t.Fatalf("on macOS 26 it takes the other image: %+v", got)
+	}
+	if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil {
+		t.Fatal(err)
+	}
+	e.submitWith(d, tahoe, anyOf)
+	if got := e.poll(d, macWith(sequoia)); len(got) != 1 || got[0].Attempt.Image != sequoia {
+		t.Fatalf("after the update: %+v", got)
+	}
+}
+
 // A Mac that says it is ready and for which nothing can come: its owner reads why, and we do, once a day.
 func TestNoOrderFor(t *testing.T) {
 	cannotStart := func(m store.Mac, images ...string) store.Mac { m.CannotStart = images; return m }
@@ -532,6 +562,8 @@ func TestNoOrderFor(t *testing.T) {
 			return m
 		}(), []string{"android", ""}, noRoom},
 		{"an old program", 26, func() store.Mac { m := macWith(tahoe); m.Protocol = 1; return m }(), []string{""}, oldProgram},
+		{"a program from before 0.1.7 on macOS 15", 15, before017(macWith(sequoia)), []string{anyOf}, oldProgram},
+		{"a program from before 0.1.7 on macOS 26", 26, before017(macWith(sequoia, tahoe)), []string{anyOf}, noMac},
 		{"it has no memory free", 26, func() store.Mac { m := macWith(tahoe); m.SaysMemory, m.MemoryMiB = true, 1; return m }(), []string{""}, noMac},
 		{"it takes no builds for the iPhone", 26, func() store.Mac { m := macWith("another"); m.Platforms = []string{}; return m }(), []string{""}, noMac},
 		{"it says it itself", 15, func() store.Mac { m := macWith("another"); m.CannotBuild = "no space"; return m }(), []string{anyOf}, noMac},

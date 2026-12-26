@@ -21,7 +21,7 @@ const (
 // noOrder is what does not pass by itself, in the words for its owner. When the orders differ in that he reads the first one of noOrders. A Mac
 // that builds without a virtual machine is not in it: the orders of its owner do come.
 var (
-	noOrders = []fit{cannotBuild, noRoom, oldMacOS, oldProgram}
+	noOrders = []fit{cannotBuild, noRoom, oldProgram, oldMacOS}
 	noOrder  = map[fit]string{
 		cannotBuild: "no virtual machine starts on it with an image that it has; its program tries again by itself", // before 0.1.7 it did not say so
 		noRoom:      "no order of the last 7 days could run with the images that it has",
