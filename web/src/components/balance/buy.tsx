@@ -7,12 +7,12 @@ import type { Route } from "next";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { atMost, Button, Decide, Foot, Head, short } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
+import { formatPrice } from "@/lib/grid";
 import { howLong } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
-import { sumOf, useWallet } from "@/lib/wallet";
+import { isStopped, sumOf, useWallet } from "@/lib/wallet";
 import { isOpen, onItsWay, PATH, useShop, type Shop, type TopUp } from "./shop";
-import { dollars } from "./words";
 
 /** After so long without a key we say what is wrong with a number. */
 const TYPED = 600;
@@ -56,6 +56,7 @@ function Shelf({ workspace, units }: { workspace: string; units?: number }) {
   const { shop, failed, again } = useShop(workspace);
   const late = useLate(!shop && !failed);
   const link = useWorkspaceLink();
+  const { balance } = useWallet();
   const open = shop?.topups.find((t) => t.state === "waiting");
   const checking = shop?.topups.find((t) => t.state === "checking");
   // What is still open and neither of both is looked at by one of us, also when the answer to the press said so.
@@ -73,7 +74,13 @@ function Shelf({ workspace, units }: { workspace: string; units?: number }) {
           <Link href={link("/balance") as Route}>See it</Link>
         </p>
       ) : null}
-      {shop?.sells ? (
+      {shop && balance && isStopped(balance) ? (
+        // Nobody pays for what he cannot use.
+        <p role="status" className="lead">
+          Your GRID cannot be used right now, and more of them could not be used either. So nothing is sold here until that is
+          over. Write to us, and we tell you why.
+        </p>
+      ) : shop?.sells ? (
         <Order workspace={workspace} shop={shop} first={units} ordered={again} />
       ) : shop?.broken ? (
         <p role="status" className="lead">
@@ -104,6 +111,8 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
   const [error, setError] = React.useState("");
   // What is wrong with the number is said when he has stopped typing, not at his first key.
   const [told, setTold] = React.useState(false);
+  // How often he has gone on with a mistake: he hears and sees it each time.
+  const [asked, ask] = React.useReducer((n: number) => n + 1, 0);
   const field = React.useRef<HTMLInputElement>(null);
   const has = sumOf(useWallet()).all;
 
@@ -114,7 +123,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
     return () => clearTimeout(timer);
   }, [told, text]);
   const units = mistake ? 0 : (whole(text) ?? 0);
-  const price = units ? dollars(units * shop.unit_price, shop.currency) : "";
+  const price = units ? formatPrice(units * shop.unit_price, shop.currency) : "";
   const says = told ? mistake : "";
   const then = has === null || !units ? undefined : has + BigInt(shop.unit) * BigInt(units);
 
@@ -129,7 +138,9 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
     if (busy) return;
     if (mistake) {
       setTold(true);
+      ask();
       field.current?.focus();
+      field.current?.select();
       return;
     }
     setBusy(true);
@@ -181,7 +192,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
             GRID
           </span>
         </label>
-        <p id="tokens-sum" role="status" className={says ? "h3 no" : "h3"}>
+        <p key={asked} id="tokens-sum" role={says && asked ? "alert" : "status"} className={says ? "h3 no" : "h3"} data-asked={(says && asked) || undefined}>
           {says || price || " "}
         </p>
         <div className="chips" style={{ marginTop: "1.25rem" }}>
@@ -206,7 +217,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
           ) : (
             "Your GRID"
           )}{" "}
-          are here as soon as Ping tells us that it is paid.
+          are here as soon as it is paid.
         </p>
         <Decide
           has={has === null ? undefined : `You have ${atMost(has)}`}
@@ -216,7 +227,7 @@ function Order({ workspace, shop, first, ordered }: { workspace: string; shop: S
             {error}
           </p>
           <Button type="submit" wide busy={busy}>
-            {busy ? "One moment." : price ? `Pay ${price} with Ping` : "Pay with Ping"}
+            {busy ? "One moment." : price ? `Pay ${price}` : "Pay"}
           </Button>
         </Decide>
         <p className="small" style={{ marginTop: 12 }}>

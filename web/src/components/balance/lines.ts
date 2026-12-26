@@ -5,7 +5,7 @@ import type { BalanceLine, CustomerCredit } from "@/lib/types";
 import { dayOf, dollars, many, monthOf, whenOf } from "./words";
 
 /** So many lines of each kind the server gives at most. A kind that is full may have older ones. */
-const FULL = 50;
+export const FULL = 50;
 
 const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
 const utcDay = (iso: string) => iso.slice(0, 10);
@@ -22,9 +22,6 @@ function gapBelow(lines: BalanceLine[]): number | undefined {
   });
   return oldest.length ? Math.max(...oldest) : undefined;
 }
-
-/** The list holds everything there has ever been. */
-export const goesBack = (lines: BalanceLine[]) => gapBelow(lines) === undefined;
 
 /**
  * What somebody had after each line. The books are the sum of all lines, so it is counted back from what
@@ -145,8 +142,8 @@ export function history({
       when: l.kind === "earned" || l.kind === "storage" ? dayOf(l.at) : whenOf(l.at),
       paid: l.kind === "topup" ? top : undefined,
       link:
-        l.kind === "topup" && l.topup
-          ? { href: names.receipt(l.topup), word: "receipt" }
+        l.kind === "topup" && top
+          ? { href: names.receipt(top.id), word: "receipt" }
           : l.signature && network
             ? { href: transactionUrl(l.signature, network), word: "see the transfer" }
             : undefined,

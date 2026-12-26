@@ -164,12 +164,12 @@ describe("buying GRID", () => {
     render(<Shelf />);
     await button();
     fireEvent.click(amount(250));
-    expect(await button()).toHaveTextContent("Pay 20.00 dollars with Ping");
+    expect(await button()).toHaveTextContent("Pay $20.00");
     expect(input()).toHaveValue("250");
     expect(amount(250)).toHaveAttribute("aria-pressed", "true");
     expect(amount(50)).toHaveAttribute("aria-pressed", "false");
     fireEvent.change(input(), { target: { value: "37" } });
-    expect(await button()).toHaveTextContent("Pay 2.96 dollars with Ping");
+    expect(await button()).toHaveTextContent("Pay $2.96");
     expect(screen.getByTestId("buy-tokens")).toHaveTextContent("Enough for at least 74 minutes with a phone.");
     // What he has then is his balance and the new ones.
     expect(screen.getByTestId("buy-tokens")).toHaveTextContent("Then you have 137 GRID.");
@@ -195,7 +195,7 @@ describe("buying GRID", () => {
   it("offers four amounts, begins with 100, and keeps to what an address asks for", async () => {
     topups.mockResolvedValue(shop());
     const { unmount } = render(<Shelf />);
-    expect(await button()).toHaveTextContent("Pay 8.00 dollars with Ping");
+    expect(await button()).toHaveTextContent("Pay $8.00");
     expect(input()).toHaveValue("100");
     expect([25, 50, 100, 250].map((n) => amount(n).getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false"]);
     expect(input()).toHaveAttribute("aria-invalid", "false");
@@ -262,7 +262,7 @@ describe("buying GRID", () => {
     expect(said()).toHaveTextContent("1,000 GRID at a time.");
     expect(input()).toHaveAttribute("aria-invalid", "true");
     fireEvent.change(input(), { target: { value: "500" } });
-    expect(said()).toHaveTextContent("40.00 dollars");
+    expect(said()).toHaveTextContent("$40.00");
     expect(input()).toHaveAttribute("aria-invalid", "false");
     fireEvent.change(input(), { target: { value: "" } });
     await passes(700);
@@ -283,7 +283,7 @@ describe("buying GRID", () => {
       ["0010", "0.80"],
     ] as const) {
       fireEvent.change(input(), { target: { value } });
-      expect(await button(), value).toHaveTextContent(`Pay ${price} dollars with Ping`);
+      expect(await button(), value).toHaveTextContent(`Pay $${price}`);
       expect(input()).toHaveAttribute("aria-invalid", "false");
     }
     fireEvent.change(input(), { target: { value: "1,000" } });
@@ -322,7 +322,7 @@ describe("buying GRID", () => {
       post.mockRejectedValueOnce(error);
       fireEvent.click(await button());
       await waitFor(() => expect(screen.getByTestId("buy-tokens")).toHaveTextContent(text));
-      expect(await button()).toHaveTextContent("Pay 4.00 dollars"); // it does not hang
+      expect(await button()).toHaveTextContent("Pay $4.00"); // it does not hang
     }
     post.mockResolvedValueOnce(top("help"));
     topups.mockResolvedValue(shop([top("help")]));
@@ -408,6 +408,41 @@ describe("buying GRID", () => {
     for (const word of ["taken out", "more than once", "test payment", "after its time"]) {
       if (!says.includes(word)) expect(receipt).not.toHaveTextContent(word);
     }
+  });
+
+  it("shows the receipt of a purchase after which twenty orders came to nothing", async () => {
+    const later = Array.from({ length: 20 }, (_, i) => top("given_up", { id: `later ${i}` }));
+    topups.mockResolvedValue(shop([...later, top("added", { id: OWN, added: String(50 * GRID), receipt: PAY })]));
+    render(<Paper />);
+    expect(await screen.findByRole("link", { name: /^Ping.s own receipt/ })).toHaveAttribute("href", PAY);
+  });
+
+  it("sells nothing to an account that has been stopped, and says why", async () => {
+    balance.mockResolvedValue({ available: String(100 * GRID), reserved: "0", frozen: true, price_per_minute: String(GRID / 2), low: false, lines: [] });
+    topups.mockResolvedValue(shop());
+    render(<Shelf />);
+    expect(await screen.findByText(/^Your GRID cannot be used right now/)).toHaveTextContent(
+      "So nothing is sold here until that is over. Write to us, and we tell you why.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says at each press what is wrong with the number", async () => {
+    topups.mockResolvedValue(shop());
+    render(<Shelf />);
+    const pay = await button();
+    fireEvent.change(input(), { target: { value: "5" } });
+    fireEvent.click(pay);
+    const once = said();
+    expect(once).toHaveAttribute("role", "alert");
+    expect(input()).toHaveFocus();
+    fireEvent.click(pay);
+    // Another element with the same words: that is what is read out once more.
+    expect(said()).not.toBe(once);
+    expect(said()).toHaveTextContent(once.textContent!);
+    fireEvent.change(input(), { target: { value: "50" } });
+    expect(said()).toHaveAttribute("role", "status");
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("shows a purchase once with its receipt, and what was never paid apart from it", async () => {

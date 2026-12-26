@@ -265,6 +265,25 @@ describe("the balance", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Your GRID cannot be used right now. Write to us, and we tell you why.");
     expect(screen.queryByTestId("low")).toBeNull();
     expect(screen.queryByRole("link", { name: "Buy GRID" })).toBeNull();
+    expect(document.body).not.toHaveTextContent("yours to use");
+  });
+
+  it("says why a month that is shown in part has no file", async () => {
+    const lines = Array.from({ length: 50 }, (_, i) => ({
+      id: 100 - i,
+      at: new Date(Date.parse(at) - i * 60_000).toISOString(),
+      kind: "close",
+      amount: String(-GRID),
+      minutes: 2,
+      phone: true,
+    }));
+    books.mockResolvedValue(balance({ lines }));
+    render(show());
+    fireEvent.click(await screen.findByRole("button", { name: "Show older ones" }));
+    expect(screen.getByTestId("cut")).toHaveTextContent(
+      "Only the newest 50 of each kind are shown, so December has no file here. The number above has all of it.",
+    );
+    expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
   });
 
   it("says what is missing after a payment was given back", async () => {

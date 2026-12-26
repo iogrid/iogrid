@@ -18,7 +18,7 @@ export function ReceiptPage({ id }: { id: string }) {
   const { id: workspace, error } = useWorkspace();
   const link = useWorkspaceLink();
   return (
-    <main id="page" tabIndex={-1} className="io has-bar outline-none">
+    <main id="page" tabIndex={-1} className="io has-bar runs-out outline-none">
       <Head title="Receipt" back={{ href: link("/balance"), word: "Balance" }}>
         {workspace ? <One key={workspace} workspace={workspace} id={id} /> : error ? <WorkspaceNotice error={error} /> : <p className="soft">One moment.</p>}
       </Head>
@@ -42,7 +42,8 @@ function One({ workspace, id }: { workspace: string; id: string }) {
   if (!top) {
     return (
       <p className="lead" style={{ marginTop: 14 }} data-testid="no-receipt">
-        We do not find it here. If you bought for a team, choose that team on your <Link href={link("/balance") as Route}>balance</Link> first.
+        We do not find this purchase here. If you bought for a team, choose that team on your{" "}
+        <Link href={link("/balance") as Route}>balance</Link> first. If it is an old one, write to us: nothing of it is lost.
       </p>
     );
   }

@@ -13,6 +13,7 @@ import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import type { OwnerEarnings } from "@/lib/types";
+import { MOMENT } from "@/lib/use-settled";
 import { sumOf, WalletProvider } from "@/lib/wallet";
 import { withHome } from "./home-answer";
 
@@ -309,6 +310,15 @@ describe("one balance", () => {
     expect(card.getByRole("status")).toHaveTextContent("Done. It holds from now on.");
     expect(card.getByRole("heading")).toHaveTextContent("What your Mac earns goes to your wallet by itself.");
     expect(card.getByRole("button")).toHaveTextContent("Keep it here");
+    const times = put.mock.calls.length;
+    fireEvent.click(card.getByRole("button")); // the second press of a double one does not turn it back
+    await passes(0);
+    expect(put).toHaveBeenCalledTimes(times);
+    put.mockResolvedValueOnce({ goes_to: "balance", wallet: true });
+    await passes(MOMENT);
+    fireEvent.click(card.getByRole("button"));
+    await passes(0);
+    expect(put).toHaveBeenCalledTimes(times + 1);
   });
 
   it("has no sum while a part of it is missing, and says which", async () => {
@@ -484,9 +494,10 @@ describe("one balance", () => {
     const rows = history().getAllByRole("listitem");
     expect(rows.map((r) => r.textContent!.replace(/\s/g, " "))).toEqual([
       expect.stringMatching(/^Your MacWorked for 2 apps and one phone\..*\+70/),
-      expect.stringMatching(/^BoughtPaid with Ping\..*receipt.*\+100/),
+      expect.stringMatching(/^BoughtPaid with Ping\..*\+100/),
     ]);
-    expect(within(rows[1]!).getByRole("link", { name: "receipt" })).toHaveAttribute("href", "/balance/receipt/t1");
+    // The shop does not know that order, so nothing leads to a receipt that is not there.
+    expect(within(rows[1]!).queryByRole("link")).toBeNull();
     const straight = screen.getByTestId("payouts");
     expect(straight).toHaveTextContent("In the wallet that ends in hcpb");
     expect(straight).toHaveTextContent("It came back. It is sent once more.");

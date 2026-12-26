@@ -8,7 +8,7 @@ import type { OwnerPayout } from "@/lib/types";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 import { total, type Wallet } from "@/lib/wallet";
 import { save } from "./file";
-import { goesBack, history, months, running } from "./lines";
+import { FULL, history, months, running } from "./lines";
 import { About } from "./orders";
 import { isOpen, nameOf, type TopUp } from "./shop";
 import { dayOf, whenOf } from "./words";
@@ -47,6 +47,8 @@ export function Books({
   const now = balance && books ? running(balance.now, total(balance), BigInt(books.available) + BigInt(books.reserved)) : [];
   const all = months([...now, ...past], books?.lines ?? []);
   const many = now.length + past.length;
+  // Half a month has no sums and no file. The newest of them is named, for the others are before it.
+  const cut = all.filter((month) => !month.sums);
   let room = older ? many : FIRST;
   const unpaid = topups.filter((t) => t.id !== shown && !isOpen(t) && t.added === "0" && t.taken_back === "0");
   const payouts = own ? (earnings?.payouts ?? []) : [];
@@ -85,8 +87,11 @@ export function Books({
           Show older ones
         </Button>
       ) : null}
-      {(older || many <= FIRST) && books && !goesBack(books.lines) ? (
-        <p className="small">There is more from before. The number above has all of it.</p>
+      {(older || many <= FIRST) && cut.length ? (
+        <p className="small" data-testid="cut">
+          Only the newest {FULL} of each kind are shown, so {cut[0].name} {cut.length > 1 ? "and the months before have" : "has"} no
+          file here. The number above has all of it.
+        </p>
       ) : null}
       {unpaid.length ? (
         <Details title="Orders without a payment">

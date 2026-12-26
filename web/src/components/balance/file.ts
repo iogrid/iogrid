@@ -38,9 +38,11 @@ function row(l: Line): string {
 
 const HEAD = "Day,Time,What,About,GRID,GRID afterwards,Paid,Currency,Order";
 
-/** A month as a table for the books (RFC 4180): every line that is booked, also those that the page has not shown yet. */
-export const table = (month: Month): string =>
-  [HEAD, ...month.lines.filter((l) => l.kind !== "run").map(row), ""].join("\r\n");
+/** What is open now is in the month's sums, so it is in its table too, and says that it is not all of it. */
+const soFar = (l: Line): Line => (l.kind === "run" ? { ...l, more: `${l.more ?? ""} It goes on, so this is not all of it yet.`.trim() } : l);
+
+/** A month as a table for the books (RFC 4180): every line, also those that the page has not shown yet. */
+export const table = (month: Month): string => [HEAD, ...month.lines.map(soFar).map(row), ""].join("\r\n");
 
 /** Gives him the file. The mark in front tells a spreadsheet that names may have any letter. */
 export function save(month: Month): void {

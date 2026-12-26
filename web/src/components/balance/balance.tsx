@@ -15,14 +15,14 @@ import type { OwnerWallet } from "@/lib/types";
 import { useLate } from "@/lib/use-late";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
-import { pricePerMinute, sumOf, total, useWallet, type Sum, type Wallet } from "@/lib/wallet";
+import { isStopped, pricePerMinute, sumOf, total, useWallet, type Sum, type Wallet } from "@/lib/wallet";
 import { Books } from "./books";
 import { Current, OpenOrders } from "./orders";
 import { beside, booked, cameIn, isAhead, isOpen, onItsWay, useShop, type Shop } from "./shop";
 import { dollars, worth } from "./words";
 
 const Main = ({ children }: { children: React.ReactNode }) => (
-  <main id="page" tabIndex={-1} className="io has-bar outline-none">
+  <main id="page" tabIndex={-1} className="io has-bar runs-out outline-none">
     {children}
     <Foot />
   </main>
@@ -191,7 +191,8 @@ function Has({
   // An older server counts what is still on its way, and that cannot be used yet.
   const ready = !earned || earnings?.in_balance != null;
   const sells = !!shop && (shop.sells || shop.broken);
-  const buys = (sells || (!shop && failed)) && !(balance?.books.frozen || balance?.now?.frozen);
+  const stopped = !!balance && isStopped(balance);
+  const buys = (sells || (!shop && failed)) && !stopped;
   const sends = !!mine && !!(mine.wallet || mine.connects_ping) && all !== null && all > 0n;
   // Nobody sends away what his open phone needs in the next minutes: then more of it comes first.
   const onlyEarns = !!earned && !both && ready && !(buys && balance && runs(balance).low);
@@ -212,7 +213,7 @@ function Has({
         <div className="eqs">
           <p className="eqn a">
             <Fit nano={all} data-testid="available" />
-            <span className="lb">{ready ? (team ? `GRID, for all of ${team}` : "GRID, yours to use") : "GRID"}</span>
+            <span className="lb">{ready && !stopped ? (team ? `GRID, for all of ${team}` : "GRID, yours to use") : "GRID"}</span>
           </p>
           {both ? (
             <>
@@ -302,7 +303,7 @@ function Says({
   const has = total(balance);
   const { held, lasts, low } = runs(balance);
   const says: React.ReactNode[] = [];
-  if (books.frozen || now?.frozen) {
+  if (isStopped(balance)) {
     says.push(
       <p key="frozen" role="alert" className="tell bad">
         Your GRID cannot be used right now. Write to us, and we tell you why.

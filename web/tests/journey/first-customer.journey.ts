@@ -662,12 +662,12 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   const buy = page.getByTestId("buy-tokens");
   // The number that most people take stands there with its price, and four are one press away.
   await expect(page.getByLabel(/How many GRID/)).toHaveValue("100");
-  await expect(page.locator("#tokens-sum")).toHaveText("8.00 dollars");
+  await expect(page.locator("#tokens-sum")).toHaveText("$8.00");
   await expect(buy.locator("[aria-pressed]")).toHaveText(["25", "50", "100", "250"]);
   await expect(buy.locator("[aria-pressed=true]")).toHaveText("100");
   await forCustomers(page, BUYS);
   await buy.getByRole("button", { name: "250 GRID", exact: true }).click();
-  await expect(page.locator("#tokens-sum")).toHaveText("20.00 dollars");
+  await expect(page.locator("#tokens-sum")).toHaveText("$20.00");
   await expect(buy).toContainText("Then you have 262.5 GRID");
   await expect(buy).toContainText("Today it is a test: no real money moves.");
   await forCustomers(page, BUYS);
@@ -678,12 +678,12 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
     await units.fill(wrong);
     await expect(units).toHaveAttribute("aria-invalid", "true");
     await expect(page.locator("#tokens-sum")).toHaveText(/^(Write a number|From 10 GRID on|1,000 GRID at a time)/);
-    await expect(buy.getByRole("button", { name: /^Pay/ })).toHaveText("Pay with Ping");
+    await expect(buy.getByRole("button", { name: /^Pay/ })).toHaveText("Pay");
   }
   await forCustomers(page, BUYS);
   for (const thousand of ["1,000", "1 000", "1000"]) {
     await units.fill(thousand);
-    await expect(page.getByRole("button", { name: "Pay 80.00 dollars with Ping" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Pay $80.00" })).toBeEnabled();
     await expect(units).not.toHaveAttribute("aria-invalid", "true");
   }
   await units.fill("200");
@@ -691,7 +691,7 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   // The page of Ping names the balance as it stands here, so he sees that he pays for his own.
   const sign = `ioGrid balance ${`${ws.slice(0, 4)}-${ws.slice(4, 8)}`.toUpperCase()}`;
   await expect(buy).toContainText(`Its page says: ${sign}.`);
-  await page.getByRole("button", { name: "Pay 16.00 dollars with Ping" }).click();
+  await page.getByRole("button", { name: "Pay $16.00" }).click();
   await page.waitForURL(`${grid.ping.url}/pay/*`);
   await expect(page.getByText(`from ${sign}`)).toBeVisible();
 
@@ -1293,7 +1293,7 @@ test("without Ping nothing is sold, and the page says so", async () => {
   await grid.ping.stop();
   await page.goto(buyPage());
   await page.getByRole("button", { name: "50 GRID", exact: true }).click();
-  await page.getByRole("button", { name: "Pay 4.00 dollars with Ping" }).click();
+  await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 
   // Somebody writes something else into a file of the connection: nothing is sold until it is right.
