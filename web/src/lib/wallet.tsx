@@ -224,18 +224,21 @@ export interface Sum {
  * The two parts and their sum. What he has earned and what goes to his own wallet some day is no part of
  * the balance, until the server says how much of the balance it is (`in_balance`). From then on it can be
  * used like bought tokens, and only what still waits comes on top. What is held back is in no sum.
+ * What runs now is off the balance before it is in `in_balance`, so never more is earned than there is.
+ * Every page that shows the two parts takes them from here.
  */
 export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earnings" | "own">): Sum {
   const has = balance ? total(balance) : null;
   if (!own || earnings?.earned.builds === 0) return { all: has, bought: has, earned: undefined, usable: false };
   if (!earnings) return { all: null, bought: has, earned: null, usable: false };
   const comes = BigInt(earnings.waiting.amount) + BigInt(earnings.payable.amount);
-  const inside = BigInt(earnings.in_balance ?? "0");
+  const said = BigInt(earnings.in_balance ?? "0");
+  const inside = has === null || said <= has ? said : has > 0n ? has : 0n;
   return {
     all: has === null ? null : has + comes,
     bought: has === null ? null : has - inside,
     earned: comes + inside,
-    usable: earnings.in_balance != null,
+    usable: earnings.in_balance != null && earnings.goes_to !== "wallet",
   };
 }
 

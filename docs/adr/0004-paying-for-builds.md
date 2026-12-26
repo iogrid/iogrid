@@ -56,7 +56,7 @@ A phone of "My phones" has a second, low price after the first minutes of its da
   takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
   `refund` gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md));
   on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
-  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold.
+  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)).
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -232,6 +232,8 @@ workspace (then the third one is free to open and close); amounts for each part 
 
 ### 7. Filling the balance
 
+**From his own Macs:** what they earned comes in by itself as soon as it is payable, into the first workspace that he owns ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)). It is balance like any other. The lock on the owner's wallet comes before the one on the account, as for money that is sent to a wallet.
+
 **From an operator:** a grant with workspace, amount and reason, at most 1,000 GRID each and 10,000 a day in all (settings).
 No wallet and no chain, so a CI job works the same day. The open faucet is gone (#879). *Rejected:* credit for every new account.
 
@@ -382,6 +384,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | reserve, renew, close, "is the hold good" and a day of kept data at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
 | grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
+| the first workspace that a person owns, at `identity-svc` | `billing-svc` |
 | whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
 | making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
@@ -419,8 +422,10 @@ second signer and no second transfer path, so what ADR 0009 says of attempts, lo
    payout and the row of the send. Before that commit nothing can be signed, after it nobody can spend the amount again. The table
    that `payout-svc` reads is the outbox. The page makes the id, so a second press, a second tab with the same press or a repeated
    call is the same transfer, and hears what became of it.
-2. **Who, and where to.** The owner or an admin of the workspace, and only to **his own** wallet that has stood its wait: the call
-   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent.
+2. **Who, and where to.** The owner of the workspace, and only to **his own** wallet that has stood its wait: the call
+   names no address. It names the number of the wallet that the page showed; is it another one by now, nothing is sent. An admin
+   buys and uses, but does not send: what the owner has earned is in the same balance
+   ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)), and he would send it to a wallet of his own.
 3. **How much.** At least 1 GRID, at most what is available: never what runs now holds. Not the tokens that were bought in the last
    7 days (`IOGRID_SEND_AGE`; on the test network 10 minutes, as `IOGRID_EARNING_AGE`): a payment can still turn out wrong, and a
    transfer cannot be taken back. What was spent since then counts as older credit.

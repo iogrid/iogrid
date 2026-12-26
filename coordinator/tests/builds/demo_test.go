@@ -377,7 +377,9 @@ SELECT EXTRACT(EPOCH FROM (credit->>'counts_until')::timestamptz - (credit->>'co
 		t.Fatal(err)
 	}
 	c := w.charge(t, order)
-	if want := int(math.Ceil((ran - float64(away)) / 60)); c.minutes != want || platform == "ios" && away < 25 {
+	// A started minute counts from the first picture on, which came long ago: also when he closes the phone
+	// in the moment in which the order is marked as started, so that nothing lies between the two.
+	if want := max(1, int(math.Ceil((ran-float64(away))/60))); c.minutes != want || platform == "ios" && away < 25 {
 		t.Errorf("the maker pays %d minutes for %.1f s, %d of them without a line, want %d", c.minutes, ran, away, want)
 	}
 	t.Logf("%.1f s, %d of them without a line: %d minutes are paid. Its machine ran %.1f s", ran, away, c.minutes, machine)

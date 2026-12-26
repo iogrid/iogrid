@@ -98,6 +98,7 @@ func (f *fakeStore) ListAuditEvents(context.Context, string, store.AuditQuery) (
 }
 func (f *fakeStore) SubscribeAuditEvents(string) (<-chan store.AuditEvent, func()) { panic("unused") }
 func (f *fakeStore) CreditEarnings(context.Context, store.EarningsEntry) error    { panic("unused") }
+func (f *fakeStore) Earns(context.Context, *store.Provider) (bool, error)         { panic("unused") }
 func (f *fakeStore) SumEarnings(context.Context, string, time.Time, time.Time) (int64, map[string]int64, string, error) {
 	panic("unused")
 }
