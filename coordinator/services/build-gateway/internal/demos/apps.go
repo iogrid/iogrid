@@ -60,16 +60,14 @@ SELECT id, id, app, build_id, artifact, 0, created_at, '', FALSE FROM build_gate
  ORDER BY 7, 2`
 
 // AppsOf returns the apps of these owned links, the oldest first.
-func (s *Service) AppsOf(ctx context.Context, links []string) (map[string][]OwnedApp, error) {
+func (s *Service) AppsOf(ctx context.Context, q Reader, links []string) (map[string][]OwnedApp, error) {
 	if len(links) == 0 {
 		return nil, nil
 	}
-	return appsOf(ctx, s.pool, links...)
+	return appsOf(ctx, q, links...)
 }
 
-func appsOf(ctx context.Context, q interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}, links ...string) (map[string][]OwnedApp, error) {
+func appsOf(ctx context.Context, q Reader, links ...string) (map[string][]OwnedApp, error) {
 	rows, err := q.Query(ctx, ownedApps, links)
 	if err != nil {
 		return nil, err
@@ -361,7 +359,7 @@ func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[
 // file is gone already stays on the list, or the next opening would delete what is saved of it: its owner has to say so himself.
 // The card names it. ErrAppGone: that is so with all of them.
 func (s *Service) KeepApps(ctx context.Context, link string) error {
-	all, err := s.AppsOf(ctx, []string{link})
+	all, err := appsOf(ctx, s.pool, link)
 	if err != nil {
 		return err
 	}

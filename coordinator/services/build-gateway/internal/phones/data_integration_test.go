@@ -3,6 +3,7 @@
 package phones
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/demos"
@@ -196,6 +199,97 @@ func TestData_TheMacVanishes(t *testing.T) {
 	}
 	if now := e.get(p); now.State != Running || now.Data.Version != 2 {
 		t.Errorf("%+v", now)
+	}
+}
+
+// between does something before each look that the service takes beside the one at the phones.
+type between struct {
+	*demos.Service
+	look func()
+}
+
+type looks struct {
+	demos.Reader
+	look func()
+}
+
+func (b between) AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error) {
+	return b.Service.AppsOf(ctx, looks{q, b.look}, links)
+}
+
+func (b between) StandOf(ctx context.Context, q demos.Reader, ids []string) (map[string]demos.Stand, error) {
+	return b.Service.StandOf(ctx, looks{q, b.look}, ids)
+}
+
+func (l looks) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	l.look()
+	return l.Reader.Query(ctx, sql, args...)
+}
+
+func (l looks) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	l.look()
+	return l.Reader.QueryRow(ctx, sql, args...)
+}
+
+// His machine saves and says that it is done just while somebody looks at the phone, between any two of the looks that this takes. He
+// sees the phone as it was before that or as it is afterwards, and is never told that something is lost.
+func TestData_SeenAtOneMoment(t *testing.T) {
+	for what, c := range map[string]struct {
+		before, during func(e *env, p *Phone, m *machine)
+		is             State
+	}{
+		"the last save is over": {
+			before: func(e *env, p *Phone, m *machine) { e.pause(p); m.save(2, "the end").must(e.t, "save", 200, "") },
+			during: func(e *env, _ *Phone, m *machine) { m.done(2, "").must(e.t, "done", 204, "") },
+			is:     Saving,
+		},
+		"it saves and is over": {
+			before: func(e *env, p *Phone, _ *machine) { e.pause(p) },
+			during: func(e *env, _ *Phone, m *machine) {
+				m.save(2, "the end").must(e.t, "save", 200, "")
+				m.done(2, "").must(e.t, "done", 204, "")
+			},
+			is: Saving,
+		},
+		"he pauses it, and it is over": {
+			before: func(*env, *Phone, *machine) {},
+			during: func(e *env, p *Phone, m *machine) {
+				e.pause(p)
+				m.save(2, "the end").must(e.t, "save", 200, "")
+				m.done(2, "").must(e.t, "done", 204, "")
+			},
+			is: Running,
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e := newEnv(t)
+			base := e.serve(e.pod())
+			for at, all := 1, 1; at <= all; at++ {
+				p := e.android()
+				m := e.opened(p, base, Choice{})
+				m.save(1, "until then").must(t, "save", 200, "")
+				c.before(e, p, m)
+				want := e.get(p)
+				n := 0
+				s := e.podWith(between{e.demos(), func() {
+					if n++; n == at {
+						c.during(e, p, m)
+					}
+				}}, secret)
+				saw, err := s.Get(bg, ours, p.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saw.State != c.is || saw.Trouble != "" || saw.Last != nil && saw.State == Running || *saw.Data != *want.Data {
+					t.Errorf("look %d: %s, trouble %q, ended %+v, saved is %+v and not %+v", at, saw.State, saw.Trouble, saw.Last, saw.Data, want.Data)
+				}
+				if now := e.get(p); now.State != Paused || now.Trouble != "" || now.Data.Version != 2 {
+					t.Errorf("look %d, afterwards: %s, trouble %q, saved is %+v", at, now.State, now.Trouble, now.Data)
+				}
+				m.gone()
+				all = n
+			}
+		})
 	}
 }
 

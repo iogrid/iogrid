@@ -188,7 +188,7 @@ func (s *Service) appOf(ctx context.Context, workspaceID, buildID, artifact stri
 }
 
 // mayLink refuses a link to a build that has enough of them.
-func (s *Service) mayLink(ctx context.Context, q querier, buildID string) error {
+func (s *Service) mayLink(ctx context.Context, q Reader, buildID string) error {
 	var live int
 	if err := q.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_demo_links WHERE build_id = $1 AND NOT owned AND ended_at IS NULL AND expires_at > now()`, buildID).Scan(&live); err != nil {

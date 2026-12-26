@@ -40,7 +40,7 @@ type Demos interface {
 	CreateOwned(ctx context.Context, owner auth.Identity, buildID, artifact string, also func(pgx.Tx, *demos.Link) error) (*demos.Link, error)
 	KeepApp(ctx context.Context, buildID string) error
 	KeepApps(ctx context.Context, link string) error
-	AppsOf(ctx context.Context, links []string) (map[string][]demos.OwnedApp, error)
+	AppsOf(ctx context.Context, q demos.Reader, links []string) (map[string][]demos.OwnedApp, error)
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
 	AppsDone(ctx context.Context, tx pgx.Tx, m *demos.Machine, said map[string]string, also demos.Also) (let []string, err error)
@@ -48,7 +48,7 @@ type Demos interface {
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
-	StandOf(ctx context.Context, ids []string) (map[string]demos.Stand, error)
+	StandOf(ctx context.Context, q demos.Reader, ids []string) (map[string]demos.Stand, error)
 	WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *demos.Machine) error) error
 	SaveWithin() time.Duration
 	Look(ctx context.Context, platform string, f io.ReadSeeker, size int64) (app string, err error)
@@ -326,27 +326,34 @@ func scan(r pgx.CollectableRow) (p row, err error) {
 	return p, err
 }
 
+// oneMoment is how phones are read: a phone, its apps and its opening stand in several tables, and a machine that is done changes them
+// all in one step. Seen half before that and half after it, the phone would say that what was just saved is lost.
+var oneMoment = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+
 // rows reads phones, and asks the demos where their openings stand. over says that a temporary one has had its opening.
 func (s *Service) rows(ctx context.Context, where string, args ...any) (all []row, over map[string]bool, err error) {
-	found, err := s.pool.Query(ctx, `SELECT `+columns+` FROM `+table+` WHERE `+where, args...)
-	if err != nil {
-		return nil, nil, err
-	}
-	if all, err = pgx.CollectRows(found, scan); err != nil {
-		return nil, nil, err
-	}
-	var ids, links []string
-	for _, p := range all {
-		if links = append(links, p.link); p.demo != nil {
-			ids = append(ids, *p.demo)
+	var apps map[string][]demos.OwnedApp
+	var stands map[string]demos.Stand
+	if err = pgx.BeginTxFunc(ctx, s.pool, oneMoment, func(tx pgx.Tx) error {
+		found, err := tx.Query(ctx, `SELECT `+columns+` FROM `+table+` WHERE `+where, args...)
+		if err != nil {
+			return err
 		}
-	}
-	apps, err := s.demos.AppsOf(ctx, links)
-	if err != nil {
-		return nil, nil, err
-	}
-	stands, err := s.demos.StandOf(ctx, ids)
-	if err != nil {
+		if all, err = pgx.CollectRows(found, scan); err != nil {
+			return err
+		}
+		var ids, links []string
+		for _, p := range all {
+			if links = append(links, p.link); p.demo != nil {
+				ids = append(ids, *p.demo)
+			}
+		}
+		if apps, err = s.demos.AppsOf(ctx, tx, links); err != nil {
+			return err
+		}
+		stands, err = s.demos.StandOf(ctx, tx, ids)
+		return err
+	}); err != nil {
 		return nil, nil, err
 	}
 	over = map[string]bool{}
