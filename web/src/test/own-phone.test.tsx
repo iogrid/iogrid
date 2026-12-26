@@ -253,6 +253,7 @@ describe("the page of a phone", () => {
     begins();
     await show();
     await later(ms);
+    expect(screen.queryByText(/is being saved/) === null, "nobody knows that of a Mac that has gone").toBe(ms === 0);
     expect(screen.getByRole("button", { name: button })).toHaveAccessibleDescription(
       `We wait for the Mac at the longest until ${clock(until)}. If you open the phone now, everything that the Mac has not saved yet is lost.`,
     );

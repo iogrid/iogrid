@@ -186,11 +186,16 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       );
     case "saves": {
       const at = phone?.data && when(phone.data.saved_at);
+      const lost = phone?.last?.reason === "device_lost";
       return (
         <FullStage of="wait">
           <Cover app={name} title={<FocusedHeading className={NAME}>{name}</FocusedHeading>}>
-            <Waiting happens="What you did last is being saved. Then your phone opens by itself." held={held} late={false} />
-            {(stage.long || phone?.last?.reason === "device_lost") && (
+            <Waiting
+              happens={lost ? "We lost contact with the Mac that had your phone. If it comes back, it saves what you did last." : "What you did last is being saved. Then your phone opens by itself."}
+              held={held}
+              late={false}
+            />
+            {(stage.long || lost) && (
               <div className="mt-auto pt-6">
                 <p id="now" className="text-balance text-center text-sm text-muted-foreground">
                   {phone?.saves_until && `We wait for the Mac at the longest until ${clock(phone.saves_until)}. `}
