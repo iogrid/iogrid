@@ -12,7 +12,7 @@ const NO_LIMIT =
  */
 export const BEFORE = {
   connection: NO_LIMIT,
-  // /onboard
+  // /macs/new
   macNeeds: `An Apple chip, macOS ${macos} or newer, ${memory} GB of memory and ${withXcode.free} GB of free space; ${withoutXcode.free} GB if Xcode is not on it. A smaller Mac earns nothing today.`,
   macDisk: `It keeps ${withXcode.taken} GB of the disk for good, up to ${withoutXcode.taken} GB if Xcode is not on the Mac.`,
   macTools:

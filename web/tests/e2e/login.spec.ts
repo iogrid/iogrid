@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * E2E — unauthenticated /account renders the magic-link sign-in form.
+ * E2E — /in has the form for a sign-in link.
  *
  * Why a real browser test (not a route-module assertion):
  *   - Catches NextAuth provider mis-config at boot (`/account` would
@@ -14,26 +14,26 @@ import { test, expect } from "@playwright/test";
  * submission would fail with a connection-refused. Asserting the form
  * is *present and tab-navigable* is the contract this spec owns.
  */
-test.describe("/account — magic-link sign-in surface", () => {
+test.describe("/in, with a link by mail", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/account", { waitUntil: "domcontentloaded" });
+    await page.goto("/in", { waitUntil: "domcontentloaded" });
   });
 
   test("renders sign-in heading + magic-link form (Google gated by config)", async ({
     page,
   }) => {
     await expect(
-      page.getByRole("heading", { name: /sign in to iogrid/i }),
+      page.getByRole("heading", { name: "Sign in" }),
     ).toBeVisible();
 
     // Magic-link form: the always-available auth path — email input + submit.
-    const email = page.getByLabel("Email");
+    const email = page.getByLabel("Your mail address");
     await expect(email).toBeVisible();
     await expect(email).toHaveAttribute("type", "email");
     await expect(email).toBeEditable();
 
     await expect(
-      page.getByRole("button", { name: /send magic link/i }),
+      page.getByRole("button", { name: "Send me the link" }),
     ).toBeVisible();
 
     // Google CTA is gated on a real OAuth client (#653 / #646): when
@@ -65,8 +65,8 @@ test.describe("/account — magic-link sign-in surface", () => {
     // index of each control (it depends on whether Chromium counts the
     // body link, focusable scrollers, etc.) — we assert the contract
     // that matters: the email input is reachable.
-    const email = page.getByLabel("Email");
-    const send = page.getByRole("button", { name: /send magic link/i });
+    const email = page.getByLabel("Your mail address");
+    const send = page.getByRole("button", { name: "Send me the link" });
 
     // Focus from the top of the document.
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
@@ -83,29 +83,29 @@ test.describe("/account — magic-link sign-in surface", () => {
     }
     expect(reachedEmail, "email input must be reachable via Tab").toBe(true);
 
-    // From the email field, one more Tab lands on Send magic link.
+    // From the email field, one more Tab lands on the button.
     await page.keyboard.press("Tab");
     const sendFocused = await send.evaluate(
       (el) => el === document.activeElement,
     );
     expect(
       sendFocused,
-      "Send magic link button must follow the email field in tab order",
+      "the button must follow the email field in tab order",
     ).toBe(true);
   });
 
   test("email input rejects an invalid address (HTML5 validation)", async ({
     page,
   }) => {
-    await page.getByLabel("Email").fill("not-an-email");
+    await page.getByLabel("Your mail address").fill("not-an-email");
     await page
-      .getByRole("button", { name: /send magic link/i })
+      .getByRole("button", { name: "Send me the link" })
       .click({ trial: false });
 
-    // The native form validation prevents submit; the URL stays on /account.
-    await expect(page).toHaveURL(/\/account/);
+    // The native form validation prevents submit; the URL stays.
+    await expect(page).toHaveURL(/\/in$/);
     const validity = await page
-      .getByLabel("Email")
+      .getByLabel("Your mail address")
       .evaluate((el: HTMLInputElement) => el.validity.valid);
     expect(validity).toBe(false);
   });

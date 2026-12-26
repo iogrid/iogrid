@@ -85,7 +85,7 @@ async function scan(page: Page, label: string) {
 }
 
 test.describe("WCAG 2.2 AA — /account surface", () => {
-  test("/account (unauthenticated sign-in panel)", async ({ page }) => {
+  test("/account leads a stranger to the door", async ({ page }) => {
     await page.goto("/account", { waitUntil: "domcontentloaded" });
     await scan(page, "account");
   });
@@ -95,7 +95,7 @@ test.describe("WCAG 2.2 AA — /account surface", () => {
     test(`/account/verify-request (${colorScheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme });
       await page.goto("/account/verify-request", { waitUntil: "domcontentloaded" });
-      await expect(page.getByRole("heading", { name: "Check your mail" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Look in your mail." })).toBeVisible();
       await expect(page.locator("html")).toHaveClass(colorScheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
       await scan(page, `account, check your mail, ${colorScheme}`);
     });

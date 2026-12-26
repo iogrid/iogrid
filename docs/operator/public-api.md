@@ -91,7 +91,13 @@ for such words in the answers.
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+
+`POST /api/v1/ask` and `/tell-me` take a mail address and what its owner wants: an invitation, or one
+mail on the day something opens. Anybody can type any address, so the answer is the same for all, a
+row proves nothing, and nothing is mailed. identity-svc counts: 30 an hour for a caller (the limit
+of the sign-in links), 20 for a mailbox, 500 new ones in all. The operators read the list
+([Closed website](../RUNBOOKS.md#closed-website)).
 
 `POST /api/v1/wallet-proofs` takes the proof that a Ping wallet has signed an ask of ours: at most
 4 KB, 60 for a caller in 10 minutes and 10 for an ask in a minute, on each replica. billing-svc

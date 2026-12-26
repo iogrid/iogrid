@@ -3,12 +3,10 @@
 import * as React from "react";
 
 import { Details, Stepper } from "@/design";
-import { dayOf, FIRST_MINUTES, GRID_PRICE, OWNER_MINUTE, OWNER_PERCENT, OWNER_PHONE, OWNER_SHARE } from "@/content/products";
+import { FIRST_MINUTES, GRID_PRICE, OWNER_MINUTE, OWNER_PHONE, OWNER_SHARE, ownerDay } from "@/content/products";
 
-/** What an owner gets of so many minutes of one phone in one day. */
-const brings = (minutes: number) => (dayOf(minutes) * OWNER_PERCENT) / 100;
-const AN_HOUR = brings(60);
-const ALL_DAY = brings(24 * 60);
+const AN_HOUR = ownerDay(60);
+const ALL_DAY = ownerDay(24 * 60);
 const DOLLARS = Number.parseFloat(GRID_PRICE);
 
 /** How many people a day, and what that comes to by the price list. It begins with one person. */

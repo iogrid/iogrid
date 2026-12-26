@@ -2,6 +2,7 @@
 @import "../styles/design-tokens.css";
 @import "../design/design.css" layer(components);
 @import "../design/mac.css" layer(components);
+@import "../outside/outside.css" layer(components);
 
 /*
  * Tailwind 4 dark variant — bind to a `.dark` class on <html> instead of

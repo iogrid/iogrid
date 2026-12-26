@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero } from "@/components/marketing/page-hero";
+import { Outside } from "@/outside/frame";
+import { Head } from "@/design";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
@@ -48,7 +48,7 @@ const SECTIONS = [
   },
   {
     h: "9. Security",
-    body: "What we do to protect your data stands at iogrid.org/security. You have found a hole? Write to security@iogrid.org.",
+    body: "What we do to protect your data stands at iogrid.org/help. You have found a hole? Write to security@iogrid.org.",
   },
   {
     h: "10. Changes",
@@ -58,11 +58,10 @@ const SECTIONS = [
 
 export default function PrivacyPage() {
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Legal"
+    <Outside>
+      <Head
         title="Privacy notice"
-        subtitle={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${LAST_UPDATED}.`}
+        lead={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${LAST_UPDATED}.`}
       />
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
@@ -80,6 +79,6 @@ export default function PrivacyPage() {
           </dl>
         </div>
       </section>
-    </MarketingShell>
+    </Outside>
   );
 }

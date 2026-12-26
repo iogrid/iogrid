@@ -8,14 +8,18 @@ import robots from "@/app/robots";
 import {
   ASK_FOR_INVITATION,
   GRID_PRICE,
+  GRID_DOLLARS,
   KEEPING_PRICE,
   LINK_PRICE,
+  MAX_DAY,
   MY_PHONES,
   OWNER_MINUTE,
   OWNER_PHONE,
   PHONE_EXAMPLES,
   PRODUCTS,
-  label,
+  SOON_KEYS,
+  ownerDay,
+  phoneDay,
   type Product,
 } from "@/content/products";
 
@@ -29,10 +33,11 @@ import {
  *  - no link to a place where one orders or signs up, and no button; only "My phones"
  *    may be named to somebody who has an invitation;
  *  - its name never without its state, in the same sentence, in the heading
- *    above it or as a badge in the same card.
+ *    above it or as a badge in the same card. "By invitation" may be said once for a whole page:
+ *    these pages are short, and their first screen says it.
  *
  * Work that is off, "not open yet" or "planned", has in addition no key, no
- * discount and no command to copy. Nothing at all is sold by the gigabyte.
+ * discount and no command to copy, only "Tell me when". Nothing at all is sold by the gigabyte.
  *
  * Nor may a page claim a protection that nobody has built or measured: whoever
  * wants to write one of these words shows the file that does it (docs/SECURITY.md).
@@ -86,7 +91,7 @@ const NO_OFFER =
 const STATE =
   /\b(?:planned|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;
 const ONLY_STATE = /(?:^|[,(]\s?)(?:planned|not (?:available |open )?yet)\)?\.?$/i;
-const INVITED = /\bby invitation\b|\binvited\b/i;
+const INVITED = /\bby invitation\b|\binvited\b|\bfor an invitation\b/i;
 const ONLY_INVITED = /(?:^|[,(]\s?)by invitation\)?\.?$/i;
 const byInvitation = (k: Key) => product(k).state === "by invitation";
 
@@ -134,7 +139,7 @@ const BEING_PAID = [
   /\bpays? (?:you|providers?)\b|\bpay(?:s|ing)?[\s-]?outs?\b|\b(?:is|are|remains?) payable\b/i,
   /(?:\bgoes?\b|\bflows?\b|\bsent\b|%)[^.]*\bto providers\b|\bworth \$|\$\d\S* (?:a|per|\/) month in \$GRID/i,
 ];
-const ON_A_TEST_NETWORK = /\btest network\b/i;
+const ON_A_TEST_NETWORK = /\btest (?:network|money)\b/i;
 /** Real money, or a day on which it comes. */
 const MORE_THAN_THAT =
   /[$€£]\s?\d|\b(?:cash|bank|dollars?|euros?|USDC?|EUR|daily|weekly|monthly|every)\b/i;
@@ -142,7 +147,7 @@ const MORE_THAN_THAT =
 /** Whoever speaks of earning, or names a number of GRID, says where, and what it is worth. */
 const SO_MUCH_GRID = /\d \$?GRID\b/i;
 const EARNING = /\bearnings\b|\bearn(?:s|ed|ing)?\b(?! (?:the trust|trust|a per-destination ban))/i;
-const NO_VALUE = /\b(?:no|without) value\b/i;
+const NO_VALUE = /\b(?:no|without) value\b|\bnot real money yet\b/i;
 
 /** What was true until builds, buying $GRID and paying the owners were there. */
 const OUTDATED = [
@@ -225,9 +230,15 @@ interface Finding {
   why: string;
 }
 
-function findings(body: Element, route = ""): Finding[] {
+/** These speak of the phones from their first line to the last. */
+const ABOUT_PHONES = ["/prices", "/help"];
+/** Buttons that order nothing: they show something on the page, or leave an address for the day it opens. */
+const ORDERS_NOTHING = /^(?:Watch one open|Less|More)\b|\bTell me when$/;
+
+/** `invited`: the page says that it is by invitation. */
+function findings(body: Element, route = "", invited = false): Finding[] {
   const out: Finding[] = [];
-  const ownPage = KEYS.filter((k) => product(k).page === route);
+  const ownPage = KEYS.filter((k) => product(k).page === route || (k === "phones" && ABOUT_PHONES.includes(route)));
 
   for (const { el, text } of blocks(body)) {
     for (const sentence of sentences(text)) {
@@ -235,7 +246,7 @@ function findings(body: Element, route = ""): Finding[] {
 
       const named = clauses(sentence)
         .flatMap((c) =>
-          mentions(c).filter((k) => !(byInvitation(k) ? INVITED : STATE).test(c)),
+          mentions(c).filter((k) => !(byInvitation(k) ? invited || INVITED.test(c) : STATE.test(c))),
         )
         .filter((k) => notOnSale(k) && !stateIsAround(el, k));
       if (named.length) {
@@ -273,6 +284,7 @@ function findings(body: Element, route = ""): Finding[] {
         : ([text, inMenu ? "" : textOf(cardOf(el))].map(mentions).find((m) => m.length) ?? []);
     if (!about.some(notOnSale)) continue;
     const href = el.getAttribute("href");
+    if (href === null && ORDERS_NOTHING.test(text)) continue;
     if (href === null) {
       out.push({ text, why: `a <${el.localName}> for ${about.join(" and ")}` });
     } else if (!isHarmless(href, route) && !isMyPhones(href, text, about)) {
@@ -346,7 +358,29 @@ function isOurPrice(sentence: string, about: Key[]): boolean {
     (left, ours) => left.replace(ours, ""),
     sentence,
   );
-  return rest !== sentence && !isPrice(rest);
+  return (rest !== sentence && !isPrice(rest)) || hasOnlyOurNumbers(sentence);
+}
+
+/** Every number of money that a page may name, whatever words stand around it: in GRID, in dollars, in cents. */
+const OUR_NUMBERS = new Set([
+  phoneDay(2) - phoneDay(1), // a minute, and below what it is after the first 20
+  Number((phoneDay(30) - phoneDay(29)).toFixed(4)),
+  4, // cents a minute
+  0.1, // what a phone keeps, a day
+  GRID_DOLLARS,
+  ...[60, 24 * 60].flatMap((minutes) => [phoneDay(minutes), ownerDay(minutes)]),
+  Math.round(phoneDay(60) * 30), // a month
+  Math.round(phoneDay(60) * 30 * GRID_DOLLARS),
+  0.43, // a minute for the owner, 0.425
+]);
+const MONEY_NUMBER =
+  /[$€£]\s?(\d[\d.,]*)|(\d[\d.,]*)\s*(?:[$€£]|(?:USDC?|EUR|GBP|OMR|dollars?|euros?|cents?|\$?GRID)\b)|(\d[\d.,]*)\s+(?:an?|per|(?:for )?each)\s+(?:started )?(?:minute|hour|day|month)\b/gi;
+function hasOnlyOurNumbers(sentence: string): boolean {
+  if (CHEAPER.test(sentence)) return false;
+  const numbers = [...sentence.replace(/\b1 GRID stands for\b/, "").matchAll(MONEY_NUMBER)].map((m) =>
+    Number((m[1] ?? m[2] ?? m[3]).replace(/[.,]+$/, "")),
+  );
+  return numbers.length > 0 && numbers.every((n) => OUR_NUMBERS.has(n));
 }
 
 // --------------------------------------------------------- where links may go
@@ -367,7 +401,7 @@ const ORDER_AREAS = [
 /** Links next to work that is not on sale lead to public pages, to GitHub or to us. */
 function isHarmless(href: string, route: string): boolean {
   const url = new URL(href, `https://iogrid.org${route}`);
-  if (url.hostname === "github.com" || href === ASK_FOR_INVITATION) return true;
+  if (url.hostname === "github.com" || href === ASK_FOR_INVITATION || href === "mailto:security@iogrid.org") return true;
   if (url.origin !== "https://iogrid.org") return false;
   const target = url.pathname.replace(/(.)\/$/, "$1");
   return (
@@ -402,10 +436,13 @@ const files = (root: string, name: RegExp) =>
     .sort()
     .map((f) => ({ name: f, file: path.join(root, f) }));
 
-const PAGES = files(APP, /(?:^|\/)page\.[jt]sx?$/).map(({ name, file }) => ({
-  file,
-  route: `/${name}`.replace(/\/\([^)]*\)/g, "").replace(/\/page\.\w+$/, "") || "/",
-}));
+const PAGES = files(APP, /(?:^|\/)page\.[jt]sx?$/)
+  .map(({ name, file }) => ({
+    file,
+    route: `/${name}`.replace(/\/\([^)]*\)/g, "").replace(/\/page\.\w+$/, "") || "/",
+  }))
+  // One file, and a page for each thing that is not open yet.
+  .flatMap((page) => (page.route === "/soon/[what]" ? SOON_KEYS.map((k) => ({ ...page, route: `/soon/${k}` })) : [page]));
 const PUBLIC = PAGES.filter(({ file }) => !isBehindSignIn(path.dirname(file)));
 /** What a provider sees after signing in, before the numbers arrive. */
 const SIGNED_IN = PAGES.filter(
@@ -439,6 +476,7 @@ async function render(file: string, route: string): Promise<Element[]> {
   const params = Object.fromEntries(
     [...route.matchAll(/\[(\w+)\]/g)].map((m) => [m[1], "x"]),
   );
+  if (route.startsWith("/soon/")) params.what = route.slice("/soon/".length);
   const props = { params: Promise.resolve(params), searchParams: Promise.resolve({}) };
   const Page = mod.default;
   let html = "";
@@ -462,8 +500,9 @@ function expectHonest(where: string, bodies: Element[]) {
   // The privacy policy names all that we may store, also for what is planned.
   const promises =
     where === "/privacy" ? [] : [...bodies.flatMap(emptyPromises), ...silentAboutGrid(bodies)];
+  const invited = bodies.some((b) => INVITED.test(textOf(b)));
   expect(
-    [...bodies.flatMap((b) => findings(b, where)), ...promises, ...bodies.flatMap(outdated)],
+    [...bodies.flatMap((b) => findings(b, where, invited)), ...promises, ...bodies.flatMap(outdated)],
     where,
   ).toEqual([]);
 }
@@ -475,6 +514,7 @@ describe("work that cannot be ordered is not sold", () => {
   it.each(PUBLIC)("on $route", async ({ file, route }) => {
     for (const switches of ["", "true"]) {
       vi.stubEnv("IOGRID_PROGRAM_HAS_SWITCHES", switches);
+      vi.stubEnv("IOGRID_PRIVATE_BETA", switches); // closed and open
       expectHonest(route, await render(file, route));
     }
     vi.unstubAllEnvs();
@@ -501,26 +541,28 @@ describe("work that cannot be ordered is not sold", () => {
   });
 
   it.each([...PUBLIC, ...SIGNED_IN])("and $route never names the low price of a phone without that of a link", async ({ file, route }) => {
-    for (const { textContent: text } of await render(file, route)) {
+    const all = await render(file, route);
+    for (const { textContent: text } of all) {
       if (/\b0\.0(?:1|085) GRID/.test(text ?? "")) expect(text).toMatch(/when others open it by a link, always 0\.(?:5|425) GRID a minute/i);
     }
+    const page = all.map((body) => body.textContent).join(" ");
+    if (/\b0\.01\b/.test(page)) expect(page).toMatch(/when (?:others open|you show)[^.]*?(?:always|each minute brings) 0\.(?:5|425|43)\b/i);
   }, 60_000);
 
-  it("and the price page says which minutes of a phone one pays", async () => {
-    const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
+  it("and the price page says which minutes one pays, what a day is, the most that it costs, and what a paused phone costs", async () => {
+    const { file, route } = PUBLIC.find((page) => page.route === "/prices")!;
     const [body] = await render(file, route);
-    expect(body.textContent).toContain("Each started minute from the moment your phone is there until you press Pause");
-    expect(body.textContent).toContain("Its start costs nothing.");
-  }, 60_000);
-
-  it("and the price page says what a day is, what a day costs, and that saved data costs while a phone is paused", async () => {
-    const { file, route } = PUBLIC.find((page) => page.route === "/pricing")!;
-    const [body] = await render(file, route);
-    for (const part of PRODUCTS.phones.price.split("; ")) expect(body.textContent).toContain(part);
-    expect(body.textContent).toContain("With the first minute that you pay for it, and it lasts 24 hours.");
-    expect(body.textContent).toContain(PHONE_EXAMPLES);
-    expect(body.textContent).toContain(`cost nothing while it is paused. What is saved in it costs ${KEEPING_PRICE}, open or paused.`);
-    expect(body.textContent).toContain("Nothing is deleted: the phone and what is saved in it stay for at least 30 days");
+    for (const part of [
+      "0.5 GRID for each of the first 20 minutes of its day, then 0.01.",
+      "Its start costs nothing. You pay from the minute it is there until you press Pause.",
+      "Its day lasts 24 hours, from the first minute that you pay.",
+      `Never more than ${MAX_DAY} GRID a day.`,
+      "What it keeps costs 0.1 GRID a day for each GB, open or paused.",
+      "When your GRID are used up, it is kept at least 30 days for nothing.",
+      "When you show your app to othersAlways 0.5 GRID for each minute they use.",
+    ]) {
+      expect(body.textContent).toContain(part);
+    }
   }, 60_000);
 
   it("nor promised to a provider in the README, which has our prices and states", () => {
@@ -545,16 +587,19 @@ describe("work that cannot be ordered is not sold", () => {
     expect(text.split("\n").filter((line) => NOT_BUILT.test(line))).toEqual([]);
   });
 
-  it.each(OFF)("and the page of %s says that nobody can use it, and what one can use", async (k) => {
-    const p = product(k);
-    const { file, route } = PUBLIC.find((page) => page.route === p.page)!;
+  it.each(SOON_KEYS)("and the page of %s says that nobody can use it, and offers one mail on the day it opens", async (key) => {
+    const { file, route } = PUBLIC.find((page) => page.route === `/soon/${key}`)!;
     const [body] = await render(file, route);
-    const main = body.querySelector("main") ?? body;
-    expect(main.textContent).toContain(label(p));
-    expect(main.textContent).toContain("Not available yet. You cannot order it today.");
-    expect([...main.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toContain(PRODUCTS.phones.page);
-    expect(main.querySelectorAll("button,form,input,pre")).toHaveLength(0);
+    const main = body.querySelector("main")!;
+    expect(main.querySelector("h1")!.textContent).toMatch(/ not open yet\.$/);
+    expect([...main.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Tell me when"]);
+    expect(main.querySelectorAll("a,pre")).toHaveLength(0);
+    expect(main.textContent!.replace("8 GB of memory", "")).not.toMatch(/\d/); // no price and no day
   }, 60_000);
+
+  it("and each kind of work that is off has such a page", () => {
+    expect(OFF.map((k) => product(k).page)).toEqual(["/soon/home", "/soon/box", "/soon/gpu"]);
+  });
 
   it.each(SIGNED_IN)("nor promised to a provider on $route", async ({ file, route }) => {
     expect((await render(file, route)).flatMap(emptyPromises), route).toEqual([]);
@@ -602,6 +647,8 @@ describe("the rules themselves", () => {
     "<table><tr><td>iOS builds</td><td>Planned</td></tr></table>",
     "<h3>Containers</h3><p>By invitation</p>",
     "<p>Half the price of any other Mac CI, by invitation.</p>",
+    "<p>A phone in your browser, by invitation: 0.3 GRID a minute.</p>",
+    "<p>A phone in your browser, by invitation: 0.5 GRID a minute, 9 dollars a month.</p>",
     "<p>Your app on a phone in your browser.</p>",
     "<h3>Phones in the browser (by invitation)</h3><a href='/customer/phones'>Start</a>",
     "<h3>Phones in the browser (by invitation)</h3><p>0.4 GRID per started minute</p>",
@@ -628,11 +675,11 @@ describe("the rules themselves", () => {
   it("find an order link anywhere on the page of work that is not on sale", () => {
     const html = "<main><p><a href='/customer'>Start</a></p></main>";
     for (const k of KEYS) expect(found(html, product(k).page), k).not.toEqual([]);
-    expect(found(html, "/about")).toEqual([]);
+    expect(found(html, "/terms")).toEqual([]);
   });
 
   it.each([
-    "<h3>Residential proxy</h3><p>Not open yet</p><a href='/proxy'>Residential proxy: our plan</a>",
+    "<h3>Residential proxy</h3><p>Not open yet</p><a href='/soon/home'>Residential proxy: our plan</a>",
     "<p>A residential proxy is built and not open yet.</p>",
     "<p>Owners share their bandwidth.</p>",
     `<h3>Phones in the browser (by invitation)</h3><p>${PRODUCTS.phones.price}.</p>`,
@@ -643,7 +690,7 @@ describe("the rules themselves", () => {
     "<h3>iOS builds, by invitation</h3><p>1 GRID costs 0.08 US dollars.</p>",
     "<p>0.425 GRID for each minute of an iOS build, by invitation.</p>",
     "<h3>What we plan</h3><p>A container runs on an idle PC.</p>",
-    "<h3>Containers</h3><p>Planned</p><a href='/compute'>Containers: our plan</a>",
+    "<h3>Containers</h3><p>Planned</p><a href='/soon/box'>Containers: our plan</a>",
     "<p>Bright Data asks for $5–20/GB.</p>",
     "<p>No more than 10 requests/second.</p>",
   ])("leave %s alone", (html) => {

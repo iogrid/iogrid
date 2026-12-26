@@ -4,7 +4,8 @@ import type { Route } from "next";
 
 import { ButtonLink, Details, Foot, Head, MacDrawing, PLACES, Row, Rows, Section } from "@/design";
 import { BEFORE } from "@/content/before-switches";
-import { ASK_FOR_INVITATION, MAC_NEEDS } from "@/content/products";
+import { MAC_NEEDS } from "@/content/products";
+import { ask } from "@/lib/door";
 import { Gives } from "./gives";
 
 /** The ways that lead to a Mac in the account: which Mac, what it would bring, and the program. */
@@ -79,7 +80,7 @@ function Go({ signedIn, closed, word = "Connect my Mac" }: Omit<Visitor, "switch
   }
   return (
     <>
-      <ButtonLink className="wide-m" href={ASK_FOR_INVITATION} plain>
+      <ButtonLink className="wide-m" href={ask("mac")}>
         Ask for an invitation
       </ButtonLink>
       <ButtonLink look="word" href={NEW.get}>

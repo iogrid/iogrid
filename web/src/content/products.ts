@@ -38,8 +38,14 @@ export const OWNER_PERCENT = 85;
 
 const MINUTE_PRICE = `${MINUTE_GRID} GRID per started minute`;
 /** One number for so many minutes of a day, without what a computer adds to it. */
-export const dayOf = (minutes: number) =>
-  Number((FIRST_MINUTES * MINUTE_GRID + (minutes - FIRST_MINUTES) * LOW_MINUTE_GRID).toFixed(4));
+export const phoneDay = (minutes: number) =>
+  Number(
+    (Math.min(minutes, FIRST_MINUTES) * MINUTE_GRID + Math.max(minutes - FIRST_MINUTES, 0) * LOW_MINUTE_GRID).toFixed(4),
+  );
+/** What the owner of the Mac gets of it. */
+export const ownerDay = (minutes: number) => Number(((phoneDay(minutes) * OWNER_PERCENT) / 100).toFixed(2));
+/** The most that one day of a phone can cost. */
+export const MAX_DAY = phoneDay(24 * 60);
 /** Belongs to each price of a phone that gets cheaper, so that no page can leave it out. */
 const byLink = (grid: string) => `; when others open it by a link, always ${grid} a minute`;
 const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFixed(4))} GRID`;
@@ -47,7 +53,7 @@ const ownerOf = (grid: number) => `${Number(((grid * OWNER_PERCENT) / 100).toFix
 export const PRODUCTS = {
   phones: {
     name: "Phones in the browser",
-    page: "/customers",
+    page: "/",
     summary:
       "Your Android app, or your iPhone app made for the simulator, on a phone that you use in your browser. The phone stays until you delete it.",
     state: "by invitation",
@@ -55,7 +61,7 @@ export const PRODUCTS = {
   },
   iosBuild: {
     name: "iOS builds",
-    page: "/ios-build",
+    page: "/today",
     summary:
       "Your Xcode project is built on a real Mac with an Apple chip, in a virtual machine of its own, and you download the finished app.",
     state: "by invitation",
@@ -63,7 +69,7 @@ export const PRODUCTS = {
   },
   proxy: {
     name: "Residential proxy",
-    page: "/proxy",
+    page: "/soon/home",
     summary:
       "Not open yet: your requests leave through the internet connections of people who share theirs.",
     state: "not open yet",
@@ -71,14 +77,14 @@ export const PRODUCTS = {
   },
   containers: {
     name: "Containers",
-    page: "/compute",
+    page: "/soon/box",
     summary: "Planned: your containers run on idle home PCs and Macs.",
     state: "planned",
     follow: "issues/864",
   },
   gpu: {
     name: "GPU jobs",
-    page: "/gpu",
+    page: "/soon/gpu",
     summary: "Planned: your jobs run on idle graphics cards.",
     state: "planned",
     follow: "issues/864",
@@ -88,13 +94,14 @@ export const PRODUCTS = {
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
 /** What 1 GRID costs (billing-svc has it). */
-export const GRID_PRICE = "0.08 US dollars";
+export const GRID_DOLLARS = 0.08;
+export const GRID_PRICE = `${GRID_DOLLARS} US dollars`;
 /** What the saved data of a phone costs, open or paused. All of it is ours. */
 export const KEEPING_PRICE = "0.1 GRID a day for each started GB";
 /** Without tokens for it, what is saved in a phone stays at least so many days (ADR 0008, section 3). */
 export const KEPT_DAYS = 30;
 /** The price of a phone in examples. */
-export const PHONE_EXAMPLES = `One hour a day is ${dayOf(60)} GRID a day, and a phone that is never closed is ${dayOf(24 * 60)} GRID a day; when others open it by a link, each hour is ${60 * MINUTE_GRID} GRID.`;
+export const PHONE_EXAMPLES = `One hour a day is ${phoneDay(60)} GRID a day, and a phone that is never closed is ${phoneDay(24 * 60)} GRID a day; when others open it by a link, each hour is ${60 * MINUTE_GRID} GRID.`;
 /** Why a phone lasts longer than a build for the same tokens. */
 export const PHONE_IS_CHEAPER = `After the first ${FIRST_MINUTES} minutes of its day, a phone of “My phones” costs only ${LOW_MINUTE_GRID} GRID a minute.`;
 /** Where only a link is spoken of. */
@@ -108,6 +115,8 @@ export const OWNER_PHONE = `${OWNER_MINUTE} a minute for the first ${FIRST_MINUT
 
 /** Stands wherever a page speaks of $GRID that is paid or bought. */
 export const TEST_NETWORK = "ioGrid runs on a test network, and its $GRID has no value.";
+/** The same on the new pages. */
+export const TEST_MONEY = "Today it is test money: it pays here, and is not real money yet.";
 /** The one kind of work that is paid out; shared bandwidth is only recorded (ADR 0009). */
 export const OWNERS_ARE_PAID = `The owner of a Mac gets ${OWNER_SHARE} of what a customer pays for a build on it, in $GRID on a test network, without value.`;
 /** Who can use it today. */
@@ -116,6 +125,67 @@ export const CLOSED = "ioGrid is closed: who is invited signs in.";
 export const ASK_FOR_INVITATION = "https://manassa.om/#contact";
 /** Where a customer with an invitation makes and opens his phones. */
 export const MY_PHONES = "/phones";
+
+/**
+ * What nobody can use yet, as /soon/… and the list of what is not open yet say it: without a price
+ * and without a day. identity-svc knows the same words for "Tell me when".
+ */
+export const SOON = {
+  vpn: {
+    name: "VPN",
+    what: "Websites see a home somewhere else, not you.",
+    closed: "The VPN is not open yet.",
+    opens: "the VPN opens",
+    more: [
+      ["Through a home, not a data centre", "Your phone or computer leaves the internet somewhere else."],
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+  small: {
+    name: "Work for small Macs",
+    what: "A Mac with 8 GB of memory gets work by sharing a little of its internet.",
+    closed: "Work for small Macs is not open yet.",
+    opens: "there is work for small Macs",
+    more: [
+      ["You switch it on yourself when it opens", "Until then a small Mac shares nothing and gets nothing."],
+      ["Connect it today", "It costs you nothing."],
+      ["No date yet", "We say it when we know it."],
+    ],
+  },
+  box: {
+    name: "Containers",
+    what: "Your own server programs, day and night, on other people’s Macs.",
+    closed: "Containers are not open yet.",
+    opens: "containers open",
+    more: [
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+  gpu: {
+    name: "Graphics power",
+    what: "The graphics chip of a Mac, for heavy work.",
+    closed: "Graphics power is not open yet.",
+    opens: "graphics power opens",
+    more: [
+      ["From the same balance", "One balance pays for all of ioGrid."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+  home: {
+    name: "Internet for companies",
+    what: "See a website as a home sees it.",
+    closed: "Internet for companies is not open yet.",
+    opens: "internet for companies opens",
+    more: [
+      ["Only through homes that said yes", "An owner switches it on himself, and can switch it off."],
+      ["No price and no date yet", "We say both when we know them."],
+    ],
+  },
+} as const;
+export type SoonKey = keyof typeof SOON;
+export const SOON_KEYS = Object.keys(SOON) as SoonKey[];
 
 /**
  * What a Mac needs to build apps and to run phones for customers, in GB. The program has

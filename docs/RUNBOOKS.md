@@ -599,7 +599,7 @@ kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-k
 shred -u google-client-id google-client-secret client_secret_*.json "$key"
 ```
 
-The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/in` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
 
 **On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
 
@@ -650,14 +650,14 @@ env:
 
 and in its network policy the way out to the pods of that service. The comparison of section 6 then names this rule as not in the table: that line is right and stays.
 
-- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/account` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
+- **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/in` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
 - **Try it without a mail:** ask for a code for an address that is not invited, while the installation is closed. `We sent a code to …` says that the service is there and knows this pod: it was asked before the answer. `This does not work just now` says that it does not, and the log of `identity-svc` has the reason in the line `a call failed`: `401` is the token, `no answer` the network policy or the address.
 - **A person says that no code comes.** The page tells everybody the same. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
 - **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
 
 ### Closed website
 
-With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages and `/beta`.
+With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages, and can ask for an invitation at `/ask`.
 
 ```bash
 invited() { kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc invited "$@"; }
@@ -666,6 +666,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
+- **Who has asked.** The page `Who asked` of the console (`admin`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays.
 - **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
@@ -1150,7 +1151,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `BUILD_GATEWAY_PUBLIC_BASE_URL` | build-gateway | This service as an Android phone reaches it, `https://<host>` and nothing more: the browser of the phone fetches the app from there. It has to be the same as `IOGRID_BUILD_URL` of `web`, or the page takes no address. Default `https://build.iogrid.org`. |
 | `IOGRID_INSTALL_APP_URL` | web | Where one gets the app that opens an install link, an `https` address without a login. While it is empty the page behind a link says that this app is not out yet. Default empty. |
 | `IOGRID_PROGRAM_HAS_SWITCHES` | web | `true` once `https://releases.iogrid.org/latest/` has version 0.1.7 of the program or a newer one, and not before: the pages and the terms for owners then say that the connection of a machine carries nobody's traffic until its owner switches that on, and "Your machines" asks owners of an older program to update once. Default empty: they say what is so without that switch (`web/src/content/before-switches.ts`). Set it before `IOGRID_MAC_DOWNLOAD_URL`. |
-| `IOGRID_MAC_DOWNLOAD_URL` | web | The installer for a Mac that `/onboard` and `/install` offer, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid.pkg`. Set it only after `mac-release.yml` has published a package with Apple's signature ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)): macOS refuses any other. Default empty: only the command. |
+| `IOGRID_MAC_DOWNLOAD_URL` | web | The installer for a Mac that `/macs/new/get` and `/install` offer, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid.pkg`. Set it only after `mac-release.yml` has published a package with Apple's signature ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)): macOS refuses any other. Default empty: only the command. |
 | `IOGRID_INSTALL_APP_ID` | web | The same app as Apple names it, `<prefix of ten characters>.<bundle identifier>`. With it `/.well-known/apple-app-site-association` says that iOS opens `/install/b` and `/install/i` in that app. It takes a while: Apple keeps a copy of this file for up to a day, and an iPhone asks for that copy when it installs or updates the app and about once a week. Default empty: no such entry. **Set it first, and `IOGRID_INSTALL_APP_URL` a day later:** without it the link opens the page again, and not the app that somebody has just got. |
 | `BUILD_GATEWAY_URL` | gateway-bff | Where it asks for such a link for people who are signed in. Default `http://build-gateway:8080`. |
 | `WORKLOADS_SVC_BUILDS_PER_MAC` | workloads-svc | Builds on one Mac at a time, for the iPhone and Android together: 1 (default) or 2. With 2 a Mac gets a second one only if its owner allows two (`ios_max_builds = 2`) and its memory carries both: with 16 GB a demo of an Android app beside a build for the iPhone, two for the iPhone only with 24 GB. |

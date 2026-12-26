@@ -8,6 +8,7 @@ import { Button, ButtonLink, Choice, Choices, Details, Foot, Head, PLACES, Secti
 import { BEFORE } from "@/content/before-switches";
 import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
+import { door } from "@/lib/door";
 import { installCommand, type Installation, SYSTEMS, type SystemId } from "@/lib/pairing";
 import { clock } from "@/lib/phones";
 import type { PairingToken } from "@/lib/types";
@@ -17,7 +18,7 @@ import { Conditions } from "./conditions";
 import { CopyLine } from "./parts";
 
 /** The sign-in page, which leads back here. */
-const SIGN_IN = "/account?callbackUrl=%2Fmacs%2Fnew%2Fget" as Route;
+const SIGN_IN = door("/macs/new/get") as Route;
 
 export interface GetProps {
   initialSystem: SystemId;

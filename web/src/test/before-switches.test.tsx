@@ -13,7 +13,6 @@ import TermsPage from "@/app/terms/page";
 type Shell = { children: ReactNode };
 vi.mock("@/components/layout/frame", () => ({ Page: ({ children }: Shell) => <>{children}</> }));
 vi.mock("@/lib/signed-in", () => ({ signedIn: async () => ({ email: "person@example.com" }) }));
-vi.mock("@/components/marketing/marketing-shell", () => ({ MarketingShell: ({ children }: Shell) => <>{children}</> }));
 vi.mock("@/components/macs/macs", () => ({ Macs: ({ switches }: { switches: boolean }) => <p>my Macs: {String(switches)}</p> }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 

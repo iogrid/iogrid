@@ -18,6 +18,7 @@ import {
 } from "@/content/products";
 import { Button, ButtonLink, Details, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
+import { door, MY } from "@/lib/door";
 import { stillOn } from "@/lib/running";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
@@ -39,7 +40,7 @@ import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 const DASHBOARD = "/api/v1/provide/dashboard";
 
 /** The sign-in page, which leads back here. */
-const SIGN_IN = "/account?callbackUrl=%2Fconnect" as Route;
+const SIGN_IN = door("/connect") as Route;
 /** A browser that has not left the page by then does not leave it any more. */
 const LEAVES_MS = 10_000;
 
@@ -174,7 +175,7 @@ function SignInFirst({ mac }: { mac: ThisMac }) {
         <ButtonLink href={SIGN_IN}>Sign in</ButtonLink>
       </div>
       <p className="small soft mt-5">
-        ioGrid is open to people whom we have invited. <Link href="/beta">Ask for an invitation</Link>
+        ioGrid is open to people whom we have invited. <Link href="/ask?for=mac">Ask for an invitation</Link>
       </p>
     </Head>
   );
@@ -574,7 +575,7 @@ function Status({ watch: { machine, end, failing } }: { watch: MachineWatch }) {
   if (end === "signed-out") {
     return (
       <p>
-        You were signed out, so this page cannot look for the Mac. <Link href={"/account?callbackUrl=%2Fmacs" as Route}>Sign in again</Link>
+        You were signed out, so this page cannot look for the Mac. <Link href={door(MY.macs) as Route}>Sign in again</Link>
       </p>
     );
   }

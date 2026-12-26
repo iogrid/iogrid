@@ -254,7 +254,7 @@ describe("home", () => {
     vi.stubGlobal("location", { ...window.location, pathname: "/home", search: "?workspace=w", assign: go });
     vi.spyOn(api, "browserApi").mockReturnValue({ get: async () => Promise.reject(new ApiError(401, "unauthenticated", "")) } as unknown as ApiClient);
     await passes(20_000);
-    expect(go).toHaveBeenCalledWith("/account?callbackUrl=%2Fhome%3Fworkspace%3Dw&error=SignedOut");
+    expect(go).toHaveBeenCalledWith("/in?to=%2Fhome%3Fworkspace%3Dw&error=SignedOut");
     expect(document.body).not.toHaveTextContent(/178|\b0 GRID/);
     vi.unstubAllGlobals();
   });

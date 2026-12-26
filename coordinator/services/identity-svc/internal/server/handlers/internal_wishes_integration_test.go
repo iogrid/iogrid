@@ -1,0 +1,139 @@
+//go:build integration
+
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+)
+
+// What strangers leave, what they hear, and what an operator does with it.
+func TestWishes(t *testing.T) {
+	const token = "the-service-token"
+	const ann, eve = "ann@example.org", "eve@example.org"
+	svc, _, sender := newCallers(t)
+	svc.MagicLinkPerIPPerHour = 1000
+	svc.InvitedOnly = true
+	if _, _, err := svc.Invite(context.Background(), ann); err != nil {
+		t.Fatal(err)
+	}
+	api := New(svc, svc.Store, nil)
+	r := chi.NewRouter()
+	r.Post("/wishes", api.InternalWish(token, nil))
+	r.Get("/wishes", api.InternalWishes(token, nil))
+	r.Post("/wishes/invite", api.InternalInvite(token, nil))
+	r.Post("/wishes/forget", api.InternalForgetWishes(token, nil))
+	from := "203.0.113.7"
+	step := func(what, method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", from)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("%s: %d %s, want %d", what, w.Code, w.Body, want)
+		}
+		return w.Body.String()
+	}
+	wish := func(mail, what, wants string) string {
+		return fmt.Sprintf(`{"mail":%q,"what":%q,"wants":%q}`, mail, what, wants)
+	}
+	list := func() (rows []string, all int) {
+		t.Helper()
+		var got struct {
+			Wishes []store.Wish
+			All    int
+		}
+		if err := json.Unmarshal([]byte(step("the list", "GET", "/wishes", "", 200)), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range got.Wishes {
+			rows = append(rows, strings.TrimSpace(fmt.Sprint(w.Address, " ", w.What, " ", w.Wants, " ", w.Invited)))
+		}
+		return rows, got.All
+	}
+	is := func(what string, want ...string) {
+		t.Helper()
+		if got, all := list(); strings.Join(got, "; ") != strings.Join(want, "; ") || all != len(want) {
+			t.Errorf("%s: %d: %q, want %q", what, all, got, want)
+		}
+	}
+
+	is("nobody has asked")
+	for name, body := range map[string]string{
+		"nothing": "", "no address": wish("nobody", "invitation", "phone"), "no wish": wish(eve, "", ""),
+		"an invitation for something else": wish(eve, "invitation", "gold"), "a thing that nobody makes": wish(eve, "gold", ""),
+		"a thing with an answer": wish(eve, "vpn", "phone"), "two addresses": wish("eve@example.org,ann@example.org", "vpn", ""),
+	} {
+		step(name, "POST", "/wishes", body, 400)
+	}
+	is("nothing of it is written down")
+
+	// The guest, the stranger and who asks again hear the same.
+	var first string
+	for i, body := range []string{
+		wish(ann, "vpn", ""), wish(eve, "vpn", ""), wish(eve, "invitation", "phone"), wish("Eve@Example.org", "invitation", "both"),
+		wish(eve, "invitation", ""), // at the door, where nobody asks what for: the last word stays
+	} {
+		answer := step("a wish", "POST", "/wishes", body, 202)
+		if i == 0 {
+			first = answer
+		} else if answer != first {
+			t.Errorf("the answers are not the same: %q, %q", first, answer)
+		}
+	}
+	is("one row for an address and a wish, and who is invited comes last",
+		"eve@example.org vpn  false", "eve@example.org invitation both false", "ann@example.org vpn  true")
+
+	for range 2 {
+		step("an invitation", "POST", "/wishes/invite", `{"mail":"eve@example.org","by":"an operator"}`, 204)
+	}
+	if invited, err := svc.Store.Invited(context.Background(), nil, eve); err != nil || !invited {
+		t.Errorf("she is not on the list: %t, %v", invited, err)
+	}
+	is("now she is invited", "ann@example.org vpn  true", "eve@example.org vpn  true", "eve@example.org invitation both true")
+	step("no address", "POST", "/wishes/invite", `{"mail":"nobody"}`, 400)
+
+	for range 2 {
+		step("forgotten", "POST", "/wishes/forget", `{"mail":"EVE@example.org"}`, 204)
+	}
+	is("only hers are gone", "ann@example.org vpn  true")
+	if invited, _ := svc.Store.Invited(context.Background(), nil, eve); !invited {
+		t.Error("with her wishes her invitation is gone")
+	}
+	svc.Wait()
+	if len(sender.Inbox) != 0 {
+		t.Errorf("mails have left: %+v", sender.Inbox)
+	}
+
+	// The limits: a mailbox, however it is spelled, one caller, and all together.
+	for i := range 20 {
+		step("another spelling", "POST", "/wishes", wish(fmt.Sprintf("bob+%d@example.org", i), "gpu", ""), 202)
+	}
+	step("one spelling too many", "POST", "/wishes", wish("bob+20@example.org", "gpu", ""), 429)
+	step("somebody else", "POST", "/wishes", wish(eve, "gpu", ""), 202)
+	svc.MagicLinkPerIPPerHour = 1
+	from = "203.0.113.8"
+	step("another caller", "POST", "/wishes", wish("a@example.org", "gpu", ""), 202)
+	step("and his second", "POST", "/wishes", wish("b@example.org", "gpu", ""), 429)
+	svc.MagicLinkPerIPPerHour = 1000
+	if _, err := svc.Store.Pool.Exec(context.Background(),
+		`INSERT INTO wishes (address, what) SELECT 'x' || n || '@example.org', 'box' FROM generate_series(1, 500) n`); err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{eve, "new@example.org"} {
+		step("too many of all, with a row and without", "POST", "/wishes", wish(email, "gpu", ""), 429)
+	}
+	if got, all := list(); len(got) != 500 || all != 523 {
+		t.Errorf("%d of %d are shown", len(got), all)
+	}
+}

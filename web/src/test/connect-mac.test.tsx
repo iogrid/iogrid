@@ -412,7 +412,7 @@ describe("/connect", () => {
     await open(facts(), null);
     expect(heading()).toBe("Sign in to connect Mac mini");
     const link = screen.getByRole("link", { name: "Sign in" });
-    expect(link).toHaveAttribute("href", "/account?callbackUrl=%2Fconnect");
+    expect(link).toHaveAttribute("href", "/in?to=%2Fconnect");
     expect(link.outerHTML).not.toContain(SECRET);
     await open("");
     expect(heading()).toBe("Connect this Mac?");

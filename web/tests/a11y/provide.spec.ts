@@ -74,7 +74,7 @@ async function scan(page: Page, label: string) {
 const ROUTES: Array<{ path: string; label: string }> = [
   { path: "/", label: "home" },
   { path: "/install", label: "install" },
-  { path: "/vpn", label: "vpn" },
+  { path: "/soon/vpn", label: "vpn" },
 ];
 
 for (const route of ROUTES) {
@@ -332,7 +332,7 @@ for (const [path, problem] of [
 test("keyboard nav — every public shell route exposes a <main> landmark", async ({
   page,
 }) => {
-  for (const route of ["/", "/install", "/account", "/vpn"]) {
+  for (const route of ["/", "/install", "/in", "/ask", "/soon/vpn"]) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await page
       .locator("main")

@@ -434,7 +434,7 @@ describe("the page with the line", () => {
     await pass(5_000);
     expect(screen.getByRole("link", { name: /sign in again/i })).toHaveAttribute(
       "href",
-      "/account?callbackUrl=%2Fmacs%2Fnew%2Fget",
+      "/in?to=%2Fmacs%2Fnew%2Fget",
     );
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
   });
@@ -481,7 +481,7 @@ describe("before there is a line", () => {
 
   it("whoever has no invitation asks for one there, and whoever has one goes on", () => {
     render(<WhatItBrings {...visitor} />);
-    expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", expect.stringMatching(/^https:/));
+    expect(screen.getByRole("link", { name: "Ask for an invitation" })).toHaveAttribute("href", "/ask?for=mac");
     expect(screen.getByRole("link", { name: "I have one" })).toHaveAttribute("href", "/macs/new/get");
   });
 

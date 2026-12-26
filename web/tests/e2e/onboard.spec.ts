@@ -43,9 +43,9 @@ test("a person connects a computer, signing in on the way, and sees it appear", 
   // Without a session: sign in first, then back to where one came from.
   await page.goto("/macs/new");
   await page.getByRole("link", { name: "Linux" }).click();
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fmacs%2Fnew%2Fget%3Fsystem%3Dlinux$/);
+  await expect(page).toHaveURL(/\/in\?to=%2Fmacs%2Fnew%2Fget%3Fsystem%3Dlinux$/);
   await signIn(context, user());
-  await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
+  await page.goto(new URL(page.url()).searchParams.get("to")!);
 
   await expect(
     page.getByRole("heading", { name: "Connect this computer", level: 1 }),

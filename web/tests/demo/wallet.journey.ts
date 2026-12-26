@@ -158,7 +158,7 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     ["/customer/billing?topup=t#buy", "/balance?topup=t#buy"],
     ["/customer/usage", "/balance/used"],
     ["/customer/api-keys", "/builds"],
-    ["/customer/workloads", "/builds/addresses"],
+    ["/customer/workloads", "/today"],
     ["/customer/vpn", "/builds"],
     ["/provider/earnings#wallet", "/balance/earned#wallet"],
     ["/provide/earnings", "/balance/earned"],
@@ -209,6 +209,6 @@ test("whoever was signed out meanwhile reads that nothing is lost, and never a 0
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page).toHaveURL(/error=SignedOut/);
   await expect(page.getByText("You were signed out. Your GRID are safe.")).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("callbackUrl")).toBe(`/phones?workspace=${WORKSPACE}`);
+  expect(new URL(page.url()).searchParams.get("to")).toBe(`/phones?workspace=${WORKSPACE}`);
   await context.close();
 });

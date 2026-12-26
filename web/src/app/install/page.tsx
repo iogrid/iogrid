@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { MarketingShell } from "@/components/marketing/marketing-shell";
-import { PageHero } from "@/components/marketing/page-hero";
+import { Outside } from "@/outside/frame";
+import { Head } from "@/design";
 import { CLOSED } from "@/content/products";
 import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
 
 /**
  * /install — what the install command does, for people who are not signed in.
- * The command itself, with its code, comes from /onboard.
+ * The command itself, with its code, comes from /macs/new/get.
  */
 export const metadata = {
   title: { absolute: "Install iogrid — Mac, Windows and Linux" },
@@ -50,11 +50,10 @@ export default function InstallPage() {
     ...DETAILS[id].packages.map((p) => ({ label: p.label, href: RELEASES + p.file })),
   ];
   return (
-    <MarketingShell>
-      <PageHero
-        eyebrow="Install"
+    <Outside>
+      <Head
         title="Install iogrid"
-        subtitle="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
+        lead="One command per machine. It downloads the program, checks it, connects it to your account and starts it."
       />
 
       <div className="mx-auto max-w-3xl space-y-12 px-4 py-12 sm:px-6">
@@ -64,7 +63,7 @@ export default function InstallPage() {
           </h2>
           <p className="mt-2 text-muted-foreground">
             {CLOSED}{" "}
-            <Link href="/beta" className="underline">
+            <Link href="/ask?for=mac" className="underline">
               Ask for an invitation
             </Link>
           </p>
@@ -74,7 +73,7 @@ export default function InstallPage() {
             <li>The page shows the machine as soon as it is online.</li>
           </ol>
           <Link
-            href="/onboard"
+            href="/macs/new/get"
             className="mt-6 inline-flex items-center justify-center rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background transition-colors hover:bg-foreground/90"
           >
             Sign in and get the command
@@ -157,14 +156,13 @@ export default function InstallPage() {
         </section>
 
         <p className="text-sm text-muted-foreground">
-          Looking for the VPN?{" "}
-          <Link href="/vpn" className="underline">
-            It has its own program
+          Came for the VPN?{" "}
+          <Link href="/soon/vpn" className="underline">
+            It is not open yet
           </Link>
-          .
         </p>
       </div>
-    </MarketingShell>
+    </Outside>
   );
 }
 

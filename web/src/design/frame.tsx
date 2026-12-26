@@ -19,6 +19,8 @@ export interface TopLineProps {
   /** The colour of the logo and of the right side, where the field below them is a full one. */
   left?: string;
   right?: string;
+  /** In place of "Sign in", where the page knows more of who is there. */
+  enter?: React.ReactNode;
 }
 
 /** The first stop on every page for whoever moves with the keys. `to`: the id of its `main`. */
@@ -29,7 +31,7 @@ export const Skip = ({ to = "page" }: { to?: string }) => (
 );
 
 /** The line at the top of every page: the logo leads home, and at the right is help and what is mine. */
-export function TopLine({ me, home = PLACES.home, bare, left, right }: TopLineProps) {
+export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: TopLineProps) {
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
@@ -52,9 +54,11 @@ export function TopLine({ me, home = PLACES.home, bare, left, right }: TopLinePr
             <Link className="t hide-m" href={PLACES.prices as Route}>
               Prices
             </Link>
-            <Link className="t" href={PLACES.signIn as Route}>
-              Sign in
-            </Link>
+            {enter ?? (
+              <Link className="t" href={PLACES.signIn as Route}>
+                Sign in
+              </Link>
+            )}
           </>
         )}
       </div>
