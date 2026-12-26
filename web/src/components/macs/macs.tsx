@@ -26,8 +26,11 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
   const pauses = usePauses(read);
   const { macs } = pauses;
   const none = macs?.length === 0;
+  // Whoever took his last one out goes home. He does not have to connect the next one.
+  const had = React.useRef(false);
+  if (macs?.length) had.current = true;
   React.useEffect(() => {
-    if (none) router.replace(NEW);
+    if (none) router.replace(had.current ? PLACES.home : NEW);
   }, [none, router]);
 
   if (!macs) {

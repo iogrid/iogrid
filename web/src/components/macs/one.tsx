@@ -261,7 +261,7 @@ function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; othe
         done={() => {
           say(`${mac.name} is out of ioGrid. What it earned stays yours.`);
           again();
-          router.replace(others ? PLACES.macs : `${PLACES.home}`);
+          router.replace(others ? PLACES.macs : PLACES.home);
         }}
         onClose={() => setOut(false)}
       />

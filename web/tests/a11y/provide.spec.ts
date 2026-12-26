@@ -170,14 +170,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     );
     await page.goto("/connect");
     // By keyboard alone: switch it on, read what it means, connect.
-    await page.getByRole("switch", { name: "iPhones and builds" }).focus();
+    await page.getByRole("switch", { name: "Android phones and builds" }).focus();
     await page.keyboard.press("Space");
-    await expect(page.getByRole("switch", { name: "iPhones and builds" })).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Android phones and builds" })).toBeChecked();
     await expect(page.getByRole("heading", { name: "Before you say yes" })).toBeVisible();
     await scan(page, `connect, ${colorScheme}`);
     await context.route("http://127.0.0.1:7777/**", (r) => r.abort("connectionrefused"));
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("switch", { name: "Android phones and builds" })).toBeFocused();
+    await expect(page.getByRole("switch", { name: "iPhones and builds" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByText("What they are, and how it is counted")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Connect it" })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -191,7 +193,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     // A Mac that cannot do it.
     await page.goto(`/connect#${mac.replace("memory=16", "memory=8")}`);
     await page.reload();
-    await expect(page.getByRole("switch", { name: "iPhones and builds" })).toBeDisabled();
+    await expect(page.getByText("Not on this one")).toBeVisible();
+    await page.getByText("What they are, and how it is counted").click();
     await scan(page, `connect, a small Mac, ${colorScheme}`);
   });
 }

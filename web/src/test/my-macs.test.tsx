@@ -200,6 +200,9 @@ describe("what a Mac says of itself", () => {
     expect(page()).not.toHaveTextContent(/pointless|useless|earns nothing|cannot earn|too small/);
     expect(screen.queryByRole("button", { name: /Pause|Ask/ })).toBeNull();
     expect(page()).toHaveTextContent(/Phones and app builds.*Not on this one/);
+    // What it can never do is no reason for a list, a pause or a switch.
+    for (const title of ["What ran on it", "When it takes no work"]) expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    expect(page()).not.toHaveTextContent(/switch it off from anywhere/i);
   });
 });
 
@@ -311,6 +314,7 @@ describe("what it may do", () => {
     await open();
     expect(screen.queryByRole("switch", { name: "iPhones and builds" })).toBeNull();
     expect(box()).toHaveTextContent(/iPhones and builds.*On\./);
+    expect(box()).not.toHaveTextContent(/off from anywhere/);
     expect(box()).toHaveTextContent(`curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`);
   });
 
@@ -477,6 +481,7 @@ describe("a new version", () => {
 
 describe("taking it out", () => {
   it("asks once, says what ends and what stays, and leads home", async () => {
+    del.mockImplementation(async () => void (providers = []));
     await open();
     await press("Take it out Mac mini");
     expect(del).not.toHaveBeenCalled();
@@ -485,7 +490,8 @@ describe("taking it out", () => {
     fireEvent.click(within(question).getByRole("button", { name: "Take it out" }));
     await passes();
     expect(del).toHaveBeenCalledWith(AT);
-    expect(replace).toHaveBeenCalledWith("/home");
+    await passes(1_000);
+    expect(new Set(replace.mock.calls.flat()), "and nowhere else, also when the list is empty").toEqual(new Set(["/home"]));
     expect(said()).toContain("Mac mini is out of ioGrid. What it earned stays yours.");
   });
 
