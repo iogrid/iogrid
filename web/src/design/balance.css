@@ -121,11 +121,11 @@
     justify-content: space-between;
     gap: 1.25rem;
   }
-  .upd .w b {
+  .wch .w b {
     display: block;
     font: 600 1.1875rem/1.3 var(--fd);
   }
-  .upd .w span {
+  .wch .w span {
     display: block;
     margin-top: 0.25rem;
     color: var(--soft);
@@ -152,20 +152,20 @@
     margin-top: 0.25rem;
   }
   /* A last step never stands where the step before it was pressed: on a phone the way back is there, on a wide screen each has its own half. */
-  .steps .txt.ctr {
+  .look .txt.ctr {
     min-height: 3.25rem;
   }
   @media (min-width: 861px) {
-    .steps {
+    .look {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 1rem;
     }
-    .steps[data-last] .txt.ctr {
+    .look[data-last] .txt.ctr {
       grid-area: 1 / 1;
       margin-top: 0;
     }
-    .steps[data-last] .btn {
+    .look[data-last] .btn {
       grid-area: 1 / 2;
     }
   }
@@ -189,6 +189,7 @@
       border-top: 1px solid var(--line);
       background: var(--bg, var(--paper));
     }
+    &.has-decide,
     .has-decide {
       padding-bottom: 9.5rem;
     }
@@ -275,13 +276,13 @@
   }
 
   /* What needs a look, on the page itself and not in a field. */
-  .tell {
+  .needs {
     max-width: 38rem;
     border-radius: 18px;
     padding: 0.875rem 1.125rem;
     background: var(--sun-pale);
   }
-  .tell.bad {
+  .needs.bad {
     background: var(--bad-pale);
   }
 

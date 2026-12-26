@@ -149,14 +149,15 @@ const covered = (page: Page, at: "focus" | "end") =>
     const all = at === "focus" ? [document.activeElement!] : [...document.querySelectorAll("main :is(a[href], button, input, summary)")];
     return all
       .filter((one) => one.closest("main") && !one.closest(".bar, .decide") && (one as HTMLElement).checkVisibility())
-      .filter((one) => {
+      .flatMap((one) => {
         const { left, top, width, bottom } = one.getBoundingClientRect();
-        if (bottom <= 0) return false; // above what one sees
+        if (bottom < 3) return []; // above what one sees
         const front = document.elementFromPoint(left + width / 2, Math.max(top + 1, bottom - 3));
-        // The strip in which a list runs out belongs to the page itself.
-        return !front || front.matches("main") || !(one.contains(front) || front.contains(one));
-      })
-      .map((one) => one.textContent || one.id);
+        // The strip in which a list runs out belongs to `main` itself.
+        const free = front && !front.matches("main") && (one.contains(front) || front.contains(one));
+        const where = `${Math.round(top)} to ${Math.round(bottom)} of ${innerHeight}`;
+        return free ? [] : [`${one.textContent || one.id}, ${where}, under ${front ? `${front.tagName} ${front.className}` : "the edge"}`];
+      });
   }, at);
 
 for (const viewport of [{ width: 390, height: 664 }, { width: 320, height: 568 }]) {

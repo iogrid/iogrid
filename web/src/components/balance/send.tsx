@@ -624,7 +624,7 @@ function Form({
         <p role="alert" className={error ? "mistake" : "vh"}>
           {error}
         </p>
-        <div className="steps" data-last={looks || undefined}>
+        <div className="look" data-last={looks || undefined}>
           {/* Two buttons, and not one with two names: a press belongs to the one that he saw. */}
           <Button key={looks ? "send" : "look"} type="submit" wide busy={busy} disabled={!ready}>
             {busy ? "One moment." : looks ? `Send ${formatGrid(amount)}` : "Look at it once more"}

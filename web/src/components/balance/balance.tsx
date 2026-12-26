@@ -305,14 +305,14 @@ function Says({
   const says: React.ReactNode[] = [];
   if (isStopped(balance)) {
     says.push(
-      <p key="frozen" role="alert" className="tell bad">
+      <p key="frozen" role="alert" className="needs bad">
         Your GRID cannot be used right now. Write to us, and we tell you why.
       </p>,
     );
   }
   if (low) {
     says.push(
-      <p key="low" role="status" data-testid="low" className="tell">
+      <p key="low" role="status" data-testid="low" className="needs">
         {lasts ? `Your GRID are enough for ${howLong(lasts)} more.` : "Your GRID are nearly used up."} A phone is paused when
         they are used up, and goes on when you have more.
       </p>,

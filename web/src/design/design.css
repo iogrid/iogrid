@@ -1714,9 +1714,11 @@
     .seg.b .num {
       font-size: 1.75rem;
     }
+    &.has-bar,
     .has-bar {
       padding-bottom: 104px;
     }
+    &.has-bar .foot,
     .has-bar .foot {
       padding-bottom: 20px;
     }
