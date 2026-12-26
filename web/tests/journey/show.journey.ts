@@ -93,6 +93,13 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await Promise.all([grid.web.stop(), grid.gateway.stop()]);
   await Promise.all([grid.web.start({ IOGRID_BUILD_URL: phones.outside }), grid.gateway.start({ BUILD_GATEWAY_URL: phones.builds.url })]);
 
+  const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${grid.token}` },
+    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "50000000000", by: "a test", reason: "instead of a purchase" }),
+  });
+  expect(grant.ok, await grant.text()).toBe(true);
+
   // A build of his is done. Somebody else has made a link to it with a key: he sees and ends that one, too.
   const older = await phones.link("android");
   await page.goto(`${grid.webUrl}/phones`);
@@ -117,18 +124,18 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await page.getByRole("dialog").getByRole("button", { name: "End the key" }).click();
   await expect(page.getByText("No key yet")).toBeVisible();
 
-  // He has no GRID yet, and is told so before he makes a link. Then it goes in one press.
+  // What he has before anybody opens his app: the build is paid.
+  const has = async () => {
+    await page.goto(`${grid.webUrl}/balance?workspace=${workspace}`);
+    return Number(await page.getByTestId("available").innerText());
+  };
+  await expect.poll(has, { timeout: 60_000 }).toBeGreaterThan(40);
+  const before = await has();
+  await page.goto(`${grid.webUrl}/builds`);
+
+  // It says what it costs before he makes a link. Then it goes in one press.
   await builds.getByRole("link", { name: /^Show it to others/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: /^Show app-release-unsigned to others$/ })).toBeVisible();
-  await expect(page.getByText("You have no GRID for this now.")).toBeVisible();
-  const grant = await fetch(`${grid.billing.url}/v1/credit/grants`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${grid.token}` },
-    body: JSON.stringify({ id: randomUUID(), workspace_id: workspace, amount: "20000000000", by: "a test", reason: "instead of a purchase" }),
-  });
-  expect(grant.ok, await grant.text()).toBe(true);
-  await page.reload();
-  await expect(page.getByText("You have 20 GRID")).toBeVisible();
   await expect(page.getByRole("radio", { name: /As long as they like/ })).toBeChecked();
   await expect(page.getByText("You pay 0.5 GRID for each minute that they have it open")).toBeVisible();
   await looksRight(page, "1-make");
@@ -203,6 +210,7 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   const again = await visits();
   await expect(row).toContainText("Shop, opened 2 times", { timeout: 40_000 });
   await expect(row).toContainText("has it open now", { timeout: 40_000 });
+  const shown = Number(/([\d.]+) GRID/.exec(await row.innerText())![1]);
   await row.getByRole("button", { name: "End it the link to Shop" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "End the link" }).click();
   await expect(page.getByText("The link to Shop is ended.")).toBeVisible();
@@ -214,8 +222,9 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await expect(his.getByText("This link has expired.").filter({ visible: true }).first()).toBeVisible();
 
   // It is paid from his balance, and what was shown is what was charged.
-  await page.goto(`${grid.webUrl}/balance?workspace=${workspace}`);
-  await expect(page.getByTestId("available")).toHaveText(/^1[789](\.5)?$/);
+  await expect.poll(async () => before - (await has()), { timeout: 60_000 }).toBeLessThanOrEqual(3);
+  const paid = before - (await has());
+  expect(paid, `${paid} GRID for two visits`).toBeGreaterThanOrEqual(Math.max(1, shown));
 
   // The link is a secret: nobody was asked with it, and no service has written it down.
   expect([...asked, ...phones.asked].filter((a) => a.includes(secret))).toEqual([]);
