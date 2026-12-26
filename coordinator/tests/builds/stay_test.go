@@ -187,11 +187,14 @@ func phoneKeepsItsData(t *testing.T, w *world) {
 		t.Fatalf("after the first time: %+v", p)
 	}
 	w.paid(t, p.order, first)
-	var free bool
+	// His Mac saves after the pause, and he pays until the pause at the most. When we end the order before his Mac has reported, it
+	// counts only until the last sign of life of that Mac (cancelWorkload in workloads-svc), and that can be before the pause.
+	var status string
+	var after float64
 	if err := w.gateway.db.QueryRow(p.ctx, `
-SELECT (b.credit->>'counts_until')::timestamptz <= d.ended_at AND (b.record->>'finished_at')::timestamptz > d.ended_at
-  FROM build_gateway_builds b JOIN build_gateway_demos d ON d.order_id = b.id WHERE b.id = $1`, p.order).Scan(&free); err != nil || !free {
-		t.Errorf("its Mac saves after the pause, and he pays only until the pause: %t, %v", free, err)
+SELECT b.status, EXTRACT(EPOCH FROM (b.credit->>'counts_until')::timestamptz - d.ended_at)::float8
+  FROM build_gateway_builds b JOIN build_gateway_demos d ON d.order_id = b.id WHERE b.id = $1`, p.order).Scan(&status, &after); err != nil || after > 0 {
+		t.Errorf("he pays until %.3f s after the pause; the order is %s, %v", after, status, err)
 	}
 	first.nothingLeft(t, p.ViewerKey)
 
