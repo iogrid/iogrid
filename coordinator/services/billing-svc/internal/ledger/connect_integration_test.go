@@ -101,6 +101,10 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	if now.Usable || !now.Ping || now.Before != "" || now.UsableAt.Sub(now.SetAt) != 24*time.Hour {
 		t.Errorf("%+v", now)
 	}
+	// He may want it only to send to: where his earnings go he says himself.
+	if to, has, err := l.GoesTo(t.Context(), owner); err != nil || to != ToBalance || !has {
+		t.Errorf("his earnings go to %q, wallet %v, %v", to, has, err)
+	}
 	if n := l.count(t, `payout_wallet_mail WHERE address = $1 AND text LIKE '%' || $2 || '%'`, mailTo, w.address); n != 1 {
 		t.Errorf("%d mails", n)
 	}

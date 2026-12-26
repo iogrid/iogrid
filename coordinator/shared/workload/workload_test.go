@@ -413,7 +413,7 @@ func TestSeriesBeginAtZero(t *testing.T) {
 		}
 	}
 	want := map[string]string{"unknown": "audience caller issuer keys malformed missing signature time"}
-	for _, caller := range []string{"admin", "antiabuse-svc-transparency-report", "build-gateway", "gateway-bff", "web", "workloads-svc"} {
+	for _, caller := range []string{"admin", "antiabuse-svc-transparency-report", "billing-svc", "build-gateway", "gateway-bff", "web", "workloads-svc"} {
 		want[caller] = "audience caller stale time"
 	}
 	for caller, found := range results {

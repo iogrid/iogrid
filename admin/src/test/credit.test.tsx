@@ -69,7 +69,7 @@ describe("the page of the credit", () => {
     get.mockImplementation(async (path: string) => path.endsWith("/money") ? { money, all: money.length } : path.endsWith("/receipts") ? { receipts, all: receipts.length, next } : {
       accounts: [
         { workspace_id: FROZEN, available: "0", reserved: "0", frozen_at: now, frozen_why: "abuse", updated_at: now },
-        { workspace_id: WORKSPACE, available: "1500000000", reserved: "30000000000", updated_at: now },
+        { workspace_id: WORKSPACE, available: "1500000000", reserved: "30000000000", earned: "850000000", updated_at: now },
       ],
       open_holds: [
         { build_id: BUILD, workspace_id: WORKSPACE, reserved: "30000000000", charged: "0", created_at: now },
@@ -85,6 +85,7 @@ describe("the page of the credit", () => {
   it("shows the balances and the open holds", async () => {
     await open();
     expect(within(screen.getByRole("region", { name: "Balances" })).getByText("30 GRID")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Balances" })).getByText("0.85 GRID")).toBeInTheDocument();
     expect(screen.getByText(/abuse/)).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Open holds" })).getByText(BUILD)).toBeInTheDocument();
   });

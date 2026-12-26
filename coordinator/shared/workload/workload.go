@@ -41,7 +41,7 @@ const (
 )
 
 // callers are all that send a token.
-var callers = []string{Admin, BuildGateway, GatewayBFF, TransparencyReport, Web, WorkloadsSvc}
+var callers = []string{Admin, BillingSvc, BuildGateway, GatewayBFF, TransparencyReport, Web, WorkloadsSvc}
 
 // Audience is what a token for the receiver is made out to. A token for one
 // receiver is worth nothing at another one.
