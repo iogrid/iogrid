@@ -113,8 +113,11 @@ type Provider struct {
 	// an owner is promoted to primary; subsequent pairings stay false
 	// until the owner promotes them via SetPrimaryProvider. See #325.
 	IsPrimary bool
-	// BuildTrust is changed by SetBuildTrust only.
+	// BuildTrust is changed by SetBuildTrust only, Check by AskForCheck and SetBuildTrust, and
+	// RemovedAt by RemoveProvider and Pair. RemoveProvider ends the first two.
 	BuildTrust BuildTrust
+	Check      BuildCheck
+	RemovedAt  time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -189,8 +192,18 @@ type Store interface {
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
+	// RemoveProvider takes a machine out of its owner's account: it cannot connect any more, and
+	// ListProviders leaves it out. Pair with a new code brings it back. To remove it twice does
+	// nothing. ErrNotFound: it is not his.
+	RemoveProvider(ctx context.Context, ownerUserID, id string) error
+	// AskForCheck stores the question of the owner by whether ioGrid checks his Mac, with the
+	// text for owners that he accepts. It changes nothing while one is open or the Mac is
+	// checked. ErrNotFound: it is not his; ErrNoBuilds, ErrNotTrustable, ErrPairedAway: it cannot
+	// be checked.
+	AskForCheck(ctx context.Context, id, by, termsVersion string) (*Provider, error)
 	// SetBuildTrust gives or takes the mark that Provider.Trusted reads, and
-	// writes an audit entry with it. by is the administrator's user id.
+	// writes an audit entry with it. by is the administrator's user id. It is also the
+	// answer to the question of AskForCheck.
 	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
 	// UpdateLastSeen bumps providers.last_seen_at for one row. Called on
 	// every heartbeat (#311) so /admin/providers can render a real
@@ -238,6 +251,9 @@ type Store interface {
 	// ErrTokenInvalid: the token is unknown, expired, or another machine used
 	// it. ErrBlocked: the machine was suspended or deactivated; the token stays
 	// unused.
+	//
+	// A machine that its owner has removed comes back with its id and history. That needs a
+	// token which it has not used before.
 	Pair(ctx context.Context, token string, p *Provider) error
 	// PairingOwner says to whose account Pair would add the machine with this
 	// key, and changes nothing. ErrTokenInvalid as for Pair.
@@ -261,6 +277,8 @@ type Store interface {
 
 // ListOptions parameterises ListProviders.
 type ListOptions struct {
+	// Removed: also those that their owners have removed.
+	Removed      bool
 	OwnerUserID  string
 	Status       Status
 	PageSize     int
@@ -346,7 +364,8 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 		return ErrNotFound
 	}
 	copy := *p
-	copy.BuildTrust = m.providers[p.ID].BuildTrust
+	was := m.providers[p.ID]
+	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -371,7 +390,7 @@ func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.T
 	defer m.mu.RUnlock()
 	owners := map[string]bool{}
 	for _, p := range m.providers {
-		if p.NetworkInfo.PublicIP == address && p.Status == StatusActive && p.LastSeenAt.After(since) {
+		if p.NetworkInfo.PublicIP == address && p.Status == StatusActive && !p.Removed() && p.LastSeenAt.After(since) {
 			owners[p.OwnerUserID] = true
 		}
 	}
@@ -389,7 +408,7 @@ func (m *memStore) SetPrimaryProvider(_ context.Context, ownerUserID, providerID
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	target, ok := m.providers[providerID]
-	if !ok || target.OwnerUserID != ownerUserID {
+	if !ok || target.OwnerUserID != ownerUserID || target.Removed() {
 		// Caller doesn't own this id (or id doesn't exist). Surfacing
 		// ErrNotFound rather than ErrAlreadyExists keeps the handler's
 		// error mapping uniform; the handler turns this into
@@ -419,7 +438,7 @@ func (m *memStore) SelectProviderForOwner(_ context.Context, ownerUserID string)
 	defer m.mu.RUnlock()
 	var best *Provider
 	for _, existing := range m.providers {
-		if existing.OwnerUserID != ownerUserID {
+		if existing.OwnerUserID != ownerUserID || existing.Removed() {
 			continue
 		}
 		if best == nil || providerBeatsForOwner(existing, best) {
@@ -472,7 +491,7 @@ func (m *memStore) ListProviders(_ context.Context, opts ListOptions) ([]*Provid
 		if opts.OwnerUserID != "" && p.OwnerUserID != opts.OwnerUserID {
 			continue
 		}
-		if opts.Status != StatusUnspecified && p.Status != opts.Status {
+		if opts.Status != StatusUnspecified && p.Status != opts.Status || p.Removed() && !opts.Removed {
 			continue
 		}
 		c := *p
@@ -541,13 +560,14 @@ func PairingID(token string) string {
 }
 
 // takes says if the machine with this key may use the token now. owned are the
-// machines of the token's owner.
+// machines of the token's owner. The command that once added a machine does not bring it
+// back after he has removed it.
 func (pt PairingToken) takes(publicKey []byte, owned []*Provider, now time.Time) bool {
 	if pt.ConsumedAt == nil {
 		return now.Before(pt.ExpiresAt)
 	}
 	return slices.ContainsFunc(owned, func(q *Provider) bool {
-		return q.ID == pt.ConsumedBy && bytes.Equal(q.PublicKey, publicKey)
+		return q.ID == pt.ConsumedBy && bytes.Equal(q.PublicKey, publicKey) && !q.Removed()
 	})
 }
 
@@ -555,19 +575,20 @@ func (pt PairingToken) takes(publicKey []byte, owned []*Provider, now time.Time)
 // owner has already. It says if p is one of them.
 func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err error) {
 	p.Status, p.LastSeenAt = StatusActive, now
-	p.ID, p.RegisteredAt, p.IsPrimary = uuid.NewString(), now, len(owned) == 0
+	p.ID, p.RegisteredAt = uuid.NewString(), now
+	p.IsPrimary = !slices.ContainsFunc(owned, func(q *Provider) bool { return !q.Removed() })
 	taken := make(map[string]bool, len(owned))
 	for _, q := range owned {
 		if !bytes.Equal(q.PublicKey, p.PublicKey) {
-			taken[q.DisplayName] = true
+			taken[q.DisplayName] = taken[q.DisplayName] || !q.Removed()
 			continue
 		}
-		if q.Status == StatusSuspended || q.Status == StatusDeactivated {
+		if q.Stopped() {
 			return true, ErrBlocked
 		}
 		known = true
-		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, q.IsPrimary
-		p.Capabilities, p.BuildTrust = q.Capabilities, q.BuildTrust
+		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, p.IsPrimary || q.IsPrimary
+		p.Capabilities, p.BuildTrust, p.Check = q.Capabilities, q.BuildTrust, q.Check
 		if p.HostInfo.Platform == PlatformUnspecified {
 			// The pairing of the installer does not say what the machine is.
 			p.HostInfo = q.HostInfo
@@ -624,7 +645,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
 	for _, q := range m.providers {
-		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && !q.BuildTrust.At.IsZero() {
+		if q.OwnerUserID != p.OwnerUserID && bytes.Equal(q.PublicKey, p.PublicKey) && (!q.BuildTrust.At.IsZero() || q.Check.Open()) {
 			events = append(events, pairedAway(q))
 		}
 	}

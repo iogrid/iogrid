@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
@@ -26,7 +27,8 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 //
 //   - A daemon's calls (the assigned-workloads poll with the reports and files
 //     of its builds, and the Dispatch stream) need that provider's credential,
-//     and reach only what is assigned to that provider.
+//     and reach only what is assigned to that provider. One that its owner has
+//     removed may poll, and hears that it has nothing any more.
 //   - Everything else is for coordinator services and needs the service token.
 //     That includes every route added later.
 //   - Only build-gateway, which proves itself with the dispatch token, may
@@ -41,12 +43,20 @@ func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerau
 				svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "bad path")
 				return
 			case own != nil || r.URL.Path == workloadsv1connect.WorkloadDispatchServiceDispatchProcedure:
+				removed, keys := false, keys
+				if own != nil && r.Method == http.MethodGet && strings.TrimSuffix(r.URL.Path, "/") == "/v1/providers/"+own[1]+"/assigned-workloads" {
+					keys = alsoRemoved(keys, &removed)
+				}
 				id, ok := providerauth.Authenticate(w, r, keys)
 				if !ok {
 					return
 				}
 				if own != nil && own[1] != id {
 					svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your provider")
+					return
+				}
+				if removed {
+					lastAnswer(deps, w, r, id)
 					return
 				}
 				r = r.WithContext(providerauth.WithProvider(r.Context(), id))
@@ -68,6 +78,19 @@ func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerau
 			r.Use(guard)
 			Mount(deps)(r)
 		})
+	}
+}
+
+// alsoRemoved are the keys for the poll of a Mac, which one that its owner has removed may still
+// do: see lastAnswer.
+func alsoRemoved(keys providerauth.KeyFunc, removed *bool) providerauth.KeyFunc {
+	return func(ctx context.Context, id string) ([]byte, error) {
+		key, err := keys(ctx, id)
+		var e *providerauth.RemovedError
+		if *removed = errors.As(err, &e); *removed {
+			return e.Key, nil
+		}
+		return key, err
 	}
 }
 

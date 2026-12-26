@@ -36,7 +36,12 @@ export class Machine {
   }
 
   /** The running program reports in with the key it paired with. */
-  async reportIn(): Promise<void> {
+  async reportIn(facts: object = { supported_types: ["BANDWIDTH"] }): Promise<void> {
+    expect(await this.reports(facts)).toBe(200);
+  }
+
+  /** The same; returns the HTTP status. */
+  async reports(facts: object): Promise<number> {
     const credential = sign(
       "sha256",
       Buffer.from(`iogrid-provider-token:v1:${this.id}`),
@@ -46,9 +51,9 @@ export class Machine {
       `${PROVIDERS}/api/v1/providers/${this.id}/capabilities`,
       {
         headers: { authorization: `Bearer iogridp1.${this.id}.${credential}` },
-        data: { supported_types: ["BANDWIDTH"] },
+        data: facts,
       },
     );
-    expect(report.status()).toBe(200);
+    return report.status();
   }
 }

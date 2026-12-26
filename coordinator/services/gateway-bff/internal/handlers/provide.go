@@ -38,6 +38,9 @@ type providerDashboard struct {
 	// layer falls through to the "Install the daemon" empty-state.
 	HasProvider bool            `json:"has_provider"`
 	Providers   json.RawMessage `json:"providers"`
+	// Macs has what each of his Macs said about builds and phones in the last minutes, by its id.
+	// null: workloads-svc did not answer.
+	Macs map[string]macSays `json:"macs"`
 }
 
 // providerSchedule mirrors the JSON envelope returned by GET
@@ -116,7 +119,12 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		earnings *providersv1.GetEarningsSummaryResponse
 		state    *providersv1.GetCurrentStateResponse
 		events   *providersv1.ListAuditEventsResponse
+		macs     map[string]macSays
 	)
+	g.Go(func() error {
+		macs = a.macsOf(ctx, claims.UserID().String())
+		return nil
+	})
 	g.Go(func() error {
 		resp, err := a.Clients.ProvidersDashboard.GetEarningsSummary(ctx, &providersv1.GetEarningsSummaryRequest{
 			ProviderId: &commonv1.UUID{Value: pid},
@@ -162,6 +170,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to encode dashboard")
 		return
 	}
+	out.Macs = macs
 	writeJSON(w, http.StatusOK, out)
 }
 

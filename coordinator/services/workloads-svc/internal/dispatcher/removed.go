@@ -1,0 +1,92 @@
+package dispatcher
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+)
+
+// ErrNotRemoved is returned by Release for a machine that its owner still has.
+var ErrNotRemoved = errors.New("dispatcher: its owner has not removed the machine")
+
+// Removed reports whether the owner of a machine has removed it from his account. If nobody can
+// say so now, it is not: its key, which is asked for as well, decides then.
+func (d *D) Removed(ctx context.Context, providerID string) bool {
+	t, err := d.trust(ctx, providerID)
+	return err == nil && t.Removed
+}
+
+// Release takes everything from a machine that its owner has removed. gateway-bff calls it right
+// after the removal, and each later poll of the machine does it again:
+//
+//   - Its stream ends, so it gets no new traffic.
+//   - A build goes back into the queue, or ends free if it came back before: see takeAway.
+//   - A phone in use ends. The one who had it pays the minutes until now, and the owner gets his
+//     share of them. A phone that has not begun gets another Mac.
+//
+// The machine learns it with its next poll, which names no attempt any more, and deletes its
+// virtual machines.
+func (d *D) Release(ctx context.Context, providerID string) error {
+	t, err := d.trust(ctx, providerID)
+	if err != nil {
+		return err
+	}
+	if !t.Removed {
+		return ErrNotRemoved
+	}
+	return d.release(ctx, providerID)
+}
+
+func (d *D) release(ctx context.Context, providerID string) error {
+	if c := d.ConnectionByProviderID(providerID); c != nil {
+		d.Drop(c)
+	}
+	live, err := d.Store.DeliverAssignments(ctx, providerID)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, a := range live {
+		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
+		if err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		why := "the owner of the " + w.Host() + " has taken it out of ioGrid"
+		if !w.Demo() || a.LatestStatus != store.StatusRunning {
+			d.takeAway(ctx, a, why)
+			continue
+		}
+		if err := d.Report(ctx, w.ID, a.ID, store.StatusFailed, why, &store.Result{ExitCode: -1}); err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		// Somebody looks at this phone. Without this call he learns it when the build-gateway asks next.
+		if id := w.Labels["build_id"]; id != "" && d.Tell != nil {
+			if err := d.Tell(ctx, id, providerID, string(store.StatusFailed), why, -1); err != nil {
+				d.Log.Warn("end of a phone not passed on", slog.String("workload_id", w.ID), slog.String("error", err.Error()))
+			}
+		}
+	}
+	return failed
+}
+
+// Drop ends the stream of a home that is not to have one any more: it gets nothing new, and its
+// handler ends the open tunnels.
+func (d *D) Drop(c *Connection) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.connections[c.ProviderID] == c {
+		delete(d.connections, c.ProviderID)
+	}
+	select {
+	case <-c.dropped:
+	default:
+		close(c.dropped)
+	}
+}
+
+// Dropped is closed by Drop.
+func (c *Connection) Dropped() <-chan struct{} { return c.dropped }

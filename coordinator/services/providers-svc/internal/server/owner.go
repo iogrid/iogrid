@@ -1,0 +1,76 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+)
+
+// What an owner does with one of his machines. gateway-bff calls these two for the person who is
+// signed in, and names him in "by". The store holds that against the owner of the machine, and a
+// machine of somebody else is one that does not exist.
+
+// termsVersion is the date of a text for owners.
+var termsVersion = regexp.MustCompile(`^20\d\d-[01]\d-[0-3]\d$`)
+
+// askForCheck stores that an owner asks ioGrid to check his Mac, and which text he accepts:
+//
+//	{"by": "<user id>", "terms_version": "2026-12-26"}
+func askForCheck(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			By           string `json:"by"`
+			TermsVersion string `json:"terms_version"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		by, idErr := uuid.Parse(in.By)
+		if err != nil || idErr != nil || !termsVersion.MatchString(in.TermsVersion) {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" and the date of the terms in "terms_version" are needed`)
+			return
+		}
+		_, err = st.AskForCheck(r.Context(), chi.URLParam(r, "id"), by.String(), in.TermsVersion)
+		answerOwner(w, r, err)
+	}
+}
+
+// removeProvider takes a machine out of its owner's account: {"by": "<user id>"}
+func removeProvider(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			By string `json:"by"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		by, idErr := uuid.Parse(in.By)
+		if err != nil || idErr != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" is needed`)
+			return
+		}
+		answerOwner(w, r, st.RemoveProvider(r.Context(), by.String(), chi.URLParam(r, "id")))
+	}
+}
+
+func answerOwner(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		svcauth.Error(w, http.StatusNotFound, "not_found", "you have no such machine")
+	case errors.Is(err, store.ErrNoBuilds):
+		svcauth.Error(w, http.StatusConflict, "no_builds", "this machine takes no builds, so there is nothing to check; switch them on first")
+	case errors.Is(err, store.ErrPairedAway):
+		svcauth.Error(w, http.StatusConflict, "paired_elsewhere", "this machine was added to another account since; add it to yours again with a new command, then ask")
+	case errors.Is(err, store.ErrNotTrustable):
+		svcauth.Error(w, http.StatusConflict, "stopped", "ioGrid has stopped this machine")
+	case err != nil:
+		a := fault.New(r, err, fault.TryAgain)
+		svcauth.Error(w, a.Status, a.Code, a.Message)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
