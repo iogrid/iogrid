@@ -336,7 +336,8 @@ function outdated(body: Element): Finding[] {
 /** The price of work by invitation, what the owner gets of it, or what a customer pays for the $GRID. */
 function isOurPrice(sentence: string, about: Key[]): boolean {
   if (about.length === 0 || !about.every(byInvitation)) return false;
-  const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price] : []));
+  // Whole, or each of its parts on a line of its own.
+  const prices = about.map(product).flatMap((p) => ("price" in p ? [p.price, ...p.price.split("; ")] : []));
   const owners = [OWNER_PHONE, `${OWNER_MINUTE} for each minute`, `${OWNER_MINUTE} a minute`];
   const rest = [...prices, KEEPING_PRICE, PHONE_EXAMPLES, ...owners, `costs you ${LINK_PRICE}`, `1 GRID costs ${GRID_PRICE}`].reduce(
     (left, ours) => left.replace(ours, ""),

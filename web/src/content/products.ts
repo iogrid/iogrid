@@ -28,7 +28,7 @@ type OffProduct = { state: "not open yet" | "planned"; follow: string };
 /**
  * What a customer pays for a started minute, in GRID, and how much of it is the owner's
  * (billing-svc has all of these). The first minutes of a phone's day have the full price, and all
- * others the low one: a day is the 24 hours from its first paid minute (ADR 0004, section 4).
+ * others the low one: a day is the 24 hours from its first paid minute (ADR 0004, section 5).
  * That is so for a phone of "My phones". One behind a link is new for each guest: always the full price.
  */
 const MINUTE_GRID = 0.5;

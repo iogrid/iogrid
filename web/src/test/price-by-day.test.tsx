@@ -1,4 +1,4 @@
-/** What a phone costs, in the words of its owner: ADR 0004, section 4, and ADR 0008, section 3. */
+/** What a phone costs, in the words of its owner: ADR 0004, section 5, and ADR 0008, section 3. */
 import fs from "node:fs";
 import path from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
