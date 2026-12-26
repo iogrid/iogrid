@@ -222,9 +222,110 @@ func TestCode_FiveInAnHour(t *testing.T) {
 	if c.ask(box, laptop) == "" {
 		t.Error("no code after an hour")
 	}
-	if n, err := c.svc.Store.PurgeSignInCodes(context.Background()); err != nil || n != 6 || c.count(`SELECT count(*) FROM sign_in_codes`) != 1 {
-		t.Errorf("deleted: %d, %v", n, err)
+	c.ago(22*time.Hour + 58*time.Minute)
+	c.purge("within the day", 0)
+	c.ago(2 * time.Minute)
+	c.purge("the first six, after it", 6)
+}
+
+func (c codes) purge(what string, want int64) {
+	c.Helper()
+	if n, err := c.svc.Store.PurgeSignInCodes(context.Background()); err != nil || n != want {
+		c.Errorf("%s: %d deleted, want %d, %v", what, n, want, err)
 	}
+}
+
+// Who signs in on one device after the other is not kept out by her own codes. She
+// gets no end of mails either.
+func TestCode_ManyDevices(t *testing.T) {
+	c := newCodes(t)
+	for i := range 15 {
+		device := fmt.Sprintf("%s-%02d", laptop, i)
+		c.use(fmt.Sprint("device ", i+1), ann, device, c.ask(ann, device), nil)
+	}
+	for range 5 {
+		c.ask(ann, other)
+	}
+	c.refused("the sixth that nobody uses", ann, store.ErrTooManyCodes)
+
+	if _, err := c.db.Exec(context.Background(), `UPDATE sign_in_codes SET used = TRUE`); err != nil {
+		t.Fatal(err)
+	}
+	c.refused("the twenty-first in an hour", ann, store.ErrTooManyCodes)
+	c.ago(61 * time.Minute)
+	c.use("an hour later", ann, laptop, c.ask(ann, laptop), nil)
+}
+
+// Somebody guesses for a day, with a new browser and another spelling each time. He
+// has 25 tries, then one for each code. For somebody who is not invited it is the same.
+func TestCode_GuessesOfADay(t *testing.T) {
+	c := newCodes(t)
+	c.svc.InvitedOnly = true
+	c.invite(ann)
+	c.invite("ann+x@example.org")
+	guess := func(name string) (tries int, heard string) {
+		for hour := range 24 {
+			for i := 0; ; i++ {
+				email := []string{name + "@example.org", name + "+x@example.org"}[i%2]
+				browser := fmt.Sprintf("%s-%d-%d", other, hour, i)
+				if c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7") != nil {
+					break
+				}
+				c.svc.Wait()
+				for {
+					err := c.svc.UseCode(context.Background(), email, browser, "no code")
+					heard += err.Error() + "\n"
+					tries++
+					if !errors.Is(err, store.ErrCodeWrong) {
+						break
+					}
+				}
+			}
+			c.ago(61 * time.Minute)
+		}
+		return tries, heard
+	}
+	_, stranger := guess("eve")
+	tries, heard := guess("ann")
+	if tries != 25+23*5 {
+		t.Errorf("%d tries in a day", tries)
+	}
+	if stranger != heard {
+		t.Errorf("for a stranger it is not the same:\n%s\n%s", heard, stranger)
+	}
+
+	// She comes in all the same, but may not mistype.
+	c.use("she", ann, laptop, c.ask(ann, laptop), nil)
+	code := c.ask(ann, laptop)
+	c.use("she mistypes", ann, laptop, not(code), store.ErrCodeTries)
+	c.use("and then has the right one", ann, laptop, code, store.ErrCodeTries)
+	c.invite("bob@example.org")
+	code = c.ask("bob@example.org", laptop)
+	c.use("bob mistypes", "bob@example.org", laptop, not(code), store.ErrCodeWrong)
+	c.use("and comes in", "bob@example.org", laptop, code, nil)
+
+	// A day without him.
+	c.ago(24 * time.Hour)
+	code = c.ask(ann, laptop)
+	c.use("she mistypes on another day", ann, laptop, not(code), store.ErrCodeWrong)
+	c.use("and comes in", ann, laptop, code, nil)
+}
+
+// Only what was tried at the codes before hers takes tries from her.
+func TestCode_GuessesAtALaterCode(t *testing.T) {
+	c := newCodes(t)
+	guessed := func() {
+		t.Helper()
+		if _, err := c.db.Exec(context.Background(), `INSERT INTO sign_in_codes (address, mailbox, browser, tries) VALUES ($1, $1, '', 25)`, ann); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := c.ask(ann, laptop)
+	guessed()
+	c.use("a wrong one", ann, laptop, not(code), store.ErrCodeWrong)
+	c.use("the right one", ann, laptop, code, nil)
+	code = c.ask(ann, laptop)
+	c.use("the code after them", ann, laptop, not(code), store.ErrCodeTries)
 }
 
 // The limits are those of all replicas: ten questions at once are not more than one
@@ -264,17 +365,17 @@ func TestCode_AHundredOfAll(t *testing.T) {
 	fill(98, "x")
 	id := func() int64 {
 		t.Helper()
-		id, err := c.svc.Store.CountCodeQuestion(context.Background(), store.CodeQuestion{Address: ann, Mailbox: ann, Browser: laptop}, 5, codesInAll)
+		id, err := c.svc.Store.CountCodeQuestion(context.Background(), store.CodeQuestion{Address: ann, Mailbox: ann, Browser: laptop}, codesAnHour)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	first, second := id(), id()
-	if err := c.svc.Store.SetCode(context.Background(), first, "x", codesInAll); err != nil {
+	if err := c.svc.Store.SetCode(context.Background(), first, "x", codesAnHour.InAll); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.svc.Store.SetCode(context.Background(), second, "x", codesInAll); !errors.Is(err, store.ErrTooManyCodes) {
+	if err := c.svc.Store.SetCode(context.Background(), second, "x", codesAnHour.InAll); !errors.Is(err, store.ErrTooManyCodes) {
 		t.Errorf("the hundred and first: %v", err)
 	}
 }
