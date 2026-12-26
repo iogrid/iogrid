@@ -7,7 +7,7 @@
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -82,7 +82,7 @@ export async function startInstallation(administrators: string[]) {
   const tmp = mkdtempSync(path.join(tmpdir(), "journey-"));
   const bin = path.join(tmp, "bin");
   const go = ["identity", "providers", "billing", "workloads", "vpn", "antiabuse"].map((s) => `${s}-svc`);
-  for (const name of [...go, "gateway-bff"]) {
+  for (const name of [...go, "build-gateway", "gateway-bff"]) {
     execFileSync("go", ["build", "-o", path.join(bin, name), `./cmd/${name}`], {
       cwd: path.join(root, "coordinator/services", name),
       env: { ...process.env, GOWORK: "off" },
@@ -90,11 +90,20 @@ export async function startInstallation(administrators: string[]) {
     });
   }
 
+  // Ping itself is not here, but a stand-in with the calls that we make.
+  execFileSync("go", ["build", "-o", path.join(bin, "ping"), "./internal/ping/pingtest/standin"], {
+    cwd: path.join(root, "coordinator/services/billing-svc"),
+    env: { ...process.env, GOWORK: "off" },
+    stdio: "inherit",
+  });
+  const pingFiles = path.join(tmp, "ping-files");
+  mkdirSync(pingFiles);
+
   const server = new URL(process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/postgres");
   const redis = process.env.REDIS_URL ?? "redis://localhost:6379/0";
   const sql = postgres(server.href, { max: 1, onnotice: () => {} });
   const databases: Record<string, string> = {};
-  for (const name of [...go.map((s) => s.replace("-svc", "")), "web", "admin"]) {
+  for (const name of [...go.map((s) => s.replace("-svc", "")), "builds", "web", "admin"]) {
     await sql.unsafe(`DROP DATABASE IF EXISTS journey_${name} WITH (FORCE)`);
     await sql.unsafe(`CREATE DATABASE journey_${name}`);
     const url = new URL(server.href);
@@ -115,6 +124,7 @@ export async function startInstallation(administrators: string[]) {
   // It offers a login and refuses every one, like many a relay in a cluster.
   const mail = await startMailServer();
   const token = randomBytes(24).toString("hex");
+  const dispatch = randomBytes(24).toString("hex");
 
   // The website has two replicas; only the first is at its public address.
   const built = {
@@ -123,7 +133,7 @@ export async function startInstallation(administrators: string[]) {
     admin: layOut(path.join(root, "admin"), path.join(tmp, "admin")),
   };
   const secrets = { web: randomBytes(24).toString("hex"), admin: randomBytes(24).toString("hex") };
-  const names = [...go, "gateway-bff", "web", "web-2", "admin"] as const;
+  const names = [...go, "build-gateway", "gateway-bff", "web", "web-2", "admin", "ping"] as const;
   const begin = async () => {
     const ports: Record<string, number> = {};
     for (const name of names) ports[name] = await freePort();
@@ -183,6 +193,10 @@ export async function startInstallation(administrators: string[]) {
         DATABASE_URL: db("billing"),
         WEB_BASE_URL: site("web"),
         DAILY_PAYOUT_ENABLED: "false",
+        IOGRID_PING_URL: at("ping"),
+        IOGRID_PING_WALLET: "TheWaLLetofThisShop111111111111111111111111", // Wallet of the stand-in
+        IOGRID_PING_DIR: pingFiles,
+        IOGRID_PING_SIMULATED: "true", // nobody pays at the stand-in
       }),
       workloads: service("workloads-svc", {
         DATABASE_URL: db("workloads"),
@@ -200,15 +214,29 @@ export async function startInstallation(administrators: string[]) {
         REDIS_URL: redis,
         BLOCK_DOMAINS: "blocked.example.org",
       }),
+      // Nobody uploads anything here, so its object store is not there.
+      builds: service("build-gateway", {
+        DATABASE_URL: db("builds"),
+        BILLING_SVC_URL: at("billing-svc"),
+        BUILD_GATEWAY_DISPATCH_TOKEN: dispatch,
+        BUILD_GATEWAY_REAP_INTERVAL: "0",
+        BUILD_GATEWAY_S3_ENDPOINT: "http://127.0.0.1:1",
+        BUILD_GATEWAY_S3_REGION: "test",
+        BUILD_GATEWAY_S3_BUCKET: "test",
+        BUILD_GATEWAY_S3_ACCESS_KEY_ID: "test",
+        BUILD_GATEWAY_S3_SECRET_ACCESS_KEY: "test",
+      }),
       gateway: service("gateway-bff", {
         IDENTITY_SVC_URL: at("identity-svc"),
         PROVIDERS_SVC_URL: at("providers-svc"),
         WORKLOADS_SVC_URL: at("workloads-svc"),
         ANTIABUSE_SVC_URL: at("antiabuse-svc"),
         BILLING_SVC_URL: at("billing-svc"),
+        BUILD_GATEWAY_URL: at("build-gateway"),
         VPN_SVC_URL: at("vpn-svc"),
         JWKS_URL: `${at("identity-svc")}/v1/.well-known/jwks.json`,
       }),
+      ping: service("ping", { EVENTS: `${at("gateway-bff")}/api/v1/webhooks/ping`, DIR: pingFiles }),
       web: app("web", {}),
       web2: app("web", {}, "web-2"),
       admin: app("admin", {
@@ -229,6 +257,8 @@ export async function startInstallation(administrators: string[]) {
     }
     return {
       ...services,
+      /** What a service shows to another one. */
+      token,
       /** The addresses that a browser uses. */
       webUrl: site("web"),
       adminUrl: site("admin"),
@@ -249,6 +279,8 @@ export async function startInstallation(administrators: string[]) {
 
   return {
     ...running,
+    /** The folder with the two files that billing-svc has from Ping. */
+    pingFiles,
     mail,
     db,
     stop: async () => {

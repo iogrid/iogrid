@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:06:45Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T00:50:32Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           #       node pulls the digest even when the tag string is unchanged
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
-          image: harbor.openova.io/iogrid/billing-svc@sha256:9fadc74d7a45a9d23846ed6ced35d1845b882eb36f51a93e72e4245181cc85d6
+          image: harbor.openova.io/iogrid/billing-svc@sha256:fb823c76c8baa526ace321cd599360cfff68a66fa2763763646e63b9e712c074
           imagePullPolicy: Always
           ports:
             - name: http
@@ -159,9 +159,22 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: ping
+              mountPath: /var/run/secrets/iogrid-ping
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        # The key for Ping and the secrets that its messages are signed with, "token" and
+        # "events"; for a shop from before also "token-<wallet>" and "events-<wallet>"
+        # (docs/RUNBOOKS.md, section 8.2). They are read at each use, so a new one needs no
+        # restart; the kubelet needs a minute or two to bring it. Optional: without it credit
+        # is not sold.
+        - name: ping
+          secret:
+            secretName: iogrid-ping
+            optional: true
+            defaultMode: 0440
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

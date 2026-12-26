@@ -13,7 +13,6 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 | Credit per workspace, holds for iOS builds, limits, grants, refunds, freezing (`/v1/credit/…`, [ADR 0004](../../../docs/adr/0004-paying-for-builds.md)) | Wired; `build-gateway` reserves, asks and closes | `internal/ledger/ledger.go`, `internal/server/credit.go` |
 | Alarms for operators (`/v1/alarms`), with a mail about each | Wired | `internal/ledger/alarm.go` |
 | $GRID record of VPN sessions, split 85/15 (`/v1/grid/session-end`) | Wired; nobody pays from it. The rows of builds in `grid_build_settlement` are of older releases | `internal/grid/session_meter.go` |
-| `/v1/grid/balance` | Always 503: no balance to show | `internal/server/grid_handlers.go` |
 | Stripe Checkout (customer subscriptions / top-up) | Production-ready | `internal/stripeapi/stripe.go` |
 | Stripe Customer Portal | Production-ready | `internal/stripeapi/stripe.go` |
 | Stripe webhook router (`checkout.session.completed`, `customer.subscription.*`, `invoice.payment_*`) | Production-ready | `internal/stripeapi/stripe.go` |

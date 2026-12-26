@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -14,7 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/chain"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
@@ -23,8 +26,14 @@ import (
 // CreditDeps is what the routes of the ledger need.
 type CreditDeps struct {
 	Ledger *ledger.Ledger
+	Chain  *chain.Chain // nil is no connection
+	// Ping sells tokens. nil: without its routes.
+	Ping *ping.Shop
 	// ServiceToken is what a caller has to show. Without one every call is refused.
 	ServiceToken string
+	Logger       *slog.Logger // for what the chain says and no caller hears
+
+	pingTime time.Duration // for a message of Ping, and for an order. 0: eight seconds
 }
 
 // mountCredit attaches the ledger: the holds for build-gateway, and what an
@@ -57,6 +66,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/credit/holds/{buildID}/refund", d.refund)
 		operators.Post("/v1/credit/grants", d.grant)
 		operators.Post("/v1/credit/accounts/{workspaceID}/freeze", d.freeze)
+		operators.Get("/v1/credit/accounts/{workspaceID}/balance", d.balance)
 		operators.Get("/v1/credit", d.overview)
 		operators.Get("/v1/earnings/{ownerID}", d.earnings)
 		operators.Get("/v1/earnings/{ownerID}/builds", d.earningBuilds)
@@ -67,9 +77,44 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/earnings/{ownerID}/wallet/undo", d.walletUndo)
 		operators.Get("/v1/alarms", d.alarms)
 		operators.Post("/v1/alarms/{id}/close", d.closeAlarm)
+		d.mountMoney(operators)
+		if d.Ping != nil {
+			d.mountTopUps(operators)
+		}
 
 		r.Post("/v1/alarms", d.raise) // moves no credit, and is also called by hand
 	})
+}
+
+// balance is what a customer sees of the credit of his workspace.
+func (d *CreditDeps) balance(w http.ResponseWriter, r *http.Request) {
+	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
+	if err != nil {
+		badRequest(w, "invalid workspace id")
+		return
+	}
+	type line struct {
+		ID      int64     `json:"id"`
+		At      time.Time `json:"at"`
+		Kind    string    `json:"kind"`
+		Amount  int64     `json:"amount,string"`
+		Minutes int       `json:"minutes,omitempty"`
+		Phone   bool      `json:"phone,omitempty"`
+		Test    bool      `json:"test,omitempty"`
+	}
+	b, err := d.Ledger.Balance(r.Context(), workspace)
+	out := struct {
+		Available int64  `json:"available,string"`
+		Reserved  int64  `json:"reserved,string"`
+		Frozen    bool   `json:"frozen"`
+		Price     int64  `json:"price_per_minute,string"`
+		Low       bool   `json:"low"`
+		Lines     []line `json:"lines"`
+	}{b.Available, b.Reserved, b.Frozen, b.Price, b.Low, make([]line, len(b.Lines))}
+	for i, one := range b.Lines {
+		out.Lines[i] = line(one)
+	}
+	d.answer(w, r, out, err)
 }
 
 type holdJSON struct {
@@ -118,6 +163,15 @@ var statusOf = map[string]int{
 	ledger.NothingToUndo:      http.StatusConflict,
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
+	ledger.TooManyTopUps:      http.StatusConflict,
+	ledger.AmountNotSold:      http.StatusBadRequest,
+	ledger.UnknownMoney:       http.StatusNotFound,
+	ledger.UnknownWorkspace:   http.StatusNotFound,
+	ledger.AlreadyHandled:     http.StatusConflict,
+	ledger.NotPossible:        http.StatusConflict,
+	ledger.NotChecked:         http.StatusConflict,
+	ledger.BookingsUsedUp:     http.StatusForbidden,
+	ping.NotConnected:         http.StatusNotFound,
 }
 
 type refusalJSON struct {
@@ -145,7 +199,7 @@ func (d *CreditDeps) answer(w http.ResponseWriter, r *http.Request, body any, er
 		writeJSON(w, statusOf[no.Code], out)
 	default:
 		// ADR 0004: whoever asks for a build waits for this code, whatever is wrong.
-		w.Header().Set("Retry-After", "10")
+		w.Header().Set("Retry-After", strconv.Itoa(ping.RetryAfter(err)))
 		svcauth.Error(w, http.StatusServiceUnavailable, "billing_unavailable", fault.New(r, err, fault.TryAgain).Message)
 	}
 }
@@ -333,21 +387,29 @@ func (d *CreditDeps) refund(w http.ResponseWriter, r *http.Request) {
 	d.answer(w, r, toJSON(h), err)
 }
 
-func (d *CreditDeps) grant(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		said
-		ID          uuid.UUID `json:"id"`
-		WorkspaceID uuid.UUID `json:"workspace_id"`
-		Amount      int64     `json:"amount,string"`
-	}
+// amount is what an operator gives to a workspace, or takes from it. The id makes it happen once.
+type amount struct {
+	said
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Amount      int64     `json:"amount,string"`
+}
+
+func readAmount(w http.ResponseWriter, r *http.Request) (in amount, ok bool) {
 	if !read(w, r, &in) || !in.complete(w) {
-		return
+		return in, false
 	}
 	if in.ID == uuid.Nil || in.WorkspaceID == uuid.Nil || in.Amount <= 0 {
 		badRequest(w, "id, workspace_id and an amount above 0 are needed")
-		return
+		return in, false
 	}
-	d.answer(w, r, struct{}{}, d.Ledger.Grant(r.Context(), in.ID, in.WorkspaceID, in.Amount, in.By, in.Reason))
+	return in, true
+}
+
+func (d *CreditDeps) grant(w http.ResponseWriter, r *http.Request) {
+	if in, ok := readAmount(w, r); ok {
+		d.answer(w, r, struct{}{}, d.Ledger.Grant(r.Context(), in.ID, in.WorkspaceID, in.Amount, in.By, in.Reason))
+	}
 }
 
 func (d *CreditDeps) freeze(w http.ResponseWriter, r *http.Request) {
