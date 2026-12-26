@@ -250,7 +250,7 @@ func rests(args []string) error {
 	time.Sleep(max(long, 50*time.Millisecond))
 	pid, _ := strconv.Atoi(args[1])
 	if os.Getenv("STAND_IN_SAFARI") == "app ends" {
-		return syscall.Kill(pid, syscall.SIGKILL)
+		return kills(pid)
 	}
 	what, documents := []byte("in-order"), filepath.Join(d.folderOf("Data/Application", args[0]), "Documents")
 	var all error
@@ -330,4 +330,12 @@ func (d device) touched(order string) error {
 		}
 	}
 	return nil
+}
+
+// kills ends one program, and refuses the numbers that mean many: 0 is the whole group of the tests, 1 the first program.
+func kills(pid int) error {
+	if pid <= 1 {
+		return fmt.Errorf("%d is no program to end", pid)
+	}
+	return syscall.Kill(pid, syscall.SIGKILL)
 }

@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -125,7 +124,7 @@ func TestWholeIPhone(t *testing.T) {
 	first.until("the answer to restart", isState(running))
 	// An app that ends shows the home screen, and that is no end of anything.
 	_, pid := first.front()
-	must(t, errors.Join(syscall.Kill(pid, syscall.SIGKILL), os.Remove(first.beside("in front"))))
+	must(t, errors.Join(kills(pid), os.Remove(first.beside("in front"))))
 	time.Sleep(700 * time.Millisecond)
 	first.send(`{"t":"restart"}`)
 	for _, g := range first.until("the next answer", isState(running)) {
@@ -179,6 +178,21 @@ func TestWholeIPhone(t *testing.T) {
 		t.Errorf("an app that he has removed has found %v", is)
 	}
 	fourth.ends(`{"last_save":1}`)
+}
+
+// An app that he has taken off the card, and not removed on the phone, goes with its data. When it comes back it is a new one.
+func TestWholeIPhoneShorterList(t *testing.T) {
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t, theShop, theFilms))
+	first.opensApp(theFilms)
+	first.ends(`{"last_save":1}`)
+	second := homeOn(t, service, zips(t, theShop))
+	second.ends(`{"last_save":1}`)
+	third := homeOn(t, service, zips(t, theShop, theFilms))
+	if is := third.opensApp(theFilms); is.sign != "NEW" {
+		t.Errorf("an app that was taken away has found %v", is)
+	}
+	third.ends(`{"last_save":1}`)
 }
 
 // An iPhone that was locked until now becomes a whole one with all that it had. Locked again it is as closed as ever, and what has no place in it
@@ -344,7 +358,7 @@ func TestHomeScreenEnds(t *testing.T) {
 	service := newIPhones(t)
 	o := homeOn(t, service, zips(t, theShop))
 	board, first := o.board()
-	must(t, syscall.Kill(board, syscall.SIGKILL))
+	must(t, kills(board))
 	time.Sleep(600 * time.Millisecond)
 	_, err := o.program(first, runtimeRoot(o.folder)+"/System/Library/CoreServices/SpringBoard.app/SpringBoard")
 	must(t, err)
