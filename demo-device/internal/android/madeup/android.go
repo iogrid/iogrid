@@ -237,6 +237,8 @@ func shell(script string, root bool) error {
 		switch what := strings.Join(words[:min(3, len(words))], " "); {
 		case strings.HasPrefix(what, "am force-stop"):
 			err = say("runs", "")
+		case line == "am start -n com.android.settings/.password.ChooseLockGeneric":
+			err = errors.Join(say("page of the lock", "numbers"), say("numbers", ""))
 		case what == "am start -n":
 			_, way, _ := strings.Cut(line, "--es way ")
 			err = probeDoes(strings.Fields(way)[0], line)
@@ -320,7 +322,14 @@ func shell(script string, root bool) error {
 					fmt.Printf("<node index=\"0\" text=\"%s\" resource-id=\"\" bounds=\"[80,300][240,460]\" />\n", name)
 				}
 			}
-			err = say("under the finger", keeper+"/.Main")
+			switch asks("page of the lock") {
+			case "":
+				err = say("under the finger", keeper+"/.Main")
+			case "list":
+				fmt.Println(`<node index="0" text="None" resource-id="android:id/title" bounds="[32,300][240,380]" />`)
+			case "sure":
+				fmt.Println(`<node index="0" text="Delete" resource-id="android:id/button1" bounds="[400,700][640,780]" />`)
+			}
 		case words[0] == "ls": // nothing is there
 		case words[0] == "echo":
 			fmt.Println(last)
@@ -338,6 +347,8 @@ func shell(script string, root bool) error {
 			}
 			fmt.Printf("Lock set to '%s'\n", last)
 			err = errors.Join(say("lock", last), say("lock is open", "yes"))
+		case strings.HasPrefix(line, "dumpsys lock_settings "):
+			fmt.Printf("    CredentialType: %q\n", asks("lock"))
 		case what == "cmd connectivity airplane-mode", words[0] == "screencap", what == "am broadcast -a":
 		case words[0] == "setprop", words[0] == "settings", words[0] == "svc", words[0] == "locksettings", words[0] == "wm":
 		default:
@@ -610,6 +621,12 @@ func eye() error {
 				_ = note("eye: %s", lines.Text())
 				if words[1] == "up" && shut() {
 					number(x, y)
+				} else if page := asks("page of the lock"); page != "" {
+					if words[1] == "up" && page == "list" {
+						_ = say("page of the lock", "sure")
+					} else if words[1] == "up" && page == "sure" {
+						_ = errors.Join(say("page of the lock", ""), say("lock", ""))
+					}
 				} else if icon := asks("under the finger"); icon != "" && words[1] == "up" && strings.HasPrefix(asks("front"), theirs[0].name) {
 					_ = errors.Join(say("under the finger", ""), start(icon)) // an icon of the home screen
 				}
@@ -625,9 +642,13 @@ func eye() error {
 			case "key":
 				now.number++
 				_ = note("eye: %s", lines.Text())
-				if shut() {
-					if words[1] == "66" {
+				if shut() || asks("page of the lock") != "" {
+					switch {
+					case words[1] != "66":
+					case shut():
 						unlock()
+					case asks("numbers") == asks("lock"):
+						_ = say("page of the lock", "list")
 					}
 					mu.Unlock()
 					continue
@@ -651,7 +672,7 @@ func eye() error {
 				now.number++
 				text, _ := hex.DecodeString(words[1])
 				_ = note("eye: text %s", text)
-				if shut() {
+				if shut() || asks("page of the lock") != "" {
 					_ = say("numbers", asks("numbers")+string(text))
 					mu.Unlock()
 					continue

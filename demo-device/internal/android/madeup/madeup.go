@@ -269,7 +269,7 @@ func docker(args []string) error {
 			front = "com.android.settings/.FallbackHome"
 		}
 		return errors.Join(say("rules in the phone", ""), say("rules in the phone, iptables", ""), say("front", front),
-			say("begun", time.Now().Format(time.RFC3339Nano)), say("bar", "0"), say("numbers", ""), say("lock is open", ""))
+			say("begun", time.Now().Format(time.RFC3339Nano)), say("bar", "0"), say("numbers", ""), say("lock is open", ""), say("page of the lock", ""))
 	case "logs":
 		fmt.Println(asks("dies"))
 	case "exec":
