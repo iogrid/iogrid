@@ -190,8 +190,9 @@ type Options struct {
 	// Stun (host:port), which see the addresses of both. The owner of a Mac has a switch of his own.
 	Direct bool
 	Stun   []string
-	// OneApp opens the phones of their owners like that of a visitor, with their oldest app and nothing else of the phone.
-	OneApp bool
+	// Whole are the platforms whose phones their owners get as a whole, with a home screen and several apps. On another one such
+	// a phone opens like that of a visitor, with its oldest app and nothing else of the phone.
+	Whole  []string
 	Limits Limits
 }
 
@@ -222,7 +223,7 @@ type Service struct {
 	builds    Builds
 	log       *slog.Logger
 	on        bool
-	whole     bool // see Options.OneApp
+	whole     []string // see Options
 	page      string
 	deviceURL string
 	kits      map[string][]kitFile // by the platform of the app
@@ -250,7 +251,7 @@ func New(o Options) (*Service, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, whole: !o.OneApp, limits: o.Limits.orDefaults()}
+	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, whole: o.Whole, limits: o.Limits.orDefaults()}
 	s.calls, s.checks = make(chan struct{}, s.limits.Calls), make(chan struct{}, 2)
 	s.reads, s.keeping = make(chan struct{}, 1), make(chan struct{}, 1)
 	if !o.On {

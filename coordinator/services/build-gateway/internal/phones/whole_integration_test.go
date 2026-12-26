@@ -218,7 +218,7 @@ func TestWhole_Name(t *testing.T) {
 	if want := []string{"My Android phone", "My Android phone 2", "My iPhone", "For Ada", "My Android phone 3", "My Android phone"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
-	e.oneApp = true
+	e.whole = nil
 	if p := e.make(ours, android, NewPhone{}); p.Name != "Shop" {
 		t.Errorf("a phone with one app and nothing else is called %q", p.Name)
 	}
@@ -463,12 +463,12 @@ func TestWhole_APhoneFromBefore(t *testing.T) {
 	}
 }
 
-// The switch is the way back: the phone opens with its oldest app, as before, and what he has added is still there.
+// The switch is the way back, for each platform by itself: the phone opens with its oldest app, as before, and what he has added is still there.
 func TestWhole_SwitchedOff(t *testing.T) {
 	e := newEnv(t)
 	p := e.android()
 	p = e.added(p, "cinema.apk", apkOf("Cinema", "1"))
-	e.oneApp = true
+	e.whole = []string{builds.PlatformIOS}
 	d := e.open(p)
 	e.come(d)
 	e.round(d)
@@ -481,6 +481,13 @@ func TestWhole_SwitchedOff(t *testing.T) {
 	if now := e.get(p); !slices.Equal(names(now), []string{"Shop", "Cinema"}) || now.Apps[1].Waits {
 		t.Errorf("%+v", now.Apps)
 	}
+	iphone := e.make(ours, e.built(builds.PlatformIOS, ours), NewPhone{})
+	if e.added(iphone, "Cinema.zip", iosNamed("Cinema", "com.example.cinema")); iphone.Name != "My iPhone" {
+		t.Errorf("a whole iPhone is called %q", iphone.Name)
+	}
+	e.whole = nil
+	_, err = e.add(iphone, "Chess.zip", iosNamed("Chess", "com.example.chess"))
+	e.refusedAs(err, "switched_off")
 }
 
 // An order that was made, but has not got its files yet, gets those that it has named, whatever happens in between.

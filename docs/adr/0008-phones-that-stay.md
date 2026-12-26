@@ -380,7 +380,7 @@ visitor, who has a link to one app, and wrong for an owner. What the program of 
 | An app that does not install | the phone opens without it, its data is carried along, and the card names it | no phone at all for one bad file |
 | Phones from before | a round of the service gives each its list, in which the one app stands (**backfill**). An app that does not say what it is called cannot be in a list: its phone stays as it was | a migration at the start: it would read every file before the service answers |
 | Price | the minute of a phone, however many apps are on it | |
-| The way back | `BUILD_GATEWAY_PHONES_WHOLE=off`: each phone opens with its oldest app as before, and all others are there again with `on` | the image before: its program does not know how the data of a whole iPhone is packed. It says so and starts nothing, so nothing is lost, and no such phone opens either |
+| The way back | `BUILD_GATEWAY_PHONES_WHOLE`, which names the platforms, or `off`: each phone of another one opens with its oldest app as before, and all others are there again when its platform is | the image before: its program does not know how the data of a whole iPhone is packed. It says so and starts nothing, so nothing is lost, and no such phone opens either |
 
 ## Not met yet
 

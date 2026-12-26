@@ -140,7 +140,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       return route.fulfill({ status: 201, json: { url: `${store.url}/v1/phones/apps/${id(900)}`, permit: "a.permit" } });
     }
     if (!which) {
-      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: true, credit } });
+      if (method === "GET") return route.fulfill({ json: { phones: phones.map((p, i) => ({ apps: [onPhone(i, p.app)], ...p })), platforms: [kind], keeps_data: [kind], whole: [kind], credit } });
       const made: Phone = { id: id(phones.length + 1), name: (body.name as string) || "Corner shop", app: "Corner shop", platform: "android", stays: !body.temporary, keeps_data: !body.temporary, state: "paused" };
       phones.push(made);
       return route.fulfill({ status: 201, json: made });

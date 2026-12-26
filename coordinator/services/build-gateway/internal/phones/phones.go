@@ -45,7 +45,7 @@ type Demos interface {
 	AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also demos.Also) error
 	RemoveApp(ctx context.Context, link, id string, also demos.Also) error
 	AppsDone(ctx context.Context, tx pgx.Tx, m *demos.Machine, said map[string]string, also demos.Also) (let []string, err error)
-	Whole() bool
+	Whole(platform string) bool
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
@@ -489,7 +489,7 @@ func (s *Service) Make(ctx context.Context, workspaceID string, n NewPhone) (*Ph
 		}
 		if name == "" {
 			name = l.App
-			if s.demos.Whole() {
+			if s.demos.Whole(l.Platform) {
 				var err error
 				if name, err = ownName(ctx, tx, workspaceID, l.Platform); err != nil {
 					return err

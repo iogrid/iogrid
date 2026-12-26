@@ -78,8 +78,8 @@ export interface Phones {
   platforms: Platform[];
   /** For these it is kept what somebody does in a phone. */
   keeps_data?: Platform[];
-  /** A phone has a home screen, and as many apps as its owner puts on it. False: one app, and nothing else. */
-  whole?: boolean;
+  /** These have a home screen, and as many apps as their owner puts on them. Others have one app, and nothing else. */
+  whole?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
 }

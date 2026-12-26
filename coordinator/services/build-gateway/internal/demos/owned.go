@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -303,8 +304,8 @@ SELECT id, status, reason, picture_at, ended_at, CASE WHEN `+saving+` THEN ended
 	return all, nil
 }
 
-// Whole says whether the phone of its owner has a home screen and more than one app, or is the one of a visitor.
-func (s *Service) Whole() bool { return s.whole }
+// Whole says whether a phone of this platform has a home screen and more than one app for its owner, or is the one of a visitor.
+func (s *Service) Whole(platform string) bool { return slices.Contains(s.whole, platform) }
 
 // MostBytes is what an app may have.
 func (s *Service) MostBytes() int64 { return s.limits.App }

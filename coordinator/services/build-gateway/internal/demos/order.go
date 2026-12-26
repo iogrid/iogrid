@@ -191,7 +191,7 @@ SELECT d.id, d.link_id, d.workspace_id, `+orderer+`, `+payer+`, l.build_id, l.ar
 		}
 		ok = true
 		if owned && c.order == "" { // a second try has to send what the first one said
-			if c.apps, err = s.wholePhone(ctx, tx, c.link); err != nil {
+			if c.apps, err = s.wholePhone(ctx, tx, c.link, c.platform); err != nil {
 				return err
 			}
 		}

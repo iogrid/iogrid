@@ -144,8 +144,8 @@ func (h HTTP) list(w http.ResponseWriter, r *http.Request) {
 		"phones": all, "platforms": h.Service.Platforms(workspace),
 		// The platforms whose data is kept when a phone is paused.
 		"keeps_data": h.Service.platformsKept(),
-		// A phone has a home screen, and as many apps as its owner puts on it.
-		"whole": h.Service.demos.Whole(),
+		// The platforms whose phones have a home screen, and as many apps as their owner puts on them.
+		"whole": platforms(h.Service.demos.Whole),
 	}
 	// The phones are there without billing-svc as well. Then the page says nothing about credit.
 	if credit, err := h.Service.builds.Balance(r.Context(), workspace); err == nil {

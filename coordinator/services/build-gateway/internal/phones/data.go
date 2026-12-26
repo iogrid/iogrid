@@ -197,14 +197,16 @@ func (s *Service) has(ctx context.Context, place string) (bool, error) {
 // keeps says whether a phone of this platform that stays has its data kept.
 func (s *Service) keeps(platform string) bool { return s.files != nil && s.kept[platform] }
 
-func (s *Service) platformsKept() []string {
-	kept := []string{}
+func (s *Service) platformsKept() []string { return platforms(s.keeps) }
+
+func platforms(are func(string) bool) []string {
+	some := []string{}
 	for _, p := range []string{builds.PlatformAndroid, builds.PlatformIOS} {
-		if s.keeps(p) {
-			kept = append(kept, p)
+		if are(p) {
+			some = append(some, p)
 		}
 	}
-	return kept
+	return some
 }
 
 // opening is one opening, with what its phone says at the same moment.

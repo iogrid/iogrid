@@ -669,7 +669,7 @@ describe("the apps of a phone", () => {
     { id: "2".repeat(32), app: "Notes", build_id: "9".repeat(32), artifact: "Notes.apk" },
   ];
   beforeEach(() => {
-    all.whole = true;
+    all.whole = ["android"];
     all.phones = [phone({ name: "For Ada", apps: [SHOP, NOTES] })];
   });
   const its = () => within(card("For Ada"));
@@ -683,7 +683,7 @@ describe("the apps of a phone", () => {
   });
 
   it("are not there while a phone has one app and nothing else", async () => {
-    all.whole = false;
+    all.whole = ["ios"];
     await show();
     expect(its().getByText("Android with Shop")).toBeVisible();
     expect(its().queryByRole("list")).toBeNull();
@@ -787,7 +787,7 @@ describe("the apps of a phone", () => {
     expect(screen.getByRole("group", { name: "Which app shall it have first?" })).toBeVisible();
     expect(screen.getByText("You can add more apps to it later. They cost nothing extra.")).toBeVisible();
     cleanup();
-    all.whole = false;
+    all.whole = [];
     await show();
     expect(screen.getByRole("group", { name: "Which app shall it have?" })).toBeVisible();
     expect(screen.queryByText(/more apps/)).toBeNull();

@@ -127,7 +127,7 @@ func changeIn(ctx context.Context, tx pgx.Tx, link string, f func(tx pgx.Tx, pla
 // AddApp puts one more app on the phone of an owned link: a result of a finished build. An app that is there already gets this
 // build, and what the phone has saved of it stays. A phone that is open goes on without the change.
 func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also Also) error {
-	if !s.on || !s.whole {
+	if !s.on || len(s.whole) == 0 {
 		return ErrOff
 	}
 	b, found, app, err := s.appOf(ctx, workspaceID, buildID, artifact, func(*builds.Build) error { return nil })
@@ -145,6 +145,9 @@ func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifa
 	err = s.change(ctx, link, func(tx pgx.Tx, platform string, apps []OwnedApp) error {
 		if platform != b.Platform {
 			return ErrOtherPhone
+		}
+		if !s.Whole(platform) {
+			return ErrOff
 		}
 		bytes := now.Bytes
 		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.appID != "" && a.appID == now.appID }); i >= 0 {
@@ -235,7 +238,7 @@ SELECT id, id, build_id, artifact, app, $2, $3, created_at FROM build_gateway_de
 // adoptAll is adopt for what a pod of the release before has made, a few in each round. A link whose app nobody can read gets
 // its list all the same, and its phone goes on as it was: see wholePhone.
 func (s *Service) adoptAll(ctx context.Context) error {
-	if !s.on || !s.whole {
+	if !s.on || len(s.whole) == 0 {
 		return nil
 	}
 	rows, err := s.pool.Query(ctx, `
@@ -280,9 +283,9 @@ func orNull(apps []listedApp) any {
 }
 
 // wholePhone is the list for the order of an owned link. Without one its phone is that of a visitor, as it always was: with its
-// oldest app and nothing else. That is so when whole phones are switched off, and with an app that nobody can name.
-func (s *Service) wholePhone(ctx context.Context, tx pgx.Tx, link string) (list []listedApp, err error) {
-	if !s.whole {
+// oldest app and nothing else. That is so when phones of its platform are not whole, and with an app that nobody can name.
+func (s *Service) wholePhone(ctx context.Context, tx pgx.Tx, link, platform string) (list []listedApp, err error) {
+	if !s.Whole(platform) {
 		return nil, nil
 	}
 	all, err := appsOf(ctx, tx, link)

@@ -25,7 +25,8 @@
 # workspaces in BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES may have an iPhone there, without it
 # the one of BUILD_GATEWAY_STATIC_WORKSPACE. BUILD_GATEWAY_DEMO_ORDERS, 1 without a value,
 # is how many phones run at once for all customers together. A phone has a home screen and
-# several apps, unless BUILD_GATEWAY_PHONES_WHOLE is off. What people do in their phones is
+# several apps on the platforms in BUILD_GATEWAY_PHONES_WHOLE: the iPhone comes in when it has
+# passed on a real Mac. What people do in their phones is
 # kept from the day on which the Secret build-gateway-phones-key is there.
 #
 # Builds for Android (docs/RUNBOOKS.md, 7.7) are off: an order for one is refused with
