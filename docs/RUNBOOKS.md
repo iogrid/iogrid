@@ -1213,7 +1213,12 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
 3. `BUILD_GATEWAY_DEMO_ORDERS` is for all customers together. **With 1 one open phone keeps every other one waiting for as long as its owner pays**, so raise it to the number of phones that the Macs carry beside the builds. From 2 on a workspace, and a person in all his workspaces, has at most one open phone fewer than that, 2 of 3 (`429 too_many_for_workspace`). The demos of his links come on top: they have the number of `_PER_WORKSPACE`.
 4. Android is on (7.7). An iPhone is only for the workspaces of `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES`, so without Android nobody else can make a phone: the page then says that new phones are switched off, and asks for no file.
 
-An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* the older website and `gateway-bff`. What is open goes on, and an older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+An app that a customer sends is a finished build without a Mac in the list of his workspace. It is counted and kept like any other result (7.5), for as long as a phone has it. *Back:* first pause every open phone, or it goes on and is charged while no page is left to pause it. Then the older website and `gateway-bff`. An older `build-gateway` knows the openings as demos; the table `build_gateway_phones` stays and does no harm.
+
+```sql
+UPDATE build_gateway_demos SET status = 'ended', reason = 'paused', ended_at = now(), order_done = order_id IS NULL AND claimed_until < now()
+ WHERE status <> 'ended' AND link_id IN (SELECT id FROM build_gateway_demo_links WHERE owned);
+```
 
 **After an update of `demo-gateway`** the old pod stands in `Terminating` until its last phone has ended, for seven days at most. That is right: it still has demos. A visitor who loads the page again, or comes from another network, reaches the new pod, which passes him on to the old one; the owner's `GET /v1/demos` and `DELETE /v1/demos/{id}` work as before. There are never more such pods than `BUILD_GATEWAY_DEMO_ORDERS`: a pod without a phone stops at once. The machine cannot connect a second time: a phone whose machine loses its line once ends with `device_lost`. A drain of its node waits as long: ask the owners first, or accept that their phones end. `kubectl delete pod --force` ends them with `interrupted`.
 

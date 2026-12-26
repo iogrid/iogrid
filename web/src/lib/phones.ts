@@ -136,6 +136,7 @@ const REFUSED: Record<string, string> = {
   busy: "Too much is going on at the moment. Please try again in a minute.",
   too_many_for_workspace: "You have as many phones open as you can at a time, so that others get one too. Pause one, then open this one.",
   too_many_phones: "You have too many phones. Delete one first.",
+  owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
   wrong_name: "A name has 1 to 60 characters.",
   app_gone: "The app of this phone is not there any more. Make a new phone with it.",
   phone_deleted: "This phone is deleted. Bring it back first.",
