@@ -90,7 +90,7 @@ func (s *Store) SumProviderEarnings(ctx context.Context, providerID uuid.UUID, n
 		       coalesce(sum(amount) FILTER (WHERE closed_at >= $2), 0)::bigint / 1000,
 		       coalesce(sum(amount) FILTER (WHERE closed_at >= $3), 0)::bigint / 1000,
 		       coalesce(sum(amount) FILTER (WHERE state = 'paid'), 0)::bigint / 1000,
-		       count(*), count(*) FILTER (WHERE state = 'paid')
+		       count(DISTINCT build_id), count(DISTINCT build_id) FILTER (WHERE state = 'paid')
 		  FROM earning_now WHERE provider_id = $1 AND state NOT IN ('refunded', 'unknown', 'own')`,
 		providerID, now.Add(-30*24*time.Hour), now.Add(-7*24*time.Hour),
 	).Scan(&t.LifetimeMicros, &t.Last30DMicros, &t.Last7DMicros, &t.PaidMicros, &t.LifetimeWorkloads, &t.PaidWorkloads)
