@@ -36,10 +36,13 @@ const app = (android: boolean) => `<!doctype html><meta name="viewport" content=
   #keys div { display: flex; justify-content: center; gap: 5px; margin-bottom: 9px }
   #keys span { flex: 1; max-width: 36px; height: 40px; border-radius: 6px; background: #fff; display: grid; place-items: center }
   footer { background: ${android ? "#000" : "transparent"}; height: ${android ? 48 : 26}px; display: flex; justify-content: space-around; align-items: center; color: #fff }
+  #home { display: none; position: fixed; inset: 0; background: linear-gradient(#274060, #7a5c6e); padding: 72px 22px; grid-template-columns: repeat(4, 1fr); gap: 22px 14px; align-content: start }
+  .at-home #home { display: grid } #home div { color: #fff; font-size: 12px; text-align: center; white-space: nowrap }
+  #home i { display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto 6px; border-radius: 14px; font: 700 26px system-ui }
   footer u { width: 140px; height: 5px; border-radius: 3px; background: #111 }
 </style>
 <header><div class="bar"><span>9:41</span><span>${android ? "&#9650; 87%" : "5G &nbsp;87%"}</span></div><h1>Corner shop</h1><div id="field">Search</div></header>
-<main></main><div id="keys"></div>
+<main></main><div id="keys"></div><div id="home"></div>
 <footer>${android ? "<span id=back>&#9664;</span><span>&#9679;</span><span>&#9632;</span>" : "<u></u>"}</footer>
 <script>
   const main = document.querySelector("main"), field = document.getElementById("field"), keys = document.getElementById("keys");
@@ -49,6 +52,12 @@ const app = (android: boolean) => `<!doctype html><meta name="viewport" content=
   field.onclick = () => { document.body.classList.add("typing"); field.textContent = "" };
   keys.onclick = (e) => { if (e.target.tagName === "SPAN") field.textContent += e.target.textContent };
   main.onclick = () => document.body.classList.remove("typing");
+  function begins(names) {
+    const colours = ["#1f6f5c", "#b5402f", "#d99a1c", "#5a4fa3"];
+    document.getElementById("home").innerHTML = names.map((n, i) => '<div><i style="background:' + colours[i % 4] + '">' + n[0] + "</i>" + n + "</div>").join("");
+    document.querySelectorAll("#home div").forEach((d, i) => { d.onclick = () => { document.querySelector("h1").textContent = names[i]; document.body.classList.remove("at-home") } });
+    document.body.classList.add("at-home");
+  }
 </script>`;
 
 type Platform = keyof typeof DEVICES;
@@ -64,6 +73,9 @@ export class PretendPhone {
   turns = true;
   /** There is no network between the two, and nobody tells them. */
   quiet = false;
+
+  /** Those of a whole phone. A locked one has none. */
+  buttons?: string[];
 
   private socket?: WebSocketRoute;
   private readonly fingers = new Map<number, { x: number; y: number; id: number }>();
@@ -95,6 +107,12 @@ export class PretendPhone {
   async stop(): Promise<void> {
     this.over = true;
     await this.context.close();
+  }
+
+  /** It is the phone of its owner, with these apps on its home screen. */
+  async whole(apps: string[]): Promise<void> {
+    this.buttons = this.platform === "android" ? ["back", "home"] : ["home"];
+    await this.page.evaluate((names) => (globalThis as unknown as { begins(n: string[]): void }).begins(names), apps);
   }
 
   get size() {
@@ -133,6 +151,10 @@ export class PretendPhone {
       this.greet();
       this.tell({ t: "state", state: "running" });
     } else if (m.t === "touch") await this.touched(m);
+    else if (m.t === "button" && m.name === "home") {
+      await this.page.evaluate(() => document.body.classList.add("at-home"));
+      this.moves = Date.now() + 500;
+    }
     else if (m.t === "rotate") {
       if (!this.turns) return;
       this.wide = m.to === "landscape";
@@ -143,7 +165,7 @@ export class PretendPhone {
   }
 
   private greet(): void {
-    this.tell({ t: "hello", ...this.size, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform });
+    this.tell({ t: "hello", ...this.size, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform, ...(this.buttons && { buttons: this.buttons }) });
     this.moves = Date.now() + 500;
   }
 

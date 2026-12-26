@@ -132,6 +132,7 @@ to have a new program first. `workloads-svc` takes the number for demos only.
 | `device_lost` | the device's order ended, it said good-bye, or its Mac is gone: `workloads-svc` has not heard of it for 15 minutes, or it says itself that it lost the machine |
 | `start_failed` | the order ended before a picture came, or none came within 15 minutes of the begin on the Mac |
 | `no_room` | the files of the one who pays take up all the room that his workspace has, so his order was not taken |
+| `app_gone` | only for the phone of its owner with several apps ([ADR 0008](./0008-phones-that-stay.md), section 12): the file of one is not there any more, so no order was made. Its card names the app |
 | `no_machine` | no Mac took the order within 30 minutes of "Start", the line included |
 | `link_ended` | the maker ended the link |
 | `switched_off` | an operator switched demos off |

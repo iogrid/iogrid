@@ -111,19 +111,29 @@ func (p *Phone) Install(ctx context.Context, apk, work string) (App, error) {
 	if len(fresh) != 1 {
 		return App{}, fmt.Errorf("Android has %d new apps, and it should be one", len(fresh))
 	}
-	if err := stranger(ctx, fresh[0]); err != nil {
+	app, err := p.looks(ctx, fresh[0])
+	if err != nil && before[fresh[0]] == "" {
+		// Nothing of it has run. It goes, because an app that is there already is not looked at again (Bring).
+		err = errors.Join(err, p.Remove(context.WithoutCancel(ctx), fresh[0]))
+	}
+	return app, err
+}
+
+// looks says whether an app that is in the phone may be there, and what opens it.
+func (p *Phone) looks(ctx context.Context, app string) (App, error) {
+	if err := stranger(ctx, app); err != nil {
 		return App{}, err
 	}
 	// It can have several icons: a library for the maker brings its own. The first one is the app's, as for whoever asks Android for
 	// "the" start of an app (getLaunchIntentForPackage).
-	starts, err := p.who(ctx, icons+" -p "+fresh[0])
+	starts, err := p.who(ctx, icons+" -p "+app)
 	if err != nil {
 		return App{}, err
 	}
-	if len(starts) == 0 || packageOf(starts[0]) != fresh[0] {
+	if len(starts) == 0 || packageOf(starts[0]) != app {
 		return App{}, errors.New("this app has no screen that an icon opens (an activity with MAIN and LAUNCHER)")
 	}
-	return App{Package: fresh[0], Start: starts[0]}, nil
+	return App{Package: app, Start: starts[0]}, nil
 }
 
 var keys = regexp.MustCompile(`signatures:\[([^\]]+)\]`) // also "past signatures", each with its flags

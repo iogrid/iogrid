@@ -42,7 +42,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}` | `down`, `move`, `up`; the place as a part of the picture as it is shown; `id` 0 or 1. When the visitor's connection ends, the relay lifts the fingers that are down |
 | `{"t":"text","text":"hello"}` | up to 1000 characters |
 | `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right` |
-| `{"t":"button","name":"home"}` | our page does not send it: a visitor gets the app, and nothing else of the phone |
+| `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
 | `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
 | `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
@@ -247,6 +247,23 @@ What is written above holds for both. [`vectors-platform.json`](./vectors-platfo
 
 A page or a relay from before this section sees a picture and fingers that work, and has no Back.
 
+## The phone of its owner
+
+A visitor is a stranger and gets one app. Whoever opens his own phone gets all of it: the home screen with his apps, the settings, the browser,
+the photos. **Only the order says which of the two it is** (`DEMO_HOME`, below). No message of a page, a visitor or the relay can make a phone whole that is
+locked to its app.
+
+- `hello` has `"buttons":["home"]` (iPhone) or `["back","home"]` (Android), behind `platform`: the page shows these, and no others. A locked phone does not
+  have the field. The relay passes on the names that it knows and leaves out the others; a field that is no list of words ends the connection.
+- `{"t":"button","name":"home"}` leads to the home screen, `back` is Android's Back. On the glass a finger from the lower edge does the same as
+  on a real iPhone, and one from the upper edge brings iOS's messages or switches. So the page gives the edges of the picture to the phone.
+- `state` is `running` when the home screen is there with all apps. No app opens by itself, and `app_stopped` never comes: when an app ends, the home screen
+  is there. `restart` is about one app, so nothing happens, and the answer is `running`.
+- When its owner has set a screen lock (Android), the phone opens at that lock, and `state` is `running` there, too: he sees it and can touch it. Nothing of
+  his begins before he has unlocked it, so a link gets `failed` until then.
+
+A page or a relay that does not know `buttons` has no Home button; the finger from the lower edge works.
+
 ## What the order gives the program of the device
 
 The source is a `tar.gz` with `demo/`, the program itself, and `app/app.zip`, the result of the maker's build: one `Name.app`
@@ -254,6 +271,12 @@ at its top. The command is `bash demo/run.sh`. In the environment: `DEMO_ID`, `D
 `DEMO_APP` (`app/app.zip`), `DEMO_SECONDS` (how long the order may last at most: 63072000, two years, which stands for "no time limit") and the secret
 `DEMO_DEVICE_KEY`. The maker of the app can read the log of the order: no touch, no key and no text of the visitor goes there, and no
 address of the direct way.
+
+**The phone of its owner** has two more words, always both: `DEMO_HOME=1`, and `DEMO_APPS`, a file beside the apps with all that the phone shall have, the oldest first:
+`[{"file":"app/1.apk","id":"org.example.shop","name":"Shop"}]`, 1 to 20 of them. `DEMO_APP` is the file of the first one. Only one of the two words, another value, or a list that is
+not so: a fault of the order, and no phone starts. An app whose file has another identifier than its `id`, or that the phone refuses, is left out and the phone starts
+without it. With the data of a phone that stays ([phones-v1](../phones-v1/README.md)) the list is also what goes: an app that was in the list of the opening before
+and is in this one no more is removed, with its data. An app that its owner has installed himself on the phone stays.
 
 `DEMO_DIRECT=off` is not from the order: the program on the Mac sets it when the owner does not want that visitors see the address of
 his home. Then `hello` has no `direct`, and nobody tries. Without it the direct way is on.

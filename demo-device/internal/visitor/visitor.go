@@ -58,6 +58,10 @@ type Visitor struct {
 	done     bool
 }
 
+// NotHere is why a trial with both ends in the machine of an order says nothing of the direct way: each end offers only the outer address of
+// the home, and the provider program lets no machine go there (daemon/crates/workload-ios, mac.rs).
+const NotHere = "The machine knows its outer address. That of its own home it may not reach, and the visitor is in it, too"
+
 // Meet begins one try. say gets each message for the machine, `direct` first. Then Take has to get what the machine says.
 func Meet(try int, stun []string, say func(message []byte)) (*Visitor, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

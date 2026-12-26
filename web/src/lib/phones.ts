@@ -22,6 +22,8 @@ export interface Phone {
   opening?: DemoState & { number: number; picture_at?: string };
   /** How it was closed the last time. */
   last?: { at: string; reason: string; /** Its Mac had no line then. */ away?: boolean };
+  /** It has a home screen, and takes more apps. */
+  whole?: boolean;
   /** What is done in it is there again the next time. */
   keeps_data?: boolean;
   /** What is saved now, and what was saved before that. */
@@ -33,6 +35,17 @@ export interface Phone {
   saves_until?: string;
   /** A deleted one can be brought back until then. */
   gone_at?: string;
+  /** All that are on it, the oldest first. `app` is the first of them. */
+  apps?: AppOnPhone[];
+}
+
+export interface AppOnPhone extends Sent {
+  id: string;
+  app: string;
+  /** The phone is open without it, or with an older version of it. */
+  waits?: boolean;
+  /** It did not get onto the phone the last time. */
+  not_installed?: boolean;
 }
 
 export interface Kept {
@@ -67,6 +80,8 @@ export interface Phones {
   platforms: Platform[];
   /** For these it is kept what somebody does in a phone. */
   keeps_data?: Platform[];
+  /** These have a home screen, and as many apps as their owner puts on them. Others have one app, and nothing else. */
+  whole?: Platform[];
   /** Not there while nobody can say it. */
   credit?: PhoneCredit;
 }
@@ -84,6 +99,8 @@ export const renamePhone = (workspace: string, id: string, name: string) => api(
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
 export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
 export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
+export const addApp = (workspace: string, id: string, app: Sent) => api().post<Phone>(of(workspace, `/${id}/apps`), app);
+export const removeApp = (workspace: string, id: string, app: string) => api().del<Phone>(of(workspace, `/${id}/apps/${app}`));
 export interface Choice {
   /** Open it with this version of what is saved. */
   version?: number;
@@ -135,6 +152,13 @@ export async function sendApp(workspace: string, file: File, share: (n: number) 
 
 // ---- words ----------------------------------------------------------------
 
+/** Which file is an app. */
+export const TAKES: Record<Platform | "both", string> = {
+  both: "An Android app (.apk), or an iPhone app for the simulator (.zip).",
+  android: "An Android app (.apk).",
+  ios: "An iPhone app for the simulator (.zip).",
+};
+
 /** For each no of the service one sentence that says what to do. */
 const REFUSED: Record<string, string> = {
   wrong_file: "Choose an Android app (a file that ends with .apk), or an iPhone app for the simulator (.zip).",
@@ -165,7 +189,14 @@ const REFUSED: Record<string, string> = {
   too_many_phones: "You have too many phones. Delete one first.",
   owner_or_admin_only: "Only an owner or admin of this workspace uses its phones, because they cost tokens. Ask one of them.",
   wrong_name: "A name has 1 to 60 characters.",
-  app_gone: "The app of this phone is not there any more. Make a new phone with it.",
+  app_gone: "This app is not here any more: the files of a build go 3 days after its end. Choose another one, or send its file.",
+  app_without_name: "The app of this phone does not say what it is called, so no other one can be beside it. Make a new phone for this app.",
+  other_phone: "This app is for the other kind of phone. An iPhone takes apps for the iPhone, an Android phone those for Android.",
+  too_many_apps: "This phone is full: it can have 20 apps. Remove one first.",
+  apps_too_large: "This phone is full: together its apps can have 150 MB. Remove one first, or make a new phone for this app.",
+  phone_temporary: "A temporary phone takes no other app, for it is gone after it was open once. Make a phone that stays.",
+  last_app: "It is the only app of this phone. Add another one first, or delete the phone.",
+  no_such_app: "This app is not on the phone any more.",
   phone_deleted: "This phone is deleted. Bring it back first.",
   not_found: "This phone does not exist any more.",
   saving: "What you did in this phone is still being saved. Try again in a minute.",
@@ -207,8 +238,19 @@ const STOPPED: Record<string, Words> = {
   switched_off: say("Phones are switched off at the moment.", "Yours is paused. Please try again later."),
   moving: say("The machine of your phone gets an update.", "So your phone was closed. Please open it again: it comes up on another one."),
 };
-export const stopped = (reason = ""): Words =>
-  STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again.");
+/** The file of an app is gone. The only one cannot be removed, and a phone that is no whole one now takes no other. */
+function missing({ apps, whole }: Partial<Phone> = {}): Words {
+  const only = apps?.length === 1;
+  const next =
+    whole === false
+      ? "This phone takes no app at the moment, so make a new one with yours. What is saved in this one stays."
+      : only
+        ? "Add the app again on the page with all your phones, and it goes on as it was. You do not need a new phone."
+        : "Its card on the page with all your phones says which app that is. Add it there again, and it goes on as it was. Or remove it: you do not need a new phone.";
+  return say(only ? "Its app is missing." : "One of its apps is missing.", `We do not have its file any more, so your phone did not start. It cost you nothing. ${next}`, false);
+}
+export const stopped = (reason = "", phone?: Phone): Words =>
+  reason === "app_gone" ? missing(phone) : (STOPPED[reason] ?? say("Your phone has stopped.", "Something went wrong on our side. Please open it again."));
 export const isPause = (words: Words) => words.title === PAUSED.title;
 
 /** How a phone is that was open in another place, and is not any more. */
@@ -251,14 +293,17 @@ export function saved(phone: Phone): string | undefined {
   if (trouble === "other_system") return "The machine did not fit what is saved in it. Nothing is lost. Please try again later.";
   if (trouble) {
     const lost = at ? `It opens as it was ${at}. Anything you did after that is lost` : "Anything you did in it is lost";
-    return `${lost}: ${NOT_SAVED[trouble] ?? "it could not be saved. That was our fault."}`;
+    return `${lost}: ${trouble === "too_large" ? tooLarge(phone) : trouble === "cut_off" ? "the machine stopped before it could save it." : "it could not be saved. That was our fault."}`;
   }
   return at ? `Saved ${at}. It opens as you left it.` : "What you do in it is saved.";
 }
-const NOT_SAVED: Record<string, string> = {
-  cut_off: "the machine stopped before it could save it.",
-  too_large: "there is more in it than we can save. Delete large files in it, such as downloads.",
-};
+/** An Android phone is saved with its apps, an iPhone without them. */
+function tooLarge({ platform, apps = [] }: Phone): string {
+  const large = "elete large files in it, such as downloads.";
+  if (platform !== "android") return `there is more in it than we can save. D${large}`;
+  if (apps.length < 2) return `there is more in it than we can save, and its app counts too. D${large}`;
+  return `there is more in it than we can save, and its apps count too. Remove one that you do not need, or d${large}`;
+}
 
 /** To the owner of a phone. */
 export const OWNER: Voice = {
@@ -269,6 +314,8 @@ export const OWNER: Voice = {
   start: "Start of the phone",
   starts: "Your phone is starting",
   looks: "We are looking for your phone.",
+  opens: "Your phone is opening.",
+  steps: { open: "Phone opens" },
   because: { no_credit: "your tokens are nearly used up" },
   cut: "No connection. Your phone goes on and uses tokens.",
   ending: {
@@ -294,17 +341,23 @@ export const FOR_GOOD = `It is temporary, so it goes for good. ${ITS_APP}`;
 /** To the owner of this phone, with what pausing does to it. When its Mac has no line, one that is saved can go on elsewhere. */
 export function ownerOf(phone?: Phone): Voice {
   if (!phone) return OWNER;
+  const its: Partial<Voice> = {
+    ...((phone.apps?.length ?? 0) > 1 && { installs: "Your apps are being installed.", steps: { ...OWNER.steps, install: "Apps install" } }),
+    ended: ({ reason }) => stopped(reason, phone),
+  };
   if (phone.stays)
     return {
       ...OWNER,
+      ...its,
       question: { ...OWNER.question, text: `${OWNER.question.text} ${phone.keeps_data ? "What you did in it is saved." : NOT_KEPT}` },
       ...(phone.keeps_data && { away: away("pause it and open it on another machine, as it was saved last") }),
     };
   return {
     ...OWNER,
+    ...its,
     question: { ...OWNER.question, text: `It uses no tokens then. ${FOR_GOOD}` },
     ended: ({ reason }) => {
-      const words = stopped(reason);
+      const words = stopped(reason, phone);
       return isPause(words) ? GONE : say(words.title, wasTemporary("This phone"), false);
     },
     unknown: GONE,

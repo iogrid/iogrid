@@ -256,12 +256,13 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
     if (keys) canvas.current?.focus();
   }, [keys]);
 
-  const happens = !state ? voice.looks : away ? voice.away : waitingFor(state, device);
+  const its = device === "installing" ? voice.installs : device === "launching" ? voice.opens : undefined;
+  const happens = !state ? voice.looks : away ? voice.away : (its ?? waitingFor(state, device));
   // Only the start can take longer. A page that is loaded again begins with a step that is long over.
   const late = !away && state?.state === "starting" && progress !== undefined && isLate(progress);
   const now = again ? "launching" : device;
   const locked = isCut(now) || (picture && !open);
-  const notThere = !picture ? undefined : now === "away" ? voice.away : NOT_THERE[now ?? ""];
+  const notThere = !picture ? undefined : now === "away" ? voice.away : now === "launching" && hello?.buttons ? voice.opens : NOT_THERE[now ?? ""];
 
   const runs = picture || state?.state === "running"; // the page may have been loaded again
   const title = runs ? app : waits ? `Waiting to start ${app}` : `${app} is starting`;

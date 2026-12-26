@@ -57,7 +57,7 @@ this opening has saved.
 | `Content-Length` | must be there, and above 0 |
 | `X-Iogrid-Sha256` | of the package, 64 hexadecimal digits |
 | `X-Iogrid-Save` | the number of this save in this opening: 1, 2, 3. A new package has the next number; **the same package sent again has the same one** |
-| `X-Iogrid-Recipe` | `android-1` or `iphone-1`: how the package was made, and what can unpack it |
+| `X-Iogrid-Recipe` | `android-1`, `iphone-1` or `iphone-2` (a whole iPhone, with all its apps): how the package was made, and what can unpack it |
 | `X-Iogrid-Platform-Version` | of the system that wrote the data: `34` for Android (its API level), `26.5` for iOS |
 
 `200 {"version":13}`. **Only this answer says that the save counts.** Then it is the state of the phone, and the one before is kept for the case that
@@ -79,6 +79,16 @@ When the end of this opening is in no save, or the phone never came, the reason 
 | `not_packed` | the phone did not shut down, or the package could not be made | the same |
 | `unreadable` | the data came, and its size, its checksum or its content is wrong, or the phone does not start with it | he can open the phone with the version before. Nothing is overwritten until he has chosen |
 | `other_system` | the program does not know the recipe, or the data is from a newer system than that of this machine. No phone was started | the data is safe, the phone cannot be opened at the moment. We get an alarm |
+
+A phone with several apps (demo-v1, `DEMO_APPS`) says here what happened to one of them, by its package or `CFBundleIdentifier`. The field is there only when there is something to say:
+`{"last_save":3,"apps":{"org.example.notes":"removed","org.example.shop":"not_installed"}}`
+
+| | |
+|---|---|
+| `removed` | its owner has removed it on the phone itself. The service takes it out of the list, unless he has put another build of it there meanwhile. The last app stays, and is empty at the next opening |
+| `not_installed` | it did not get onto the phone in this opening. What was saved of it is carried along, and the card of the phone says so. The reason stands in the log of the order |
+
+Another word, or an app that was not in the list of this opening, changes nothing.
 
 The same `done` again: `204`. With the last three the save of a pause is over as well; the service waits for nothing.
 

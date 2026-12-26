@@ -250,6 +250,7 @@ func (s *Service) answer(number int, call string, r *http.Request) (status int, 
 		var said struct {
 			Last *int   `json:"last_save"`
 			Why  string `json:"why"`
+			Apps map[string]string
 		}
 		if json.Unmarshal(raw, &said) != nil || said.Last == nil || !slices.Contains(reasons, said.Why) {
 			return 400, nil, "invalid_body"

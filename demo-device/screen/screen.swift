@@ -16,6 +16,8 @@
 //   show    from now on pictures are sent; until then nobody sees the phone
 //   turn portrait|landscape | keyframe | kbps <n> | codec h264|jpeg
 //   connect   iOS is ready: from now on it takes fingers, and keys from a cable
+//   whole     the phone is his who sees it: a finger from the lower or the upper edge is iOS's, and there is `home`
+//   home      the way to the home screen
 // The end of standard input ends it. Standard error: what went wrong, never what was typed.
 
 import Accelerate
@@ -676,13 +678,14 @@ let cancelled: UInt32 = 0x83
 /// The bits with which a finger says that it came in over the left or the right side of the glass. They go into the event mask,
 /// beside the usual ones (idb, Indigo.h). iOS does not work this out from the place: without them an app's drawer at its edge
 /// stays shut. Ask once, when the finger goes down, and give the answer with each message of this finger until it is lifted.
-/// 0 is for all other fingers. At the top and at the bottom that is always so, also in the corners: there iOS would take the
-/// finger for itself, at the bottom for the home screen.
+/// 0 is for all other fingers. At the top and at the bottom that is always so in a phone with one app, also in the corners: there iOS
+/// would take the finger for itself, at the bottom for the home screen. In a whole phone it shall.
 /// The place is the one on the glass that stands upright, from 0 to 1; the glass is that of an iPhone 17, in points.
 func edge(_ place: Place, wide: Double = 402, high: Double = 874) -> UInt32 {
     let rim = 10.0 // points: as far as a tap may slip (edge.go)
     let across = place.x * wide, down = place.y * high
-    guard down > rim, high - down > rim else { return 0 }
+    guard down > rim else { return whole ? 0x0204_0000 : 0 } // from the top downwards
+    guard high - down > rim else { return whole ? 0x0104_0000 : 0 } // from the bottom upwards
     if across <= rim { return 0x0804_0000 } // from the left side to the right
     if wide - across <= rim { return 0x0404_0000 } // from the right side to the left
     return 0
@@ -714,6 +717,21 @@ func touch(_ places: [Place], _ mask: UInt32, from edge: UInt32 = 0) {
         if edge != 0 { message.storeBytes(of: mask | edge, toByteOffset: at + 0x38, as: UInt32.self) }
     }
     give(message)
+}
+
+/// Whether the phone is his who sees it. The queue `hands` has it.
+var whole = false
+
+/// Home, as the key that an iPhone had once: iOS still takes it (idb, Indigo.h: the source, down or up, the phone's own keys).
+func home() {
+    typealias FromButton = @convention(c) (Int32, Int32, Int32) -> Message?
+    guard let found = dlsym(simulatorKit, "IndigoHIDMessageForButton") else { return note("this Xcode has no key for the home screen") }
+    let fromButton = unsafeBitCast(found, to: FromButton.self)
+    for phase: Int32 in [1, 2] {
+        guard let message = fromButton(0, phase, 0x33) else { return note("no message for the key of the home screen") }
+        give(message)
+        if phase == 1 { Thread.sleep(forTimeInterval: 0.08) }
+    }
 }
 
 /// Where the fingers are; the queue `hands` has them.
@@ -819,6 +837,10 @@ func order(_ line: Substring) {
         return hands.async { turn(w[1] == "landscape") }
     case ("connect", 1):
         return hands.async { connect() }
+    case ("whole", 1):
+        return hands.async { whole = true }
+    case ("home", 1):
+        return hands.async { home() }
     case ("show", 1):
         return work.async { shown = true; keyWanted = true; look() }
     case ("keyframe", 1):

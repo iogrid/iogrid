@@ -136,7 +136,7 @@ else. Handlers are in
 | `GET /customer/workloads`, `/customer/usage` | workspace id | member of the workspace |
 | `GET /customer/workloads/{id}/events` | workload id | member of the workload's workspace |
 | `POST`, `GET`, `DELETE /customer/builds/{id}/install-links`, `DELETE …/{link}` | workspace id | member of the workspace |
-| `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back` | workspace id | member of the workspace. Whoever opens a phone lets the workspace pay for its minutes |
+| `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back`, `…/apps`, `DELETE …/{id}/apps/{app}` | workspace id | member of the workspace. Whoever opens a phone lets the workspace pay for its minutes |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |

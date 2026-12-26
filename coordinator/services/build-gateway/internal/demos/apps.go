@@ -1,0 +1,408 @@
+package demos
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+)
+
+// The phone of its owner is a whole phone, with a home screen and as many apps as he puts on it (ADR 0008, section 12). Whoever
+// has a link from somebody gets one app and nothing else of the phone, so only an owned link has a list of apps, and only
+// its orders say so to the program of the device: see order.
+//
+// The link itself has the oldest of its apps, as it had when there could be only one. So a pod of the release before opens the
+// phone with that one, and a link that such a pod has made, without a list, is a phone with one app.
+
+// OwnedApp is an app of an owned link.
+type OwnedApp struct {
+	ID       string    `json:"id"`
+	App      string    `json:"app"`
+	BuildID  string    `json:"build_id"`
+	Artifact string    `json:"artifact"`
+	Bytes    int64     `json:"bytes"`
+	AddedAt  time.Time `json:"added_at"`
+	// Waits: the phone is open without it, or with an older build of it. It is there at the next opening.
+	Waits bool `json:"waits,omitempty"`
+	// NotInstalled: it did not get onto the phone at the last opening, or its file is not there any more. What was saved of it
+	// is still there.
+	NotInstalled bool `json:"not_installed,omitempty"`
+
+	appID string // see theApp
+}
+
+// Refusals of an app for a phone that is there already.
+var (
+	ErrOtherPhone = &Refusal{"other_phone", "this app is for the other kind of phone"}
+	ErrManyApps   = &Refusal{"too_many_apps", fmt.Sprintf("a phone has at most %d apps; remove one first", mostApps)}
+	ErrAppsLarge  = &Refusal{"apps_too_large", "the apps of this phone are too large together; remove one first, or make a new phone for this one"}
+	ErrLastApp    = &Refusal{"last_app", "it is the only app of this phone; delete the phone instead"}
+	ErrNoName     = &Refusal{ErrNoApp.Code, "the app does not say what it is called: its Info.plist has no CFBundleIdentifier"}
+	ErrNoSuchApp  = &Refusal{"no_such_app", "this phone has no such app"}
+	// The order could name only the other one, and the machine would take the first for one that he has removed, with its data.
+	ErrNameless = &Refusal{"app_without_name", "the app of this phone does not say what it is called, so there can be no other one beside it"}
+)
+
+// mostApps of one phone: each has to be fetched and installed before the phone is there.
+const mostApps = 20
+
+const ownedApps = `
+SELECT link_id, id, app, build_id, artifact, bytes, added_at, app_id, not_installed FROM build_gateway_demo_link_apps WHERE link_id = ANY($1)
+UNION ALL
+SELECT id, id, app, build_id, artifact, 0, created_at, '', FALSE FROM build_gateway_demo_links l
+ WHERE id = ANY($1) AND owned AND NOT EXISTS (SELECT FROM build_gateway_demo_link_apps a WHERE a.link_id = l.id)
+ ORDER BY 7, 2`
+
+// AppsOf returns the apps of these owned links, the oldest first.
+func (s *Service) AppsOf(ctx context.Context, q Reader, links []string) (map[string][]OwnedApp, error) {
+	if len(links) == 0 {
+		return nil, nil
+	}
+	return appsOf(ctx, q, links...)
+}
+
+func appsOf(ctx context.Context, q Reader, links ...string) (map[string][]OwnedApp, error) {
+	rows, err := q.Query(ctx, ownedApps, links)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string][]OwnedApp{}
+	var link string
+	var a OwnedApp
+	_, err = pgx.ForEachRow(rows, []any{&link, &a.ID, &a.App, &a.BuildID, &a.Artifact, &a.Bytes, &a.AddedAt, &a.appID, &a.NotInstalled}, func() error {
+		all[link] = append(all[link], a)
+		return nil
+	})
+	return all, err
+}
+
+func insertApp(ctx context.Context, tx pgx.Tx, link string, a OwnedApp) error {
+	_, err := tx.Exec(ctx, `
+INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (id) DO UPDATE SET build_id = excluded.build_id, artifact = excluded.artifact, app = excluded.app, app_id = excluded.app_id, bytes = excluded.bytes, not_installed = FALSE`,
+		a.ID, link, a.BuildID, a.Artifact, a.App, a.appID, a.Bytes)
+	return err
+}
+
+// Also is done in the same step as a change of the apps, with the one that the link has now.
+type Also func(tx pgx.Tx, oldest OwnedApp) error
+
+// change lets f change the apps of an owned link while nobody else does. The link is locked, and then also locks the phone.
+func (s *Service) change(ctx context.Context, link string, f func(tx pgx.Tx, platform string, apps []OwnedApp) error, also Also) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return changeIn(ctx, tx, link, f, also) })
+}
+
+func changeIn(ctx context.Context, tx pgx.Tx, link string, f func(tx pgx.Tx, platform string, apps []OwnedApp) error, also Also) error {
+	var platform string
+	err := tx.QueryRow(ctx, `SELECT platform FROM build_gateway_demo_links WHERE id = $1 AND owned AND ended_at IS NULL FOR UPDATE`, link).Scan(&platform)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoLink
+	}
+	if err != nil {
+		return err
+	}
+	all, err := appsOf(ctx, tx, link)
+	if err != nil {
+		return err
+	}
+	if err := f(tx, platform, all[link]); err != nil {
+		return err
+	}
+	if all, err = appsOf(ctx, tx, link); err != nil {
+		return err
+	}
+	oldest := all[link][0]
+	if _, err := tx.Exec(ctx, `UPDATE build_gateway_demo_links SET build_id = $2, artifact = $3, app = $4 WHERE id = $1`,
+		link, oldest.BuildID, oldest.Artifact, oldest.App); err != nil {
+		return err
+	}
+	return also(tx, oldest)
+}
+
+// AddApp puts one more app on the phone of an owned link: a result of a finished build. An app that is there already gets this
+// build, and what the phone has saved of it stays. A phone that is open goes on without the change.
+func (s *Service) AddApp(ctx context.Context, workspaceID, link, buildID, artifact string, also Also) error {
+	if !s.on || len(s.whole) == 0 {
+		return ErrOff
+	}
+	b, found, app, err := s.appOf(ctx, workspaceID, buildID, artifact, func(*builds.Build) error { return nil })
+	if err != nil {
+		return err
+	}
+	if app.id == "" {
+		return ErrNoName
+	}
+	if err := s.adopt(ctx, workspaceID, link); unreadable(err) {
+		return ErrNameless
+	} else if err != nil {
+		return err
+	}
+	now := OwnedApp{ID: newID(), App: app.name, BuildID: b.ID, Artifact: found.Name, Bytes: found.SizeBytes, appID: app.id}
+	var was *OwnedApp
+	err = s.change(ctx, link, func(tx pgx.Tx, platform string, apps []OwnedApp) error {
+		if platform != b.Platform {
+			return ErrOtherPhone
+		}
+		if !s.Whole(platform) {
+			return ErrOff
+		}
+		if slices.ContainsFunc(apps, func(a OwnedApp) bool { return a.appID == "" }) {
+			return ErrNameless
+		}
+		bytes, more := now.Bytes, len(apps) > 0
+		if i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.appID == now.appID }); i >= 0 {
+			now.ID, was = apps[i].ID, &apps[i]
+			bytes -= was.Bytes
+			more = len(apps) > 1
+		} else if len(apps) >= mostApps {
+			return ErrManyApps
+		}
+		for _, a := range apps {
+			bytes += a.Bytes
+		}
+		if more && bytes > s.limits.Apps {
+			return &Refusal{ErrAppsLarge.Code, fmt.Sprintf("the apps of one phone may have %d MB together; remove one first, or make a new phone for this one", s.limits.Apps>>20)}
+		}
+		return insertApp(ctx, tx, link, now)
+	}, also)
+	if err != nil {
+		return err
+	}
+	// Until here the files go with their build. Whatever happens now, the caller calls KeepApps again.
+	if err := s.KeepApp(ctx, b.ID); err != nil {
+		return errors.Join(err, s.change(context.WithoutCancel(ctx), link, func(tx pgx.Tx, _ string, _ []OwnedApp) error {
+			if was != nil {
+				return insertApp(ctx, tx, link, *was)
+			}
+			_, err := tx.Exec(ctx, `DELETE FROM build_gateway_demo_link_apps WHERE id = $1`, now.ID)
+			return err
+		}, also))
+	}
+	if was != nil {
+		s.unneeded(ctx, was.BuildID)
+	}
+	return nil
+}
+
+// RemoveApp takes an app off the phone. What the phone has saved of it goes with the next save.
+func (s *Service) RemoveApp(ctx context.Context, link, id string, also Also) error {
+	var gone OwnedApp
+	err := s.change(ctx, link, func(tx pgx.Tx, _ string, apps []OwnedApp) error {
+		i := slices.IndexFunc(apps, func(a OwnedApp) bool { return a.ID == id })
+		switch {
+		case i < 0:
+			return ErrNoSuchApp
+		case len(apps) == 1:
+			return ErrLastApp
+		}
+		gone = apps[i]
+		_, err := tx.Exec(ctx, `DELETE FROM build_gateway_demo_link_apps WHERE id = $1`, id)
+		return err
+	}, also)
+	if err == nil {
+		s.unneeded(ctx, gone.BuildID)
+	}
+	return err
+}
+
+// adopt gives a link its list, if a pod of the release before has made it. Its one app has to say what it calls itself, or a new
+// build of the same one would stand beside it.
+func (s *Service) adopt(ctx context.Context, workspaceID, link string) error {
+	var build, artifact string
+	err := s.pool.QueryRow(ctx, `
+SELECT build_id, artifact FROM build_gateway_demo_links l
+ WHERE id = $1 AND NOT EXISTS (SELECT FROM build_gateway_demo_link_apps a WHERE a.link_id = l.id)`, link).Scan(&build, &artifact)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b, err := s.builds.Get(ctx, workspaceID, build)
+	if err != nil {
+		return err
+	}
+	found, app, err := s.findApp(ctx, b, artifact)
+	if err != nil {
+		return err
+	}
+	return s.enlist(ctx, link, app.id, found.SizeBytes)
+}
+
+// unreadable: nobody can say what the app of a phone is called, today or later.
+func unreadable(err error) bool {
+	var no *Refusal
+	return errors.As(err, &no) && no != ErrOff || errors.Is(err, builds.ErrNoSuchFile) || errors.Is(err, builds.ErrNotFound)
+}
+
+func (s *Service) enlist(ctx context.Context, link, appID string, bytes int64) error {
+	_, err := s.pool.Exec(ctx, `
+INSERT INTO build_gateway_demo_link_apps (id, link_id, build_id, artifact, app, app_id, bytes, added_at)
+SELECT id, id, build_id, artifact, app, $2, $3, created_at FROM build_gateway_demo_links WHERE id = $1 ON CONFLICT DO NOTHING`, link, appID, bytes)
+	return err
+}
+
+// adoptAll is adopt for what a pod of the release before has made, a few in each round. A link whose app nobody can read gets
+// its list all the same, and its phone goes on as it was: see wholePhone.
+func (s *Service) adoptAll(ctx context.Context) error {
+	if !s.on || len(s.whole) == 0 {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT id, workspace_id FROM build_gateway_demo_links l
+ WHERE owned AND ended_at IS NULL AND NOT EXISTS (SELECT FROM build_gateway_demo_link_apps a WHERE a.link_id = l.id) ORDER BY created_at DESC LIMIT 5`)
+	if err != nil {
+		return err
+	}
+	type link struct{ ID, Workspace string }
+	due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[link])
+	var failed error
+	for _, l := range due {
+		err := s.adopt(ctx, l.Workspace, l.ID)
+		if unreadable(err) {
+			err = s.enlist(ctx, l.ID, "", 0)
+		}
+		failed = errors.Join(failed, err)
+	}
+	return errors.Join(err, failed)
+}
+
+// listedApp is an app of a phone as an order has it.
+type listedApp struct {
+	ID       string `json:"id"`
+	Build    string `json:"build"`
+	Artifact string `json:"artifact"`
+	App      string `json:"app"`
+	AppID    string `json:"app_id"`
+}
+
+func (l listedApp) is(a OwnedApp) bool {
+	return l.ID == a.ID && l.Build == a.BuildID && l.Artifact == a.Artifact
+}
+
+// orNull keeps the NULL that says "no list".
+func orNull(apps []listedApp) any {
+	if len(apps) == 0 {
+		return nil
+	}
+	return apps
+}
+
+// wholePhone is the list for the order of an owned link. Without one its phone is that of a visitor, as it always was: with its
+// oldest app and nothing else. That is so when phones of its platform are not whole, and with an app that nobody can name.
+func (s *Service) wholePhone(ctx context.Context, tx pgx.Tx, link, platform string) (list []listedApp, err error) {
+	if !s.Whole(platform) {
+		return nil, nil
+	}
+	all, err := appsOf(ctx, tx, link)
+	for _, a := range all[link] {
+		if a.appID != "" {
+			list = append(list, listedApp{ID: a.ID, Build: a.BuildID, Artifact: a.Artifact, App: a.App, AppID: a.appID})
+		}
+	}
+	return list, err
+}
+
+// Waits says of an app of the phone that is open with this demo whether it comes only at the next opening.
+func (d Stand) Waits(a OwnedApp) bool {
+	return len(d.apps) > 0 && !slices.ContainsFunc(d.apps, func(l listedApp) bool { return l.is(a) })
+}
+
+// What the machine of a phone says of an app at the end (docs/contracts/phones-v1).
+const (
+	appRemoved      = "removed"       // its owner has removed it on the phone itself
+	appNotInstalled = "not_installed" // it did not get onto the phone
+)
+
+// AppsDone takes the word of the machine about the apps that it had, inside of WithMachine. said has them by what they call
+// themselves. Whatever its owner has changed on the page since then counts more. The files of the builds in let may go
+// afterwards (KeepApp).
+func (s *Service) AppsDone(ctx context.Context, tx pgx.Tx, m *Machine, said map[string]string, also Also) (let []string, err error) {
+	if len(m.apps) == 0 {
+		return nil, nil
+	}
+	err = changeIn(ctx, tx, m.link, func(tx pgx.Tx, _ string, apps []OwnedApp) error {
+		there := len(apps)
+		var removed, missing []string
+		for _, l := range m.apps {
+			if !slices.ContainsFunc(apps, l.is) {
+				continue
+			}
+			switch said[l.AppID] {
+			case appRemoved:
+				if there > 1 { // the last one comes back: a phone without any app has no use here
+					removed, let, there = append(removed, l.ID), append(let, l.Build), there-1
+				}
+			case appNotInstalled:
+				missing = append(missing, l.ID)
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM build_gateway_demo_link_apps WHERE id = ANY($1)`, removed); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = COALESCE(id = ANY($2), FALSE) WHERE link_id = $1`, m.link, missing)
+		return err
+	}, also)
+	if errors.Is(err, ErrNoLink) { // the phone is gone for good
+		err = nil
+	}
+	return let, err
+}
+
+// KeepApps keeps the results that the apps of an owned link are in, for as long as it needs them. It may be repeated. An app whose
+// file is gone already stays on the list, or the next opening would delete what is saved of it: its owner has to say so himself.
+// The card names it. ErrAppGone: that is so with all of them. seen are the builds that it has looked after, whatever became of them.
+func (s *Service) KeepApps(ctx context.Context, link string) (seen []string, err error) {
+	all, err := appsOf(ctx, s.pool, link)
+	if err != nil {
+		return nil, err
+	}
+	gone := 0
+	for _, a := range all[link] {
+		err := s.KeepApp(ctx, a.BuildID)
+		if errors.Is(err, ErrAppGone) {
+			gone++
+			err = s.missing(ctx, a.ID, a.BuildID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		seen = append(seen, a.BuildID)
+	}
+	if gone == len(all[link]) {
+		return seen, ErrAppGone
+	}
+	return seen, nil
+}
+
+// missing says on the card that an app did not get onto the phone, unless its owner has sent another version of it meanwhile.
+func (s *Service) missing(ctx context.Context, app, build string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE build_gateway_demo_link_apps SET not_installed = TRUE WHERE id = $1 AND build_id = $2`, app, build)
+	return err
+}
+
+// goneApp is the error of an order that has no file for one of the apps of a whole phone.
+type goneApp struct{ id, build, app string }
+
+func (g goneApp) Error() string { return "the file of " + g.app + " is gone" }
+
+// goneIs names the app when that is what err says.
+func goneIs(a listedApp, err error) error {
+	if errors.Is(err, ErrAppGone) || errors.Is(err, builds.ErrNotFound) {
+		return goneApp{a.ID, a.Build, a.App}
+	}
+	return err
+}
+
+// unneeded lets the results of a build go, if nothing else needs them. It has no error: the link does not have them any more.
+func (s *Service) unneeded(ctx context.Context, build string) {
+	if err := s.keep(ctx, build); err != nil && !errors.Is(err, builds.ErrNoSuchFile) {
+		s.log.Warn("the results of a build are kept too long", slog.String("build_id", build), slog.String("error", err.Error()))
+	}
+}

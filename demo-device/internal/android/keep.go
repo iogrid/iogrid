@@ -57,7 +57,7 @@ func (p *Phone) TakeInUse(ctx context.Context, file string, most int64) (keep.He
 }
 
 func (p *Phone) take(ctx context.Context, folder, file string, most int64) (keep.Head, error) {
-	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer}
+	head := keep.Head{Recipe: keep.RecipeAndroid, System: keep.Android14, Signer: p.Signer, Apps: p.Listed, Placed: p.Placed}
 	about, err := json.Marshal(head)
 	if err != nil {
 		return head, err
@@ -109,17 +109,21 @@ var ToStop, ToWrite = 30 * time.Second, 1500 * time.Millisecond
 var activity = regexp.MustCompile(`Hist +#\d+: ActivityRecord\{\S+ \S+ (\S+/\S+) [^}]*\}\s+state=(\w+)`)
 
 // Leave takes the app off the glass, as when somebody lays his phone away: many apps write only then what was done last. It returns when all
-// but our empty home screen has stopped: that is said when an app has done what it does on leaving, and its settings are on the disk.
+// but the home screen has stopped: that is said when an app has done what it does on leaving, and its settings are on the disk.
 func (p *Phone) Leave(ctx context.Context) error {
 	from := time.Now()
 	inTime, cancel := context.WithTimeout(ctx, ToStop)
 	defer cancel()
-	if _, err := adb(inTime, ToStop, "shell", "am start -W -n "+home); err != nil {
+	at, named := home, home
+	if p.home != "" {
+		at, named = p.home, "'"+p.home+"'" // Android's own name for it can have a $
+	}
+	if _, err := adb(inTime, ToStop, "shell", "am start -W -n "+named); err != nil {
 		return err
 	}
 	for {
 		said, err := adb(inTime, ToStop, "shell", "dumpsys activity activities | grep -E ' Hist |^ *state='")
-		if err == nil && stopped(said) {
+		if err == nil && stopped(said, at) {
 			break
 		}
 		if inTime.Err() != nil {
@@ -132,8 +136,8 @@ func (p *Phone) Leave(ctx context.Context) error {
 	return nil
 }
 
-// stopped: our home screen is in front, and nothing else has the glass, or is on its way from it.
-func stopped(list string) bool {
+// stopped: the home screen is in front, and nothing else has the glass, or is on its way from it.
+func stopped(list, home string) bool {
 	inFront := false
 	for _, one := range activity.FindAllStringSubmatch(list, -1) {
 		switch {

@@ -404,6 +404,10 @@ func (s *Service) putSource(ctx context.Context, places *slots, demo bool, works
 	if s.storage == nil {
 		return nil, ErrNoObjectStore
 	}
+	limit := s.limits.Source
+	if demo {
+		limit = s.limits.PhoneSource
+	}
 	key := objectPrefix(id) + "source/" + randomHexID() + ".tar.gz"
 	var done bool
 	var refused error
@@ -423,7 +427,7 @@ func (s *Service) putSource(ctx context.Context, places *slots, demo bool, works
 	defer s.begin(key)()
 	size, err = s.upload(ctx, places, incoming{
 		key: key, place: placeSource, contentType: "application/gzip", buildID: id, workspaceID: workspaceID,
-		sum: sum, size: size, limit: s.limits.Source, what: "a source", body: body,
+		sum: sum, size: size, limit: limit, what: "a source", body: body,
 	})
 	if err != nil {
 		return nil, err

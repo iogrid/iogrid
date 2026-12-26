@@ -125,6 +125,8 @@ type (
 		Device string  `json:"device"`
 		// Platform is there only if the device has said it. Without it the phone is an iPhone.
 		Platform string `json:"platform,omitempty"`
+		// Buttons are the phone's own keys that its owner has. A phone that is locked to one app says nothing of them.
+		Buttons []string `json:"buttons,omitempty"`
 	}
 )
 
@@ -235,6 +237,14 @@ func FromDevice(raw []byte) (*Short, error) {
 			return nil, ErrBroken
 		}
 		if f["platform"] != nil && (!f.get("platform", &m.Platform) || !slices.Contains(phones, m.Platform)) {
+			return nil, ErrBroken
+		}
+		if f["buttons"] != nil && !f.get("buttons", &m.Buttons) {
+			return nil, ErrBroken
+		}
+		// One that this relay does not know yet is no fault of the device.
+		m.Buttons = slices.DeleteFunc(m.Buttons, func(one string) bool { return !slices.Contains(buttons, one) })
+		if len(m.Buttons) > len(buttons) {
 			return nil, ErrBroken
 		}
 		m.Device = printable(m.Device, maxName, "")

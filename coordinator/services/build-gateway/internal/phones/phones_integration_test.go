@@ -54,6 +54,10 @@ type env struct {
 	off       bool // demos are switched off
 	noAndroid bool
 	places    int // for phones at a time; 0 is the default, one
+	whole     []string
+	appsMost  int64              // of all apps of a phone together
+	noKeep    bool               // the results of a build cannot be kept
+	looks     func(build string) // before the service looks for a build
 
 	data    *s3artifact.InMemory // of the phones
 	real    s3artifact.Storage   // in its place
@@ -85,7 +89,8 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, macs: workloadclient.NewInMemory(nil), files: s3artifact.NewInMemory(), credit: credittest.New(),
-		data: s3artifact.NewInMemory(), dataKey: "the keys of the data are wrapped with this text", kept: []string{builds.PlatformAndroid, builds.PlatformIOS}}
+		data: s3artifact.NewInMemory(), dataKey: "the keys of the data are wrapped with this text", kept: []string{builds.PlatformAndroid, builds.PlatformIOS},
+		whole: []string{builds.PlatformAndroid, builds.PlatformIOS}}
 	e.builds = builds.NewService(builds.Options{Android: true, Store: pg, Dispatcher: e.macs, Storage: e.files, Sealer: sealer, Credit: e.credit, Logger: slog.New(slog.DiscardHandler)})
 	if err := errors.Join(pg.EnsureSchema(ctx), e.demos().EnsureSchema(ctx), e.pod().EnsureSchema(ctx), e.pod().EnsureSchema(ctx)); err != nil {
 		t.Fatal(err)
@@ -97,8 +102,8 @@ func newEnv(t *testing.T) *env {
 func (e *env) demos() *demos.Service {
 	e.t.Helper()
 	o := demos.Options{
-		Pool: e.pool, Builds: e.builds, On: !e.off, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
-		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places},
+		Pool: e.pool, Builds: keeper{e.builds, e.noKeep, e.looks}, On: !e.off, Whole: e.whole, PageURL: "https://site.example/demo", DeviceURL: "wss://builds.example/",
+		Kit: kit(e.t), KitAndroid: kit(e.t), Logger: slog.New(slog.DiscardHandler), Limits: demos.Limits{Orders: e.places, Apps: e.appsMost},
 	}
 	if e.noAndroid {
 		o.KitAndroid = nil
@@ -163,7 +168,7 @@ func one[T any](e *env, query string, args ...any) (v T) {
 func iosApp() string {
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
-	for name, text := range map[string]string{"Shop.app/Info.plist": "<plist><array><string>iPhoneSimulator</string></array></plist>", "Shop.app/Shop": strings.Repeat("code", 5000)} {
+	for name, text := range map[string]string{"Shop.app/Info.plist": "<plist><dict><key>CFBundleIdentifier</key><string>com.example.shop</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array></dict></plist>", "Shop.app/Shop": strings.Repeat("code", 5000)} {
 		w, _ := z.Create(name)
 		_, _ = io.WriteString(w, text)
 	}
@@ -324,7 +329,7 @@ func refused(t *testing.T, what string, err error, want *demos.Refusal) {
 func TestPhone_IsThereUntilItsOwnerDeletesIt(t *testing.T) {
 	e := newEnv(t)
 	p := e.android()
-	if p.Name != "app-release-unsigned" && p.Name != p.App || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
+	if p.Name != "My Android phone" || !p.Stays || p.State != Paused || p.Opening != nil || p.Platform != builds.PlatformAndroid {
 		t.Fatalf("a new phone: %+v", p)
 	}
 	keys := map[string]bool{}
@@ -727,7 +732,12 @@ type failing struct {
 	why error
 }
 
-func (f failing) KeepApp(context.Context, string) error { return f.why }
+func (f failing) KeepApps(ctx context.Context, link string) (seen []string, err error) {
+	if f.why == demos.ErrAppGone {
+		seen, _ = f.Service.KeepApps(ctx, link)
+	}
+	return seen, f.why
+}
 
 // The app cannot be kept: then there is no phone that would be broken tomorrow.
 func TestMake_WithoutItsApp(t *testing.T) {
@@ -754,11 +764,39 @@ func TestMake_WithoutItsApp(t *testing.T) {
 		t.Error("the app is not kept yet")
 	}
 	e.sql(`UPDATE build_gateway_phones SET app_kept = FALSE, created_at = now() - interval '2 minutes'`)
-	if err := e.podWith(failing{e.demos(), demos.ErrAppGone}, secret).Sweep(bg); err != nil {
-		t.Fatal(err)
+	// The file is gone meanwhile. The phone stays, and the next sweep does not look for it again.
+	for range 2 {
+		if err := e.podWith(failing{e.demos(), demos.ErrAppGone}, secret).Sweep(bg); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, err = e.pod().Get(bg, ours, p.ID)
-	refused(t, "a phone whose app is gone", err, ErrNoPhone)
+	if e.get(p); !one[bool](e, `SELECT app_kept FROM build_gateway_phones`) {
+		t.Error("each sweep looks for a file that is gone")
+	}
+}
+
+// opens is the service of a phone that somebody opens in another window while it is still being made.
+type opens struct {
+	*demos.Service
+	open func()
+}
+
+func (o opens) KeepApps(context.Context, string) ([]string, error) {
+	o.open()
+	return nil, errors.New("the store is away")
+}
+
+// Making it says that it did not work, and yet he uses it already: it is not taken away from him.
+func TestMake_OpenedMeanwhile(t *testing.T) {
+	e := newEnv(t)
+	build := e.built(builds.PlatformAndroid, ours)
+	_, err := e.podWith(opens{e.demos(), func() { e.open(&e.list(ours)[0]) }}, secret).Make(bg, ours, NewPhone{BuildID: build})
+	if err == nil {
+		t.Fatal("made")
+	}
+	if all := e.list(ours); len(all) != 1 || all[0].State != Running {
+		t.Errorf("%+v", all)
+	}
 }
 
 // What a phone can be made with, and what not.

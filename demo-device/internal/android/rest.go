@@ -43,8 +43,10 @@ const (
 	dials    = "-a android.intent.action.DIAL -d tel:1"
 )
 
+// who asks also for those that begin only when the owner has opened his screen lock (the flags): without them Android names none of them before,
+// as if they were not in the phone.
 func (p *Phone) who(ctx context.Context, question string) ([]string, error) {
-	said, err := adb(ctx, time.Minute, "shell", "cmd package query-activities --components "+question)
+	said, err := adb(ctx, time.Minute, "shell", "cmd package query-activities --components --query-flags 0xC0000 "+question)
 	if err != nil {
 		return nil, err
 	}

@@ -197,17 +197,18 @@ func (s *Service) state(ctx context.Context, id string) (*State, error) {
 	return s.stateIn(ctx, s.pool, id)
 }
 
-// querier is a pool or a transaction.
-type querier interface {
+// Reader is a pool, or a transaction in which several answers belong to one moment.
+type Reader interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 var (
-	_ querier = (*pgxpool.Pool)(nil)
-	_ querier = (pgx.Tx)(nil)
+	_ Reader = (*pgxpool.Pool)(nil)
+	_ Reader = (pgx.Tx)(nil)
 )
 
-func (s *Service) stateIn(ctx context.Context, q querier, id string) (*State, error) {
+func (s *Service) stateIn(ctx context.Context, q Reader, id string) (*State, error) {
 	st := &State{}
 	var before int
 	var ordered bool

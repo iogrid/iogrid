@@ -99,6 +99,9 @@ func fromEnvironment() (settings, int, error) {
 	if info, err := os.Stat(s.app); err != nil || !info.Mode().IsRegular() {
 		return s, 0, fmt.Errorf("DEMO_APP: there is no app at %q", s.app)
 	}
+	if s.whole, err = newWhole(os.Getenv("DEMO_HOME"), os.Getenv("DEMO_APPS"), s.app); err != nil {
+		return s, 0, err
+	}
 	seconds, err := strconv.Atoi(os.Getenv("DEMO_SECONDS"))
 	if err != nil || seconds <= 0 {
 		return s, 0, errors.New("DEMO_SECONDS is no number of seconds")

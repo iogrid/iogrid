@@ -48,7 +48,8 @@ func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
 		}
 	})
 	g.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(g.relay.URL, "http"), key: key, app: phone.File(app), sources: phone.Programs(),
-		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second})
+		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner})
+	ofOwner = nil
 	must(t, g.demo.forAndroid())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
@@ -366,7 +367,7 @@ func TestPlatformVectors(t *testing.T) {
 	raw, err := os.ReadFile("../docs/contracts/demo-v1/vectors-platform.json")
 	must(t, err)
 	var file struct {
-		Vectors []struct{ Name, From, Text, Does string } `json:"vectors"`
+		Vectors []struct{ Name, From, Text, Does, Out string } `json:"vectors"`
 	}
 	must(t, json.Unmarshal(raw, &file))
 	hellos := map[string][]byte{
@@ -374,10 +375,13 @@ func TestPlatformVectors(t *testing.T) {
 		"hello of an Android phone with JPEG":                             wire.Hello(wire.Form{Width: 720, Height: 1280, Codec: "jpeg"}, wire.Device{Name: "Android 14", Scale: 2, Platform: wire.Android}),
 		"hello of an iPhone that says so":                                 wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "avc1.640032"}, wire.Device{Name: "iPhone 17", Scale: 3, Platform: "ios"}),
 		"hello without the word is an iPhone, and the relay adds nothing": wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "avc1.640032"}, wire.Device{Name: "iPhone 17", Scale: 3}),
+		"hello of an Android phone for its owner":                         wire.Hello(wire.Form{Width: 720, Height: 1280, Codec: "jpeg"}, wire.Device{Name: "Android 14", Scale: 2, Platform: wire.Android, Buttons: []string{"back", "home"}}),
+		"hello of an iPhone for its owner":                                wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "jpeg"}, wire.Device{Name: "iPhone 17", Scale: 3, Platform: "ios", Buttons: []string{"home"}}),
 	}
 	read := 0
 	for _, v := range file.Vectors {
 		switch {
+		case v.From == "device" && v.Out != "": // of a device that is newer than this one: the relay takes something out
 		case v.From == "device" && v.Does == "pass":
 			if string(hellos[v.Name]) != v.Text {
 				t.Errorf("%s: this program says %s", v.Name, hellos[v.Name])
@@ -391,8 +395,8 @@ func TestPlatformVectors(t *testing.T) {
 			read++
 		}
 	}
-	if read != len(hellos)+2 {
-		t.Errorf("%d examples of the contract are for this side, and %d were read", len(hellos)+2, read)
+	if read != len(hellos)+3 {
+		t.Errorf("%d examples of the contract are for this side, and %d were read", len(hellos)+3, read)
 	}
 }
 

@@ -263,9 +263,10 @@ this month, and who is in it.
 | **Pause** | saves and lets the Mac go. Closing the page does not: the phone goes on, and the page says that it uses tokens |
 | **Rename, delete, bring back** | delete asks once and names the 7 days |
 | **Let somebody in** | *into this phone*, with my apps and sign-ins, with an end or without; or *a fresh phone for each visitor*, today's link of ADR 0006, which never holds any data of mine |
-| **New version of the app** | installed over the old one, the data stays |
+| **Its apps** | the card has all of them. "Add an app": a file from his device or one that is here; a newer version of one that he has takes its place, and its data stays. "Remove" asks once, and its data goes with it |
+| **In the phone** | its home screen first, and no app by itself. "Home", and "Back" on an Android phone, stand in the menu |
 
-After the first start nobody is asked anything. The phone has the app's name and stays. Whoever opens a link without an account has a temporary
+After the first start nobody is asked anything. The phone is called "My iPhone" or "My Android phone" until he calls it something else, and stays. Whoever opens a link without an account has a temporary
 phone, as today.
 
 An open phone has an address (`/phone/<id>`), so it can be kept as a bookmark. **The address alone never opens a phone that is paused**, for that costs
@@ -361,6 +362,28 @@ tested with its examples. What a package holds is up to the program (`demo-devic
 cluster does. The store alone, or a copy of the database alone, is worth nothing. If it is lost, everything that was saved is lost with it, so it never
 changes, and a copy lies outside the cluster before it is used. Changing it means wrapping the key of each phone anew, not its data; there is no
 program for that yet.
+
+### 12. As built: the whole phone
+
+The first phones showed one app on the whole glass, with no way out of it: an app of one's own, and not a phone of one's own. That is right for a
+visitor, who has a link to one app, and wrong for an owner. What the program of the device does with it stands in
+[`contracts/demo-v1`](../contracts/demo-v1/README.md).
+
+| Question | Built | Why, and what was left out |
+|---|---|---|
+| Who gets a whole phone | the **order** says it, and only the order of a phone with an owner does. A visitor's order is the same as before, byte for byte, and there is no message of a page that makes his phone a whole one (**least privilege, fail closed**) | a word of the page, or a setting of the link: whoever has a link could try it |
+| Where the apps lie | in a table of the owned link, the oldest first, at most 20. Several have 150 MB together, for with Android they are in each save, and one of those has 250 MB; one app alone may be as large as ever. The link's own row still has the oldest one (**expand, and no contract yet**), so a pod of the release before opens the phone with that app and loses nothing | a list in the row of the phone: two calls at once would write over each other, and the rules that keep the files of a build ask for rows |
+| Which app is which | its package, or its `CFBundleIdentifier`, read by the service out of the file. The same again is a newer version: it takes the place of the old one and the data stays | its name: two apps can have the same |
+| What an opening shows | the list as it was when the order was made, **kept with the opening**. A second try sends the same, and the page can say which app is there only the next time | reading it anew at each try: the phone and the page would not know which list it has |
+| Added while it is open | there at the next opening, and the card says so | putting it onto the running phone: a new message through the relay, and one more way for a file into a machine. Later, if somebody misses it |
+| Removed in the phone itself | the program says at the end which apps have gone, and the service takes them out of the list, unless a newer version was sent meanwhile. The last one stays | keeping them: they would come back, empty, at each opening |
+| An app that does not install | the phone opens without it, its data is carried along, and the card names it | no phone at all for one bad file |
+| An app whose file we do not have any more | the phone does not open and says why, and its card names the app. Its owner adds it again and all is as it was, or takes it off. **Nothing takes an app off the list but its owner**, on the page or in the phone, for with the list goes what is saved. And **nothing deletes a phone that stays but its owner**, or the end of his account, also when the files of all its apps are gone | taking it off by ourselves: the next opening would delete its data, and nobody was asked. Clearing away a phone that has no app left: what is saved in it is worth more than the row |
+| A temporary phone | has its home screen and its one app, and takes no other: that would be there at the next opening, and it has none | adding before the first opening: he can choose that app when he makes the phone |
+| A screen lock whose numbers its owner has forgotten | nobody opens it any more, as with a phone in the hand, and the menu says so: he deletes the phone and makes a new one | the version before: every save after he has set the lock has it, and after two openings no other one is left |
+| Phones from before | a round of the service gives each its list, in which the one app stands (**backfill**). An app that does not say what it is called cannot be in a list: its phone stays as it was, and takes no second app | a migration at the start: it would read every file before the service answers |
+| Price | the minute of a phone, however many apps are on it | |
+| On, and the way back | `BUILD_GATEWAY_PHONES_WHOLE`, which names the platforms. Without a value there is none, so an image that comes before its setting changes no phone (**secure by default**). With `off` each phone of another one opens with its oldest app as before, and all others are there again when its platform is | the image before: its program does not know how the data of a whole iPhone is packed. It says so and starts nothing, so nothing is lost, and no such phone opens either |
 
 ## Not met yet
 

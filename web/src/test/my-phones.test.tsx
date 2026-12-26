@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MyPhones } from "@/app/customer/phones/my-phones";
 import { ApiError } from "@/lib/api";
-import { saved, stopped, together, usedSoFar, when, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
+import { noLonger, ownerOf, saved, stopped, together, usedSoFar, when, why, type Phone, type PhoneApp, type Phones } from "@/lib/phones";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const [ONE, TWO] = ["a".repeat(32), "b".repeat(32)];
@@ -63,10 +63,16 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
     case "PATCH /{id}":
       about!.name = body!.name as string;
       return Response.json(about);
+    case "POST /{id}/apps": {
+      const app = { id: "f".repeat(32), app: "Cinema", build_id: body!.build_id as string, artifact: body!.artifact as string, waits: about!.state === "running" };
+      about!.apps = [...about!.apps!, app];
+      return Response.json(about);
+    }
     case "DELETE /{id}":
       Object.assign(about!, { state: "deleted", gone_at: "2027-01-02T10:00:00Z" });
       return new Response(null, { status: 204 });
     default:
+      if (step === "apps") about!.apps = about!.apps!.filter((a) => a.id !== path.split("/").at(-1));
       if (step === "pause") Object.assign(about!, { state: "paused", opening: undefined });
       if (step === "bring-back") Object.assign(about!, { state: "paused", gone_at: undefined });
       return step === "pause" ? new Response(null, { status: 204 }) : Response.json(about);
@@ -456,6 +462,12 @@ describe("the tokens on a card", () => {
   });
 });
 
+/** Two apps on one phone. */
+const [SHOP, NOTES] = [
+  { id: "1".repeat(32), app: "Shop", build_id: "8".repeat(32), artifact: "Shop.apk" },
+  { id: "2".repeat(32), app: "Notes", build_id: "9".repeat(32), artifact: "Notes.apk" },
+] as const;
+
 describe("a phone", () => {
   const status = () => within(card()).getByRole("status").textContent;
 
@@ -474,7 +486,9 @@ describe("a phone", () => {
     ["he has closed it while its Mac had no line", { state: "saving", data, last: { at: today.toISOString(), reason: "paused", away: true } }, `If its machine comes back in the next minutes, it saves what you did last. If not, the phone opens as it was ${at}.`],
     ["its Mac has gone", { trouble: "cut_off", data }, `It opens as it was ${at}. Anything you did after that is lost: the machine stopped before it could save it.`],
     ["its Mac has gone at once", { trouble: "cut_off" }, "Anything you did in it is lost: the machine stopped before it could save it."],
-    ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
+    ["too much in it", { trouble: "too_large", data }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save, and its app counts too. Delete large files in it, such as downloads.`],
+    ["too much in it, with several apps", { trouble: "too_large", data, apps: [SHOP, NOTES] }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save, and its apps count too. Remove one that you do not need, or delete large files in it, such as downloads.`],
+    ["too much in an iPhone, which is saved without its apps", { platform: "ios", trouble: "too_large", data, apps: [SHOP, NOTES] }, `It opens as it was ${at}. Anything you did after that is lost: there is more in it than we can save. Delete large files in it, such as downloads.`],
     ["the store was away", { trouble: "not_sent", data }, `It opens as it was ${at}. Anything you did after that is lost: it could not be saved. That was our fault.`],
     ["does not start with it", { trouble: "unreadable", data }, `It did not start with what was saved ${at}. Open it, and choose how it goes on.`],
     ["a Mac with an older system", { trouble: "other_system", data }, "The machine did not fit what is saved in it. Nothing is lost. Please try again later."],
@@ -501,7 +515,7 @@ describe("a phone", () => {
     expect(within(card()).getByRole("button", { name: "Open" })).toBeEnabled();
     expect(within(card()).queryByRole("button", { name: "Pause" })).toBeNull();
     await press("Delete");
-    expect(screen.getByText(/After that it is gone, with its app and all that is saved in it\./)).toBeInTheDocument();
+    expect(screen.getByText(/After that it is gone for good, with its app and all that is saved in it\./)).toBeInTheDocument();
   });
 
   it.each<[Partial<Phone>, string]>([
@@ -657,6 +671,160 @@ describe("a phone", () => {
   });
 });
 
+describe("the apps of a phone", () => {
+  beforeEach(() => {
+    all.whole = ["android"];
+    all.phones = [phone({ name: "For Ada", apps: [SHOP, NOTES] })];
+  });
+  const its = () => within(card("For Ada"));
+  const rows = () => within(its().getByRole("list", { name: "Apps of For Ada" })).getAllByRole("listitem").map((li) => li.querySelector("span span")!.textContent);
+
+  it("stand on its card, and the title does not name one of them", async () => {
+    await show();
+    expect(rows()).toEqual(["Shop", "Notes"]);
+    expect(its().getByText("Android")).toBeVisible();
+    expect(its().queryByText(/with Shop/)).toBeNull();
+  });
+
+  it("are not there while a phone has one app and nothing else", async () => {
+    all.whole = ["ios"];
+    await show();
+    expect(its().getByText("Android with Shop")).toBeVisible();
+    expect(its().queryByRole("list")).toBeNull();
+    expect(its().queryByRole("button", { name: "Add an app" })).toBeNull();
+  });
+
+  it("are not there on a temporary phone: it has no next opening", async () => {
+    all.phones[0]!.stays = false;
+    await show();
+    expect(its().getByText("Android with Shop, temporary")).toBeVisible();
+    expect(its().queryByRole("list")).toBeNull();
+    expect(its().queryByRole("button", { name: "Add an app" })).toBeNull();
+  });
+
+  it("get one more from his device, and he sees how far it is", async () => {
+    await show();
+    await press("Add an app", card("For Ada"));
+    expect(its().getByText("An Android app (.apk).")).toBeVisible();
+    expect(its().queryByText(/Your phone is open/)).toBeNull();
+    await press("Add it");
+    expect(its().getByRole("alert")).toHaveTextContent("Choose an app first.");
+    await choose(new File(["an app"], "Cinema.apk"));
+    await press("Add it");
+    const x = await upload();
+    await x.at(0.5);
+    expect(its().getByRole("progressbar", { name: "Sending the app" })).toHaveAttribute("aria-valuenow", "50");
+    expect(its().getByRole("button", { name: "Open" }), "the phone is not held up by it").toBeEnabled();
+    await x.answers(201, { ...SENT, artifact: "Cinema.apk" });
+    expect(calls("POST").at(-1)).toEqual([`/${ONE}/apps`, { build_id: SENT.build_id, artifact: "Cinema.apk" }]);
+    await waitFor(() => expect(rows()).toEqual(["Shop", "Notes", "Cinema"]));
+    expect(its().getByText("“Cinema” is added. It is there the next time you open the phone.")).toBeVisible();
+    expect(its().getByRole("button", { name: "Add an app" }), "the keyboard is where he was").toHaveFocus();
+    expect(its().queryByLabelText("File with the app")).toBeNull();
+  });
+
+  it("get one that is here already, for this kind of phone, and not one that it has", async () => {
+    const [here, other] = ["d".repeat(32), "e".repeat(32)];
+    apps = [
+      { build_id: other, artifact: "Cinema.zip", platform: "ios", built_at: "2026-12-25T10:00:00Z" },
+      { build_id: SHOP.build_id, artifact: SHOP.artifact, platform: "android", built_at: "2026-12-25T10:00:00Z" },
+      { build_id: here, artifact: "Cinema.apk", platform: "android", sent: true, built_at: "2026-12-24T10:00:00Z" },
+    ];
+    await show();
+    await press("Add an app", card("For Ada"));
+    fireEvent.click(await its().findByLabelText("An app that is here already"));
+    expect(within(its().getByLabelText("App")).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringMatching(/^Cinema.apk, from your device on /)]);
+    await press("Add it");
+    expect(calls("POST")).toEqual([[`/${ONE}/apps`, { build_id: here, artifact: "Cinema.apk" }]]);
+  });
+
+  it("says why one is not taken, and does not send the file twice", async () => {
+    refused[`POST /${ONE}/apps`] = [409, "too_many_apps"];
+    await show();
+    await press("Add an app", card("For Ada"));
+    await choose(new File(["an app"], "Cinema.apk"));
+    await press("Add it");
+    await (await upload()).answers(201, SENT);
+    expect(await its().findByRole("alert")).toHaveTextContent("This phone is full: it can have 20 apps. Remove one first.");
+    await press("Add it");
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(Upload.all).toHaveLength(1);
+  });
+
+  it("are removed after a question", async () => {
+    await show();
+    await press("Remove Notes");
+    const asks = screen.getByRole("dialog", { name: "Remove “Notes”?" });
+    expect(asks).toHaveTextContent("It goes from this phone, with all that is saved in it.");
+    expect(asks).not.toHaveTextContent("The phone is open");
+    await press("Keep it", asks);
+    expect(calls("DELETE")).toEqual([]);
+    await press("Remove Notes");
+    await press("Remove it", screen.getByRole("dialog", { name: "Remove “Notes”?" }));
+    expect(calls("DELETE")).toEqual([[`/${ONE}/apps/${NOTES.id}`, undefined]]);
+    await waitFor(() => expect(rows()).toEqual(["Shop"]));
+    expect(its().queryByRole("button", { name: /^Remove/ }), "a phone has one app at least").toBeNull();
+    expect(its().getByRole("button", { name: "Add an app" }), "the keys go on from here").toHaveFocus();
+  });
+
+  it("says why one was not removed", async () => {
+    refused[`DELETE /${ONE}/apps/${SHOP.id}`] = [409, "last_app"]; // another window has removed the other one
+    await show();
+    await press("Remove Shop");
+    await press("Remove it", screen.getByRole("dialog", { name: "Remove “Shop”?" }));
+    expect(await its().findByRole("alert")).toHaveTextContent("It is the only app of this phone. Add another one first, or delete the phone.");
+  });
+
+  it("says of an open phone that the change is there the next time, and which app was not installed", async () => {
+    Object.assign(all.phones[0]!, { state: "running", opening: running, apps: [{ ...SHOP, not_installed: true }, { ...NOTES, waits: true, not_installed: true }] });
+    await show();
+    expect(its().getByText(/^It could not be installed the last time\. Nothing that is saved in it is lost, and we try again each time you open the phone\. .* signed with another key than the version before: add another version of it\.$/)).toBeVisible();
+    expect(its().getByText("There the next time you open the phone.")).toBeVisible();
+    await press("Add an app", card("For Ada"));
+    expect(its().getByText(/^Your phone is open\. The app is there the next time you open it\./)).toBeVisible();
+    await press("Cancel", card("For Ada"));
+    expect(its().getByRole("button", { name: "Add an app" })).toHaveFocus();
+    await press("Remove Shop");
+    expect(screen.getByRole("dialog", { name: "Remove “Shop”?" })).toHaveTextContent("The phone is open now: it is gone the next time you open it.");
+  });
+
+  it("go with the phone, and the question before that says so", async () => {
+    await show();
+    await press("Delete", card("For Ada"));
+    expect(screen.getByRole("dialog", { name: "Delete “For Ada”?" })).toHaveTextContent("After that it is gone for good, with its apps.");
+  });
+
+  it("are promised to whoever makes a phone", async () => {
+    all.phones = [];
+    await show();
+    expect(screen.getByRole("group", { name: "Which app shall it have first?" })).toBeVisible();
+    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).toHaveAttribute("placeholder", "My Android phone");
+    cleanup();
+    all.whole = [];
+    await show();
+    expect(screen.getByRole("group", { name: "Which app shall it have?" })).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).toHaveAttribute("placeholder", "As the app");
+    expect(screen.queryByText(/more apps/)).toBeNull();
+  });
+
+  it.each([
+    ["android", "You can add more apps to an Android phone that stays. They cost nothing extra. An iPhone has this one app and nothing else."],
+    ["ios", "You can add more apps to an iPhone that stays. They cost nothing extra. An Android phone has this one app and nothing else."],
+  ] as const)("are promised for the kind that takes them, when he can have both: %s", async (kind, says) => {
+    Object.assign(all, { phones: [], platforms: ["android", "ios"], whole: [kind] });
+    await show();
+    expect(screen.getByRole("group", { name: "Which app shall it have?" })).toBeVisible();
+    expect(screen.getByText(says)).toBeVisible();
+    expect(screen.getByLabelText(/^Name/), "it depends on the app").not.toHaveAttribute("placeholder");
+    cleanup();
+    all.whole = ["android", "ios"];
+    await show();
+    expect(screen.getByText("You can add more apps to a phone that stays. They cost nothing extra.")).toBeVisible();
+    expect(screen.getByLabelText(/^Name/)).not.toHaveAttribute("placeholder");
+  });
+});
+
 describe("what the tokens are for", () => {
   const now = Date.parse("2026-12-26T10:00:00Z");
   const since = (seconds: number) => phone({ state: "running", opening: { ...running, picture_at: new Date(now - seconds * 1000).toISOString() } });
@@ -691,6 +859,29 @@ describe("what the tokens are for", () => {
   });
 });
 
+describe("an app whose file is gone", () => {
+  const having = (...apps: string[]) => phone({ whole: true, apps: apps.map((app) => ({ id: app, app, build_id: app, artifact: "a.apk" })) });
+  const says = (...apps: string[]) => stopped("app_gone", having(...apps));
+
+  it("can be added again, and removed when it is not the only one", () => {
+    expect(says("Shop", "Notes")).toMatchObject({ title: "One of its apps is missing.", text: expect.stringMatching(/Add it there again, .* Or remove it: you do not need a new phone\.$/) });
+    expect(says("Shop")).toMatchObject({ title: "Its app is missing.", text: expect.stringMatching(/Add the app again on the page with all your phones, .*You do not need a new phone\.$/) });
+    expect(says("Shop").text).not.toMatch(/remove/);
+  });
+
+  it.each([["Shop"], ["Shop", "Notes"]])("cannot be added while its phone takes none: %s", (...apps) => {
+    const { text } = stopped("app_gone", { ...having(...apps), whole: false });
+    expect(text).toMatch(/This phone takes no app at the moment, so make a new one with yours\. What is saved in this one stays\.$/);
+    expect(text).not.toMatch(/again|remove|card/);
+  });
+
+  it("is named by the phone itself too, and on its card", () => {
+    const one = phone({ apps: [{ id: "a", app: "Shop", build_id: "b", artifact: "a.apk" }], last: { at: "2026-12-26T10:00:00Z", reason: "app_gone" } });
+    expect(ownerOf(one).ended({ reason: "app_gone" }).title).toBe("Its app is missing.");
+    expect(noLonger({ ...one, state: "paused" }).title).toBe("Its app is missing.");
+  });
+});
+
 describe("words", () => {
   const read = (file: string) => readFileSync(path.resolve(__dirname, "../../../coordinator/services/build-gateway/internal", file), "utf8");
   const all = (file: string, pattern: RegExp) => [...read(file).matchAll(pattern)].map((m) => m[1]!);
@@ -702,6 +893,7 @@ describe("words", () => {
       ...all("phones/apps.go", /Refusal\{Code: "([a-z_]+)"/g),
       // The others there are for a machine.
       ...[...read("phones/data.go").split("// Refusals for the owner.")[1]!.matchAll(/Refusal\{Code: "([a-z_]+)"/g)].map((m) => m[1]!),
+      ...all("demos/apps.go", /&Refusal\{"([a-z_]+)"/g),
       ...all("demos/demos.go", /ErrSaving += &Refusal\{"([a-z_]+)"/g),
       ...["app_for_real_iphone", "app_wrong_processor", "app_needs_newer_android", "app_too_large", "app_gone", "no_app", "switched_off", "too_many_for_workspace", "too_many_starts"].filter((c) =>
         read("demos/demos.go").includes(`"${c}"`),
@@ -709,7 +901,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(34);
+    expect(new Set(codes).size).toBe(41);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

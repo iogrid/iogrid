@@ -309,7 +309,7 @@ describe("words", () => {
   const all = (pattern: RegExp) => [...go.matchAll(pattern)].map((m) => m[1]!);
 
   it("each reason of an end has its sentence", () => {
-    const reasons = all(/\bReason = "([a-z_]+)"/g).filter((r) => r !== "paused"); // only an owner hears that (my-phones.test.tsx)
+    const reasons = all(/\bReason = "([a-z_]+)"/g).filter((r) => !["paused", "app_gone"].includes(r)); // only an owner hears those (my-phones.test.tsx)
     expect(reasons.length).toBeGreaterThan(8);
     // The page knows this one before the service says it: it comes with the first phones that somebody pays for.
     const early = ["no_credit"].filter((r) => !reasons.includes(r));
