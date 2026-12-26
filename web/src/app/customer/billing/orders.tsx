@@ -35,12 +35,15 @@ const positive = (amount: string) => BigInt(amount) > 0n;
 export function Current({
   workspace,
   top,
+  sure,
   has,
   worth,
   changed,
 }: {
   workspace: string;
   top: TopUp;
+  /** Nobody has paid it, while it waits for its money. Else we are still looking. */
+  sure: boolean;
   /** What the balance is with this order in it, or null while that is not read yet. */
   has: bigint | null;
   /** How many minutes an amount of tokens is, 0 when nobody can say it. */
@@ -111,10 +114,11 @@ export function Current({
         ) : top.state === "waiting" ? (
           <>
             <p>
-              We have no payment for {formatGrid(top.amount)} for {formatPrice(top.price, top.currency)} yet. If you have just
-              paid, this changes by itself in a moment.
+              {sure
+                ? `We have no payment for ${formatGrid(top.amount)} for ${formatPrice(top.price, top.currency)} yet. If you have just paid, this changes by itself in a moment.`
+                : "One moment: we are looking whether your payment is here. If you have paid, please do not pay again."}
             </p>
-            <NotPaid workspace={workspace} top={top} changed={changed} />
+            <NotPaid workspace={workspace} top={top} sure={sure} changed={changed} />
           </>
         ) : done ? (
           <>
@@ -139,10 +143,13 @@ export function Current({
 export function NotPaid({
   workspace,
   top,
+  sure,
   changed,
 }: {
   workspace: string;
   top: TopUp;
+  /** Nobody has paid it. Else the way to the payment is shut. */
+  sure: boolean;
   changed: (canceled: boolean) => void;
 }) {
   const [busy, setBusy] = React.useState(false);
@@ -171,7 +178,16 @@ export function NotPaid({
       {top.expires_at ? <TimeLeft from={top.created_at} until={top.expires_at} /> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
         <Button asChild>
-          <a href={top.pay_at}>Continue to the payment</a>
+          {/* Without its address it leads nowhere, also not in a new tab, and keeps its place and the focus. */}
+          <a
+            href={sure ? top.pay_at : undefined}
+            role="link"
+            tabIndex={0}
+            aria-disabled={!sure}
+            className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+          >
+            Continue to the payment
+          </a>
         </Button>
         <Button type="button" variant="outline" aria-disabled={busy} onClick={cancel}>
           {busy ? "One moment…" : "Cancel this order"}
