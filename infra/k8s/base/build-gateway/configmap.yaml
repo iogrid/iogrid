@@ -24,7 +24,8 @@
 # "My phones" (docs/adr/0008-phones-that-stay.md) is on and off with the demos. Only the
 # workspaces in BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES may have an iPhone there, without it
 # the one of BUILD_GATEWAY_STATIC_WORKSPACE. BUILD_GATEWAY_DEMO_ORDERS, 1 without a value,
-# is how many phones run at once for all customers together.
+# is how many phones run at once for all customers together. What people do in their phones is
+# kept from the day on which the Secret build-gateway-phones-key is there.
 #
 # Builds for Android (docs/RUNBOOKS.md, 7.7) are off: an order for one is refused with
 # platform_off, and so is a link to a demo of such an app. `on` only when every pod of

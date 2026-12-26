@@ -90,6 +90,15 @@ spec:
                   name: demo-gateway-secrets
                   key: DEMO_GATEWAY_TOKEN
                   optional: true
+            # The keys of the phones' data are encrypted with it (docs/RUNBOOKS.md, 7.6). It never changes, and has a
+            # Secret of its own, so that nobody loses it while he writes the others anew. Without it phones
+            # stay, but what one does in them is not kept.
+            - name: BUILD_GATEWAY_PHONES_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: build-gateway-phones-key
+                  key: BUILD_GATEWAY_PHONES_KEY
+                  optional: true
             # Where the builds are kept. Without it they are kept in memory, and the log says so.
             - name: DATABASE_URL
               valueFrom:

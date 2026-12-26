@@ -888,3 +888,46 @@ func TestData_InARealStore(t *testing.T) {
 		t.Errorf("%d bytes, %v", size, err)
 	}
 }
+
+// The key is lost for good. Until an operator does what the runbook says, with its very statements, no phone opens empty
+// over what is there.
+func TestData_TheKeyIsLost(t *testing.T) {
+	e := newEnv(t)
+	base := e.serve(e.pod())
+	p, other := e.android(), e.android()
+	e.closed(p, base, "nobody reads this again")
+	e.closed(other, base, "nor this")
+	e.dataKey = "another text of more than 32 characters"
+	if err := e.pod().Fits(bg); err == nil {
+		t.Error("the other key fits")
+	}
+	_, _, err := e.pod().Open(bg, ours, p.ID, Choice{})
+	refused(t, "open with another key", err, ErrDataAway)
+
+	text, err := os.ReadFile("../../../../../docs/RUNBOOKS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const begins = "UPDATE build_gateway_phones SET version = 0"
+	_, after, found := strings.Cut(string(text), "```sql\n"+begins)
+	if !found {
+		t.Fatalf("the runbook has no statement that begins with %q", begins)
+	}
+	block, _, _ := strings.Cut(begins+after, "```")
+	for _, one := range strings.SplitAfter(strings.ReplaceAll(block, "<id of the phone>", p.ID), ";") {
+		if one = strings.TrimSpace(one); one != "" {
+			e.sql(one)
+		}
+	}
+	m := e.opened(p, base, Choice{})
+	m.fetch().must(t, "fetch", 404, "no_data")
+	m.save(1, "a new beginning").must(t, "save", 200, "")
+	e.pause(p)
+	m.done(1, "").must(t, "done", 204, "")
+	m.gone()
+	e.sweep()
+	e.stored(p, 1)
+	_, _, err = e.pod().Open(bg, ours, other.ID, Choice{})
+	refused(t, "the other phone", err, ErrDataAway)
+	e.stored(other, 1)
+}
