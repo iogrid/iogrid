@@ -497,6 +497,14 @@ export function lasts(
   return { price: price.toString(), minutes, none, held: none && balance >= price, little: !cost?.free && minutes < LITTLE };
 }
 
+/** He has to buy tokens before he can open this phone. One on its low price needs fewer than another, and one on his own Mac none. */
+export const needsTokens = ({ state, platform, cost }: Phone, credit: PhoneCredit | undefined): boolean =>
+  state !== "running" && (!!credit?.frozen || !!lasts(credit, platform, cost)?.none);
+
+/** He can open one of them with the tokens that he has. */
+export const opensOne = ({ phones, credit }: Phones): boolean =>
+  credit !== undefined && phones.some((p) => p.state !== "deleted" && !needsTokens(p, credit));
+
 interface Lasts {
   /** Of the next minute. */
   price: string;
