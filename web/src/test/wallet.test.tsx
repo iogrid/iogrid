@@ -1,5 +1,5 @@
 /**
- * One wallet: what was bought and what was earned, one sum, at the top of each page and on the page Wallet.
+ * One balance: what was bought and what was earned, one sum, in the bar of each page and on its own page.
  * It never says a sum of which a part is missing, and never tells an owner that his earned tokens pay for a
  * phone before the server does.
  */
@@ -8,12 +8,12 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Billing } from "@/app/customer/billing/billing";
-import { Start } from "@/app/customer/start";
-import { WalletLink } from "@/components/layout/wallet-link";
+import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import type { OwnerEarnings } from "@/lib/types";
-import { sumOf, WalletProvider } from "@/lib/wallet";
+import { sumOf } from "@/lib/wallet";
+import { withHome } from "./home-answer";
 
 const HIS = "22222222-2222-4222-8222-222222222222";
 const COMPANY = "33333333-3333-4333-8333-333333333333";
@@ -23,7 +23,7 @@ vi.mock("@/lib/use-workspace", () => ({
   useWorkspace: () => ({ id: chosen, error: null, person: PERSON, all: [{ id: HIS, name: "his", own: true }, { id: COMPANY, name: "a company" }] }),
   useWorkspaceLink: () => (href: string) => (chosen === HIS ? href : `${href}?workspace=${chosen}`),
 }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/customer/billing" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/balance" }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 
 const grid = (n: number) => String(BigInt(Math.round(n * 1000)) * 1_000_000n);
@@ -71,9 +71,7 @@ const get = vi.fn(async (path: string) => {
   if (answer instanceof Error) throw answer;
   return answer;
 });
-const put = vi.fn<(path: string, body: unknown) => Promise<unknown>>(async () => {
-  throw no;
-});
+const put = vi.fn();
 const BALANCE = "/api/v1/customer/billing/balance";
 const EARNED = "/api/v1/provide/earnings";
 
@@ -87,31 +85,30 @@ beforeEach(() => {
     [`${EARNED}/wallet`]: { network: "devnet", wallet: null, connects_ping: true },
     "/api/v1/customer/phones": { phones: [], platforms: ["ios"] },
   };
-  vi.spyOn(api, "browserApi").mockReturnValue({ get, put } as unknown as ApiClient);
+  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), put } as unknown as ApiClient);
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
   get.mockClear();
-  put.mockClear();
+  put.mockReset();
 });
 
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-/** As the shell has it: the top of the page, and the page. */
+/** As the frame has it: the bar, and the page. */
 async function open() {
   const page = render(
-    <WalletProvider>
-      <WalletLink />
-      <Start workspace={chosen} />
+    <Frame me="Sam">
       <Billing />
-    </WalletProvider>,
+    </Frame>,
   );
   await passes(0);
   await passes(0);
   return page;
 }
-const top = () => screen.getByTestId("wallet-link");
+const top = () => screen.getByTestId("bar-balance");
+const NONE = /^–$/;
 const parts = () => screen.queryAllByTestId("part").map((p) => p.textContent);
 
 /** What build-gateway says of the balance: so many minutes for the phones that are open, and for one more. */
@@ -133,7 +130,6 @@ describe("one wallet", () => {
     expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
     const both = "for 6 days without a pause of a phone of “My phones”, or for 200 minutes of an iPhone build.";
     expect(parts()[0]).toBe(`Bought100 GRIDFor phones and builds: enough ${both}`);
-    expect(screen.getByTestId("start")).toHaveTextContent(`100 GRID of them pay for phones and builds: enough ${both}`);
     // As soon as earned tokens can be used too, one sentence is right for all of them.
     cleanup();
     answers[BALANCE] = bought({ available: grid(170) });
@@ -141,7 +137,6 @@ describe("one wallet", () => {
     answers[CREDIT] = counted(170, 0, { phone: 16_020 });
     await open();
     expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 11 days without a pause of a phone of “My phones”, or for 340 minutes of an iPhone build.");
-    expect(screen.getByTestId("start")).toHaveTextContent("Enough for 11 days without a pause");
   });
 
   const HOUR = 3_600_000;
@@ -162,8 +157,6 @@ describe("one wallet", () => {
     const credit = { balance: grid(has), available: grid(has), frozen: false, prices_per_minute: { android: grid(0.5) } };
     answers["/api/v1/customer/phones"] = { phones: [phone], platforms: ["android"], limit: 10, credit };
     await open();
-    const start = within(screen.getByTestId("start"));
-    expect(start.queryAllByRole("link", { name: /^(Open a phone|Buy tokens)$/ }).map((l) => l.textContent)).toEqual([leads]);
     expect(within(screen.getByTestId("balance")).queryAllByRole("link", { name: "Open a phone" })).toHaveLength(leads === "Open a phone" ? 1 : 0);
   });
 
@@ -216,11 +209,10 @@ describe("one wallet", () => {
 
   it("shows what he has bought and earned as one sum, everywhere the same", async () => {
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 178 GRID");
-    expect(top()).toHaveAttribute("href", "/customer/billing");
+    expect(top()).toHaveTextContent(/^178$/);
+    expect(top().closest("a")).toHaveAttribute("href", "/balance");
+    expect(top().closest("a")).toHaveAccessibleName("178 his, in GRID, see what came in and went out");
     expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
-    expect(screen.getByTestId("tokens")).toHaveTextContent("178 GRID");
-    expect(screen.getByTestId("start")).toHaveTextContent("100 GRID of them pay for phones and builds: enough for 200 minutes");
     const [first, second, ...rest] = parts();
     expect(rest).toEqual([]);
     expect(first).toMatch(/^Bought100 GRIDFor phones and builds: enough for 200 minutes of an iPhone in your browser/);
@@ -236,13 +228,12 @@ describe("one wallet", () => {
     answers[BALANCE] = bought({ available: grid(170) });
     answers[EARNED] = earnings({ payable: sum(0, 0), in_balance: grid(70) });
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 178 GRID");
+    expect(top()).toHaveTextContent(/^170$/);
     const [first, second] = parts();
     expect(first).toBe("Bought100 GRID");
-    expect(second).toMatch(/^Earned with your Mac78 GRIDThey pay for phones and builds, like bought ones\. 8 GRID of them wait a little first/);
+    expect(second).toMatch(/^Earned with your Mac70 GRIDThey pay for phones and builds, like bought ones\.8 GRID more are on their way\. They wait a little first/);
     expect(screen.getByTestId("balance")).not.toHaveTextContent("yet");
     expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 340 minutes");
-    expect(screen.getByTestId("start")).toHaveTextContent("Enough for 340 minutes");
   });
 
   it("lets whoever is paid to his own wallet use what he earns instead", async () => {
@@ -250,8 +241,10 @@ describe("one wallet", () => {
     answers[`${EARNED}/wallet`] = { network: "devnet", wallet };
     answers[EARNED] = earnings({ in_balance: "0", goes_to: "wallet" });
     await open();
+    expect(top()).toHaveTextContent(/^100$/);
+    expect(parts()[1]).toMatch(/^Earned with your Mac0 GRID78 GRID more are not paid out yet\. They are paid out to your own wallet by themselves/);
     expect(parts()[1]).toContain("They do not pay for phones and builds.");
-    expect(screen.getByTestId("start")).toHaveTextContent("100 GRID of them pay for phones and builds");
+    put.mockRejectedValueOnce(no);
     const use = screen.getByRole("button", { name: "Use what I earn for phones and builds" });
     fireEvent.click(use);
     await passes(0);
@@ -263,7 +256,8 @@ describe("one wallet", () => {
     await passes(0);
     await passes(0);
     expect(put).toHaveBeenLastCalledWith("/api/v1/provide/earnings/choice", { goes_to: "balance" });
-    expect(parts()[1]).toContain("They pay for phones and builds, like bought ones.");
+    expect(parts()[1]).toContain("8 GRID more are on their way.");
+    expect(parts()[1]).toContain("70 GRID more are not in your balance yet. They come by themselves");
     expect(screen.queryByText("That did not work. Please try again.")).toBeNull();
 
     // And back.
@@ -275,10 +269,9 @@ describe("one wallet", () => {
   it("has no sum while a part of it is missing, and says which", async () => {
     delete answers[EARNED];
     await open();
-    expect(top()).toHaveAccessibleName("Wallet");
+    expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
     expect(screen.getByTestId("balance")).toHaveTextContent("What you earned with a Mac cannot be read right now, so there is no sum here.");
-    expect(screen.getByTestId("tokens")).toHaveTextContent("…");
     expect(parts()).toEqual([expect.stringMatching(/^In your balance100 GRID/), "Earned with your MacNot known right now"]);
 
     // Both answer, then the balance does not: what he has earned is still there.
@@ -286,7 +279,7 @@ describe("one wallet", () => {
     answers[EARNED] = earnings();
     delete answers[BALANCE];
     await open();
-    expect(top()).toHaveAccessibleName("Wallet");
+    expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Your balance cannot be read right now. Your tokens are not lost.");
     expect(parts()).toEqual([expect.stringMatching(/^Earned with your Mac78 GRID/)]);
@@ -298,13 +291,12 @@ describe("one wallet", () => {
     await passes(20_000);
     expect(screen.getByTestId("available")).toHaveTextContent("178 GRID");
     expect(screen.getByTestId("balance")).toHaveTextContent("These numbers are not the newest");
-    expect(top()).toHaveAccessibleName("Wallet");
-    expect(screen.getByTestId("start")).toHaveTextContent("Your balance cannot be read right now. Your tokens are not lost.");
-    expect(screen.getByTestId("start")).not.toHaveTextContent("GRID");
+    expect(top()).toHaveTextContent(/^178$/);
+    expect(top().closest("a")).toHaveTextContent(/at \d\d:\d\d/);
     answers[BALANCE] = bought();
     await passes(20_000);
-    expect(top()).toHaveAccessibleName("Wallet 178 GRID");
-    expect(screen.getByTestId("tokens")).toHaveTextContent("178 GRID");
+    expect(top()).toHaveTextContent(/^178$/);
+    expect(top().closest("a")).toHaveTextContent(/his$/);
   });
 
   it.each([401, 403, 404])("keeps nothing of the last person when somebody else has signed in: %i", async (status) => {
@@ -313,13 +305,13 @@ describe("one wallet", () => {
     answers[BALANCE] = new ApiError(status, "no", "");
     answers[EARNED] = new ApiError(403, "other_person", "");
     await passes(20_000);
-    expect(top()).toHaveAccessibleName("Wallet");
+    expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
     expect(document.body).not.toHaveTextContent(/178|78 GRID/);
     // A member of the same workspace may read its balance. That alone is no sum.
     answers[BALANCE] = bought();
     await passes(20_000);
-    expect(top()).toHaveAccessibleName("Wallet");
+    expect(top()).toHaveTextContent(NONE);
     expect(screen.queryByTestId("available")).toBeNull();
     expect(parts()).toEqual([expect.stringMatching(/^In your balance100 GRID/), "Earned with your MacNot known right now"]);
   });
@@ -327,29 +319,29 @@ describe("one wallet", () => {
   it("does not keep that somebody never earned for the next one who signs in", async () => {
     answers[EARNED] = earnings({ earned: sum(0, 0), waiting: sum(0, 0), payable: sum(0, 0) });
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    expect(top()).toHaveTextContent(/^100$/);
     answers[EARNED] = new ApiError(403, "other_person", "");
     await passes(20_000);
-    expect(top()).toHaveAccessibleName("Wallet");
+    expect(top()).toHaveTextContent(NONE);
   });
 
   it.each([
-    [999.9996, "999.999"],
+    [999.9996, "999.99"],
     [1000, "1,000"],
-    [1234.567, "1,234"],
+    [1234.567, "1,234.56"],
     [-1.5, "−1.5"],
-  ])("says %d at the narrow top as %s GRID, never more than there is", async (has, says) => {
+  ])("says %d in the bar as %s GRID, never more than there is", async (has, says) => {
     chosen = COMPANY;
     answers[BALANCE] = bought({ available: String(Math.round(has * 1e9)) });
     await open();
-    expect(top()).toHaveAccessibleName(`Wallet ${says} GRID`);
+    expect(top().textContent).toBe(says);
   });
 
   it("does not take an answer for a sum that is none", async () => {
     for (const wrong of [{}, { ...earnings(), payable: undefined }, earnings({ in_balance: "much" }), { ...earnings(), earned: {} }]) {
       answers[EARNED] = wrong;
       await open();
-      expect(top()).toHaveAccessibleName("Wallet");
+      expect(top()).toHaveTextContent(NONE);
       cleanup();
     }
   });
@@ -357,19 +349,19 @@ describe("one wallet", () => {
   it("speaks of no Mac to whoever never earned with one, also when that cannot be asked again", async () => {
     answers[EARNED] = earnings({ earned: sum(0, 0), waiting: sum(0, 0), payable: sum(0, 0) });
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    expect(top()).toHaveTextContent(/^100$/);
     expect(parts()).toEqual(["Bought100 GRID"]);
     expect(screen.getByTestId("balance")).toHaveTextContent("Enough for 200 minutes");
     expect(get.mock.calls.some(([path]) => path.startsWith(`${EARNED}/builds`))).toBe(false);
     delete answers[EARNED];
     await passes(20_000);
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    expect(top()).toHaveTextContent(/^100$/);
   });
 
   it("speaks of nothing bought to whoever only earned, and names what was given", async () => {
     answers[BALANCE] = bought({ available: "0", lines: [] });
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 78 GRID");
+    expect(top()).toHaveTextContent(/^78$/);
     expect(parts()).toEqual([expect.stringMatching(/^Earned with your Mac78 GRID/)]);
     cleanup();
     const grant = { id: 1, at: "2026-12-26T10:00:00Z", kind: "grant", amount: grid(5) };
@@ -396,28 +388,28 @@ describe("one wallet", () => {
       wallet: { id: "7", address: "7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xhcpb", set_at: "", usable_at: "", usable: true },
     };
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    expect(top()).toHaveTextContent(/^100$/);
     const earned = screen.getAllByTestId("part")[1]!;
     expect(earned).toHaveTextContent(/^Earned with your Mac0 GRID/);
     expect(earned).toHaveTextContent("12 GRID more are on their way to your own wallet.");
     expect(earned).toHaveTextContent("78 GRID more have arrived in your own wallet, so they are not in the sum.");
     expect(earned).toHaveTextContent("10 GRID more are held back while an account is looked at. They are not in the sum.");
-    expect(within(earned).getByRole("link", { name: "See each build and phone" })).toHaveAttribute("href", "/provider/earnings");
+    expect(within(earned).getByRole("link", { name: "See each build and phone" })).toHaveAttribute("href", "/balance/earned");
   });
 
   it("leaves what he earned out of the wallet of a company, and says where it is", async () => {
     chosen = COMPANY;
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
-    expect(top()).toHaveAttribute("href", `/customer/billing?workspace=${COMPANY}`);
+    expect(top()).toHaveTextContent(/^100$/);
+    expect(top().closest("a")).toHaveAttribute("href", `/balance?workspace=${COMPANY}`);
     expect(parts()).toEqual(["Bought100 GRID"]);
     expect(screen.getByTestId("elsewhere")).toHaveTextContent("What you earned with your Mac is yours alone, so it is not in the wallet of this workspace.");
-    expect(screen.getByRole("link", { name: "See your own wallet" })).toHaveAttribute("href", "/customer/billing");
+    expect(screen.getByRole("link", { name: "See your own wallet" })).toHaveAttribute("href", "/balance");
     // Its members miss nothing when his earnings cannot be read.
     cleanup();
     delete answers[EARNED];
     await open();
-    expect(top()).toHaveAccessibleName("Wallet 100 GRID");
+    expect(top()).toHaveTextContent(/^100$/);
     expect(screen.queryByTestId("elsewhere")).toBeNull();
   });
 
@@ -452,7 +444,7 @@ describe("one wallet", () => {
       expect.stringMatching(/^Earned with your Mac, 4 minutes.*Can be paid out\+1.7 GRID$/),
       expect.stringMatching(/^Tokens bought.*\+100 GRID$/),
     ]);
-    expect(within(screen.getByTestId("history")).getByRole("link", { name: "Earnings" })).toHaveAttribute("href", "/provider/earnings");
+    expect(within(screen.getByTestId("history")).getByRole("link", { name: "Earnings" })).toHaveAttribute("href", "/balance/earned");
     cleanup();
 
     delete answers[`${EARNED}/builds`];
@@ -469,22 +461,25 @@ it("never more is earned than the balance has, so nothing bought is below zero w
       earnings: earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(102), goes_to: "balance" }),
       own: true,
     });
-  expect(at(grid(89.2))).toMatchObject({ all: BigInt(grid(97.2)), bought: 0n, earned: BigInt(grid(97.2)) });
-  expect(at(grid(102))).toMatchObject({ all: BigInt(grid(110)), bought: 0n, earned: BigInt(grid(110)) });
-  expect(at(grid(110))).toMatchObject({ all: BigInt(grid(118)), bought: BigInt(grid(8)), earned: BigInt(grid(110)) });
-  expect(at("0")).toMatchObject({ all: BigInt(grid(8)), bought: 0n, earned: BigInt(grid(8)) });
-  expect(at(`-${grid(5)}`)).toMatchObject({ all: BigInt(grid(3)), bought: -BigInt(grid(5)), earned: BigInt(grid(8)) });
+  const coming = BigInt(grid(8));
+  expect(at(grid(89.2))).toMatchObject({ all: BigInt(grid(89.2)), coming, bought: 0n, earned: BigInt(grid(89.2)) });
+  expect(at(grid(102))).toMatchObject({ all: BigInt(grid(102)), coming, bought: 0n, earned: BigInt(grid(102)) });
+  expect(at(grid(110))).toMatchObject({ all: BigInt(grid(110)), coming, bought: BigInt(grid(8)), earned: BigInt(grid(102)) });
+  expect(at("0")).toMatchObject({ all: 0n, coming, bought: 0n, earned: 0n });
+  expect(at(`-${grid(5)}`)).toMatchObject({ all: -BigInt(grid(5)), coming, bought: -BigInt(grid(5)), earned: 0n });
 });
 
-it("says of earned tokens that are stuck that they are not in the balance yet", async () => {
+it("says of earned tokens that are stuck that they are not in the balance yet, and not that they wait for a customer", async () => {
   answers[BALANCE] = bought({ available: grid(70) });
   answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(8), in_balance: grid(70), goes_to: "balance" });
-  answers[CREDIT] = counted(70, 0, { phone: 6_020 });
   await open();
-  expect(parts()[1]).toContain("8 GRID of them are not in your balance yet.");
+  expect(parts()[1]).toContain("8 GRID more are not in your balance yet.");
+  expect(parts()[1]).toContain("we are looking at the Mac they come from.");
+  expect(parts()[1]).not.toContain("a customer gets his money back");
   cleanup();
-  answers[EARNED] = earnings({ waiting: sum(0, 0), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
+  answers[EARNED] = earnings({ waiting: sum(8), payable: sum(0, 0), in_balance: grid(70), goes_to: "balance" });
   await open();
+  expect(parts()[1]).toContain("8 GRID more are on their way. They wait a little first, in case a customer gets his money back.");
   expect(parts()[1]).not.toContain("not in your balance yet");
 });
 
@@ -494,6 +489,7 @@ it("a balance below nothing is part of the sum as it is", () => {
     all: BigInt(grid(73)),
     bought: -BigInt(grid(5)),
     earned: BigInt(grid(78)),
+    coming: 0n,
     usable: false,
   });
 });

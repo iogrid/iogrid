@@ -66,7 +66,7 @@ export function WalletsView() {
   return (
     <div className="space-y-6">
       <p className="text-sm">
-        <Link href="/provider/earnings#wallet" className="underline">
+        <Link href="/balance/earned#wallet" className="underline">
           The wallet for your earnings
         </Link>{" "}
         is on the page Earnings. You need none here for it.

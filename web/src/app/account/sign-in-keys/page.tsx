@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 
-import { PortalShell } from "@/components/layout/portal-shell";
+import { Page } from "@/components/layout/frame";
 
 import { storeApple, storeGoogle } from "./actions";
 import { KeyForms, SignInAgain, type StoredAt } from "./forms";
@@ -16,9 +16,9 @@ export default async function SignInKeysPage() {
   const { google, apple } = page.stored;
   const when = (at?: Date, keyId?: string): StoredAt => ({ at: at?.toISOString(), keyId });
   return (
-    <PortalShell
+    <Page
       title="Connect Google and Apple"
-      subtitle="What you type in here is stored and never shown again. When both are stored, this page is gone."
+      lead="What you type in here is stored and never shown again. When both are stored, this page is gone."
     >
       {page.justNow ? (
         <KeyForms
@@ -31,6 +31,6 @@ export default async function SignInKeysPage() {
           <SignInAgain />
         </div>
       )}
-    </PortalShell>
+    </Page>
   );
 }

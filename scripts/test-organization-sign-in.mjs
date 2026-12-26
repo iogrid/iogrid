@@ -43,7 +43,7 @@ function check(what, ok, detail = "") {
 const CLIENT = "grid";
 const SECRET = randomBytes(12).toString("hex");
 const BUTTON = "Sign in with Example & Sons";
-const inside = app === "web" ? "/provider" : "/providers";
+const inside = app === "web" ? "/home" : "/providers";
 
 // ── The issuer ───────────────────────────────────────────────────────────────
 async function startIssuer() {

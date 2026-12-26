@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../styles/design-tokens.css";
+@import "../design/design.css" layer(components);
 
 /*
  * Tailwind 4 dark variant — bind to a `.dark` class on <html> instead of
@@ -12,75 +13,78 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Tailwind 4 @theme bridge — exposes the design-tokens.css L2/L3
- * variables to Tailwind's utility generator so writing
- * `bg-background`, `text-foreground`, `border-border`, `bg-primary`,
- * etc. resolves to the semantic tokens rather than the legacy
- * zinc-* palette. This is the seam that lets every product surface
- * adopt the new aesthetic by switching utility classes only.
- *
- * Note on dual-shadcn alias: existing shadcn components reference
- * `--background` / `--foreground` / etc. directly via inline
- * `hsl(var(--background))`. Those still work because
- * design-tokens.css continues to define those names. The @theme block
- * here additionally publishes them as Tailwind utility classes
- * (`bg-background`, …) so new pages can drop the inline hsl().
+ * The values of src/styles/design-tokens.css as names for Tailwind: `bg-paper`, `text-soft`,
+ * `border-line`, `font-display`. The second half are the old names, for the pages that are not
+ * rebuilt yet: they point at the same values.
  */
 @theme inline {
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-popover: hsl(var(--popover));
-  --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-success: hsl(var(--success));
-  --color-success-foreground: hsl(var(--success-foreground));
-  --color-warning: hsl(var(--warning));
-  --color-warning-foreground: hsl(var(--warning-foreground));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
+  --color-paper: var(--paper);
+  --color-plate: var(--plate);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-sun: var(--sun);
+  --color-sun-pale: var(--sun-pale);
+  --color-night: var(--night);
+  --color-night-pale: var(--night-pale);
+  --color-bad: var(--bad);
+  --color-bad-pale: var(--bad-pale);
+  --color-in: var(--in);
+  --color-out: var(--out);
+  --font-display: var(--fd);
 
-  /* Brand palette mirrored at Tailwind utility level so the restored
-     marketing components (Hero, ComparisonTable, Stats, …) keep working
-     with their original `bg-primary-50` / `text-primary-700` /
-     `border-neutral-200` class names. */
-  --color-primary-50:  hsl(var(--primary-50));
-  --color-primary-100: hsl(var(--primary-100));
-  --color-primary-200: hsl(var(--primary-200));
-  --color-primary-300: hsl(var(--primary-300));
-  --color-primary-400: hsl(var(--primary-400));
-  --color-primary-500: hsl(var(--primary-500));
-  --color-primary-600: hsl(var(--primary-600));
-  --color-primary-700: hsl(var(--primary-700));
-  --color-primary-800: hsl(var(--primary-800));
-  --color-primary-900: hsl(var(--primary-900));
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 
-  --color-accent-300: hsl(var(--accent-300));
-  --color-accent-500: hsl(var(--accent-500));
-  --color-accent-700: hsl(var(--accent-700));
+  /* The two old scales. */
+  --color-primary-50:  var(--primary-50);
+  --color-primary-100: var(--primary-100);
+  --color-primary-200: var(--primary-200);
+  --color-primary-300: var(--primary-300);
+  --color-primary-400: var(--primary-400);
+  --color-primary-500: var(--primary-500);
+  --color-primary-600: var(--primary-600);
+  --color-primary-700: var(--primary-700);
+  --color-primary-800: var(--primary-800);
+  --color-primary-900: var(--primary-900);
 
-  --color-neutral-0:   hsl(var(--neutral-0));
-  --color-neutral-50:  hsl(var(--neutral-50));
-  --color-neutral-100: hsl(var(--neutral-100));
-  --color-neutral-200: hsl(var(--neutral-200));
-  --color-neutral-300: hsl(var(--neutral-300));
-  --color-neutral-400: hsl(var(--neutral-400));
-  --color-neutral-500: hsl(var(--neutral-500));
-  --color-neutral-600: hsl(var(--neutral-600));
-  --color-neutral-700: hsl(var(--neutral-700));
-  --color-neutral-800: hsl(var(--neutral-800));
-  --color-neutral-900: hsl(var(--neutral-900));
+  --color-accent-300: var(--accent-300);
+  --color-accent-500: var(--accent-500);
+  --color-accent-700: var(--accent-700);
+
+  --color-neutral-0:   var(--neutral-0);
+  --color-neutral-50:  var(--neutral-50);
+  --color-neutral-100: var(--neutral-100);
+  --color-neutral-200: var(--neutral-200);
+  --color-neutral-300: var(--neutral-300);
+  --color-neutral-400: var(--neutral-400);
+  --color-neutral-500: var(--neutral-500);
+  --color-neutral-600: var(--neutral-600);
+  --color-neutral-700: var(--neutral-700);
+  --color-neutral-800: var(--neutral-800);
+  --color-neutral-900: var(--neutral-900);
 
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
@@ -90,45 +94,59 @@
   --font-mono: var(--font-mono);
 }
 
-/* Compound utility classes — restored from the pre-#428 marketing
-   workspace. These are the shorthand patterns the restored Hero /
-   ComparisonTable / example components depend on, and the
-   ones we use across product surfaces (provider/customer/vpn/account)
-   to keep the visual rhythm consistent with the landing. */
+/*
+ * The notes of `toast.*` (sonner), on our own values: so they follow the theme that somebody has chosen
+ * and not the one of his computer, their words can be read, and their button to close can be hit.
+ * Not in a layer: sonner's own style is in none, and would win.
+ */
+body [data-sonner-toaster][data-theme] {
+  --normal-bg: var(--card);
+  --normal-bg-hover: var(--paper);
+  --normal-border: var(--edge);
+  --normal-border-hover: var(--ink);
+  --normal-text: var(--ink);
+  --success-bg: var(--card);
+  --success-border: var(--success);
+  --success-text: var(--ink);
+  --error-bg: var(--bad-pale);
+  --error-border: var(--bad);
+  --error-text: var(--bad);
+  font-family: inherit;
+}
+
+body [data-sonner-toast] [data-close-button] {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+/* The shorthands of the old pages, on the new values. */
 @layer components {
   .container-page {
     @apply mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8;
   }
 
+  .btn-primary,
+  .btn-secondary {
+    @apply inline-flex min-h-11 items-center justify-center rounded-full px-6 py-2.5
+           font-display text-base font-semibold hover:underline focus-visible:outline-3
+           focus-visible:outline-offset-3 focus-visible:outline-ring;
+  }
+
   .btn-primary {
-    @apply inline-flex items-center justify-center rounded-md bg-primary-500
-           px-5 py-3 text-sm font-semibold text-white shadow-sm transition
-           hover:bg-primary-600 focus-visible:outline focus-visible:outline-2
-           focus-visible:outline-offset-2 focus-visible:outline-primary-500;
+    @apply bg-ink text-paper;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center rounded-md border
-           border-neutral-200 bg-white px-5 py-3 text-sm font-semibold
-           text-neutral-700 transition hover:border-primary-500
-           hover:text-primary-600 focus-visible:outline
-           focus-visible:outline-2 focus-visible:outline-offset-2
-           focus-visible:outline-primary-500
-           dark:border-neutral-700 dark:bg-neutral-800
-           dark:text-neutral-100 dark:hover:border-primary-400
-           dark:hover:text-primary-300;
+    @apply border-[1.5px] border-edge text-ink;
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center rounded-md px-4 py-2
-           text-sm font-medium text-neutral-600 transition
-           hover:bg-neutral-100 hover:text-neutral-900
-           dark:text-neutral-300 dark:hover:bg-neutral-800
-           dark:hover:text-neutral-50;
+    @apply inline-flex min-h-11 items-center justify-center rounded-full px-4 py-2
+           font-display text-base font-semibold text-ink hover:underline;
   }
 
   .h-hero {
-    @apply text-5xl font-extrabold tracking-tight md:text-6xl lg:text-7xl;
+    @apply text-5xl font-bold tracking-tight md:text-6xl lg:text-7xl;
   }
 
   .h-section {
@@ -140,18 +158,16 @@
   }
 
   .text-lead {
-    @apply text-lg text-neutral-600 md:text-xl dark:text-neutral-300;
+    @apply text-lg text-soft md:text-xl;
   }
 
   .card {
-    @apply rounded-xl border border-neutral-200 bg-white p-6 shadow-sm
-           transition dark:border-neutral-700 dark:bg-neutral-800;
+    @apply rounded-lg border border-line bg-card p-6 text-ink;
   }
 
   .pill {
-    @apply inline-flex items-center gap-1 rounded-full bg-primary-50
-           px-3 py-1 text-xs font-semibold text-primary-700
-           dark:bg-primary-900 dark:text-primary-200;
+    @apply inline-flex items-center gap-1 rounded-full border-[1.5px] border-edge
+           px-3 py-1 text-xs font-semibold text-ink;
   }
 }
 

@@ -1,0 +1,567 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { Route } from "next";
+
+import { lineName } from "@/app/customer/billing/history";
+import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import { useInSight, useMe } from "@/components/layout/frame";
+import {
+  atMost, Button, ButtonLink, Flow, Foot, Ledger, MacDrawing, Name, News, Phone, PhoneCard, PLACES, Plate, Rate, Section, Shelf, Stage, TopLine, useSay,
+  type LedgerLine, type StageSide,
+} from "@/design";
+import { phoneWindow } from "@/lib/demo/own-window";
+import type { HomeMac } from "@/lib/home/answer";
+import { count, earns, inOrder, inTrouble, isOpen, macSays, macsSay, phoneSays } from "@/lib/home/words";
+import { useApart } from "@/lib/home/apart";
+import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
+import { clock, goToPhone, minutePrice, needsTokens, pausePhone, pausesHere, when, why, type Phone as MyPhone } from "@/lib/phones";
+import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
+
+/** Where a new Mac and a new phone begin. */
+const NEW_MAC = `${PLACES.macs}/new`;
+
+/** Home: what comes in, what I have, what goes out. */
+export function Home() {
+  const { id, error } = useWorkspace();
+  if (!id && error) {
+    return (
+      <main id="page" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-32 pt-28 outline-none">
+        <h1 className="sr-only">Home</h1>
+        <WorkspaceNotice error={error} />
+      </main>
+    );
+  }
+  return <Mine key={id ?? ""} workspace={id ?? ""} />;
+}
+
+function Mine({ workspace }: { workspace: string }) {
+  const me = useMe();
+  const read = useWallet();
+  const link = useWorkspaceLink();
+  const plate = React.useRef<HTMLElement>(null);
+  useInSight(plate);
+  const { all } = useWorkspace();
+  const phones = usePhones(workspace, read);
+
+  const none = read.macs?.length === 0 && phones.list?.length === 0;
+  const left = comes(read, none);
+  const right = goes({ read, phones, workspace, none, link });
+  const on = (read.macs?.filter((m) => m.state === "works").length ?? 0) + (phones.list?.filter(isOpen).length ?? 0);
+  const open = phones.list?.filter(isOpen) ?? [];
+  return (
+    <main id="page" tabIndex={-1} className="io has-bar outline-none">
+      <h1 className="sr-only">Home</h1>
+      <TopLine me={me} left={ink(left)} right={ink(right)} />
+      <Stage in={left} out={right} busy={read.loading}>
+        <Have
+          ref={plate}
+          read={read}
+          whose={all.length > 1 ? <Whose workspace={workspace} /> : undefined}
+          below={
+            on > 1 ? (
+              <>
+                <span>{count(on)} things are on.</span>
+                {open.length > 1 && open.every((p) => p.stays) ? (
+                  <Button look="word" busy={phones.busy} onClick={() => phones.pause(open)}>
+                    Pause all phones
+                  </Button>
+                ) : null}
+              </>
+            ) : undefined
+          }
+        />
+      </Stage>
+      {none ? <Together /> : null}
+      <Last read={read} href={link(PLACES.balance)} />
+      <Foot />
+    </main>
+  );
+}
+
+/** What the words of a place are written in: the line at the top stands on it. */
+function ink({ tone, on }: StageSide): string | undefined {
+  if (!on) return undefined;
+  return tone === "sun" ? "#0E1A1E" : "#fff";
+}
+
+// ---- the balance -----------------------------------------------------------
+
+const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNode; below?: React.ReactNode }>(function Have({ read, whose, below }, ref) {
+  const link = useWorkspaceLink();
+  const sum = sumOf(read);
+  const apart = useApart(read, sum);
+  const [asks, leave] = useAsks(sum.earned === undefined || read.failed ? undefined : read.earnings?.goes_to);
+  const late = useLate(read.loading);
+  const lines = read.balance?.books.lines ?? [];
+  const given = lines.some((l) => l.kind === "grant");
+  const test = lines.some((l) => l.test) || (read.earnings !== null && read.earnings.network !== "mainnet-beta");
+  const has = read.balance ? total(read.balance) : null;
+  return (
+    <Plate
+      ref={ref}
+      href={link(PLACES.balance)}
+      balance={sum.all}
+      loading={read.loading}
+      whose={whose}
+      testMoney={test}
+      bought={sum.bought}
+      earned={sum.earned}
+      boughtWord={given ? "bought or given" : "bought"}
+      coming={sum.coming}
+      comingTo={read.earnings?.goes_to === "wallet" ? "to your wallet" : undefined}
+      actions={
+        <>
+          <ButtonLink look="line" small href={`${link(PLACES.balance)}#buy`}>
+            Buy
+          </ButtonLink>
+          <ButtonLink look="line" small href={`${link(PLACES.balance)}#wallet`}>
+            Send
+          </ButtonLink>
+        </>
+      }
+      below={asks ? <Keep macs={read.macs?.length ?? 0} leave={leave} again={read.again} /> : below}
+    >
+      {read.loading ? (
+        late ? <p className="eq">We cannot reach ioGrid. We try again by ourselves.</p> : null
+      ) : has === null ? (
+        <p className="eq" role="status">
+          Your balance does not answer right now. Your GRID are safe, and we ask again.
+        </p>
+      ) : sum.all === null ? (
+        <>
+          <p className="eq">
+            <b>{atMost(has)}</b> bought
+          </p>
+          <p className="eq" role="status">
+            What your Mac earned does not answer right now, so there is no sum. Nothing of it is lost, and we ask again.
+          </p>
+        </>
+      ) : read.failed && read.at ? (
+        <p className="eq" role="status">
+          This was so at {clock(read.at)}. We cannot reach ioGrid right now, and try again.
+        </p>
+      ) : sum.all === 0n ? (
+        <p className="eq">Nothing yet.</p>
+      ) : apart && !asks ? (
+        <p className="eq">What is on its way stands apart from now on, so the number is smaller. Nothing is lost.</p>
+      ) : null}
+    </Plate>
+  );
+});
+
+/** Once, for whoever has a wallet: what he earns can stay here, and then it pays for his phones. */
+function Keep({ macs, leave, again }: { macs: number; leave: () => void; again: () => void }) {
+  const say = useSay();
+  const [state, setState] = React.useState<"" | "busy" | "failed">("");
+  const keep = async () => {
+    setState("busy");
+    try {
+      await earnedGoes("balance");
+      say("From now on they come here. What is in your wallet stays there.");
+      again();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="askp">
+      <p>
+        <b>{macs > 1 ? "Your Macs’ GRID go to your wallet." : "Your Mac’s GRID go to your wallet."}</b> Keep them here, so that you can use them?
+      </p>
+      <div className="row">
+        <Button small busy={state === "busy"} onClick={keep}>
+          Keep them here
+        </Button>
+        <Button
+          look="word"
+          onClick={() => {
+            leave();
+            say("They go on to your wallet. You can change it on the page of your balance.");
+          }}
+        >
+          Leave it
+        </Button>
+      </div>
+      {state === "failed" ? <p role="alert">That did not work. Nothing was changed. Please try again.</p> : null}
+    </div>
+  );
+}
+
+/** After 8 seconds without an answer that is said. */
+function useLate(loading: boolean): boolean {
+  const [late, setLate] = React.useState(false);
+  React.useEffect(() => {
+    if (!loading) return setLate(false);
+    const timer = setTimeout(() => setLate(true), 8_000);
+    return () => clearTimeout(timer);
+  }, [loading]);
+  return late;
+}
+
+/** Whoever has more than one balance: my own, and the one of each team. */
+function Whose({ workspace }: { workspace: string }) {
+  const { all } = useWorkspace();
+  return (
+    <nav aria-label="Workspace" className="flex flex-wrap justify-center gap-x-4">
+      {all.map((w) => (
+        <Link
+          key={w.id}
+          href={`${PLACES.home}?${new URLSearchParams({ workspace: w.id })}` as Route}
+          aria-current={w.id === workspace ? "true" : undefined}
+          className={w.id === workspace ? "py-2 font-semibold no-underline" : "py-2 underline underline-offset-4"}
+        >
+          {w.own ? "My own" : w.name}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+// ---- what comes in ---------------------------------------------------------
+
+const Fold = ({ href, title, word }: { href: string; title: string; word: string }) => (
+  <Link className="foldl" href={href as Route}>
+    <b>{title}</b> <u>{word}</u>
+  </Link>
+);
+
+/** Whole on a computer, one line on a mobile: whoever has neither came for the phone more often. */
+const onMobile = (short: React.ReactNode, long: React.ReactNode) => (
+  <>
+    <div className="only-m">{short}</div>
+    <div className="hide-m">{long}</div>
+  </>
+);
+
+function comes(read: Wallet, none: boolean): StageSide {
+  const { macs, loading, own } = read;
+  if (loading) return { tone: "sun", children: null };
+  if (!own && macs?.length) return { tone: "sun", folded: true, children: <Fold href={PLACES.home} title="Macs earn for your own balance." word="See my own" /> };
+  if (!macs) {
+    return {
+      tone: "sun",
+      children: (
+        <>
+          <News href={PLACES.macs}>Your Macs</News>
+          <p className="what">They do not answer right now. We ask again.</p>
+        </>
+      ),
+    };
+  }
+  if (macs.length === 0) {
+    if (!none) return { tone: "sun", folded: true, children: <Fold href={NEW_MAC} title="No Mac yet." word="Let one earn" /> };
+    return {
+      tone: "sun",
+      fresh: true,
+      children: onMobile(
+        <Fold href={NEW_MAC} title="Have a Mac?" word="Let it earn" />,
+        <>
+          <News>Let a Mac earn.</News>
+          <p className="big">A Mac with an Apple chip runs phones and builds apps for others while you do not need it.</p>
+          <div className="acts row">
+            <ButtonLink href={NEW_MAC}>Connect a Mac</ButtonLink>
+          </div>
+        </>,
+      ),
+    };
+  }
+  return macs.length === 1 ? oneMac(macs[0]!, read) : manyMacs(macs, read);
+}
+
+/** What its orders have brought so far: the owner's share of what is paid for them. */
+function soFar(macs: HomeMac[], read: Wallet): bigint {
+  const share = read.earnings?.share;
+  if (share === undefined) return 0n;
+  const paid = macs.flatMap((m) => m.now).filter((r) => !r.own);
+  return (paid.reduce((sum, r) => sum + (/^\d+$/.test(r.charged) ? BigInt(r.charged) : 0n), 0n) * BigInt(Math.round(share))) / 100n;
+}
+
+const look = (m: HomeMac) => (/book/i.test(m.name) ? "book" : "mini") as React.ComponentProps<typeof MacDrawing>["look"];
+
+function oneMac(m: HomeMac, read: Wallet): StageSide {
+  const says = macSays(m);
+  const on = earns(m);
+  const brought = on ? soFar([m], read) : 0n;
+  return {
+    tone: inTrouble(m) ? "bad" : "sun",
+    on: on && !inTrouble(m),
+    children: (
+      <>
+        <News href={PLACES.macs}>
+          <Name>{m.name}</Name> {says.is}
+        </News>
+        {m.mac ? (
+          <div className="lane">
+            <span className="macl">
+              <MacDrawing look={look(m)} width={214} lit={on} gone={m.state === "silent"} />
+            </span>
+            <Flow kind="i" on={on} />
+          </div>
+        ) : null}
+        {brought > 0n ? (
+          <Rate nano={brought} per="so far">
+            {says.text}
+          </Rate>
+        ) : (
+          <p className="what">{says.text}</p>
+        )}
+        {says.step ? (
+          <div className="acts row">
+            <ButtonLink look="line" small href={PLACES.macs}>
+              {says.step}
+            </ButtonLink>
+          </div>
+        ) : null}
+      </>
+    ),
+  };
+}
+
+function manyMacs(macs: HomeMac[], read: Wallet): StageSide {
+  const on = macs.some(earns);
+  const brought = soFar(macs, read);
+  const trouble = macs.filter(inTrouble);
+  const shown = [...macs.filter(earns), ...macs.filter((m) => !earns(m))].slice(0, 3);
+  return {
+    tone: "sun",
+    on,
+    children: (
+      <>
+        <News href={PLACES.macs}>{macsSay(macs)}</News>
+        <div className="lane">
+          <span className="macl" style={{ display: "flex", gap: 10, alignItems: "end" }}>
+            {shown.map((m) => (
+              <MacDrawing key={m.id} look={look(m)} width={86} lit={earns(m)} gone={m.state === "silent"} />
+            ))}
+          </span>
+          <Flow kind="i" on={on} />
+        </div>
+        {brought > 0n ? <Rate nano={brought} per="so far" /> : null}
+        {trouble.slice(0, 2).map((m) => (
+          <p key={m.id} className="what">
+            <b>{m.name}</b> {macSays(m).is}
+          </p>
+        ))}
+        <div className="acts row">
+          <ButtonLink look="line" small href={PLACES.macs}>
+            All {macs.length} {macs.every((m) => m.mac) ? "Macs" : "machines"}
+          </ButtonLink>
+        </div>
+      </>
+    ),
+  };
+}
+
+// ---- what goes out ---------------------------------------------------------
+
+interface MyPhones {
+  /** Null: not known. */
+  list: MyPhone[] | null;
+  busy: boolean;
+  pause: (phones: MyPhone[]) => void;
+}
+
+/** The phones, and "Pause": the phone is paused at once here, and open again when the service says no. */
+function usePhones(workspace: string, read: Wallet): MyPhones {
+  const say = useSay();
+  const [pausing, setPausing] = React.useState<string[]>([]);
+  const [busy, setBusy] = React.useState(false);
+  const { again } = read;
+  const known = read.phones?.phones;
+  // The answer has it now: from then on it counts, and not what was pressed here.
+  React.useEffect(() => {
+    setPausing((ids) => (ids.some((id) => !known?.find((p) => p.id === id && isOpen(p))) ? ids.filter((id) => known?.find((p) => p.id === id && isOpen(p))) : ids));
+  }, [known]);
+  const list = known ? inOrder(known.map((p) => (pausing.includes(p.id) && isOpen(p) ? { ...p, state: "saving" as const } : p))) : null;
+  const pause = async (phones: MyPhone[]) => {
+    const ids = phones.map((p) => p.id);
+    setBusy(true);
+    setPausing((was) => [...was, ...ids]);
+    ids.forEach(pausesHere);
+    const done = await Promise.allSettled(ids.map((id) => pausePhone(workspace, id)));
+    const failed = done.flatMap((d, i) => (d.status === "rejected" ? [{ id: ids[i]!, reason: d.reason as unknown }] : []));
+    setPausing((was) => was.filter((id) => !failed.some((f) => f.id === id)));
+    setBusy(false);
+    say(failed[0] ? why(failed[0].reason) : phones.length === 1 ? `${phones[0]!.name} is paused.` : `${count(phones.length)} phones are paused.`);
+    again();
+  };
+  return { list, busy, pause: (phones) => void pause(phones) };
+}
+
+function goes({ read, phones, workspace, none, link }: { read: Wallet; phones: MyPhones; workspace: string; none: boolean; link: (href: string) => string }): StageSide {
+  const { list } = phones;
+  const all = link(PLACES.phones);
+  if (read.loading) return { tone: "night", children: null };
+  if (!list) {
+    return {
+      tone: "night",
+      children: (
+        <>
+          <News href={all}>Your phones</News>
+          <p className="what">
+            {read.missing.phones === "refused"
+              ? "Only an owner or admin of this workspace uses its phones, because they cost GRID."
+              : "They do not answer right now. They are not lost, and we ask again."}
+          </p>
+        </>
+      ),
+    };
+  }
+  if (list.length === 0) {
+    const has = read.balance !== null && total(read.balance) > 0n;
+    if (!none) return { tone: "night", folded: true, children: <Fold href={all} title="No phone yet." word={has ? "Open one with what you have" : "See what one costs"} /> };
+    return {
+      tone: "night",
+      fresh: true,
+      children: (
+        <>
+          <News>Open a phone.</News>
+          <p className="big">An iPhone or an Android phone, here in your browser, with your own app on it.</p>
+          <div className="acts row">
+            <ButtonLink href={all}>{has ? "Open a phone" : "See what one costs"}</ButtonLink>
+          </div>
+        </>
+      ),
+    };
+  }
+  const open = list.filter(isOpen);
+  const first = list[0]!;
+  const shown = list.slice(0, Math.max(2, Math.min(open.length, 4)));
+  const news =
+    open.length > 1 ? (
+      `${count(open.length)} phones are open.`
+    ) : open.length === 1 || list.length === 1 ? (
+      <>
+        <Name>{first.name}</Name> {isOpen(first) ? (phoneSays(first) === "Open" ? "is open." : "is starting.") : first.state === "saving" ? "is being saved." : "is paused."}
+      </>
+    ) : (
+      "Your phones are paused."
+    );
+  const cost = open.length === 1 ? first.cost : undefined;
+  const price = cost && !cost.free ? BigInt(cost.first_minutes_left > 0 ? cost.price_per_minute : cost.low_price_per_minute) : 0n;
+  return {
+    tone: "night",
+    on: open.length > 0,
+    children: (
+      <>
+        <News href={all}>{news}</News>
+        <div className="lane">
+          <Flow kind="o" on={open.length > 0} />
+          <Shelf label="My phones">
+            {shown.map((p, i) => (
+              <OnePhone key={p.id} phone={p} apart={i === 0}>
+                <GoIn phone={p} workspace={workspace} read={read} buy={link(PLACES.balance)} />
+              </OnePhone>
+            ))}
+          </Shelf>
+        </div>
+        {price > 0n && cost ? <Rate nano={-price}>{minutePrice(cost)}.</Rate> : null}
+        <div className="acts row under">
+          <span className="only-m">
+            <GoIn phone={first} workspace={workspace} read={read} buy={link(PLACES.balance)} />
+          </span>
+          {open.length === 1 && first.stays ? (
+            <Button look="line" small about={first.name} busy={phones.busy} onClick={() => phones.pause([first])}>
+              Pause
+            </Button>
+          ) : null}
+          <ButtonLink look="word" href={all}>
+            {list.length > shown.length ? `All ${list.length} phones` : "My phones"}
+          </ButtonLink>
+        </div>
+      </>
+    ),
+  };
+}
+
+/** `apart`: on a mobile its button stands below the headline already. */
+function OnePhone({ phone, apart, children }: { phone: MyPhone; apart: boolean; children: React.ReactNode }) {
+  const { name, platform } = phone;
+  const apps = phone.apps?.length ? phone.apps.map((a) => a.app) : [phone.app];
+  return (
+    <PhoneCard
+      name={name}
+      says={phoneSays(phone)}
+      picture={<Phone kind={platform === "android" ? "android" : "ios"} size={3} state={isOpen(phone) ? "open" : "paused"} apps={apps} />}
+    >
+      {apart ? <span className="hide-m grid">{children}</span> : children}
+    </PhoneCard>
+  );
+}
+
+/** The one button that opens a phone, or leads into the one that is open. With too little for a minute it leads to more. */
+function GoIn({ phone, workspace, read, buy }: { phone: MyPhone; workspace: string; read: Wallet; buy: string }) {
+  const { id, name } = phone;
+  const open = isOpen(phone);
+  if (!open && needsTokens(phone, read.phones?.credit)) {
+    return (
+      <ButtonLink small href={`${buy}#buy`} about={name}>
+        Buy to open
+      </ButtonLink>
+    );
+  }
+  return (
+    <Button small about={name} disabled={phone.state === "saving"} onClick={() => goToPhone(workspace, id, open, (own) => phoneWindow("", own))}>
+      {open ? "Go in" : "Open"}
+    </Button>
+  );
+}
+
+// ---- below -----------------------------------------------------------------
+
+/** For whoever has nothing yet: the one idea, in three lines. */
+const Together = () => (
+  <Section title="How it hangs together">
+    <ul className="list" aria-label="How it hangs together">
+      <li className="stk1">
+        <div className="w">
+          <b>A Mac earns GRID</b>
+          <span>while others open phones on it or build apps on it.</span>
+        </div>
+      </li>
+      <li className="stk1">
+        <div className="w">
+          <b>You have one balance</b>
+          <span>for what you bought and for what you earned. It is test money today, and has no value outside of ioGrid.</span>
+        </div>
+      </li>
+      <li className="stk1">
+        <div className="w">
+          <b>A phone uses GRID</b>
+          <span>while it is open. Paused, it costs nothing for its minutes.</span>
+        </div>
+      </li>
+    </ul>
+  </Section>
+);
+
+const words: Record<string, string> = { topup: "Payment", grant: "Present", earned: "Mac", storage: "Phones" };
+
+/** The last five lines of the books. What is not in them yet is not here. */
+function Last({ read, href }: { read: Wallet; href: string }) {
+  const lines = read.balance?.books.lines ?? [];
+  if (lines.length === 0) return null;
+  const shown: LedgerLine[] = lines.slice(0, 5).map((l) => ({
+    id: String(l.id),
+    amount: BigInt(l.amount),
+    then: null,
+    title: words[l.kind] ?? (l.phone ? "Phone" : "Build"),
+    more: lineName(l),
+    when: when(l.at),
+  }));
+  return (
+    <Section
+      title="In and out"
+      more={
+        <Link className="t" href={href as Route}>
+          All of it
+        </Link>
+      }
+    >
+      <Ledger lines={shown} />
+    </Section>
+  );
+}

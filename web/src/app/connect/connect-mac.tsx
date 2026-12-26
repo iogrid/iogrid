@@ -88,7 +88,7 @@ export function ConnectMac({
       if (hash) window.history.replaceState(null, "", pathname);
       keep(now);
       // The Mac has said yes to a browser that keeps nothing. The list shows the rest.
-      if (hash === "#connected" && !now) leave("/provider");
+      if (hash === "#connected" && !now) leave("/macs");
       else setVisit(now);
     };
     look();
@@ -128,7 +128,7 @@ function NoMac() {
       </p>
       <p className="mt-4 text-sm text-muted-foreground">
         Is ioGrid not on it yet?{" "}
-        <Link href="/onboard" className="underline">
+        <Link href="/macs/new" className="underline">
           Add a machine
         </Link>
       </p>
@@ -416,7 +416,7 @@ function Choose({
               <>
                 {" "}
                 If that does not help, connect it with{" "}
-                <Link href={"/onboard#command" as Route} className="underline">
+                <Link href={"/macs/new#command" as Route} className="underline">
                   the command
                 </Link>
                 .
@@ -571,7 +571,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
         )}
       </section>
       <Button asChild className="mt-6">
-        <Link href="/provider">See your machines</Link>
+        <Link href="/macs">See your machines</Link>
       </Button>
     </>
   );

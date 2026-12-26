@@ -27,9 +27,9 @@ async function shownToken(page: Page): Promise<string> {
   return token!;
 }
 
-/** Opens /onboard, gets a command and returns its token. */
+/** Opens /macs/new, gets a command and returns its token. */
 async function getCommand(page: Page): Promise<string> {
-  await page.goto("/onboard");
+  await page.goto("/macs/new");
   await page.getByRole("button", { name: "Get the command" }).click();
   return shownToken(page);
 }
@@ -41,13 +41,13 @@ test("a signed-in person adds a machine and sees it come online", async ({
   test.skip(!PROVIDERS, "needs the services of with-backend.sh");
 
   // Without a session: sign in first, then back to where one came from.
-  await page.goto("/onboard");
-  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fonboard$/);
+  await page.goto("/macs/new");
+  await expect(page).toHaveURL(/\/account\?callbackUrl=%2Fmacs%2Fnew$/);
   await signIn(context, user());
   await page.goto(new URL(page.url()).searchParams.get("callbackUrl")!);
 
   await expect(
-    page.getByRole("heading", { name: "Add a machine", level: 1 }),
+    page.getByRole("heading", { name: "Connect a Mac", level: 1 }),
   ).toBeVisible();
   await page.getByRole("radio", { name: "Linux" }).check();
   const answer = page.waitForResponse((r) =>
@@ -88,7 +88,7 @@ test("a signed-in person adds a machine and sees it come online", async ({
 
   // The provider area knows the machine by its name.
   await page.getByRole("link", { name: "See your machines" }).click();
-  await expect(page).toHaveURL(/\/provider$/);
+  await expect(page).toHaveURL(/\/macs$/);
   await expect(page.getByTestId("paired-machines-card")).toContainText(
     "Test machine",
   );
@@ -162,7 +162,7 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
     }),
   );
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.goto("/onboard");
+  await page.goto("/macs/new");
   await page.getByRole("button", { name: "Get the command" }).click();
   await expect(page.getByTestId("install-command")).toBeVisible();
   await expectNoSidewaysScroll(page);
@@ -174,13 +174,13 @@ test("the pages fit a screen 360 pixels wide", async ({ page, context }) => {
   await expectNoSidewaysScroll(page);
 });
 
-test("old links with a code lead to /onboard", async ({ page, context }) => {
+test("old links with a code lead to /macs/new", async ({ page, context }) => {
   await signIn(context, user());
-  for (const old of ["/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
+  for (const old of ["/onboard", "/onboard/ABC123", "/onboard/redirect?token=ABC123"]) {
     await page.goto(old);
-    expect(new URL(page.url()).pathname).toBe("/onboard");
+    expect(new URL(page.url()).pathname).toBe("/macs/new");
     await expect(
-      page.getByRole("heading", { name: "Add a machine", level: 1 }),
+      page.getByRole("heading", { name: "Connect a Mac", level: 1 }),
     ).toBeVisible();
   }
 });

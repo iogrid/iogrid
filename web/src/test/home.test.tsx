@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import LandingPage from "@/app/page";
 import { ApiError } from "@/lib/api";
+import { withHome } from "./home-answer";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const now = vi.hoisted(() => ({
@@ -17,7 +18,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => now.cooki
 vi.mock("@/lib/auth", () => ({ auth: now.auth }));
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ ...now.workspace, all: [] }), useWorkspaceLink: () => (href: string) => href }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), browserApi: () => ({ get: now.get }) }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), browserApi: () => ({ get: withHome(now.get) }) }));
 
 const books = { available: "249000000000", reserved: "0", frozen: false, price_per_minute: "500000000", low: false, lines: [] };
 const show = async () => {
@@ -39,8 +40,8 @@ it("says who is signed in and what he has, and leads to more of it", async () =>
   const { account } = await show();
   expect(account().getByText("Signed in as Ada Lovelace")).toBeVisible();
   expect(account().getByRole("status")).toHaveTextContent("Loading your balance…");
-  expect(await account().findByRole("link", { name: "Your wallet: 249 GRID" })).toHaveAttribute("href", "/customer/billing");
-  expect(account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/customer/billing");
+  expect(await account().findByRole("link", { name: "Your wallet: 249 GRID" })).toHaveAttribute("href", "/balance");
+  expect(account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance");
 });
 
 it("has the address of whoever has given no name", async () => {
@@ -58,7 +59,7 @@ it("shows no number that it does not know", async () => {
   now.workspace = { id: null, error: "HTTP 503" };
   const other = await show();
   expect(other.account().getByRole("status")).toHaveTextContent("Your balance cannot be read right now.");
-  expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/customer/billing");
+  expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance");
   expect(screen.getByRole("region", { name: "Your account" })).not.toHaveTextContent("GRID");
 });
 

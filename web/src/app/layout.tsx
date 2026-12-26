@@ -10,20 +10,33 @@ import { OWNERS_ARE_PAID } from "@/content/products";
 import "./globals.css";
 
 /**
- * Single sans typeface for the entire surface — Inter, VENDORED as a local
- * woff2 (next/font/local) so the build makes ZERO calls to
- * fonts.googleapis.com. Previously used next/font/google, which fetches the
- * font at BUILD time and flaked the CI Docker build whenever Google Fonts was
- * unreachable/rate-limited (#649 — broke #644/#643 deploys). The variable
- * form gives the full 100-900 weight range; exposed as the `--font-inter` CSS
- * variable so the L1 `--font-sans` token can prefer Inter and fall back to
- * system-ui otherwise.
+ * Funnel Display for headings, numbers and buttons, Funnel Sans for everything else. The files lie
+ * beside this one with their licence (OFL), so neither a build nor a visitor asks another server.
+ * The letters with marks (Turkish, Polish ...) are files of their own, loaded where one is used:
+ * they stand first in the list of names (`--fd`, `--fs` in src/styles/design-tokens.css) and only
+ * answer for their own letters.
  */
-const inter = localFont({
-  src: "./fonts/InterVariable.woff2",
+const display = localFont({ src: "./fonts/funnel-display-latin.woff2", weight: "300 800", display: "swap", variable: "--font-display-file" });
+const text = localFont({ src: "./fonts/funnel-sans-latin.woff2", weight: "300 800", display: "swap", variable: "--font-text-file" });
+const displayMore = localFont({
+  src: "./fonts/funnel-display-latin-ext.woff2",
+  weight: "300 800",
   display: "swap",
-  variable: "--font-inter",
+  variable: "--font-display-more",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF" }],
 });
+const textMore = localFont({
+  src: "./fonts/funnel-sans-latin-ext.woff2",
+  weight: "300 800",
+  display: "swap",
+  variable: "--font-text-more",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF" }],
+});
+const fonts = [display, text, displayMore, textMore].map((font) => font.variable).join(" ");
 
 // Every page is rendered when it is asked for, never at build time: pages show
 // the addresses of this installation, and the image is built once for all.
@@ -119,7 +132,7 @@ export default async function RootLayout({
     // provider mutates `<html class="...">` and `style.colorScheme`
     // before React hydrates so the first paint already matches the
     // resolved theme (system preference or persisted choice).
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={fonts} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
         {/* Umami web analytics (Manassa): cookie-free, served first-party at
             /_m (Traefik routes it to Umami; only iogrid.org has that route).

@@ -612,7 +612,7 @@ kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl
 
 - **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
 - **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
-- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **An account that somebody removes** on `/you` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
 - **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
 - **Closed website.** Only an [invited](#closed-website) address signs in, also here.
 - **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
@@ -1092,7 +1092,7 @@ The count lives in the pod. After a rollout of one of the five receivers it says
 
 | Caller and receiver | One call on purpose |
 |---|---|
-| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/account/identifiers` |
+| `web` to `identity-svc` and `gateway-bff`; `gateway-bff` to `identity-svc` | Sign in at the website and open `/you` |
 | `admin` to `identity-svc` | Ask for a sign-in link at `admin`, for any address |
 | `admin` to `gateway-bff`; `gateway-bff` to `billing-svc` | Open `/credit` in `admin`. Refunds, grants, a freeze and the keys of customers go the same way with the same token |
 | `build-gateway` to `workloads-svc` and back; `build-gateway` to `billing-svc` | One iOS build. The last call reserves its credit, so without it there is no order |
@@ -1402,7 +1402,7 @@ UPDATE build_gateway_demo_links SET ended_at = NULL, ended_why = '', failed_star
  WHERE ended_why = 'app_does_not_start' AND ended_at > now() - interval '1 day' AND expires_at > now();
 ```
 
-**"My phones"** (`/customer/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
+**"My phones"** (`/phones`, [ADR 0008](./adr/0008-phones-that-stay.md)) is on wherever demos are, and off with them. It needs four things more:
 
 1. The edge leads `PUT https://build.iogrid.org/v1/phones/apps/<32 characters>` to `build-gateway`: a customer's browser sends its app there, past the website. The rule is in `infra/k8s/traefik/ingressroutes.yaml` and `infra/k8s/gateways/httproute-build.yaml`. Proof: `curl -sS -X PUT https://build.iogrid.org/v1/phones/apps/00000000000000000000000000000000` answers `bad_permit`, not `404 page not found`. The time limit of 7.2 holds for it: with Traefik's 60 seconds an app from a slow line never arrives, and the page says that the connection broke.
 2. `gateway-bff` and the website of the same release, after `build-gateway`.
@@ -1625,7 +1625,7 @@ Somebody has sent test GRID to the wallet of this installation. It becomes credi
 
 ### 8.2 Buying credit through Ping
 
-An owner or admin of a workspace buys tokens on `/customer/billing`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
+An owner or admin of a workspace buys tokens on `/balance`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
 
 **The connection** is five things, and one decision.
 
@@ -1658,13 +1658,13 @@ Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and t
 kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
-- `connected to Ping: tokens can be bought`: `/customer/billing` now has the button "Buy tokens".
+- `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
 - `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
 
-**The proof:** open `/customer/billing` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
+**The proof:** open `/balance` as the owner of a workspace, choose 10 GRID, pay, and come back. The page says "10 GRID were added. You have ...", at once or after "Your payment is being confirmed", and changes by itself. When you come back without paying it says "Not paid yet", with "Continue to the payment" and "Cancel this order". On a device where nobody is signed in it leads to `/payment`, which names no order. While `IOGRID_PING_SIMULATED` is `true` the page says before the press "This is a test: no real money moves." `/credit` of `admin` shows the same balance.
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 

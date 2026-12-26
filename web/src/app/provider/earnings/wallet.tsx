@@ -13,7 +13,7 @@ import { formatWhen, truncateMiddle } from "@/lib/format";
 import { encodeSignature } from "@/lib/solana/siws";
 import type { OwnerWallet, WalletAsk } from "@/lib/types";
 
-const HERE = "/provider/earnings";
+const HERE = "/balance/earned";
 
 /**
  * The wallet an owner is paid to (ADR 0009, section 5). It is one of its own,
@@ -111,7 +111,7 @@ export function PayoutWalletCard({
               </span>{" "}
               <span className="text-muted-foreground">
                 {goesTo === "balance"
-                  ? "Your earnings go into your balance, not to this wallet. You change that on the page Wallet."
+                  ? "Your earnings go into your balance, not to this wallet. You change that on the page of your balance."
                   : wallet.usable
                   ? "Your earnings go to this wallet."
                   : `From ${formatWhen(wallet.usable_at)} on your earnings go to this wallet. Nothing is paid before.`}

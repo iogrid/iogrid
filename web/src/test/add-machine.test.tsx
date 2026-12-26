@@ -151,7 +151,7 @@ describe("AddMachine", () => {
     expect(box).toHaveTextContent("Studio Mac is online.");
     expect(screen.getByRole("link", { name: /see your machines/i })).toHaveAttribute(
       "href",
-      "/provider",
+      "/macs",
     );
 
     const before = polls();
@@ -433,7 +433,7 @@ describe("AddMachine", () => {
     await pass(5_000);
     expect(screen.getByRole("link", { name: /sign in again/i })).toHaveAttribute(
       "href",
-      "/account?callbackUrl=%2Fonboard",
+      "/account?callbackUrl=%2Fmacs%2Fnew",
     );
     expect(screen.getByTestId("install-command")).toBeInTheDocument();
   });

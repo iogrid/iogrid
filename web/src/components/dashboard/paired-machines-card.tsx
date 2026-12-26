@@ -105,6 +105,7 @@ function Machine({
   let now = machineNow(provider, state, nowMs, says);
   if (program?.refused && !now.off && !isStopped(provider)) {
     now = {
+      state: "refused",
       label: "Needs its new version",
       tone: "bad",
       why: `It gets no orders until it has version ${program.wanted?.version}.`,
@@ -183,7 +184,7 @@ function SwitchOn() {
         text={`curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`}
       />
       <p className="mt-2 text-muted-foreground">
-        <Link href="/onboard" className="underline">
+        <Link href="/macs/new" className="underline">
           What you agree to with it
         </Link>
       </p>

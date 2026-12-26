@@ -16,13 +16,13 @@ import { onAMac, signIn } from "../session";
  *     for fan-out parallelism)
  *   - /install (the commands and the package links)
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
- *   - /onboard (signed in; before and after the command is made, light
+ *   - /macs/new (signed in; before and after the command is made, light
  *     and dark)
  *   - /connect (a Mac that joins without the Terminal, step by step)
  *   - the pages of an owner of machines (signed in; light and dark, and
  *     on a mobile)
  *
- * /customer/* requires an authenticated session — the middleware
+ * /home and what is behind it requires an authenticated session — the middleware
  * short-circuits it to /account, so scanning it without one would just
  * rescan the sign-in panel.
  */
@@ -85,7 +85,7 @@ for (const route of ROUTES) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`WCAG 2.2 AA — /onboard, ${colorScheme}`, async ({ page, context }) => {
+  test(`WCAG 2.2 AA — /macs/new, ${colorScheme}`, async ({ page, context }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await signIn(context, {
       id: "00000000-0000-4000-8000-0000000000aa",
@@ -107,7 +107,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         },
       }),
     );
-    await page.goto("/onboard");
+    await page.goto("/macs/new");
     await scan(page, `onboard, ${colorScheme}`);
 
     // By keyboard alone: choose the system, get the command, copy it.
@@ -196,11 +196,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 const OWNER_PAGES: [path: string, loaded: string][] = [
-  ["/provider", "Mac with M4"],
-  ["/provider/earnings", "Your own order, earns nothing"],
-  ["/provider/audit", "It was added to your account."],
-  ["/account/wallets", "Unbind"],
-  ["/account/notifications", "You get no mail"],
+  ["/macs", "Mac with M4"],
+  ["/balance/earned", "Your own order, earns nothing"],
+  ["/macs/reports", "It was added to your account."],
+  ["/balance/wallets", "Unbind"],
+  ["/you", "We write no mail about your earnings"],
 ];
 for (const [path, loaded] of OWNER_PAGES) {
   test(`WCAG 2.2 AA — ${path}`, async ({ page, context }) => {
@@ -221,7 +221,7 @@ for (const [path, loaded] of OWNER_PAGES) {
 }
 
 /** How an owner connects his Ping wallet, step by step, on his phone and in both colour schemes. */
-test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, baseURL }) => {
+test("WCAG 2.2 AA — a Ping wallet on /balance/earned", async ({ browser, baseURL }) => {
   const context = await browser.newContext({
     baseURL,
     viewport: { width: 390, height: 844 },
@@ -240,7 +240,7 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
     else if (at.includes("/connect")) return route.fulfill({ json: state });
     return route.fulfill({ json: mine });
   });
-  await page.goto("/provider/earnings");
+  await page.goto("/balance/earned");
   const card = page.locator("#wallet");
   const look = async (label: string) => {
     for (const colorScheme of ["light", "dark"] as const) {
@@ -280,12 +280,12 @@ test("WCAG 2.2 AA — a Ping wallet on /provider/earnings", async ({ browser, ba
   await context.close();
 });
 
-test("WCAG 2.2 AA — /provider, the questions before a machine changes", async ({ page, context }) => {
+test("WCAG 2.2 AA — /macs, the questions before a machine changes", async ({ page, context }) => {
   await asOwner(page, context);
   for (const [colorScheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/provider");
+    await page.goto("/macs");
     // By keyboard alone, and back.
     for (const [button, question, no] of [
       ["Switch off iPhone on Mac with M4", "Switch off iPhone on Mac with M4?", "Keep it on"],
@@ -304,8 +304,8 @@ test("WCAG 2.2 AA — /provider, the questions before a machine changes", async 
 });
 
 for (const [path, problem] of [
-  ["/provider", "This page could not be loaded"],
-  ["/account/wallets", "Couldn't load wallets"],
+  ["/macs", "This page could not be loaded"],
+  ["/balance/wallets", "Couldn't load wallets"],
 ] as const) {
   test(`WCAG 2.2 AA — ${path}, when the server gives no answer`, async ({ page, context }) => {
     await asOwner(page, context);
