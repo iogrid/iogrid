@@ -1322,12 +1322,16 @@ async fn a_mac_with_room_for_android_alone_says_what_the_iphone_needs() {
     let mac = Mac::without_image();
     let settings = settings_for(&mac, &[Ios, Android]);
     make(&settings).await.unwrap();
-    mac.write("free-gb", "60");
+    mac.write("free-gb", "110");
     let service = Service::new(vec![]).await;
     let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
     let why = "&cannot_fetch=too+little+space%3A+60+GB+free%2C+90+GB+needed";
-    wait_for("the reason", || service.last_poll().contains(why)).await;
-    assert!(!service.last_poll().contains("cannot_build"));
+    wait_for("an offer", || service.last_poll().contains("images=")).await;
+    let poll = service.last_poll();
+    assert!(
+        poll.contains(why) && !poll.contains("cannot_build"),
+        "{poll}"
+    );
 }
 
 #[tokio::test]
