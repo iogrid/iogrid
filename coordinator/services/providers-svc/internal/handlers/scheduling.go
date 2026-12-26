@@ -175,6 +175,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		slog.String("peer_addr", peerAddr),
 		slog.String("xff", hdr.Get("X-Forwarded-For")),
 	)
+	paused := false // by the owner on the website
 	for {
 		hb, err := stream.Receive()
 		if err != nil {
@@ -223,11 +224,13 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// and pushing heartbeats over the wire. Failure here is
 		// non-fatal: the stream stays open and the next heartbeat (~5s)
 		// retries.
-		if err := h.Store.UpdateLastSeen(ctx, id, now); err != nil {
+		if is, err := h.Store.UpdateLastSeen(ctx, id, now); err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),
 				slog.String("error", err.Error()),
 			)
+		} else {
+			paused = is // else the last answer stands: a fault here ends no pause
 		}
 
 		// #359: refresh the geo columns when the stream's observed IP
@@ -272,7 +275,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 			})
 		}
 
-		if err := stream.Send(&providersv1.HeartbeatAck{}); err != nil {
+		if err := stream.Send(&providersv1.HeartbeatAck{OperationsPause: paused}); err != nil {
 			return err
 		}
 	}

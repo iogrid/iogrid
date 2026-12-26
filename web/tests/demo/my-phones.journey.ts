@@ -502,7 +502,7 @@ test("the address of a phone alone opens nothing, and nobody sees it who is not 
   expect(his.openings()).toBe(0);
   await his.context.clearCookies();
   await his.page.goto(address);
-  await expect(his.page).toHaveURL(new RegExp(`/account\\?callbackUrl=${encodeURIComponent(`/phone/${id(1)}?workspace=${WORKSPACE}`)}$`));
+  await expect(his.page).toHaveURL(new RegExp(`/in\\?to=${encodeURIComponent(`/phone/${id(1)}?workspace=${WORKSPACE}`)}$`));
   await his.end();
   await browser.close();
 });

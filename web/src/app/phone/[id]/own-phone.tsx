@@ -16,6 +16,7 @@ import { fit, isOwnWindow } from "@/lib/demo/own-window";
 import type { DemoState } from "@/lib/demo/protocol";
 import { Speaks, type Voice } from "@/lib/demo/voice";
 import type { Words } from "@/lib/demo/words";
+import { door } from "@/lib/door";
 import {
   billingOf,
   clock,
@@ -84,7 +85,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
   const no = React.useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) {
       const { pathname, search } = window.location;
-      window.location.assign(`/account?${new URLSearchParams({ callbackUrl: pathname + search })}`);
+      window.location.assign(door(pathname + search));
       return;
     }
     const gone = e instanceof ApiError && ["not_found", "phone_deleted", "iphone_not_open", "app_gone"].includes(e.code);

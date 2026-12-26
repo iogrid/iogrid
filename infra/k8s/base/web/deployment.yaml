@@ -92,7 +92,7 @@ spec:
             - name: SERVICE_NAME
               value: web
             # Closed: only an address on the list can sign in, and the pages of the app
-            # lead to /beta (docs/adr/0010-invited-only.md). The same value as in
+            # lead to /in (docs/adr/0010-invited-only.md). The same value as in
             # identity-svc, which is the lock.
             - name: IOGRID_PRIVATE_BETA
               value: "true"

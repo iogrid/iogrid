@@ -52,12 +52,12 @@ interface Answers {
 const NOTHING: Missing = { balance: "silent", earnings: "silent", macs: "silent", phones: "silent" };
 const refused = (e: unknown) => e instanceof ApiError && [401, 403, 404].includes(e.status);
 
-/** `person`: whose earnings they shall be. Those of somebody else do not come. */
+/** `workspace`: null while it is not known, empty when it cannot be known. `person`: whose earnings they shall be. Those of somebody else do not come. */
 function useAnswers(workspace: string | null, person: string | undefined, moved: string) {
   const [answers, setAnswers] = React.useState<Answers | null>(null);
   const [asked, again] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!workspace) return;
+    if (workspace === null) return;
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
@@ -143,11 +143,11 @@ const Context = React.createContext<Wallet | null>(null);
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const { id, error, all, person } = useWorkspace();
   const [moved, setMoved] = React.useState("");
-  const { answers, again } = useAnswers(id, person, moved);
+  const { answers, again } = useAnswers(id ?? (error ? "" : null), person, moved);
   const own = all.some((w) => w.id === id && w.own === true);
   const wallet = React.useMemo<Wallet>(
     () => ({
-      loading: !answers && !error,
+      loading: !answers,
       balance: answers?.balance ?? null,
       failed: answers ? answers.failed : error !== null,
       earnings: answers?.earnings ?? null,

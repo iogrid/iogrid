@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,11 +32,15 @@ func TestOwnMachine(t *testing.T) {
 				Platforms []string `json:"platforms"`
 				Version   string   `json:"version"`
 				Always    bool     `json:"always"`
+				On        *bool    `json:"on"`
 			}
 			_ = json.Unmarshal(raw, &body)
 			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms, body.Version}, body.Platforms...)
 			if body.Always {
 				words = append(words, "always")
+			}
+			if body.On != nil {
+				words = append(words, strconv.FormatBool(*body.On))
 			}
 			calls = append(calls, strings.Join(slices.DeleteFunc(words, func(s string) bool { return s == "" }), " "))
 			if r.Header.Get("Authorization") != "Bearer s3cret" {
@@ -80,6 +85,12 @@ func TestOwnMachine(t *testing.T) {
 		{"he wants it for one that is not his", "POST", path + "/program", "x", `{"always":true}`, 404, 204, 404, []string{"providers POST /program " + owner + " always"}},
 		{"he orders it for all", "POST", path + "/program", "x", `{"version":"0.1.8","share":100}`, 204, 204, 400, nil},
 		{"nobody wants it", "POST", path + "/program", "", `{"always":true}`, 204, 204, 401, nil},
+		{"he pauses it", "POST", path + "/pause", "x", `{"on":true}`, 204, 204, 204, []string{"providers POST /pause " + owner + " true"}},
+		{"it goes on", "POST", path + "/pause", "x", `{"on":false}`, 204, 204, 204, []string{"providers POST /pause " + owner + " false"}},
+		{"he pauses one that is not his", "POST", path + "/pause", "x", `{"on":true}`, 404, 204, 404, []string{"providers POST /pause " + owner + " true"}},
+		{"nobody pauses it", "POST", path + "/pause", "", `{"on":true}`, 204, 204, 401, nil},
+		{"on or off?", "POST", path + "/pause", "x", `{}`, 204, 204, 400, nil},
+		{"he pauses it for somebody", "POST", path + "/pause", "x", `{"on":true,"by":"x"}`, 204, 204, 400, nil},
 		{"he removes it", "DELETE", path, "x", "", 204, 204, 204, []string{removes, "workloads POST /release"}},
 		{"nobody removes it", "DELETE", path, "", "", 204, 204, 401, nil},
 		{"no id", "DELETE", "/api/v1/provide/machines/x", "x", "", 204, 204, 400, nil},

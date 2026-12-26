@@ -2,6 +2,7 @@
 
 import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
+import { door } from "@/lib/door";
 
 export interface Problem {
   text: string;
@@ -19,7 +20,7 @@ export function WalletProblem({ problem, here }: { problem: Problem | null; here
         <Button
           type="button"
           className="mt-2"
-          onClick={() => signOut({ callbackUrl: `/account?callbackUrl=${encodeURIComponent(here)}` })}
+          onClick={() => signOut({ callbackUrl: door(here) })}
         >
           Sign in again
         </Button>

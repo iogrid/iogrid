@@ -196,19 +196,19 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time) error {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
-	tag, err := p.pool.Exec(ctx, `UPDATE providers SET last_seen_at = $2 WHERE id = $1`, id, at)
+	err = p.pool.QueryRow(ctx, `UPDATE providers SET last_seen_at = $2 WHERE id = $1 RETURNING paused_at IS NOT NULL`, id, at).Scan(&paused)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("update last_seen_at: %w", err)
+		return false, fmt.Errorf("update last_seen_at: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return paused, nil
 }
 
 func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error) {
@@ -301,6 +301,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trustedBy            *uuid.UUID
 		trust                BuildTrust
 		removedAt            *time.Time
+		pausedAt             *time.Time
 		check                []byte
 	)
 	if err := row.Scan(
@@ -313,7 +314,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&supportedTypes, &gpuEnabled, &iosBuild,
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -369,6 +370,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if removedAt != nil {
 		p.RemovedAt = removedAt.UTC()
 	}
+	if pausedAt != nil {
+		p.PausedAt = pausedAt.UTC()
+	}
 	return p, nil
 }
 
@@ -382,7 +386,7 @@ const selectProviderCols = `
 	supported_types, gpu_enabled, ios_build_enabled,
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)

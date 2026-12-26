@@ -104,7 +104,7 @@ or the console (`admin`): they do not use the keys, so they would need a way to 
 
 ## Signing in with a code
 
-Where the platform has a notification service that mails sign-in codes, `/account` asks
+Where the platform has a notification service that mails sign-in codes, `/in` asks
 for the address and then for the six digits of the mail. The code can be read on another
 device; the link of a mail signs in where it is opened. An installation without that service
 mails the link over SMTP as before, and one without either shows no field.
@@ -137,6 +137,26 @@ A code is a one-time password that is bound to the browser that asked for it:
   right for a mail, and wrong for the tries at six digits.
 - **One mail for each code.** The call to the mail service is made again when it got no
   answer, with the same idempotency key.
+
+## Asking for an invitation
+
+There is one door. While ioGrid is closed, whoever types an address at `/in` or `/ask` asks for a
+code and for an invitation in one step, and reads the same: "If you are invited, a code is in your
+mail. If not, you are on the list now." So nobody who has no invitation waits for a mail that never
+comes, and nobody learns who has one. At a thing that is not open yet everybody can leave an address
+to hear of the day. `identity-svc` keeps one row for each address and wish
+in `wishes`, next to the list of the invited, and the operators read it in the console.
+
+- **An address there proves nothing.** Anybody can type any address. So nothing is mailed because
+  of a row, neither to the person nor to us, and a person decides.
+- **Everybody reads the same**, also who is invited, has an account or has asked before. The limits
+  count the caller, the mailbox and all together, and are asked before the table.
+- **To invite from there is the command, with a button:** the same function, and it mails nothing.
+  gateway-bff asks for the role of an operator and says who he is; the log has his id and no address.
+- **Whoever wants to be forgotten** is: `Delete` takes every row of his address away.
+
+*Rejected:* a mail to us for each question, as before with the link that opened the mail program.
+Nobody sees then who still waits, and a stranger could fill the mailbox.
 
 ## Considered
 

@@ -138,6 +138,8 @@ gateway-bff POST /api/v1/provide/earnings/wallet/connect 404 {}
 gateway-bff GET /api/v1/provide/earnings/wallet/connect/{id} fault
 gateway-bff POST /api/v1/provide/earnings/wallet/connect/{id} fault {}
 gateway-bff DELETE /api/v1/provide/earnings/wallet/connect/{id} fault
+gateway-bff POST /api/v1/ask fault {"mail":"a@example.org","wants":"phone"}
+gateway-bff POST /api/v1/tell-me fault {"what":"vpn","mail":"b@example.org"}
 gateway-bff POST /api/v1/wallet-proofs fault {"ask":"0123456789abcdefghijABCDEFGHIJ01","network":"devnet","address":"a","message":"m","signature":"s"}
 gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
@@ -145,6 +147,7 @@ gateway-bff PUT /api/v1/provide/primary-provider fault {"provider_id":"11111111-
 gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-12-26"}
 gateway-bff POST /api/v1/provide/machines/{id}/switch-off fault {"platforms":["ios"]}
 gateway-bff POST /api/v1/provide/machines/{id}/program fault {"version":"0.1.8"}
+gateway-bff POST /api/v1/provide/machines/{id}/pause fault {"on":true}
 gateway-bff DELETE /api/v1/provide/machines/{id} fault
 gateway-bff POST /api/v1/provide/pairing-tokens fault|429 {}
 gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault
@@ -203,6 +206,9 @@ gateway-bff POST /api/v1/admin/alarms/{id}/close fault {}
 gateway-bff GET /api/v1/admin/earnings/{id} fault
 gateway-bff GET /api/v1/admin/earnings/{id}/builds fault
 gateway-bff POST /api/v1/admin/earnings/{id}/stop fault {"stopped":true,"reason":"r"}
+gateway-bff GET /api/v1/admin/wishes fault
+gateway-bff POST /api/v1/admin/wishes/invite fault {"mail":"a@example.org"}
+gateway-bff POST /api/v1/admin/wishes/forget fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
 gateway-bff POST /api/v1/workspaces fault {"name":"n"}
