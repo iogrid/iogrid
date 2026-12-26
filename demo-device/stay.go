@@ -147,16 +147,11 @@ func (k *stay) save(ctx context.Context, take taker, until time.Time, kbps int) 
 }
 
 // end saves the phone as it is at the end of the visit, and says to the service that nothing more comes. It is the last thing on this
-// machine. off ends the phone; quick says that there may be only seconds.
-func (k *stay) end(ctx context.Context, off func(ctx context.Context, quick bool) error, take taker) error {
+// machine. off ends the phone in order, and take makes the package after it. When somebody ends this program there may be only seconds: so
+// atOnce makes one before that, of the phone as it lies. What it had only in its memory comes with the second.
+func (k *stay) end(ctx context.Context, atOnce taker, off func(ctx context.Context) error, take taker) error {
 	if k == nil || !k.began {
 		return nil
-	}
-	quick := false
-	select {
-	case <-k.stopped:
-		quick = true
-	default:
 	}
 	// Whoever has ended the visit does not end this.
 	over := time.Now().Add(time.Duration(k.Ends) * time.Second)
@@ -167,7 +162,14 @@ func (k *stay) end(ctx context.Context, off func(ctx context.Context, quick bool
 	if k.opened {
 		inTime, cancel := context.WithDeadline(ctx, last)
 		defer cancel()
-		if err = off(inTime, quick); err != nil {
+		select {
+		case <-k.stopped:
+			if _, err := k.save(inTime, atOnce, time.Now().Add(time.Until(last)/2), 0); err != nil {
+				k.log("the save at once does not count: %v", err)
+			}
+		default:
+		}
+		if err = off(inTime); err != nil {
 			why = keep.NotPacked
 		} else {
 			why, err = k.save(inTime, take, last, 0)

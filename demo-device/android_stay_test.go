@@ -591,12 +591,11 @@ func TestStopSignal(t *testing.T) {
 	must(t, cmd.Process.Signal(syscall.SIGTERM)) // once more changes nothing
 	_ = cmd.Wait()
 	t.Logf("saved %v after the signal", time.Since(begun))
-	if n := len(service.Versions()); n != 1 || service.Done() != `{"last_save":1}` {
+	if n := len(service.Versions()); n != 2 || service.Done() != `{"last_save":2}` {
 		t.Errorf("%d versions, and at last %s", n, service.Done())
 	}
-	if count(phone, "docker stop") != 0 || slices.ContainsFunc(phone.Calls(), func(c string) bool { return strings.HasSuffix(c, "/.Home") && strings.Contains(c, "am start") }) {
-		t.Error("it takes its time")
-	}
+	take := "sudo -n " + self(t) + " keep take"
+	phone.Has("docker pause", "docker unpause", take, "adb shell am start -W -n org.iogrid.phone/.Home", "docker stop", take)
 	if strings.Contains(phone.Asks("calls"), "THE KEY") || strings.Contains(said.String(), phoneKey) || strings.Contains(said.String(), "openings/") {
 		t.Error("a key or the address is where it should not be")
 	}

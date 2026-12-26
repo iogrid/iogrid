@@ -191,8 +191,8 @@ their phone.
   databases are whole, but what an app had only in its memory is not in it. iOS has the newest settings of an app (`UserDefaults`) in the memory of
   one program for some seconds: that is told to end first, so it writes them down, and iOS starts it again when the app asks. An iPhone stands still
   for a second at most: a copy that needs longer is given up, the next one may take 2 s, and one after that 4 s. After that there is only the save at the end.
-- **At `SIGTERM`** at once, without the time for the app and the phone to end in order: it is not known how long there is. That is like a save in use,
-  settings included.
+- **At `SIGTERM`** at once as in use, without waiting for anything, because nobody says how much time there is; and then in order, as at the end of
+  each visit, which needs 5 to 14 s on an iPhone. When the time was only enough for the first, the service hears no `done`, and that one counts.
 - **When the machine vanishes** the last save counts, so up to 5 minutes are lost.
 
 **What is in it for Android** (recipe `android-1`): all of `/data` with owners, rights, security labels and times, but caches and what Android makes again

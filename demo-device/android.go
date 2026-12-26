@@ -76,7 +76,7 @@ func (r *robot) show(ctx context.Context) (err error) {
 		}
 		stop(nil)
 		beside.Wait()
-		if lost := r.kept.end(ctx, r.off, r.phone.Take); lost != nil {
+		if lost := r.kept.end(ctx, r.phone.TakeInUse, r.off, r.phone.Take); lost != nil {
 			err = lost
 		}
 		// The machine is there for this one demo, so nobody needs what Android has not written down yet.
@@ -177,18 +177,16 @@ func (r *robot) comesBack(ctx context.Context) (fetched bool, err error) {
 }
 
 // off ends the phone so that its data can be taken. An app writes down what was done last when it leaves the glass, and Android what
-// it still has in its memory when it ends. Without the time for that the data is that of a phone whose battery has died.
-func (r *robot) off(ctx context.Context, quick bool) error {
-	if !quick {
-		if err := r.phone.Leave(ctx); err != nil {
-			r.log("the app does not leave the glass: %v", err)
-		}
-		err := r.phone.Stop(ctx, true)
-		if err == nil {
-			return nil
-		}
-		r.log("the phone does not end by itself: %v", err)
+// it still has in its memory when it ends. When it does not end by itself the data is that of a phone whose battery has died.
+func (r *robot) off(ctx context.Context) error {
+	if err := r.phone.Leave(ctx); err != nil {
+		r.log("the app does not leave the glass: %v", err)
 	}
+	err := r.phone.Stop(ctx, true)
+	if err == nil {
+		return nil
+	}
+	r.log("the phone does not end by itself: %v", err)
 	return r.phone.Stop(ctx, false)
 }
 
