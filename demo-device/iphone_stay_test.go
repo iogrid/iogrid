@@ -624,13 +624,14 @@ func TestIPhoneShortStand(t *testing.T) {
 	service.Every = 1
 	shortStand, longStand = 2, 5 // so many billionths of a second
 	o := opensIPhone(t, service).opened()
+	before := o.times("ps ") // what a phone before has left
 	said := "this save does not count, the one before does: " + errStandsLong.Error()
 	for _, times := range []int{1, 2, 3, 4} { // after 2, after 4, and not any more
 		o.send(`{"t":"touch","phase":"down","x":0.5,"y":0.25,"id":0}`)
 		for end := time.Now().Add(10 * time.Second); strings.Count(o.log.String(), said) < times && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		}
 	}
-	if n, looks := strings.Count(o.log.String(), said), o.times("ps "); n < 4 || looks != 4 {
+	if n, looks := strings.Count(o.log.String(), said), o.times("ps ")-before; n < 4 || looks != 4 {
 		t.Errorf("it is said %d times, and the phone was stopped %d times", n, looks/2)
 	}
 	its, _ := o.ofPhone()

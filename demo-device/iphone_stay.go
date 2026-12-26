@@ -87,7 +87,7 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 	if err := p.Unpack(ctx, b.came.Parts(p.Recipe)); err != nil {
 		return err
 	}
-	if err := instead(filepath.Join(data, keychains), b.came.Keychain); err != nil {
+	if err := instead(filepath.Join(data, keychains), b.came.Keychain, b.work); err != nil {
 		return err
 	}
 	if b.whole == nil {
@@ -101,19 +101,91 @@ func (b *belongings) brings(ctx context.Context, data string) error {
 			b.came.Own = append(b.came.Own, one)
 			continue
 		}
-		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder); err != nil {
+		if err := instead(filepath.Join(data, keep.Own[to].Folder), one.Folder, b.work); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// instead puts a folder in the place of another one.
-func instead(of, folder string) error {
-	if err := errors.Join(os.MkdirAll(filepath.Dir(of), 0o755), os.RemoveAll(of)); err != nil {
+// toBeGone is for the programs of a phone before, and toLay for a folder into which somebody writes. Others in tests.
+var toBeGone, toLay = 10 * time.Second, 5 * time.Second
+
+// alone ends what a phone that ran here before has left behind. When its launchd is killed its programs live on without it, and they know
+// their folders by name: iOS's keeper of settings would write the old ones over those that come now, up to 14 s later. What has the launchd
+// of another phone over it stays.
+func (p *phone) alone(ctx context.Context) error {
+	places := []string{p.data + "/", p.root + "/"}
+	if root, err := filepath.EvalSymlinks(p.root); err == nil {
+		places = append(places, root+"/")
+	}
+	said := false
+	for end := time.Now().Add(toBeGone); ; wait(ctx, 50*time.Millisecond) {
+		all, err := processes(ctx)
+		if err != nil {
+			return err
+		}
+		left, names := p.leftOver(all, places)
+		if len(left) == 0 {
+			return nil
+		}
+		if !said {
+			p.keeps.log("%d programs of a phone before still run here, and are ended: %.200s", len(left), strings.Join(names, ", "))
+			said = true
+		}
+		ends(left, func(string) bool { return true })
+		if time.Now().After(end) {
+			return fmt.Errorf("%d programs of a phone before do not end: %.200s", len(left), strings.Join(names, ", "))
+		}
+	}
+}
+
+// leftOver are the programs from these places, and the launchd of this phone, which is off.
+func (p *phone) leftOver(all []process, places []string) (left []process, names []string) {
+	others := map[int]bool{}
+	for _, one := range all {
+		if strings.Contains(one.command, "launchd_sim ") && !strings.Contains(one.command, p.udid) {
+			for _, its := range below(all, one) {
+				others[its.pid] = true
+			}
+		}
+	}
+	for _, one := range all {
+		rest, is := "launchd_sim", strings.Contains(one.command, "launchd_sim ")
+		for _, place := range places {
+			if in, its := strings.CutPrefix(one.command, place); its {
+				rest, is = in, true
+			}
+		}
+		if is && !others[one.pid] {
+			name, _, _ := strings.Cut(rest, " ")
+			left, names = append(left, one), append(names, filepath.Base(name))
+		}
+	}
+	slices.Sort(names)
+	return left, slices.Compact(names)
+}
+
+// instead puts a folder in the place of another one, which goes into work and is gone with it. To take that one away file by file has no
+// end while somebody writes there. Between the two steps he can make the place anew: then both are done once more.
+func instead(of, folder, work string) error {
+	if err := os.MkdirAll(filepath.Dir(of), 0o755); err != nil {
 		return err
 	}
-	return move(folder, of)
+	for end := time.Now().Add(toLay); ; time.Sleep(time.Millisecond) {
+		before, err := os.MkdirTemp(work, "phone.before-")
+		if err != nil {
+			return err
+		}
+		was := filepath.Join(before, "was")
+		if err := move(of, was); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		_ = os.Chmod(was, 0o700) // else it stays when work is deleted
+		if err = move(folder, of); !errors.Is(err, fs.ErrExist) || time.Now().After(end) { // that is a folder with something in it, too
+			return err
+		}
+	}
 }
 
 // moveIn asks iOS for the folders of these apps, which are installed, and gives them what they had in them the last time.

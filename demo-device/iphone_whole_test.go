@@ -183,6 +183,106 @@ func TestWholeIPhone(t *testing.T) {
 }
 
 // icons is what iOS has read when it started.
+// The iPhone before has gone off by itself on this Mac, and its programs live on. None of them writes into what comes now.
+func TestWhatAPhoneBeforeHasLeft(t *testing.T) {
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t, theShop))
+	look := "Library/Preferences/look.plist"
+	must(t, os.WriteFile(first.ofPhoneItself(look), []byte("dark"), 0o600))
+	first.ends(`{"last_save":1}`)
+	var old, another int
+	next := homeOn(t, service, zips(t, theShop), func(o *visitOnMac) {
+		root := runtimeRoot(o.folder)
+		over, err := o.program(1, "/iOS/launchd_sim /Devices/SIXTEEN/data/var/run/launchd_bootstrap.plist")
+		must(t, err)
+		another, err = o.program(over, root+"/usr/sbin/cfprefsd agent")
+		must(t, err)
+		old, err = o.hasLeft()
+		must(t, err)
+		o.until2("what the phone before writes", func() bool { _, err := os.Stat(o.ofPhoneItself(look)); return err == nil })
+	})
+	if is, err := os.ReadFile(next.ofPhoneItself(look)); string(is) != "dark" {
+		t.Errorf("the phone looks %q: %v", is, err)
+	}
+	if s := stateOf(old); s != "" && s != "Z" {
+		t.Error("a program of the phone before still runs")
+	}
+	if s := stateOf(another); s == "" || s == "Z" {
+		t.Error("a program of another phone was ended")
+	}
+	if !strings.Contains(next.log.String(), "1 programs of a phone before still run here, and are ended: cfprefsd") {
+		t.Error("the log does not say it")
+	}
+	next.ends(`{"last_save":1}`)
+}
+
+// One that nobody can end is the end of this opening: else it would write into the data of somebody else.
+func TestWhatDoesNotEnd(t *testing.T) {
+	folder, long := standInsFor(t), toBeGone
+	t.Cleanup(func() { toBeGone = long })
+	toBeGone = 200 * time.Millisecond
+	p := &phone{udid: "SEVENTEEN", root: runtimeRoot(folder), data: filepath.Join(folder, "data"), keeps: &belongings{log: t.Logf}}
+	t.Setenv("STAND_IN_PS", "    1     0 /sbin/launchd\n999999999 1 "+p.root+"/usr/libexec/backboardd")
+	if err := p.alone(t.Context()); err == nil || !strings.Contains(err.Error(), "do not end: backboardd") {
+		t.Errorf("%v", err)
+	}
+	t.Setenv("STAND_IN_PS", "    1     0 /sbin/launchd\n999999999 1 /usr/bin/update --for "+p.root+"/usr/lib")
+	if err := p.alone(t.Context()); err != nil {
+		t.Errorf("a program of the Mac that only speaks of iOS: %v", err)
+	}
+}
+
+// Whoever writes there meanwhile does not hinder it for long, and what was there before is not in it.
+func TestInstead(t *testing.T) {
+	work, home := t.TempDir(), t.TempDir()
+	of := filepath.Join(home, "Library/Preferences")
+	comes := func() string {
+		folder := filepath.Join(work, "comes")
+		must(t, errors.Join(os.Mkdir(folder, 0o700), os.WriteFile(filepath.Join(folder, "new"), []byte("new"), 0o600)))
+		return folder
+	}
+	is := func(when string) {
+		t.Helper()
+		if raw, err := os.ReadFile(filepath.Join(of, "new")); string(raw) != "new" {
+			t.Errorf("%s: %q, %v", when, raw, err)
+		}
+	}
+	must(t, instead(of, comes(), work))
+	is("where nothing was")
+	must(t, errors.Join(os.WriteFile(filepath.Join(of, "old"), nil, 0o600), os.Chmod(of, 0o500)))
+	must(t, instead(of, comes(), work))
+	is("where nobody may write")
+	if _, err := os.Stat(filepath.Join(of, "old")); err == nil {
+		t.Error("what was there before is still there")
+	}
+	// Somebody has a folder of his own ready, and gives it that name as soon as there is none.
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for his := filepath.Join(home, "his"); ; {
+			_ = errors.Join(os.MkdirAll(his, 0o700), os.WriteFile(filepath.Join(his, "old"), nil, 0o600))
+			for os.Rename(his, of) != nil {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		}
+	}()
+	aside := func() int { all, _ := filepath.Glob(filepath.Join(work, "phone.before-*")); return len(all) }
+	calls, before := 0, aside()
+	for end := time.Now().Add(20 * time.Second); aside()-before <= calls && time.Now().Before(end); calls++ {
+		must(t, instead(of, comes(), work))
+		is("while somebody writes")
+	}
+	if aside()-before <= calls {
+		t.Errorf("in %d times he was never faster", calls)
+	}
+	close(stop)
+	<-stopped
+}
+
 func (o *visitOnMac) icons() (dock, first, others []any) {
 	o.t.Helper()
 	var is struct {

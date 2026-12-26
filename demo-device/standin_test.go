@@ -33,6 +33,7 @@ const standInFolder = "STAND_IN_FOLDER"
 var standIns = map[string]func(args []string) error{
 	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
 	"ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves, "rests": rests,
+	"leftover": leftover,
 }
 
 func TestMain(m *testing.M) {

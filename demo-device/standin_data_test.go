@@ -190,6 +190,29 @@ func settingsKeeper([]string) error {
 	return d.writesSettings()
 }
 
+// leftover is the keeper of settings of a phone whose launchd was killed: it writes the old ones, and makes their folder when it is not there.
+func leftover(args []string) error {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(200 * time.Microsecond) {
+		_ = errors.Join(os.MkdirAll(args[0], 0o700), os.WriteFile(filepath.Join(args[0], "look.plist"), []byte("of the phone before"), 0o600))
+	}
+	return nil
+}
+
+// hasLeft starts it, and lists it for ps.
+func (d device) hasLeft() (pid int, err error) {
+	self, err := os.Executable()
+	if err != nil {
+		return 0, err
+	}
+	left := exec.Command(self, filepath.Join(d.data, "Library/Preferences"))
+	left.Args[0] = "leftover"
+	if err := left.Start(); err != nil {
+		return 0, err
+	}
+	go func() { _ = left.Wait() }()
+	return left.Process.Pid, d.lists(left.Process.Pid, 1, runtimeRoot(os.Getenv(standInFolder))+"/usr/sbin/cfprefsd agent")
+}
+
 func (d device) writesSettings() error {
 	settings, err := os.ReadFile(d.beside("settings in memory"))
 	if errors.Is(err, os.ErrNotExist) {
