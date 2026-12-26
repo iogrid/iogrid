@@ -7,11 +7,12 @@
 // (daemon/crates/workload-ios/stand-in). Nothing here
 // needs a Mac: the "build" is a shell command.
 //
-// .github/workflows/ios-builds-ci.yml runs it. It needs Go, Rust and protoc, a
-// throwaway Postgres server in DATABASE_URL, and scripts/with-s3.sh:
+// .github/workflows/ios-builds-ci.yml runs it, each part in a job of its own. It needs Go, Rust
+// and protoc, a throwaway Postgres server in DATABASE_URL, and scripts/with-s3.sh. This runs the
+// second part. All of them, one after another, take twenty minutes and a -timeout to match:
 //
 //	cd coordinator/tests/builds
-//	GOWORK=off ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v .
+//	GOWORK=off ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -run TestBuilds/2 .
 package builds
 
 import (
@@ -182,12 +183,15 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// compile builds our programs into w.bin.
+// compile builds our programs into w.bin. IOGRIDD names an iogridd that is already built.
 func (w *world) compile(t *testing.T) {
 	t.Helper()
 	began := time.Now()
 	failed := make(chan error)
 	builds := map[string]func() error{"iogridd": func() error {
+		if built := os.Getenv("IOGRIDD"); built != "" {
+			return os.Symlink(built, filepath.Join(w.bin, "iogridd"))
+		}
 		// The feature lets it take the stand-ins and the test's certificate.
 		cargo := exec.Command("cargo", "build", "--locked", "--package=iogrid-core", "--bin=iogridd", "--features=stand-in-mac",
 			"--message-format=json-render-diagnostics")
