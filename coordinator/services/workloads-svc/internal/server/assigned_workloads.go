@@ -175,12 +175,13 @@ func assignment(m store.Mac, h dispatcher.Handover) map[string]any {
 		delete(a, "tart_image")
 		delete(a, "xcode_version")
 	case ios != nil:
+		image := cmp.Or(h.Attempt.Image, ios.TartImage)
 		for k, v := range map[string]any{
 			"repo_url":            ios.RepoURL,
 			"git_ref":             ios.GitRef,
 			"build_command":       ios.BuildCommand,
-			"tart_image":          ios.TartImage,
-			"image":               ios.TartImage,
+			"tart_image":          image,
+			"image":               image,
 			"upload_url":          ios.UploadURL,
 			"artifact_guest_path": ios.ArtifactGuestPath,
 			"artifact_bucket":     ios.ArtifactBucket,

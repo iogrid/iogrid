@@ -176,6 +176,48 @@ func TestSubmit_DefaultsXcodeVersion(t *testing.T) {
 	}
 }
 
+// Only who names no version takes what the Mac has, and reads afterwards what that was.
+func TestSubmit_WithoutAVersionTakesWhatTheMacHas(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, c := range []struct {
+		asks, demo, runsWith, want string
+		any                        bool
+	}{
+		{"", "", "26.6", "26.6", true},
+		{" Latest ", "", "26.6", "26.6", true},
+		{"", "", "", xcode.Latest, true}, // a workloads-svc from before
+		{xcode.Latest, "", "26.6", xcode.Latest, false},
+		{"26.6", "", "", "26.6", false},
+		{"", "demo", "26.6", xcode.Latest, false},
+	} {
+		svc, fx := newTestService(t)
+		req := validSubmit()
+		req.XcodeVersion, req.DemoID = c.asks, c.demo
+		b, err := svc.Submit(ctx, "ws-1", "u-1", "free", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := fx.disp.Submissions()[0]
+		if _, image, _ := xcode.Resolve(b.XcodeVersion); sent.TartImage != image {
+			t.Errorf("%q: the image is %s, want %s", c.asks, sent.TartImage, image)
+		}
+		if (sent.AnyOf != nil) != c.any || c.any && (len(sent.AnyOf) != 2 || sent.AnyOf[0].Image != sent.TartImage || sent.AnyOf[1].Version != "26.6") {
+			t.Errorf("%q, demo %q: any of %+v", c.asks, c.demo, sent.AnyOf)
+		}
+		for _, status := range []builds.Status{builds.StatusRunning, builds.StatusSucceeded} {
+			fx.disp.SetState(b.ID, workloadclient.State{Status: string(status), ProviderID: "mac-1", XcodeVersion: c.runsWith, StartedAt: time.Now()})
+			if _, err := svc.UpdateStatus(ctx, b.ID, status, "", "mac-1", 0); err != nil {
+				t.Fatal(err)
+			}
+			got, err := svc.Get(ctx, "ws-1", b.ID)
+			if err != nil || got.XcodeVersion != c.want {
+				t.Errorf("%q, demo %q, %s: %+v, %v; want %s", c.asks, c.demo, status, got, err, c.want)
+			}
+		}
+	}
+}
+
 func TestSubmit_DispatcherRejection(t *testing.T) {
 	t.Parallel()
 	svc, fx := newTestService(t)

@@ -475,11 +475,17 @@ func (h *handlers) endLease(w http.ResponseWriter, r *http.Request) {
 // --- GET /v1/xcode-versions -------------------------------------------------
 
 func (h *handlers) listXcodeVersions(w http.ResponseWriter, _ *http.Request) {
+	forNone := []string{}
+	for _, one := range xcode.ForNone() {
+		forNone = append(forNone, one.Version)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"versions": xcode.Approved(),
 		"default":  xcode.DefaultVersion,
-		// What a build gets that asks for the default.
+		// What a build gets that asks for the default, or another one of any_of: the one that its
+		// Mac has.
 		"resolves_to": xcode.Latest,
+		"any_of":      forNone,
 	})
 }
 

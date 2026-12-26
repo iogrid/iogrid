@@ -1,10 +1,12 @@
 package dispatcher
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -388,6 +390,245 @@ func TestQueue_OnlyMacsThatCan(t *testing.T) {
 				t.Errorf("after the last poll it waits for %q", why)
 			}
 		})
+	}
+}
+
+const (
+	tahoe   = "ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:5"
+	sequoia = "ghcr.io/cirruslabs/macos-sequoia-xcode@sha256:6"
+	anyOf   = store.LabelAnyOf + `=[{"version":"26.5","image":"` + tahoe + `"},{"version":"26.6","image":"` + sequoia + `"}]`
+)
+
+// macWith is a Mac that has these images. It can load no other one, unless it says so.
+func macWith(images ...string) store.Mac {
+	m := newMac("a")
+	m.Images, m.CannotFetch = images, "no space"
+	return m
+}
+
+// A build whose customer names no version runs on every Mac that has one of the images for it, and the Mac is told of that image and of its
+// version, for it ends a build whose two do not go together. A build that names its version waits for just that one.
+func TestAnyOf_EachMacGetsAnImageThatItHas(t *testing.T) {
+	loads := func(m store.Mac) store.Mac { m.CannotFetch = ""; return m }
+	cannotStart := func(m store.Mac, images ...string) store.Mac { m.CannotStart = images; return m }
+	for _, c := range []struct {
+		name           string
+		macOS          uint32
+		mac            store.Mac
+		image, version string // with which a build runs that names none
+		waits          fit    // the same if it runs nowhere
+		named          fit    // what a build with 26.5 waits for
+	}{
+		{"an older macOS", 15, macWith(sequoia), sequoia, "26.6", 0, oldMacOS},
+		{"the newest one", 26, macWith(tahoe), tahoe, "26.5", 0, fits},
+		{"both", 26, macWith(sequoia, tahoe), tahoe, "26.5", 0, fits},
+		{"only the other one", 26, macWith(sequoia), sequoia, "26.6", 0, noRoom},
+		{"it has one and could load the other", 26, loads(macWith(sequoia)), sequoia, "26.6", 0, fits},
+		{"it could load either", 26, loads(macWith()), tahoe, "26.5", 0, fits},
+		{"an older macOS that could load it", 15, loads(macWith()), sequoia, "26.6", 0, oldMacOS},
+		{"one does not start", 26, cannotStart(macWith(sequoia, tahoe), tahoe), sequoia, "26.6", 0, cannotBuild},
+		{"the macOS is not known", 0, macWith(sequoia), sequoia, "26.6", 0, noRoom},
+		{"none starts", 26, cannotStart(macWith(sequoia, tahoe), tahoe, sequoia), "", "", cannotBuild, cannotBuild},
+		{"none of them", 15, macWith("another"), "", "", noRoom, oldMacOS},
+		{"an image that is too new for it", 15, macWith(tahoe), "", "", noRoom, oldMacOS},
+		{"a macOS too old for all", 14, macWith(sequoia, tahoe), "", "", oldMacOS, oldMacOS},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			if err := e.st.SetMacOS(bg, "a", c.macOS); err != nil {
+				t.Fatal(err)
+			}
+			named := e.submitWith(d, tahoe)
+			e.poll(d, cannotStart(macWith(), tahoe, sequoia)) // it is there, and takes nothing yet
+			if got := e.poll(d, c.mac); (len(got) == 1) != (c.named == fits) {
+				t.Fatalf("a build that names 26.5: %+v", got)
+			} else if len(got) == 1 {
+				if got[0].Attempt.Image != tahoe || got[0].Job["xcode_version"] != nil {
+					t.Errorf("a build that names 26.5 gets %q, %s", got[0].Attempt.Image, got[0].Job)
+				}
+				e.report(d, got[0].Attempt, store.StatusRunning)
+				e.report(d, got[0].Attempt, store.StatusSucceeded)
+			} else if _, why, _ := d.Waiting(bg, named); why != waitingForIOS[c.named] {
+				t.Errorf("a build that names 26.5 waits: %q, want %q", why, waitingForIOS[c.named])
+			}
+			w := e.submitWith(d, tahoe, anyOf)
+			for again := range 2 { // the answer may have been lost: then it is the same one
+				got := e.poll(d, c.mac)
+				if c.image == "" {
+					if _, why, _ := d.Waiting(bg, w); len(got) != 0 || why != waitingForIOS[c.waits] {
+						t.Errorf("%d handed over, waits: %q, want %q", len(got), why, waitingForIOS[c.waits])
+					}
+					return
+				}
+				if len(got) != 1 || got[0].Build.ID != w.ID || got[0].Attempt.Image != c.image || string(got[0].Job["xcode_version"]) != `"`+c.version+`"` {
+					t.Fatalf("answer %d: %+v, want %s with %s", again, got, c.image, c.version)
+				}
+				c.mac = macWith(sequoia, tahoe) // meanwhile it has more
+			}
+		})
+	}
+}
+
+// Given back by one Mac, the build runs with the image of the next one. And only the image with which a Mac could not begin has to rest there.
+func TestAnyOf_AnotherMacAnotherImage(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	mac := func(id string, images ...string) store.Mac {
+		m := macWith(images...)
+		m.ProviderID = id
+		return m
+	}
+	one := func(m store.Mac, image string) *store.Assignment {
+		t.Helper()
+		got := e.poll(d, m)
+		if len(got) != 1 || got[0].Attempt.Image != image {
+			t.Fatalf("%s gets %+v, want %s", m.ProviderID, got, image)
+		}
+		return got[0].Attempt
+	}
+	for range restAfter {
+		e.submitWith(d, tahoe, anyOf)
+		e.elapsed += time.Second
+		e.giveBack(d, one(mac("both", tahoe, sequoia), tahoe), true)
+		e.elapsed += time.Second
+		a := one(mac("older", sequoia), sequoia)
+		e.report(d, a, store.StatusRunning)
+		e.report(d, a, store.StatusSucceeded)
+		e.elapsed += time.Second
+	}
+	e.submitWith(d, tahoe, anyOf)
+	a := one(mac("both", tahoe, sequoia), sequoia)
+	e.report(d, a, store.StatusRunning)
+	e.report(d, a, store.StatusSucceeded)
+	e.submitWith(d, tahoe)
+	if got := e.poll(d, mac("both", tahoe, sequoia)); len(got) != 0 {
+		t.Errorf("the image that does not start there is given again: %+v", got)
+	}
+}
+
+func before017(m store.Mac) store.Mac { m.OffDone = -1; return m }
+
+// Out of a machine with an image of macOS 15 a program from before 0.1.7 could lose the end of a long answer. It gets no such order until
+// its owner has updated it, and any other as before.
+func TestAnyOf_NotForAProgramFromBefore017(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	for id, macOS := range map[string]uint32{"a": 15, "b": 26} {
+		if err := e.st.SetMacOS(bg, id, macOS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := e.submitWith(d, tahoe, anyOf)
+	if got := e.poll(d, before017(macWith(sequoia))); len(got) != 0 {
+		t.Fatalf("the old program got an order: %+v", got)
+	}
+	both := before017(macWith(sequoia, tahoe))
+	both.ProviderID = "b"
+	if got := e.poll(d, both); len(got) != 1 || got[0].Attempt.Image != tahoe {
+		t.Fatalf("on macOS 26 it takes the other image: %+v", got)
+	}
+	if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil {
+		t.Fatal(err)
+	}
+	e.submitWith(d, tahoe, anyOf)
+	if got := e.poll(d, macWith(sequoia)); len(got) != 1 || got[0].Attempt.Image != sequoia {
+		t.Fatalf("after the update: %+v", got)
+	}
+}
+
+// A Mac that says it is ready and for which nothing can come: its owner reads why, and we do, once a day.
+func TestNoOrderFor(t *testing.T) {
+	cannotStart := func(m store.Mac, images ...string) store.Mac { m.CannotStart = images; return m }
+	for _, c := range []struct {
+		name    string
+		macOS   uint32
+		mac     store.Mac
+		orders  []string // their labels, one each
+		because fit      // noMac: an order can come
+	}{
+		{"what it has is asked for", 15, macWith(sequoia), []string{anyOf}, noMac},
+		{"everybody names the other version", 15, macWith(sequoia), []string{""}, oldMacOS},
+		{"one of two kinds is for it", 15, macWith(sequoia), []string{"", anyOf}, noMac},
+		{"nobody asks for what it has", 26, macWith("another"), []string{"", anyOf}, noRoom},
+		{"it can load another one", 26, func() store.Mac { m := macWith("another"); m.CannotFetch = ""; return m }(), []string{""}, noMac},
+		{"its only image does not start", 15, cannotStart(macWith(sequoia), sequoia), []string{anyOf}, cannotBuild},
+		{"one of two does not start", 26, cannotStart(macWith(sequoia, tahoe), sequoia), []string{anyOf}, noMac},
+		{"one does not start and the other is not there", 26, cannotStart(macWith(tahoe), tahoe), []string{anyOf}, cannotBuild},
+		{"an Android order is not for it", 26, macWith("another"), []string{"android", ""}, noRoom},
+		{"both platforms, and an image for neither", 26, func() store.Mac {
+			m := macWith("another")
+			m.Platforms, m.SaysMemory, m.MemoryMiB = []string{store.PlatformIOS, store.PlatformAndroid}, true, 1<<16
+			return m
+		}(), []string{"android", ""}, noRoom},
+		{"an old program", 26, func() store.Mac { m := macWith(tahoe); m.Protocol = 1; return m }(), []string{""}, oldProgram},
+		{"a program from before 0.1.7 on macOS 15", 15, before017(macWith(sequoia)), []string{anyOf}, oldProgram},
+		{"a program from before 0.1.7 on macOS 26", 26, before017(macWith(sequoia, tahoe)), []string{anyOf}, noMac},
+		{"it has no memory free", 26, func() store.Mac { m := macWith(tahoe); m.SaysMemory, m.MemoryMiB = true, 1; return m }(), []string{""}, noMac},
+		{"it takes no builds for the iPhone", 26, func() store.Mac { m := macWith("another"); m.Platforms = []string{}; return m }(), []string{""}, noMac},
+		{"it says it itself", 15, func() store.Mac { m := macWith("another"); m.CannotBuild = "no space"; return m }(), []string{anyOf}, noMac},
+		{"nobody has ordered anything", 15, macWith("another"), nil, noMac},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			var log strings.Builder
+			d.Log = slog.New(slog.NewTextHandler(&log, nil))
+			if err := e.st.SetMacOS(bg, "a", c.macOS); err != nil {
+				t.Fatal(err)
+			}
+			for _, label := range c.orders {
+				if label == "android" {
+					e.android(d, 1024, nil)
+					continue
+				}
+				w := e.submitWith(d, tahoe, cmp.Or(label, "x=y"))
+				if err := e.st.CancelWorkload(bg, w.ID, "customer"); err != nil { // what is over counts too
+					t.Fatal(err)
+				}
+			}
+			says := func(lines int) {
+				t.Helper()
+				e.poll(d, c.mac)
+				e.sweep(d)
+				if got := strings.Count(log.String(), "can get none"); got != lines {
+					t.Errorf("%d lines, want %d: %s", got, lines, log.String())
+				}
+			}
+			once := 0
+			if c.because != noMac {
+				once = 1
+			}
+			says(once)
+			macs, err := d.Store.Macs(bg, d.now().Add(-time.Minute))
+			if err != nil || len(macs) != 1 {
+				t.Fatal(macs, err)
+			}
+			if why, err := d.NoOrderFor(bg, macs[0]); err != nil || why != noOrder[c.because] {
+				t.Errorf("%q, %v; want %q", why, err, noOrder[c.because])
+			}
+			e.elapsed += saidAgain - time.Minute
+			says(once)
+			e.elapsed += time.Minute
+			says(2 * once)
+			e.elapsed += saidAgain
+			e.sweep(d)
+			if got := strings.Count(log.String(), "can get none"); got != 2*once {
+				t.Errorf("%d lines about a Mac that has gone", got)
+			}
+			e.elapsed += askedWithin // orders of long ago say nothing
+			says(2 * once)
+		})
+	}
+}
+
+// Whatever stands in the label, the image that the build names is there.
+func TestAnyOf_AStrangeLabel(t *testing.T) {
+	for _, label := range []string{"", "x", "[]", "{}", "null", `[1]`} {
+		w := &store.Workload{Type: store.TypeIOSBuild, IOSBuild: &store.IOSBuildSpec{TartImage: tahoe}, Labels: map[string]string{store.LabelAnyOf: label}}
+		if got := w.AnyOf(); len(got) != 1 || got[0] != (store.AnyOf{Image: tahoe}) {
+			t.Errorf("%q: %+v", label, got)
+		}
 	}
 }
 

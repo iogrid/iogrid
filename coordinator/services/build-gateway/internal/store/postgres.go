@@ -92,6 +92,7 @@ type persistedJob struct {
 	Measured               *builds.Measured    `json:"measured,omitempty"`
 	HasSecrets             bool                `json:"has_secrets,omitempty"`
 	NeedsVM                bool                `json:"needs_vm,omitempty"`
+	AnyXcode               bool                `json:"any_xcode,omitempty"`
 	DemoID                 string              `json:"demo_id,omitempty"`
 	KeepUntil              *time.Time          `json:"keep_until,omitempty"`
 	StoreFailed            map[string]string   `json:"store_failed,omitempty"`
@@ -119,7 +120,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		SourceSeenAt: j.SourceSeenAt, QueuedAt: j.QueuedAt, TimeoutSecs: j.TimeoutSecs,
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt, Nonce: j.Nonce,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote, Statement: j.Statement,
-		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
+		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, AnyXcode: j.AnyXcode, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt,
 		ArtifactPathsOnFailure: j.ArtifactPathsOnFailure, Failure: j.Failure, Measured: j.Measured,
 	}
 	for _, a := range j.Artifacts {
@@ -137,7 +138,7 @@ func (p *persistedJob) toJob() builds.Job {
 		SourceSeenAt: p.SourceSeenAt, QueuedAt: p.QueuedAt, TimeoutSecs: p.TimeoutSecs,
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt, Nonce: p.Nonce,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote, Statement: p.Statement,
-		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
+		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, AnyXcode: p.AnyXcode, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt,
 		ArtifactPathsOnFailure: p.ArtifactPathsOnFailure, Failure: p.Failure, Measured: p.Measured,
 	}
 	for _, a := range p.Artifacts {

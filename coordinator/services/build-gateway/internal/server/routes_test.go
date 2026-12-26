@@ -437,6 +437,9 @@ func TestXcodeVersions_Endpoint(t *testing.T) {
 	if got["default"] != "latest" {
 		t.Fatalf("expected default=latest, got %v", got["default"])
 	}
+	if one, ok := got["any_of"].([]any); !ok || len(one) < 2 || one[0] != got["resolves_to"] {
+		t.Errorf("any_of = %v, want %v and more", got["any_of"], got["resolves_to"])
+	}
 }
 
 func TestStub_BackwardsCompatMountStill(t *testing.T) {

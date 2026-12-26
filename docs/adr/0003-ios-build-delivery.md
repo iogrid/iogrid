@@ -134,7 +134,7 @@ Each assignment has these fields besides the old ones:
 | `artifact_paths` | patterns of the results, already resolved. Empty: nothing is returned |
 | `artifact_paths_on_failure` | patterns of the files for the case that the command fails (section 4). Left out if there are none |
 | `timeout_secs` | limit from `running` to the final status; the Mac ends the build then |
-| `xcode_version` | the version, never `latest`. The image is in `tart_image`, as before. If that has another version, the Mac ends the build as `failed` |
+| `xcode_version` | the version, never `latest`: for a build that names none that of the image which this Mac has. The image is in `tart_image`, as before. If that has another version, the Mac ends the build as `failed` |
 | `native_allowed` | whether the build may run without a VM: only if the owner of this Mac submitted it. The trust mark changes nothing about that. A Mac with `runner=native` gets no others, and none with a signing certificate |
 
 An assignment comes again with every poll until the Mac has reported on it.
