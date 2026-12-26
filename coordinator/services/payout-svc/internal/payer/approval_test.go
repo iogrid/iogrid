@@ -70,6 +70,34 @@ func TestAWalletThatPingHasProven(t *testing.T) {
 	}
 }
 
+func TestWhatACustomerSends(t *testing.T) {
+	no := verdict{wrong: "it is not what left the balance"}
+	for name, c := range map[string]struct {
+		change func(*approval)
+		want   verdict
+	}{
+		"as the ledger writes it": {func(*approval) {}, verdict{}},
+		"it did not leave":        {func(a *approval) { a.sent.gone = 0 }, no},
+		"less left":               {func(a *approval) { a.sent.gone-- }, no},
+		"more left":               {func(a *approval) { a.sent.gone++ }, no},
+		"he said less":            {func(a *approval) { a.sent.amount-- }, no},
+		"the payout is more":      {func(a *approval) { a.amount++ }, no},
+		"nothing":                 {func(a *approval) { a.amount, a.sent.amount, a.sent.gone = 0, 0, 0 }, no},
+		"builds beside it":        {func(a *approval) { a.builds = good(t).builds }, no},
+		"frozen":                  {func(a *approval) { a.sent.frozen = true }, verdict{back: "your credit was frozen"}},
+		"stopped":                 {func(a *approval) { a.stopped = true }, verdict{back: "your payouts were stopped"}},
+		"another wallet since":    {func(a *approval) { a.now.address = good(t).wallet }, verdict{back: "you changed your wallet"}},
+		"no proof for the wallet": {func(a *approval) { a.now.signature = good(t).now.signature }, verdict{wrong: "its owner did not sign for the wallet"}},
+	} {
+		a := throughPing(t)
+		a.builds, a.sent = nil, &sent{amount: a.amount, gone: a.amount}
+		c.change(&a)
+		if got := a.check(site); got != c.want {
+			t.Errorf("%s: it says %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
 func TestAnApprovalIsReadAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(*approval)

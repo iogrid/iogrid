@@ -480,6 +480,8 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
 | Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
+| Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
+| Who may type in what Google and Apple gave us | `IOGRID_SIGN_IN_SETUP_BY` | `web` | The user id of one person. Without it there is no such page ([below](#sign-in-with-google-and-apple)). |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
 | Service accounts that are not called like their service | `IOGRID_WORKLOAD_ACCOUNTS` | the five that check who calls: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc` | `web=shop-web admin=shop-admin`, all in the namespace of the receiver. Not needed with `infra/k8s`; the chart fills it in. |
 | Folder with the pod's own account | `IOGRID_KUBERNETES_DIR` | the same five | Default `/var/run/secrets/kubernetes.io/serviceaccount`, where Kubernetes puts `ca.crt`, `token` and `namespace`. |
@@ -522,7 +524,7 @@ Every secret can come from a mounted file instead of an environment variable. Th
 |---|---|
 | `password` in `DATABASE_BINDING_DIR` | Yes: every new connection reads it. Open connections stay open. |
 | `NATS_CREDENTIALS_FILE` with a credentials file | Yes: every new connection reads it, and a refused one is tried again until the file has arrived. |
-| The two files of Ping | Yes: read at each use. |
+| The two files of Ping, and those of Google and Apple | Yes: read at each use. |
 | Everything else, also a NATS password, the Valkey password and the other files of the database folder | No: read once at the start. Restart the workload. |
 
 ### The database and the mail server of web and admin
@@ -555,6 +557,79 @@ Every secret can come from a mounted file instead of an environment variable. Th
 - **Without a mail server** (`EMAIL_SERVER_HOST` is not set) the page has no field for a link by email. At `web` it has one for a [code](#sign-in-codes) where there are codes.
 - **Closed website.** With `IOGRID_PRIVATE_BETA=true` only an [invited](#closed-website) address signs in, also on this way.
 - **When it does not work** the page says that the sign-in did not work, after about 10 seconds when the issuer does not answer. The reason is in the log of the app, in the line with `[auth][error]`, with the issuer's own word for it, for example `invalid_scope` when the client has no scope `email`: never a token, a name or an address of a person.
+
+### Sign-in with Google and Apple
+
+`web` shows "Continue with Google" and "Continue with Apple", each while everything it needs is stored, and without a restart. None, or one that is not complete, means no button and nothing else. There are two ways to store it.
+
+**1. The person who has it types it in.** Nobody else has it in his hands, and it needs one setting of `web`, his user id:
+
+```bash
+kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -Atc "SELECT DISTINCT user_id FROM identifiers WHERE verified AND email = '<his address>'"
+kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY=<his user id>     # restarts web
+```
+
+He signs in with a code or a link and opens `https://<website host>/account/sign-in-keys`. The page takes two values for Google, and the file and three names for Apple. It says what is wrong with them, and never shows one again.
+
+- **Who.** For everybody else there is no such page (404), and for him too as soon as both are stored. It takes something only in the first five minutes after a sign-in with a mail.
+- **Where.** In the table `sign_in_key` of the website's own database, which takes these two rows and no others. They are sealed with a key that is made from `AUTH_SECRET`: a copy of the database alone opens nothing. With another `AUTH_SECRET` they cannot be read, the log of `web` says so, and he types them in again.
+- **A database user that may not create tables.** Then the page always says "try again in a few minutes", and the log of `web` has the reason. An operator makes the table before: `CREATE TABLE sign_in_key (name TEXT PRIMARY KEY CHECK (name IN ('google', 'apple')), sealed TEXT NOT NULL, stored_at TIMESTAMPTZ NOT NULL DEFAULT now())`, and gives that user SELECT, INSERT and UPDATE on it.
+- **Something was wrong with it.** Until both are stored he can type one in again. After that: `DELETE FROM sign_in_key WHERE name = 'apple'` (or `'google'`) in that database. Its button is gone within a minute, and the page is there again.
+- **Afterwards** take the setting away: `kubectl -n iogrid set env deploy/web IOGRID_SIGN_IN_SETUP_BY-`. What is stored stays.
+
+**2. An operator stores it as Secrets**, one for each. `web` sees them as files, and they come before what was typed in.
+
+| Secret | Its keys | Where they come from |
+|---|---|---|
+| `iogrid-google-sign-in` | `google-client-id`, `google-client-secret` | [Google Auth Platform](https://console.cloud.google.com/auth/clients), Clients: a client for a web application with the return address `https://<website host>/api/auth/callback/google`. Its JSON file can be downloaded once, when it is made. |
+| `iogrid-apple-sign-in` | `apple-services-id`, `apple-team-id`, `apple-key-id`, `apple-key.p8` | [Apple Developer](https://developer.apple.com/account/resources), Identifiers and Keys: a Services ID with the domain `<website host>` and the return address `https://<website host>/api/auth/callback/apple`, grouped with the App ID of the iPhone app, and a key for Sign in with Apple. Its file `AuthKey_<key id>.p8` can be downloaded once. |
+
+Where the two files are and `kubectl` works. Nothing is shown, and no secret stands on a command line:
+
+```bash
+umask 077
+jq -j .web.client_id     client_secret_*.json > google-client-id
+jq -j .web.client_secret client_secret_*.json > google-client-secret
+kubectl -n iogrid create secret generic iogrid-google-sign-in --from-file=google-client-id --from-file=google-client-secret
+
+key=$(ls AuthKey_*.p8); id=${key#AuthKey_}                     # one file; its name has the key id
+kubectl -n iogrid create secret generic iogrid-apple-sign-in --from-file=apple-key.p8="$key" \
+  --from-literal=apple-key-id="${id%.p8}" --from-literal=apple-team-id=<10 characters> --from-literal=apple-services-id=<identifier>
+
+shred -u google-client-id google-client-secret client_secret_*.json "$key"
+```
+
+The proof, after a minute or two: `kubectl -n iogrid exec deploy/web -- ls /var/run/secrets/iogrid-sign-in` names six files, the page `/account` has both buttons, and somebody signs in with each. A new client at Google can take from five minutes to a few hours.
+
+**On an installation that already runs**, once, before the keys: the image reroll brings no volume and no policy. On both ways the policy of `web` with its way out on 443, as [section 6](#6-network-policies-one-at-a-time) says. On the second one also the volume, which restarts `web` one time:
+
+```bash
+yq '.spec.template.spec as $p | {"spec": {"template": {"spec": {
+    "containers": [{"name": "web", "volumeMounts": [$p.containers[0].volumeMounts[] | select(.name == "sign-in")]}],
+    "volumes": [$p.volumes[] | select(.name == "sign-in")]}}}}' infra/k8s/base/web/deployment.yaml > /dev/shm/sign-in.yaml
+kubectl -n iogrid patch deploy/web --patch-file /dev/shm/sign-in.yaml && kubectl -n iogrid rollout status deploy/web
+```
+
+- **Who somebody is.** The number that Google or Apple has for the person (`sub`), not the address, which may change. Somebody new with an address that Google or Apple calls verified gets the user who has already proven that address here. A second account of the same provider with an address of the first is refused: the page says to use another way.
+- **Which accounts at Google.** Those whose mailbox Google runs: gmail.com, googlemail.com, or a company's (`hd` in the token). Of any other address Google knows who had it on the day the account was made, so the page asks that person to sign in with a mail ([ADR 0010](adr/0010-invited-only.md#whose-address-it-is-at-google-and-apple)).
+- **An account that somebody removes** on `/account/identifiers` stays removed: the next sign-in with it is refused, on the website and in the iPhone app. He cannot take that back himself. When he asks for it, in the database `identity`: `DELETE FROM removed_sign_ins WHERE user_id = '…'`, and then he signs in with it once.
+- **The wallet for the earnings** can be changed in the first five minutes after a sign-in with a code or a link, not after one with Google or Apple. The page says so and offers it.
+- **Closed website.** Only an [invited](#closed-website) address signs in, also here.
+- **"Hide My Email".** Apple then gives us an address at `privaterelay.appleid.com`. While ioGrid is closed the page asks for the invited address instead. When it is open such a person has an account, but our mails reach nobody there until the address that we send from is registered: Apple Developer, Services, Sign in with Apple for Email Communication.
+- **The key of Apple** is not sent anywhere. `web` signs a password with it that is good for five minutes, for each sign-in. Another key: make a second one at Apple, store it in the place of the first, sign in once, then revoke the first.
+- **When it does not work** the page says so, after about 10 seconds when nobody answers. The reason is in the log of `web`, in the line with `[auth][error]`: `invalid_client` = the key, the key id, the team id or the Services ID do not belong together, `signature verification failed` = the token was not signed by them, a `TimeoutError` = the way out on 443 is closed. Never a token, a name or an address of a person.
+- **The way back:** `kubectl -n iogrid delete secret iogrid-apple-sign-in` (or `iogrid-google-sign-in`), or the row in `sign_in_key` when it was typed in. The button is gone within a minute or two; who is signed in stays so, and gets back in with a code or a link at the same address. Only who hides his address at Apple does not get in again before the button is back.
+- **The way back to an older image of `identity-svc`** needs one step before it. That one does not know Apple, so it would make a second user for everybody who has only that. Take what is stored for Apple away, then give each of them a row that it knows, and only then the image. It may run twice, and nothing has to be undone when the newer image comes back:
+
+  ```bash
+  kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "
+  INSERT INTO identifiers (user_id, kind, email, verified)
+  SELECT user_id, 'magic_link', email, true FROM identifiers
+  WHERE kind = 'apple' AND verified AND email IS NOT NULL
+  ON CONFLICT DO NOTHING"
+  ```
+
+  The table `removed_sign_ins` stays, but the older one does not read it: an account at Google that somebody had removed joins him again when it is used.
 
 ### Sign-in codes
 
@@ -591,7 +666,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google it is the address of the Google account. A wallet alone cannot sign in while ioGrid is closed.
+- **Which address.** The one with which the person signs in, exactly: `name+x@example.org` is another one than `name@example.org`; capitals make no difference. With Google and Apple it is the address that they give us. Who chooses "Hide My Email" at Apple has another one there, that nobody has invited: the page tells him to sign in with the address of his invitation. A wallet alone cannot sign in while ioGrid is closed.
 - **What a removal does not end:** API keys, paired Macs, phones that run, and the links to them (each can start a new phone). So freeze her workspace in the console ([Credit](#8-credit-for-ios-builds-and-alarms)) at once: no new build, no new phone from her links, and those that run end within about 5 minutes. A token of the API is good for 15 minutes more. After them revoke her keys, in the database of `billing-svc`: `UPDATE api_key SET revoked_at = now() WHERE workspace_id = '…' AND revoked_at IS NULL`.
 - **Who is added again** is signed in again in every browser that was signed in as that address in the last 30 days.
 - **A person says that no link comes.** The page tells everybody the same. Look at `invited list` first, then at the 3 mails an hour for one address, then at the mail server. When she reads that too many links were asked for, it is the 30 questions an hour from one internet address: a [ready link](#closed-website) does not wait for them.
@@ -692,7 +767,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
   | [.. | strings | scan("[\\w-]+\\.iogrid(?:\\.svc[\\w.]*)?(?::\\d+)?(?![\\w.-])")] | unique[] | "\($o) \(.)"'
 ```
 
-Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` or `web` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
+Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
 **The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
@@ -1668,6 +1743,10 @@ Each step can stay as it is for as long as you like. Nothing is sent before the 
 
 **A Ping wallet.** `IOGRID_PING_CONNECT` in `billing-svc-config` is the link that opens Ping, up to its question mark (`cash://connect`). With it, Earnings and Billing offer "Connect my Ping wallet"; empty, they do not, and wallets that are connected stay so. A change needs a restart of `billing-svc`. Ping sends its proofs to `https://<our API>/api/v1/wallet-proofs`. A person writes that Ping says "That didn't work": the host of `WEB_BASE_URL` has to be the one that Ping writes into its text.
 
+**A customer sends GRID to his wallet** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)). It is offered wherever `IOGRID_PAYOUTS` is `devnet` and the person has a wallet that has stood its wait, and it goes out through `payout-svc` like the payout of an owner: the same limits, alarms and stops hold. All sends together take at most half of the limit for all and half of the fees of a day, so there is always something left for the owners. Tokens bought in the last `IOGRID_SEND_AGE` wait. To stop it for one workspace, freeze it ([section 8](#8-credit-for-ios-builds-and-alarms)); for one person, stop his payouts (10.3): what is not signed yet comes back to the balance at once. What he sent: `sql "SELECT s.id, s.amount, p.created_at, p.paid_at, p.returned_at, p.return_reason, p.signature FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE s.workspace_id = '<workspace>'"`.
+
+**The way back** to releases that know no sends goes in this order, else nobody is paid, the owners neither: the website; `gateway-bff`, and nobody can send any more; then wait until nothing is on its way, `sql "SELECT count(*) FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id WHERE p.paid_at IS NULL AND p.returned_at IS NULL"` answers `0`; `payout-svc`; `billing-svc` last. At its start `billing-svc` gives `payout-svc` its rights in the database, and one from before gives it none for `wallet_send`: a `payout-svc` that knows sends then fails at every payout with `permission denied`, until `billing-svc` is the newer one again or `payout-svc` the older one. A `payout-svc` from before lets a send that is still open wait, with an alarm. The older `billing-svc` raises an alarm about the books for each send that it finds. Migration 0021 stays.
+
 ### 10.2 Alarms
 
 They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-and-alarms)). `payout-svc` raises each one again on the next day while the reason lasts. While it raises one that begins with "Nothing goes out", no payout is lost: they wait.
@@ -1685,6 +1764,7 @@ They stand on the first page of `admin` ([section 8](#8-credit-for-ios-builds-an
 | No round of the payouts has gone well for … | The alarm holds the last error: mostly the node or the database does not answer |
 | The paying wallet runs low on SOL, or on GRID · … has too little for a payout | Fill it. The payouts wait and go on by themselves |
 | The fees of today are used up · payout-svc has sent as much today as it may | The rest goes tomorrow. Look first whether so many payouts are right |
+| What customers send has used up its half of the fees of today | Mostly many wallets that got GRID for the first time. What else customers send goes tomorrow, the owners are still paid. Look whether so many are right |
 | A payout is larger than payout-svc may send in a day | `IOGRID_PAYOUT_OWNER_PER_DAY` of `billing-svc` is higher than the one of `payout-svc`. Both are set on purpose: the lower one counts |
 | A payout was approved that is not right, and it is not sent | The alarm says what is wrong. "Its owner did not sign for the wallet": is `WEB_BASE_URL` the same in `billing-svc-config` and in the manifest of `payout-svc`, and what it was when he signed? Anything else is a row of `owner_payout` that `billing-svc` does not write. Take it for a break-in until you know better |
 | The chain would refuse a payout, and it came back to its owner | His wallet cannot take the token now, for example because he closed or froze its account. His page says so, and the amount is payable again |
@@ -1721,6 +1801,25 @@ The books went back and the chain did not. Payouts of the lost time look unpaid,
      SELECT '<owner>', '<day>', '<wallet>', sum(amount), 'devnet' FROM builds RETURNING id
    )
    INSERT INTO owner_payout_item (payout_id, build_id, part, amount) SELECT p.id, build_id, part, builds.amount FROM p, builds;
+   SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
+    WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
+   COMMIT;
+   ```
+   **What a customer sent from his balance** ([ADR 0004, section 9](./adr/0004-paying-for-builds.md#9-sending-to-a-wallet)) looks the same on the chain, and after the restore he has it in his balance a second time. It is a send when the owner of the wallet has no earnings, or when too little was payable for the amount; when it can be both, ask him. `<workspace>` is the one that he sent from. **First enter what was bought in the lost time** ([8.1](#81-money-that-came-to-our-wallet), [8.2](#82-buying-credit-through-ping)): then the balance mostly has what he sent. Has it less, because he has spent it since, the balance goes below zero by what is missing, as when a payment is given back, and the workspace gets no new build until it is filled again. The lines count that in `taken_back`, for the database allows no other balance below zero.
+   ```sql
+   BEGIN;
+   WITH p AS (
+     INSERT INTO owner_payout (owner_user_id, wallet, amount, network)
+     VALUES ('<owner>', '<wallet>', <amount>, 'devnet') RETURNING id
+   ), a AS (
+     UPDATE credit_account SET available = available - <amount>, taken_back = greatest(taken_back, <amount> - available), updated_at = now()
+      WHERE workspace_id = '<workspace>' RETURNING workspace_id
+   ), s AS (
+     INSERT INTO wallet_send (id, workspace_id, payout_id, amount)
+     SELECT gen_random_uuid(), workspace_id, p.id, <amount> FROM p, a RETURNING id, workspace_id
+   )
+   INSERT INTO credit_entry (workspace_id, kind, reference, available, reserved, who, why)
+   SELECT workspace_id, 'send', id::text, -<amount>, 0, '<your name>', 'lost in a restore' FROM s;
    SELECT payout_seen('<transaction>', id, '<your name>') FROM owner_payout
     WHERE owner_user_id = '<owner>' AND paid_at IS NULL AND returned_at IS NULL;
    COMMIT;

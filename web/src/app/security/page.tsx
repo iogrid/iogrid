@@ -31,7 +31,7 @@ const WHAT_WE_DO = [
   },
   {
     h: "Your account",
-    body: "You sign in through your mail address, so there is no password to steal. You see where you are signed in and can end each of these sessions. The wallet that gets your $GRID can be changed only in the first five minutes after a sign-in.",
+    body: "You sign in through your mail address, so there is no password to steal. You see where you are signed in and can end each of these sessions. The wallet that gets your $GRID can be changed only in the first five minutes after a sign-in with a mail from us.",
   },
   {
     h: "Our services",

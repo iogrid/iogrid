@@ -8,7 +8,9 @@ DO $$ BEGIN
     END IF;
     EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %1$I FROM payout_user; GRANT USAGE ON SCHEMA %1$I TO payout_user', current_schema());
     GRANT SELECT ON owner_payout, owner_payout_item, owner_payout_stop, earning,
-                    payout_wallet_now, payout_attempt, payout_known, payout_look TO payout_user;
+                    payout_wallet_now, payout_attempt, payout_known, payout_look, wallet_send TO payout_user;
+    GRANT SELECT (workspace_id, kind, reference, available) ON credit_entry TO payout_user;
+    GRANT SELECT (workspace_id, frozen_at) ON credit_account TO payout_user;
     GRANT SELECT (build_id, price, charged_minutes, earned_minutes) ON credit_hold TO payout_user;
     GRANT INSERT ON payout_attempt TO payout_user;
     GRANT UPDATE (sent_at, missed_at, ended_at, outcome, why) ON payout_attempt TO payout_user;

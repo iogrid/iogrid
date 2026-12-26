@@ -2,7 +2,10 @@
 
 import * as React from "react";
 
+import { WALLET } from "@/components/wallet/ping-wallet";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import type { OwnerWallet } from "@/lib/types";
+import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace } from "@/lib/use-workspace";
 import { Balance, pricePerMinute, total, useBalance } from "./balance";
 import { BuyTokens } from "./buy-tokens";
@@ -34,6 +37,7 @@ function Tokens({ workspace }: { workspace: string }) {
   const moved = topups.map((t) => `${t.added}-${t.taken_back}`).join();
   const read = useBalance(workspace, moved);
   const { balance } = read;
+  const wallet = useFresh<OwnerWallet>(WALLET);
 
   // He is busy with his newest order, and with no older one: what became of that is in the list.
   const newest = topups[0];
@@ -76,11 +80,18 @@ function Tokens({ workspace }: { workspace: string }) {
           again();
         }}
       />
-      <Wallet />
+      <Wallet
+        mine={wallet.value}
+        set={wallet.set}
+        workspace={workspace}
+        available={balance?.books.available}
+        moved={read.again}
+      />
       <History
         workspace={workspace}
         topups={topups}
         lines={balance?.books.lines ?? []}
+        network={wallet.value?.network}
         runs={balance?.now?.runs}
         shown={current?.id}
         changed={changed}

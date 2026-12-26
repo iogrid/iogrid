@@ -54,6 +54,8 @@ connections:
   - {from: web, to: iogrid-pg, port: 5432, at: "web/src/db/client.ts"}
   # The operator names the mail server, which may run in the same cluster.
   - {from: web, to: anywhere, port: 587, at: "web/src/lib/link-mail.ts"}
+  # Google and Apple, when somebody signs in with them. Both have many addresses.
+  - {from: web, to: internet, port: 443, at: "web/src/lib/google-apple.ts"}
 
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
   # Before each mail with a sign-in link: without it none leaves.

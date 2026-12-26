@@ -69,7 +69,7 @@ const ServiceUserRolesHeader = "X-Iogrid-User-Roles"
 // Optional — used for logging / audit, not authorisation.
 const ServiceUserEmailHeader = "X-Iogrid-User-Email"
 
-// ServiceSignedInHeader says when the person signed in on the website (RFC 3339). It is
+// ServiceSignedInHeader says when the person signed in on the website with a mail (RFC 3339). It is
 // believed only next to the service token, like the headers above.
 const ServiceSignedInHeader = "X-Iogrid-Signed-In-At"
 
@@ -89,7 +89,8 @@ type Claims struct {
 	Roles        []string `json:"roles,omitempty"`
 	StepUp       bool     `json:"step_up,omitempty"`
 
-	// SignedInAt is from the website's session, never from a token; zero when it is not known.
+	// SignedInAt is from the website's session, never from a token; zero when it is not known, or
+	// when it was not with a mail: Google and Apple sign in whoever sits at a browser of the person.
 	SignedInAt time.Time `json:"-"`
 }
 

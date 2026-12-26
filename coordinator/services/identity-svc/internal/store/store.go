@@ -522,7 +522,8 @@ func (s *Store) ListIdentifiersForUserByKind(ctx context.Context, q Querier, use
 // RemoveIdentifier takes an identifier from a user, but not the last verified
 // one: nobody could sign in to the account any more, and its address may belong
 // to somebody else later. tx has to be serializable (WithTx), so that two calls
-// at the same time do not remove the last two.
+// at the same time do not remove the last two. An account at Google or Apple is
+// remembered (WasRemoved).
 func (s *Store) RemoveIdentifier(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID) error {
 	current, err := s.GetIdentifierForUser(ctx, tx, id, userID)
 	if err != nil {
@@ -541,7 +542,27 @@ func (s *Store) RemoveIdentifier(ctx context.Context, tx pgx.Tx, id, userID uuid
 	if current.Verified && verified <= 1 {
 		return ErrLastIdentifier
 	}
+	if current.Kind == KindGoogle || current.Kind == KindApple {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO removed_sign_ins (user_id, kind, subject) VALUES ($1, $2, $3)
+			ON CONFLICT DO NOTHING`, userID, current.Kind, current.Subject); err != nil {
+			return err
+		}
+	}
+	if current.Kind == KindApple { // the iPhone app would find him by this one
+		if _, err := tx.Exec(ctx, `UPDATE users SET apple_sub_hash = NULL WHERE id = $1`, userID); err != nil {
+			return err
+		}
+	}
 	return s.DeleteIdentifier(ctx, tx, id)
+}
+
+// WasRemoved reports whether the user has removed this account at a provider.
+func (s *Store) WasRemoved(ctx context.Context, tx pgx.Tx, userID uuid.UUID, kind IdentifierKind, subject string) (was bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM removed_sign_ins WHERE user_id = $1 AND kind = $2 AND subject = $3)`,
+		userID, kind, subject).Scan(&was)
+	return was, err
 }
 
 // DeleteIdentifier removes a single identifier by primary key. Returns

@@ -46,16 +46,22 @@ func (a *API) Payment(w http.ResponseWriter, r *http.Request) {
 	a.askLedger(w, r, http.MethodGet, "/v1/credit/accounts/"+ws.String()+"/topups/"+id.String(), nil, nil)
 }
 
-// Balance handles GET /api/v1/customer/billing/balance?workspace_id=<id>, for every member.
+// Balance handles GET /api/v1/customer/billing/balance?workspace_id=<id>, for every member. To
+// which wallet something was sent only an owner or admin sees.
 func (a *API) Balance(w http.ResponseWriter, r *http.Request) {
 	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
 	if !ok {
 		return
 	}
-	if _, ok := a.workspaceRole(w, r, ws); !ok {
+	role, ok := a.workspaceRole(w, r, ws)
+	if !ok {
 		return
 	}
-	a.askLedger(w, r, http.MethodGet, "/v1/credit/accounts/"+ws.String()+"/balance", nil, nil)
+	path := "/v1/credit/accounts/" + ws.String() + "/balance"
+	if mayBuy(role) {
+		path += "?wallets=true"
+	}
+	a.askLedger(w, r, http.MethodGet, path, nil, nil)
 }
 
 // TopUps handles GET /api/v1/customer/billing/topups?workspace_id=<id>: whether tokens can be

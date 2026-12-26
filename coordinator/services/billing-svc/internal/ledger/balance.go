@@ -22,12 +22,16 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string     // grant, topup, takeback, refund, or close: what a build used
+	Kind    string     // grant, topup, takeback, refund, close: what a build used, or send and send_back
 	Amount  int64      // less than nothing for what went out
 	Minutes int        // of a build
 	Phone   bool       // it was a phone in the browser and no build
 	Test    bool       // nobody paid for it
 	TopUp   *uuid.UUID // the purchase that it is, when he knows it
+	EndsIn  string     // of a send and what came back: the last four characters of the wallet
+	State   string     // of a send: how far it is
+	Sent    *string    // of one that has arrived: the signature of its transfer
+	Reason  string     // why it came back
 }
 
 // usualMinutes is what a build holds that names no limit of its own (build-gateway, DefaultTimeoutSecs).
@@ -52,10 +56,16 @@ func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, err
 		rows, err := tx.Query(ctx, `
 			SELECT e.id, e.created_at, e.kind, e.available + e.reserved,
 			       CASE e.kind WHEN 'close' THEN coalesce(h.charged_minutes, 0) ELSE 0 END,
-			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false), m.topup_id
+			       h.first_minutes IS NOT NULL, coalesce(m.simulated, false), m.topup_id,
+			       coalesce(right(p.wallet, 4), ''),
+			       CASE WHEN e.kind <> 'send' THEN '' WHEN p.paid_at IS NOT NULL THEN 'arrived'
+			            WHEN p.returned_at IS NOT NULL THEN 'came_back' ELSE 'on_its_way' END,
+			       p.signature, CASE e.kind WHEN 'send_back' THEN e.why ELSE '' END
 			  FROM credit_entry e
 			  LEFT JOIN credit_hold h ON e.kind IN ('close', 'refund') AND h.build_id = e.reference
 			  LEFT JOIN ping_money m ON e.kind = 'topup' AND m.id = e.reference
+			  LEFT JOIN wallet_send s ON s.id = CASE WHEN e.kind IN ('send', 'send_back') THEN e.reference::uuid END
+			  LEFT JOIN owner_payout p ON p.id = s.payout_id
 			 WHERE e.workspace_id = $1 AND e.available + e.reserved <> 0
 			 ORDER BY e.id DESC LIMIT 50`, workspace)
 		if err != nil {

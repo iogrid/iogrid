@@ -75,6 +75,8 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"GET /v1/credit/receipts":                           workload.GatewayBFF,
 		"POST /v1/credit/receipts/{id}/book":                workload.GatewayBFF,
 		"POST /v1/credit/receipts/{id}/close":               workload.GatewayBFF,
+		"GET /v1/credit/accounts/{workspaceID}/sends":       workload.GatewayBFF,
+		"POST /v1/credit/sends":                             workload.GatewayBFF,
 	}
 	known := 0
 	if err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {

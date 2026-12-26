@@ -140,7 +140,7 @@ else. Handlers are in
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
-| `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace |
+| `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace; to which wallet something was sent, with which transfer and why it came back only its owner or admin |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
 | `GET /payments/{id}`, open | id of an order and workspace id, both out of the address a buyer comes back to | the two belong together, else 404; the answer is the state and the number of tokens, nothing else |
@@ -149,6 +149,11 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
+| `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing can be sent. The rest is about the user himself: his last one, his limits |
+| `POST /customer/billing/sends` | workspace id | owner or admin of the workspace |
+| | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
+| | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
+| | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |

@@ -119,7 +119,7 @@ func (l *Ledger) put(ctx context.Context, tx pgx.Tx, now Wallet, owner uuid.UUID
 	return nil, writeTo(ctx, tx, mailTo, "ioGrid: a new wallet for your earnings", fmt.Sprintf(
 		"Your account at ioGrid has a new wallet for its earnings:\r\n\r\n%s\r\n\r\n"+
 			"Nothing is paid until %s. From then on your earnings go to this wallet.\r\n\r\n"+
-			"If this was not you, sign in to ioGrid, open the page Earnings and press Undo before that time. "+
+			"If this was not you, sign in to ioGrid, open the page Earnings and press Undo or Disconnect before that time. "+
 			"Then change how you sign in: somebody else has used your account.\r\n",
 		wallet, usable.UTC().Format("2 January 2006, 15:04 UTC")))
 }

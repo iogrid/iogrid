@@ -117,7 +117,10 @@ func (l *Ledger) StopPayouts(ctx context.Context, owner uuid.UUID, stopped bool,
 			owner, stopped, who, why); err != nil || !stopped {
 			return err
 		}
-		return withdraw(ctx, tx, owner, "your payouts were stopped")
+		if err := lockSends(ctx, tx, owner); err != nil {
+			return err
+		}
+		return withdraw(ctx, tx, `owner_user_id = $1`, owner, "your payouts were stopped")
 	})
 }
 
@@ -270,12 +273,12 @@ type Payout struct {
 	ReturnReason string
 }
 
-// PayoutsOf returns the 100 newest payouts of an owner.
+// PayoutsOf returns the 100 newest payouts of what an owner earned.
 func (l *Ledger) PayoutsOf(ctx context.Context, owner uuid.UUID) ([]Payout, error) {
 	rows, err := l.pool.Query(ctx, `
 		SELECT p.id, p.wallet, (SELECT count(DISTINCT build_id) FROM owner_payout_item i WHERE i.payout_id = p.id), p.amount, p.created_at,
 		       p.paid_at, p.signature, p.returned_at, p.return_reason
-		  FROM owner_payout p WHERE p.owner_user_id = $1 ORDER BY p.created_at DESC, p.id LIMIT 100`, owner)
+		  FROM owner_payout p WHERE p.owner_user_id = $1 AND `+earned+` ORDER BY p.created_at DESC, p.id LIMIT 100`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -308,10 +311,20 @@ func (l *Ledger) checkBooks(ctx context.Context) error {
 		    UNION ALL
 		    SELECT p.id::text, 'Payout ' || p.id || ' does not fit its builds.'
 		      FROM owner_payout p
-		     WHERE EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
+		     WHERE `+earned+` AND (EXISTS (SELECT 1 FROM owner_payout_item i JOIN earning e ON e.build_id = i.build_id AND e.part = i.part
 		                    WHERE i.payout_id = p.id AND (i.amount <> e.amount OR e.owner_user_id IS DISTINCT FROM p.owner_user_id
 		                       OR i.held <> (p.returned_at IS NULL) OR (i.held AND e.reversed_at IS NOT NULL)))
-		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id)
+		        OR p.amount IS DISTINCT FROM (SELECT sum(i.amount) FROM owner_payout_item i WHERE i.payout_id = p.id))
+		    UNION ALL
+		    -- What was sent left the balance once, and is back in it when its payout is returned.
+		    SELECT coalesce(s.id::text, e.reference), 'What was sent to a wallet, ' || coalesce(s.id::text, e.reference) || ', does not fit its entries.'
+		      FROM (SELECT s.id, s.workspace_id, s.amount, p.amount AS paid, p.returned_at
+		              FROM wallet_send s JOIN owner_payout p ON p.id = s.payout_id) s
+		      FULL JOIN (SELECT reference, min(workspace_id::text) AS workspace_id, count(DISTINCT workspace_id) AS spaces,
+		                        sum(available) FILTER (WHERE kind = 'send') AS gone, sum(available) FILTER (WHERE kind = 'send_back') AS back
+		                   FROM credit_entry WHERE kind IN ('send', 'send_back') GROUP BY reference) e ON e.reference = s.id::text
+		     WHERE s.id IS NULL OR e.reference IS NULL OR e.spaces <> 1 OR e.workspace_id <> s.workspace_id::text OR s.paid <> s.amount
+		        OR e.gone IS DISTINCT FROM -s.amount OR e.back IS DISTINCT FROM CASE WHEN s.returned_at IS NOT NULL THEN s.amount END
 		    UNION ALL
 		    -- A slice reserves without an entry, so an open phone holds more than its entries say.
 		    SELECT a.workspace_id::text, 'The balance of workspace ' || a.workspace_id || ' does not fit its entries and its open holds.'
