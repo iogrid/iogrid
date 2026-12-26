@@ -98,21 +98,26 @@ func (p *iPhone) prepare() error {
 	}
 	p.image = filepath.Join(folder, "data")
 	from := time.Now()
-	if err := copies(p.data, p.image); err != nil {
+	if err := p.copies(p.data, p.image); err != nil {
 		return err
 	}
 	p.t.say("the %s of this machine ran at: %s; what is in it is copied: %.1f s", p.name, cmp.Or(p.last(), "never"), time.Since(from).Seconds())
 	return nil
 }
 
-// copies copies a folder with all that belongs to it. On a Mac that takes no room and little time: both share it until one changes.
-func copies(from, to string) error {
+// copies copies a folder with all that belongs to it. On a Mac that takes no room and little time: both share it until one changes. A thing
+// that cp does not take, as a socket, is said: whether the phone lacks it shows in its start.
+func (p *iPhone) copies(from, to string) error {
 	how := "-Rp"
 	if runtime.GOOS == "darwin" {
 		how = "-Rpc"
 	}
 	_, err := command.Run(context.Background(), 5*time.Minute, "", "cp", how, from, to)
-	return err
+	if err != nil {
+		p.t.say("not all is copied: %v", err)
+	}
+	_, there := os.Stat(filepath.Join(to, "Library"))
+	return there
 }
 
 // goesOff ends the phone, also one that somebody has left at a standstill.
@@ -158,7 +163,7 @@ func (p *iPhone) gone() error {
 	if err := os.Rename(p.data, old); err != nil {
 		return err
 	}
-	if err := copies(p.image, p.data); err != nil {
+	if err := p.copies(p.image, p.data); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(old); err != nil {
