@@ -9,10 +9,9 @@ import {
 } from "@/design";
 import { formatBytes } from "@/lib/format";
 import type { HomeMac } from "@/lib/home/answer";
-import { earns, inTrouble, kind, macSays, shareOf } from "@/lib/home/macs";
+import { earns, inTrouble, kind, macSays, never, onThatDay, shareOf } from "@/lib/home/macs";
 import { ofMac, useRan } from "@/lib/home/ran";
 import { onMachine, type Pauses } from "@/lib/home/use-pauses";
-import { when } from "@/lib/phones";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 import { useWallet } from "@/lib/wallet";
 import { AskUs, canAsk } from "./look";
@@ -69,9 +68,9 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
       ) : null}
       <WhatRan mac={mac} />
       <Section>
-        <div className="two">
+        <div className={never(mac) ? undefined : "two apart"}>
           <May mac={mac} again={again} />
-          <WhenNot mac={mac} />
+          {never(mac) ? null : <WhenNot mac={mac} />}
         </div>
       </Section>
       <ThisMac mac={mac} again={again} others={others} />
@@ -140,6 +139,7 @@ function WhatRan({ mac }: { mac: HomeMac }) {
   const ran = useRan();
   if (!ran) return null;
   const { sum, coming, list } = ofMac(mac, ran, earnings?.share);
+  if (list.length === 0 && never(mac)) return null;
   return (
     <Section
       title="What ran on it"
@@ -212,8 +212,8 @@ function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; othe
     ["Looked at by ioGrid", about.check && (about.check.checked ? "yes: phones and private apps may run on it" : "not yet")],
     ["Its load now", about.load && `${about.load.processors} % of its processors, ${about.load.memory} % of its memory`],
     ["Internet this month", about.traffic > 0 && formatBytes(about.traffic)],
-    ["Last sign", mac.seen && when(mac.seen).replace(/^(at|on) /, "")],
-    ["In your account", about.added && `since ${when(about.added).replace(/^(at|on) /, "")}`],
+    ["Last sign", mac.seen && onThatDay(mac.seen)],
+    ["In your account", about.added && `since ${onThatDay(about.added)}`],
     ["Its name in the network", about.technical],
   ].flatMap(([name, value]): Fact[] => (value ? [{ name: String(name), value }] : []));
 

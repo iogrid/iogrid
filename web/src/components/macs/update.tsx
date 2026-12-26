@@ -2,8 +2,8 @@
 
 import { Button, Row, Section, Switch, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
+import { onThatDay } from "@/lib/home/macs";
 import { onMachine } from "@/lib/home/use-pauses";
-import { when } from "@/lib/phones";
 import type { MachineProgram } from "@/lib/types";
 import { CopyLine, useCall } from "./parts";
 
@@ -87,7 +87,7 @@ export function NewVersion({ mac, switches, again }: { mac: HomeMac; switches: b
             </Button>
           ) : null}
         </div>
-        {wanted.by && !program.refused ? <p className="mt-2 font-semibold">From {when(wanted.by).replace(/^(at|on) /, "")} on it takes no work without it.</p> : null}
+        {wanted.by && !program.refused ? <p className="mt-2 font-semibold">From {onThatDay(wanted.by)} on it takes no work without it.</p> : null}
         {program.can ? null : (
           <div className="mt-3 grid justify-items-start gap-3">
             <p>To get it, run this line once in its Terminal:</p>

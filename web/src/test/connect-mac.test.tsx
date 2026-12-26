@@ -170,10 +170,10 @@ describe("/connect", () => {
     for (const name of [IPHONE, ANDROID]) {
       expect(screen.getByRole("switch", { name })).not.toBeChecked();
     }
-    const shared = screen.getByRole("switch", { name: "Your internet, for the VPN" });
-    expect(shared).toBeDisabled();
-    expect(shared).not.toBeChecked();
-    expect(shared).toHaveAccessibleDescription(/Not open yet\. .*carries nobody's traffic unless you switch that on/);
+    // The third one is not open: a word, and no switch that does nothing.
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+    expect(document.body).toHaveTextContent("Your internet, for the VPNNot open yet. It stays off until you switch it on yourself.");
+    expect(document.body).toHaveTextContent(/carries nobody's traffic unless you switch that on/);
     expect(screen.queryByText("Before you say yes")).toBeNull();
 
     await press(LATER);
@@ -194,7 +194,11 @@ describe("/connect", () => {
 
   it("asks for the yes in the words of the installer, before it connects", async () => {
     await open(facts());
-    // What it brings stands there before he chooses.
+    // What it takes and brings stands there before he chooses.
+    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Uses 8 GB of the disk. Earns up to 0.425 GRID a minute.");
+    expect(screen.getByRole("switch", { name: IPHONE })).toHaveAccessibleDescription(
+      "Uses up to 85 GB of the disk, 212 are free. Earns up to 0.425 GRID a minute.",
+    );
     expect(document.body).toHaveTextContent(`A build brings you 0.425 GRID a minute. A phone brings you ${OWNER_PHONE}.`);
     fireEvent.click(screen.getByRole("switch", { name: IPHONE }));
     const yes = screen.getByRole("region", { name: "Before you say yes" });
@@ -207,7 +211,11 @@ describe("/connect", () => {
     ]) {
       expect(yes).toHaveTextContent(words);
     }
-    expect(document.body).toHaveTextContent("It takes up to 85 GB of the disk for good, 125 GB have to be free now");
+    expect(yes).toHaveTextContent("iPhones: It takes up to 85 GB of the disk for good, 125 GB have to be free now");
+    expect(yes).not.toHaveTextContent("Rosetta");
+    fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
+    expect(yes).toHaveTextContent(/Android: It takes 8 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
+    fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "on", android: "off" });
 
@@ -227,14 +235,16 @@ describe("/connect", () => {
     expect(screen.getByTestId("machine-status")).toHaveTextContent("Mac mini (2) has given its first sign.");
   });
 
-  it("says why a switch is grey, and lets the Mac join all the same", async () => {
+  it("says what a small Mac cannot do, in one line and without a switch, and lets it join all the same", async () => {
+    // One that has something on can still switch it off.
+    await open(facts({ memory: "8", iphone: "on" }));
+    expect(screen.getByRole("switch", { name: IPHONE })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: ANDROID })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Not on this Mac: it needs 16 GB of memory, and this Mac has 8.");
+
     await open(facts({ memory: "8" }));
-    for (const name of [IPHONE, ANDROID]) {
-      expect(screen.getByRole("switch", { name })).toBeDisabled();
-      expect(screen.getByRole("switch", { name })).toHaveAccessibleDescription(
-        /Not on this Mac: it needs 16 GB of memory, and this Mac has 8\./,
-      );
-    }
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(document.body).toHaveTextContent("Phones and app buildsThey need 16 GB of memory, and this Mac has 8.Not on this one");
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "off", android: "off" });
     expect(document.body, "what it cannot earn").not.toHaveTextContent("GRID a minute");

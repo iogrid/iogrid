@@ -16,7 +16,7 @@ import {
   OWNER_SHARE,
   tooSmall,
 } from "@/content/products";
-import { Button, ButtonLink, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch } from "@/design";
+import { Button, ButtonLink, Details, Head, MacDrawing, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { stillOn } from "@/lib/running";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
@@ -278,6 +278,9 @@ function Choose({
   const some = (choice.iphone && mac.iphone !== "own") || choice.android;
   const androidFits =
     !androidNever && mac.android !== "on" && mac.free !== null && mac.free >= MAC_NEEDS.android.free;
+  // Too small for both, and neither is on: one line says it, and no switch.
+  const tooLittleMac = !!never && !choice.iphone && !choice.android && mac.iphone === "off" && mac.android === "off";
+  const image = mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode;
   const press = mac.machine ? "Save" : some || androidNever ? "Connect it" : "Connect it, and choose later";
 
   return (
@@ -311,47 +314,45 @@ function Choose({
             </h2>
             {lacks ? <p className="mt-2">{tooSmall(lacks)}</p> : null}
             <Rows>
-              {mac.iphone === "own" ? (
-                <Row
-                  title="iPhones and builds"
-                  more="This Mac builds your own iPhone apps without a virtual machine. You have set that yourself, and this page does not change it."
-                />
+              {tooLittleMac ? (
+                <Row title="Phones and app builds" more={`They need ${lacks}.`}>
+                  <Tag>Not on this one</Tag>
+                </Row>
               ) : (
-                <Service
-                  name="iPhones and builds"
-                  what="Builds iPhone apps for other people, and runs iPhones that they use in their browser."
-                  takes={iphoneTakes(mac.xcode)}
-                  needs={(mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode).free}
-                  mac={mac}
-                  never={never}
-                  other={androidFits ? `Android fits already: it needs only ${MAC_NEEDS.android.free} GB.` : undefined}
-                  was={mac.iphone === "on"}
-                  on={choice.iphone}
-                  set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
-                />
+                <>
+                  <Service
+                    name="Android phones and builds"
+                    uses={`Uses ${MAC_NEEDS.android.taken} GB of the disk.`}
+                    needs={MAC_NEEDS.android.free}
+                    mac={mac}
+                    never={androidNever}
+                    was={mac.android === "on"}
+                    on={choice.android}
+                    set={(android) => setChoice((c) => ({ ...c, android }))}
+                  />
+                  {mac.iphone === "own" ? (
+                    <Row
+                      title="iPhones and builds"
+                      more="This Mac builds your own iPhone apps without a virtual machine. You have set that yourself, and this page does not change it."
+                    />
+                  ) : (
+                    <Service
+                      name="iPhones and builds"
+                      uses={`Uses ${mac.xcode ? "" : "up to "}${image.taken} GB of the disk${mac.free === null || mac.iphone === "on" ? "" : `, ${mac.free} are free`}.`}
+                      needs={image.free}
+                      mac={mac}
+                      never={never}
+                      other={androidFits ? `Android fits already: it needs only ${MAC_NEEDS.android.free} GB.` : undefined}
+                      was={mac.iphone === "on"}
+                      on={choice.iphone}
+                      set={(iphone) => setChoice((c) => ({ ...c, iphone }))}
+                    />
+                  )}
+                </>
               )}
-              <Service
-                name="Android phones and builds"
-                what="Builds Android apps for other people, and runs Android phones that they use in their browser."
-                takes={ANDROID_TAKES}
-                needs={MAC_NEEDS.android.free}
-                mac={mac}
-                never={androidNever}
-                was={mac.android === "on"}
-                on={choice.android}
-                set={(android) => setChoice((c) => ({ ...c, android }))}
-              />
-              <Row title="Your internet, for the VPN" more={<span id="connection">Not open yet. {CONNECTION_OF_A_MAC}</span>}>
-                <Switch on={false} label="Your internet, for the VPN" disabled aria-describedby="connection" />
-              </Row>
+              <Row title="Your internet, for the VPN" more="Not open yet. It stays off until you switch it on yourself." />
             </Rows>
           </section>
-
-          {androidNever ? null : (
-            <p className="small soft mt-3">
-              A build brings you {OWNER_MINUTE} a minute. A phone brings you {OWNER_PHONE}. {NO_VALUE_TODAY}
-            </p>
-          )}
 
           {some ? (
             <section aria-labelledby="yes" className="card mt-5">
@@ -362,12 +363,26 @@ function Choose({
                 You get {OWNER_SHARE} of what is paid for the minutes. {NO_VALUE_TODAY}
               </p>
               <ul className="dots">
+                {choice.android && mac.android !== "on" ? <li>Android: {ANDROID_TAKES}</li> : null}
+                {choice.iphone && mac.iphone === "off" ? <li>iPhones: {iphoneTakes(mac.xcode)}</li> : null}
                 {OWNER_YES.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>
             </section>
           ) : null}
+
+          <div className="mt-4">
+            <Details title="What they are, and how it is counted">
+              <div className="grid gap-3">
+                <p>
+                  Your Mac builds apps for other people, and runs phones that they use in their browser.
+                  {androidNever ? null : ` A build brings you ${OWNER_MINUTE} a minute. A phone brings you ${OWNER_PHONE}. ${NO_VALUE_TODAY}`}
+                </p>
+                <p>{CONNECTION_OF_A_MAC}</p>
+              </div>
+            </Details>
+          </div>
 
           <div role="alert">
             {error ? (
@@ -409,11 +424,10 @@ function Choose({
   );
 }
 
-/** One switch, with what it needs and what it takes. */
+/** One switch, with what it uses and brings. */
 function Service({
   name,
-  what,
-  takes,
+  uses,
   needs,
   mac,
   never,
@@ -423,8 +437,7 @@ function Service({
   set,
 }: {
   name: string;
-  what: string;
-  takes: string;
+  uses: string;
   /** Free space in GB. */
   needs: number;
   mac: ThisMac;
@@ -444,15 +457,15 @@ function Service({
       title={name}
       more={
         <span id={id}>
-          {what} {never ? <b>Not on this Mac: {never}.</b> : takes}
+          {never ? <>Not on this Mac: {never}.</> : `${uses} Earns up to ${OWNER_MINUTE} a minute.`}
           {small ? (
             <>
               {" "}
               <b>
                 {makeRoom({ free: mac.free!, needed: needs })} {other}
               </b>{" "}
-              You need not wait for that: press “{mac.machine ? "Save" : "Connect it"}”, and the next page counts down while you delete. Until there is room the
-              Mac does nothing and earns nothing.
+              You need not wait for that: press “{mac.machine ? "Save" : "Connect it"}”, and the next page counts down while you delete. Until there is room it
+              earns nothing with this.
             </>
           ) : null}
         </span>

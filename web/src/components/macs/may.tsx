@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Details, Row, Rows, Switch, Tag, useSay } from "@/design";
 import { MAC_NEEDS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
-import { needs } from "@/lib/home/macs";
+import { needs, never } from "@/lib/home/macs";
 import { onMachine } from "@/lib/home/use-pauses";
 import { COUNTS_DOWN, makeRoom } from "@/lib/space";
 import { CopyLine, Question } from "./parts";
@@ -48,12 +48,11 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
     setSent((all) => (all.some((s) => !does[s as Service["does"]]) ? all.filter((s) => does[s as Service["does"]]) : all));
   }, [does]);
 
-  const never = mac.lacks && !mac.lacks.soon && !does.iphone && !does.android;
   return (
     <div data-testid="may">
       <h2>What it may do</h2>
       <Rows>
-        {never && mac.lacks ? (
+        {never(mac) && mac.lacks ? (
           <Row title="Phones and app builds" more={needs(mac, mac.lacks)}>
             <Tag>Not on this one</Tag>
           </Row>
@@ -93,9 +92,12 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
           <b>The iPhone has no room yet.</b> {makeRoom(mac.space)} {COUNTS_DOWN}
         </p>
       ) : null}
-      {never ? null : (
+      {never(mac) ? null : (
         <>
-          <p className="small soft mt-3">You can switch it off from anywhere. Switching it on works only at the Mac, so nobody else can do it.</p>
+          {/* An older program hears no switch: there is none beside it, and no word about one. */}
+          <p className="small soft mt-3">
+            {hears ? "You can switch it off from anywhere. Switching it on works only at the Mac, so nobody else can do it." : "Switching it on works only at the Mac, so nobody else can do it."}
+          </p>
           {does.iphone && does.android ? null : <SwitchOn mac={mac} />}
         </>
       )}

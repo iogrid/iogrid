@@ -58,7 +58,7 @@ it("shows no number that it does not know", async () => {
   unmount();
   now.workspace = { id: null, error: "HTTP 503" };
   const other = await show();
-  expect(other.account().getByRole("status")).toHaveTextContent("Your balance cannot be read right now.");
+  expect(await other.account().findByText(/^Your balance cannot be read right now\./)).toBeVisible();
   expect(other.account().getByRole("link", { name: "Buy tokens" })).toHaveAttribute("href", "/balance");
   expect(screen.getByRole("region", { name: "Your account" })).not.toHaveTextContent("GRID");
 });

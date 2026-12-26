@@ -18,6 +18,7 @@
   }
   .mhead .mp {
     width: 21.25rem;
+    max-width: 100%;
   }
   .mhead .mp svg {
     width: 100%;
@@ -202,6 +203,9 @@
     }
     .mhead .mp {
       width: 12.5rem;
+    }
+    .two.apart {
+      row-gap: 3.25rem;
     }
     .upd {
       flex-direction: column;

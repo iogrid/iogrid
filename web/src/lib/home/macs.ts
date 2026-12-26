@@ -1,7 +1,7 @@
 import { FIRST_MINUTES, MINUTE_GRID } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
-import { inMinutes, when } from "@/lib/phones";
+import { clock, inMinutes } from "@/lib/phones";
 import type { EarningBuild, RunningNow } from "@/lib/types";
 
 /**
@@ -17,6 +17,13 @@ const small = (n: number) => count(n).toLowerCase();
 /** It earns: what runs on it is somebody else's. What its owner orders himself is free, and brings nothing. */
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);
+
+export const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+export const today = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+/** "09:12", and with the day when that was not today. */
+export const onThatDay = (iso: string) => (today(iso) ? clock(iso) : `${day(Date.parse(iso))}, ${clock(iso)}`);
+
+const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
@@ -153,8 +160,11 @@ export function macSays(m: HomeMac): Says {
   }
 }
 
-/** "since 09:12", "since 24 December at 09:12" */
-const since = (at: string) => `since ${when(at).slice(3)}`;
+/** "since 09:12", "since 24 December, 09:12": as in the list of what ran on it. */
+const since = (at: string) => `since ${onThatDay(at)}`;
+
+/** It is too small, or of another kind: phones and builds never come to it, and that is no fault of its owner. */
+export const never = ({ lacks, about: { does } }: HomeMac) => !!lacks && !lacks.soon && !does.iphone && !does.android;
 
 /** What its owner can press on any device: pause it, or take back the pause that he set here. */
 export function press(m: HomeMac): "pause" | "go on" | undefined {

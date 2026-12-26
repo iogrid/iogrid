@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { earnedSince, loadBuilds } from "@/lib/earnings";
 import type { HomeMac } from "@/lib/home/answer";
-import { onItsWay, shareOf } from "@/lib/home/macs";
+import { day, onItsWay, shareOf, today } from "@/lib/home/macs";
 import { clock, inMinutes } from "@/lib/phones";
 import type { EarningBuild } from "@/lib/types";
 import { useWhileSeen } from "@/lib/use-while-seen";
@@ -20,8 +20,6 @@ export interface Ran {
 
 /** So many at most: a page that asks longer than that shows nothing for too long. */
 const MOST = 300;
-
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 
 async function load(): Promise<Ran> {
   const now = new Date();
@@ -68,7 +66,6 @@ export interface OfMac {
   list: Work[];
 }
 
-const today = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
 const at = (iso: string) => `${today(iso) ? "Today" : day(Date.parse(iso))}, ${clock(iso)}`;
 
 const named = (phone: boolean | undefined, own: boolean) => {
