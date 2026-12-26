@@ -37,6 +37,7 @@ import (
 
 	"github.com/iogrid/iogrid/demo-device/internal/keep"
 	"github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
+	relay "github.com/iogrid/iogrid/demo-device/internal/line/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
 )
 
@@ -118,7 +119,7 @@ type visit struct {
 	*trial
 	device *exec.Cmd
 	ended  chan error
-	conn   *websocket.Conn
+	conn   atomic.Pointer[websocket.Conn] // the newest one: a device whose line broke connects again
 	from   time.Time
 	has    int // so many touches the app has had, on all its phones
 
@@ -172,14 +173,27 @@ func (t *trial) openAt(app, address, key string) (*visit, error) {
 	go v.hear(out)
 	go func() { v.ended <- v.device.Wait(); _ = l.Close() }()
 	select {
-	case v.conn = <-conns:
+	case conn := <-conns:
+		go v.lives(conn, conns)
 	case err := <-v.ended:
 		return nil, fmt.Errorf("the device has ended before it connected: %v", err)
 	case <-time.After(30 * time.Second):
 		return nil, errors.New("the device does not connect")
 	}
-	go v.read()
 	return v, nil
+}
+
+// lives has the line to the device, and the next one when it breaks.
+func (v *visit) lives(conn *websocket.Conn, next <-chan *websocket.Conn) {
+	for ; ; conn = <-next {
+		v.conn.Store(conn)
+		go relay.Asks(conn)
+		err := v.read(conn)
+		if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+			return
+		}
+		v.say("the line to the device is gone: %v", err)
+	}
 }
 
 // tooLate is what the device says when a save may lack settings. An app that finds them all the same was lucky.
@@ -204,11 +218,11 @@ func (v *visit) inTime() {
 	}
 }
 
-func (v *visit) read() {
+func (v *visit) read(conn *websocket.Conn) error {
 	for {
-		kind, raw, err := v.conn.Read(context.Background())
+		kind, raw, err := conn.Read(context.Background())
 		if err != nil {
-			return
+			return err
 		}
 		v.mu.Lock()
 		if kind == websocket.MessageBinary {
@@ -249,7 +263,7 @@ func (v *visit) tap(n int) {
 	for i := range n {
 		for _, phase := range []string{"down", "up"} {
 			m := fmt.Appendf(nil, `{"t":"touch","phase":%q,"x":%.2f,"y":0.6,"id":0}`, phase, 0.2+0.6*float64(i%10)/10)
-			if err := v.conn.Write(context.Background(), websocket.MessageText, m); err != nil {
+			if err := v.conn.Load().Write(context.Background(), websocket.MessageText, m); err != nil {
 				v.say("a touch does not arrive: %v", err)
 			}
 			time.Sleep(60 * time.Millisecond)
@@ -298,7 +312,7 @@ func (v *visit) over(since time.Time) error {
 // close is the end of a visit as the relay says it.
 func (v *visit) close() error {
 	from := time.Now()
-	go func() { _ = v.conn.Close(websocket.StatusNormalClosure, "") }()
+	go func() { _ = v.conn.Load().Close(websocket.StatusNormalClosure, "") }()
 	return v.over(from)
 }
 

@@ -93,6 +93,9 @@ func (d device) asked(args []string) error {
 }
 
 func (d device) boot() error {
+	if long, _ := time.ParseDuration(os.Getenv("STAND_IN_BOOTS")); long > 0 && os.Mkdir(filepath.Join(os.Getenv(standInFolder), "has started"), 0o700) == nil {
+		time.Sleep(long)
+	}
 	chain := filepath.Join(d.data, keychainFile)
 	if _, err := os.Stat(chain); err != nil {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(chain), 0o700), os.WriteFile(chain, []byte("keys-"+something()), 0o600)); err != nil {
@@ -159,7 +162,7 @@ func settingsKeeper([]string) error {
 	case <-time.After(time.Minute):
 		return nil
 	}
-	time.Sleep(max(50*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
+	time.Sleep(max(300*time.Millisecond, 400*time.Millisecond-time.Since(from))) // nobody may take the data before it has written
 	if os.Getenv("STAND_IN_SETTINGS") == "slow" {
 		time.Sleep(time.Minute)
 	}

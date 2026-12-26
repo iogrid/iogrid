@@ -204,8 +204,23 @@ func (w *world) end() error {
 	return w.wait()
 }
 
+// wait is for the end of the program. The relay reads meanwhile, as the real one: else its closing of the line waits 5 s for an answer.
 func (w *world) wait() error {
 	w.t.Helper()
+	go func(conn *websocket.Conn) {
+		if conn == nil {
+			select {
+			case conn = <-w.relay.conns:
+			case <-time.After(20 * time.Second):
+				return
+			}
+		}
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}(w.conn)
 	select {
 	case err := <-w.ended:
 		return err
