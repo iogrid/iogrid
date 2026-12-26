@@ -17,14 +17,17 @@ demo-device (Go)  --WebSocket, outwards only-->  demo-gateway  -->  the visitor'
 
 **Why more than one language.** The program is Go, as the other end is, with the same WebSocket library: so the protocol, the
 order of what a visitor does and the back-pressure are tested without a Mac. Swift and Objective-C are only what needs Apple's
-frameworks. They are compiled in the machine by the Xcode that is there, so no built program lies in the repository and it
-always fits its simulator. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
+frameworks. They come ready-made in the kit, or are compiled in the machine by the Xcode that is there; no built program lies in the
+repository. When `screen` does not compile, the demo ends before the phone starts: the first error stands in the log, all that
 the compiler said in `build/compile.txt`. The one other library is Pion, for the direct way. No telemetry.
 
-**Why it is compiled for each demo.** It takes 8 s in a new machine and 2.5 s when the compiler has its caches (measured,
-Xcode 26.5, 4 processors), as long as it is alone: beside a phone that starts it took 49 s, so it comes before the phone.
-A built program could only be kept on a machine that has run the app of a stranger, or in the image, where it is old with the next
-change here. Neither is worth 2.5 s. One compile of all files while the image is made fills the caches.
+**Ready-made programs.** To compile them takes 5 to 8 s in a new machine (Xcode 26.5, 4 processors) and 13 s on a Mac at home, as long as
+it is alone: beside a phone that starts it took 49 s. So an order of our own makes them once: `bash kit.sh --programs <folder>`, and in the
+machine `bash programs.sh`. It gives `programs.tar.gz`, which goes to a release of this repository, and the line for `programs.lock`:
+its checksum, the sum of the sources, its address. `kit.sh` fetches that file and compares the checksum. The machine takes the programs
+only when they were made from the very sources that lie beside them, with the same flags, on a macOS that is not newer; else it says why
+and compiles, as it does with an empty `programs.lock`. None is ever kept from a machine that has run the app of a stranger.
+After a change of `screen.swift`, `letters.swift`, `sign.m` or their flags a test says that `programs.lock` is old: make them again, or take its line out.
 
 ## The rest of the phone is closed
 

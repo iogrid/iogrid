@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -32,7 +33,7 @@ const standInFolder = "STAND_IN_FOLDER"
 
 var standIns = map[string]func(args []string) error{
 	"xcrun": xcrun, "ditto": ditto, "plutil": plutil, "codesign": nothing, "lipo": nothing, "sudo": sudo, "screen": fakeScreen,
-	"ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves, "rests": rests,
+	"sw_vers": swVers, "xcodebuild": xcodebuild, "ps": ps, "counts": counts, "settings": settingsKeeper, "leaves": leaves, "rests": rests,
 }
 
 func TestMain(m *testing.M) {
@@ -77,6 +78,16 @@ func note(line string) error {
 
 func nothing(args []string) error {
 	return note(filepath.Base(os.Args[0]) + " " + strings.Join(args, " "))
+}
+
+func swVers([]string) error {
+	fmt.Println(cmp.Or(os.Getenv("STAND_IN_MACOS"), "26.5"))
+	return nil
+}
+
+func xcodebuild([]string) error {
+	fmt.Println("Xcode 26.5\nBuild version 17F42")
+	return nil
 }
 
 func xcrun(args []string) error {

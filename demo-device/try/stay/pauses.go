@@ -93,7 +93,8 @@ func (t *trial) pauses(o ofOwner, with *owned) error {
 		if i == 2 {
 			for range 2 {
 				was, not := v.count("saved: "), v.count(noSave)
-				for end := time.Now().Add(time.Minute); v.count("saved: ") == was && v.count(noSave) == not && time.Now().Before(end); {
+				// It rests up to a minute before it, needs some seconds, and is sent with 4 Mbit/s while somebody looks.
+				for end := time.Now().Add(4 * time.Minute); v.count("saved: ") == was && v.count(noSave) == not && time.Now().Before(end); {
 					time.Sleep(100 * time.Millisecond)
 				}
 				t.verdict(v.count("saved: ") > was, "it is saved while it is in use")
