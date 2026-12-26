@@ -209,7 +209,9 @@ async function begin(settings: Record<string, string>, inner: boolean, around?: 
       let job = { env: {} as Record<string, string>, secrets: {} as Record<string, string>, source_sha256: "" };
       await eventually("the order of a demo", async () => {
         const { builds: list } = (await (await call("GET", "/v1/builds")).json()) as { builds: Order[] };
-        order = list.find((b) => !taken.has(b.id) && !["succeeded", "failed", "cancelled", "timed_out", "rejected"].includes(b.status));
+        // Like workloads-svc: no Mac hears of an order before its credit is reserved, which takes a moment.
+        const notForAMac = ["awaiting_credit", "succeeded", "failed", "cancelled", "timed_out", "rejected"];
+        order = list.find((b) => !taken.has(b.id) && !notForAMac.includes(b.status));
         if (!order) return false;
         job = (await (await call("GET", `/internal/v1/builds/${order.id}/job`)).json()) as typeof job;
         return Boolean(job.source_sha256); // before that the source is on its way

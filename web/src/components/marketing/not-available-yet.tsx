@@ -15,7 +15,7 @@ export function NotAvailableYet({
   missing,
   children,
 }: {
-  product: Exclude<Product, { state: "available" }>;
+  product: Extract<Product, { state: "planned" }>;
   title: string;
   plan: string;
   missing: string[];
@@ -36,9 +36,6 @@ export function NotAvailableYet({
           </h2>
           <p className="mt-6 text-base leading-relaxed text-muted-foreground">
             {plan}
-            {product.state === "in preparation"
-              ? ` The planned price is ${product.plannedPrice}.`
-              : null}
           </p>
         </div>
       </section>

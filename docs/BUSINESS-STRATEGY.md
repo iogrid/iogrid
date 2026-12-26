@@ -365,8 +365,9 @@ Founder intent: providers benefit from token value appreciation as the network g
 > **devnet** mint exists for integration testing
 > (`BaQvWwb1wUGvWJXPEUbLEwPeeYMd4sKvp2S7obzTWorR`, **SPL Token-2022, 9
 > decimals**, freeze-authority null — see [`SOLANA-ADDRESSES.md`](./SOLANA-ADDRESSES.md)).
-> Nothing pays out today, in tokens or in money
-> ([RUNBOOKS §1](./RUNBOOKS.md#1-grid-nothing-pays-out)); the $GRID columns in the competitive tables above describe the intended
+> Today the owners of Macs are paid for builds in test GRID, which has no value,
+> and nobody is paid in money
+> ([RUNBOOKS §1](./RUNBOOKS.md#1-grid-who-pays-out)); the $GRID columns in the competitive tables above describe the intended
 > end state.
 
 ### 4.1 $GRID vs $CASH — token positioning
@@ -788,7 +789,7 @@ Legend: ✅ owned/operated · 🟡 partial / consumes-from-partner · ❌ explic
 | **Token holders' relationship** | Customers + providers (B2B) | Cash users (B2C remittance) | Traders (B2C) | AcmeMesh's user base |
 | **Where token trades** | Raydium CLMM $GRID/USDC (DEX-first) → CEX later | Raydium CLMM $CASH/USDC → CEX later | Binance Exchange itself + ~all CEXs | Raydium CLMM $ACME/USDC → CEX later |
 | **Liquidity pool authority** | ✅ Owns Raydium pool, locked LP 4y | ✅ Owns its own pool | ✅ Binance IS the venue | ✅ Owns its own pool |
-| **Onchain SPL transfer infra** | ❌ None today: removed from `billing-svc`, nothing pays out | ✅ Own implementation (likely TypeScript) | N/A — they ARE the venue | ✅ Own implementation |
+| **Onchain SPL transfer infra** | 🟡 `payout-svc` pays the owners of Macs, on the test network only | ✅ Own implementation (likely TypeScript) | N/A — they ARE the venue | ✅ Own implementation |
 | **KYC / AML pipeline** | 🟡 Stripe Identity for customers | ✅ Full Sumsub + 50-state MTL coverage | ✅ Full | 🔌 Plugs into Sociable Cash KYC |
 | **Money Transmitter Licenses (US)** | ❌ Not in scope (no fiat handling) | ✅ Required + acquired | ✅ Operates around (no US retail) | ❌ Not in scope |
 | **Fiat off-ramp (USDC → bank)** | 🔌 Redirects to MoonPay / Sociable Cash | ✅ TransFi / GCash / M-Pesa / SEPA / Wire | ✅ via Binance Fiat partners | 🔌 Plugs into Sociable Cash |
