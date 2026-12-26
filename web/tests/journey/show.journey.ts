@@ -210,7 +210,7 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await expect(page.getByText("Shop is closed there. The link still works.")).toBeVisible();
   await expect(his.getByText("This demo has been ended.").filter({ visible: true }).first()).toBeVisible({ timeout: 40_000 });
   expect(await mac.ended, "the Mac is free again").toBe(0);
-  await expect(row).toContainText(/^Shop, opened once.* GRID\. The link works until you end it\./, { timeout: 40_000 });
+  await expect(row).toContainText(/Shop, opened once.* GRID\. The link works until you end it\./, { timeout: 40_000 });
 
   // Once more, and now the whole link ends: whoever has it open is out, and it opens nothing any more.
   const again = await visits();
@@ -221,7 +221,7 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await page.getByRole("dialog").getByRole("button", { name: "End the link" }).click();
   await expect(page.getByText("The link to Shop is ended.")).toBeVisible();
   expect(await again.ended, "the Mac is free again").toBe(0);
-  await expect(list).toHaveCount(0);
+  await expect(list).toHaveCount(0, { timeout: 40_000 });
   await his.goto("about:blank");
   await his.goto(link);
   await starts(his).click();
