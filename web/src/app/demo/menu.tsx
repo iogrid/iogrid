@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, Hand, House, Keyboard, Link, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, Hand, House, Keyboard, Link, Maximize, Move, Pointer, RefreshCw, RotateCw, type LucideIcon } from "lucide-react";
 
 import { isPhone } from "@/lib/demo/calls";
 import { isOwnWindow } from "@/lib/demo/own-window";
@@ -30,10 +30,13 @@ export interface MenuProps {
   onButton(name: PhoneButton): void;
   onTurn(): void;
   onType(): void;
+  onPaste(): void;
   /** Not there where the phone has a home screen. */
   onRestart?(): void;
   /** It has several apps, and a link is for one of them. */
   whole: boolean;
+  /** It opens web pages, too. */
+  pages: boolean;
   onLink(): void;
   onMove(): void;
   onTwo(on: boolean): void;
@@ -89,8 +92,15 @@ export const Menu = React.forwardRef<HTMLDialogElement, MenuProps>(function Menu
         <Entry icon={RotateCw} name="Turn" line="Turns the simulated phone. Some apps stay as they are." off={locked} onClick={then(props.onTurn)} />
         {props.onFull && <Entry icon={Maximize} name="Full screen" line="Hides the browser around the app." onClick={then(props.onFull)} />}
         {phone && type}
+        <Entry icon={ClipboardPaste} name="Paste text" line="Types what you have copied on this device. Tap a text field in the app first." off={locked} onClick={then(props.onPaste)} />
         {props.onRestart && <Entry icon={RefreshCw} name="Start the app again" line="If the app hangs or has closed." off={locked} onClick={then(props.onRestart)} />}
-        <Entry icon={Link} name={`Open a link in ${props.whole ? "an" : "the"} app`} line="For apps with links of their own, to sign in, pay or connect." off={locked} onClick={then(props.onLink)} />
+        <Entry
+          icon={Link}
+          name={props.whole ? "Open a link" : "Open a link in the app"}
+          line={props.pages ? "A web page, or a link of one of your apps." : "For apps with links of their own, to sign in, pay or connect."}
+          off={locked}
+          onClick={then(props.onLink)}
+        />
         {phone && move}
         <details className="group/more">
           <summary className={cn(press, "flex min-h-11 cursor-pointer list-none items-center px-3 text-sm text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden")}>

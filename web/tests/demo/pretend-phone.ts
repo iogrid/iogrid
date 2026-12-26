@@ -155,6 +155,7 @@ export class PretendPhone {
       await this.page.evaluate(() => document.body.classList.add("at-home"));
       this.moves = Date.now() + 500;
     }
+    else if (m.t === "link") this.tell({ t: "link", id: m.id, is: "opened" });
     else if (m.t === "rotate") {
       if (!this.turns) return;
       this.wide = m.to === "landscape";
@@ -165,7 +166,7 @@ export class PretendPhone {
   }
 
   private greet(): void {
-    this.tell({ t: "hello", ...this.size, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform, ...(this.buttons && { buttons: this.buttons }) });
+    this.tell({ t: "hello", ...this.size, codec: "jpeg", device: DEVICES[this.platform].device, platform: this.platform, ...(this.buttons && { buttons: this.buttons, browser: true }) });
     this.moves = Date.now() + 500;
   }
 

@@ -377,6 +377,7 @@ func TestPlatformVectors(t *testing.T) {
 		"hello without the word is an iPhone, and the relay adds nothing": wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "avc1.640032"}, wire.Device{Name: "iPhone 17", Scale: 3}),
 		"hello of an Android phone for its owner":                         wire.Hello(wire.Form{Width: 720, Height: 1280, Codec: "jpeg"}, wire.Device{Name: "Android 14", Scale: 2, Platform: wire.Android, Buttons: []string{"back", "home"}}),
 		"hello of an iPhone for its owner":                                wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "jpeg"}, wire.Device{Name: "iPhone 17", Scale: 3, Platform: "ios", Buttons: []string{"home"}}),
+		"hello of a phone that opens pages of the web, too":               wire.Hello(wire.Form{Width: 1206, Height: 2622, Codec: "jpeg"}, wire.Device{Name: "iPhone 17", Scale: 3, Platform: "ios", Buttons: []string{"home"}, Browser: true}),
 	}
 	read := 0
 	for _, v := range file.Vectors {

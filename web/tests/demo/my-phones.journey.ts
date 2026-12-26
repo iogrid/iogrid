@@ -230,7 +230,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     const open = card(page).getByRole("button", { name: "Open", exact: true });
     await expect(open).toBeFocused();
     await expect(card(page)).toContainText("What you do in it is saved.");
-    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID, enough for 200 minutes.");
+    await expect(card(page)).toContainText("0.5 GRID for each started minute, counted from the moment your phone is there. You have 100 GRID for phones, enough for 200 minutes.");
     await accessible(page, "the page with a phone");
     await keep(page, `${on}-4-phone`);
 
@@ -260,7 +260,7 @@ for (const on of ["computer", "mobile", "iphone"] as const) {
     } else {
       await dot(its).click();
       await expect(its.getByRole("dialog")).toBeVisible();
-      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID, enough for 200 minutes.");
+      await expect(its.getByTestId("used")).toContainText("3 minutes so far: 1.5 GRID. You have 100 GRID for phones, enough for 200 minutes.");
       await keep(its, `${on}-6-menu`);
       await its.keyboard.press("Escape");
       await press(its, "Pause the phone");
@@ -366,14 +366,14 @@ for (const on of ["computer", "mobile"] as const) {
     await expect(glass(its)).toBeVisible();
 
     await dot(its).click();
-    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(its.getByTestId("used")).toContainText("Two phones are open: together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await accessible(its, "the menu with two phones");
     await keep(its, `${on}-16-menu-of-two`);
     await its.keyboard.press("Escape");
 
     const list = on === "computer" ? page : await his.context.newPage();
     await list.goto(`${web.site}/customer/phones`);
-    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID, enough for 6 minutes.");
+    await expect(list.getByText(/^Two phones are open/)).toContainText("together 1 GRID a minute. You have 6.5 GRID for phones, enough for 6 minutes.");
     await expect(list.getByText(/enough for/)).toHaveCount(1);
     await accessible(list, "two open phones");
     await keep(list, `${on}-17-two-phones`);
@@ -440,6 +440,30 @@ for (const [on, kind] of [["computer", "ios"], ["mobile", "android"], ["iphone",
     await its.getByRole("button", { name: "Home", exact: true }).click();
     await expect.poll(() => his.device.said.filter((m) => m.t === "button")).toEqual([expect.objectContaining({ name: "home" })]);
     await expect(picture).toBeFocused();
+
+    // What he has copied on his own device: with the keys of a computer, and by the menu.
+    const long = `https://example.org/${"long/".repeat(100)}?end`;
+    const typed = () => his.device.said.flatMap((m) => (m.t === "text" ? [m.text] : [])).join("");
+    await his.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: web.site });
+    await its.evaluate((text) => navigator.clipboard.writeText(text), long);
+    if (on === "computer") {
+      // On the picture, and on the button that has the focus after the menu was open: there it used to be lost.
+      for (const has of [picture, its.getByRole("button", { name: "Menu", exact: true })]) {
+        await has.press("ControlOrMeta+v");
+        await expect.poll(typed).toBe(long);
+        his.device.said.length = 0;
+      }
+    }
+    await press(its, "Paste text");
+    await expect.poll(typed).toBe(long);
+    await his.context.clearPermissions();
+    await press(its, "Open a link");
+    await its.getByRole("dialog").getByRole("textbox").fill("example.org");
+    await accessible(its, "the field for a link or a page");
+    await keep(its, `${on}-28-link`);
+    await its.getByRole("button", { name: "Open the link" }).click();
+    await expect.poll(() => his.device.said.at(-1)).toEqual(expect.objectContaining({ t: "link", link: "https://example.org/" }));
+    await expect(its.getByText(/^The link is open\./)).toBeInViewport({ ratio: 1 });
 
     // While it is open, on the page with all phones.
     const list = on === "computer" ? page : await his.context.newPage();
