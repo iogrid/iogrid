@@ -37,7 +37,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-26T03:07:27Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-26T03:18:52Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,7 +56,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demo-gateway
-          image: harbor.openova.io/iogrid/demo-gateway@sha256:67675ae3e31fe61aff1cafbe3aaaeff892d98b0d14f629e56a0f59382defdafa
+          image: harbor.openova.io/iogrid/demo-gateway@sha256:4e3a3d03e577debdf029dd78a4e43aa313f0d1660a16223ae96bac7311edf47c
           imagePullPolicy: Always
           ports:
             - name: http
