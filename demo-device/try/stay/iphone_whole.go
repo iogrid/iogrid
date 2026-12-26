@@ -71,13 +71,25 @@ func (p *iPhone) inFront() ([]string, error) {
 	var all []string
 	p.front = nil
 	for pid, name := range front {
-		if syscall.Kill(pid, 0) == nil {
+		if syscall.Kill(pid, 0) == nil && !(strings.HasPrefix(name, "com.apple.") && neverShown(pid)) {
 			all = append(all, name)
 			p.front = append(p.front, fmt.Sprintf("%s, process %d, since %s", name, pid, since[pid]))
 		}
 	}
 	slices.Sort(all)
 	return all, nil
+}
+
+// neverShown: iOS says of the one that draws the widgets too that it is in the foreground. What it never shows to a person has a word for that
+// beside the program.
+func neverShown(pid int) bool {
+	at, err := command.Run(context.Background(), 10*time.Second, "", "ps", "-ww", "-o", "comm=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return false
+	}
+	info := filepath.Join(filepath.Dir(strings.TrimSpace(at)), "Info.plist")
+	tags, err := command.Run(context.Background(), 10*time.Second, "", "plutil", "-extract", "SBAppTags", "json", "-o", "-", info)
+	return err == nil && strings.Contains(tags, `"hidden"`)
 }
 
 // looks says what is on the glass when a case is bad, and takes a picture of it.

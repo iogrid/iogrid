@@ -153,19 +153,28 @@ func (a *awake) hears(message string) {
 	}
 }
 
-// names are those that still run. ofIOS: also programs of iOS itself.
-func (a *awake) names(ofIOS bool) []string {
+// names are those that still run. ofIOS says which programs of iOS itself count.
+func (a *awake) names(ofIOS func(name string) bool) []string {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	maps.DeleteFunc(a.apps, func(pid int, name string) bool { return !alive(pid) || name == homeScreen })
-	var all []string
-	for _, name := range a.apps {
-		if ofIOS || !strings.HasPrefix(name, "com.apple.") {
-			all = append(all, name)
-		}
+	all := slices.Sorted(maps.Values(a.apps))
+	a.mu.Unlock()
+	return slices.DeleteFunc(all, func(name string) bool { return strings.HasPrefix(name, "com.apple.") && !ofIOS(name) })
+}
+
+// shows tells whether a person can have a program of iOS in front of him. Its log says also of the one that draws the widgets that it is in
+// the foreground, and iOS need not put that to rest (seen in the image with macOS 15). apps is iOS's own list; without it each one counts.
+func shows(ctx context.Context, apps map[string]any, name string) bool {
+	if apps == nil {
+		return true
 	}
-	slices.Sort(all)
-	return all
+	about, there := apps[name].(map[string]any)
+	if !there || hidden(about) {
+		return false
+	}
+	folder, _ := about["Path"].(string)
+	info, err := infoOf(ctx, folder)
+	return err != nil || !hidden(info)
 }
 
 func (a *awake) stop() {
@@ -177,8 +186,8 @@ func (a *awake) stop() {
 // Another one in tests.
 var forItsOwn = 10 * time.Second
 
-// allLeave takes the app in front off the glass (leaves, iphone_stay.go) and returns when all that were there are at rest.
-func (p *phone) allLeave(ctx context.Context, a *awake) error {
+// allLeave takes the app in front off the glass (leaves, iphone_stay.go) and returns when all that were there are at rest. apps is iOS's list.
+func (p *phone) allLeave(ctx context.Context, a *awake, apps map[string]any) error {
 	ctx, cancel := context.WithTimeout(ctx, toRest)
 	defer cancel()
 	from := time.Now()
@@ -187,9 +196,22 @@ func (p *phone) allLeave(ctx context.Context, a *awake) error {
 		wait(ctx, time.Second)
 		_, err = p.open(ctx, toRest, p.udid, homeScreen)
 	}
+	asked := map[string]bool{}
+	seen := func(name string) bool {
+		is, before := asked[name]
+		if !before {
+			is = shows(ctx, apps, name)
+			asked[name] = is
+		}
+		return is
+	}
 	for ; ; wait(ctx, 100*time.Millisecond) {
-		left := a.names(time.Since(from) < forItsOwn)
+		late := time.Since(from) >= forItsOwn
+		left := a.names(func(name string) bool { return !late && seen(name) })
 		if len(left) == 0 {
+			if own := a.names(seen); len(own) > 0 {
+				p.keeps.log("iOS has not put its own %s to rest, and nobody waits any longer for that", strings.Join(own, ", "))
+			}
 			p.keeps.log("all apps are at rest after %.1f s", time.Since(from).Seconds())
 			return nil
 		}
@@ -207,12 +229,15 @@ func (p *phone) offWhole(ctx context.Context, w *whole, a *awake) error {
 		p.keeps.log("the phone is off already")
 		return nil
 	}
+	var apps map[string]any
 	if said, err := p.names(ctx, 0); err != nil {
 		p.keeps.log("which apps he has removed is not known: %v", err)
-	} else if apps, err := known(ctx, said); err == nil {
+	} else if apps, err = known(ctx, said); err == nil {
 		w.gone(slices.Collect(maps.Keys(apps)))
+	} else {
+		apps = nil
 	}
-	if err := p.allLeave(ctx, a); err != nil {
+	if err := p.allLeave(ctx, a, apps); err != nil {
 		p.keeps.log("what an app writes when it leaves the glass may not be in this save: %v", err)
 	}
 	a.stop() // iOS says nothing more when it goes off, and that is no fault
