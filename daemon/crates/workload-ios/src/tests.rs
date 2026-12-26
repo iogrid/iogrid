@@ -1674,7 +1674,10 @@ async fn a_build_that_nobody_wants_any_more_fetches_nothing_more() {
     wait_for("the start of the machine", runs).await;
     assert!(!gone.is_closed());
     service.seen().active = Some(vec![]);
+    let from = Instant::now();
     wait_for("the end of the download", || gone.is_closed()).await;
+    // By itself it would end too, after a minute of silence.
+    assert!(from.elapsed() < Duration::from_secs(30));
     wait_for("the clean-up", || mac.left().is_empty()).await;
 }
 
