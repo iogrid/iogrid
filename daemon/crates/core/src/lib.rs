@@ -1667,7 +1667,10 @@ mod tests {
             })
             .map(|l| format!("{l}\n"))
             .collect();
-        std::fs::write(&path, old).unwrap();
+        // This table went with 0.1.7.
+        let updater =
+            "[updater]\nchannel = \"stable\"\ndisabled = true\npoll_interval_secs = 21600\n";
+        std::fs::write(&path, old + updater).unwrap();
         let cfg = DaemonConfig::load_or_init(dir.path()).unwrap();
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
