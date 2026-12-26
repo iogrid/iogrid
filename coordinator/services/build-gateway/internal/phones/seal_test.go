@@ -170,3 +170,21 @@ func TestWrapping(t *testing.T) {
 		t.Error("a short setting is taken")
 	}
 }
+
+// How much there is for all, does not change what one customer has, unless there is little.
+func TestData_Shares(t *testing.T) {
+	const mb = 1 << 20
+	for in, want := range map[[2]int64][3]int64{
+		{0, 0}:                  {1000 * mb, 500 * mb, 250 * mb},
+		{4000 * mb, 0}:          {4000 * mb, 500 * mb, 250 * mb},
+		{600 * mb, 0}:           {600 * mb, 300 * mb, 150 * mb},
+		{4000 * mb, 1200 * mb}:  {4000 * mb, 1200 * mb, 600 * mb},
+		{4000 * mb, 3000 * mb}:  {4000 * mb, 2000 * mb, 1000 * mb},
+		{90000 * mb, 9000 * mb}: {90000 * mb, 9000 * mb, 1024 * mb},
+	} {
+		all, workspace, one := (&Data{Most: in[0], Share: in[1]}).shares()
+		if got := [3]int64{all, workspace, one}; got != want {
+			t.Errorf("%v: %v, want %v", in, got, want)
+		}
+	}
+}
