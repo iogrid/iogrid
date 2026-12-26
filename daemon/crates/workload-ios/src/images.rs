@@ -1309,6 +1309,20 @@ impl Images {
         Ok(())
     }
 
+    /// Delete all that is here for a platform. Its owner has switched it off.
+    pub(crate) async fn forget(&self, platform: Platform) -> Result<(), String> {
+        let _nobody_copies = self.copying.write().await;
+        self.give_back(platform).await;
+        for name in self.folders().iter().filter(|n| n.starts_with(IMAGE)) {
+            // One without a record is of no use to the other platform either.
+            if Record::read(&self.vm(name)).is_none_or(|r| r.platform == platform) {
+                tracing::info!(image = name, "deleting an image: this is switched off");
+                self.delete(name).await?;
+            }
+        }
+        self.forget_downloads(platform).await
+    }
+
     /// Delete what a job has begun.
     async fn give_back(&self, platform: Platform) {
         let making = platform.making();

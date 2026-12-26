@@ -2,7 +2,7 @@
 //!
 //! Tart, Softnet and, for Android, Apple's Rosetta belong to root, and iogridd is not root.
 //! So there is a third service beside it, `org.iogrid.tools`: launchd listens to its socket
-//! and starts `iogridd tools-host` as root for each connection. That knows the two words of
+//! and starts `iogridd tools-host` as root for each connection. That knows the three words of
 //! [`Order`] and nothing else, and what it does is the part `vm-tools` of
 //! `installer/install.sh`, which this program carries with it: the installer gets the same
 //! tools in the same way, with the same fixed versions and checksums.
@@ -25,6 +25,13 @@ pub enum Order {
     Put,
     /// The same, and Rosetta.
     PutWithRosetta,
+    /// Delete Tart and Softnet: the owner has switched off all that needs them.
+    Remove,
+}
+
+/// Let root delete them.
+pub(crate) async fn remove() -> Result<(), String> {
+    ask(Path::new(SOCKET), Order::Remove).await
 }
 
 /// The last line of the answer. Before it come the words of the installer.
@@ -162,6 +169,7 @@ mod unix {
         shell.arg(match order {
             Order::Put => "put",
             Order::PutWithRosetta => "put-with-rosetta",
+            Order::Remove => "remove",
         });
         // Nothing of launchd or of whoever asks gets in, only what root has everywhere.
         shell.env_clear();
@@ -226,13 +234,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_runs_the_installer_with_one_word_of_two() {
+    async fn root_runs_the_installer_with_one_word_of_three() {
         let right = "script=$(cat); case \"$*:$script\" in \
             \"-s vm-tools put:#!/bin/sh\"*'main \"$@\" </dev/null') echo ok ;; \
             *) echo \"[iogrid] wrong: $*\"; exit 1 ;; esac";
         assert_eq!(order(right, Order::Put).await, Ok(()));
         let words = order(right, Order::PutWithRosetta).await.unwrap_err();
         assert_eq!(words, "wrong: -s vm-tools put-with-rosetta");
+        let words = order(right, Order::Remove).await.unwrap_err();
+        assert_eq!(words, "wrong: -s vm-tools remove");
         // Its last words are the reason, and only its exit code counts.
         let failed =
             "cat >/dev/null; echo '[iogrid] one'; echo '[iogrid] The download failed' >&2; exit 2";
@@ -246,7 +256,7 @@ mod tests {
     #[test]
     fn root_knows_no_other_word() {
         use std::io::{BufRead, BufReader, Write};
-        for word in ["\"remove\"", "{\"put\":\"/etc\"}", "put", ""] {
+        for word in ["\"uninstall\"", "{\"put\":\"/etc\"}", "put", ""] {
             let (ours, mut child) = host("echo ran");
             writeln!(&ours, "{word}").unwrap();
             let lines: Vec<String> = BufReader::new(&ours)

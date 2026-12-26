@@ -53,10 +53,15 @@ impl Renewal {
         }
     }
 
+    /// Whether it waits for that.
+    pub fn is_wanted(&self) -> bool {
+        self.wanted.load(SeqCst)
+    }
+
     /// Why no build begins now.
     pub fn why_none(&self) -> Option<String> {
-        let wanted = self.wanted.load(SeqCst);
-        wanted.then(|| "it takes over your new choice when the last customer has ended".into())
+        self.is_wanted()
+            .then(|| "it takes over your new choice when the last customer has ended".into())
     }
 
     /// Whether the program ends for this, and not because somebody has stopped it.

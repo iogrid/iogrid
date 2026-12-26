@@ -23,7 +23,7 @@ use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{NotReady, Offer};
-use crate::{Runner, RunnerKind, Stop, StopReason};
+use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
 /// How long a final status is reported to a service that does not take it (#843).
 /// Before that the service gives up the build itself, after eight hours, and says so.
@@ -364,17 +364,22 @@ impl Poller {
     }
 
     /// What this Mac takes now, in the words of the service (ADR 0003 section 3, and
-    /// `docs/contracts/builds-v1`, section 3). A Mac without Android says what it always did.
+    /// `docs/contracts/builds-v1`, section 3).
     fn query(&self) -> Vec<(&'static str, String)> {
         let runner = match self.runner.kind {
             RunnerKind::Tart => "tart",
             RunnerKind::Native => "native",
         };
-        let mut query = vec![
+        // Also 0: so the service knows that this program hears what its owner switches off.
+        let mut query = vec![("off_done", self.runner.changes.last_order().to_string())];
+        if self.runner.changes.wait() {
+            query.push(("renews", "true".into()));
+        }
+        query.extend([
             ("protocol", PROTOCOL.to_string()),
             ("runner", runner.to_string()),
             ("max_builds", self.runner.max_builds.to_string()),
-        ];
+        ]);
         if let Some(android) = &self.android {
             let can = |p: &&Platform| **p != Platform::Android || android.is_ok();
             let platforms = self.runner.platforms().iter().filter(can);
@@ -413,6 +418,14 @@ impl Poller {
     }
 
     fn take(&mut self, answer: Assignments) {
+        if let Some(off) = &answer.switch_off {
+            let is_off = |p: Platform| off.platforms.iter().any(|word| word == p.word());
+            self.runner.changes.switch_off(SwitchOff {
+                order: off.order,
+                iphone: is_off(Platform::Ios),
+                android: is_off(Platform::Android),
+            });
+        }
         // Everything in `running` was there before this question was asked.
         if let Some(active) = &answer.active {
             for (build, stop) in &self.running {

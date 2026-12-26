@@ -12,13 +12,14 @@
 //! can switch something on: no server of ours can.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use iogrid_ui_bridge::door::{Answer, Door, Order};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState};
-use iogrid_workload_ios::{Looks, RunnerChoice};
+use iogrid_workload_ios::{Changes, Looks, RunnerChoice, SwitchOff};
 use parking_lot::Mutex;
 use tokio::time::Instant;
 
@@ -44,8 +45,10 @@ pub struct Connector {
     state_dir: PathBuf,
     renewal: Arc<Renewal>,
     waiting: Mutex<Option<Waiting>>,
-    /// One after the other: a pairing takes some seconds.
+    /// Changes come one after the other: a pairing takes some seconds.
     one: tokio::sync::Mutex<()>,
+    /// See [`DaemonConfig::last_switch_off`].
+    last_order: AtomicU64,
 }
 
 struct Waiting {
@@ -67,6 +70,7 @@ impl Connector {
             renewal,
             waiting: Mutex::new(None),
             one: tokio::sync::Mutex::new(()),
+            last_order: AtomicU64::new(config.last_switch_off),
         }
     }
 
@@ -101,8 +105,7 @@ impl Connector {
             |e: anyhow::Error| format!("The settings of this Mac are not to be read: {e:#}");
         let mut config = DaemonConfig::read(&self.state_dir).map_err(words)?;
         // Before the token is used up.
-        let mut chosen = config.clone();
-        choose(&mut chosen, order)?;
+        choose(&mut config.clone(), order.iphone, order.android)?;
         if order.wants_something() {
             if let Some(why) = config.ios_settings().why_never() {
                 return Err(format!("{why}. Switch it off and try again."));
@@ -118,7 +121,7 @@ impl Connector {
         } else if !status::is_paired(&config) {
             return Err("Your browser has brought no permission of your account.".into());
         }
-        let changes = choose(&mut config, order)?;
+        let changes = choose(&mut config, order.iphone, order.android)?;
         if changes {
             config
                 .save()
@@ -126,20 +129,93 @@ impl Connector {
         }
         Ok(connects || changes)
     }
+
+    /// Put into the settings what the owner has switched off on the website, and say whether
+    /// that is something new.
+    fn put_off(&self, off: SwitchOff) -> anyhow::Result<bool> {
+        let mut config = DaemonConfig::read(&self.state_dir)?;
+        let is_off = |yes: bool| yes.then_some(false);
+        let changes = choose(&mut config, is_off(off.iphone), is_off(off.android))
+            .map_err(anyhow::Error::msg)?;
+        config.last_switch_off = off.order;
+        config.save()?;
+        self.last_order.store(off.order, SeqCst);
+        Ok(changes)
+    }
+
+    /// After a start: delete what belongs to nothing that is on. What fails is tried again
+    /// with the next start.
+    pub async fn give_space_back(&self) {
+        let kept = async {
+            let is = |c: &DaemonConfig| (c.ios_runner, c.android_builds);
+            let config = DaemonConfig::read(&self.state_dir)?;
+            iogrid_workload_ios::give_space_back(config.ios_runner, &config.ios_settings())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let _one = self.one.lock().await;
+            let mut now = DaemonConfig::read(&self.state_dir)?;
+            // Else there is more to do, after the next start.
+            if is(&now) == is(&config) {
+                now.give_space_back = false;
+                now.save()?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(e) = kept.await {
+            tracing::warn!("the space of what is switched off is not free yet: {e:#}");
+        }
+    }
+}
+
+impl Changes for Connector {
+    fn wait(&self) -> bool {
+        self.renewal.is_wanted()
+    }
+
+    fn last_order(&self) -> u64 {
+        self.last_order.load(SeqCst)
+    }
+
+    fn switch_off(&self, off: SwitchOff) {
+        // Something else changes now: the service says it again in ten seconds.
+        let Ok(_one) = self.one.try_lock() else {
+            return;
+        };
+        if off.order <= self.last_order() {
+            return;
+        }
+        match self.put_off(off) {
+            Ok(changes) => {
+                tracing::info!(
+                    ?off,
+                    changes,
+                    "the owner has switched this off on the website"
+                );
+                if changes {
+                    self.renewal.ask();
+                }
+            }
+            Err(e) => tracing::error!("not switched off yet, it tries again: {e:#}"),
+        }
+    }
 }
 
 /// Put the switches of the page into the settings, and say whether something is new. What the
 /// owner has set himself in another way stays as it is.
-fn choose(config: &mut DaemonConfig, order: &Order) -> Result<bool, String> {
+fn choose(
+    config: &mut DaemonConfig,
+    iphone: Option<bool>,
+    android: Option<bool>,
+) -> Result<bool, String> {
     let before = (config.ios_runner, config.android_builds);
     let own = config.ios_runner == RunnerChoice::Native;
-    match order.iphone {
+    match iphone {
         Some(_) if own => {}
         Some(true) => config.ios_runner = RunnerChoice::Tart,
         Some(false) => config.ios_runner = RunnerChoice::Off,
         None => {}
     }
-    match order.android {
+    match android {
         Some(true) if own => {
             return Err(
                 "This Mac builds iPhone apps straight on macOS (IOGRID_IOS_RUNNER=native), and \
@@ -150,6 +226,9 @@ fn choose(config: &mut DaemonConfig, order: &Order) -> Result<bool, String> {
         Some(yes) => config.android_builds = yes,
         None => {}
     }
+    let less = before.0 != RunnerChoice::Off && config.ios_runner == RunnerChoice::Off
+        || before.1 && !config.android_builds;
+    config.give_space_back |= less;
     Ok(before != (config.ios_runner, config.android_builds))
 }
 
@@ -352,15 +431,15 @@ mod tests {
             ((Native, false), Some(false), None, (Native, false), false),
         ] {
             let mut config = of(before.0, before.1);
-            let mut order = order("s", "");
-            (order.iphone, order.android) = (iphone, android);
-            assert_eq!(choose(&mut config, &order), Ok(new), "{before:?} {order:?}");
+            let done = choose(&mut config, iphone, android);
+            assert_eq!(done, Ok(new), "{before:?} {iphone:?} {android:?}");
             assert_eq!((config.ios_runner, config.android_builds), after);
+            // He gets the space of what goes off, and only of that.
+            let off = before.0 == Tart && after.0 == Off || before.1 && !after.1;
+            assert_eq!(config.give_space_back, off, "{before:?} {after:?}");
         }
         let mut config = of(Native, false);
-        let mut order = order("s", "");
-        order.android = Some(true);
-        let why = choose(&mut config, &order).unwrap_err();
+        let why = choose(&mut config, None, Some(true)).unwrap_err();
         assert!(why.contains("native") && !config.android_builds, "{why}");
     }
 
@@ -421,6 +500,57 @@ mod tests {
         assert!(!dir.path().join("key.pem").exists(), "the token is unused");
         let third = secret_in(&answer.next);
         assert!(connector.take(&third) && !renewal.is_due());
+    }
+
+    #[tokio::test]
+    async fn the_website_only_switches_off_and_each_order_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&DaemonConfig {
+            ios_runner: RunnerChoice::Tart,
+            android_builds: true,
+            last_switch_off: 4,
+            ..config(&dir)
+        });
+        let read = || DaemonConfig::read(dir.path()).unwrap();
+        let off = |order, iphone, android| SwitchOff {
+            order,
+            iphone,
+            android,
+        };
+        assert_eq!((connector.last_order(), connector.wait()), (4, false));
+        // An old one: he has switched it on again since.
+        connector.switch_off(off(4, true, true));
+        assert!(read().android_builds && !renewal.is_due());
+        // While somebody connects this Mac it waits for the next answer.
+        let busy = connector.one.lock().await;
+        connector.switch_off(off(5, true, false));
+        assert_eq!(connector.last_order(), 4);
+        drop(busy);
+        connector.switch_off(off(5, true, false));
+        let now = read();
+        assert_eq!(
+            (now.ios_runner, now.android_builds),
+            (RunnerChoice::Off, true)
+        );
+        assert!(now.give_space_back && now.last_switch_off == 5);
+        assert!(connector.last_order() == 5 && connector.wait() && renewal.is_due());
+
+        // What is off already needs no new start, and it is told that it has heard it.
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = self::connector(&config(&dir));
+        connector.switch_off(off(1, true, true));
+        assert!(connector.last_order() == 1 && !renewal.is_due());
+    }
+
+    #[tokio::test]
+    async fn the_space_is_given_back_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, _) = connector(&DaemonConfig {
+            give_space_back: true,
+            ..config(&dir)
+        });
+        connector.give_space_back().await;
+        assert!(!DaemonConfig::read(dir.path()).unwrap().give_space_back);
     }
 
     #[test]

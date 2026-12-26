@@ -133,6 +133,15 @@ pub(crate) struct Assignments {
     pub(crate) assignments: Vec<serde_json::Value>,
     /// All attempts this Mac still has. Missing from an older coordinator.
     pub(crate) active: Option<HashSet<Uuid>>,
+    /// Only while there is something that the owner has switched off on the website.
+    pub(crate) switch_off: Option<Off>,
+}
+
+/// See [`crate::SwitchOff`].
+#[derive(Debug, Deserialize)]
+pub(crate) struct Off {
+    pub(crate) order: u64,
+    pub(crate) platforms: Vec<String>,
 }
 
 /// What the service said, and so what the Mac does.

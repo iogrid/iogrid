@@ -1098,16 +1098,20 @@ fetch_vm_tools() {
     fi
 }
 
-# vm-tools put|put-with-rosetta: all that the third service does. iogridd carries this script
+# vm-tools put|put-with-rosetta|remove: all that the third service does. iogridd carries this script
 # with it (daemon/crates/workload-ios/src/tools_job.rs) and starts it here as root.
 vm_tools() {
-    case "$1" in put | put-with-rosetta) ;; *) die 1 "There is no '$1'." ;; esac
+    case "$1" in put | put-with-rosetta | remove) ;; *) die 1 "There is no '$1'." ;; esac
     [ "$(id -u)" = 0 ] || die 1 "This is for root."
     # launchd gives it none.
     HOME=/private/var/root
     look_around
     [ "$OS-$ARCH" = darwin-arm64 ] || die 1 "This needs a Mac with an Apple chip."
     id -u "$SERVICE_USER" >/dev/null 2>&1 || die 1 "There is no account $SERVICE_USER here."
+    if [ "$1" = remove ]; then
+        rm -rf "$TOOLS"
+        return
+    fi
     WORK=$(mktemp -d)
     trap 'rm -rf "$WORK"' EXIT
     fetch_vm_tools || exit 1
@@ -1661,7 +1665,7 @@ $(for_each_connection vm.sock)"
 }
 
 # In the same way, and as root: launchd starts it only while iogridd wants the tools, and it
-# takes one of two words, see vm_tools. The folder of the program is one that only root can
+# takes one of three words, see vm_tools. The folder of the program is one that only root can
 # change (check_folder).
 tools_host() {
     launchd_file "$TOOLS_HOST" "  <key>ProgramArguments</key>

@@ -380,6 +380,8 @@ struct Seen {
     assignments: Vec<Value>,
     /// `None`: a coordinator that does not know it.
     active: Option<Vec<String>>,
+    /// What the owner has switched off on the website.
+    switch_off: Option<Value>,
     polls: Vec<String>,
     /// Attempt and body of each report that was taken.
     statuses: Vec<(String, Value)>,
@@ -530,7 +532,11 @@ impl Service {
 async fn answer_poll(State(s): State<Service>, RawQuery(query): RawQuery) -> Json<Value> {
     let mut seen = s.seen();
     seen.polls.push(query.unwrap_or_default());
-    Json(json!({ "assignments": seen.assignments, "active": seen.active }))
+    let mut answer = json!({ "assignments": seen.assignments, "active": seen.active });
+    if let Some(off) = &seen.switch_off {
+        answer["switch_off"] = off.clone();
+    }
+    Json(answer)
 }
 
 async fn take_status(
@@ -4461,6 +4467,49 @@ async fn a_pause_stops_the_taking_of_builds_and_a_download() {
     set(false);
     program.says("ready").await;
     assert_eq!(mac.read("pulls"), "0\n50\n");
+}
+
+/// An owner who changes something, as `iogrid_core::connect` hears it.
+#[derive(Default)]
+struct Owner {
+    waits: std::sync::atomic::AtomicBool,
+    orders: Mutex<Vec<SwitchOff>>,
+}
+
+impl Changes for Owner {
+    fn wait(&self) -> bool {
+        self.waits.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn last_order(&self) -> u64 {
+        self.orders.lock().unwrap().last().map_or(0, |o| o.order)
+    }
+    fn switch_off(&self, off: SwitchOff) {
+        self.orders.lock().unwrap().push(off);
+        self.waits.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[tokio::test]
+async fn the_owner_switches_something_off_on_the_website() {
+    let mac = Mac::new();
+    let owner = Arc::new(Owner::default());
+    let service = Service::new(vec![]).await;
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).with_changes(owner.clone());
+    let _program = mac.start_runner(runner, &service);
+    service.more_polls(2).await;
+    let last = service.last_poll();
+    assert!(!last.contains("renews") && last.starts_with("off_done=0&"));
+    // An older program does not know every word of a newer service.
+    service.seen().switch_off = Some(json!({ "order": 3, "platforms": ["ios", "ships"] }));
+    let done = || service.last_poll().starts_with("off_done=3&renews=true&");
+    wait_for("the answer to it", done).await;
+    let first = owner.orders.lock().unwrap()[0];
+    let wanted = SwitchOff {
+        order: 3,
+        iphone: true,
+        android: false,
+    };
+    assert_eq!(first, wanted);
 }
 
 // What the router has open to the outside is open to the inside too.

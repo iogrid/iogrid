@@ -739,7 +739,7 @@ echo "passed: an update changes neither the machine nor who installed it"
 }
 
 # The owner says yes later, in his browser. Then the third service gets the tools: iogridd
-# starts this script as root, with one of two words.
+# starts this script as root, with one of three words.
 part_tools() {
 stand_in arch <<'EOF'
 #!/bin/sh
@@ -769,7 +769,7 @@ same "$rc" 0 "a new Mac without builds"
 [ ! -e "$tools" ] || fail "nobody has asked for the tools"
 who=me by_root vm-tools put
 same "$rc" 1 "the tools, and it is not root"
-for words in vm-tools "vm-tools remove" "vm-tools /etc"; do
+for words in vm-tools "vm-tools uninstall" "vm-tools /etc"; do
     # shellcheck disable=SC2086 # two words
     by_root $words
     same "$rc" 1 "$words"
@@ -792,9 +792,14 @@ same "$rc" 0 "the tools for Android"
 [ -e "$MAC/rosetta" ] || fail "no Rosetta"
 by_root vm-tools put-with-rosetta
 if grep -q softwareupdate "$MAC/calls"; then fail "it gets Rosetta again"; fi
+by_root vm-tools remove
+same "$rc" 0 "without the tools, after all was switched off"
+[ ! -e "$tools" ] || fail "the tools are still here"
+by_root vm-tools put
+same "$rc" 0 "the tools after another yes"
 the_service | cmp -s - "$work/service" || fail "the tools change the services"
 job system_org.iogrid.daemon || fail "the service has ended"
-echo "passed: after a yes in the browser root gets the tools, and does nothing else"
+echo "passed: after a yes in the browser root gets the tools, deletes them after a no, and does nothing else"
 }
 
 # An update that fails: all is as it was.

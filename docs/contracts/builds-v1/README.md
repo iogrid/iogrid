@@ -55,6 +55,7 @@ in events and in the daemon, and `android_build` in the table of `workloads-svc`
 | `memory_mib` | the most memory that this provider can give to one more machine now: without what its running machines have, what the orders need that it has not begun yet, and 4096 for itself. No number: 0. Missing: 0 for an Android order; the program is one for the iPhone alone, and memory is no question for it, as ever |
 | `machines_mib` | the most memory that all its machines can have together. With it the service sees which orders `memory_mib` is already without, and takes none off twice. Missing: the next order that needs memory waits until the ones before it have begun |
 | `images` | is sent with every poll that has `android`, and names every image that is ready there. Until now it came only with `cannot_fetch`; what it means for the iPhone is unchanged |
+| `off_done` | the number of the last order of the owner to switch something off that this provider has done, and 0 for none ([ADR 0011](../../adr/0011-a-mac-joins-without-the-terminal.md)). Missing: an older program, which gets no such order |
 
 `max_builds`, `cannot_build`, `cannot_start`, `cannot_fetch`, `protocol` stay, and count for both platforms together.
 

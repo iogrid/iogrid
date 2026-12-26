@@ -1295,6 +1295,42 @@ async fn an_older_image_for_android_that_was_left_goes_at_the_next_start() {
 }
 
 #[tokio::test]
+async fn what_is_switched_off_gives_its_space_back() {
+    let (mac, settings) = a_mac_for_both().await;
+    let android = mac.image_for_android();
+    let half = mac.path("state/tart-incoming/tmp/half");
+    std::fs::create_dir_all(half.parent().unwrap()).unwrap();
+    std::fs::write(&half, "50").unwrap();
+    let settings = settings.with_android(true);
+    let before = mac.images();
+    assert_eq!(before.len(), 2);
+    give_space_back(RunnerChoice::Tart, &settings)
+        .await
+        .unwrap();
+    assert_eq!(mac.images(), before, "nothing is switched off");
+    give_space_back(RunnerChoice::Off, &settings).await.unwrap();
+    assert!(android.exists() && !half.exists());
+    assert_eq!(mac.images().len(), 1);
+    give_space_back(RunnerChoice::Off, &settings.with_android(false))
+        .await
+        .unwrap();
+    assert_eq!(mac.images(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_mac_with_room_for_android_alone_says_what_the_iphone_needs() {
+    let mac = Mac::without_image();
+    let settings = settings_for(&mac, &[Ios, Android]);
+    make(&settings).await.unwrap();
+    mac.write("free-gb", "60");
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let why = "&cannot_fetch=too+little+space%3A+60+GB+free%2C+90+GB+needed";
+    wait_for("the reason", || service.last_poll().contains(why)).await;
+    assert!(!service.last_poll().contains("cannot_build"));
+}
+
+#[tokio::test]
 async fn an_image_for_the_iphone_that_was_begun_does_not_hold_up_that_for_android() {
     let mac = Mac::new();
     let settings = settings_for(&mac, &[Ios, Android]);

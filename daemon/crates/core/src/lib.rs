@@ -125,6 +125,13 @@ pub struct DaemonConfig {
     /// Linux. The owner's yes to iOS builds is none to these, and it works without those.
     #[serde(default)]
     pub android_builds: bool,
+    /// The last order of the owner on the website to switch something off that is in these
+    /// settings (`iogrid_workload_ios::SwitchOff`).
+    #[serde(default)]
+    pub last_switch_off: u64,
+    /// The owner has switched something off, and the next start gives him its space back.
+    #[serde(default)]
+    pub give_space_back: bool,
     /// Builds at the same time, for iOS and Android together: 1, or 2, which is Apple's
     /// limit for VMs with macOS. The Mac's memory says which two run beside each other.
     #[serde(default = "default_ios_max_builds")]
@@ -251,6 +258,8 @@ impl Default for DaemonConfig {
             filter_refresh_secs: 300,
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
+            last_switch_off: 0,
+            give_space_back: false,
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
             ios_without_home_address: false,
@@ -458,6 +467,7 @@ pub struct Supervisor {
     builds: Vec<&'static str>,
     shutdown: Arc<tokio::sync::Notify>,
     renewal: Arc<renewal::Renewal>,
+    connector: Arc<connect::Connector>,
     // Holds the dispatch-bridge watch sender for the lifetime of the
     // supervisor so the bridge's `run_with_reconnect` cancel-receiver
     // doesn't see a closed channel and spin-loop. See #482.
@@ -505,7 +515,9 @@ impl Supervisor {
         let renewal = Arc::new(renewal::Renewal::new(shutdown.clone()));
         let (paused, renewed) = (scheduler.clone(), renewal.clone());
         let why = move || why_paused(&paused).or_else(|| renewed.why_none());
-        let ios = ios.ok().map(|r| r.pause_when(why));
+        let connector = Arc::new(connect::Connector::new(&config, renewal.clone()));
+        let changes = connector.clone();
+        let ios = ios.ok().map(|r| r.pause_when(why).with_changes(changes));
         let builds = ios.as_ref().map(|r| r.workload_types());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -560,6 +572,7 @@ impl Supervisor {
             builds: builds.unwrap_or_default(),
             shutdown,
             renewal,
+            connector,
             dispatch_cancel: None,
             build_poller: None,
         }
@@ -605,11 +618,9 @@ impl Supervisor {
     /// asks. Where the control socket does, only a program that may read the state folder
     /// gets in there, and a browser with the secret that the control socket has given out.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn close_the_local_port(&mut self) -> anyhow::Result<Arc<connect::Connector>> {
+    fn close_the_local_port(&mut self) -> anyhow::Result<()> {
         self.bridge.pair_handler = None;
-        let connector = connect::Connector::new(&self.config, self.renewal.clone());
-        let connector = Arc::new(connector);
-        self.bridge.door = Some(connector.clone());
+        self.bridge.door = Some(self.connector.clone());
         if self.bridge.bearer_snapshot().is_none() {
             let bearer = BridgeState::generate_bearer();
             iogrid_transport::identity::IdentityBundle::save_bearer(
@@ -618,7 +629,7 @@ impl Supervisor {
             )?;
             self.bridge.set_bearer_token(Some(bearer));
         }
-        Ok(connector)
+        Ok(())
     }
 
     /// Drive the supervisor to completion. Returns when shutdown is
@@ -654,12 +665,12 @@ impl Supervisor {
             use iogrid_platform_mac::service;
             match control::listen(&service::socket()) {
                 Ok(listener) => {
-                    let connector = self.close_the_local_port()?;
+                    self.close_the_local_port()?;
                     let control = control::Control {
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
-                        connector,
+                        connector: self.connector.clone(),
                         people: control::People {
                             installed_by: service::installed_by(),
                             admins: service::ADMINS,
@@ -1006,6 +1017,10 @@ impl Supervisor {
         if self.build_poller.is_none() && host_macos_major() > 0 {
             let settings = self.config.ios_settings();
             tokio::spawn(async move { iogrid_workload_ios::sweep(&settings).await });
+        }
+        if self.config.give_space_back && host_macos_major() > 0 {
+            let connector = self.connector.clone();
+            tokio::spawn(async move { connector.give_space_back().await });
         }
         let router = Arc::new(WorkloadRouter::new(
             self.runners.clone(),
