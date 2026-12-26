@@ -216,7 +216,7 @@ export function sumOf({ balance, earnings, own }: Pick<Wallet, "balance" | "earn
     all: has === null ? null : has + comes,
     bought: has === null ? null : has - inside,
     earned: comes + inside,
-    usable: earnings.in_balance != null,
+    usable: earnings.in_balance != null && earnings.goes_to !== "wallet",
   };
 }
 

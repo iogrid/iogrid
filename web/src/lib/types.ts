@@ -263,6 +263,8 @@ export interface OwnerEarnings {
    * earned tokens go into that balance and pay for phones and builds, also as "0"; what is in it is in none of the sums above.
    */
   in_balance?: string;
+  /** Where it goes: into that balance, or to his own wallet. He chooses it. */
+  goes_to?: "balance" | "wallet";
   next_payable_at?: string;
   stopped: boolean;
   /** From which amount on it is paid out, and how much time is between two payouts. None: nothing is paid out. */

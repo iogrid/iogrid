@@ -275,7 +275,8 @@ An owner is often a customer too, and asks where all of his tokens are. So **one
 - What is held back, on its way to his wallet or paid is in no sum, and is said beside it.
 - What he earned is his alone. It is added in the first workspace that he owns (`own` in the website's list of workspaces) and in no other one.
 - When one of the two answers does not come there is no sum: the page says which part is missing.
-- Earned tokens do not pay for phones and builds yet, and the page says so. It asks no setting for that: as soon as `GET /v1/earnings/{owner}` has the field **`in_balance`**, the part of that workspace's balance that he has earned, the words change. What is in it is then in none of the other sums, so nothing is counted twice.
+- `GET /v1/earnings/{owner}` has the field **`in_balance`**: the part of that workspace's balance that he has earned. What is in it is in none of the other sums, so nothing is counted twice. The page says that earned tokens pay for phones and builds when that field is there and `goes_to` is not `wallet`. So it is right with an older `billing-svc` too, and for an owner whose earnings go to his own wallet.
+- Whoever has a wallet of his own finds the choice there, as one button: "Use what I earn for phones and builds", or "Pay out what I earn next to my own wallet".
 
 The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`.
 

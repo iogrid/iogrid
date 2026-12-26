@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import { browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { formatGrid } from "@/lib/grid";
 import { howLong, LITTLE, phonesOf } from "@/lib/phones";
@@ -33,7 +34,7 @@ export function Balance({
 }) {
   const { balance, failed, earnings, again } = read;
   const sum = sumOf(read);
-  const earned = <Earned sum={sum.earned} usable={sum.usable} earnings={earnings} mine={mine} />;
+  const earned = <Earned sum={sum.earned} usable={sum.usable} earnings={earnings} mine={mine} again={again} />;
   if (!balance) {
     return (
       <section
@@ -189,18 +190,20 @@ function Earned({
   usable,
   earnings,
   mine,
+  again,
 }: {
   sum: bigint | null | undefined;
   usable: boolean;
   earnings: OwnerEarnings | null;
   mine?: OwnerWallet | null;
+  again: () => void;
 }) {
   if (sum === undefined) return null;
   if (sum === null || !earnings) return <Part name="Earned with your Mac" amount={null}>{null}</Part>;
   const { waiting, in_payout: leaves, paid, held } = earnings;
   return (
     <Part name="Earned with your Mac" amount={sum}>
-      {sum > 0n ? <p>{usable ? forPhones(waiting.amount) : `${whereTo(earnings, mine)} They do not pay for phones and builds yet.`}</p> : null}
+      {sum > 0n ? <p>{usable ? forPhones(waiting.amount) : `${whereTo(earnings, mine)} They do not pay for phones and builds${earnings.goes_to ? "" : " yet"}.`}</p> : null}
       {leaves.amount !== "0" ? <p>{formatGrid(leaves.amount)} more are on their way to your own wallet.</p> : null}
       {paid.amount !== "0" ? <p>{formatGrid(paid.amount)} more have arrived in your own wallet, so they are not in the sum.</p> : null}
       {held.amount !== "0" ? (
@@ -211,7 +214,31 @@ function Earned({
           See each build and phone
         </Link>
       </p>
+      {earnings.goes_to && mine?.wallet ? <Choice now={earnings.goes_to} again={again} /> : null}
     </Part>
+  );
+}
+
+/** Whoever has a wallet of his own chooses where what he earns goes from now on. */
+function Choice({ now, again }: { now: "balance" | "wallet"; again: () => void }) {
+  const [state, setState] = React.useState<"" | "busy" | "failed">("");
+  const choose = async () => {
+    setState("busy");
+    try {
+      await browserApi().put("/api/v1/provide/earnings/choice", { goes_to: now === "wallet" ? "balance" : "wallet" });
+      setState("");
+      again();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="space-y-1 pt-1">
+      <Button variant="outline" size="sm" disabled={state === "busy"} onClick={choose}>
+        {now === "wallet" ? "Use what I earn for phones and builds" : "Pay out what I earn next to my own wallet"}
+      </Button>
+      {state === "failed" ? <p role="alert">That did not work, and nothing has changed. Please try again.</p> : null}
+    </div>
   );
 }
 
