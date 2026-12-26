@@ -182,10 +182,13 @@ func (t *trial) runWhole(o ofOwner) error {
 		return v.finds(name, want)
 	}
 
-	if there, err := t.brought(filepath.Join(t.apps, "phone.data")); err != nil {
-		t.verdict(false, "the phone of another machine: %v", err)
-	} else if there {
-		fmt.Println("--- the phone of another machine goes on in this one")
+	brought, _ := filepath.Glob(filepath.Join(t.apps, "phone*.data")) // phone.data, phone-2.data, ...
+	for _, name := range brought {
+		if there, err := t.brought(name); err != nil || !there {
+			t.verdict(false, "the phone of another machine: %v", err)
+			continue
+		}
+		fmt.Println("--- the phone of another machine goes on in this one:", filepath.Base(name))
 		v, err := opens(keeper, second)
 		if err != nil {
 			return err
