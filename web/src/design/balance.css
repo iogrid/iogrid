@@ -102,6 +102,9 @@
   .buyn + .h3.no {
     color: var(--bad);
   }
+  .h3.no[data-asked] {
+    color: var(--paper);
+  }
 
   .stay .num {
     --most: clamp(6.25rem, 14vw, 11.5rem);
@@ -147,6 +150,24 @@
     width: 100%;
     justify-content: center;
     margin-top: 0.25rem;
+  }
+  /* A last step never stands where the step before it was pressed: on a phone the way back is there, on a wide screen each has its own half. */
+  .steps .txt.ctr {
+    min-height: 3.25rem;
+  }
+  @media (min-width: 861px) {
+    .steps {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    .steps[data-last] .txt.ctr {
+      grid-area: 1 / 1;
+      margin-top: 0;
+    }
+    .steps[data-last] .btn {
+      grid-area: 1 / 2;
+    }
   }
   .addr {
     font-size: 1.125rem;
@@ -285,6 +306,25 @@
 @media (max-width: 860px) {
   body:has(main.has-decide) :is(.bar, .foot) {
     display: none;
+  }
+  html:has(main.has-decide) {
+    scroll-padding-bottom: 10.5rem;
+  }
+  /* There it can also stand what is wrong, in two lines. */
+  main.has-decide:has(.decide .mistake) {
+    padding-bottom: 14rem;
+  }
+  html:has(.decide .mistake) {
+    scroll-padding-bottom: 14rem;
+  }
+  /* A list runs out behind the bar: nothing looks out beside it half covered, and nobody presses what he cannot see. */
+  main.runs-out::after {
+    content: "";
+    position: fixed;
+    z-index: 19;
+    inset: auto 0 0;
+    height: calc(6.5rem + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, var(--paper) 1.75rem);
   }
 }
 

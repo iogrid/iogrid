@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api";
 import type { BalanceLine, OwnerWallet, Send, Sending } from "@/lib/types";
+import { MOMENT } from "@/lib/use-settled";
 
 const PATH = "/api/v1/customer/billing/sends";
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
@@ -56,14 +57,16 @@ let now: Sending;
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const LOOK = "Look at it once more";
+/** He presses when the button takes a press: one that has only just come waits a moment. */
 const press = async (name: string | RegExp) => {
+  if (button(name).hasAttribute("disabled")) await later(MOMENT);
   fireEvent.click(button(name));
   await later(0);
 };
 const field = () => screen.getByRole("textbox");
 const write = (value: string) => fireEvent.change(field(), { target: { value } });
 /** The page's heading says where he is: how many, is this right, and what became of it. */
-function Page({ wallet, person }: { wallet: OwnerWallet; person: string }) {
+function Page({ wallet, person, has = 100 }: { wallet: OwnerWallet; person: string; has?: number }) {
   const [title, setTitle] = React.useState("");
   return (
     <>
@@ -73,8 +76,8 @@ function Page({ wallet, person }: { wallet: OwnerWallet; person: string }) {
         person={person}
         wallet={wallet.wallet!}
         network={wallet.network}
-        all={BigInt(grid(100))}
-        available={grid(100)}
+        all={BigInt(grid(has))}
+        available={grid(has)}
         moved={moved}
         setTitle={setTitle}
       />
@@ -127,6 +130,7 @@ describe("sending GRID to one's own wallet", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByTestId("send")).toHaveTextContent(/You send25 GRID.*My Ping wallet, ends in hcpb.*Not even we can bring it back\./);
     expect(screen.getByTestId("stays")).toHaveTextContent("75");
+    await later(MOMENT);
     fireEvent.click(button("Send 25 GRID"));
     fireEvent.click(button("One moment."));
     await later(0);
@@ -198,6 +202,34 @@ describe("sending GRID to one's own wallet", () => {
     expect(again!.id).toBe(first!.id);
     expect(other!.id).not.toBe(first!.id);
     expect(next!.id).not.toBe(other!.id); // a refusal is a definite answer
+  });
+
+  it("sends nothing when the first button is pressed twice, and none of the presses that come at once", async () => {
+    await show();
+    write("25");
+    const first = button(LOOK);
+    fireEvent.click(first);
+    fireEvent.click(first);
+    await later(0);
+    expect(heading()).toBe("Is this right?");
+    const last = button("Send 25 GRID");
+    expect(last).not.toBe(first);
+    expect(last).toBeDisabled();
+    expect(button("Change it")).toBeDisabled();
+    fireEvent.click(last);
+    fireEvent.submit(last.closest("form")!); // Enter
+    await later(MOMENT - 100);
+    fireEvent.click(last);
+    fireEvent.submit(last.closest("form")!);
+    expect(post).not.toHaveBeenCalled();
+    expect(heading()).toBe("Is this right?");
+
+    await later(200);
+    expect(last).toBeEnabled();
+    fireEvent.click(last);
+    fireEvent.click(last);
+    await later(0);
+    expect(orders()).toHaveLength(1);
   });
 
   it.each([
@@ -294,7 +326,7 @@ describe("sending GRID to one's own wallet", () => {
       expect(field()).toHaveFocus();
     }
     expect(post).not.toHaveBeenCalled();
-    await press("All 1,000.5 GRID");
+    await press("The most, 1,000.5 GRID"); // he has less by now
     expect(field()).toHaveValue("1000.500000001");
     await press(LOOK);
     await press("Send 1,000.500000001 GRID");
@@ -391,6 +423,47 @@ describe("sending GRID to one's own wallet", () => {
     expect(screen.getByText(/on their way to/)).toBeVisible();
     expect(screen.getByText("There is no answer right now. Nothing is lost, and this page keeps trying.")).toBeVisible();
     expect(moved).not.toHaveBeenCalled();
+  });
+
+  it("says what the limit of today is, and says it once", async () => {
+    now = can({ most: grid(1000), today: grid(1000) });
+    render(<Page wallet={mine()} person="ada" has={2310.4} />);
+    await later(0);
+    const send = screen.getByTestId("send");
+    expect(send).toHaveTextContent("You can send up to 1,000 GRID today.");
+    // That is not all he has, so it is not called so.
+    expect(screen.queryByRole("button", { name: /^All/ })).toBeNull();
+    for (const [text, says] of [["0", "The least is 1 GRID."], ["999999", "The most is 1,000 GRID today."]] as const) {
+      write(text);
+      await press(LOOK);
+      expect(field()).toHaveAccessibleDescription(says);
+      expect(send).not.toHaveTextContent(/You can send up to|More than that/);
+    }
+    await press("The most, 1,000 GRID");
+    expect(field()).toHaveValue("1000");
+    expect(send).not.toHaveTextContent(/The most is/);
+  });
+
+  it("says at each press what is wrong, also when it stood there before", async () => {
+    await show();
+    write("999999");
+    await later(1_000); // he has stopped typing
+    const alert = () => screen.getByText("The most is 100 GRID right now.");
+    let before = alert();
+    expect(before).not.toHaveAttribute("data-asked");
+    for (const _ of [1, 2]) {
+      act(() => button(LOOK).focus());
+      await press(LOOK);
+      // A new alert with the same words is read out once more. The number is marked, so the next one takes its place.
+      expect(alert()).not.toBe(before);
+      expect(alert()).toHaveAttribute("role", "alert");
+      expect(alert()).toHaveAttribute("data-asked");
+      expect(field()).toHaveFocus();
+      const { selectionStart, selectionEnd } = field() as HTMLInputElement;
+      expect([selectionStart, selectionEnd]).toEqual([0, 6]);
+      before = alert();
+    }
+    expect(heading()).toBe("Send to my wallet");
   });
 
   it("says why there is less to send, or nothing", async () => {

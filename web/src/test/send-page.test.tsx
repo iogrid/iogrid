@@ -7,6 +7,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { MOMENT } from "@/lib/use-settled";
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
@@ -44,7 +45,9 @@ const asks = (state: PingAsk["state"]) =>
 let mine: OwnerWallet;
 let asked: PingAsk;
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+/** He presses when the button takes a press: one that has only just come waits a moment. */
 const press = async (name: string | RegExp) => {
+  if (screen.getByRole("button", { name }).hasAttribute("disabled")) await later(MOMENT);
   fireEvent.click(screen.getByRole("button", { name }));
   await later(0);
 };
@@ -82,11 +85,13 @@ it("connects a wallet, says so, and goes on with how many", async () => {
 
   expect(heading()).toHaveTextContent("Send to my wallet");
   expect(heading()).toHaveFocus();
+  expect(screen.getAllByText(/connected/)).toHaveLength(1);
   expect(screen.getByText("Your wallet that ends in hcpb is connected.")).toBeVisible();
   const field = screen.getByLabelText("How many GRID?");
   fireEvent.change(field, { target: { value: "25" } });
   await press("Look at it once more");
   expect(heading()).toHaveTextContent("Is this right?");
+  expect(heading()).toHaveFocus(); // what he looks at, and not the last button
   expect(screen.queryByText(/is connected\.$/)).toBeNull();
 });
 

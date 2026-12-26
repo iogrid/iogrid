@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ApiError } from "@/lib/api";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { MOMENT } from "@/lib/use-settled";
 import { useFresh } from "@/lib/use-while-seen";
 
 const PATH = "/api/v1/provide/earnings/wallet";
@@ -35,7 +36,9 @@ let mine: OwnerWallet;
 let asked: PingAsk | (() => never);
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+/** He presses when the button takes a press: one that has only just come waits a moment. */
 const press = async (name: string | RegExp) => {
+  if (button(name).hasAttribute("disabled")) await later(MOMENT);
   fireEvent.click(button(name));
   await later(0);
 };
@@ -104,6 +107,10 @@ describe("a Ping wallet", () => {
     expect(screen.getByText("The wallet that ends in hcpb is connected.")).toHaveFocus();
     expect(sessionStorage.getItem(KEY)).toBeNull();
 
+    // Where "Yes" stood stands "Disconnect" now: a second press on "Yes" does not take the wallet off again.
+    fireEvent.click(button(/^Disconnect/));
+    await later(0);
+    expect(post).toHaveBeenCalledTimes(2);
     await press(/^Disconnect/);
     expect(post).toHaveBeenLastCalledWith(`${PATH}/disconnect`, { id: "7" });
     expect(screen.getByText("Your wallet is disconnected. Nothing more is sent to it.")).toHaveFocus();
@@ -262,6 +269,19 @@ describe("a Ping wallet", () => {
     asked = proven;
     await later(2_100);
     expect(button("Yes")).toBeVisible();
+  });
+
+  it("takes no yes that was a press on something else", async () => {
+    await show();
+    await press("Connect my Ping wallet");
+    asked = proven;
+    // The question comes by itself, under a finger that is on its way to what stood there.
+    for (let i = 0; i < 40 && !screen.queryByRole("button", { name: "Yes" }); i++) await later(100);
+    fireEvent.click(button("Yes"));
+    await later(0);
+    expect(post).toHaveBeenCalledTimes(1);
+    await press("Yes");
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("does not take him away from a field that he fills in", async () => {

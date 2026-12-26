@@ -14,6 +14,7 @@ import { goes } from "@/lib/home/keep";
 import { transactionUrl } from "@/lib/solana/explorer";
 import type { OwnerEarnings, OwnerWallet, PayoutWallet, Send, Sending } from "@/lib/types";
 import { useLate } from "@/lib/use-late";
+import { useSettled } from "@/lib/use-settled";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, useWallet } from "@/lib/wallet";
@@ -386,6 +387,7 @@ export function SendToWallet({
             workspace={workspace}
             wallet={wallet}
             now={now}
+            all={all}
             pressed={pressed.current}
             text={text}
             onText={setText}
@@ -444,20 +446,23 @@ export function Transfer({ signature, network }: { signature: string; network: s
 }
 
 /** Why there is less to send than he has, or nothing at all. */
-function because({ least, most, waits, today }: Sending): string {
+function because({ least, waits, today }: Sending): string {
   if (BigInt(waits) > 0n) return `Bought lately, to be sent a little later: ${formatGrid(waits)}.`;
   if (BigInt(today) < BigInt(least)) return "No more can be sent today. Tomorrow it goes on.";
-  if (today === most) return "More than that cannot be sent today.";
   return "";
 }
 
+/** The most that he can send is what is left of today, and not what he has. */
+const onlyToday = ({ most, today }: Sending) => today === most;
+
 /** What is wrong with an amount, or nothing. */
-function wrong(text: string, { least, most }: Sending): string {
+function wrong(text: string, now: Sending): string {
+  const { least, most } = now;
   const amount = gridUnits(text);
   if (!text.trim()) return "Write how many GRID you want to send.";
   if (amount === null) return "Write a number, like 25 or 0.5, with a point and no comma.";
   if (amount < BigInt(least)) return `The least is ${formatGrid(least)}.`;
-  if (amount > BigInt(most)) return `The most is ${formatGrid(most)} right now.`;
+  if (amount > BigInt(most)) return `The most is ${formatGrid(most)} ${onlyToday(now) ? "today" : "right now"}.`;
   return "";
 }
 
@@ -465,6 +470,7 @@ function Form({
   workspace,
   wallet,
   now,
+  all,
   pressed,
   text,
   onText,
@@ -476,6 +482,8 @@ function Form({
   workspace: string;
   wallet: PayoutWallet;
   now: Sending;
+  /** What he has, or null while nobody can say it. */
+  all: bigint | null;
   pressed: Presses;
   text: string;
   onText: (text: string) => void;
@@ -489,6 +497,8 @@ function Form({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [told, setTold] = React.useState(false);
+  // How often he has gone on with a mistake: he hears and sees it each time.
+  const [asked, ask] = React.useReducer((n: number) => n + 1, 0);
   const field = React.useRef<HTMLInputElement>(null);
 
   const endsIn = wallet.address.slice(-4);
@@ -503,6 +513,7 @@ function Form({
   React.useEffect(() => {
     if (looks && mistake) onLooks(false); // what he can send is less by now
   }, [looks, mistake, onLooks]);
+  const ready = useSettled(looks);
   const says = told ? mistake : "";
   const amount = mistake ? "" : String(gridUnits(text) ?? "");
 
@@ -514,10 +525,12 @@ function Form({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !ready) return;
     if (mistake || !amount) {
       setTold(true);
+      ask();
       field.current?.focus();
+      field.current?.select();
       return;
     }
     if (!looks) {
@@ -586,11 +599,15 @@ function Form({
             value={text}
             onChange={(e) => write(e.target.value)}
             mistake={says}
+            asked={asked}
           />
           <p className="row between" style={{ margin: "2px 0 16px" }}>
-            <span className="soft small">You can send up to {atMost(BigInt(now.most))} GRID.</span>
+            {/* One sentence about the limit is enough: while the mistake says it, this one does not. */}
+            <span className="soft small">
+              {says ? "" : `You can send up to ${atMost(BigInt(now.most))} GRID${onlyToday(now) ? " today" : ""}.`}
+            </span>
             <Button look="word" small onClick={() => write(plain(now.most))}>
-              All {atMost(BigInt(now.most))} GRID
+              {BigInt(now.most) === all ? "All" : "The most,"} {atMost(BigInt(now.most))} GRID
             </Button>
           </p>
           {why ? (
@@ -607,14 +624,17 @@ function Form({
         <p role="alert" className={error ? "mistake" : "vh"}>
           {error}
         </p>
-        <Button type="submit" wide busy={busy}>
-          {busy ? "One moment." : looks ? `Send ${formatGrid(amount)}` : "Look at it once more"}
-        </Button>
-        {looks ? (
-          <Button look="word" className="ctr" disabled={busy} onClick={() => onLooks(false)}>
-            Change it
+        <div className="steps" data-last={looks || undefined}>
+          {/* Two buttons, and not one with two names: a press belongs to the one that he saw. */}
+          <Button key={looks ? "send" : "look"} type="submit" wide busy={busy} disabled={!ready}>
+            {busy ? "One moment." : looks ? `Send ${formatGrid(amount)}` : "Look at it once more"}
           </Button>
-        ) : null}
+          {looks ? (
+            <Button look="word" className="ctr" disabled={busy || !ready} onClick={() => onLooks(false)}>
+              Change it
+            </Button>
+          ) : null}
+        </div>
       </Decide>
     </form>
   );
@@ -625,11 +645,12 @@ function Always({ earnings, wallet, again }: { earnings: OwnerEarnings; wallet: 
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [done, setDone] = React.useState(false);
-  if (!earnings.goes_to || earnings.earned.builds + earnings.waiting.builds + earnings.payable.builds === 0) return null;
   const to = earnings.goes_to === "wallet";
+  const ready = useSettled(to); // the same button turns it back again
+  if (!earnings.goes_to || earnings.earned.builds + earnings.waiting.builds + earnings.payable.builds === 0) return null;
   const opens = earnings.paying_out;
   async function turn() {
-    if (busy) return;
+    if (busy || !ready) return;
     setBusy(true);
     setFailed(false);
     try {

@@ -8,6 +8,7 @@ import { ApiError, browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { SIZE, qrPath } from "@/lib/install/qr";
 import type { OwnerWallet, PingAsk } from "@/lib/types";
+import { useSettled } from "@/lib/use-settled";
 
 export const WALLET = "/api/v1/provide/earnings/wallet";
 const CONNECT = `${WALLET}/connect`;
@@ -164,6 +165,9 @@ export function PingWallet({
     });
 
   const { wallet } = mine;
+  // The question comes by itself, where other buttons stood, and so does "Disconnect" after his answer.
+  const ready = useSettled(`${asked?.state} ${wallet?.id}`);
+  const waiting = busy || !ready;
   return (
     <div className="mt-3 text-sm">
       <p ref={news} tabIndex={-1} role="status" className={done ? "mb-3" : "sr-only"}>
@@ -174,7 +178,7 @@ export function PingWallet({
           heading={heading}
           asked={asked}
           silent={silent}
-          busy={busy}
+          busy={waiting}
           replaces={wallet?.address}
           onYes={() => yes(asked.id)}
           onNo={(words) => no(asked.id, words)}
@@ -183,12 +187,12 @@ export function PingWallet({
       ) : (
         <div className="flex flex-wrap gap-2">
           {mine.connects_ping && !wallet?.ping ? (
-            <Button type="button" variant={first ? "default" : "outline"} size={first ? "lg" : undefined} disabled={busy} onClick={ask}>
+            <Button type="button" variant={first ? "default" : "outline"} size={first ? "lg" : undefined} disabled={waiting} onClick={ask}>
               Connect my Ping wallet
             </Button>
           ) : null}
           {wallet ? (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => disconnect(wallet.id)}>
+            <Button type="button" variant="outline" disabled={waiting} onClick={() => disconnect(wallet.id)}>
               Disconnect
               <span className="sr-only"> the wallet that ends in {lastFour(wallet.address)}</span>
             </Button>
