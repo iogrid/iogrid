@@ -16,7 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +26,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func write(t *testing.T, dir, name, content string) {
@@ -51,13 +55,14 @@ func sum(t *testing.T, path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func TestBuilds(t *testing.T) {
-	w := newWorld(t)
-	for _, c := range []struct {
-		name string
-		test func(*testing.T, *world)
-	}{
-		// The first one, because a Mac counts as connected for a minute after its end.
+// parts are the cases of TestBuilds. Each part has services of its own and takes about six minutes,
+// and .github/workflows/ios-builds-ci.yml runs all of them at once.
+var parts = [][]struct {
+	name string
+	test func(*testing.T, *world)
+}{
+	{
+		// These two first, because a Mac counts as connected for a minute after its end.
 		{"OldProgramOnTheMac", oldProgram},
 		{"PrivateProjects", privateProjects},
 		{"MacSwitchedOff", macSwitchedOff},
@@ -69,24 +74,87 @@ func TestBuilds(t *testing.T) {
 		{"SignedResults", signedResults},
 		{"GitHubAction", action},
 		{"StoppedInTheMiddleOfAFile", stoppedInTheMiddle},
-		{"LargeFiles", largeFiles},
+		{"PhoneOnOwnMac", phoneOnOwnMac},
+	},
+	{
 		{"DemoInTheBrowser", demo},
 		{"AndroidApp", androidApp},
 		{"AndroidTestsThatFail", androidTestsFail},
 		{"AndroidDemoInTheBrowser", androidDemo},
-		{"NoCredit", noCredit},
+		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
+	},
+	{
+		{"NoCredit", noCredit}, // before anybody gives the foreign workspace credit
+		{"LargeFiles", largeFiles},
 		{"BillingAway", billingAway},
 		{"HandedOutWithoutBilling", handedOut},
 		{"OwnMac", ownMac},
 		{"PhoneUsesUpItsCredit", phoneUsesUp},
-		{"PhoneWhileBillingIsAway", phoneWhileBillingIsAway},
 		{"PhoneEarnsWhileItRuns", phoneEarns},
-		{"PhoneOnOwnMac", phoneOnOwnMac},
-		// The last one: it looks at what all the others left behind.
-		{"Books", books},
-	} {
-		t.Run(c.name, func(t *testing.T) { c.test(t, w) })
+	},
+}
+
+func TestBuilds(t *testing.T) {
+	for i, cases := range parts {
+		t.Run(strconv.Itoa(i+1), func(t *testing.T) {
+			w := newWorld(t)
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) { c.test(t, w) })
+			}
+			t.Run("Books", func(t *testing.T) { books(t, w) })
+			w.end(t)
+		})
 	}
+}
+
+// TestParts fails for a case that is in no part, and for a part that nobody runs: without it both
+// would be green.
+func TestParts(t *testing.T) {
+	in := map[string]int{"books": 1} // in each part
+	var want []int
+	for i, cases := range parts {
+		want = append(want, i+1)
+		for _, c := range cases {
+			name := runtime.FuncForPC(reflect.ValueOf(c.test).Pointer()).Name()
+			in[name[strings.LastIndex(name, ".")+1:]]++
+		}
+	}
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range regexp.MustCompile(`(?m)^func (\w+)\(t \*testing\.T, w \*world\) {$`).FindAllSubmatch(source, -1) {
+			if n := in[string(f[1])]; n != 1 {
+				t.Errorf("%s: %s is in %d parts, want one", file, f[1], n)
+			}
+		}
+	}
+
+	var workflow struct {
+		Jobs map[string]struct {
+			Strategy struct{ Matrix struct{ Part []int } }
+		}
+	}
+	source, err := os.ReadFile("../../../.github/workflows/ios-builds-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(source, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if got := workflow.Jobs["whole-way"].Strategy.Matrix.Part; !slices.Equal(got, want) {
+		t.Errorf("ios-builds-ci.yml runs the parts %v, and there are %v", got, want)
+	}
+}
+
+// end looks at what the cases of a part left behind, and shows what the services wrote if one failed.
+func (w *world) end(t *testing.T) {
+	t.Helper()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, call := range w.lost {

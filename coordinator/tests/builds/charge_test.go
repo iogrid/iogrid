@@ -353,7 +353,7 @@ func (w *world) twoMinutesPaid(t *testing.T, m *mac) {
 	}
 }
 
-// books checks what the other tests left behind: nothing is held any more, what was granted and
+// books checks what the other tests of a part left behind: nothing is held any more, what was granted and
 // not charged is available, every customer reads the charge of his build as it stands in the
 // ledger, and there is nothing that a person must look at.
 func books(t *testing.T, w *world) {
@@ -373,13 +373,14 @@ func books(t *testing.T, w *world) {
 	})
 	for _, id := range []string{workspace, foreignWorkspace} {
 		var available, reserved, granted, charged int64
-		if err := w.billing.db.QueryRow(ctx, `SELECT available, reserved,
+		if err := w.billing.db.QueryRow(ctx, `SELECT coalesce(sum(available), 0)::bigint, coalesce(sum(reserved), 0)::bigint,
 				(SELECT coalesce(sum(available), 0)::bigint FROM credit_entry WHERE kind = 'grant' AND workspace_id = $1),
 				(SELECT coalesce(sum(price * charged_minutes), 0)::bigint FROM credit_hold WHERE workspace_id = $1)
 			FROM credit_account WHERE workspace_id = $1`, id).Scan(&available, &reserved, &granted, &charged); err != nil {
 			t.Fatal(err)
 		}
-		if reserved != 0 || available != granted-charged || charged == 0 {
+		// Not every part has a case that charges the foreign workspace.
+		if reserved != 0 || available != granted-charged || charged == 0 && id == workspace {
 			t.Errorf("workspace %s: %d available and %d reserved, after %d granted and %d charged", id, available, reserved, granted, charged)
 		}
 	}
