@@ -156,7 +156,10 @@ func (d *demo) run(ctx context.Context) error {
 func (d *demo) show(ctx context.Context) (err error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
-	p := &phone{whole: d.whole != nil}
+	p := &phone{whole: d.whole != nil, log: d.log}
+	if p.whole {
+		p.shall = d.whole.ids()
+	}
 	var apps *awake // of the phone of its owner, from when he has it
 	defer func() {
 		// A step that was stopped knows only that it was stopped.

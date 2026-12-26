@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/demo-device/internal/android"
 	"github.com/iogrid/iogrid/demo-device/internal/android/madeup"
 	depot "github.com/iogrid/iogrid/demo-device/internal/keep/madeup"
 	"github.com/iogrid/iogrid/demo-device/internal/wire"
@@ -54,7 +56,7 @@ func TestWholePhone(t *testing.T) {
 	if buttons, _ := first.hello["buttons"].([]any); !slices.Equal(buttons, []any{"back", "home"}) {
 		t.Errorf("the buttons are %v", first.hello["buttons"])
 	}
-	for _, call := range []string{"pm disable-user", "send-disable-flag", "adb install -r -t /", "org.iogrid.phone/", "the app: ", "set-home-activity", "am force-stop"} {
+	for _, call := range []string{"pm disable-user", "send-disable-flag", "adb install -r -t /", "org.iogrid.phone/", "the app: ", "set-home-activity", "am force-stop com.example"} {
 		if has(first.phone, call) {
 			t.Errorf("the phone is not whole: %s", call)
 		}
@@ -72,7 +74,7 @@ func TestWholePhone(t *testing.T) {
 	_, signedIn, _ := first.app()
 	first.send(`{"t":"restart"}`)
 	first.until("the answer to restart", isState(running))
-	if has(first.phone, "am force-stop") {
+	if has(first.phone, "am force-stop com.example") {
 		t.Error("an app was started again")
 	}
 	// An app that ends shows the home screen, and that is no end of anything.
@@ -188,6 +190,137 @@ func TestAppThatIsNotTaken(t *testing.T) {
 		t.Errorf("the phone has %q", is)
 	}
 	o.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+}
+
+// His apps are on the first page of the home screen, where nothing is yet, and what he does with an icon stays as it is.
+func TestIconsOfHis(t *testing.T) {
+	service := newPhones(t)
+	saved(t, service, theApp) // a phone that was locked until now has no icon of its app
+	first := home(t, service, apps(theApp, films, notes))
+	shop, film, note := "com.example.shop/.Main 0 0 1\n", "org.example.films/.Main 0 1 1\n", "org.example.notes/.Main 0 2 1\n"
+	if is := first.phone.Asks("icon list"); is != shop+film+note {
+		t.Errorf("the icons are\n%s", is)
+	}
+	first.phone.Has("docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; sqlite3 -cmd '.timeout 5000' ", "adb shell am start -W -n '"+launcher+"'")
+	// He has one app without an icon, and another one where he likes it.
+	first.phone.Say("icon list", "org.example.films/.Main 0 3 2\n"+shop)
+	first.ends(`{"last_save":1}`)
+
+	later, another, bad := films, films, films
+	later.Version, another.Package, bad.Package, bad.Refused = 2, "org.example.another", "org.example.bad", "INSTALL_FAILED_OLDER_SDK"
+	second := home(t, service, apps(theApp, later, notes, bad, another))
+	want := "org.example.films/.Main 0 3 2\n" + shop + "org.example.another/.Main 0 1 1\n"
+	if is := second.phone.Asks("icon list"); is != want {
+		t.Errorf("the icons are\n%s", is)
+	}
+	second.ends(`{"last_save":1,"apps":{"org.example.bad":"not_installed"}}`)
+	third := home(t, service, apps(theApp, later, notes, another))
+	if is := third.phone.Asks("icon list"); is != want || has(third.phone, "force-stop com.android.launcher3") {
+		t.Errorf("the icons are\n%s", is)
+	}
+	third.ends(`{"last_save":1}`)
+	// Locked for a while, and whole again: what has an icon gets no second one.
+	opens(t, service, theApp).opened().ends(`{"last_save":1}`)
+	fourth := home(t, service, apps(theApp, later, another))
+	if is := fourth.phone.Asks("icon list"); is != want {
+		t.Errorf("the icons are\n%s", is)
+	}
+	fourth.ends(`{"last_save":1}`)
+}
+
+// The first page has room for eleven: a search bar and one of Android's own are there already. The others are on the next one.
+func TestManyIcons(t *testing.T) {
+	service := newPhones(t)
+	all := []madeup.APK{theApp}
+	for n := range mostApps - 1 {
+		one := films
+		one.Package = fmt.Sprintf("org.example.n%d", n)
+		all = append(all, one)
+	}
+	o := home(t, service, apps(all...))
+	at := map[string]bool{}
+	pages := map[string]int{}
+	for line := range strings.Lines(o.phone.Asks("icon list")) {
+		_, place, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if at[place] || strings.HasSuffix(place, " 0") && strings.HasPrefix(place, "0 ") || place == "0 1 3" {
+			t.Errorf("two are at %s", place)
+		}
+		at[place] = true
+		pages[place[:1]]++
+	}
+	if pages["0"] != 11 || pages["1"] != mostApps-11 {
+		t.Errorf("the pages have %v", pages)
+	}
+	o.ends(`{"last_save":1}`)
+}
+
+// Without icons his apps are in the list of all apps, so nothing else changes.
+func TestNoListOfIcons(t *testing.T) {
+	o := home(t, newPhones(t), apps(theApp), func(p *madeup.Phone) { p.Say("icon list", "broken") })
+	if !strings.Contains(o.log.String(), "his apps are not on the home screen: the launcher has no list of its icons") {
+		t.Error("the log does not say so")
+	}
+	o.phone.Say("icon list", "")
+	o.ends(`{"last_save":1}`)
+}
+
+// What is refused only after it was put in is not in the phone, nor in its data. One that was there before stays, with what it had.
+func TestRefusedAppGoesAgain(t *testing.T) {
+	service := newPhones(t)
+	ofAndroid, noIcon := films, films
+	ofAndroid.Package, ofAndroid.Keys = "org.example.system", "signatures:[a11ad401], past signatures:[]"
+	noIcon.Package, noIcon.Start = "org.example.hidden", ""
+	first := home(t, service, apps(theApp, films, ofAndroid, noIcon))
+	if is := first.phone.Asks("apps"); is != "com.example.shop org.example.films" {
+		t.Errorf("the phone has %q", is)
+	}
+	first.ends(`{"last_save":1,"apps":{"org.example.hidden":"not_installed","org.example.system":"not_installed"}}`)
+
+	later := films
+	later.Start, later.Version = "", 2
+	second := home(t, service, apps(theApp, later))
+	if is := second.phone.Asks("apps"); is != "com.example.shop org.example.films" {
+		t.Errorf("the phone has %q", is)
+	}
+	second.ends(`{"last_save":1,"apps":{"org.example.films":"not_installed"}}`)
+}
+
+// An app that Android keeps, as one that administers the phone, shuts nothing. It goes as soon as Android lets it.
+func TestAppThatDoesNotGo(t *testing.T) {
+	service := newPhones(t)
+	home(t, service, apps(theApp, films)).ends(`{"last_save":1}`)
+	stays := func(p *madeup.Phone) { p.Say("administrators", films.Package) }
+	for range 2 {
+		o := home(t, service, apps(theApp), stays)
+		if is := o.phone.Asks("apps"); is != "com.example.shop org.example.films" {
+			t.Errorf("the phone has %q", is)
+		}
+		if !strings.Contains(o.log.String(), "org.example.films does not go") {
+			t.Error("the log does not say so")
+		}
+		o.ends(`{"last_save":1}`)
+	}
+	o := home(t, service, apps(theApp))
+	if is := o.phone.Asks("apps"); is != "com.example.shop" {
+		t.Errorf("the phone has %q", is)
+	}
+	o.ends(`{"last_save":1}`)
+}
+
+// Its owner has switched "USB debugging" off in the settings, and Android keeps that.
+func TestDebuggingIsOff(t *testing.T) {
+	before := android.ToBeReached
+	android.ToBeReached = 50 * time.Millisecond
+	defer func() { android.ToBeReached = before }()
+	service := newPhones(t)
+	o := home(t, service, apps(theApp), func(p *madeup.Phone) { p.Say("adb is off", "yes") })
+	o.phone.Has("docker exec iogrid-phone /system/bin/sh -c export PATH=/system/bin; settings put global adb_enabled 1; setprop ctl.start adbd")
+	o.ends(`{"last_save":1}`)
+	next := home(t, service, apps(theApp))
+	if has(next.phone, "adb_enabled") {
+		t.Error("adb is switched on where it answers")
+	}
+	next.ends(`{"last_save":1}`)
 }
 
 // Android that does not say which apps it has is no owner who has removed them all.

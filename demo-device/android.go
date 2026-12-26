@@ -188,18 +188,30 @@ func (r *robot) brings(ctx context.Context) error {
 	for _, app := range r.before {
 		if !r.whole.has(app) && slices.Contains(is, app) {
 			r.log("%s is not in the order any more: it goes, with its data", app)
-			if err := r.phone.Remove(ctx, app); err != nil {
-				return err
+			if err := r.phone.Remove(ctx, app); ctx.Err() != nil {
+				return ctx.Err()
+			} else if err != nil { // as one that he has made an administrator of the phone. The next opening tries again
+				r.log("%s does not go: %v", app, err)
+				r.phone.Listed = append(r.phone.Listed, app)
 			}
 		}
 	}
+	var icons []string // of an app that he had before, he has decided himself whether it has one
 	for _, one := range r.whole.apps {
+		if r.phone.WasLocked || !slices.Contains(is, one.ID) {
+			icons = append(icons, one.ID)
+		}
 		if err := r.phone.Bring(ctx, one.ID, one.File, r.work); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			r.whole.refused(one, r.log, err)
 		}
+	}
+	if err := r.phone.Icons(ctx, icons); ctx.Err() != nil {
+		return ctx.Err()
+	} else if err != nil { // they are in the list of all apps
+		r.log("his apps are not on the home screen: %v", err)
 	}
 	r.log("the phone has its apps: %.1f s", time.Since(from).Seconds())
 	r.say(launching)

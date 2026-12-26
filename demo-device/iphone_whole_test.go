@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -96,8 +97,6 @@ func (o *visitOnMac) never(what ...string) {
 
 func (o *visitOnMac) ofPhoneItself(name string) string { return filepath.Join(o.data, name) }
 
-const icons = "Library/SpringBoard/IconState.plist"
-
 // The owner sees his home screen with all apps, opens them, goes home, and finds all of it on the next Mac.
 func TestWholeIPhone(t *testing.T) {
 	service := newIPhones(t)
@@ -133,7 +132,7 @@ func TestWholeIPhone(t *testing.T) {
 		}
 	}
 	// What belongs to the phone and to iOS's own apps.
-	must(t, errors.Join(os.WriteFile(first.ofPhoneItself(icons), []byte("his own order"), 0o600), os.WriteFile(first.ofPhoneItself("Media/DCIM/1.jpg"), []byte("a photo"), 0o600),
+	must(t, errors.Join(os.WriteFile(first.ofPhoneItself(iconList), []byte("his own order"), 0o600), os.WriteFile(first.ofPhoneItself("Media/DCIM/1.jpg"), []byte("a photo"), 0o600),
 		os.WriteFile(first.ofPhoneItself("Library/Preferences/look.plist"), []byte("dark"), 0o600),
 		os.WriteFile(filepath.Join(first.folderOf("Data/Application", safari), "Library/cookies"), []byte("signed in"), 0o600)))
 	first.ends(`{"last_save":1}`)
@@ -147,7 +146,7 @@ func TestWholeIPhone(t *testing.T) {
 	}
 
 	second := homeOn(t, service, zips(t, theShop, theFilms))
-	for name, want := range map[string]string{icons: "his own order", "Media/DCIM/1.jpg": "a photo", "Library/Preferences/look.plist": "dark"} {
+	for name, want := range map[string]string{iconList: "his own order", "Media/DCIM/1.jpg": "a photo", "Library/Preferences/look.plist": "dark"} {
 		if is, _ := os.ReadFile(second.ofPhoneItself(name)); string(is) != want {
 			t.Errorf("%s: %q", name, is)
 		}
@@ -183,6 +182,73 @@ func TestWholeIPhone(t *testing.T) {
 	fourth.ends(`{"last_save":1}`)
 }
 
+// icons is what iOS has read when it started.
+func (o *visitOnMac) icons() (dock, first, others []any) {
+	o.t.Helper()
+	var is struct {
+		Dock  []any   `json:"buttonBar"`
+		Pages [][]any `json:"iconLists"`
+	}
+	raw, err := os.ReadFile(o.ofPhoneItself(iconList))
+	must(o.t, errors.Join(err, json.Unmarshal(raw, &is)))
+	return is.Dock, is.Pages[0], slices.Concat(is.Pages[1:]...)
+}
+
+// His apps are on the first page of the home screen, and what he does with an icon stays as it is.
+func TestIconsOnIPhone(t *testing.T) {
+	const theOther = "com.example.other"
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t, theShop, theFilms))
+	dock, page, _ := first.icons()
+	if !slices.Equal(dock, []any{safari, "com.apple.MobileSMS"}) || !slices.Equal(page, []any{theShop, theFilms, "com.apple.Preferences", "com.apple.mobileslideshow", "com.apple.DocumentsApp", "com.apple.mobilecal"}) {
+		t.Errorf("a new phone has %v and %v", dock, page)
+	}
+	if b, l := slices.Index(first.calls(), "xcrun simctl boot SEVENTEEN"), slices.Index(first.calls(), "plutil -convert binary1 "+first.ofPhoneItself(iconList)); l < 0 || b < l {
+		t.Errorf("iOS starts at %d, and its list is there at %d", b, l)
+	}
+	// One app is in the dock now, and the other one has no icon any more.
+	must(t, os.WriteFile(first.ofPhoneItself(iconList), []byte(`{"buttonBar":["`+theFilms+`"],"iconLists":[[{"gridSize":"medium"},{"gridSize":"small"},"a","b","c","d","e","f","g","h","i","j",{"listType":"folder"}],["k"]]}`), 0o600))
+	first.ends(`{"last_save":1}`)
+
+	second := homeOn(t, service, zips(t, theShop, theFilms, theOther, "com.example.last")) // there is room for one
+	dock, page, others := second.icons()
+	if !slices.Equal(dock, []any{theFilms}) || len(page) != 14 || page[13] != theOther || !slices.Equal(others, []any{"k"}) {
+		t.Errorf("the phone has %v, %v and %v", dock, page, others)
+	}
+	if is := second.installed(); len(is) != 4 {
+		t.Errorf("the phone has %q", is)
+	}
+	second.ends(`{"last_save":1}`)
+	third := homeOn(t, service, zips(t, theShop, theFilms, theOther, "com.example.last"))
+	if _, page, _ := third.icons(); len(page) != 14 {
+		t.Errorf("the first page has %v", page)
+	}
+	third.ends(`{"last_save":1}`)
+
+	t.Setenv("STAND_IN_OWNER", "")
+	locked := opensIPhone(t, service).opened()
+	if raw, err := os.ReadFile(locked.ofPhoneItself(iconList)); err == nil {
+		t.Errorf("a locked phone has a list of icons from us: %s", raw)
+	}
+	locked.ends(`{"last_save":1}`)
+}
+
+// Without a list that we can read iOS places the icons itself, and all else goes on.
+func TestStrangeListOfIcons(t *testing.T) {
+	service := newIPhones(t)
+	first := homeOn(t, service, zips(t, theShop))
+	must(t, os.WriteFile(first.ofPhoneItself(iconList), []byte("something new"), 0o600))
+	first.ends(`{"last_save":1}`)
+	second := homeOn(t, service, zips(t, theShop, theFilms))
+	if !strings.Contains(second.log.String(), "his apps are not on the first page") {
+		t.Error("the log does not say so")
+	}
+	if raw, _ := os.ReadFile(second.ofPhoneItself(iconList)); string(raw) != "something new" || len(second.installed()) != 2 {
+		t.Errorf("the list is %s", raw)
+	}
+	second.ends(`{"last_save":1}`)
+}
+
 // An app that he has taken off the card, and not removed on the phone, goes with its data. When it comes back it is a new one.
 func TestWholeIPhoneShorterList(t *testing.T) {
 	service := newIPhones(t)
@@ -203,6 +269,7 @@ func TestWholeIPhoneShorterList(t *testing.T) {
 func TestWholeIPhoneAfterLocked(t *testing.T) {
 	service := newIPhones(t)
 	before := opensIPhone(t, service).opened()
+	before.never("plutil -convert binary1") // a visitor's iPhone has iOS's own home screen, and he never sees it
 	was := before.app()
 	before.ends(`{"last_save":1}`)
 	if recipe := service.Versions()[0].Recipe; recipe != "iphone-1" {
@@ -215,7 +282,7 @@ func TestWholeIPhoneAfterLocked(t *testing.T) {
 	}
 	o.goesHomeNow()
 	film := o.opensApp(theFilms)
-	must(t, os.WriteFile(o.ofPhoneItself(icons), []byte("his own order"), 0o600))
+	must(t, os.WriteFile(o.ofPhoneItself(iconList), []byte("his own order"), 0o600))
 	o.ends(`{"last_save":1}`)
 
 	t.Setenv("STAND_IN_OWNER", "")
@@ -227,7 +294,7 @@ func TestWholeIPhoneAfterLocked(t *testing.T) {
 	if locked.times("sudo -n /sbin/mount_tmpfs") == 0 || locked.times("screen: whole") != 0 {
 		t.Error("the phone is not closed")
 	}
-	if is, _ := os.ReadFile(locked.ofPhoneItself(icons)); len(is) != 0 {
+	if is, _ := os.ReadFile(locked.ofPhoneItself(iconList)); len(is) != 0 {
 		t.Errorf("a locked phone has the owner's home screen: %q", is)
 	}
 	locked.send(`{"t":"button","name":"home"}`, `{"t":"text","text":"-"}`)
@@ -239,7 +306,7 @@ func TestWholeIPhoneAfterLocked(t *testing.T) {
 	}
 
 	again := homeOn(t, service, zips(t, theShop, theFilms))
-	if is, _ := os.ReadFile(again.ofPhoneItself(icons)); string(is) != "his own order" {
+	if is, _ := os.ReadFile(again.ofPhoneItself(iconList)); string(is) != "his own order" {
 		t.Errorf("the order of the home screen: %q", is)
 	}
 	if is := again.opensApp(theFilms); is.sign != "SAME" || is.id != film.id {

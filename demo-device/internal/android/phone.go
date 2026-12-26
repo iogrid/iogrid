@@ -62,6 +62,9 @@ type Phone struct {
 	// Listed are the names of the apps that the phone of an owner shall have. They go with its data.
 	Listed []string
 
+	// WasLocked: until now this phone was locked to one app. Whole says it.
+	WasLocked bool
+
 	home    string // the home screen that is in front when no app is
 	address string // of the container
 	pid     int
@@ -270,9 +273,13 @@ func (p *Phone) boots(ctx context.Context) error {
 	}
 }
 
-// reaches connects adb with the phone.
+// ToBeReached is for adb to answer, before we take it for switched off. Another one in tests.
+var ToBeReached = 5 * time.Second
+
+// reaches connects adb with the phone. Its owner can switch "USB debugging" off in the settings, and his phone has to open all the same.
 func (p *Phone) reaches(ctx context.Context) error {
-	for end := time.Now().Add(time.Minute); ; wait(ctx, 300*time.Millisecond) {
+	from, asked := time.Now(), false
+	for end := from.Add(time.Minute); ; wait(ctx, 300*time.Millisecond) {
 		said, err := adb(ctx, 10*time.Second, "get-state")
 		if err == nil && strings.TrimSpace(said) == "device" {
 			return nil
@@ -282,6 +289,11 @@ func (p *Phone) reaches(ctx context.Context) error {
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("Android has started, and adb does not reach it: %w", err)
+		}
+		if !asked && time.Since(from) > ToBeReached {
+			asked = true
+			_, err := p.Root(ctx, 30*time.Second, "settings put global adb_enabled 1\nsetprop ctl.start adbd")
+			p.Log("adb does not answer, so it is switched on (%v)", err)
 		}
 		_, _ = command.Run(ctx, 10*time.Second, "", "adb", "connect", Serial)
 	}

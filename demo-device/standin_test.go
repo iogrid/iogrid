@@ -374,9 +374,8 @@ func tiny(processor uint32) []byte {
 }
 
 func plutil(args []string) error {
-	if args[0] == "-convert" && isTrial() && filepath.Base(args[len(args)-1]) == "IconState.plist" {
-		d, _ := theDevice()
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"iconLists": d.pages()})
+	if filepath.Base(args[len(args)-1]) == "IconState.plist" {
+		return iconsBy(args)
 	}
 	if args[0] == "-convert" {
 		if args[len(args)-1] == "-" {

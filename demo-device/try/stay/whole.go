@@ -21,6 +21,7 @@ type ofOwner interface {
 	names() (keeper, second string)          // the names of the two apps, for Android or iOS
 	atHome() bool                            // the home screen is in front, and nothing else
 	icon(v *visit) (x, y float64, err error) // where the first app is on the glass, after what a finger has to do for that
+	inView() []string                        // his apps that he sees without any touch
 	lays(what string) error                  // a setting of the phone itself that the owner changes
 	lies() string                            // and what it is now
 	removes(app string) error                // as the owner does on the phone
@@ -152,6 +153,8 @@ func (t *trial) runWhole(o ofOwner) error {
 			t.verdict(slices.Equal(v.buttons(), o.buttons()), "the page hears of the buttons %q", v.buttons())
 			t.verdict(o.atHome() && len(found(v.says())) == 0, "it begins at its home screen, and no app opens by itself")
 			t.verdict(slices.Equal(has, want), "it has the apps %q", has)
+			var sees []string
+			t.verdict(soon(15*time.Second, func() bool { sees = o.inView(); return slices.Equal(sees, want) }), "he sees them on the first page of his home screen: %q", sees)
 		}
 		return v, nil
 	}
@@ -266,5 +269,54 @@ func (t *trial) runWhole(o ofOwner) error {
 		return err
 	}
 	finds(v, "the app finds all again", "touches", touches, "left", touches)
-	return v.close()
+	if err := v.close(); err != nil {
+		return err
+	}
+
+	// What he can switch in the settings, and then opens his phone again.
+	switches, ok := o.(interface{ switches() []oneSwitch })
+	if !ok {
+		return nil
+	}
+	for i, one := range switches.switches() {
+		fmt.Printf("--- %d. %s\n", 8+i, one.what)
+		if v, err = opens(keeper); err != nil {
+			return err
+		}
+		if err := one.does(t); err != nil {
+			t.verdict(false, "%s: %v", one.what, err)
+		}
+		time.Sleep(5 * time.Second)
+		if err := v.close(); err != nil {
+			v.say("the phone has ended by itself: %v", err)
+		}
+		if v, err = opens(keeper); err != nil {
+			t.verdict(false, "his phone opens after that: %v", err)
+			if one.last {
+				return nil
+			}
+			return err
+		}
+		t.verdict(true, "his phone opens after that")
+		if one.is != nil {
+			fmt.Println("  the phone says of it now:", one.is())
+		}
+		if one.last { // whatever became of the data, the phone has to go on
+			fmt.Println("  the app has found", v.entered(o), found(v.says()))
+		} else {
+			finds(v, "the app finds all again", "touches", touches, "left", touches)
+		}
+		if err := v.close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// oneSwitch is one thing in the settings that could shut the phone. last: his data may be gone with it.
+type oneSwitch struct {
+	what string
+	does func(*trial) error
+	is   func() string
+	last bool
 }
